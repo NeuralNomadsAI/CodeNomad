@@ -601,36 +601,53 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
 }
 
 fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
-    let usage = s
+    let used = s
         .messages
         .iter()
         .rev()
-        .find_map(|row| (row.role == "assistant").then_some(row.usage).flatten())
-        .or_else(|| s.agent.as_ref().and_then(|agent| agent.usage));
-    let used = usage.map_or(0, |u| {
-        u.input
-            .saturating_add(u.cache_read)
-            .saturating_add(u.cache_write)
-            .saturating_add(u.output)
-            .saturating_add(u.reasoning)
-    });
-    // Shortcut bounded by the B2/B10 file frontier: codenomad-client::agent_api::Model does not
-    // yet decode /api/model limit.{input,context}. Upgrade by adding limit decoding on Model and
-    // looking up agent.current in agent.models, keeping limit.input preferred over limit.context.
-    let avail = s
-        .agent
-        .as_ref()
-        .and_then(|agent| agent.current.as_ref())
-        .and_then(|model| {
-            model["limit"]["input"]
+        .filter(|row| row.role == "assistant")
+        .filter_map(|row| row.usage)
+        .map(|u| {
+            u.input
+                .saturating_add(u.cache_read)
+                .saturating_add(u.cache_write)
+                .saturating_add(u.output)
+                .saturating_add(u.reasoning)
+        })
+        .find(|&tokens| tokens > 0)
+        .unwrap_or(0);
+    let avail = s.agent.as_ref().and_then(|agent| {
+        let current = agent.current.as_ref()?;
+        let provider = current["providerID"].as_str();
+        let id = current["id"].as_str();
+        let variant = current["variant"].as_str();
+        let from_catalog = provider.zip(id).and_then(|(provider, id)| {
+            let exact = agent.models.iter().find(|model| {
+                model.reference["providerID"].as_str() == Some(provider)
+                    && model.reference["id"].as_str() == Some(id)
+                    && model.reference["variant"].as_str() == variant
+            });
+            exact
+                .or_else(|| {
+                    agent.models.iter().find(|model| {
+                        model.reference["providerID"].as_str() == Some(provider)
+                            && model.reference["id"].as_str() == Some(id)
+                            && model.reference.get("variant").is_none()
+                    })
+                })
+                .and_then(|model| model.limit.and_then(|limit| limit.available()))
+        });
+        from_catalog.or_else(|| {
+            current["limit"]["input"]
                 .as_u64()
                 .filter(|limit| *limit > 0)
                 .or_else(|| {
-                    model["limit"]["context"]
+                    current["limit"]["context"]
                         .as_u64()
                         .filter(|limit| *limit > 0)
                 })
-        });
+        })
+    });
     let locale = strings::locale();
     let used_label = strings::t("instanceShell.metrics.usedLabel");
     let avail_label = strings::t("instanceShell.metrics.availableLabel");

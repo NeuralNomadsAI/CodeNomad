@@ -337,7 +337,7 @@ pub(crate) async fn run_with_reading(
                 ever_opened = true;
                 publish(&out, &wake, Event::AgentHint(true)).await;
                 reader.dirty = true;
-                reader.parked = false;
+                reader.unpark();
                 reader.quiet = Instant::now() + Duration::from_millis(100);
                 reader.inbox_published = false;
                 reader.schedule_inbox_sync(Duration::from_millis(100));
@@ -425,7 +425,7 @@ pub(crate) async fn run_with_reading(
                     publish(&out, &wake, Event::Reconnecting).await;
                 }
                 reader.dirty = true;
-                reader.parked = false;
+                reader.unpark();
                 reader.quiet = Instant::now() + Duration::from_millis(100);
                 reader.inbox_published = false;
                 reader.schedule_inbox_sync(Duration::from_millis(100));
@@ -447,7 +447,7 @@ pub(crate) async fn run_with_reading(
                 ReadingLane::invalidate_connection(reading);
                 attempts = 0;
                 reader.dirty = true;
-                reader.parked = false;
+                reader.unpark();
                 reader.quiet = Instant::now();
                 reader.invalidate_inbox_flight();
                 wire.inbox.invalidate_published();
@@ -522,7 +522,7 @@ pub(crate) async fn run_with_reading(
                 stream_gap = false;
                 reader.clear_window();
                 reader.dirty = true;
-                reader.parked = false;
+                reader.unpark();
                 reader.quiet = Instant::now();
                 reader.inbox_published = false;
                 reader.schedule_inbox_sync(Duration::ZERO);
@@ -762,7 +762,7 @@ pub(crate) async fn run_with_reading(
                 if matches!(kind, "session.revert.staged" | "session.revert.cleared") {
                     publish(&out, &wake, Event::RevertChanged).await;
                     reader.clear_window_on_revert();
-                    reader.parked = false;
+                    reader.unpark();
                     reader.dirty = reader.active_reader;
                     reader.quiet = Instant::now();
                     continue;
@@ -777,7 +777,7 @@ pub(crate) async fn run_with_reading(
                 if kind == "session.revert.committed" {
                     publish(&out, &wake, Event::HistoryInvalidated).await;
                     reader.clear_window_on_revert();
-                    reader.parked = false;
+                    reader.unpark();
                     reader.dirty = reader.active_reader;
                     reader.quiet = Instant::now();
                     continue;
@@ -845,16 +845,45 @@ pub(crate) async fn run_with_reading(
                                 reader.schedule_inbox_sync(Duration::from_millis(100));
                             }
                             "session.inbox.delivered" => {
-                                if let Some(inbox_id) = crate::inbox::decode_inbox_id(&native) {
-                                    reader.inbox.retain(|row| row.id != inbox_id);
+                                let delivered =
+                                    crate::inbox::decode_inbox_id(&native).map(|inbox_id| {
+                                        let item = reader
+                                            .inbox
+                                            .iter()
+                                            .position(|row| row.id == inbox_id)
+                                            .map(|index| reader.inbox.remove(index));
+                                        (inbox_id.to_owned(), item)
+                                    });
+                                if let Some((inbox_id, item)) = delivered {
                                     reader_inbox_delta(
                                         reading,
                                         reader.generation,
                                         &out,
                                         &wake,
-                                        crate::inbox::InboxDelta::Removed(inbox_id.to_owned()),
+                                        crate::inbox::InboxDelta::Removed(inbox_id),
                                     )
                                     .await;
+                                    if let Some(item) = item
+                                        && !reader.historical
+                                        && reader.resident.len() < history::MAX_ROWS
+                                        && reader.known.insert(item.id.clone())
+                                    {
+                                        let row = item.into_message();
+                                        reader.resident.push(row.clone().into());
+                                        if history::check(&reader.resident).is_err() {
+                                            reader.resident.pop();
+                                            reader.known.remove(&row.id);
+                                        } else {
+                                            reader_event(
+                                                reading,
+                                                reader.generation,
+                                                &out,
+                                                &wake,
+                                                Event::Message(row),
+                                            )
+                                            .await;
+                                        }
+                                    }
                                 }
                                 reader.schedule_inbox_sync(Duration::from_millis(100));
                                 if !reader.parked {
@@ -1307,7 +1336,7 @@ pub(crate) async fn run_with_reading(
                             )
                             .await;
                         }
-                        reader.parked = false;
+                        reader.unpark();
                         reader.dirty = true;
                         reader.quiet = Instant::now() + Duration::from_millis(100);
                     }

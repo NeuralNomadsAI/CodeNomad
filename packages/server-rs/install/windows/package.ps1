@@ -17,7 +17,9 @@ foreach ($feature in 'session-pruning', 'automation', 'missions', 'memory') {
   New-Item -ItemType Directory -Force "$dest.tmp\plugins\$feature" | Out-Null
   Copy-Item "$Plugins\$feature\plugin.mjs" "$dest.tmp\plugins\$feature\"
 }
-Copy-Item "$Plugins\missions\provider.mjs" "$dest.tmp\plugins\missions\"
+if (Test-Path "$Plugins\missions\provider.mjs") {
+  Copy-Item "$Plugins\missions\provider.mjs" "$dest.tmp\plugins\missions\"
+}
 [IO.File]::WriteAllText("$dest.tmp\VERSION", "$Version`n")
 & $Tool manifest "$dest.tmp" $Serial @(if ($NextKey) { $NextKey }) | Out-Null
 if ($LASTEXITCODE) { throw "invalid serial or next key" }

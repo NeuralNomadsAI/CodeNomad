@@ -325,10 +325,12 @@ fn parse_managed_desktop_plugin_entry(feature: &str, source: &str, style: Style)
             return None;
         }
         let artifacts = args[1].as_object()?;
-        if artifacts.len() != 2 || !artifacts.contains_key("provider") || !artifacts.contains_key("runtime") {
-            return None;
-        }
-        for role in ["provider", "runtime"] {
+        let roles: &[&str] = match artifacts.len() {
+            1 if artifacts.contains_key("runtime") => &["runtime"],
+            2 if artifacts.contains_key("provider") && artifacts.contains_key("runtime") => &["provider", "runtime"],
+            _ => return None,
+        };
+        for &role in roles {
             let art = artifacts.get(role)?.as_object()?;
             if art.len() != 2 {
                 return None;

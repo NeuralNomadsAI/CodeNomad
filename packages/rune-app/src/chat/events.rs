@@ -941,6 +941,20 @@ fn drain_chat(
                 chat::reader::fail_pending_page(s);
                 s.paging = false;
                 s.history_error = true;
+                if s.conversation_stream_connected
+                    && (matches!(s.phase, Phase::Loading) || s.phase.reconnecting())
+                    && let Some(agent) = &s.agent
+                    && agent.online
+                    && agent.known
+                {
+                    let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
+                    s.stream_offline = false;
+                    s.phase = if running.unwrap_or(agent.running) {
+                        Phase::Streaming
+                    } else {
+                        Phase::Ready
+                    };
+                }
             }
             Event::AuthenticationRequired(..) | Event::Failed => {
                 s.stream_offline = true;

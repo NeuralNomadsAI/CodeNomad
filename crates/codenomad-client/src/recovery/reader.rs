@@ -43,6 +43,7 @@ pub(super) struct Reader {
     older: Option<Value>,
     newer: Option<Value>,
     pub(super) repairs: u8,
+    pub(super) read_retries: u8,
     pub(super) settlement_reads: u8,
     pub(super) dirty: bool,
     pub(super) parked: bool,
@@ -86,6 +87,7 @@ impl Reader {
             older: None,
             newer: None,
             repairs: 0,
+            read_retries: 0,
             settlement_reads: 0,
             dirty: true,
             parked: false,
@@ -166,6 +168,7 @@ impl Reader {
                 self.older = None;
                 self.newer = None;
                 self.repairs = 0;
+                self.read_retries = 0;
                 self.settlement_reads = 0;
                 self.dirty = self.active_reader;
                 self.parked = false;
@@ -180,6 +183,11 @@ impl Reader {
                 self.inbox_quiet = Instant::now();
             }
         }
+    }
+
+    pub(super) fn unpark(&mut self) {
+        self.parked = false;
+        self.read_retries = 0;
     }
 
     pub(super) fn clear_window(&mut self) {
@@ -419,6 +427,7 @@ impl Reader {
                     self.fence = stamp;
                     *connection_lost = false;
                     self.dirty = false;
+                    self.read_retries = 0;
                     self.initial = false;
                     self.historical = self.anchored.is_some() && page.newer.is_some();
                     self.anchored = None;
@@ -561,7 +570,24 @@ impl Reader {
                         publish(out, wake, Event::WorkspaceMissing).await;
                         return Ok(Turn::Stop);
                     }
-                    eprintln!("Rune history refresh failed: {}", read_diagnostic(&error));
+                    let diagnostic = read_diagnostic(&error);
+                    if matches!(self.anchored, Some(demand::Target::Around(_)))
+                        && (error.is::<history::AnchorMissing>()
+                            || diagnostic == "resident anchor missing")
+                    {
+                        self.anchored = Some(demand::Target::Latest);
+                        self.quiet = Instant::now();
+                        return Ok(Turn::Process);
+                    }
+                    let transient = diagnostic == "window unavailable or anchor changed"
+                        || error.downcast_ref::<reqwest::Error>().is_some();
+                    if transient && self.read_retries < 3 {
+                        self.read_retries = self.read_retries.saturating_add(1);
+                        self.quiet = Instant::now()
+                            + Duration::from_millis(150 * u64::from(self.read_retries));
+                        return Ok(Turn::Process);
+                    }
+                    eprintln!("Rune history refresh failed: {diagnostic}");
                     self.dirty = false;
                     self.parked = true;
                     reader_event(reading, self.generation, out, wake, Event::Failed).await;

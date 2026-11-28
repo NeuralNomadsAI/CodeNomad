@@ -939,6 +939,140 @@ fn create_untitled_session_distinguishes_explicit_4xx_rejection_from_ambiguous_e
 }
 
 #[test]
+fn default_model_resolves_from_api_and_seeds_new_session_creation() {
+    run(async {
+        let server = Server::start(vec![
+            // 1. Primary agent configured model takes precedence over /api/model/default.
+            reply(
+                "GET /workspaces/workspace/instance/api/agent",
+                None,
+                200,
+                json!({
+                    "data": [
+                        { "id": "sub", "mode": "subagent", "model": { "providerID": "ignored", "id": "sub-m" } },
+                        { "id": "build", "mode": "primary", "model": { "providerID": "anthropic", "id": "claude-sonnet" } }
+                    ]
+                }),
+            ),
+            // 2. When primary agent has no explicit model, fall back to /api/model/default.
+            reply(
+                "GET /workspaces/workspace/instance/api/agent",
+                None,
+                200,
+                json!({
+                    "data": [
+                        { "id": "build", "mode": "primary" }
+                    ]
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/model/default",
+                None,
+                200,
+                json!({
+                    "data": {
+                        "id": "gpt-6.2-sol",
+                        "providerID": "openai",
+                        "name": "GPT-6.2 Sol"
+                    }
+                }),
+            ),
+            // 3. Seeded model succeeds on creation.
+            reply(
+                "POST /workspaces/workspace/instance/api/session",
+                Some(json!({
+                    "location": { "directory": "/trial" },
+                    "model": { "providerID": "openai", "id": "gpt-6.2-sol" }
+                })),
+                200,
+                json!({
+                    "data": {
+                        "id": "ses-default",
+                        "title": "",
+                        "location": { "directory": "/trial" }
+                    }
+                }),
+            ),
+            // 4. Stale/disconnected default model returning 400 retries once without model.
+            reply(
+                "POST /workspaces/workspace/instance/api/session",
+                Some(json!({
+                    "title": "Fallback",
+                    "location": { "directory": "/trial" },
+                    "model": { "providerID": "openai", "id": "gpt-6.2-sol" }
+                })),
+                400,
+                json!({ "error": "provider disconnected" }),
+            ),
+            reply(
+                "POST /workspaces/workspace/instance/api/session",
+                Some(json!({
+                    "title": "Fallback",
+                    "location": { "directory": "/trial" }
+                })),
+                200,
+                json!({
+                    "data": {
+                        "id": "ses-fallback",
+                        "title": "Fallback",
+                        "location": { "directory": "/trial" }
+                    }
+                }),
+            ),
+            // 5. 404 on both endpoints degrades cleanly to None.
+            reply(
+                "GET /workspaces/workspace/instance/api/agent?directory=%2Flinked",
+                None,
+                404,
+                json!({}),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/model/default?directory=%2Flinked",
+                None,
+                404,
+                json!({}),
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let agent_model = backend
+            .default_model(&project, Some("/trial"))
+            .await
+            .expect("primary agent model must take precedence");
+        assert_eq!(
+            agent_model,
+            json!({"providerID": "anthropic", "id": "claude-sonnet"})
+        );
+        let model = backend
+            .default_model(&project, Some("/trial"))
+            .await
+            .expect("default model must fall back to /api/model/default");
+        assert_eq!(model, json!({"providerID": "openai", "id": "gpt-6.2-sol"}));
+        let created = backend
+            .create_untitled_session_with_model(&project, "/trial", Some(&model))
+            .await
+            .unwrap();
+        assert_eq!(created.id, "ses-default");
+        let fallback = backend
+            .create_session_with_model(&project, "Fallback", Some(&model))
+            .await
+            .expect("HTTP 400 with seeded model must retry without model");
+        assert_eq!(fallback.id, "ses-fallback");
+        assert!(
+            backend
+                .default_model(&project, Some("/linked"))
+                .await
+                .is_none(),
+            "404 from /api/agent and /api/model/default must degrade cleanly to None"
+        );
+    });
+}
+
+#[test]
 fn attest_server_reprobes_on_voluntary_stream_handoff_but_not_on_transport_drop() {
     run(async {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
