@@ -340,6 +340,15 @@ fn colors_elevations_and_settings_nav_match_solid() {
                             )
                             .key("active-toggle"),
                         )
+                        .child(shell::toggle::<()>(
+                            &shell::icons::SETTINGS,
+                            "Panel toggle",
+                            "shell-open-toggle",
+                            false,
+                            false,
+                            true,
+                            |_, _| {},
+                        ))
                         .child(transcript::scroll_button::<()>(
                             "scroll-up",
                             "Scroll up",
@@ -364,41 +373,45 @@ fn colors_elevations_and_settings_nav_match_solid() {
         rt.frame(0.0);
         let elements = rt.elements();
 
-        let toggle = elements
-            .iter()
-            .find(|n| n.key.as_deref() == Some("active-toggle"))
-            .expect("active toggle button");
         let active_bg = t.color("icon-toggle-active-bg");
-        assert_eq!(
-            toggle.fill, active_bg,
-            "active toggle button must use icon-toggle-active-bg at rest"
-        );
-        let toggle_rect = toggle.rect;
-        let rest_alpha = rt
-            .instances
-            .iter()
-            .find(|inst| {
-                inst.params[1] == KIND_RECT
-                    && (0..4).all(|i| (inst.rect[i] - toggle_rect[i]).abs() <= 1.0)
-            })
-            .expect("active toggle painted rest rect")
-            .fill[3];
-        let (tx, ty) = rt.find("active-toggle").expect("active toggle center");
-        rt.pointer_move(tx, ty);
-        rt.frame(1.0);
-        let hover_alpha = rt
-            .instances
-            .iter()
-            .find(|inst| {
-                inst.params[1] == KIND_RECT
-                    && (0..4).all(|i| (inst.rect[i] - toggle_rect[i]).abs() <= 1.0)
-            })
-            .expect("active toggle painted hover rect")
-            .fill[3];
-        assert!(
-            hover_alpha > rest_alpha + 0.08 && (hover_alpha - 0.56).abs() < 0.02,
-            "active toggle hover must intensify from ~0.44 to 0.56 (rest={rest_alpha}, hover={hover_alpha})"
-        );
+        let mut now = 0.0;
+        for key in ["active-toggle", "shell-open-toggle"] {
+            let toggle = elements
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert_eq!(
+                toggle.fill, active_bg,
+                "{key} must use icon-toggle-active-bg at rest"
+            );
+            let toggle_rect = toggle.rect;
+            let rest_alpha = rt
+                .instances
+                .iter()
+                .find(|inst| {
+                    inst.params[1] == KIND_RECT
+                        && (0..4).all(|i| (inst.rect[i] - toggle_rect[i]).abs() <= 1.0)
+                })
+                .unwrap_or_else(|| panic!("{key} painted rest rect"))
+                .fill[3];
+            let (tx, ty) = rt.find(key).unwrap_or_else(|| panic!("{key} center"));
+            rt.pointer_move(tx, ty);
+            now += 1.0;
+            rt.frame(now);
+            let hover_alpha = rt
+                .instances
+                .iter()
+                .find(|inst| {
+                    inst.params[1] == KIND_RECT
+                        && (0..4).all(|i| (inst.rect[i] - toggle_rect[i]).abs() <= 1.0)
+                })
+                .unwrap_or_else(|| panic!("{key} painted hover rect"))
+                .fill[3];
+            assert!(
+                hover_alpha > rest_alpha + 0.08 && (hover_alpha - 0.56).abs() < 0.02,
+                "{key} hover must intensify from ~0.44 to 0.56 (rest={rest_alpha}, hover={hover_alpha})"
+            );
+        }
         assert!(
             rt.instances
                 .iter()

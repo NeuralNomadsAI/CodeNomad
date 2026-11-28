@@ -71,6 +71,14 @@ impl Tokens {
     pub fn color(&self, name: &str) -> Color {
         theme(self.dark).color(name)
     }
+    /// Active `.icon-toggle` rest fill (`icon-toggle-active-bg`, ~44%) and Rune hover overlay
+    /// composited over it so the effective hovered alpha matches Solid's 56% target.
+    pub(crate) fn icon_toggle_active_fills(&self) -> (Color, Color) {
+        let active_bg = self.color("icon-toggle-active-bg");
+        let hover_overlay =
+            ((0.56 - active_bg.a).max(0.0) / (1.0 - active_bg.a).max(1e-6)).clamp(0.0, 1.0);
+        (active_bg, active_bg.alpha(hover_overlay))
+    }
     pub fn number(&self, name: &str) -> Dimension {
         Dimension(
             document()["numbers"][self.mode()][name]

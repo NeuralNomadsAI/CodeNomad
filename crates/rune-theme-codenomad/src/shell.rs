@@ -369,9 +369,9 @@ pub fn toggle<S: 'static>(
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
     let mut kit = kit(layout::dark()).clone();
     if open {
-        let active_bg = t.color("icon-toggle-active-bg");
-        kit.c.pressed = active_bg;
-        kit.c.hover = active_bg.alpha(0.56);
+        let (pressed, hover) = t.icon_toggle_active_fills();
+        kit.c.pressed = pressed;
+        kit.c.hover = hover;
     }
     let activate = Rc::new(activate);
     let press = activate.clone();

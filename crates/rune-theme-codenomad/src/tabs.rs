@@ -124,12 +124,7 @@ fn bar_button_state<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let (fill, hover) = if active {
-        let active_bg = t.color("icon-toggle-active-bg");
-        // Rune composites `.hover(...)` over `.fill(...)`; choose the overlay alpha so the
-        // effective hovered alpha lands on Solid's 56% active-hover target (UI_CONVENTIONS.md).
-        let hover_overlay =
-            ((0.56 - active_bg.a).max(0.0) / (1.0 - active_bg.a).max(1e-6)).clamp(0.0, 1.0);
-        (active_bg, active_bg.alpha(hover_overlay))
+        t.icon_toggle_active_fills()
     } else {
         (t.color("new-tab-bg"), t.color("new-tab-hover-bg"))
     };
