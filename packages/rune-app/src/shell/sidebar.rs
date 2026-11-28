@@ -493,7 +493,10 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         items = items.child(git_panel::note(t(error), "alert").key("sessions-error"));
     }
     let show_more = !remote_search && l.next.is_some();
-    let show_retry = l.error.is_some() || l.creation_uncertain;
+    let show_retry = l.error.is_some()
+        || l.creation_uncertain
+        || (!searching && l.linked.failed)
+        || (remote_search && l.search_results.failed);
     if show_more || show_retry {
         let mut footer = layout::action_row().pad(Space::Sm).key("sessions-footer");
         if show_more {

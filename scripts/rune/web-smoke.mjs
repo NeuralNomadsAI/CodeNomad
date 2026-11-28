@@ -520,7 +520,8 @@ try {
             })
             assert.equal(await permission.count(), 0, 'Notification permission belongs in Preferences, not the tab bar')
             await press(messages['settings.title'])
-            await press(messages['settings.nav.notifications'], 'listitem')
+            await press(messages['settings.navigationAriaLabel'], 'combobox')
+            await press(messages['settings.nav.notifications'], 'option')
             await permission.waitFor({state:'attached'})
             assert.equal(await permission.count(), 1)
             await press(messages['settings.close'])
@@ -549,7 +550,7 @@ try {
               void continuation.catch(()=>{})
               releaseLinked()
               await continuation
-              await press(values.project,'tab')
+              await press(path.basename(values.project),'tab')
               await openSessions()
               linkedAcrossSwitch=true
             }else releaseLinked()
@@ -557,7 +558,7 @@ try {
             if(failLinkedPage){
               await sessions.getByText(messages['rune.list_error'],{exact:true}).waitFor()
               assert.equal(await row('Linked checkout next page').count(),0,'The acquired first page remains visible after the failed continuation')
-              await press(messages['rune.refresh'])
+              await press(messages['sessionList.loadError.retry'])
             }
             await row('Linked checkout next page').waitFor()
             if(failLinkedPage){
