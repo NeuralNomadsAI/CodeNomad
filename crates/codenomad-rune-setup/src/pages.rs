@@ -10,11 +10,10 @@ use codenomad_windows_install::Product;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, S_FALSE, S_OK, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TD_ERROR_ICON, TDCBF_CANCEL_BUTTON, TDCBF_CLOSE_BUTTON,
-    TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_SHOW_MARQUEE_PROGRESS_BAR,
-    TDF_VERIFICATION_FLAG_CHECKED, TDM_ENABLE_BUTTON, TDM_NAVIGATE_PAGE,
-    TDM_SET_PROGRESS_BAR_MARQUEE, TDN_BUTTON_CLICKED, TDN_NAVIGATED, TDN_TIMER,
-    TDN_VERIFICATION_CLICKED, TaskDialogIndirect,
+    TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TD_ERROR_ICON, TDF_ALLOW_DIALOG_CANCELLATION,
+    TDF_CALLBACK_TIMER, TDF_SHOW_MARQUEE_PROGRESS_BAR, TDF_VERIFICATION_FLAG_CHECKED,
+    TDM_ENABLE_BUTTON, TDM_NAVIGATE_PAGE, TDM_SET_PROGRESS_BAR_MARQUEE, TDN_BUTTON_CLICKED,
+    TDN_NAVIGATED, TDN_TIMER, TDN_VERIFICATION_CLICKED, TaskDialogIndirect,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{IDCANCEL, SendMessageW};
 use windows_sys::core::{BOOL, HRESULT, PCWSTR};
@@ -204,19 +203,7 @@ impl Wizard<'_> {
     }
 
     fn failed(&mut self, error: &str) {
-        let text = Text {
-            instruction: &format!("Couldn't install {}", self.p.name),
-            content: error,
-            ..Text::default()
-        };
-        let failed = page(
-            self.p,
-            text,
-            &[],
-            TDCBF_CLOSE_BUTTON,
-            TDF_ALLOW_DIALOG_CANCELLATION,
-            true,
-        );
+        let failed = failed_page(self.p, error);
         self.pages.retain(|(s, _)| *s != Stage::Failed);
         self.pages.push((Stage::Failed, failed));
     }
@@ -274,10 +261,28 @@ unsafe extern "system" fn callback(
         }
     }
 }
-/// Runs the pages; the exit code is 0 once installed, 1 when it failed, 2 when cancelled, 3 when
-/// installed but the application could not be started.
-pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
+fn failed_page(p: &Product, error: &str) -> Page {
+    let text = Text {
+        instruction: &format!("Couldn't install {}", p.name),
+        content: error,
+        ..Text::default()
+    };
+    // Explicit English "Close" button with IDCANCEL so Windows never substitutes a
+    // locale-mismatched system button label (e.g. "Fermer" on French Windows).
+    page(
+        p,
+        text,
+        &[(IDCANCEL, "Close")],
+        0,
+        TDF_ALLOW_DIALOG_CANCELLATION,
+        true,
+    )
+}
+
+fn initial_pages(p: &Product, root: &Path) -> Vec<(Stage, Page)> {
     let name = &p.name;
+    // Explicit English "Cancel" buttons with IDCANCEL keep Escape, the window close button,
+    // and TDM_ENABLE_BUTTON(IDCANCEL, 0) working while avoiding OS-localized common buttons.
     let welcome = page(
         p,
         Text {
@@ -289,8 +294,8 @@ pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
             footer: &format!("Installs in {}", root.display()),
             verification: "Create a desktop shortcut",
         },
-        &[(INSTALL, "Install")],
-        TDCBF_CANCEL_BUTTON,
+        &[(INSTALL, "Install"), (IDCANCEL, "Cancel")],
+        0,
         TDF_ALLOW_DIALOG_CANCELLATION | TDF_VERIFICATION_FLAG_CHECKED,
         false,
     );
@@ -301,8 +306,11 @@ pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
             content: "Setup closes it to install this version.",
             ..Text::default()
         },
-        &[(CLOSE_AND_INSTALL, "Close and install")],
-        TDCBF_CANCEL_BUTTON,
+        &[
+            (CLOSE_AND_INSTALL, "Close and install"),
+            (IDCANCEL, "Cancel"),
+        ],
+        0,
         TDF_ALLOW_DIALOG_CANCELLATION,
         false,
     );
@@ -313,8 +321,8 @@ pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
             content: "This takes a few seconds.",
             ..Text::default()
         },
-        &[],
-        TDCBF_CANCEL_BUTTON,
+        &[(IDCANCEL, "Cancel")],
+        0,
         TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_CALLBACK_TIMER,
         false,
     );
@@ -331,6 +339,17 @@ pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
         TDF_ALLOW_DIALOG_CANCELLATION | TDF_VERIFICATION_FLAG_CHECKED,
         false,
     );
+    vec![
+        (Stage::Welcome, welcome),
+        (Stage::Running, running),
+        (Stage::Installing, installing),
+        (Stage::Done, done),
+    ]
+}
+
+/// Runs the pages; the exit code is 0 once installed, 1 when it failed, 2 when cancelled, 3 when
+/// installed but the application could not be started.
+pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
     let mut wizard = Wizard {
         p,
         root,
@@ -339,12 +358,7 @@ pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
         desktop: true,
         launch: false,
         result: Arc::default(),
-        pages: vec![
-            (Stage::Welcome, welcome),
-            (Stage::Running, running),
-            (Stage::Installing, installing),
-            (Stage::Done, done),
-        ],
+        pages: initial_pages(p, root),
     };
     let me = &mut wizard as *mut Wizard as isize;
     let mut first = wizard.pages[0].1.config;
@@ -364,5 +378,80 @@ pub fn run(p: &Product, root: &Path, args: &Args) -> i32 {
         Stage::Done => 0,
         Stage::Failed => 1,
         _ => 2,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wide_to_string(ptr: PCWSTR) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        // SAFETY: ptr points into a NUL-terminated Vec<u16> kept alive by Page._strings.
+        unsafe {
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
+        }
+    }
+
+    fn button_labels(p: &Page) -> Vec<(i32, String)> {
+        p._buttons
+            .iter()
+            .map(|b| (b.nButtonID, wide_to_string(b.pszButtonText)))
+            .collect()
+    }
+
+    #[test]
+    fn wizard_pages_use_explicit_english_cancel_and_close_buttons_with_idcancel() {
+        let product = Product::release("1.2.0");
+        let root = std::path::Path::new(r"C:\Users\Test\AppData\Local\Programs\CodeNomad Rune");
+        let mut pages = initial_pages(&product, root);
+        pages.push((Stage::Failed, failed_page(&product, "boom")));
+
+        for (stage, pg) in &pages {
+            let common = pg.config.dwCommonButtons;
+            let default_button = pg.config.nDefaultButton;
+            assert_eq!(
+                common, 0,
+                "common OS-localized TaskDialog buttons must not be used"
+            );
+            let buttons = button_labels(pg);
+            match stage {
+                Stage::Welcome => {
+                    assert_eq!(
+                        buttons,
+                        vec![(INSTALL, "Install".into()), (IDCANCEL, "Cancel".into())]
+                    );
+                    assert_eq!(default_button, INSTALL);
+                }
+                Stage::Running => {
+                    assert_eq!(
+                        buttons,
+                        vec![
+                            (CLOSE_AND_INSTALL, "Close and install".into()),
+                            (IDCANCEL, "Cancel".into()),
+                        ]
+                    );
+                    assert_eq!(default_button, CLOSE_AND_INSTALL);
+                }
+                Stage::Installing => {
+                    assert_eq!(buttons, vec![(IDCANCEL, "Cancel".into())]);
+                    assert_eq!(default_button, IDCANCEL);
+                }
+                Stage::Done => {
+                    assert_eq!(buttons, vec![(FINISH, "Finish".into())]);
+                    assert_eq!(default_button, FINISH);
+                }
+                Stage::Failed => {
+                    assert_eq!(buttons, vec![(IDCANCEL, "Close".into())]);
+                    assert_eq!(default_button, IDCANCEL);
+                }
+            }
+        }
     }
 }
