@@ -3,7 +3,10 @@ use crate::{
     components::{button, button_tx},
     launcher,
     screen::{self, Editor},
-    shell::notifications::{self, Category},
+    shell::{
+        notifications::{self, Category},
+        session_actions,
+    },
     strings::t,
     workspace,
 };
@@ -15,8 +18,11 @@ use rune_theme_codenomad::{
     layout::{self, Layout, hinted_field},
     shell::{
         self,
-        icons::{BACK, COPY, FORWARD, PLUS, ROTATE_CW, SEARCH},
-        notices::sidebar as theme,
+        icons::{
+            ARCHIVE, ARCHIVE_RESTORE, BACK, COPY, FORWARD, PENCIL, PLUS, ROTATE_CW, SEARCH, STAR,
+            STAR_FILLED, TRASH,
+        },
+        notices::sidebar::{self as theme, RowActionTone},
     },
 };
 use std::rc::Rc;
@@ -25,7 +31,68 @@ fn session_menu_state(s: &mut State) -> Option<&mut action_menu::State<State>> {
     s.screen.launcher_mut().map(|l| &mut l.session_menu)
 }
 
-use launcher::SessionRowFocus;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowFocus {
+    Main,
+    Favorite,
+    Rename,
+    Copy,
+    Reload,
+    Archive,
+    Delete,
+    Overflow,
+}
+
+fn parse_row_focus(focused: &str) -> Option<(&str, RowFocus)> {
+    if let Some(id) = focused.strip_prefix("session-favorite-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Favorite));
+    }
+    if let Some(id) = focused.strip_prefix("session-rename-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Rename));
+    }
+    if let Some(id) = focused.strip_prefix("session-copy-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Copy));
+    }
+    if let Some(id) = focused.strip_prefix("session-reload-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Reload));
+    }
+    if let Some(id) = focused.strip_prefix("session-archive-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Archive));
+    }
+    if let Some(id) = focused.strip_prefix("session-delete-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Delete));
+    }
+    if let Some(rest) = focused.strip_prefix("session-actions-")
+        && let Some(id) = rest.strip_suffix(":trigger")
+    {
+        return (!id.is_empty()).then_some((id, RowFocus::Overflow));
+    }
+    if let Some(id) = focused.strip_prefix("session-") {
+        if id.is_empty()
+            || matches!(
+                focused,
+                "session-new"
+                    | "session-search"
+                    | "session-search-toggle"
+                    | "session-search-bar"
+                    | "session-list"
+                    | "session-title"
+                    | "session-create-form"
+            )
+            || focused.starts_with("session-row-")
+            || focused.starts_with("session-status-")
+            || focused.starts_with("session-actions-")
+        {
+            return None;
+        }
+        return Some((id, RowFocus::Main));
+    }
+    None
+}
+
+pub(super) fn parse_row_focus_id(focused: &str) -> Option<&str> {
+    parse_row_focus(focused).map(|(id, _)| id)
+}
 
 fn session_menu_key(id: &str) -> String {
     format!("session-actions-{id}")
@@ -36,19 +103,83 @@ fn copy_session_id(s: &mut State, id: &str, tx: &mut Tx) {
     notifications::emit(s, Category::Copy, None, t("sessionList.copyId.success"));
 }
 
+struct RowLabels {
+    untitled: &'static str,
+    more: &'static str,
+    favorite_add: &'static str,
+    favorite_remove: &'static str,
+    rename: &'static str,
+    copy: &'static str,
+    reload: &'static str,
+    archive: &'static str,
+    restore: &'static str,
+    delete: &'static str,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_session_menu(
     scope: &Rc<()>,
     session_id: &str,
-    disabled: bool,
+    session_title: &str,
+    display_label: &str,
+    favorite: bool,
+    favorite_disabled: bool,
+    rename_disabled: bool,
+    reload_disabled: bool,
+    archived: bool,
+    archive_disabled: bool,
+    delete_disabled: bool,
     touch: bool,
-    more_label: &'static str,
-    copy_label: &'static str,
-    reload_label: &'static str,
+    labels: &RowLabels,
 ) -> Rc<Menu<State>> {
+    let trigger_key = format!("{}:trigger", session_menu_key(session_id));
+
+    let fav_id = session_id.to_owned();
+    let mut fav_item = Item::new(
+        "favorite",
+        if favorite {
+            labels.favorite_remove
+        } else {
+            labels.favorite_add
+        },
+        screen::action_tx(scope, move |s, tx| {
+            session_actions::toggle_favorite(s, fav_id.clone(), tx)
+        }),
+    );
+    fav_item.icon = Some(Rc::new(move || {
+        if favorite {
+            theme::menu_icon_accent(&STAR_FILLED)
+        } else {
+            theme::menu_icon(&STAR)
+        }
+    }));
+    fav_item.disabled = favorite_disabled;
+    fav_item.select_before_close = true;
+
+    let rename_id = session_id.to_owned();
+    let rename_title = session_title.to_owned();
+    let rename_return = trigger_key.clone();
+    let mut rename_item = Item::new(
+        "rename",
+        labels.rename,
+        screen::action_tx(scope, move |s, tx| {
+            session_actions::open_rename(
+                s,
+                rename_id.clone(),
+                rename_title.clone(),
+                Some(rename_return.clone()),
+                tx,
+            )
+        }),
+    );
+    rename_item.icon = Some(Rc::new(|| theme::menu_icon(&PENCIL)));
+    rename_item.disabled = rename_disabled;
+    rename_item.select_before_close = false;
+
     let copy_id = session_id.to_owned();
     let mut copy_item = Item::new(
         "copy-id",
-        copy_label,
+        labels.copy,
         screen::action_tx(scope, move |s, tx| copy_session_id(s, &copy_id, tx)),
     );
     copy_item.icon = Some(Rc::new(|| theme::menu_icon(&COPY)));
@@ -57,19 +188,64 @@ fn build_session_menu(
     let reload_id = session_id.to_owned();
     let mut reload_item = Item::new(
         "reload",
-        reload_label,
+        labels.reload,
         screen::action_tx(scope, move |s, tx| {
             launcher::reload_session(s, reload_id.clone(), tx)
         }),
     );
     reload_item.icon = Some(Rc::new(|| theme::menu_icon(&ROTATE_CW)));
-    reload_item.disabled = disabled;
+    reload_item.disabled = reload_disabled;
     reload_item.select_before_close = true;
+
+    let arch_id = session_id.to_owned();
+    let mut archive_item = Item::new(
+        "archive",
+        if archived {
+            labels.restore
+        } else {
+            labels.archive
+        },
+        screen::action_tx(scope, move |s, tx| {
+            session_actions::toggle_archive(s, arch_id.clone(), tx)
+        }),
+    );
+    archive_item.icon = Some(Rc::new(move || {
+        theme::menu_icon(if archived { &ARCHIVE_RESTORE } else { &ARCHIVE })
+    }));
+    archive_item.disabled = archive_disabled;
+    archive_item.select_before_close = true;
+
+    let del_id = session_id.to_owned();
+    let del_label = display_label.to_owned();
+    let del_return = trigger_key;
+    let mut delete_item = Item::new(
+        "delete",
+        labels.delete,
+        screen::action_tx(scope, move |s, tx| {
+            session_actions::request_delete(
+                s,
+                del_id.clone(),
+                del_label.clone(),
+                Some(del_return.clone()),
+                tx,
+            )
+        }),
+    );
+    delete_item.icon = Some(Rc::new(|| theme::menu_icon(&TRASH)));
+    delete_item.disabled = delete_disabled;
+    delete_item.select_before_close = false;
 
     let mut menu = Menu::new(
         &session_menu_key(session_id),
-        more_label,
-        vec![Rc::new(copy_item), Rc::new(reload_item)],
+        labels.more,
+        vec![
+            Rc::new(fav_item),
+            Rc::new(rename_item),
+            Rc::new(copy_item),
+            Rc::new(reload_item),
+            Rc::new(archive_item),
+            Rc::new(delete_item),
+        ],
     );
     let open_id = session_id.to_owned();
     let change_scope = scope.clone();
@@ -280,10 +456,18 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
     let menu_viewport = s.shell.width().max(s.window_size[0]);
     // Resolve localized labels before entering `transcript_rows`: its deferred row builder runs
     // during layout after `strings::with_locale` restores the thread-local locale.
-    let untitled = t("sessionList.session.untitled");
-    let more_label = t("messageItem.actions.more");
-    let copy_label = t("sessionList.actions.copyId.title");
-    let reload_label = t("sessionList.actions.reload.title");
+    let labels = Rc::new(RowLabels {
+        untitled: t("sessionList.session.untitled"),
+        more: t("messageItem.actions.more"),
+        favorite_add: t("sessionList.favorite.add"),
+        favorite_remove: t("sessionList.favorite.remove"),
+        rename: t("sessionList.actions.rename.title"),
+        copy: t("sessionList.actions.copyId.title"),
+        reload: t("sessionList.actions.reload.title"),
+        archive: t("sessionList.actions.archive.title"),
+        restore: t("sessionList.actions.restore.title"),
+        delete: t("sessionList.actions.delete.title"),
+    });
     let active_status = active_session_status(s);
     let row_ids: Rc<Vec<String>> = Rc::new(
         filtered
@@ -292,6 +476,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             .collect(),
     );
     let nav_ids = row_ids.clone();
+    let row_labels = labels.clone();
     let items = layout::transcript_rows(
         count,
         move |s: &State, i| {
@@ -311,44 +496,102 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 return rune::el();
             };
             let title = if session.title.is_empty() {
-                untitled
+                row_labels.untitled
             } else {
                 &session.title
             };
             let id = session.id.clone();
+            let raw_title = session.title.clone();
             let selected = workspace::active_session(s) == Some(id.as_str());
             let row_key = format!("session-{id}");
             let status_badge = selected
                 .then_some(active_status)
                 .flatten()
                 .map(|status| (status, format!("session-status-{id}")));
+            let favorite = session_actions::is_favorite(s, &id);
+            let fav_disabled = session_actions::favorite_disabled(s, &id);
+            let ren_disabled = session_actions::rename_disabled(s, &id);
+            let archived = session_actions::is_archived(s, &id);
+            let arch_disabled = session_actions::archive_disabled(s, &id);
+            let del_disabled = session_actions::delete_disabled(s, &id);
             let (inline_actions, overflow_trigger) = if compact_actions {
                 let menu = build_session_menu(
                     &s.input_scope,
                     &id,
+                    &raw_title,
+                    title,
+                    favorite,
+                    fav_disabled,
+                    ren_disabled,
                     disabled,
+                    archived,
+                    arch_disabled,
+                    del_disabled,
                     touch,
-                    more_label,
-                    copy_label,
-                    reload_label,
+                    &row_labels,
                 );
                 let (trigger, _) = action_menu::view(
                     &l.session_menu,
                     session_menu_state,
                     menu,
-                    theme::overflow_trigger(more_label, touch),
+                    theme::overflow_trigger(row_labels.more, compact_actions),
                     menu_viewport,
                 );
                 (Vec::new(), Some(trigger))
             } else {
+                let fav_id = id.clone();
+                let rename_id = id.clone();
+                let rename_title = raw_title.clone();
+                let rename_key = format!("session-rename-{id}");
+                let rename_return = rename_key.clone();
                 let copy_id = id.clone();
                 let reload_id = id.clone();
+                let arch_id = id.clone();
+                let del_id = id.clone();
+                let del_label = title.to_owned();
+                let del_key = format!("session-delete-{id}");
+                let del_return = del_key.clone();
                 let actions = vec![
+                    theme::row_action(
+                        &format!("session-favorite-{id}"),
+                        if favorite { &STAR_FILLED } else { &STAR },
+                        if favorite {
+                            row_labels.favorite_remove
+                        } else {
+                            row_labels.favorite_add
+                        },
+                        fav_disabled,
+                        if favorite {
+                            RowActionTone::Favorite
+                        } else {
+                            RowActionTone::Default
+                        },
+                        screen::action_tx(&s.input_scope, move |s, tx| {
+                            session_actions::toggle_favorite(s, fav_id.clone(), tx)
+                        }),
+                    ),
+                    theme::row_action(
+                        &rename_key,
+                        &PENCIL,
+                        row_labels.rename,
+                        ren_disabled,
+                        RowActionTone::Default,
+                        screen::action_tx(&s.input_scope, move |s, tx| {
+                            session_actions::open_rename(
+                                s,
+                                rename_id.clone(),
+                                rename_title.clone(),
+                                Some(rename_return.clone()),
+                                tx,
+                            )
+                        }),
+                    ),
                     theme::row_action(
                         &format!("session-copy-{id}"),
                         &COPY,
-                        copy_label,
+                        row_labels.copy,
                         false,
+                        RowActionTone::Default,
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             copy_session_id(s, &copy_id, tx)
                         }),
@@ -356,16 +599,49 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     theme::row_action(
                         &format!("session-reload-{id}"),
                         &ROTATE_CW,
-                        reload_label,
+                        row_labels.reload,
                         disabled,
+                        RowActionTone::Default,
                         screen::action_tx(&s.input_scope, move |s, tx| {
                             launcher::reload_session(s, reload_id.clone(), tx)
+                        }),
+                    ),
+                    theme::row_action(
+                        &format!("session-archive-{id}"),
+                        if archived { &ARCHIVE_RESTORE } else { &ARCHIVE },
+                        if archived {
+                            row_labels.restore
+                        } else {
+                            row_labels.archive
+                        },
+                        arch_disabled,
+                        RowActionTone::Default,
+                        screen::action_tx(&s.input_scope, move |s, tx| {
+                            session_actions::toggle_archive(s, arch_id.clone(), tx)
+                        }),
+                    ),
+                    theme::row_action(
+                        &del_key,
+                        &TRASH,
+                        row_labels.delete,
+                        del_disabled,
+                        RowActionTone::Danger,
+                        screen::action_tx(&s.input_scope, move |s, tx| {
+                            session_actions::request_delete(
+                                s,
+                                del_id.clone(),
+                                del_label.clone(),
+                                Some(del_return.clone()),
+                                tx,
+                            )
                         }),
                     ),
                 ];
                 (actions, None)
             };
-            let reveal_actions = selected || l.focused_session_row.as_deref() == Some(id.as_str());
+            let reveal_actions = selected
+                || s.session_actions.focused_row() == Some(id.as_str())
+                || l.focused_session_row.as_deref() == Some(id.as_str());
             theme::session_row(
                 &row_key,
                 title,
@@ -374,7 +650,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 disabled,
                 i + 1 == count,
                 false,
-                touch,
+                compact_actions,
                 status_badge,
                 inline_actions,
                 overflow_trigger,
@@ -395,7 +671,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         let Some(focused) = tx.focused().map(str::to_owned) else {
             return false;
         };
-        let Some((current_id, part)) = launcher::parse_session_row_focus(&focused) else {
+        let Some((current_id, part)) = parse_row_focus(&focused) else {
             return false;
         };
         let Some(pos) = nav_ids.iter().position(|id| id == current_id) else {
@@ -429,37 +705,43 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             }
             return false;
         }
-        if event.key == forward {
-            let next_key = if compact_actions {
-                matches!(part, SessionRowFocus::Main)
-                    .then(|| format!("session-actions-{current_id}:trigger"))
+        if event.key == forward || event.key == backward {
+            let mut slots: Vec<(RowFocus, String)> =
+                vec![(RowFocus::Main, format!("session-{current_id}"))];
+            if compact_actions {
+                slots.push((
+                    RowFocus::Overflow,
+                    format!("session-actions-{current_id}:trigger"),
+                ));
             } else {
-                match part {
-                    SessionRowFocus::Main => Some(format!("session-copy-{current_id}")),
-                    SessionRowFocus::Copy if !disabled => {
-                        Some(format!("session-reload-{current_id}"))
-                    }
-                    _ => None,
+                if !session_actions::favorite_disabled(s, current_id) {
+                    slots.push((RowFocus::Favorite, format!("session-favorite-{current_id}")));
                 }
-            };
-            if let Some(target) = next_key {
-                tx.focus(target, true);
-                if let Some(l) = s.screen.launcher_mut() {
-                    l.focused_session_row = Some(current_id.to_owned());
+                if !session_actions::rename_disabled(s, current_id) {
+                    slots.push((RowFocus::Rename, format!("session-rename-{current_id}")));
                 }
-                return true;
+                slots.push((RowFocus::Copy, format!("session-copy-{current_id}")));
+                if !disabled {
+                    slots.push((RowFocus::Reload, format!("session-reload-{current_id}")));
+                }
+                if !session_actions::archive_disabled(s, current_id) {
+                    slots.push((RowFocus::Archive, format!("session-archive-{current_id}")));
+                }
+                if !session_actions::delete_disabled(s, current_id) {
+                    slots.push((RowFocus::Delete, format!("session-delete-{current_id}")));
+                }
             }
-            return false;
-        }
-        if event.key == backward {
-            let prev_key = match part {
-                SessionRowFocus::Reload => Some(format!("session-copy-{current_id}")),
-                SessionRowFocus::Copy | SessionRowFocus::Overflow => {
-                    Some(format!("session-{current_id}"))
-                }
-                SessionRowFocus::Main => None,
+            let Some(idx) = slots.iter().position(|(slot, _)| *slot == part) else {
+                return false;
             };
-            if let Some(target) = prev_key {
+            let target = if event.key == forward {
+                slots.get(idx + 1).map(|(_, k)| k.clone())
+            } else {
+                idx.checked_sub(1)
+                    .and_then(|i| slots.get(i))
+                    .map(|(_, k)| k.clone())
+            };
+            if let Some(target) = target {
                 tx.focus(target, true);
                 if let Some(l) = s.screen.launcher_mut() {
                     l.focused_session_row = Some(current_id.to_owned());
@@ -552,20 +834,38 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         .flatten()
         .filter(|id| row_ids.iter().any(|visible| visible == id))
         .and_then(|id| {
+            let (first, linked) = session_rows(l, remote_search);
+            let raw_title = first
+                .iter()
+                .chain(linked.iter())
+                .find(|row| row.id == id)
+                .map(|row| row.title.as_str())
+                .unwrap_or("");
+            let display_label = if raw_title.is_empty() {
+                labels.untitled
+            } else {
+                raw_title
+            };
             let menu = build_session_menu(
                 scope,
                 id,
+                raw_title,
+                display_label,
+                session_actions::is_favorite(s, id),
+                session_actions::favorite_disabled(s, id),
+                session_actions::rename_disabled(s, id),
                 disabled,
+                session_actions::is_archived(s, id),
+                session_actions::archive_disabled(s, id),
+                session_actions::delete_disabled(s, id),
                 touch,
-                more_label,
-                copy_label,
-                reload_label,
+                &labels,
             );
             let (_, surface) = action_menu::view(
                 &l.session_menu,
                 session_menu_state,
                 menu,
-                theme::overflow_trigger(more_label, touch),
+                theme::overflow_trigger(labels.more, compact_actions),
                 menu_viewport,
             );
             surface
@@ -1063,31 +1363,39 @@ mod visual_parity_tests {
             "Right/Left must reach desktop row actions and Down from an action must advance to the next row"
         );
 
-        // Step explicitly onto Copy and Reload to verify focus targets directly.
+        // Step explicitly across all 6 Solid inline actions in order once favorites are ready.
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection =
+                    Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+            }
+            crate::shell::session_actions::fixture_favorites(s, &[]);
+        });
+        settle(&mut rt);
         rt.update(|_, tx| tx.focus("session-session", true));
         settle(&mut rt);
         let right = KeyEvent {
             key: Key::Right,
             mods: Mods::default(),
         };
-        rt.key(right.clone());
-        settle(&mut rt);
-        rt.key_up(right.clone());
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.focused && el.key.as_deref() == Some("session-copy-session")),
-            "Right from a desktop session row must focus Copy ID"
-        );
-        rt.key(right.clone());
-        settle(&mut rt);
-        rt.key_up(right);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.focused && el.key.as_deref() == Some("session-reload-session")),
-            "second Right from a desktop session row must focus Reload"
-        );
+        for expected in [
+            "session-favorite-session",
+            "session-rename-session",
+            "session-copy-session",
+            "session-reload-session",
+            "session-archive-session",
+            "session-delete-session",
+        ] {
+            rt.key(right.clone());
+            settle(&mut rt);
+            rt.key_up(right.clone());
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.focused && el.key.as_deref() == Some(expected)),
+                "Right arrow must reach {expected} in Solid action order"
+            );
+        }
 
         // Phone/floating drawer: Right reaches the overflow trigger, Enter opens the menu,
         // and resizing to docked desktop closes the compact menu cleanly.
@@ -1146,6 +1454,319 @@ mod visual_parity_tests {
         assert!(
             uncertain_rt.find("refresh-sessions").is_some(),
             "Retry button must stay visible while creation_uncertain is set so the user can reconcile"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn session_actions_favorite_rename_archive_and_confirmed_delete_work_end_to_end() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            sync::{Arc, Mutex},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let s = ready_project_state();
+        let project_id = s
+            .screen
+            .launcher()
+            .unwrap()
+            .project
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = format!("http://{}/", listener.local_addr().unwrap());
+        let recorded = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let recorded_srv = recorded.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let srv_pid = project_id.clone();
+
+        let worker = thread::spawn(move || {
+            let fav_get = format!("GET /api/workspaces/{srv_pid}/session-favorites");
+            let fav_put = format!("PUT /api/workspaces/{srv_pid}/session-favorites/");
+            let sess_patch = format!("PATCH /workspaces/{srv_pid}/instance/api/session/");
+            let sess_del = format!("DELETE /workspaces/{srv_pid}/instance/api/session/");
+            let mut fav_rev = 1u64;
+            let mut favs = std::collections::BTreeSet::<String>::new();
+            while !stop_srv.load(std::sync::atomic::Ordering::Relaxed) {
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    let n = match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    buf.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        for line in String::from_utf8_lossy(&buf[..pos]).lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && buf.len() >= end + content_len
+                    {
+                        break;
+                    }
+                }
+                let end = header_end.unwrap_or(buf.len());
+                let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+                let req_line = head.lines().next().unwrap_or("").to_owned();
+                let body = String::from_utf8_lossy(&buf[end..]).into_owned();
+                recorded_srv
+                    .lock()
+                    .unwrap()
+                    .push((req_line.clone(), body.clone()));
+
+                let (status, reason, payload) = if req_line.starts_with(&fav_get) {
+                    let map: serde_json::Map<String, serde_json::Value> = favs
+                        .iter()
+                        .map(|id| (id.clone(), serde_json::json!([])))
+                        .collect();
+                    (
+                        200,
+                        "OK",
+                        serde_json::to_vec(&serde_json::json!({
+                            "source": "test-srv",
+                            "revision": fav_rev,
+                            "records": map
+                        }))
+                        .unwrap(),
+                    )
+                } else if let Some(rest) = req_line.strip_prefix(&fav_put) {
+                    let sid = rest.split_whitespace().next().unwrap_or("");
+                    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    if parsed["favorite"].as_bool() == Some(true) {
+                        favs.insert(sid.to_owned());
+                    } else {
+                        favs.remove(sid);
+                    }
+                    fav_rev += 1;
+                    let map: serde_json::Map<String, serde_json::Value> = favs
+                        .iter()
+                        .map(|id| (id.clone(), serde_json::json!([])))
+                        .collect();
+                    (
+                        200,
+                        "OK",
+                        serde_json::to_vec(&serde_json::json!({
+                            "source": "test-srv",
+                            "revision": fav_rev,
+                            "records": map
+                        }))
+                        .unwrap(),
+                    )
+                } else if req_line.starts_with(&sess_patch) || req_line.starts_with(&sess_del) {
+                    (204, "No Content", Vec::new())
+                } else {
+                    (
+                        200,
+                        "OK",
+                        serde_json::to_vec(&serde_json::json!({ "data": [], "cursor": {} }))
+                            .unwrap(),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&payload);
+            }
+        });
+
+        let mut s = ready_project_state();
+        let backend = crate::backend::Backend::unauthenticated(&addr).unwrap();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend);
+        }
+        let full_english =
+            |s: &State, cx: &mut Cx<State>| strings::with_locale("en", || crate::view(s, cx));
+        let mut rt = Runtime::new(s, full_english, (411.0, 914.0), Env::new(true, 1.0));
+        rt.on_key =
+            Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+        settle(&mut rt);
+
+        let recorded_dbg = recorded.clone();
+        let poll_until = |rt: &mut Runtime<State>, step: &str, pred: &dyn Fn(&State) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                rt.update(|s, tx| {
+                    let _ = crate::shell::session_actions::poll(s, tx);
+                });
+                settle(rt);
+                if pred(&rt.state) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            panic!(
+                "timed out waiting for session action condition at step={step}; recorded={:?}",
+                recorded_dbg.lock().unwrap()
+            );
+        };
+
+        let click_and_poll = |rt: &mut Runtime<State>, key: &str| {
+            click(rt, key);
+            for _ in 0..4 {
+                rt.update(|s, tx| {
+                    let _ = crate::launcher::poll(s, tx);
+                    let _ = crate::shell::session_actions::poll(s, tx);
+                });
+                rt.frame(1.0 / 60.0);
+            }
+        };
+
+        // Open phone floating drawer so the sessions sidebar mounts and loads favorites.
+        click_and_poll(&mut rt, "sessions-panel-toggle");
+        poll_until(&mut rt, "favorites-load", &|s| {
+            !crate::shell::session_actions::favorite_disabled(s, "second")
+        });
+        click_and_poll(&mut rt, "session-actions-second:trigger");
+        for item in [
+            "session-actions-second:item:favorite",
+            "session-actions-second:item:rename",
+            "session-actions-second:item:copy-id",
+            "session-actions-second:item:reload",
+            "session-actions-second:item:archive",
+            "session-actions-second:item:delete",
+        ] {
+            assert!(
+                rt.find(item).is_some(),
+                "session overflow menu must expose {item}"
+            );
+        }
+
+        // 1. Toggle Favorite -> PUT /api/workspaces/project/session-favorites/second
+        click_and_poll(&mut rt, "session-actions-second:item:favorite");
+        poll_until(&mut rt, "favorite-toggle", &|s| {
+            crate::shell::session_actions::is_favorite(s, "second")
+        });
+
+        // 2. Rename -> open modal, edit title, submit PATCH { title }
+        click_and_poll(&mut rt, "session-actions-second:trigger");
+        click_and_poll(&mut rt, "session-actions-second:item:rename");
+        assert!(rt.find("session-rename-dialog").is_some());
+        let select_all = KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                ctrl: !cfg!(target_os = "macos"),
+                cmd: true,
+                logo: cfg!(target_os = "macos"),
+                shift: false,
+                alt: false,
+            },
+        };
+        rt.key(select_all.clone());
+        settle(&mut rt);
+        rt.key_up(select_all);
+        let typed = KeyEvent {
+            key: Key::Text("Renamed Second".into()),
+            mods: Mods::default(),
+        };
+        rt.key(typed.clone());
+        settle(&mut rt);
+        rt.key_up(typed);
+        click_and_poll(&mut rt, "session-rename-confirm");
+        poll_until(&mut rt, "rename-commit", &|s| {
+            !crate::shell::session_actions::is_open(s)
+                && s.screen.launcher().is_some_and(|l| {
+                    l.sessions
+                        .iter()
+                        .any(|r| r.id == "second" && r.title == "Renamed Second")
+                })
+        });
+
+        // 3. Archive -> PATCH { archived: true }
+        click_and_poll(&mut rt, "session-actions-second:trigger");
+        click_and_poll(&mut rt, "session-actions-second:item:archive");
+        poll_until(&mut rt, "archive-toggle", &|s| {
+            crate::shell::session_actions::is_archived(s, "second")
+        });
+
+        // 4. Delete -> confirm dialog with favorite warning, Cancel aborts, Confirm sends DELETE
+        click_and_poll(&mut rt, "session-actions-second:trigger");
+        click_and_poll(&mut rt, "session-actions-second:item:delete");
+        assert!(rt.find("session-delete-dialog").is_some());
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.contains("This also removes any affected favorites"),
+            "deleting a favorited session must display the favorite warning: {tree}"
+        );
+        click_and_poll(&mut rt, "session-delete-cancel");
+        assert!(rt.find("session-delete-dialog").is_none());
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.sessions.iter().any(|r| r.id == "second"))
+        );
+
+        click_and_poll(&mut rt, "session-actions-second:trigger");
+        click_and_poll(&mut rt, "session-actions-second:item:delete");
+        click_and_poll(&mut rt, "session-delete-confirm");
+        poll_until(&mut rt, "delete-confirm", &|s| {
+            s.screen
+                .launcher()
+                .is_some_and(|l| l.sessions.iter().all(|r| r.id != "second"))
+        });
+
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = worker.join();
+
+        let calls = recorded.lock().unwrap();
+        let want_fav = format!("PUT /api/workspaces/{project_id}/session-favorites/second");
+        let want_patch = format!("PATCH /workspaces/{project_id}/instance/api/session/second");
+        let want_del = format!("DELETE /workspaces/{project_id}/instance/api/session/second");
+        assert!(
+            calls
+                .iter()
+                .any(|(line, body)| line.starts_with(&want_fav)
+                    && body.contains("\"favorite\":true")),
+            "expected favorite PUT call, got: {calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|(line, body)| line.starts_with(&want_patch)
+                    && body.contains("\"title\":\"Renamed Second\"")),
+            "expected rename PATCH call, got: {calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|(line, body)| line.starts_with(&want_patch)
+                    && body.contains("\"archived\":true")),
+            "expected archive PATCH call, got: {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|(line, _)| line.starts_with(&want_del)),
+            "expected delete DELETE call, got: {calls:?}"
         );
     }
 }

@@ -76,6 +76,7 @@ struct State {
     shell: Box<shell::Panels>,
     command_palette: Box<shell::command_palette::Palette>,
     tab_rename: Box<shell::tab_rename::Rename>,
+    session_actions: Box<shell::session_actions::Host>,
     temporary: Box<shell::temporary::Host>,
     blank_cleanup: Box<shell::blank_cleanup::Host>,
     workspace_open: Box<shell::workspace_open::Host>,
@@ -165,6 +166,7 @@ fn init() -> State {
         shell: Default::default(),
         command_palette: Default::default(),
         tab_rename: Default::default(),
+        session_actions: Default::default(),
         temporary: Default::default(),
         blank_cleanup: Default::default(),
         workspace_open: Default::default(),
@@ -372,6 +374,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::status_usage::poll(s, now, tx);
     changed |= shell::temporary::poll(s, tx);
     changed |= shell::blank_cleanup::poll(s, tx);
+    changed |= shell::session_actions::poll(s, tx);
     changed |= shell::workspace_open::poll(s);
     #[cfg(target_arch = "wasm32")]
     if s.phase == Phase::WorkspaceMissing && !platform::pairing::required(s) {

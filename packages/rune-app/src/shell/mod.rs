@@ -6,6 +6,7 @@ pub(crate) mod notifications;
 mod panels;
 pub(crate) mod render;
 mod right_panel;
+pub(crate) mod session_actions;
 mod shortcuts;
 pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_sponsor_page};
 mod sidebar;
@@ -269,6 +270,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || temporary::handle_key(s, event, tx)
         || directory_browser::handle_key(s, event, tx)
         || new_instance_launcher::handle_key(s, event, tx)
+        || session_actions::handle_key(s, event, tx)
         || tab_rename::handle_key(s, event, tx)
         || command_palette::handle_key(s, event, tx)
     {

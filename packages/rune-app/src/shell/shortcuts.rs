@@ -40,6 +40,7 @@ pub(super) fn modal_open(s: &State) -> bool {
         || super::temporary::is_open(s)
         || super::directory_browser::is_open(s)
         || super::new_instance_launcher::is_open(s)
+        || super::session_actions::is_open(s)
         || super::tab_rename::is_open(s)
         || super::command_palette::is_open(s)
         || notifications::history_open(s)
@@ -67,6 +68,7 @@ fn any_editor_composing(s: &State) -> bool {
     s.draft.is_composing()
         || super::directory_browser::is_composing(s)
         || super::new_instance_launcher::is_composing(s)
+        || super::session_actions::is_composing(s)
         || super::tab_rename::is_composing(s)
         || super::command_palette::is_composing(s)
         || s.files

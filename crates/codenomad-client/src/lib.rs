@@ -33,6 +33,7 @@ pub mod recovery;
 pub mod runtime;
 pub mod search;
 mod server_path;
+pub mod session_actions;
 pub mod session_cleanup;
 pub mod settings;
 pub use server_path::absolute as absolute_server_path;

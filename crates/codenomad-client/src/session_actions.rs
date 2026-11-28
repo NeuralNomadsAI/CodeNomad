@@ -1,0 +1,337 @@
+//! Native session row actions: workspace favorites, rename, archive/restore, and delete.
+use crate::{
+    backend::{Backend, read_json},
+    catalog::Project,
+    history::{Result, valid_id},
+};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+/// Returns true when a session action HTTP error came from HTTP 401 Unauthorized.
+pub fn is_unauthorized(err: &(dyn std::error::Error + 'static)) -> bool {
+    err.downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        == Some(reqwest::StatusCode::UNAUTHORIZED)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionFavoritesSnapshot {
+    pub source: String,
+    pub revision: u64,
+    pub records: HashSet<String>,
+}
+
+fn parse_favorites_snapshot(value: &Value) -> Result<SessionFavoritesSnapshot> {
+    let source = value["source"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("invalid favorites snapshot source")?;
+    let revision = value["revision"]
+        .as_u64()
+        .ok_or("invalid favorites snapshot revision")?;
+    let map = value["records"]
+        .as_object()
+        .ok_or("invalid favorites snapshot records")?;
+    let mut records = HashSet::with_capacity(map.len());
+    for key in map.keys() {
+        records.insert(key.clone());
+    }
+    Ok(SessionFavoritesSnapshot {
+        source: source.to_owned(),
+        revision,
+        records,
+    })
+}
+
+impl Backend {
+    /// Read workspace session favorites (`GET /api/workspaces/{id}/session-favorites`).
+    pub async fn read_session_favorites(
+        &self,
+        project: &Project,
+        reconcile: bool,
+    ) -> Result<SessionFavoritesSnapshot> {
+        let mut url = format!(
+            "{}api/workspaces/{}/session-favorites",
+            self.base, project.id
+        );
+        if reconcile {
+            url.push_str("?reconcile=1");
+        }
+        let request = self
+            .client
+            .get(url)
+            .header(reqwest::header::CACHE_CONTROL, "no-store");
+        #[cfg(target_arch = "wasm32")]
+        let request = request.fetch_cache_no_store();
+        let response = request.send().await?.error_for_status()?;
+        let body = read_json(response).await?;
+        parse_favorites_snapshot(&body)
+    }
+
+    /// Persist a session favorite toggle (`PUT /api/workspaces/{id}/session-favorites/{session}`).
+    pub async fn save_session_favorite(
+        &self,
+        project: &Project,
+        session_id: &str,
+        favorite: bool,
+    ) -> Result<SessionFavoritesSnapshot> {
+        if !valid_id(session_id) {
+            return Err("invalid session id".into());
+        }
+        let response = self
+            .client
+            .put(format!(
+                "{}api/workspaces/{}/session-favorites/{session_id}",
+                self.base, project.id
+            ))
+            .json(&json!({ "favorite": favorite }))
+            .send()
+            .await?
+            .error_for_status()?;
+        let body = read_json(response).await?;
+        parse_favorites_snapshot(&body)
+    }
+
+    /// Rename a session (`PATCH /workspaces/{id}/instance/api/session/{session}`).
+    pub async fn rename_session(
+        &self,
+        project: &Project,
+        session_id: &str,
+        title: &str,
+    ) -> Result<()> {
+        if !valid_id(session_id) {
+            return Err("invalid session id".into());
+        }
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Err("session title is required".into());
+        }
+        self.client
+            .patch(format!(
+                "{}workspaces/{}/instance/api/session/{session_id}",
+                self.base, project.id
+            ))
+            .json(&json!({ "title": trimmed }))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    /// Archive or restore a session (`PATCH /workspaces/{id}/instance/api/session/{session}`).
+    pub async fn set_session_archived(
+        &self,
+        project: &Project,
+        session_id: &str,
+        archived: bool,
+    ) -> Result<()> {
+        if !valid_id(session_id) {
+            return Err("invalid session id".into());
+        }
+        self.client
+            .patch(format!(
+                "{}workspaces/{}/instance/api/session/{session_id}",
+                self.base, project.id
+            ))
+            .json(&json!({ "archived": archived }))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    /// Delete a session (`DELETE /workspaces/{id}/instance/api/session/{session}`).
+    pub async fn delete_session(&self, project: &Project, session_id: &str) -> Result<()> {
+        if !valid_id(session_id) {
+            return Err("invalid session id".into());
+        }
+        self.client
+            .delete(format!(
+                "{}workspaces/{}/instance/api/session/{session_id}",
+                self.base, project.id
+            ))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    fn read_http_request(stream: &mut std::net::TcpStream) -> (String, String) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let mut header_end = None;
+        let mut content_len = 0usize;
+        loop {
+            let n = stream.read(&mut chunk).unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if header_end.is_none()
+                && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+            {
+                header_end = Some(pos + 4);
+                let headers = String::from_utf8_lossy(&buf[..pos]);
+                for line in headers.lines() {
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.eq_ignore_ascii_case("content-length")
+                    {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            if let Some(end) = header_end
+                && buf.len() >= end + content_len
+            {
+                break;
+            }
+        }
+        let end = header_end.unwrap_or(buf.len());
+        let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+        let req_line = head.lines().next().unwrap_or("").to_owned();
+        let body = String::from_utf8_lossy(&buf[end..]).into_owned();
+        (req_line, body)
+    }
+
+    #[test]
+    fn session_actions_wire_contracts_match_server_rs_and_opencode() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = format!("http://{}/", listener.local_addr().unwrap());
+
+        let expected: Vec<(&str, Option<Value>, u16, Option<Value>)> = vec![
+            (
+                "GET /api/workspaces/ws_1/session-favorites?reconcile=1 HTTP/1.1",
+                None,
+                200,
+                Some(json!({
+                    "source": "srv-a",
+                    "revision": 2,
+                    "records": { "ses_one": [] }
+                })),
+            ),
+            (
+                "PUT /api/workspaces/ws_1/session-favorites/ses_two HTTP/1.1",
+                Some(json!({ "favorite": true })),
+                200,
+                Some(json!({
+                    "source": "srv-a",
+                    "revision": 3,
+                    "records": { "ses_one": [], "ses_two": [] }
+                })),
+            ),
+            (
+                "PATCH /workspaces/ws_1/instance/api/session/ses_two HTTP/1.1",
+                Some(json!({ "title": "Renamed session" })),
+                204,
+                None,
+            ),
+            (
+                "PATCH /workspaces/ws_1/instance/api/session/ses_two HTTP/1.1",
+                Some(json!({ "archived": true })),
+                204,
+                None,
+            ),
+            (
+                "DELETE /workspaces/ws_1/instance/api/session/ses_two HTTP/1.1",
+                None,
+                204,
+                None,
+            ),
+        ];
+
+        let worker = thread::spawn(move || {
+            for (want_line, want_body, status, resp_json) in expected {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out waiting for {want_line}"
+                    );
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(e) => panic!("accept: {e}"),
+                    }
+                };
+                let (req_line, raw_body) = read_http_request(&mut stream);
+                assert_eq!(req_line, want_line);
+                if let Some(expected_body) = want_body {
+                    let parsed: Value = serde_json::from_str(&raw_body).unwrap();
+                    assert_eq!(parsed, expected_body);
+                }
+                let (reason, payload) = match resp_json {
+                    Some(v) => ("OK", serde_json::to_vec(&v).unwrap()),
+                    None => ("No Content", Vec::new()),
+                };
+                let header = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                stream.write_all(header.as_bytes()).unwrap();
+                stream.write_all(&payload).unwrap();
+            }
+        });
+
+        let project = Project {
+            id: "ws_1".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let backend = Backend::unauthenticated(&addr).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let favs = backend
+                .read_session_favorites(&project, true)
+                .await
+                .unwrap();
+            assert_eq!(favs.source, "srv-a");
+            assert_eq!(favs.revision, 2);
+            assert!(favs.records.contains("ses_one"));
+
+            let updated = backend
+                .save_session_favorite(&project, "ses_two", true)
+                .await
+                .unwrap();
+            assert_eq!(updated.revision, 3);
+            assert!(updated.records.contains("ses_two"));
+
+            backend
+                .rename_session(&project, "ses_two", "  Renamed session  ")
+                .await
+                .unwrap();
+            backend
+                .set_session_archived(&project, "ses_two", true)
+                .await
+                .unwrap();
+            backend.delete_session(&project, "ses_two").await.unwrap();
+
+            assert!(
+                backend
+                    .rename_session(&project, "ses_two", "   ")
+                    .await
+                    .is_err()
+            );
+        });
+        worker.join().unwrap();
+    }
+}
