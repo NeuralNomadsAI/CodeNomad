@@ -21,6 +21,7 @@ use std::{
 };
 
 const MAX_ROW_ACTIVITY_PROBES: usize = 8;
+const MAX_CONCURRENT_ROW_ACTIVITY_PROBES: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -365,7 +366,9 @@ impl Panel {
             self.observation.refresh();
             self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
             self.cancel_row_activities();
-            self.row_activity_due = Some(self.now + 0.25);
+            if !self.summaries.is_empty() {
+                self.row_activity_due = Some(self.now + 0.25);
+            }
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
             for kind in KINDS {
@@ -451,8 +454,14 @@ impl Panel {
     }
 
     pub(crate) fn activity_changed(&mut self, now: f64) {
-        if self.visible && self.selected.is_some() {
-            self.observation.invalidate(now);
+        if self.visible {
+            if self.selected.is_some() {
+                self.observation.invalidate(now);
+            }
+            if !self.summaries.is_empty() {
+                self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
+                self.row_activity_due.get_or_insert(now + 1.5);
+            }
             (self.wake)();
         }
     }
@@ -688,6 +697,14 @@ impl Panel {
                     &self.reads,
                     &self.wake,
                 );
+                let coord = snapshot.header.root.coordinator_session_id();
+                if let Some(live) = self.observation.row_activity(coord) {
+                    let entry = (snapshot.header.root.revision, self.row_activity_epoch, live);
+                    if self.row_activities.get(id).map(|(_, _, a)| *a) != Some(live) {
+                        changed = true;
+                    }
+                    self.row_activities.insert(id.clone(), entry);
+                }
             }
         } else if self.reader.is_open()
             && let Some(project) = self
@@ -837,6 +854,7 @@ impl Panel {
                 }
             }
         }
+        let mut row_activity_settled = false;
         while let Ok((id, revision, epoch, result)) = self.row_activity_in.try_recv() {
             if self
                 .row_activity_flights
@@ -849,7 +867,11 @@ impl Panel {
             if let Ok(activity) = result {
                 self.row_activities.insert(id, (revision, epoch, activity));
                 changed = true;
+                row_activity_settled = true;
             }
+        }
+        if row_activity_settled && self.visible {
+            self.sync_row_activities();
         }
         changed | self.poll_control_fields()
     }
@@ -889,14 +911,17 @@ impl Panel {
                     return false;
                 }
                 // A page that does not cover the directory cannot prove a selection is gone.
-                if page.window.end == page.window.total
-                    && self
+                if page.window.end == page.window.total {
+                    if self
                         .selected
                         .as_ref()
                         .is_some_and(|id| !self.summaries.iter().any(|row| &row.id == id))
-                {
-                    self.selected = None;
-                    self.reader.follow_selection(None);
+                    {
+                        self.selected = None;
+                        self.reader.follow_selection(None);
+                    }
+                    self.expanded_missions
+                        .retain(|id| self.summaries.iter().any(|row| &row.id == id));
                 }
                 if self.visible && self.row_activity_due.is_none() {
                     self.row_activity_due = Some(self.now + 0.25);
@@ -928,12 +953,16 @@ impl Panel {
     pub(super) fn select(&mut self, id: &str) {
         if self.selected.as_deref() != Some(id) && self.summaries.iter().any(|row| row.id == id) {
             self.control_fields.cancel();
+            self.cancel_row_activities();
             self.detail.clear();
             self.observation = Observation::default();
             self.expanded_tasks.clear();
             self.selected = Some(id.into());
             self.expanded_missions.insert(id.to_owned());
             self.reader.follow_selection(Some(id));
+            if self.visible {
+                self.row_activity_due = Some(self.now + 0.5);
+            }
         }
     }
 
@@ -958,8 +987,6 @@ impl Panel {
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
         if key == "mission-toolbar-overview" {
             self.selected.is_some()
-        } else if key == "mission-detail-overview" {
-            self.detail.snapshot.is_some()
         } else if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
             self.shown_rows().any(|row| row.id == mission_id)
         } else if let Some(task_id) = key.strip_prefix("mission-task-eye-") {
@@ -1003,16 +1030,30 @@ impl Panel {
         let Some(project) = self.project.clone() else {
             return;
         };
+        let all_active_ids: HashSet<&str> = self
+            .summaries
+            .iter()
+            .filter(|row| {
+                row.status == Status::Active
+                    && !matches!(
+                        row.run_state,
+                        Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
+                    )
+            })
+            .map(|row| row.id.as_str())
+            .collect();
+        self.row_activities
+            .retain(|id, _| all_active_ids.contains(id.as_str()));
+        if self.detail.busy() {
+            self.row_activity_due.get_or_insert(self.now + 0.25);
+            return;
+        }
         let active: Vec<(String, u64, String)> = self
             .summaries
             .iter()
             .filter(|row| {
                 self.selected.as_deref() != Some(row.id.as_str())
-                    && row.status == Status::Active
-                    && !matches!(
-                        row.run_state,
-                        Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
-                    )
+                    && all_active_ids.contains(row.id.as_str())
             })
             .take(MAX_ROW_ACTIVITY_PROBES)
             .map(|row| {
@@ -1023,13 +1064,11 @@ impl Panel {
                 )
             })
             .collect();
-        let active_ids: HashSet<&str> = active.iter().map(|(id, _, _)| id.as_str()).collect();
-        self.row_activities
-            .retain(|id, _| active_ids.contains(id.as_str()));
+        let probe_ids: HashSet<&str> = active.iter().map(|(id, _, _)| id.as_str()).collect();
         let stale_flights: Vec<String> = self
             .row_activity_flights
             .keys()
-            .filter(|id| !active_ids.contains(id.as_str()))
+            .filter(|id| !probe_ids.contains(id.as_str()))
             .cloned()
             .collect();
         for id in stale_flights {
@@ -1039,6 +1078,9 @@ impl Panel {
         }
         let epoch = self.row_activity_epoch;
         for (id, revision, coordinator) in active {
+            if self.row_activity_flights.len() >= MAX_CONCURRENT_ROW_ACTIVITY_PROBES {
+                break;
+            }
             if self
                 .row_activities
                 .get(&id)

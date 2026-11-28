@@ -3,7 +3,7 @@ use super::{
         detail::Snapshot,
         directory::{Panel, title},
         task_rows::{role_label, task_status_meta},
-        view::{status, status_tone},
+        view::mission_status_and_tone,
     },
     BodyStatus, MAX_WHOLE_BODY_UNITS, ReaderTarget, current_task_report, overview_progress,
     sections::{
@@ -224,12 +224,9 @@ fn header_meta(
                             .map(title)
                     })
                     .unwrap_or(t("missions.control.overview"));
-                (
-                    name.to_owned(),
-                    status(root.status, root.run_state).to_owned(),
-                    status_tone(root.status, root.run_state),
-                    None,
-                )
+                let (state_text, state_tone) =
+                    mission_status_and_tone(panel, &root.id, root.status, root.run_state);
+                (name.to_owned(), state_text.to_owned(), state_tone, None)
             } else {
                 let fallback = panel
                     .summaries

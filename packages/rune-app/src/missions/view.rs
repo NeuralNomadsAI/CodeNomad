@@ -62,17 +62,10 @@ pub(crate) fn panel_body<S: 'static>(
         owner,
         scope: ui.scope.clone(),
     };
-    let mut selected_detail = ui.selected.is_some().then(|| {
-        mtheme::selected_detail_shell().child(detail(
-            ui,
-            scoped.clone(),
-            actions,
-            open_task.clone(),
-            on_reader_open,
-        ))
-    });
+    let mut actions = Some(actions);
     let mut list = mtheme::column().role("list").label(heading);
     let mut shown = false;
+    let mut selected_mounted = false;
     for item in ui.shown_rows() {
         shown = true;
         let id = item.id.clone();
@@ -82,7 +75,7 @@ pub(crate) fn panel_body<S: 'static>(
         let name = compact_name.as_ref();
         let selected = ui.selected.as_deref() == Some(&id);
         let (_mark, row_status, row_tone, row_flag, programming) = mission_row_state(ui, item);
-        let leaf = item.task_count.unwrap_or(0) == 0 && programming.is_none();
+        let leaf = item.task_count == Some(0) && programming.is_none();
         let expanded = ui.is_mission_expanded(&id);
         let scoped_row = scoped.clone();
         let scoped_expand = scoped.clone();
@@ -124,9 +117,16 @@ pub(crate) fn panel_body<S: 'static>(
         ));
         if selected
             && (expanded || leaf)
-            && let Some(pane) = selected_detail.take()
+            && let Some(actions) = actions.take()
         {
-            list = list.child(pane);
+            selected_mounted = true;
+            list = list.child(mtheme::selected_detail_shell().child(detail(
+                ui,
+                scoped.clone(),
+                actions,
+                open_task.clone(),
+                on_reader_open,
+            )));
         }
     }
     let mut body = theme::scroll().child(list);
@@ -147,8 +147,18 @@ pub(crate) fn panel_body<S: 'static>(
         .selected
         .as_deref()
         .is_some_and(|sel| ui.shown_rows().any(|row| row.id == sel));
-    if !selected_on_page && let Some(pane) = selected_detail {
-        body = body.child(pane);
+    if !selected_on_page
+        && !selected_mounted
+        && ui.selected.is_some()
+        && let Some(actions) = actions.take()
+    {
+        body = body.child(mtheme::selected_detail_shell().child(detail(
+            ui,
+            scoped.clone(),
+            actions,
+            open_task.clone(),
+            on_reader_open,
+        )));
     }
     body = body.child(super::calendars::view(
         ui,
@@ -167,7 +177,7 @@ pub(crate) fn panel_body<S: 'static>(
             .role("region")
             .label(t("missions.progress.cleanupHistory"))
             .child(shell::panel_title(t("missions.progress.cleanupHistory")).role("heading"));
-        for cleanup in pending_cleanups {
+        for cleanup in &pending_cleanups {
             let counts = catalogue::format(
                 locale(),
                 "missions.cleanup.counts",
@@ -199,7 +209,12 @@ pub(crate) fn panel_body<S: 'static>(
         }
         body = body.child(cleanups);
     }
-    body = body.child(page_footer(ui, scoped.clone(), Kind::Cleanups));
+    if !pending_cleanups.is_empty()
+        || ui.failed(Kind::Cleanups)
+        || (ui.busy(Kind::Cleanups) && !ui.busy(Kind::Summaries))
+    {
+        body = body.child(page_footer(ui, scoped.clone(), Kind::Cleanups));
+    }
     let refresh = scoped.clone();
     let toolbar_scoped = scoped.clone();
     let mut field = layout::hinted_field(&ui.filter, search)
@@ -367,46 +382,10 @@ fn detail<S: 'static>(
         if !header.excerpt.is_empty() {
             result = result.description(&header.excerpt);
         }
-        let name = header
-            .title
-            .as_deref()
-            .filter(|title| !title.is_empty())
-            .or_else(|| {
-                ui.summaries
-                    .iter()
-                    .find(|row| row.id == header.id)
-                    .map(title)
-            })
-            .unwrap_or(t("missions.control.overview"));
-        let overview_open = ui.reader.is_overview_open(&header.id);
-        let overview_owner = owner.clone();
-        let overview_id = header.id.clone();
-        let overview_btn = theme::icon_button(
-            &mtheme::EYE,
-            format!("{} · {name}", t("missionsPanel.overview")),
-            false,
-            Some(overview_open),
-            move |s, tx| {
-                if let Some(panel) = overview_owner.get(s).0 {
-                    let trigger = "mission-detail-overview";
-                    if panel.toggle_overview(&overview_id) {
-                        panel
-                            .reader
-                            .set_return_focus(tx.focused().unwrap_or(trigger).to_owned());
-                        on_reader_open(s, tx);
-                        tx.focus("mission-reader-close", tx.focus_visible());
-                    } else if let Some(back) = panel.reader.take_return_focus() {
-                        tx.focus(back, tx.focus_visible());
-                    }
-                    tx.instant();
-                }
-            },
-        )
-        .key("mission-detail-overview");
         result = result.child(mtheme::detail_bar(
             template_label(header.template()),
             actions,
-            Some(overview_btn),
+            None,
         ));
         if let Some(calendar) = ui
             .calendars
@@ -730,6 +709,22 @@ fn inline_programming_summary(calendar: &CalendarView) -> El {
     )
 }
 
+pub(super) fn mission_status_and_tone(
+    ui: &Panel,
+    id: &str,
+    fallback_status: Status,
+    fallback_run_state: Option<RunState>,
+) -> (&'static str, StatusTone) {
+    if let Some(item) = ui.summaries.iter().find(|row| row.id == id) {
+        let (_, text, tone, _, _) = mission_row_state(ui, item);
+        return (text, tone);
+    }
+    (
+        status(fallback_status, fallback_run_state),
+        status_tone(fallback_status, fallback_run_state),
+    )
+}
+
 pub(super) fn status(status: Status, run_state: Option<RunState>) -> &'static str {
     t(match (status, run_state) {
         (Status::Completed, _) => "missions.control.status.completed",
@@ -754,11 +749,5 @@ pub(super) fn status_tone(status: Status, run_state: Option<RunState>) -> Status
 }
 
 pub(super) fn template_label(template: Template) -> &'static str {
-    t(match template {
-        Template::Custom => "missions.control.template.custom",
-        Template::Debug => "missions.control.template.debug",
-        Template::Wayfinder => "missions.control.template.wayfinder",
-        Template::Delivery => "missions.control.template.delivery",
-        Template::Compare => "missions.control.template.compare",
-    })
+    t(cal_summary::template_label_key(template))
 }

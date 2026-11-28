@@ -285,7 +285,8 @@ fn mission_row_chevron_toggles_expansion_and_omits_settled_cleanups() {
     let mut state = panel();
     let mut with_tasks = summary("a", "Alpha");
     with_tasks.task_count = Some(3);
-    let leaf = summary("b", "Beta");
+    let mut leaf = summary("b", "Beta");
+    leaf.task_count = Some(0);
     assert!(state.accept(
         Kind::Summaries,
         Read::Refresh,
@@ -537,4 +538,168 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     assert!(!ctrl_tree.contains("control.receipts"));
     assert!(!ctrl_tree.contains("control.pending"));
     assert!(!ctrl_tree.contains("Read recorded fields"));
+}
+
+#[test]
+fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_selection_refresh() {
+    use crate::files::test_http::Http;
+    use crate::missions::{panel as view, view::mission_status_and_tone};
+    use codenomad_client::missions::{RunState, content_digest};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    rt_io.block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.workspace = "fixture".into();
+        let woken = Arc::new(AtomicBool::new(false));
+        let wake_flag = woken.clone();
+        let mut state = Panel::new(
+            backend,
+            Some("project".into()),
+            Reads::default(),
+            Arc::new(move || wake_flag.store(true, Ordering::Relaxed)),
+        );
+        state.visible = true;
+        state.supported = Some(true);
+
+        let mut interrupted = summary("m-int", "Backlog #10");
+        interrupted.status = Status::Active;
+        interrupted.run_state = Some(RunState::Running);
+        interrupted.revision = 5;
+        interrupted.task_count = Some(4);
+        assert!(state.accept(
+            Kind::Summaries,
+            Read::Refresh,
+            page("project", "first", 0, 1, vec![interrupted]),
+        ));
+
+        let mut tx = rune::Tx::default();
+        // Arm and fire the passive row-activity probe without selecting `m-int`.
+        state.refresh_when_due(0.30, &mut tx);
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("POST /api/workspaces/fixture/missions/panel-page "),
+            "unexpected request: {}",
+            req.header
+        );
+        assert_eq!(req.body["source"], "activity");
+        assert_eq!(req.body["missionID"], "m-int");
+
+        let obs = json!({
+            "context": {
+                "id": "m-int",
+                "projectID": "project",
+                "revision": 5,
+                "status": "active",
+                "coordinatorSessionId": "ses_fixture",
+                "actors": [{
+                    "sessionId": "ses_fixture",
+                    "title": "Coordinator",
+                    "location": {"directory": "/fixture"},
+                    "reportOwed": true,
+                    "callOpen": false
+                }],
+                "actorPage": {"order": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "offset": 0, "end": 1, "total": 1},
+                "discardedEvents": 0,
+                "controlUnavailable": false,
+                "notificationUnavailable": false,
+                "cleanupUnavailable": false
+            },
+            "coverage": "observed",
+            "requests": {"state": "observed", "items": []},
+            "activity": {
+                "actors": [{"sessionId": "ses_fixture", "state": "idle-without-report"}],
+                "family": {"state": "observed", "members": []}
+            }
+        })
+        .to_string();
+        let digest = content_digest(&format!("[{obs}]"));
+        woken.store(false, Ordering::Relaxed);
+        req.reply(
+            200,
+            json!({
+                "available": true,
+                "version": 1,
+                "projectID": "project",
+                "source": "activity",
+                "missionID": "m-int",
+                "revision": 5,
+                "phase": "observed",
+                "observedAt": 100,
+                "discardedEvents": 0,
+                "controlUnavailable": false,
+                "notificationUnavailable": false,
+                "cleanupUnavailable": false,
+                "page": {
+                    "digest": digest,
+                    "total": 1,
+                    "pieces": [{"index": 0, "offset": 0, "characters": obs.encode_utf16().count(), "text": obs}]
+                }
+            }),
+        )
+        .await;
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !woken.load(Ordering::Relaxed) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(state.poll(), "passive activity completion must wake and settle");
+
+        fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if tree["key"] == key {
+                Some(tree)
+            } else {
+                tree["children"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|child| find_key(child, key))
+            }
+        }
+
+        // Before selection: unselected row already shows Interrupted.
+        let mut rt = Runtime::new(
+            (state, TextEdit::new("")),
+            |s, _| {
+                crate::strings::with_locale("en", || {
+                    view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+                })
+            },
+            (360.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let before_tree = rt.accessibility_json();
+        assert_eq!(
+            find_key(&before_tree, "mission-row-m-int").unwrap()["description"],
+            "Interrupted"
+        );
+
+        // Selecting the mission and running sync_row_activities must preserve Interrupted
+        // while the selected mission's detail and observation reads are still in flight.
+        rt.state.0.select("m-int");
+        rt.state.0.sync_row_activities();
+        rt.frame(0.05);
+        let after_tree = rt.accessibility_json();
+        assert_eq!(
+            find_key(&after_tree, "mission-row-m-int").unwrap()["description"],
+            "Interrupted"
+        );
+        crate::strings::with_locale("en", || {
+            let (reader_label, reader_tone) = mission_status_and_tone(
+                &rt.state.0,
+                "m-int",
+                Status::Active,
+                Some(RunState::Running),
+            );
+            assert_eq!(reader_label, "Interrupted");
+            assert_eq!(reader_tone, rune_theme_codenomad::missions::StatusTone::Paused);
+        });
+    });
 }

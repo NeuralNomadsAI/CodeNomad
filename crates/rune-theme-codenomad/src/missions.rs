@@ -324,13 +324,13 @@ pub fn row_chevron<S: 'static>(
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
+    let action = Rc::new(on_toggle);
+    let press = action.clone();
     let glyph = if expanded {
         &CHEVRON_DOWN
     } else {
         &CHEVRON_RIGHT
     };
-    let action = Rc::new(on_toggle);
-    let press = action.clone();
     row()
         .w(CHEVRON_SLOT_WIDTH)
         .h(TOOLBAR_BUTTON_SIZE)
@@ -338,6 +338,7 @@ pub fn row_chevron<S: 'static>(
         .role("button")
         .label(label)
         .help(label)
+        .expanded(expanded)
         .hover(t.color("surface-hover-overlay"))
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(layout::enter_action(action))
@@ -432,6 +433,7 @@ pub fn mission_row<S: 'static>(
         .label(title)
         .description(description)
         .help(help_text)
+        .focus_selected(selected)
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(layout::enter_action(action))
         .key(select_key)
