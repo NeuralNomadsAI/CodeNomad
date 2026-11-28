@@ -15,6 +15,42 @@ pub const PROMPT_CONNECT_TIMEOUT: Duration = REQUEST_TIMEOUT;
 #[cfg(not(target_arch = "wasm32"))]
 pub const PROMPT_IDLE_TIMEOUT: Duration = Duration::from_secs(330);
 const MAX_TRACKED_DROPS: usize = 64;
+const MAX_TRACKED_TIMESTAMPS: usize = 4096;
+
+#[derive(Default)]
+struct MessageTimestamps {
+    values: std::collections::HashMap<(String, String), u64>,
+    order: std::collections::VecDeque<(String, String)>,
+}
+
+impl MessageTimestamps {
+    fn record(&mut self, session: &str, message_id: &str, created_ms: u64, overwrite: bool) {
+        if created_ms == 0 || message_id.is_empty() {
+            return;
+        }
+        let key = (session.to_owned(), message_id.to_owned());
+        if let Some(existing) = self.values.get_mut(&key) {
+            if overwrite {
+                *existing = created_ms;
+            }
+            return;
+        }
+        while self.values.len() >= MAX_TRACKED_TIMESTAMPS {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.values.remove(&oldest);
+        }
+        self.values.insert(key.clone(), created_ms);
+        self.order.push_back(key);
+    }
+
+    fn get(&self, session: &str, message_id: &str) -> Option<u64> {
+        self.values
+            .get(&(session.to_owned(), message_id.to_owned()))
+            .copied()
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 struct PromptTransport {
@@ -32,6 +68,7 @@ struct CapabilityState {
     probe_seq: AtomicU64,
     stream_drop_epoch: AtomicU64,
     attested_drop_epoch: AtomicU64,
+    message_timestamps: Mutex<MessageTimestamps>,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
 }
@@ -223,12 +260,38 @@ impl Http {
                 probe_seq: AtomicU64::new(0),
                 stream_drop_epoch: AtomicU64::new(0),
                 attested_drop_epoch: AtomicU64::new(0),
+                message_timestamps: Mutex::new(MessageTimestamps::default()),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
             }),
             Arc::default(),
         )
     }
+    pub(crate) fn record_message_created(&self, session: &str, message_id: &str, created_ms: u64) {
+        if let Ok(mut table) = self.6.message_timestamps.lock() {
+            table.record(session, message_id, created_ms, true);
+        }
+    }
+
+    pub(crate) fn record_message_created_if_absent(
+        &self,
+        session: &str,
+        message_id: &str,
+        created_ms: u64,
+    ) {
+        if let Ok(mut table) = self.6.message_timestamps.lock() {
+            table.record(session, message_id, created_ms, false);
+        }
+    }
+
+    pub(crate) fn message_created(&self, session: &str, message_id: &str) -> Option<u64> {
+        self.6
+            .message_timestamps
+            .lock()
+            .ok()
+            .and_then(|table| table.get(session, message_id))
+    }
+
     pub fn new() -> Result<Self> {
         #[cfg(not(target_arch = "wasm32"))]
         {

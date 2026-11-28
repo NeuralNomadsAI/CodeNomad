@@ -104,6 +104,8 @@ pub(crate) struct Timeline {
     outline_error: bool,
     jump: navigation::Navigation,
     scroll: Rc<Cell<view::Scroll>>,
+    scroll_edges: (bool, bool, bool),
+    scroll_seen_messages: usize,
     rail_bounds: RailBounds,
     resident: Vec<(String, Vec<Marker>)>,
     detached: bool,

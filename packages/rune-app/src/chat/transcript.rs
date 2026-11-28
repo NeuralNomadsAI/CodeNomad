@@ -104,6 +104,82 @@ pub fn message(s: &State, i: usize) -> El {
     message_with_groups(s, i, &Groups::project(s))
 }
 
+fn message_timestamp(s: &State, m: &crate::Message) -> Option<String> {
+    let created_ms = s
+        .transcript_display
+        .messages
+        .backend()
+        .and_then(|backend| backend.message_created(&m.id))
+        .or_else(|| {
+            m.parts.iter().find_map(|part| match part {
+                Part::Tool(tool) => tool.message_created,
+                _ => None,
+            })
+        })?;
+    format_message_timestamp(created_ms as f64, locale())
+}
+
+// Matches Solid's message-item.tsx Date.toLocaleString(locale, { year: "numeric", month: "2-digit",
+// day: "2-digit", hour: "2-digit", minute: "2-digit" }).
+pub(super) fn format_message_timestamp(millis: f64, locale: &str) -> Option<String> {
+    let millis = (millis != 0.0 && millis.abs() <= 8.64e15).then_some(millis)?;
+    format_local_timestamp(millis, locale)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn format_local_timestamp(millis: f64, locale: &str) -> Option<String> {
+    use js_sys::{Array, Intl, Object, Reflect};
+    use wasm_bindgen::JsValue;
+    let options = Object::new();
+    for (key, value) in [
+        ("year", "numeric"),
+        ("month", "2-digit"),
+        ("day", "2-digit"),
+        ("hour", "2-digit"),
+        ("minute", "2-digit"),
+    ] {
+        Reflect::set(&options, &key.into(), &value.into()).ok()?;
+    }
+    let locales = Array::of1(&JsValue::from_str(locale));
+    Intl::DateTimeFormat::new(&locales, &options)
+        .format()
+        .call1(&JsValue::UNDEFINED, &millis.into())
+        .ok()?
+        .as_string()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn format_local_timestamp(millis: f64, locale: &str) -> Option<String> {
+    let local = codenomad_host_process::local_clock((millis / 1000.0).floor() as i64)?;
+    Some(format_civil_timestamp(local, locale))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn format_civil_timestamp(local: (i32, i32, i32, i32, i32), locale: &str) -> String {
+    let (year, month, day, hour, minute) = local;
+    match locale {
+        "en" => format!(
+            "{month:02}/{day:02}/{year:04}, {:02}:{minute:02} {}",
+            (hour + 11) % 12 + 1,
+            if hour < 12 { "AM" } else { "PM" }
+        ),
+        "es" => format!("{day:02}/{month:02}/{year:04}, {hour:02}:{minute:02}"),
+        "fr" => format!("{day:02}/{month:02}/{year:04} {hour:02}:{minute:02}"),
+        "ru" | "he" | "de" => format!("{day:02}.{month:02}.{year:04}, {hour:02}:{minute:02}"),
+        "tr" => format!("{day:02}.{month:02}.{year:04} {hour:02}:{minute:02}"),
+        "ja" | "zh-Hans" => format!("{year:04}/{month:02}/{day:02} {hour:02}:{minute:02}"),
+        "ne" => format!("{year:04}-{month:02}-{day:02}, {hour:02}:{minute:02}")
+            .chars()
+            .map(|ch| {
+                ch.to_digit(10)
+                    .and_then(|digit| char::from_u32('०' as u32 + digit))
+                    .unwrap_or(ch)
+            })
+            .collect(),
+        _ => format!("{day:02}/{month:02}/{year:04} {hour:02}:{minute:02}"),
+    }
+}
+
 fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
     let m = &s.messages[i];
     if let Some(context) = context::view(s, m) {
@@ -126,6 +202,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
             .map(|block| block.marker)
     };
     let is_user = m.role == "user";
+    let timestamp = message_timestamp(s, m);
     let header = transcript::message_header(
         is_user,
         t(if is_user {
@@ -133,7 +210,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
         } else {
             "messageItem.speaker.assistant"
         }),
-        None,
+        timestamp.as_deref(),
         super::message_actions::actions(s, m),
     );
     let mut view = transcript::message_card(m.id.clone(), is_user, header);
@@ -312,5 +389,103 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
         col().key(m.id.clone())
     } else {
         view
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn message_timestamp_matches_solid_intl_in_all_app_locales() {
+    let midnight = (2026, 1, 5, 0, 7);
+    let morning = (2026, 3, 9, 8, 5);
+    let noon = (2026, 6, 15, 12, 0);
+    let evening = (2026, 11, 28, 17, 37);
+    for (locale, m0, m1, m2, m3) in [
+        (
+            "en",
+            "01/05/2026, 12:07 AM",
+            "03/09/2026, 08:05 AM",
+            "06/15/2026, 12:00 PM",
+            "11/28/2026, 05:37 PM",
+        ),
+        (
+            "es",
+            "05/01/2026, 00:07",
+            "09/03/2026, 08:05",
+            "15/06/2026, 12:00",
+            "28/11/2026, 17:37",
+        ),
+        (
+            "fr",
+            "05/01/2026 00:07",
+            "09/03/2026 08:05",
+            "15/06/2026 12:00",
+            "28/11/2026 17:37",
+        ),
+        (
+            "ru",
+            "05.01.2026, 00:07",
+            "09.03.2026, 08:05",
+            "15.06.2026, 12:00",
+            "28.11.2026, 17:37",
+        ),
+        (
+            "ja",
+            "2026/01/05 00:07",
+            "2026/03/09 08:05",
+            "2026/06/15 12:00",
+            "2026/11/28 17:37",
+        ),
+        (
+            "zh-Hans",
+            "2026/01/05 00:07",
+            "2026/03/09 08:05",
+            "2026/06/15 12:00",
+            "2026/11/28 17:37",
+        ),
+        (
+            "he",
+            "05.01.2026, 00:07",
+            "09.03.2026, 08:05",
+            "15.06.2026, 12:00",
+            "28.11.2026, 17:37",
+        ),
+        (
+            "de",
+            "05.01.2026, 00:07",
+            "09.03.2026, 08:05",
+            "15.06.2026, 12:00",
+            "28.11.2026, 17:37",
+        ),
+        (
+            "tr",
+            "05.01.2026 00:07",
+            "09.03.2026 08:05",
+            "15.06.2026 12:00",
+            "28.11.2026 17:37",
+        ),
+        (
+            "ne",
+            "२०२६-०१-०५, ००:०७",
+            "२०२६-०३-०९, ०८:०५",
+            "२०२६-०६-१५, १२:००",
+            "२०२६-११-२८, १७:३७",
+        ),
+    ] {
+        assert_eq!(
+            format_civil_timestamp(midnight, locale),
+            m0,
+            "{locale} midnight"
+        );
+        assert_eq!(
+            format_civil_timestamp(morning, locale),
+            m1,
+            "{locale} morning"
+        );
+        assert_eq!(format_civil_timestamp(noon, locale), m2, "{locale} noon");
+        assert_eq!(
+            format_civil_timestamp(evening, locale),
+            m3,
+            "{locale} evening"
+        );
     }
 }

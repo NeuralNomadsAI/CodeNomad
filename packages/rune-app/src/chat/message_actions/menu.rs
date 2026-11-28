@@ -53,56 +53,78 @@ fn copy(s: &State, id: &str) -> impl Fn(&mut State, &mut Tx) + 'static {
     })
 }
 
-fn controls(s: &State, message: &Message) -> Option<Rc<Menu<State>>> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionKind {
+    Copy,
+    Fork,
+    Revert,
+    Prune,
+}
+
+struct ActionEntry {
+    kind: ActionKind,
+    menu_key: &'static str,
+    inline_key: String,
+    label: &'static str,
+    description: Option<&'static str>,
+    disabled: bool,
+    press: Rc<dyn Fn(&mut State, &mut Tx)>,
+}
+
+fn entries(s: &State, message: &Message) -> Vec<ActionEntry> {
     let owner = &s.transcript_display.messages;
     let user = message.role == "user";
     let eligible = user || message.role == "assistant" && message.completed;
     let id = &message.id;
-    let mut items = Vec::new();
+    let mut actions = Vec::new();
     if !message.body.trim().is_empty() {
-        items.push(Rc::new(Item::new(
-            "copy",
-            t("messageItem.actions.copy"),
-            copy(s, id),
-        )));
+        actions.push(ActionEntry {
+            kind: ActionKind::Copy,
+            menu_key: "copy",
+            inline_key: format!("copy-message-{id}"),
+            label: t("messageItem.actions.copy"),
+            description: None,
+            disabled: false,
+            press: Rc::new(copy(s, id)),
+        });
     }
     if eligible && owner.backend.is_some() {
-        let mut fork = Item::new(
-            "fork",
-            t("messageItem.actions.forkTitle"),
-            screen::action_tx(&s.input_scope, {
-                let id = id.clone();
-                move |s, _| {
-                    if lookup(s, &id).is_some_and(|row| row.role == "user" || row.completed) {
-                        start(s, Intent::Fork(id.clone()));
-                    }
+        let id_owned = id.clone();
+        actions.push(ActionEntry {
+            kind: ActionKind::Fork,
+            menu_key: "fork",
+            inline_key: format!("fork-message-{id}"),
+            label: t("messageItem.actions.forkTitle"),
+            description: None,
+            disabled: !available(s) || !crate::launcher::can_change_session(s),
+            press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
+                if lookup(s, &id_owned).is_some_and(|row| row.role == "user" || row.completed) {
+                    start(s, Intent::Fork(id_owned.clone()));
                 }
-            }),
-        );
-        fork.disabled = !available(s) || !crate::launcher::can_change_session(s);
-        items.push(Rc::new(fork));
+            })),
+        });
     }
     if user && owner.backend.is_some() {
-        let mut edit = Item::new(
-            "revert",
-            t("messageItem.actions.revertTitle"),
-            screen::action_tx(&s.input_scope, {
-                let id = id.clone();
-                move |s, _| {
-                    if let Some(row) = lookup(s, &id).filter(|row| row.role == "user") {
-                        start(
-                            s,
-                            Intent::Edit {
-                                id: id.clone(),
-                                text: row.body.clone(),
-                            },
-                        );
-                    }
+        let id_owned = id.clone();
+        actions.push(ActionEntry {
+            kind: ActionKind::Revert,
+            menu_key: "revert",
+            inline_key: format!("revert-message-{id}"),
+            label: t("messageItem.actions.revertTitle"),
+            description: None,
+            disabled: !available(s) || !empty_draft(s),
+            press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
+                if let Some(row) = lookup(s, &id_owned).filter(|row| row.role == "user") {
+                    start(
+                        s,
+                        Intent::Edit {
+                            id: id_owned.clone(),
+                            text: row.body.clone(),
+                        },
+                    );
                 }
-            }),
-        );
-        edit.disabled = !available(s) || !empty_draft(s);
-        items.push(Rc::new(edit));
+            })),
+        });
     }
     if eligible
         && !user
@@ -111,33 +133,69 @@ fn controls(s: &State, message: &Message) -> Option<Rc<Menu<State>>> {
             .iter()
             .any(|part| matches!(part, Part::Tool(_) | Part::Reasoning(_)))
     {
-        let mut prune = Item::new(
-            "delete-technical-parts",
-            t("messageItem.actions.deleteTechnicalParts"),
-            screen::action_tx(&s.input_scope, {
-                let id = id.clone();
-                move |s, _| {
-                    if lookup(s, &id).is_some_and(|row| row.role == "assistant" && row.completed) {
-                        start(s, Intent::PreviewPrune(id.clone()));
-                    }
+        let id_owned = id.clone();
+        actions.push(ActionEntry {
+            kind: ActionKind::Prune,
+            menu_key: "delete-technical-parts",
+            inline_key: format!("prune-message-{id}"),
+            label: t("messageItem.actions.deleteTechnicalParts"),
+            description: owner
+                .backend
+                .is_none()
+                .then(|| t("history.sessionUnavailable")),
+            disabled: !available(s) || owner.backend.is_none(),
+            press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
+                if lookup(s, &id_owned).is_some_and(|row| row.role == "assistant" && row.completed)
+                {
+                    start(s, Intent::PreviewPrune(id_owned.clone()));
                 }
-            }),
-        );
-        prune.disabled = !available(s) || owner.backend.is_none();
-        if owner.backend.is_none() {
-            prune.description = Some(t("history.sessionUnavailable").into());
-        }
-        items.push(Rc::new(prune));
+            })),
+        });
     }
-    if items.is_empty() || items.len() == 1 && items[0].key == "copy" {
+    actions
+}
+
+fn inline_button(entry: ActionEntry) -> El {
+    let press = entry.press;
+    let button = match entry.kind {
+        ActionKind::Copy => transcript::copy_action(entry.label, move |s, tx| press(s, tx)),
+        ActionKind::Fork => {
+            transcript::fork_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
+        }
+        ActionKind::Revert => {
+            transcript::revert_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
+        }
+        ActionKind::Prune => transcript::prune_action(
+            entry.label,
+            entry.description,
+            entry.disabled,
+            move |s, tx| press(s, tx),
+        ),
+    };
+    button.key(entry.inline_key)
+}
+
+fn controls(s: &State, message: &Message) -> Option<Rc<Menu<State>>> {
+    let actions = entries(s, message);
+    if actions.is_empty() || actions.len() == 1 && actions[0].kind == ActionKind::Copy {
         return None;
     }
+    let items: Vec<Rc<Item<State>>> = actions
+        .into_iter()
+        .map(|entry| {
+            let press = entry.press;
+            let mut item = Item::new(entry.menu_key, entry.label, move |s, tx| press(s, tx));
+            item.disabled = entry.disabled;
+            item.description = entry.description.map(Into::into);
+            Rc::new(item)
+        })
+        .collect();
+    let id = message.id.clone();
     let mut menu = Menu::new(
         &format!("message-actions-{id}"),
         t("messageItem.actions.more"),
         items,
     );
-    let id = id.clone();
     let scope = s.input_scope.clone();
     menu.on_open_change = Some(Rc::new(move |s, open, _| {
         if s.current_scope(&scope) {
@@ -158,28 +216,28 @@ fn parts(s: &State, menu: Rc<Menu<State>>) -> (El, Option<El>) {
     )
 }
 
+fn is_narrow(s: &State) -> bool {
+    !transcript::inline_actions_fit(s.tool_diff_preferences.history_bounds.get()[2])
+}
+
 pub(in crate::chat) fn actions(s: &State, message: &Message) -> Vec<El> {
-    let id = &message.id;
-    let mut buttons = Vec::new();
-    if !message.body.trim().is_empty() {
-        buttons.push(
-            transcript::copy_action(t("messageItem.actions.copy"), copy(s, id))
-                .key(format!("copy-message-{id}")),
-        );
+    if is_narrow(s) {
+        if let Some(menu) = controls(s, message) {
+            return vec![parts(s, menu).0];
+        }
+        return entries(s, message).into_iter().map(inline_button).collect();
     }
-    if let Some(menu) = controls(s, message) {
-        buttons.push(parts(s, menu).0);
-    }
-    buttons
+    entries(s, message).into_iter().map(inline_button).collect()
 }
 
 pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     let owner = &s.transcript_display.messages;
-    if let Some(menu) = owner
-        .open_menu
-        .as_deref()
-        .and_then(|id| lookup(s, id))
-        .and_then(|row| controls(s, row))
+    if is_narrow(s)
+        && let Some(menu) = owner
+            .open_menu
+            .as_deref()
+            .and_then(|id| lookup(s, id))
+            .and_then(|row| controls(s, row))
         && let Some(popup) = parts(s, menu).1
     {
         layers.push(popup);
@@ -236,7 +294,7 @@ pub(in crate::chat) fn restore(s: &State) -> impl Iterator<Item = El> {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(id) = s.transcript_display.messages.open_menu.clone()
-        && lookup(s, &id).is_none()
+        && (!is_narrow(s) || lookup(s, &id).is_none())
     {
         action_menu::clear(s, at, &format!("message-actions-{id}"), tx);
         s.transcript_display.messages.open_menu = None;

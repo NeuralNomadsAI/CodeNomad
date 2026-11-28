@@ -764,6 +764,13 @@ fn drain_chat(
                 authoritative,
                 fence,
             } => {
+                if authoritative && let Some(backend) = s.transcript_display.messages.backend() {
+                    for item in &items {
+                        if let Some(created) = item.created.filter(|ms| *ms > 0) {
+                            backend.record_message_created_if_absent(&item.id, created);
+                        }
+                    }
+                }
                 if !authoritative || !chat::queue::receive_authoritative(s, items, fence) {
                     continue;
                 }
@@ -772,6 +779,12 @@ fn drain_chat(
                 let mut local_changed = false;
                 match &delta {
                     codenomad_client::inbox::InboxDelta::Upsert(item) => {
+                        if let (Some(backend), Some(created)) = (
+                            s.transcript_display.messages.backend(),
+                            item.created.filter(|ms| *ms > 0),
+                        ) {
+                            backend.record_message_created_if_absent(&item.id, created);
+                        }
                         local_changed |= composer::confirm_unconfirmed_id(s, &item.id);
                         if s.composer.is_optimistic(&item.id) {
                             s.composer.clear_optimistic(Some(&item.id));

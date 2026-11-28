@@ -273,28 +273,58 @@ impl Backend {
             .as_bool()
             .ok_or_else(|| "Invalid authentication status".into())
     }
+    pub fn record_message_created(&self, message_id: &str, created_ms: u64) {
+        self.client
+            .record_message_created(&self.session, message_id, created_ms);
+    }
+
+    pub fn record_message_created_if_absent(&self, message_id: &str, created_ms: u64) {
+        self.client
+            .record_message_created_if_absent(&self.session, message_id, created_ms);
+    }
+
+    pub fn message_created(&self, message_id: &str) -> Option<u64> {
+        self.client.message_created(&self.session, message_id)
+    }
+
+    fn current_unix_ms() -> Option<u64> {
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .filter(|ms| *ms > 0)
+    }
+
     pub async fn page(&self, target: Value) -> Result<Page> {
         // Match the broker's window envelope; other endpoints retain their own limits.
-        history::decode_target(
-            read_json_limited(
-                self.client
-                    .post(format!(
-                        "{}api/workspaces/{}/session-history/window",
-                        self.base, self.workspace
-                    ))
-                    .header(
-                        "x-codenomad-user-files",
-                        crate::attachments::USER_FILES_REFERENCE,
-                    )
-                    .json(&json!({"sessionID":self.session,"target":target}))
-                    .send()
-                    .await?
-                    .error_for_status()?,
-                history::WINDOW_BYTES,
-            )
-            .await?,
-            &target,
+        let value = read_json_limited(
+            self.client
+                .post(format!(
+                    "{}api/workspaces/{}/session-history/window",
+                    self.base, self.workspace
+                ))
+                .header(
+                    "x-codenomad-user-files",
+                    crate::attachments::USER_FILES_REFERENCE,
+                )
+                .json(&json!({"sessionID":self.session,"target":target}))
+                .send()
+                .await?
+                .error_for_status()?,
+            history::WINDOW_BYTES,
         )
+        .await?;
+        if let Some(rows) = value["messages"].as_array() {
+            for row in rows {
+                if let (Some(id), Some(created)) = (
+                    row["id"].as_str().filter(|id| history::valid_id(id)),
+                    row["time"]["created"].as_u64().filter(|ms| *ms > 0),
+                ) {
+                    self.record_message_created(id, created);
+                }
+            }
+        }
+        history::decode_target(value, &target)
     }
     pub(crate) async fn page_raw_tools(
         &self,
@@ -400,6 +430,12 @@ impl Backend {
         if self.client.server_identity_mismatch() {
             return Err(crate::prompt::PromptError::Rejected.into());
         }
+        if let (Some(id), Some(now)) = (
+            attempted_id.filter(|id| history::valid_id(id)),
+            Self::current_unix_ms(),
+        ) {
+            self.record_message_created_if_absent(id, now);
+        }
         let url = format!(
             "{}workspaces/{}/instance/api/session/{}/prompt",
             self.base, self.workspace, self.session
@@ -470,6 +506,15 @@ impl Backend {
         }
         .filter(|id| history::valid_id(id))
         .ok_or("prompt acknowledgement has no valid identity")?;
+        if let Some(created) = native["time"]["created"]
+            .as_u64()
+            .or_else(|| native["created"].as_u64())
+            .filter(|ms| *ms > 0)
+        {
+            self.record_message_created(id, created);
+        } else if let Some(now) = Self::current_unix_ms() {
+            self.record_message_created_if_absent(id, now);
+        }
         Ok(crate::prompt::Acknowledgement { id: id.into() })
     }
     async fn read_running(&self, page: &mut Page) -> Result<()> {

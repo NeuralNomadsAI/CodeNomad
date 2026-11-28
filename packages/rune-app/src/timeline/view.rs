@@ -44,6 +44,22 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     let edge = position.edge.take();
     let direction = position.direction.take();
     scroll.set(position);
+    let msg_count = s.messages.len();
+    let prev_seen = s.transcript_display.timeline.scroll_seen_messages;
+    s.transcript_display.timeline.scroll_seen_messages = msg_count;
+    let next_edges = if msg_count == 0 {
+        (false, false, false)
+    } else if prev_seen == 0 {
+        // Wait one layout pass after messages first populate so viewport/max reflect them.
+        tx.wake_after(std::time::Duration::ZERO);
+        (false, false, false)
+    } else {
+        scroll_edge_flags(position.viewport)
+    };
+    let edges_changed = s.transcript_display.timeline.scroll_edges != next_edges;
+    if edges_changed {
+        s.transcript_display.timeline.scroll_edges = next_edges;
+    }
     let was_paging = s.paging;
     if let Some(direction) = direction {
         turn_page_gesture(s, direction);
@@ -54,7 +70,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     {
         crate::chat::reader::announce_paging(tx);
     }
-    s.paging != was_paging
+    edges_changed || s.paging != was_paging
 }
 
 fn turn_page_gesture(s: &mut State, direction: HistoryEdge) {
@@ -141,12 +157,36 @@ pub(crate) fn observe_history_wheel(
     }
 }
 
+const SCROLL_EDGE_EPSILON: f32 = 2.0;
+
+fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
+    let measured = pos.viewport[1] > 0.0;
+    let overflows = pos.max[1] > 0.5;
+    (
+        measured,
+        overflows && pos.offset[1] > SCROLL_EDGE_EPSILON,
+        overflows && pos.offset[1] < pos.max[1] - SCROLL_EDGE_EPSILON,
+    )
+}
+
+fn scroll_button_visibility(s: &State) -> (bool, bool) {
+    let has_items = !s.messages.is_empty();
+    let (measured, not_at_top, not_at_bottom) = s.transcript_display.timeline.scroll_edges;
+    if !measured {
+        return (has_items, has_items || s.history_detached);
+    }
+    let show_oldest = s.can_older || (has_items && not_at_top);
+    let show_latest = s.history_detached || (has_items && not_at_bottom);
+    (show_oldest, show_latest)
+}
+
 pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosition) + 'static {
     let scroll = s.transcript_display.timeline.scroll.clone();
     let wake = s.wake.clone();
     move |at| {
         let mut gesture = scroll.get();
         let previous = gesture.viewport;
+        let edges_changed = scroll_edge_flags(previous) != scroll_edge_flags(at);
         gesture.transcript_wheel_target = None;
         gesture.wheel_pending_commit = None;
         gesture.viewport = at;
@@ -168,9 +208,14 @@ pub(crate) fn observe_history_scroll(s: &State) -> impl Fn(timeline::ScrollPosit
                     gesture.edge = boundary(at, delta);
                 }
             }
+            scroll.set(gesture);
             wake();
+        } else {
+            scroll.set(gesture);
+            if edges_changed {
+                wake();
+            }
         }
-        scroll.set(gesture);
     }
 }
 
@@ -393,7 +438,8 @@ pub(crate) fn view(
     let t = &s.transcript_display.timeline;
     let scope = s.input_scope.clone();
     let locale = locale();
-    let oldest = (!s.messages.is_empty()).then(|| {
+    let (show_oldest, show_latest) = scroll_button_visibility(s);
+    let oldest = show_oldest.then(|| {
         transcript::scroll_button(
             "oldest",
             crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
@@ -402,7 +448,7 @@ pub(crate) fn view(
             screen::action_tx(&s.input_scope, crate::chat::reader::oldest),
         )
     });
-    let latest = (!s.messages.is_empty() || s.history_detached).then(|| {
+    let latest = show_latest.then(|| {
         transcript::scroll_button(
             "latest",
             crate::strings::t("rune.latest"),
