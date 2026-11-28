@@ -403,14 +403,26 @@ fn tab_with_help<S: 'static>(
                 .tab_index(if skip_tab { -1 } else { 0 }),
         );
     if let Some(status) = tab.status {
-        let side = t.length(Length::Icon).px() / 2.0;
-        slot = slot.child(
-            rune::el()
-                .size(side, side)
-                .radius(side / 2.0)
-                .fill(t.color(status.color()))
+        let color = t.color(status.color());
+        let indicator = match status {
+            Status::Permission => rune::icon(&crate::shell::icons::SHIELD_ALERT, 14.0)
+                .color(color)
                 .a11y_hidden(),
-        );
+            Status::Working | Status::Compacting => {
+                rune::icon(&crate::shell::icons::ACTIVITY, 14.0)
+                    .color(color)
+                    .a11y_hidden()
+            }
+            Status::Idle | Status::Unavailable => {
+                let side = t.length(Length::Icon).px() / 2.0;
+                rune::el()
+                    .size(side, side)
+                    .radius(side / 2.0)
+                    .fill(color)
+                    .a11y_hidden()
+            }
+        };
+        slot = slot.child(indicator);
     }
     if tab.closable {
         let glyph = t.metric("tabCloseGlyph", "width").px();

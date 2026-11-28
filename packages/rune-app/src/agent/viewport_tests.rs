@@ -528,7 +528,12 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
             reveal(&mut rt, "send");
             reveal(&mut rt, "history");
             let stack_h = element_rect(&rt, "session-stack")[3];
-            let avail = stack_h - element_rect(&rt, "transcript-controls")[3];
+            let controls_h = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("transcript-controls"))
+                .map_or(0.0, |el| el.rect[3]);
+            let avail = stack_h - controls_h;
             let history_h = element_rect(&rt, "history")[3];
             let expected_min = if avail < 91.0 {
                 (avail - 32.0).max(0.0)
@@ -640,7 +645,11 @@ fn short_viewport_without_interruption_bounds_long_draft_and_preserves_reading()
     // Intermediate Solid parity band (44 <= fieldSpace < 108, e.g. fieldSpace = 90):
     // must NOT enable outer stack scroll, caps composer to 44px, and gives remaining ~46px to history.
     let shell_chrome = 384.0 - element_rect(&rt, "session-stack")[3];
-    let controls_h = element_rect(&rt, "transcript-controls")[3];
+    let controls_h = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("transcript-controls"))
+        .map_or(0.0, |el| el.rect[3]);
     let agent_h = element_rect(&rt, "agent-panel")[3];
     let composer_chrome =
         element_rect(&rt, "session-composer")[3] - element_rect(&rt, "composer")[3];
@@ -928,7 +937,11 @@ fn rotation_clamps_shortened_long_message_and_attachment_error_keeps_send_reacha
     });
     resize(&mut rt, (720.0, 360.0));
     let header_a = 360.0 - element_rect(&rt, "session-stack")[3];
-    let controls_a = element_rect(&rt, "transcript-controls")[3];
+    let controls_a = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("transcript-controls"))
+        .map_or(0.0, |el| el.rect[3]);
     let agent_a = element_rect(&rt, "agent-panel")[3];
     let comp_chrome_a = element_rect(&rt, "session-composer")[3] - element_rect(&rt, "composer")[3];
     rt.update(|s, tx| {
@@ -1442,7 +1455,11 @@ fn ultra_short_touch_drag_cases_10_to_13() {
     settle(&mut rt);
     let stack_wide = element_rect(&rt, "session-stack");
     let header_h = 260.0 - stack_wide[3];
-    let controls_wide = element_rect(&rt, "transcript-controls")[3];
+    let controls_wide = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("transcript-controls"))
+        .map_or(0.0, |el| el.rect[3]);
     let agent_wide = element_rect(&rt, "agent-panel");
     let comp_wide = element_rect(&rt, "session-composer");
     let field_wide = element_rect(&rt, "composer");
@@ -2189,7 +2206,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         let hist_22 = element_rect(&rt, "history");
         let (hx, hy) = (hist_22[0] + hist_22[2] / 2.0, hist_22[1] + hist_22[3] / 2.0);
         if use_wheel_event {
-            rt.wheel_event(rune::WheelEvent::new(0.0, 220.0).at(hx, hy));
+            rt.wheel_event(rune::WheelEvent::new(0.0, 360.0).at(hx, hy));
             rt.frame(0.02); // Frame 2 itself must apply the user's wheel (0-frame blip)
             assert_eq!(
                 rt.scroll_at_bottom("history"),
@@ -2202,7 +2219,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
                 "wheel_event between Frame 1 and Frame 2 must not snap back to passage-28 on Frame 2: {f2_top:?}"
             );
         } else {
-            rt.wheel(hx, hy, 220.0);
+            rt.wheel(hx, hy, 360.0);
         }
         settle(&mut rt);
         let after_22 = top_passage_key(&rt).expect("visible passage after settle");

@@ -1,6 +1,6 @@
 //! Session sidebar header, row actions, and session rename/delete dialogs aligned with Solid `session-list.tsx`.
 use crate::{
-    Length, Space, TextRole, attachment, kit,
+    Length, Space, TextRole, kit,
     layout::{self, Layout, enter_action},
     shell::icons,
     tokens,
@@ -10,10 +10,13 @@ use std::rc::Rc;
 
 const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
 const COMPACT_ROW_MIN_HEIGHT: f32 = 52.0;
-const INLINE_ACTION_TARGET: f32 = 22.0;
+const INLINE_ACTION_TARGET: f32 = 20.0;
 const INLINE_ACTION_GLYPH: f32 = 12.0;
 const COMPACT_OVERFLOW_TARGET: f32 = 28.0;
 const MENU_ITEM_GLYPH: f32 = 14.0;
+const EXPANDER_SIZE: f32 = 20.0;
+const EXPANDER_GLYPH: f32 = 14.0;
+const TREE_STEP_PX: f32 = 16.0;
 
 pub const RENAME_DIALOG: &str = "session-rename-dialog";
 pub const RENAME_CANCEL: &str = "session-rename-cancel";
@@ -27,6 +30,213 @@ pub enum RowActionTone {
     Default,
     Favorite,
     Danger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionBadgeKind {
+    Working,
+    Compacting,
+    Idle,
+    Interrupted,
+    Permission,
+    Retrying,
+}
+
+impl SessionBadgeKind {
+    fn colors(self, t: &crate::Tokens) -> (Color, Color) {
+        match self {
+            Self::Working => (
+                t.color("session-status-working-fg"),
+                t.color("session-status-working-bg"),
+            ),
+            Self::Compacting => (
+                t.color("session-status-compacting-fg"),
+                t.color("session-status-compacting-bg"),
+            ),
+            Self::Idle => (
+                t.color("session-status-idle-fg"),
+                t.color("session-status-idle-bg"),
+            ),
+            Self::Interrupted => {
+                let fg = t.color("status-warning");
+                (fg, fg.alpha(0.12))
+            }
+            Self::Permission => (
+                t.color("session-status-permission-fg"),
+                t.color("session-status-permission-bg"),
+            ),
+            Self::Retrying => (t.color("status-error"), t.color("status-error-bg")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionTone {
+    Connected,
+    Connecting,
+    Disconnected,
+}
+
+/// Styled uppercase pill badge matching Solid `.status-indicator.session-status.session-status-list`.
+pub fn session_status_pill<S: 'static>(
+    key: &str,
+    kind: SessionBadgeKind,
+    label: &str,
+    tooltip: Option<&str>,
+    clear_aria: Option<&str>,
+    on_clear: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
+) -> El {
+    let t = tokens(layout::dark());
+    let (fg, bg) = kind.colors(&t);
+    let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
+    let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
+    let leading = if kind == SessionBadgeKind::Permission {
+        rune::icon(&icons::SHIELD_ALERT, 12.0)
+            .color(fg)
+            .a11y_hidden()
+    } else {
+        rune::el().size(6.0, 6.0).radius(3.0).fill(fg).a11y_hidden()
+    };
+    let mut pill = row()
+        .key(key)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .min_h(22.0)
+        .gap(t.space(Space::Xs).px())
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(bg)
+        .border(1.0, fg.alpha(0.28))
+        .border_layout()
+        .child(leading)
+        .child(text(label.to_uppercase()).font(font).color(fg));
+    if let Some(tip) = tooltip {
+        pill = pill.help(tip);
+    }
+    if let Some(clear) = on_clear {
+        let press = clear.clone();
+        let enter = Rc::new(move |s: &mut S, tx: &mut Tx| clear(s, tx));
+        pill = pill
+            .role("button")
+            .focusable(true)
+            .label(clear_aria.unwrap_or(label))
+            .hover(fg.alpha(0.22))
+            .focus_ring(
+                t.metric("windowIconFocus", "outlineWidth").px(),
+                -1.0,
+                t.color("accent-primary"),
+            )
+            .on_press_tx(move |s, tx| press(s, tx))
+            .on_key(enter_action(enter));
+    } else {
+        pill = pill.role("status").label(label);
+    }
+    pill
+}
+
+/// Header connection dot + status text matching Solid `.connection-status-meta .status-indicator`.
+pub fn header_connection_indicator(label: &str, tone: ConnectionTone) -> El {
+    let t = tokens(layout::dark());
+    let dot_color = match tone {
+        ConnectionTone::Connected => t.color("status-success"),
+        ConnectionTone::Connecting => t.color("status-warning"),
+        ConnectionTone::Disconnected => t.color("status-error"),
+    };
+    row()
+        .key("header-connection-status")
+        .role("status")
+        .label(label)
+        .help(label)
+        .center_y()
+        .shrink()
+        .gap(t.space(Space::Xs).px())
+        .child(
+            rune::el()
+                .size(8.0, 8.0)
+                .radius(4.0)
+                .fill(dot_color)
+                .a11y_hidden(),
+        )
+        .child(
+            text(label)
+                .font(t.text(TextRole::Small))
+                .color(t.color("text-secondary")),
+        )
+}
+
+/// Centered session header cluster combining optional status pill (SH3) and heading.
+pub fn header_center(status: Option<El>, heading: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .gap(t.space(Space::Sm).px())
+        .children(status)
+        .child(heading)
+}
+
+/// Collapsible parent chevron matching Solid `SessionExpander`.
+pub fn row_expander<S: 'static>(
+    key: &str,
+    expanded: bool,
+    activity: Option<SessionBadgeKind>,
+    label: &str,
+    title: &str,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let color = activity
+        .map(|kind| kind.colors(&t).0)
+        .unwrap_or_else(|| t.color("text-muted"));
+    let glyph = if expanded {
+        &icons::CHEVRON_DOWN
+    } else {
+        &icons::CHEVRON_RIGHT
+    };
+    let toggle = Rc::new(toggle);
+    let press = toggle.clone();
+    row()
+        .key(key)
+        .role("button")
+        .focusable(true)
+        .expanded(expanded)
+        .label(label)
+        .help(title)
+        .size(EXPANDER_SIZE, EXPANDER_SIZE)
+        .center()
+        .fill(Color::TRANSPARENT)
+        .hover(t.color("surface-hover"))
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("accent-primary"),
+        )
+        .on_press_tx(move |s, tx| press(s, tx))
+        .on_key(enter_action(toggle))
+        .child(rune::icon(glyph, EXPANDER_GLYPH).color(color).a11y_hidden())
+}
+
+/// Empty alignment spacer for rows without children, matching `.session-item-expander--spacer`.
+pub fn row_expander_spacer() -> El {
+    rune::el().size(EXPANDER_SIZE, EXPANDER_SIZE).a11y_hidden()
+}
+
+/// Always-visible blue favorite star shown on favorite rows even outside hover (SH5).
+pub fn favorite_indicator(key: &str) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .key(key)
+        .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
+        .center()
+        .a11y_hidden()
+        .child(
+            rune::icon(&icons::STAR_FILLED, INLINE_ACTION_GLYPH)
+                .color(t.color("accent-primary"))
+                .a11y_hidden(),
+        )
 }
 
 /// Muted uppercase small-caps section heading matching `.session-sidebar-title`.
@@ -145,6 +355,15 @@ pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
         )
 }
 
+pub struct SessionRowSlots {
+    pub depth: usize,
+    pub expander: Option<El>,
+    pub status_pill: Option<(El, &'static str)>,
+    pub favorite_pin: Option<El>,
+    pub inline_actions: Vec<El>,
+    pub overflow_trigger: Option<El>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn session_row<S: 'static>(
     row_key: &str,
@@ -155,9 +374,7 @@ pub fn session_row<S: 'static>(
     is_last: bool,
     is_subsession: bool,
     comfortable: bool,
-    status_badge: Option<(&str, String)>,
-    inline_actions: Vec<El>,
-    overflow_trigger: Option<El>,
+    slots: SessionRowSlots,
     select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
@@ -172,6 +389,8 @@ pub fn session_row<S: 'static>(
     } else {
         t.space(Space::Xs).px()
     };
+    let pad_x = t.space(Space::Sm).px();
+    let indent = pad_x + (slots.depth as f32) * TREE_STEP_PX;
     let glyph = if is_subsession {
         &icons::BOT
     } else {
@@ -231,9 +450,9 @@ pub fn session_row<S: 'static>(
                 .shrink()
                 .dir(Direction::Auto),
         );
-    let status_el = if let Some((status, badge_key)) = status_badge {
-        select_btn = select_btn.description(status);
-        Some(attachment::status_badge(status).key(badge_key))
+    let status_el = if let Some((pill, status_desc)) = slots.status_pill {
+        select_btn = select_btn.description(status_desc);
+        Some(pill)
     } else {
         None
     };
@@ -243,14 +462,52 @@ pub fn session_row<S: 'static>(
             .on_key(enter_action(select));
     }
 
-    let mut inner = row()
+    let has_expander = slots.expander.is_some();
+    let mut top = row()
+        .w_full()
+        .min_w(0.0)
+        .min_h((min_h - pad_y * 2.0).max(0.0))
+        .gap(t.space(Space::Xs).px())
+        .items_center()
+        .children(slots.expander)
+        .child(select_btn);
+
+    if let Some(trigger) = slots.overflow_trigger {
+        if let Some(pin) = slots.favorite_pin {
+            top = top.child(pin);
+        }
+        top = top.child(trigger);
+    } else if !slots.inline_actions.is_empty() {
+        let actions = row()
+            .items_center()
+            .gap(t.space(Space::Xxs).px())
+            .children(slots.inline_actions)
+            .group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0);
+        if !reveal_actions && let Some(pin) = slots.favorite_pin {
+            let pinned = row()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .justify_end()
+                .items_center()
+                .child(pin)
+                .group_opacity(1.0, 0.0);
+            top = top.child(row().items_center().child(pinned).child(actions));
+        } else {
+            top = top.child(actions);
+        }
+    } else if let Some(pin) = slots.favorite_pin {
+        top = top.child(pin);
+    }
+
+    let mut inner = col()
         .w_full()
         .min_w(0.0)
         .min_h(min_h)
-        .px(t.space(Space::Sm).px())
+        .pl(indent)
+        .pr(pad_x)
         .py(pad_y)
-        .gap(t.space(Space::Xs).px())
-        .items_center()
+        .gap(t.space(Space::Xxs).px())
         .hover_group()
         .fill(if selected {
             active_bg
@@ -262,24 +519,21 @@ pub fn session_row<S: 'static>(
         } else {
             t.color("surface-hover-overlay")
         })
-        .child(select_btn)
-        .children(status_el);
+        .child(top);
+
+    if let Some(pill) = status_el {
+        let pill_indent = if has_expander {
+            EXPANDER_SIZE + t.space(Space::Xs).px()
+        } else {
+            0.0
+        };
+        inner = inner.child(row().w_full().min_w(0.0).pl(pill_indent).child(pill));
+    }
 
     if selected {
         inner = inner
             .border(border_w, t.color("list-item-highlight-border"))
             .border_layout();
-    }
-
-    if let Some(trigger) = overflow_trigger {
-        inner = inner.child(trigger);
-    } else if !inline_actions.is_empty() {
-        let mut actions = row()
-            .items_center()
-            .gap(t.space(Space::Xxs).px())
-            .children(inline_actions);
-        actions = actions.group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0);
-        inner = inner.child(actions);
     }
 
     let mut wrapper = row().role("listitem").w_full().min_w(0.0).child(inner);

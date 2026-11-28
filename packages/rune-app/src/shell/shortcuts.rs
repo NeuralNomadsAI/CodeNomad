@@ -355,6 +355,10 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+pub(crate) fn open_help_home(s: &mut State, tx: &mut Tx) {
+    open_help_page(s, tx, HelpPage::Home);
+}
+
 pub(crate) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
     open_help_page(s, tx, HelpPage::Sponsor);
 }

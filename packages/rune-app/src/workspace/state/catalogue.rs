@@ -368,14 +368,38 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     let read_epoch = presence_epoch
                         .fetch_add(1, Ordering::SeqCst)
                         .wrapping_add(1);
-                    backend.sessions(&project, None).await.ok().map(|page| {
-                        let proofs = page
-                            .rows
-                            .iter()
-                            .map(|row| (row.id.clone(), read_epoch))
-                            .collect();
-                        (page, can_replace, target_removed, proofs)
-                    })
+                    let mut first = backend.sessions(&project, None).await.ok()?;
+                    let mut seen: HashSet<String> =
+                        first.rows.iter().map(|row| row.id.clone()).collect();
+                    let mut cursors = HashSet::new();
+                    let mut pages = 1usize;
+                    while let Some(cursor) = first.next.take() {
+                        if pages >= 20 || !cursors.insert(cursor.clone()) {
+                            first.next = Some(cursor);
+                            break;
+                        }
+                        match backend.sessions(&project, Some(&cursor)).await {
+                            Ok(next_page) => {
+                                pages += 1;
+                                for row in next_page.rows {
+                                    if seen.insert(row.id.clone()) {
+                                        first.rows.push(row);
+                                    }
+                                }
+                                first.next = next_page.next;
+                            }
+                            Err(_) => {
+                                first.next = Some(cursor);
+                                break;
+                            }
+                        }
+                    }
+                    let proofs = first
+                        .rows
+                        .iter()
+                        .map(|row| (row.id.clone(), read_epoch))
+                        .collect();
+                    Some((first, can_replace, target_removed, proofs))
                 };
                 let result = codenomad_client::runtime::until_closed(&out, read).await;
                 drop(owner);

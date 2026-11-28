@@ -515,6 +515,99 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     root
 }
 
+pub(crate) fn header_mounted(s: &State) -> bool {
+    s.screen.launcher().is_some_and(|l| l.project.is_some())
+        || !s.chat_title.is_empty()
+        || s.files.is_some()
+}
+
+fn header_status_pill(s: &State) -> Option<El> {
+    if s.screen.is_launcher() {
+        return None;
+    }
+    use rune_theme_codenomad::shell::notices::sidebar::{SessionBadgeKind, session_status_pill};
+    let (kind, label) = if s.agent.as_ref().is_some_and(|a| !a.permissions.is_empty()) {
+        (
+            SessionBadgeKind::Permission,
+            strings::t("sessionList.status.needsPermission"),
+        )
+    } else if s.agent.as_ref().is_some_and(|a| !a.forms.is_empty()) {
+        (
+            SessionBadgeKind::Permission,
+            strings::t("sessionList.status.needsInput"),
+        )
+    } else if s.phase.reconnecting() {
+        (
+            SessionBadgeKind::Retrying,
+            strings::t("sessionList.status.retrying"),
+        )
+    } else if s.phase == crate::Phase::Streaming
+        || s.agent.as_ref().is_some_and(|a| a.online && a.running)
+    {
+        (
+            SessionBadgeKind::Working,
+            strings::t("sessionList.status.working"),
+        )
+    } else {
+        match crate::workspace::active_session(s)
+            .and_then(|id| crate::workspace::session_badge_state(s, id))
+        {
+            Some(crate::workspace::SessionRowStatus::Working) => (
+                SessionBadgeKind::Working,
+                strings::t("sessionList.status.working"),
+            ),
+            Some(crate::workspace::SessionRowStatus::Compacting) => (
+                SessionBadgeKind::Compacting,
+                strings::t("sessionList.status.compacting"),
+            ),
+            Some(crate::workspace::SessionRowStatus::Interrupted) => (
+                SessionBadgeKind::Interrupted,
+                strings::t("sessionList.status.interrupted"),
+            ),
+            Some(crate::workspace::SessionRowStatus::Idle) => (
+                SessionBadgeKind::Idle,
+                strings::t("sessionList.status.idle"),
+            ),
+            None => return None,
+        }
+    };
+    Some(session_status_pill::<State>(
+        "session-header-status",
+        kind,
+        label,
+        None,
+        None,
+        None,
+    ))
+}
+
+fn header_connection_status(s: &State) -> El {
+    use rune_theme_codenomad::shell::notices::sidebar::{
+        ConnectionTone, header_connection_indicator,
+    };
+    if let Some(warning) = connection_warning(s) {
+        if s.phase == crate::Phase::Failed {
+            return warning;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if s.phase == crate::Phase::RestoreFailed {
+            return warning;
+        }
+    }
+    let tone = match s.phase {
+        crate::Phase::Ready | crate::Phase::Streaming => ConnectionTone::Connected,
+        crate::Phase::Loading
+        | crate::Phase::Reconnecting
+        | crate::Phase::StreamDisconnected { .. } => ConnectionTone::Connecting,
+        crate::Phase::Failed => ConnectionTone::Disconnected,
+        #[cfg(target_arch = "wasm32")]
+        crate::Phase::WorkspaceMissing => ConnectionTone::Connecting,
+        #[cfg(target_arch = "wasm32")]
+        crate::Phase::RestoreFailed => ConnectionTone::Disconnected,
+    };
+    header_connection_indicator(connection(s), tone)
+}
+
 fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El {
     let title = if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {
@@ -527,19 +620,23 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
         &s.chat_title
     };
     let reserve = |i: usize| project && docked[i].is_none();
+    let center = rune_theme_codenomad::shell::notices::sidebar::header_center(
+        header_status_pill(s),
+        shell::panel_title(title).key("chat-title").role("heading"),
+    );
     shell::header(
         reserve(0),
         reserve(1),
         touch,
         [
             shell::spacer(),
-            shell::panel_title(title).key("chat-title").role("heading"),
+            center,
             shell::spacer(),
-            super::tab_rename::trigger(s, touch).unwrap_or_else(col),
             super::command_palette::trigger(s, touch),
             crate::timeline::search::trigger(s).unwrap_or_else(col),
+            crate::settings::transcript_filters::header_trigger(s, touch).unwrap_or_else(col),
             crate::files::view::toggle(s),
-            connection_warning(s).unwrap_or_else(col),
+            header_connection_status(s),
         ],
     )
     .key("session-header")

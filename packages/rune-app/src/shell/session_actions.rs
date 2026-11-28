@@ -71,6 +71,8 @@ pub(crate) struct Host {
     rename: Option<Box<RenameDialog>>,
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
+    expanded: HashSet<String>,
+    last_active_session: Option<String>,
     viewport: (f32, f32),
 }
 
@@ -92,6 +94,8 @@ impl Host {
         self.delete_writes.clear();
         self.rename = None;
         self.delete_confirm = None;
+        self.expanded.clear();
+        self.last_active_session = None;
     }
 
     fn apply_favorites(&mut self, snap: SessionFavoritesSnapshot) -> bool {
@@ -181,6 +185,102 @@ pub(crate) fn is_composing(s: &State) -> bool {
 
 pub(crate) fn is_favorite(s: &State, session_id: &str) -> bool {
     s.session_actions.favorites.contains(session_id)
+}
+
+pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {
+    s.session_actions.expanded.contains(session_id)
+}
+
+pub(crate) fn toggle_expanded(s: &mut State, session_id: String, tx: &mut Tx) {
+    if !s.session_actions.expanded.remove(&session_id) {
+        s.session_actions.expanded.insert(session_id);
+    }
+    tx.instant();
+}
+
+#[cfg(test)]
+pub(crate) fn seed_favorites_for_test(s: &mut State, ids: &[&str]) {
+    s.session_actions.favorites = ids.iter().map(|id| (*id).to_owned()).collect();
+    s.session_actions.favorites_ready = true;
+}
+
+fn find_ancestor_path(
+    backend: &Backend,
+    project: &Project,
+    parent_id: &str,
+    target_id: &str,
+    depth: usize,
+    visited: &mut HashSet<String>,
+    path: &mut Vec<String>,
+) -> bool {
+    if depth >= 8 || !visited.insert(parent_id.to_owned()) {
+        return false;
+    }
+    for child in backend.session_children(project, parent_id) {
+        if child.id == target_id {
+            path.push(parent_id.to_owned());
+            return true;
+        }
+        if find_ancestor_path(
+            backend,
+            project,
+            &child.id,
+            target_id,
+            depth + 1,
+            visited,
+            path,
+        ) {
+            path.push(parent_id.to_owned());
+            return true;
+        }
+    }
+    false
+}
+
+fn expand_ancestors_for_active(s: &mut State) -> bool {
+    let active = workspace::active_session(s).map(str::to_owned);
+    if s.session_actions.last_active_session == active {
+        return false;
+    }
+    s.session_actions.last_active_session = active.clone();
+    let Some(target_id) = active else {
+        return false;
+    };
+    let Some((backend, project, _)) = active_scope(s) else {
+        return false;
+    };
+    let Some(l) = s.screen.launcher() else {
+        return false;
+    };
+    let roots: Vec<String> = l
+        .sessions
+        .iter()
+        .chain(l.linked.rows.iter())
+        .map(|row| row.id.clone())
+        .collect();
+    if roots.iter().any(|id| id == &target_id) {
+        return false;
+    }
+    let mut visited = HashSet::new();
+    let mut path = Vec::new();
+    for root in roots {
+        if find_ancestor_path(
+            &backend,
+            &project,
+            &root,
+            &target_id,
+            0,
+            &mut visited,
+            &mut path,
+        ) {
+            break;
+        }
+    }
+    let mut changed = false;
+    for ancestor in path {
+        changed |= s.session_actions.expanded.insert(ancestor);
+    }
+    changed
 }
 
 pub(crate) fn favorite_disabled(s: &State, session_id: &str) -> bool {
@@ -468,6 +568,11 @@ fn apply_renamed_title(s: &mut State, session_id: &str, title: &str) {
             }
         }
     }
+    if let Some((backend, project, _)) = active_scope(s) {
+        backend
+            .client
+            .rename_session_node(&project.id, session_id, title);
+    }
     if workspace::active_session(s) == Some(session_id) {
         s.chat_title = title.to_owned();
     }
@@ -514,10 +619,12 @@ fn apply_deleted_session(
     tx: &mut Tx,
 ) {
     s.session_actions.favorites.remove(session_id);
+    s.session_actions.expanded.remove(session_id);
     if let Some((backend, project, _)) = active_scope(s) {
         backend
             .client
             .remove_session_archived_flag(&project.id, session_id);
+        backend.client.remove_session_node(&project.id, session_id);
     }
     let active = workspace::active_session(s) == Some(session_id);
     let mut fallback = None;
@@ -827,6 +934,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if let Some(backend) = unauthorized_backend {
         handle_unauthorized(s, &backend);
+    }
+
+    // SH7: expand ancestor rows when navigating directly to a sub-session.
+    changed |= expand_ancestors_for_active(s);
+
+    // SH9: continuously drain remaining session pages without a manual "More sessions" gate.
+    let should_auto_page = workspace::input_ready(s)
+        && s.screen.launcher().is_some_and(|l| {
+            !l.pending
+                && !l.authentication_required
+                && l.error.is_none()
+                && !l.sessions.is_empty()
+                && l.next.is_some()
+                && l.can_page()
+                && !(l.show_search && !l.search.text.trim().is_empty())
+        });
+    if should_auto_page {
+        launcher::list(s, true);
+        changed = true;
     }
 
     changed

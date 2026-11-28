@@ -198,14 +198,14 @@ fn escape_cancel_close_and_outside_click_cancel_without_mutating() {
         .unwrap()
         .to_owned();
 
-    // Header trigger opens modal and Escape restores focus to trigger.
-    let trigger = rt
-        .elements()
-        .into_iter()
-        .find(|el| el.key.as_deref() == Some(theme::TRIGGER))
-        .expect("header rename button");
-    assert_eq!(trigger.label.as_deref(), Some("Rename…"));
-    click(&mut rt, theme::TRIGGER);
+    // Header pencil trigger is absent (SH4 parity with Solid); F2 on the focused tab opens rename.
+    assert!(
+        rt.find(theme::TRIGGER).is_none(),
+        "session header must not mount the non-Solid pencil rename button"
+    );
+    rt.update(|_, tx| tx.focus("t-tab-0", true));
+    settle(&mut rt);
+    send_key(&mut rt, Key::Function(2), Mods::default());
     assert!(is_open(&rt.state));
     rt.update(|s, _| {
         s.tab_rename.input = TextEdit::new("Unsaved");
@@ -216,10 +216,10 @@ fn escape_cancel_close_and_outside_click_cancel_without_mutating() {
         workspace::active_project_title(&rt.state),
         Some(original.as_str())
     );
-    assert_eq!(focused_key(&rt).as_deref(), Some(theme::TRIGGER));
+    assert_eq!(focused_key(&rt).as_deref(), Some("t-tab-0"));
 
     // Cancel button cancels without mutating.
-    click(&mut rt, theme::TRIGGER);
+    send_key(&mut rt, Key::Function(2), Mods::default());
     rt.update(|s, _| {
         s.tab_rename.input = TextEdit::new("Canceled");
     });
@@ -231,7 +231,7 @@ fn escape_cancel_close_and_outside_click_cancel_without_mutating() {
     );
 
     // Top-right close button cancels without mutating.
-    click(&mut rt, theme::TRIGGER);
+    send_key(&mut rt, Key::Function(2), Mods::default());
     rt.update(|s, _| {
         s.tab_rename.input = TextEdit::new("Closed");
     });
@@ -243,7 +243,7 @@ fn escape_cancel_close_and_outside_click_cancel_without_mutating() {
     );
 
     // Outside backdrop click cancels without mutating.
-    click(&mut rt, theme::TRIGGER);
+    send_key(&mut rt, Key::Function(2), Mods::default());
     rt.update(|s, _| {
         s.tab_rename.input = TextEdit::new("Outside");
     });

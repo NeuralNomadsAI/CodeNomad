@@ -115,7 +115,23 @@ impl Backend {
             .send()
             .await?
             .error_for_status()?;
+        self.client
+            .rename_session_node(&project.id, session_id, trimmed);
         Ok(())
+    }
+
+    /// Returns direct child sessions observed for `parent_id` on this connection.
+    pub fn session_children(
+        &self,
+        project: &Project,
+        parent_id: &str,
+    ) -> Vec<crate::http::ChildSession> {
+        self.client.session_children(&project.id, parent_id)
+    }
+
+    /// Returns true when at least one child session is known for `parent_id` on this connection.
+    pub fn has_session_children(&self, project: &Project, parent_id: &str) -> bool {
+        self.client.has_session_children(&project.id, parent_id)
     }
 
     /// Returns true when the latest native session inventory or archive write observed
@@ -163,6 +179,7 @@ impl Backend {
             .error_for_status()?;
         self.client
             .remove_session_archived_flag(&project.id, session_id);
+        self.client.remove_session_node(&project.id, session_id);
         Ok(())
     }
 }

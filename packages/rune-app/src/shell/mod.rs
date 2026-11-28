@@ -8,7 +8,7 @@ pub(crate) mod render;
 mod right_panel;
 pub(crate) mod session_actions;
 mod shortcuts;
-pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_sponsor_page};
+pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_help_home, open_sponsor_page};
 mod sidebar;
 pub(crate) mod status_permissions;
 pub(crate) mod status_services;
@@ -26,7 +26,11 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
 };
 
-pub(crate) use panels::{Panels, toggle as toggle_panel};
+pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
+    shortcuts::modal_open(s) || shortcuts::authentication_required(s)
+}
+
+pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
     let backend = s

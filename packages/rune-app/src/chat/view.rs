@@ -1,6 +1,5 @@
 use crate::{State, agent_view, chat, composer, git, shell, transcript};
 use rune::{Cx, El};
-use rune_theme_codenomad::layout;
 
 pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let expanded = interruption_expanded(s);
@@ -16,13 +15,14 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let worktree = git::session_worktree(s, &mut overlays);
     overlays.extend(super::media::preview(s));
     super::message_actions::overlays(s, &mut overlays);
-    let has_controls = !git::has_preview(s)
+    let has_controls = !crate::shell::header_mounted(s)
+        && !git::has_preview(s)
         && !crate::files::has_preview(s)
         && !crate::workspace::mission_has_reader(s);
     let controls = has_controls.then(|| {
-        layout::action_row().key("transcript-controls").child(
-            crate::settings::transcript_filters::trigger(s, &mut overlays, cx.touch_controls()),
-        )
+        rune_theme_codenomad::layout::action_row()
+            .key("transcript-controls")
+            .child(crate::settings::transcript_filters::fallback_trigger(s))
     });
     let restore: Vec<El> = super::message_actions::restore(s)
         .chain(super::queue::recovery(s))

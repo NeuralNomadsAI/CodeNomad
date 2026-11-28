@@ -14,11 +14,21 @@ pub(crate) const IDLE_STATUS_VISIBILITY_SECS: f64 = 5.0;
 const MAX_TRACKED_SESSIONS: usize = 256;
 const MAX_PENDING_PARENTS: usize = 64;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionRowStatus {
+    Working,
+    Compacting,
+    Interrupted,
+    Idle,
+}
+
 #[derive(Clone, Debug, Default)]
 struct SessionMarker {
     parent_id: Option<String>,
     parent_known: bool,
     working: bool,
+    compacting: bool,
+    interrupted: bool,
     idle_since: Option<f64>,
 }
 
@@ -92,6 +102,56 @@ impl Tracker {
             entry.parent_known = true;
         }
         entry.working = true;
+        entry.compacting = false;
+        entry.interrupted = false;
+        entry.idle_since = None;
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(super) fn observe_compacting(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.working = true;
+        entry.compacting = true;
+        entry.interrupted = false;
+        entry.idle_since = None;
+        if !entry.parent_known {
+            self.queue_parent_lookup(session_id);
+        }
+    }
+
+    pub(super) fn observe_interrupted(
+        &mut self,
+        session_id: &str,
+        known_parent: Option<Option<&str>>,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) {
+        if !self.ensure_capacity(session_id, now, keep_unseen_subagent_idle_status) {
+            return;
+        }
+        let entry = self.sessions.entry(session_id.to_owned()).or_default();
+        if let Some(parent) = known_parent {
+            entry.parent_id = parent.map(str::to_owned);
+            entry.parent_known = true;
+        }
+        entry.working = false;
+        entry.compacting = false;
+        entry.interrupted = true;
         entry.idle_since = None;
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
@@ -114,11 +174,56 @@ impl Tracker {
         }
         if entry.working {
             entry.working = false;
+            entry.compacting = false;
             entry.idle_since = Some(now);
             if !entry.parent_known {
                 self.queue_parent_lookup(session_id);
             }
         }
+    }
+
+    pub(super) fn clear_badge(&mut self, session_id: &str) -> bool {
+        let Some(marker) = self.sessions.get_mut(session_id) else {
+            return false;
+        };
+        let mut changed = false;
+        if marker.interrupted {
+            marker.interrupted = false;
+            changed = true;
+        }
+        if !marker.working && marker.idle_since.is_some() {
+            marker.idle_since = None;
+            changed = true;
+        }
+        changed
+    }
+
+    pub(super) fn row_status(
+        &self,
+        session_id: &str,
+        now: f64,
+        keep_unseen_subagent_idle_status: bool,
+    ) -> Option<SessionRowStatus> {
+        let marker = self.sessions.get(session_id)?;
+        if marker.interrupted {
+            return Some(SessionRowStatus::Interrupted);
+        }
+        if marker.working {
+            return Some(if marker.compacting {
+                SessionRowStatus::Compacting
+            } else {
+                SessionRowStatus::Working
+            });
+        }
+        let idle_since = marker.idle_since?;
+        if marker.parent_known
+            && marker.parent_id.is_some()
+            && !keep_unseen_subagent_idle_status
+            && idle_since + IDLE_STATUS_VISIBILITY_SECS <= now
+        {
+            return None;
+        }
+        Some(SessionRowStatus::Idle)
     }
 
     pub(super) fn mark_viewed(
@@ -422,6 +527,22 @@ fn apply_hints(
                         keep_unseen,
                     );
                 }
+                SessionActivityKind::Compacting => {
+                    entry.idle_markers.observe_compacting(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                }
+                SessionActivityKind::Interrupted => {
+                    entry.idle_markers.observe_interrupted(
+                        &hint.session,
+                        known_parent,
+                        now,
+                        keep_unseen,
+                    );
+                }
                 SessionActivityKind::Idle => {
                     entry
                         .idle_markers
@@ -434,6 +555,67 @@ fn apply_hints(
                     entry.idle_markers.reset_working_on_reconnect();
                 }
             }
+        }
+    }
+}
+
+pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<SessionRowStatus> {
+    let ui = s.workspace.as_ref()?;
+    let entry = ui.entries.get(ui.active)?;
+    let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
+    entry
+        .idle_markers
+        .row_status(session_id, ui.clock, keep_unseen)
+}
+
+pub(crate) fn clear_session_badge(s: &mut State, session_id: &str) -> bool {
+    let Some(ui) = &mut s.workspace else {
+        return false;
+    };
+    let Some(entry) = ui.entries.get_mut(ui.active) else {
+        return false;
+    };
+    entry.idle_markers.clear_badge(session_id)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn fixture_session_marker(
+    s: &mut State,
+    session_id: &str,
+    parent_id: Option<&str>,
+    status: SessionRowStatus,
+) {
+    let keep = settings::keep_unseen_subagent_idle_status(s);
+    let Some(ui) = &mut s.workspace else {
+        return;
+    };
+    let Some(entry) = ui.entries.get_mut(ui.active) else {
+        return;
+    };
+    let now = ui.clock;
+    match status {
+        SessionRowStatus::Working => {
+            entry
+                .idle_markers
+                .observe_working(session_id, Some(parent_id), now, keep);
+        }
+        SessionRowStatus::Compacting => {
+            entry
+                .idle_markers
+                .observe_compacting(session_id, Some(parent_id), now, keep);
+        }
+        SessionRowStatus::Interrupted => {
+            entry
+                .idle_markers
+                .observe_interrupted(session_id, Some(parent_id), now, keep);
+        }
+        SessionRowStatus::Idle => {
+            entry
+                .idle_markers
+                .observe_working(session_id, Some(parent_id), now, keep);
+            entry
+                .idle_markers
+                .observe_idle(session_id, Some(parent_id), now);
         }
     }
 }

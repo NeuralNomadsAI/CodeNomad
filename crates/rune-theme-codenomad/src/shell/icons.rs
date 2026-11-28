@@ -133,3 +133,33 @@ pub static TRASH: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></g>"#,
 };
+// Lucide Activity, matching Solid instance-tab.tsx working/compacting indicator.
+pub static ACTIVITY: Icon = Icon {
+    name: "lucide-activity",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></g>"#,
+};
+// Lucide ShieldAlert, matching Solid instance-tab.tsx & session-list.tsx permission/input indicator.
+pub static SHIELD_ALERT: Icon = Icon {
+    name: "lucide-shield-alert",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></g>"#,
+};
+// Lucide ListFilter, matching Solid transcript-filters.tsx header button.
+pub static LIST_FILTER: Icon = Icon {
+    name: "lucide-list-filter",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></g>"#,
+};
+// Lucide ChevronRight, matching Solid session-expander.tsx collapsed parent chevron.
+pub static CHEVRON_RIGHT: Icon = Icon {
+    name: "lucide-chevron-right",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></g>"#,
+};
+// Lucide ChevronDown, matching Solid session-expander.tsx expanded parent chevron.
+pub static CHEVRON_DOWN: Icon = Icon {
+    name: "lucide-chevron-down",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
+};

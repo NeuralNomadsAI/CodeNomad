@@ -47,144 +47,195 @@ pub(crate) fn close(s: &mut State) {
     s.settings.transcript_filters = Filters::default();
 }
 
-pub(crate) fn trigger(s: &State, overlay: &mut Vec<El>, touch: bool) -> El {
+pub(crate) fn overlays(s: &State, overlay: &mut Vec<El>, touch: bool) {
     let scope = Rc::downgrade(&s.input_scope);
     let filters = &s.settings.transcript_filters;
     let open = filters.is_open(&s.input_scope);
     let label = t("transcriptFilters.title");
-    if open {
-        let prefs = s.settings.shared.borrow();
-        let mut selects = Vec::new();
-        let disabled = !prefs.transcript_ready();
-        if disabled {
-            filters.preset_open.set(false);
-        }
-        let labels = PRESETS.map(preset_label);
-        let preset_open = filters.preset_open.get();
-        let current = preset_label(prefs.transcript_preset_display());
-        let preset = chrome::transcript_preset_picker(
-            "filters-preset",
-            t("settings.behavior.expansionPresets.ariaLabel"),
-            &labels,
-        )
-        .current(Some(current))
-        .disabled(disabled)
-        .open(preset_open)
-        .on_toggle(screen::action(&s.input_scope, move |s| {
-            s.settings.transcript_filters.preset_open.set(!preset_open);
-        }))
-        .on_close(screen::action(&s.input_scope, |s| {
-            s.settings.transcript_filters.preset_open.set(false);
-        }))
-        .on_choose(move |s: &mut State, label, _| {
-            s.settings.transcript_filters.preset_open.set(false);
-            if let Some(i) = labels.iter().position(|option| *option == label) {
-                s.settings
-                    .shared
-                    .borrow_mut()
-                    .set_transcript(None, PRESETS[i]);
-            }
-        });
-        let key_scope = scope.clone();
-        let body = col()
-            .full_width()
-            .pad(Space::Sm)
-            .on_key(move |s: &mut State, event, tx| {
-                if !key_scope.ptr_eq(&Rc::downgrade(&s.input_scope))
-                    || disabled
-                    || preset_open
-                    || event.mods != rune::Mods::default()
-                    || event.key != rune::Key::Enter
-                    || tx.key_repeat()
-                {
-                    return false;
-                }
-                if tx.focused() != Some("filters-preset-trigger") {
-                    return false;
-                }
-                s.settings.transcript_filters.preset_open.set(true);
-                true
-            })
-            .children(prefs.transcript_error().map(|error| {
-                layout::action_row()
-                    .child(text(t(error)).role("alert"))
-                    .child(layout::button(
-                        t("sessionList.loadError.retry"),
-                        !prefs.can_retry(),
-                        |s: &mut State| s.settings.shared.borrow_mut().retry_transcript(),
-                    ))
-            }))
-            .child(chrome::build_picker(preset, &mut selects))
-            .children(TranscriptRow::all().map(|row| {
-                let title = row_label(row);
-                let mode = filters
-                    .sweep
-                    .mode(row)
-                    .unwrap_or_else(|| prefs.transcript_mode(row, true));
-                let visible = mode != "hidden";
-                let expanded = mode == "expanded";
-                let visibility_name = if row == TranscriptRow::Groups {
-                    t(if visible {
-                        "transcriptFilters.toolGroups.disable"
-                    } else {
-                        "transcriptFilters.toolGroups.enable"
-                    })
-                    .to_owned()
-                } else {
-                    action_name(
-                        if visible {
-                            "transcriptFilters.hide"
-                        } else {
-                            "transcriptFilters.show"
-                        },
-                        title,
-                    )
-                };
-                let expansion_name = action_name(
-                    if expanded {
-                        "transcriptFilters.collapse"
-                    } else {
-                        "transcriptFilters.expand"
-                    },
-                    title,
-                );
-                chrome::transcript_filter_row(
-                    title,
-                    (
-                        &visibility_name,
-                        visible,
-                        screen::action_tx(&s.input_scope, move |s, _| {
-                            sweep::click(s, row, false);
-                        }),
-                    ),
-                    (
-                        &expansion_name,
-                        expanded,
-                        screen::action_tx(&s.input_scope, move |s, _| {
-                            sweep::click(s, row, true);
-                        }),
-                    ),
-                    disabled,
-                    t("commands.common.disabled"),
-                    |button, expansion| {
-                        if touch || disabled || expansion && !visible {
-                            button
-                        } else {
-                            filters.sweep.control(s, row, expansion, button)
-                        }
-                    },
-                )
-                .key(format!("filters-{}", row.control_key()))
-            }));
-        overlay.push(chrome::transcript_popup(
-            TRIGGER,
-            label,
-            body,
-            &filters.sweep.viewport,
-            |s: &mut State, _| close(s),
-        ));
-        overlay.extend(selects);
+    if !open {
+        return;
     }
+    let prefs = s.settings.shared.borrow();
+    let mut selects = Vec::new();
+    let disabled = !prefs.transcript_ready();
+    if disabled {
+        filters.preset_open.set(false);
+    }
+    let labels = PRESETS.map(preset_label);
+    let preset_open = filters.preset_open.get();
+    let current = preset_label(prefs.transcript_preset_display());
+    let preset = chrome::transcript_preset_picker(
+        "filters-preset",
+        t("settings.behavior.expansionPresets.ariaLabel"),
+        &labels,
+    )
+    .current(Some(current))
+    .disabled(disabled)
+    .open(preset_open)
+    .on_toggle(screen::action(&s.input_scope, move |s| {
+        s.settings.transcript_filters.preset_open.set(!preset_open);
+    }))
+    .on_close(screen::action(&s.input_scope, |s| {
+        s.settings.transcript_filters.preset_open.set(false);
+    }))
+    .on_choose(move |s: &mut State, label, _| {
+        s.settings.transcript_filters.preset_open.set(false);
+        if let Some(i) = labels.iter().position(|option| *option == label) {
+            s.settings
+                .shared
+                .borrow_mut()
+                .set_transcript(None, PRESETS[i]);
+        }
+    });
+    let key_scope = scope.clone();
+    let body = col()
+        .full_width()
+        .pad(Space::Sm)
+        .on_key(move |s: &mut State, event, tx| {
+            if !key_scope.ptr_eq(&Rc::downgrade(&s.input_scope))
+                || disabled
+                || preset_open
+                || event.mods != rune::Mods::default()
+                || event.key != rune::Key::Enter
+                || tx.key_repeat()
+            {
+                return false;
+            }
+            if tx.focused() != Some("filters-preset-trigger") {
+                return false;
+            }
+            s.settings.transcript_filters.preset_open.set(true);
+            true
+        })
+        .children(prefs.transcript_error().map(|error| {
+            layout::action_row()
+                .child(text(t(error)).role("alert"))
+                .child(layout::button(
+                    t("sessionList.loadError.retry"),
+                    !prefs.can_retry(),
+                    |s: &mut State| s.settings.shared.borrow_mut().retry_transcript(),
+                ))
+        }))
+        .child(chrome::build_picker(preset, &mut selects))
+        .children(TranscriptRow::all().map(|row| {
+            let title = row_label(row);
+            let mode = filters
+                .sweep
+                .mode(row)
+                .unwrap_or_else(|| prefs.transcript_mode(row, true));
+            let visible = mode != "hidden";
+            let expanded = mode == "expanded";
+            let visibility_name = if row == TranscriptRow::Groups {
+                t(if visible {
+                    "transcriptFilters.toolGroups.disable"
+                } else {
+                    "transcriptFilters.toolGroups.enable"
+                })
+                .to_owned()
+            } else {
+                action_name(
+                    if visible {
+                        "transcriptFilters.hide"
+                    } else {
+                        "transcriptFilters.show"
+                    },
+                    title,
+                )
+            };
+            let expansion_name = action_name(
+                if expanded {
+                    "transcriptFilters.collapse"
+                } else {
+                    "transcriptFilters.expand"
+                },
+                title,
+            );
+            chrome::transcript_filter_row(
+                title,
+                (
+                    &visibility_name,
+                    visible,
+                    screen::action_tx(&s.input_scope, move |s, _| {
+                        sweep::click(s, row, false);
+                    }),
+                ),
+                (
+                    &expansion_name,
+                    expanded,
+                    screen::action_tx(&s.input_scope, move |s, _| {
+                        sweep::click(s, row, true);
+                    }),
+                ),
+                disabled,
+                t("commands.common.disabled"),
+                |button, expansion| {
+                    if touch || disabled || expansion && !visible {
+                        button
+                    } else {
+                        filters.sweep.control(s, row, expansion, button)
+                    }
+                },
+            )
+            .key(format!("filters-{}", row.control_key()))
+        }));
+    overlay.push(chrome::transcript_popup(
+        TRIGGER,
+        label,
+        body,
+        &filters.sweep.viewport,
+        |s: &mut State, _| close(s),
+    ));
+    overlay.extend(selects);
+}
+
+pub(crate) fn header_trigger(s: &State, touch: bool) -> Option<El> {
+    if s.screen.is_launcher()
+        || crate::git::has_preview(s)
+        || crate::files::has_preview(s)
+        || crate::workspace::mission_has_reader(s)
+    {
+        return None;
+    }
+    let scope = Rc::downgrade(&s.input_scope);
+    let open = s.settings.transcript_filters.is_open(&s.input_scope);
+    let label = t("transcriptFilters.title");
+    let toggle = Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
+        let next = !s.settings.transcript_filters.is_open(&s.input_scope);
+        s.settings.transcript_filters = Filters {
+            scope: next.then(|| scope.clone()),
+            ..Filters::default()
+        };
+    }));
+    let press = toggle.clone();
+    Some(
+        rune_theme_codenomad::shell::control(
+            &rune_theme_codenomad::shell::icons::LIST_FILTER,
+            label,
+            touch,
+        )
+        .help(label)
+        .on_press_tx(move |s, tx| press(s, tx))
+        .build(&rune_theme_codenomad::kit(layout::dark()))
+        .key(TRIGGER)
+        .expanded(open)
+        .on_key(move |s: &mut State, event, tx| {
+            if matches!(event.key, rune::Key::Enter) && event.mods == rune::Mods::default() {
+                if !tx.key_repeat() {
+                    toggle(s, tx);
+                }
+                true
+            } else {
+                false
+            }
+        }),
+    )
+}
+
+/// Standalone trigger rendered above the transcript only when `session-header` is not mounted.
+pub(crate) fn fallback_trigger(s: &State) -> El {
+    let scope = Rc::downgrade(&s.input_scope);
+    let open = s.settings.transcript_filters.is_open(&s.input_scope);
+    let label = t("transcriptFilters.title");
     layout::button(
         label,
         false,
@@ -192,7 +243,7 @@ pub(crate) fn trigger(s: &State, overlay: &mut Vec<El>, touch: bool) -> El {
             s.settings.transcript_filters = Filters {
                 scope: (!open).then(|| scope.clone()),
                 ..Filters::default()
-            }
+            };
         }),
     )
     .key(TRIGGER)

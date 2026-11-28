@@ -75,8 +75,32 @@ impl Backend {
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
         record_page_archived(&self.client, &project.id, &value);
+        record_page_children(&self.client, &project.id, &page.members);
         Ok(page)
     }
+}
+
+pub(super) fn record_page_children(
+    client: &crate::http::Http,
+    project_id: &str,
+    members: &[Member],
+) {
+    let children = members.iter().filter_map(|member| {
+        let parent_id = member.parent.as_ref()?;
+        if member.session.id.starts_with("ses_cn_schedule_")
+            || parent_id.starts_with("ses_cn_schedule_")
+            || parent_id == &member.session.id
+        {
+            return None;
+        }
+        Some(crate::http::ChildSession {
+            id: member.session.id.clone(),
+            title: member.session.title.clone(),
+            parent_id: parent_id.clone(),
+            updated: member.updated,
+        })
+    });
+    client.record_session_children(project_id, children);
 }
 
 pub(super) fn record_page_archived(client: &crate::http::Http, project_id: &str, value: &Value) {

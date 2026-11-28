@@ -15,6 +15,8 @@ pub(crate) use state::active_workspace;
 pub(crate) use state::contains_project;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use state::evict_for_probe;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use state::fixture_session_marker;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use state::has_wake_lock_eligible_work;
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,6 +53,7 @@ pub(crate) use state::{
     toggle_file_wrap, unconfirmed_drafts_full, unselect_missing, unselect_session,
     window_inline_usage_without_history, workspace_recent_folders,
 };
+pub(crate) use state::{SessionRowStatus, clear_session_badge, session_badge_state};
 pub(crate) use state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, event_workspace_id,
     has_detached_panels, has_unopened_detached_panels, mission_confirmation, mission_event,

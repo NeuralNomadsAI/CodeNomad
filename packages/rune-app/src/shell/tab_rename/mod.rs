@@ -249,6 +249,7 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+#[allow(dead_code)]
 pub(crate) fn trigger(s: &State, touch: bool) -> Option<El> {
     can_rename_active(s).then(|| {
         let label = t("instanceTab.actions.rename");

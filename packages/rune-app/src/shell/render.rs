@@ -25,6 +25,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.extend(shell::command_palette::overlay(s));
         layer.extend(shell::tab_rename::overlay(s));
         layer.extend(shell::session_actions::overlay(s));
+        settings::transcript_filters::overlays(s, &mut layer, cx.touch_controls());
         layer.extend(shell::temporary::overlay(s));
         layer.extend(shell::blank_cleanup::overlay(s));
         shell::new_instance_launcher::append_overlay(s, &mut layer);
