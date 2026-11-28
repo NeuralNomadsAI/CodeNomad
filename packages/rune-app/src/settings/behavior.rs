@@ -91,7 +91,7 @@ impl General {
         };
         let press = toggle.clone();
         let choose = shared.clone();
-        let trigger = chrome::build_picker(
+        let trigger = chrome::build_stacked_picker(
             chrome::stepping_picker(KEY, title, &labels)
                 .current(current.map(|index| labels[index]))
                 .disabled(unavailable)

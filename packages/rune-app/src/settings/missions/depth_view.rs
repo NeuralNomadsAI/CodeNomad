@@ -156,7 +156,7 @@ impl State {
                 choose(s, values[pos].clone());
             }
         });
-        let picker = chrome::build_picker(picker, layers).busy(locked);
+        let picker = chrome::build_stacked_picker(picker, layers).busy(locked);
 
         let details = self.details();
         let info = chrome::info_tip(

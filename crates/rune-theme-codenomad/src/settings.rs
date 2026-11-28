@@ -881,14 +881,10 @@ pub fn committing_segments<S: 'static>(
 }
 
 fn sized_picker(key: &str, label: &str, options: &[&str], width: f32) -> Select {
-    let select = Select::new(key, options)
+    Select::new(key, options)
         .label(label)
-        .appearance(SelectAppearance::Field);
-    if stacked_controls() {
-        select.fill()
-    } else {
-        select.width(width)
-    }
+        .width(width)
+        .appearance(SelectAppearance::Field)
 }
 
 pub fn picker(key: &str, label: &str, options: &[&str]) -> Select {
@@ -941,6 +937,17 @@ pub fn build_picker(control: Select, layers: &mut Vec<El>) -> El {
         ..Default::default()
     }]);
     control.build(&kit, layers)
+}
+
+/// Builds a picker that expands to full row width only when rendered inside a stacked mobile row
+/// (`with_stacked(true)`), keeping horizontal/inline pickers at their fixed width.
+pub fn build_stacked_picker(control: Select, layers: &mut Vec<El>) -> El {
+    let control = if stacked_controls() {
+        control.fill()
+    } else {
+        control
+    };
+    build_picker(control, layers)
 }
 
 pub fn transcript_popup<S: 'static>(
@@ -1410,12 +1417,7 @@ pub fn setting_row(label: &str, control: El) -> El {
     setting_row_with_info(label, None, control)
 }
 
-/// Setting row holding a select/picker control: horizontal on desktop, stacked with a full-width
-/// control below its label on narrow/mobile viewports (matching Solid `settings-screen.css`).
-pub fn picker_row(label: &str, info: Option<El>, picker: El) -> El {
-    if !stacked_controls() {
-        return setting_row_with_info(label, info, picker);
-    }
+fn stacked_row(label: &str, info: Option<El>, control: El) -> El {
     col()
         .full_width()
         .min_w(0.0)
@@ -1430,7 +1432,16 @@ pub fn picker_row(label: &str, info: Option<El>, picker: El) -> El {
                 .child(text(label).font(setting_label_style()).shrink().wrap())
                 .children(info),
         )
-        .child(el().full_width().min_w(0.0).child(picker))
+        .child(el().full_width().min_w(0.0).child(control))
+}
+
+/// Setting row holding a select/picker control: horizontal on desktop, stacked with a full-width
+/// control below its label on narrow/mobile viewports (matching Solid `settings-screen.css`).
+pub fn picker_row(label: &str, info: Option<El>, picker: El) -> El {
+    if stacked_controls() {
+        return stacked_row(label, info, picker);
+    }
+    setting_row_with_info(label, info, picker)
 }
 
 pub fn language_row(label: &str, picker: El) -> El {
@@ -1449,21 +1460,7 @@ pub fn language_row(label: &str, picker: El) -> El {
 
 pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
     if stacked_controls() {
-        return col()
-            .full_width()
-            .min_w(0.0)
-            .py(4.0)
-            .separate(Space::Xs)
-            .child(
-                row()
-                    .full_width()
-                    .min_w(0.0)
-                    .center_y()
-                    .separate(Space::Xs)
-                    .child(text(label).font(setting_label_style()).shrink().wrap())
-                    .children(info),
-            )
-            .child(el().full_width().min_w(0.0).child(field));
+        return stacked_row(label, info, field);
     }
     row()
         .full_width()
@@ -2012,7 +2009,6 @@ pub fn checkbox_leading<S: 'static>(
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
     let box_el = Checkbox::new(checked)
-        .label(label)
         .hide_label()
         .disabled(disabled)
         .build(kit)
@@ -2864,15 +2860,20 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
                             language_picker("lang", "Language", &OPTIONS).current(Some("Français")),
                             &mut layers,
                         );
-                        let perm = build_picker(
+                        let perm = build_stacked_picker(
                             stepping_picker("perm", "Permissions", &OPTIONS)
                                 .current(Some("English")),
+                            &mut layers,
+                        );
+                        let inline = build_picker(
+                            picker("inline", "Inline", &OPTIONS).current(Some("English")),
                             &mut layers,
                         );
                         col()
                             .w(width)
                             .child(language_row("Language", lang))
                             .child(picker_row("Permissions", None, perm))
+                            .child(setting_row("Inline", inline))
                     })
                 })
             },
@@ -2906,9 +2907,14 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     let stacked_tree = stacked_rt.accessibility_json();
     let perm_stacked = bounds(&stacked_tree, "perm-trigger");
     let lang_stacked = bounds(&stacked_tree, "lang-trigger");
+    let inline_stacked = bounds(&stacked_tree, "inline-trigger");
     assert!(
         perm_stacked[2] >= 370.0,
         "stacked picker must expand to full row width: {perm_stacked:?}"
+    );
+    assert!(
+        (inline_stacked[2] - PICKER_WIDTH as f64).abs() <= 1.0,
+        "non-stacked inline picker must stay fixed width under with_stacked(true): {inline_stacked:?}"
     );
     assert!(
         (lang_stacked[2] - LANGUAGE_PICKER_WIDTH as f64).abs() <= 1.0,
@@ -2931,10 +2937,11 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     #[derive(Default)]
     struct WrapState {
         toggled: usize,
+        disabled_toggled: usize,
     }
     let mut wrap_rt = rune::Runtime::new(
         WrapState::default(),
-        |_, cx| {
+        |s, cx| {
             layout::render(cx, |_| {
                 col()
                     .w(380.0)
@@ -2950,11 +2957,20 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
                     .child(
                         checkbox_leading(
                             "Supprimer une mission supprime aussi les conversations de ses tâches",
-                            true,
+                            s.toggled % 2 == 0,
                             false,
                             |s: &mut WrapState| s.toggled += 1,
                         )
                         .key("long-check"),
+                    )
+                    .child(
+                        checkbox_leading(
+                            "Disabled wrapping checkbox",
+                            false,
+                            true,
+                            |s: &mut WrapState| s.disabled_toggled += 1,
+                        )
+                        .key("disabled-check"),
                     )
             })
         },
@@ -2966,16 +2982,42 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     let disc_bounds = bounds(&wrap_tree, "trigger");
     let check_bounds = bounds(&wrap_tree, "long-check");
     assert!(
-        disc_bounds[0] + disc_bounds[2] <= 380.5,
-        "long disclosure trigger must wrap inside 380pt: {disc_bounds:?}"
+        disc_bounds[0] + disc_bounds[2] <= 380.5 && disc_bounds[3] > 28.0,
+        "long disclosure trigger must wrap onto multiple lines inside 380pt: {disc_bounds:?}"
     );
     assert!(
-        check_bounds[0] + check_bounds[2] <= 380.5,
-        "long checkbox_leading must wrap inside 380pt: {check_bounds:?}"
+        check_bounds[0] + check_bounds[2] <= 380.5 && check_bounds[3] > 28.0,
+        "long checkbox_leading must wrap onto multiple lines inside 380pt: {check_bounds:?}"
+    );
+    assert!(
+        wrap_tree.to_string().contains("\"checked\""),
+        "checked leading checkbox must expose checked a11y state: {wrap_tree}"
     );
     let (cx_pt, cy_pt) = wrap_rt.find("long-check").expect("long-check");
     wrap_rt.pointer_down(cx_pt, cy_pt);
     wrap_rt.pointer_up(cx_pt, cy_pt);
     wrap_rt.frame(0.02);
     assert_eq!(wrap_rt.state.toggled, 1);
+
+    wrap_rt.update(|_, tx| tx.focus("long-check", true));
+    wrap_rt.frame(0.02);
+    wrap_rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" ".into()),
+        mods: rune::Mods::default(),
+    });
+    wrap_rt.frame(0.02);
+    assert_eq!(wrap_rt.state.toggled, 2);
+
+    wrap_rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    wrap_rt.frame(0.02);
+    assert_eq!(wrap_rt.state.toggled, 3);
+
+    let (dx_pt, dy_pt) = wrap_rt.find("disabled-check").expect("disabled-check");
+    wrap_rt.pointer_down(dx_pt, dy_pt);
+    wrap_rt.pointer_up(dx_pt, dy_pt);
+    wrap_rt.frame(0.02);
+    assert_eq!(wrap_rt.state.disabled_toggled, 0);
 }

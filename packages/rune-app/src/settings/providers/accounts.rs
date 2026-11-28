@@ -123,7 +123,7 @@ fn accounts_controls<S: 'static>(
         }
     });
 
-    let trigger = chrome::build_picker(select, layers).help(t("settings.accounts.global"));
+    let trigger = chrome::build_stacked_picker(select, layers).help(t("settings.accounts.global"));
     let mut section = col()
         .full_width()
         .separate(Space::Xs)

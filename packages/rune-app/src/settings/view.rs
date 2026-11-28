@@ -160,8 +160,8 @@ impl Window {
         };
         let connected = match rx.try_recv() {
             Ok(connected) => connected,
-            Err(_) if rx.is_closed() => None,
-            Err(_) => return false,
+            Err(codenomad_client::TryRecvError::Closed) => None,
+            Err(codenomad_client::TryRecvError::Empty) => return false,
         };
         self.gallery_connect = None;
         if let Some(backend) = connected {

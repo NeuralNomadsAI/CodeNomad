@@ -239,7 +239,7 @@ impl Speech {
             .position(|&m| m == mode)
             .unwrap_or(0);
         let mode_open = self.open_picker == Some(Picker::PlaybackMode) && !fields_disabled;
-        let mode_picker = chrome::build_picker(
+        let mode_picker = chrome::build_stacked_picker(
             chrome::picker(
                 "speech-playback-mode",
                 t("settings.speech.playbackMode.title"),
@@ -290,7 +290,7 @@ impl Speech {
             .position(|&f| f == format)
             .unwrap_or(0);
         let fmt_open = self.open_picker == Some(Picker::TtsFormat) && !fields_disabled;
-        let fmt_picker = chrome::build_picker(
+        let fmt_picker = chrome::build_stacked_picker(
             chrome::picker(
                 "speech-tts-format",
                 t("settings.speech.ttsFormat.title"),

@@ -43,7 +43,7 @@ impl Logging {
         };
         let press = toggle.clone();
         let (choose, retry) = (shared.clone(), shared.clone());
-        let trigger = chrome::build_picker(
+        let trigger = chrome::build_stacked_picker(
             chrome::stepping_picker(KEY, title, &labels)
                 .current(current)
                 .disabled(!prefs.log_level_available())

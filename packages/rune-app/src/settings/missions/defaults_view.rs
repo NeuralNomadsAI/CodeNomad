@@ -176,7 +176,7 @@ impl Missions {
         defaults_card = defaults_card.child(chrome::picker_row(
             t("missions.defaults.scope"),
             None,
-            chrome::build_picker(scope_picker, layers),
+            chrome::build_stacked_picker(scope_picker, layers),
         ));
 
         let mut mode_labels = Vec::new();
@@ -244,7 +244,7 @@ impl Missions {
         defaults_card = defaults_card.child(chrome::picker_row(
             t("missions.taskMode.label"),
             Some(task_mode_info),
-            chrome::build_picker(mode_picker, layers),
+            chrome::build_stacked_picker(mode_picker, layers),
         ));
 
         let own_profiles = entry.map(|item| &item.profiles);
