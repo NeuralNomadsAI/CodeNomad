@@ -200,8 +200,17 @@ pub(crate) fn archive_disabled(s: &State, session_id: &str) -> bool {
         || active_scope(s).is_none()
 }
 
+fn active_session_navigation_blocked(s: &State, session_id: &str) -> bool {
+    workspace::active_session(s) == Some(session_id)
+        && (!launcher::can_change_session(s)
+            || !workspace::input_ready(s)
+            || s.screen.launcher().is_none_or(|l| l.pending))
+}
+
 pub(crate) fn delete_disabled(s: &State, session_id: &str) -> bool {
-    s.session_actions.deleting.contains(session_id) || active_scope(s).is_none()
+    s.session_actions.deleting.contains(session_id)
+        || active_scope(s).is_none()
+        || active_session_navigation_blocked(s, session_id)
 }
 
 pub(crate) fn rename_disabled(s: &State, session_id: &str) -> bool {
@@ -406,9 +415,11 @@ pub(crate) fn cancel_delete(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
-    let valid = s.session_actions.delete_confirm.as_ref().is_some_and(|d| {
-        s.current_scope(&d.scope) && !s.session_actions.deleting.contains(&d.session_id)
-    });
+    let valid = s
+        .session_actions
+        .delete_confirm
+        .as_ref()
+        .is_some_and(|d| s.current_scope(&d.scope) && !delete_disabled(s, &d.session_id));
     if !valid {
         return;
     }
@@ -463,6 +474,39 @@ fn apply_renamed_title(s: &mut State, session_id: &str, title: &str) {
     workspace::schedule_catalogue_refresh(s);
 }
 
+fn detach_deleted_active_session(s: &mut State, session_id: &str) {
+    let _ = workspace::unselect_session(s, session_id);
+    s.notifications.supersede_navigation();
+    crate::timeline::search::close(s);
+    s.attachments.cancel();
+    s.composer.picker.reset();
+    s.composer.device.cancel();
+    s.commands = None;
+    s.incoming = None;
+    s.reader = None;
+    s.agent = None;
+    s.attachments = Default::default();
+    s.composer = Default::default();
+    s.transcript_display.messages = Default::default();
+    s.transcript_display.pictures.clear();
+    s.transcript_display.usage_family = Default::default();
+    s.status_permissions.attach(None);
+    s.status_services.attach(None);
+    s.status_usage.invalidate();
+    s.history_detached = false;
+    s.stream_offline = false;
+    s.messages.clear();
+    s.chat_title.clear();
+    s.draft = TextEdit::new("");
+    s.phase = crate::Phase::Ready;
+    s.show_launcher();
+    if let Some(files) = &mut s.files {
+        files.close_reader();
+        files.online(false);
+    }
+    s.input_scope = Rc::new(());
+}
+
 fn apply_deleted_session(
     s: &mut State,
     session_id: &str,
@@ -508,10 +552,22 @@ fn apply_deleted_session(
         }
     }
     if active {
+        let mut switched = false;
         if let Some(next_id) = fallback {
-            launcher::choose(s, next_id, tx);
+            launcher::choose(s, next_id.clone(), tx);
+            switched = s.screen.launcher().is_some_and(|l| l.pending);
+            if !switched {
+                detach_deleted_active_session(s, session_id);
+                if s.screen.launcher().is_some_and(|l| !l.pending) {
+                    launcher::choose(s, next_id, tx);
+                    switched = s.screen.launcher().is_some_and(|l| l.pending);
+                }
+            }
         } else {
-            let _ = launcher::close_session(s, tx);
+            switched = launcher::close_session(s, tx);
+        }
+        if !switched && workspace::active_session(s) == Some(session_id) {
+            detach_deleted_active_session(s, session_id);
         }
     } else if let Some(target) = focus_fallback {
         tx.return_focus(format!("session-{target}"), tx.focus_visible());
@@ -1115,19 +1171,32 @@ mod tests {
     #[test]
     fn unauthorized_401_triggers_auth_recovery_and_active_delete_falls_back_to_neighbor() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let addr = format!("http://{}/", listener.local_addr().unwrap());
         let worker = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut buf = [0u8; 2048];
-            let _ = stream.read(&mut buf);
-            let body = br#"{"error":"Unauthorized"}"#;
-            let resp = format!(
-                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(resp.as_bytes());
-            let _ = stream.write_all(body);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buf = [0u8; 2048];
+                        let _ = stream.read(&mut buf);
+                        let body = br#"{"error":"Unauthorized"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.write_all(body);
+                        return;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => return,
+                }
+            }
         });
 
         let s = state_with_sessions(&addr);
@@ -1171,20 +1240,60 @@ mod tests {
             "HTTP 401 on session action must trigger auth recovery"
         );
 
-        // Verify active-session deletion removes the row and selects the surviving neighbor.
-        let mut s2 = state_with_sessions("http://127.0.0.1:9/");
+        // Serve bind_session_placed for surviving neighbor "second".
+        let bind_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        bind_listener.set_nonblocking(true).unwrap();
+        let bind_addr = format!("http://{}/", bind_listener.local_addr().unwrap());
+        let stop_bind = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_bind_srv = stop_bind.clone();
+        let bind_worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !stop_bind_srv.load(std::sync::atomic::Ordering::Relaxed)
+                && Instant::now() < deadline
+            {
+                match bind_listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buf = [0u8; 4096];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let line = req.lines().next().unwrap_or("");
+                        let payload = if line.contains("/instance/api/session/second") {
+                            br#"{"data":{"id":"second","title":"Second","location":{"directory":"/repo"},"listWorktreeSlug":"root"}}"#.to_vec()
+                        } else {
+                            br#"{"data":[]}"#.to_vec()
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            payload.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.write_all(&payload);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // 1. Active-session deletion in normal state switches active session to surviving neighbor "second".
+        let mut s2 = state_with_sessions(&bind_addr);
+        let pid = s2
+            .screen
+            .launcher()
+            .unwrap()
+            .project
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
         let backend2 = Backend {
-            workspace: s2
-                .screen
-                .launcher()
-                .unwrap()
-                .project
-                .as_ref()
-                .unwrap()
-                .id
-                .clone(),
+            workspace: pid.clone(),
             session: "first".into(),
-            ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+            ..Backend::unauthenticated(&bind_addr).unwrap()
         };
         let _ = workspace::bound(&mut s2, &backend2);
         let mut rt2 = Runtime::new(
@@ -1197,6 +1306,18 @@ mod tests {
             fixture_favorites(s, &["first"]);
             apply_deleted_session(s, "first", None, tx);
         });
+        let bind_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < bind_deadline {
+            rt2.update(|s, tx| {
+                let _ = launcher::poll(s, tx);
+                let _ = poll(s, tx);
+            });
+            rt2.frame(1.0 / 60.0);
+            if workspace::active_session(&rt2.state) == Some("second") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
         assert!(
             rt2.state
                 .screen
@@ -1204,5 +1325,65 @@ mod tests {
                 .is_some_and(|l| l.sessions.iter().all(|r| r.id != "first"))
         );
         assert!(!is_favorite(&rt2.state, "first"));
+        assert_eq!(
+            workspace::active_session(&rt2.state),
+            Some("second"),
+            "deleting the active session must switch active_session to the surviving neighbor"
+        );
+
+        // 2. While streaming, deleting the active session is disabled (non-active remains enabled),
+        //    and if an in-flight delete completes during streaming it detaches and switches to "second".
+        let mut s3 = state_with_sessions(&bind_addr);
+        let backend3 = Backend {
+            workspace: pid,
+            session: "first".into(),
+            ..Backend::unauthenticated(&bind_addr).unwrap()
+        };
+        let _ = workspace::bound(&mut s3, &backend3);
+        s3.phase = crate::Phase::Streaming;
+        let mut rt3 = Runtime::new(
+            s3,
+            |s, cx| strings::with_locale("en", || crate::view(s, cx)),
+            (1280.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        assert!(
+            delete_disabled(&rt3.state, "first"),
+            "active streaming session must disable Delete"
+        );
+        assert!(
+            !delete_disabled(&rt3.state, "second"),
+            "non-active session remains deletable while another session streams"
+        );
+        rt3.update(|s, tx| {
+            request_delete(s, "first".into(), "First".into(), None, tx);
+        });
+        assert!(
+            !is_open(&rt3.state),
+            "request_delete must refuse to open for a streaming active session"
+        );
+        // Simulate an already in-flight DELETE completing while streaming: must detach and move to "second".
+        rt3.update(|s, tx| {
+            apply_deleted_session(s, "first", None, tx);
+        });
+        let stream_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < stream_deadline {
+            rt3.update(|s, tx| {
+                let _ = launcher::poll(s, tx);
+                let _ = poll(s, tx);
+            });
+            rt3.frame(1.0 / 60.0);
+            if workspace::active_session(&rt3.state) == Some("second") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop_bind.store(true, std::sync::atomic::Ordering::Relaxed);
+        bind_worker.join().unwrap();
+        assert_eq!(
+            workspace::active_session(&rt3.state),
+            Some("second"),
+            "in-flight active-session deletion during streaming must detach and switch to neighbor"
+        );
     }
 }
