@@ -8,14 +8,14 @@ use codenomad_client::plugins::{
     ActivationControl, ConfigScope, RemovalTarget, RuntimeEntry, RuntimeSource, RuntimeState,
     Scope, ScopeRuleState, Snapshot,
 };
-use rune::{El, col};
+use rune::{El, col, row};
 use rune_theme_codenomad::{
     Space, attachment, git_panel,
     layout::{self, Layout},
     settings, shell,
 };
 
-const PLUGINS_INFO_KEY: &str = "status-info:plugins";
+const PLUGINS_INFO_KEY: &str = "plugins";
 
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.plugins;
@@ -86,7 +86,6 @@ pub(super) fn view(s: &State) -> Option<El> {
         s,
         "status-plugins-info",
         PLUGINS_INFO_KEY,
-        title,
         t("instanceShell.rightPanel.sections.plugins.tooltip"),
     );
     Some(crate::shell::right_panel::status_section(
@@ -94,7 +93,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         title,
         panel.expanded,
         Some(info),
-        Some(body),
+        panel.expanded.then_some(body),
         screen::action(&s.input_scope, |s| {
             s.status_services.plugins.toggle_section();
             crate::shell::right_panel::close_info_tip(s, PLUGINS_INFO_KEY);
@@ -109,13 +108,20 @@ fn header_row(
     locked: bool,
     controls_available: bool,
 ) -> El {
-    let mut actions = layout::action_row().child(
-        layout::button(
+    let mut actions = row().separate(Space::Sm).child(
+        git_panel::icon_button(
+            &git_panel::REFRESH_CW,
             t("instanceServiceStatus.plugins.refresh"),
             !panel.online || reading || panel.write_active,
-            screen::action(&s.input_scope, |s| {
-                s.status_services.plugins.request_refresh();
-            }),
+            None,
+            {
+                let scope = s.input_scope.clone();
+                move |s: &mut State, _tx: &mut rune::Tx| {
+                    if s.current_scope(&scope) {
+                        s.status_services.plugins.request_refresh();
+                    }
+                }
+            },
         )
         .key("plugins-refresh"),
     );
@@ -132,29 +138,24 @@ fn header_row(
             .key("plugins-add-toggle"),
         );
     }
-    let mut header = col().full_width().separate(Space::Xs).child(actions);
-    if controls_available
-        && panel
-            .snapshot
-            .as_ref()
-            .is_some_and(|snap| snap.visible_controls().next().is_some())
-    {
-        let project_available = panel
-            .snapshot
-            .as_ref()
-            .is_some_and(Snapshot::project_available);
-        let mut project_label =
-            shell::panel_title(t(Scope::Project.i18n_key())).key("plugins-scope-project");
-        if !project_available {
-            let reason = t("instanceServiceStatus.plugins.scope.unavailable");
-            project_label = project_label.help(reason).description(reason);
-        }
-        header = header.child(shell::service_header([
+    let project_available = panel
+        .snapshot
+        .as_ref()
+        .is_none_or(Snapshot::project_available);
+    let mut project_label =
+        shell::panel_title(t(Scope::Project.i18n_key())).key("plugins-scope-project");
+    if !project_available {
+        let reason = t("instanceServiceStatus.plugins.scope.unavailable");
+        project_label = project_label.help(reason).description(reason);
+    }
+    shell::service_row(
+        Some(actions),
+        "",
+        [
             shell::panel_title(t(Scope::Global.i18n_key())).key("plugins-scope-global"),
             project_label,
-        ]));
-    }
-    header
+        ],
+    )
 }
 
 fn rows_list(s: &State, panel: &PluginsPanel, snap: &Snapshot, locked: bool) -> El {

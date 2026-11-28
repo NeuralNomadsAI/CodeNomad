@@ -6,32 +6,33 @@ use crate::{
 use rune::{El, col};
 use rune_theme_codenomad::{Space, git_panel, layout::Layout, settings, shell, transcript};
 
-const TOKENS_COLLAPSED_KEY: &str = "status-collapsed:tokens";
-const TOKENS_INFO_KEY: &str = "status-info:tokens";
-const BACKGROUND_COLLAPSED_KEY: &str = "status-collapsed:background-processes";
-const BACKGROUND_INFO_KEY: &str = "status-info:background-processes";
+const TOKENS_INFO_KEY: &str = "tokens";
+const BACKGROUND_INFO_KEY: &str = "background-processes";
 
 pub(super) fn section_info_tip(
     s: &State,
     button_key: &'static str,
-    toggle_key: &'static str,
-    label: &str,
+    info_id: &'static str,
     help: &str,
 ) -> El {
     settings::info_tip(
-        label,
         help,
-        s.transcript_display.toggled(toggle_key),
+        help,
+        s.status_services.open_info == Some(info_id),
         screen::action(&s.input_scope, move |s| {
-            crate::chat::actions::Display::toggle(s, toggle_key);
+            s.status_services.open_info = if s.status_services.open_info == Some(info_id) {
+                None
+            } else {
+                Some(info_id)
+            };
         }),
     )
     .key(button_key)
 }
 
-pub(super) fn close_info_tip(s: &mut State, toggle_key: &str) {
-    if s.transcript_display.toggled(toggle_key) {
-        crate::chat::actions::Display::toggle(s, toggle_key);
+pub(super) fn close_info_tip(s: &mut State, info_id: &'static str) {
+    if s.status_services.open_info == Some(info_id) {
+        s.status_services.open_info = None;
     }
 }
 
@@ -64,55 +65,73 @@ fn project_status_attached(s: &State) -> bool {
     s.status_services.attached() || s.status_usage.attached()
 }
 
+fn status_supports(s: &State, capability: &str) -> bool {
+    s.status_services.supports(capability)
+        || s.status_usage.supports(capability)
+        || s.screen
+            .launcher()
+            .and_then(|launcher| launcher.connection.as_ref())
+            .is_some_and(|backend| backend.client.supports(capability))
+}
+
 fn tokens_section(s: &State) -> El {
-    let expanded = !s.transcript_display.toggled(TOKENS_COLLAPSED_KEY);
+    let expanded = s.status_services.tokens_expanded;
     let title = t("instanceShell.rightPanel.sections.tokens");
+    let heading = if expanded {
+        title.to_owned()
+    } else if let Some(summary) = crate::chat::usage::session_summary(s) {
+        format!("{title} · {summary}")
+    } else {
+        title.to_owned()
+    };
     let info = section_info_tip(
         s,
         "status-tokens-info",
         TOKENS_INFO_KEY,
-        title,
         t("instanceShell.rightPanel.sections.tokens.tooltip"),
     );
     let body = expanded.then(|| crate::chat::usage::session(s)).flatten();
     status_section(
         "status-tokens",
-        title,
+        &heading,
         expanded,
         Some(info),
         body,
         screen::action(&s.input_scope, |s| {
-            crate::chat::actions::Display::toggle(s, TOKENS_COLLAPSED_KEY);
+            s.status_services.tokens_expanded = !s.status_services.tokens_expanded;
             close_info_tip(s, TOKENS_INFO_KEY);
         }),
     )
 }
 
-fn background_processes_section(s: &State) -> El {
-    let expanded = !s.transcript_display.toggled(BACKGROUND_COLLAPSED_KEY);
+fn background_processes_section(s: &State) -> Option<El> {
+    if !status_supports(s, "background-shells") {
+        return None;
+    }
+    let expanded = s.status_services.background_expanded;
     let title = t("instanceShell.rightPanel.sections.backgroundProcesses");
     let info = section_info_tip(
         s,
         "status-background-processes-info",
         BACKGROUND_INFO_KEY,
-        title,
         t("instanceShell.rightPanel.sections.backgroundProcesses.tooltip"),
     );
+    // Rune has no background-shells reader yet; report unavailable rather than a false empty state.
     let body = expanded.then(|| {
-        git_panel::note(t("instanceShell.backgroundProcesses.empty"), "status")
-            .key("status-background-processes-empty")
+        git_panel::note(t("instanceShell.backgroundProcesses.error"), "status")
+            .key("status-background-processes-status")
     });
-    status_section(
+    Some(status_section(
         "status-background-processes",
         title,
         expanded,
         Some(info),
         body,
         screen::action(&s.input_scope, |s| {
-            crate::chat::actions::Display::toggle(s, BACKGROUND_COLLAPSED_KEY);
+            s.status_services.background_expanded = !s.status_services.background_expanded;
             close_info_tip(s, BACKGROUND_INFO_KEY);
         }),
-    )
+    ))
 }
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
@@ -172,16 +191,24 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         })
                         .child({
                             let attached = project_status_attached(s);
-                            let show_tokens = attached
-                                || s.agent.as_ref().and_then(|agent| agent.usage).is_some();
+                            let show_tokens =
+                                attached || (!s.screen.is_launcher() && s.agent.is_some());
+                            let show_empty_permissions = attached
+                                && s.screen.is_launcher()
+                                && status_supports(s, "conversation-permissions");
                             col()
                                 .full_width()
                                 .pad(Space::Md)
                                 .separate(Space::Sm)
                                 .children(show_tokens.then(|| tokens_section(s)))
-                                .children(super::status_permissions::view_in_panel(s, attached))
+                                .children(super::status_permissions::view_in_panel(
+                                    s,
+                                    show_empty_permissions,
+                                ))
                                 .children(super::status_usage::section(s))
-                                .children(attached.then(|| background_processes_section(s)))
+                                .children(
+                                    attached.then(|| background_processes_section(s)).flatten(),
+                                )
                                 .children(super::status_services::view(s))
                         })
                 }

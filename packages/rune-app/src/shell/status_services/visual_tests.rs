@@ -243,14 +243,23 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 assert_eq!(find("mcp-load-error").text_color, ref_error.text_color);
                 assert_eq!(find("mcp-switch-docs-server").role, "switch");
 
-                // Plugins scope labels use muted ink.
-                assert_eq!(
-                    find("plugins-scope-global").text_color,
-                    ref_title.text_color
+                // Plugins scope labels use muted ink and remain visible beside the refresh action.
+                let refresh = find("plugins-refresh");
+                let scope_global = find("plugins-scope-global");
+                let scope_project = find("plugins-scope-project");
+                assert_eq!(scope_global.text_color, ref_title.text_color);
+                assert_eq!(scope_project.text_color, ref_title.text_color);
+                assert!(
+                    scope_global.target[2] > 0.0 && scope_project.target[2] > 0.0,
+                    "scope labels must not collapse to zero width: global={:?} project={:?}",
+                    scope_global.target,
+                    scope_project.target
                 );
-                assert_eq!(
-                    find("plugins-scope-project").text_color,
-                    ref_title.text_color
+                assert!(
+                    scope_global.target[0] >= refresh.target[0] + refresh.target[2]
+                        && scope_project.target[0]
+                            >= scope_global.target[0] + scope_global.target[2],
+                    "scope labels must sit to the right of plugins-refresh without overlap"
                 );
 
                 // Plugins cards (control, failed runtime, pending source, attention, add form)

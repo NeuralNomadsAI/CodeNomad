@@ -13,10 +13,24 @@ mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod visual_tests;
 
-#[derive(Default)]
 pub(crate) struct Services {
     mcp: mcp::McpPanel,
     pub(crate) plugins: plugins::PluginsPanel,
+    pub(crate) tokens_expanded: bool,
+    pub(super) background_expanded: bool,
+    pub(super) open_info: Option<&'static str>,
+}
+
+impl Default for Services {
+    fn default() -> Self {
+        Self {
+            mcp: mcp::McpPanel::default(),
+            plugins: plugins::PluginsPanel::default(),
+            tokens_expanded: true,
+            background_expanded: true,
+            open_info: None,
+        }
+    }
 }
 
 impl Services {
@@ -104,10 +118,21 @@ impl Services {
     pub(crate) fn show(&mut self, visible: bool) {
         self.mcp.show(visible);
         self.plugins.show(visible);
+        if !visible {
+            self.open_info = None;
+        }
     }
 
     pub(super) fn attached(&self) -> bool {
         self.mcp.backend.is_some() || self.plugins.backend.is_some()
+    }
+
+    pub(super) fn supports(&self, capability: &str) -> bool {
+        self.mcp
+            .backend
+            .as_ref()
+            .or(self.plugins.backend.as_ref())
+            .is_some_and(|backend| backend.client.supports(capability))
     }
 }
 

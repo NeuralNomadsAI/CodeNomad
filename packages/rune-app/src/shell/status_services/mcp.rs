@@ -24,7 +24,7 @@ enum ReadOutcome {
 
 type ReadFlight = (Sender<()>, Receiver<ReadOutcome>, HashMap<String, u64>);
 
-const MCP_INFO_KEY: &str = "status-info:mcp";
+const MCP_INFO_KEY: &str = "mcp";
 
 pub(super) struct McpPanel {
     observer: u64,
@@ -531,7 +531,6 @@ pub(super) fn view(s: &State) -> Option<El> {
         s,
         "status-mcp-info",
         MCP_INFO_KEY,
-        title,
         t("instanceShell.rightPanel.sections.mcp.tooltip"),
     );
     Some(crate::shell::right_panel::status_section(
@@ -539,7 +538,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         title,
         panel.expanded,
         Some(info),
-        Some(body),
+        panel.expanded.then_some(body),
         screen::action(&s.input_scope, |s| {
             s.status_services.mcp.toggle_section();
             crate::shell::right_panel::close_info_tip(s, MCP_INFO_KEY);

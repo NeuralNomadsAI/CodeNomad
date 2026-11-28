@@ -9,7 +9,7 @@ use rune_theme_codenomad::git_panel;
 pub(crate) mod date;
 mod view;
 
-const USAGE_INFO_KEY: &str = "status-info:provider-usage";
+const USAGE_INFO_KEY: &str = "provider-usage";
 
 pub(crate) struct Panel {
     backend: Option<Backend>,
@@ -48,6 +48,12 @@ impl Default for Panel {
 impl Panel {
     pub(super) fn attached(&self) -> bool {
         self.backend.is_some()
+    }
+
+    pub(super) fn supports(&self, capability: &str) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| backend.client.supports(capability))
     }
 
     pub(crate) fn attach(&mut self) {
@@ -250,7 +256,6 @@ pub(super) fn section(s: &State) -> Option<El> {
         s,
         "status-usage-info",
         USAGE_INFO_KEY,
-        title,
         t("providerUsage.tooltip"),
     );
     Some(super::right_panel::status_section(
@@ -258,7 +263,7 @@ pub(super) fn section(s: &State) -> Option<El> {
         title,
         panel.expanded,
         Some(info),
-        Some(body),
+        panel.expanded.then_some(body),
         screen::action(&s.input_scope, |s| {
             s.status_usage.expanded = !s.status_usage.expanded;
             s.status_usage.console_info_open = false;

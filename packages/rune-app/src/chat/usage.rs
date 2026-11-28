@@ -101,9 +101,12 @@ pub(super) fn message(s: &State, index: usize, final_text: usize) -> Option<El> 
     ))
 }
 
-pub(crate) fn session(s: &State) -> Option<El> {
+fn session_usage(s: &State) -> Option<(Usage, bool)> {
+    if s.screen.is_launcher() {
+        return None;
+    }
     let agent = s.agent.as_ref()?;
-    let mut usage = agent.usage?;
+    let mut usage = agent.usage.unwrap_or_default();
     let included = agent.current.as_ref().is_some_and(|model| {
         model["providerID"]
             .as_str()
@@ -113,22 +116,52 @@ pub(crate) fn session(s: &State) -> Option<El> {
     if included {
         usage.cost = 0.0;
     }
-    let mut panel = rune::col()
-        .full_width()
-        .separate(Space::Sm)
-        .child(disclosure_with_heading(
-            s,
-            family::KEY.into(),
-            usage,
-            true,
-            false,
-            included,
-            false,
-        ));
-    let totals = &s.transcript_display.usage_family;
-    if !s.transcript_display.toggled(family::KEY) {
-        return Some(panel);
+    Some((usage, included))
+}
+
+fn session_cost(usage: Usage, included: bool) -> (&'static str, String, String) {
+    let label = t("contextUsagePanel.labels.cost");
+    if included {
+        let value = t("contextUsagePanel.included");
+        (label, value.into(), value.into())
+    } else {
+        money(label, usage.cost, true)
     }
+}
+
+pub(crate) fn session_summary(s: &State) -> Option<String> {
+    let (usage, included) = session_usage(s)?;
+    let chips = [
+        token("input", usage.input, true),
+        token("output", usage.output, true),
+        session_cost(usage, included),
+    ];
+    Some(
+        chips
+            .into_iter()
+            .map(|(label, value, _)| format!("{label} {value}"))
+            .collect::<Vec<_>>()
+            .join(" · "),
+    )
+}
+
+pub(crate) fn session(s: &State) -> Option<El> {
+    let (usage, included) = session_usage(s)?;
+    let agent = s.agent.as_ref()?;
+    let chips = [
+        token("input", usage.input, true),
+        token("output", usage.output, true),
+        token("reasoning", usage.reasoning, true),
+        session_cost(usage, included),
+    ];
+    let mut panel = rune::col().full_width().separate(Space::Sm).child(
+        layout::action_row().key("status-session-usage").children(
+            chips
+                .into_iter()
+                .map(|(name, value, full)| theme::metric(name, &value, &full)),
+        ),
+    );
+    let totals = &s.transcript_display.usage_family;
     if let Some((total, complete)) =
         totals.including(usage, |provider, id| agent.includes_cost(provider, id))
     {
@@ -180,18 +213,6 @@ fn disclosure(
     open: bool,
     included: bool,
 ) -> El {
-    disclosure_with_heading(s, key, usage, session, open, included, session)
-}
-
-fn disclosure_with_heading(
-    s: &State,
-    key: String,
-    usage: Usage,
-    session: bool,
-    open: bool,
-    included: bool,
-    show_heading: bool,
-) -> El {
     let expanded = if session {
         s.transcript_display.toggled(&key)
     } else {
@@ -225,7 +246,7 @@ fn disclosure_with_heading(
     } else {
         "messageBlock.usage.expandAriaLabel"
     });
-    let title = show_heading.then(|| t("instanceShell.rightPanel.sections.tokens"));
+    let title = session.then(|| t("instanceShell.rightPanel.sections.tokens"));
     let detail = entries
         .iter()
         .map(|(label, _, full)| format!("{label}: {full}"))
