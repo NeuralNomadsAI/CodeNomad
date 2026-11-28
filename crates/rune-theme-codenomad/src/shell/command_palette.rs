@@ -9,8 +9,8 @@ use std::rc::Rc;
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
 
-const MODAL_MAX_WIDTH: f32 = 670.0;
-const SEARCH_ICON_SIZE: f32 = 18.0;
+const MODAL_MAX_WIDTH: f32 = 672.0;
+const SEARCH_ICON_SIZE: f32 = 20.0;
 
 /// Borderless input kit for the command-palette search row, matching Solid `.modal-search-input`.
 pub fn search_field_kit(dark: bool) -> rune_kit::Kit {
@@ -61,7 +61,7 @@ pub fn modal<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let k = kit(dark);
-    let inset = t.space(Space::Md).px();
+    let inset = t.space(Space::Lg).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
     let width = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
@@ -70,8 +70,7 @@ pub fn modal<S: 'static>(
     let toolbar = row()
         .full_width()
         .center_y()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
+        .pad(Space::Md)
         .gap(t.space(Space::Md).px())
         .fill(t.color("surface-field"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
@@ -129,14 +128,13 @@ pub fn category_heading(label: &str) -> El {
     let base = t.text(TextRole::Small);
     let style = TextStyle {
         weight: 600.0,
-        tracking: 0.6,
+        tracking: 0.3,
         ..base
     };
     row()
         .full_width()
         .px(t.space(Space::Md).px())
-        .pt(t.space(Space::Sm).px())
-        .pb(t.space(Space::Xs).px())
+        .py(t.space(Space::Sm).px())
         .child(
             text(label.to_uppercase())
                 .font(style)
@@ -167,7 +165,7 @@ pub fn command_row<S: 'static>(
         _ => label.to_owned(),
     };
     let label_style = TextStyle {
-        weight: 600.0,
+        weight: t.number("font-weight-medium").px(),
         ..t.text(TextRole::Label)
     };
     let mut details = col().grow(1.0).min_w(0.0).gap(2.0).child(
@@ -186,7 +184,7 @@ pub fn command_row<S: 'static>(
             text(desc)
                 .text_role(TextRole::Small)
                 .color(t.color("text-secondary"))
-                .truncate()
+                .wrap()
                 .a11y_hidden(),
         );
     }

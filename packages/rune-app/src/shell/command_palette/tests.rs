@@ -870,9 +870,11 @@ fn instance_commands_expose_solid_descriptions_and_match_by_description() {
             "commands.newTemporaryInstance.description"
         )))
     );
-    let matched = strings::with_locale("en", || commands::filter("folder picker", items));
+    let matched = strings::with_locale("en", || commands::filter("choosing a folder", items));
     assert!(
-        matched.iter().any(|item| item.id == "new-instance"),
-        "substring filtering must match new-instance by its Solid description"
+        matched
+            .iter()
+            .any(|item| item.id == "new-temporary-instance"),
+        "substring filtering must match new-temporary-instance by its Solid description"
     );
 }

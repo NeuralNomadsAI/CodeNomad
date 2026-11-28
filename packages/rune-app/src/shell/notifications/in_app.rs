@@ -318,27 +318,26 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
         });
         let mut toolbar = Vec::new();
         if !empty {
-            toolbar.push(
-                layout::button(
-                    t("toastHistory.markAllRead"),
-                    unread_count == 0,
-                    |s: &mut State| {
-                        s.notifications
-                            .in_app
-                            .history
-                            .iter_mut()
-                            .for_each(|(_, read)| *read = true);
-                    },
-                )
-                .key("notification-history-mark-all-read"),
-            );
+            let mark_all = if unread_count == 0 {
+                layout::focusable_disabled_button(t("toastHistory.markAllRead"))
+            } else {
+                layout::button(t("toastHistory.markAllRead"), false, |s: &mut State| {
+                    s.notifications
+                        .in_app
+                        .history
+                        .iter_mut()
+                        .for_each(|(_, read)| *read = true);
+                })
+            };
+            toolbar.push(mark_all.key("notification-history-mark-all-read"));
             toolbar.push(theme::toolbar_icon_button(
                 "notification-history-clear-all",
                 &icons::TRASH,
                 t("toastHistory.clearAll"),
                 true,
-                |s: &mut State, _| {
+                |s: &mut State, tx| {
                     s.notifications.in_app.history.clear();
+                    tx.focus("notification-history-settings", tx.focus_visible());
                 },
             ));
         }
@@ -348,7 +347,8 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
             t("toastHistory.viewSettings"),
             false,
             |s: &mut State, tx| {
-                close(s, tx);
+                s.notifications.in_app.resume_bubbles(tx.clock());
+                tx.instant();
                 crate::settings::open_preferences(s);
             },
         ));

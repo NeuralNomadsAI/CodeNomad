@@ -3,7 +3,8 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{Color, El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
 const EMPTY_BELL_SIZE: f32 = 24.0;
@@ -120,25 +121,35 @@ pub fn toolbar_icon_button<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let side = t.length(Length::ControlSmall).px();
-    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
-    let ink = t.color(if danger { "status-error" } else { "text-muted" });
+    let mut k = kit(dark).clone();
+    if danger {
+        let err = t.color("status-error");
+        k.c.icon_muted = err;
+        k.c.icon_base = err;
+        k.c.text_muted = err;
+        k.c.hover = err.alpha(0.1);
+        k.c.pressed = err.alpha(0.16);
+    } else {
+        k.c.icon_muted = t.color("text-muted");
+        k.c.icon_base = t.color("text-primary");
+        k.c.hover = t.color("surface-hover");
+        k.c.pressed = t.color("surface-hover");
+    }
+    if let Some(ib) = &mut k.metrics.icon_button {
+        ib.small.size = t.length(Length::ControlSmall).px();
+        ib.small.icon = HEADER_ICON_SIZE;
+    }
     let invoke = Rc::new(invoke);
     let press = invoke.clone();
-    row()
-        .key(key)
-        .role("button")
-        .focusable(true)
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
         .label(label)
         .help(label)
-        .size(side, side)
-        .center()
-        .fill(Color::TRANSPARENT)
-        .hover(t.color("surface-hover"))
-        .focus_ring(focus_w, -focus_w, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| press(s, tx))
+        .build(&k)
         .on_key(layout::enter_action(invoke))
-        .child(icon(glyph, HEADER_ICON_SIZE).color(ink).a11y_hidden())
+        .key(key)
 }
 
 pub fn empty_state(label: &str) -> El {
@@ -147,8 +158,7 @@ pub fn empty_state(label: &str) -> El {
     col()
         .key("notification-history-empty")
         .full_width()
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Lg).px())
+        .pad(Space::Lg)
         .gap(t.space(Space::Sm).px())
         .center()
         .child(
@@ -157,7 +167,7 @@ pub fn empty_state(label: &str) -> El {
                 .opacity(0.4)
                 .a11y_hidden(),
         )
-        .child(text(label).text_role(TextRole::Small).color(ink))
+        .child(text(label).text_role(TextRole::Small).color(ink).wrap())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,14 +185,16 @@ pub fn history<S: 'static>(
     let t = tokens(dark);
     let k = kit(dark);
     let inset = t.space(Space::Sm).px();
+    let margin = t.space(Space::Md).px();
     let heading_style = TextStyle {
-        weight: 600.0,
-        ..t.text(TextRole::Small)
+        weight: t.number("font-weight-medium").px(),
+        ..t.text(TextRole::Label)
     };
     let badge = unread.map(|(count, aria)| {
         let mut badge_style = t.text(TextRole::Small);
-        badge_style.weight = 500.0;
+        badge_style.weight = t.number("font-weight-medium").px();
         row()
+            .role("status")
             .px(t.space(Space::Xs).px())
             .min_w(16.0)
             .min_h(16.0)
@@ -192,7 +204,8 @@ pub fn history<S: 'static>(
             .child(
                 text(count)
                     .font(badge_style)
-                    .color(t.color("text-on-accent")),
+                    .color(t.color("text-on-accent"))
+                    .a11y_hidden(),
             )
     });
     let header = row()
@@ -261,7 +274,7 @@ pub fn history<S: 'static>(
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
         .border_layout()
-        .w((viewport.0 - inset * 2.0).clamp(0.0, 380.0))
+        .w((viewport.0 - margin * 2.0).clamp(0.0, 380.0))
         .child(header)
         .children(actions_bar)
         .child(body)
@@ -269,4 +282,5 @@ pub fn history<S: 'static>(
     let surface = k.elevate(surface, &k.elevation.floating);
     rune_kit::popover::anchored(&k, surface, ANCHOR, rune_kit::Placement::BottomEnd, inset)
         .transition(rune::Transition::identity())
+        .raise()
 }

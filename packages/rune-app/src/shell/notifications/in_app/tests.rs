@@ -480,6 +480,12 @@ fn empty_history_hides_bulk_actions_and_keeps_settings_gear_while_non_empty_expo
             && rt.find("notification-history-empty").is_some(),
         "clearing all notifications must return to empty state and hide bulk actions"
     );
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|el| el.focused && el.key.as_deref() == Some("notification-history-settings")),
+        "clearing all notifications must move focus to the remaining Settings control"
+    );
 
     let (sx, sy) = rt
         .find("notification-history-settings")
