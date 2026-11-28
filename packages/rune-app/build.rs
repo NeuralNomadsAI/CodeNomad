@@ -18,8 +18,8 @@ fn main() {
         let mut resources = winresource::WindowsResource::new();
         resources
             .set_icon(icon)
-            .set("FileDescription", "CodeNomad")
-            .set("ProductName", "CodeNomad")
+            .set("FileDescription", "CodeNomad Rune")
+            .set("ProductName", "CodeNomad Rune")
             .set("CompanyName", "neuralnomads")
             .set("FileVersion", &version)
             .set("ProductVersion", &version);

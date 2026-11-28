@@ -25,11 +25,13 @@ fn run_async<F: std::future::Future<Output = ()>>(future: F) {
 }
 
 use super::{
-    GithubRelease, InstallLaunchOptions, MinisignAlgorithm, PreviewOrdering, UpdateCheckOutcome,
-    UpdateError, UpdateFeed, UpdaterConfig, acquire_update_lease, build_installer_args,
-    check_for_update, cleanup_staged, download_and_verify, launch_installer,
+    GithubRelease, InstallLaunchOptions, MinisignAlgorithm, PreviewOrdering,
+    RUNE_MANIFEST_FILENAME, UpdateCheckOutcome, UpdateError, UpdateFeed, UpdaterConfig,
+    acquire_update_lease, build_installer_args, check_for_update, cleanup_staged,
+    download_and_verify, launch_installer,
     minisign::{Blake2b512, encode_lower_hex},
-    select_release_candidate, sha256_hex_lowercase, validate_update_url, verify_minisign,
+    parse_manifest, select_release_candidate, sha256_hex_lowercase, validate_update_url,
+    verify_minisign,
 };
 
 struct TestKeypair {
@@ -278,27 +280,35 @@ fn preview_feed_selection_and_resolution_match_contract() {
         UpdateFeed::Stable
     );
 
+    let tauri_only = GithubRelease {
+        tag_name: "v9.9.9".into(),
+        draft: false,
+        prerelease: false,
+        published_at: Some("2026-12-01T10:00:00Z".into()),
+        asset_names: vec!["latest.json".into()],
+    };
     let installed = GithubRelease {
         tag_name: "v1.3.0-dev.1".into(),
         draft: false,
         prerelease: true,
         published_at: Some("2026-11-20T10:00:00Z".into()),
-        asset_names: vec!["latest.json".into()],
+        asset_names: vec![RUNE_MANIFEST_FILENAME.into()],
     };
     let newer_preview = GithubRelease {
         tag_name: "v1.2.9-dev.2".into(),
         draft: false,
         prerelease: true,
         published_at: Some("2026-11-28T10:00:00Z".into()),
-        asset_names: vec!["latest.json".into()],
+        asset_names: vec![RUNE_MANIFEST_FILENAME.into()],
     };
+    // Releases carrying only Tauri's latest.json are ignored by Rune feed selection.
     let candidate = select_release_candidate(
-        &[installed.clone(), newer_preview],
+        &[tauri_only, installed.clone(), newer_preview],
         Some(&installed),
         "1.3.0-dev.1",
         UpdateFeed::Preview,
     )
-    .expect("newer preview publication should win");
+    .expect("newer preview publication with latest-rune.json should win");
     assert_eq!(candidate.version, "1.2.9-dev.2");
     assert!(candidate.preview_ordering.is_some());
     assert_eq!(
@@ -306,7 +316,7 @@ fn preview_feed_selection_and_resolution_match_contract() {
             .manifest_url("NeuralNomadsAI/CodeNomad")
             .unwrap()
             .as_str(),
-        "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.2.9-dev.2/latest.json"
+        "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v1.2.9-dev.2/latest-rune.json"
     );
 }
 
@@ -336,7 +346,7 @@ fn check_for_update_handles_available_up_to_date_and_refuses_downgrade() {
             "/next.json".into(),
             HttpFixtureResponse::ok(manifest_json(
                 "1.3.0",
-                "windows-x86_64",
+                "windows-x86_64-rune",
                 "https://downloads.example.com/setup-1.3.0.exe",
                 &sig_next,
                 Some(&sha256_hex_lowercase(payload)),
@@ -346,7 +356,7 @@ fn check_for_update_handles_available_up_to_date_and_refuses_downgrade() {
             "/same.json".into(),
             HttpFixtureResponse::ok(manifest_json(
                 "1.2.0",
-                "windows-x86_64",
+                "windows-x86_64-rune",
                 "https://downloads.example.com/setup-1.2.0.exe",
                 &sig_same,
                 None,
@@ -356,7 +366,7 @@ fn check_for_update_handles_available_up_to_date_and_refuses_downgrade() {
             "/old.json".into(),
             HttpFixtureResponse::ok(manifest_json(
                 "1.1.9",
-                "windows-x86_64",
+                "windows-x86_64-rune",
                 "https://downloads.example.com/setup-1.1.9.exe",
                 &sig_old,
                 None,
@@ -369,7 +379,7 @@ fn check_for_update_handles_available_up_to_date_and_refuses_downgrade() {
                 "1.2.0",
                 server.url(path),
                 &key.public_key_encoded,
-                "windows-x86_64",
+                "windows-x86_64-rune",
             )
             .with_loopback_http_for_tests()
         };
@@ -399,14 +409,35 @@ fn check_for_update_handles_available_up_to_date_and_refuses_downgrade() {
             })
         );
 
-        // Preview publication ordering allows a newer timestamp even when SemVer is lower.
-        let mut preview_cfg = cfg("/old.json");
-        preview_cfg.preview_ordering = Some(PreviewOrdering {
+        let ordering = PreviewOrdering {
             installed_published_at: "2026-11-20T00:00:00Z".into(),
             candidate_published_at: "2026-11-28T00:00:00Z".into(),
-        });
+        };
+
+        // Preview publication ordering without expected_version MUST fail closed.
+        let mut unbound_preview = cfg("/old.json");
+        unbound_preview.preview_ordering = Some(ordering.clone());
         assert!(matches!(
-            check_for_update(&preview_cfg).await,
+            check_for_update(&unbound_preview).await,
+            Err(UpdateError::InvalidManifest { .. })
+        ));
+
+        // Preview publication ordering refuses a manifest pointing at an older signed release
+        // whose version differs from the selected release's expected_version.
+        let forged_preview =
+            cfg("/old.json").with_preview_ordering("1.2.9-dev.2", ordering.clone());
+        assert_eq!(
+            check_for_update(&forged_preview).await,
+            Err(UpdateError::ManifestVersionMismatch {
+                expected: "1.2.9-dev.2".into(),
+                actual: "1.1.9".into(),
+            })
+        );
+
+        // Preview publication ordering succeeds when manifest and minisign match expected_version.
+        let bound_preview = cfg("/old.json").with_preview_ordering("1.1.9", ordering);
+        assert!(matches!(
+            check_for_update(&bound_preview).await,
             Ok(UpdateCheckOutcome::Available(info)) if info.version == "1.1.9"
         ));
     });
@@ -441,21 +472,25 @@ fn download_and_verify_end_to_end_succeeds_for_prehashed_and_legacy_signatures()
         for (version, sig) in [("2.0.0", sig_ed_prehash), ("2.0.1", sig_ed_legacy)] {
             let manifest = manifest_json(
                 version,
-                "windows-x86_64",
+                "windows-x86_64-rune",
                 &server.url("/setup.exe"),
                 &sig,
                 Some(&hash),
             );
             let mut m_routes = BTreeMap::new();
-            m_routes.insert("/latest.json".into(), HttpFixtureResponse::ok(manifest));
+            m_routes.insert(
+                "/latest-rune.json".into(),
+                HttpFixtureResponse::ok(manifest),
+            );
             let m_server = LoopbackServer::start(m_routes).await;
 
             let cfg = UpdaterConfig::for_target(
                 "1.9.0",
-                m_server.url("/latest.json"),
+                m_server.url("/latest-rune.json"),
                 &key.public_key_encoded,
-                "windows-x86_64",
+                "windows-x86_64-rune",
             )
+            .with_expected_version(version)
             .with_loopback_http_for_tests();
 
             let UpdateCheckOutcome::Available(info) =
@@ -544,16 +579,16 @@ fn tampered_forged_wrong_key_mismatched_version_hash_and_bad_redirects_are_refus
 
         let cfg = UpdaterConfig::for_target(
             "1.0.0",
-            server.url("/latest.json"),
+            server.url("/latest-rune.json"),
             &key_good.public_key_encoded,
-            "windows-x86_64",
+            "windows-x86_64-rune",
         )
         .with_loopback_http_for_tests();
 
         // 1. Tampered payload fails Ed25519 verification and leaves zero staged files behind.
         let tampered_info = super::UpdateInfo {
             version: "2.0.0".into(),
-            target: "windows-x86_64".into(),
+            target: "windows-x86_64-rune".into(),
             url: server.url("/tampered.exe"),
             signature: valid_sig.clone(),
             sha256: None,
@@ -627,9 +662,9 @@ fn tampered_forged_wrong_key_mismatched_version_hash_and_bad_redirects_are_refus
         // 7. Production config (no loopback opt-in) rejects HTTP manifest URLs.
         let prod_cfg = UpdaterConfig::for_target(
             "1.0.0",
-            server.url("/latest.json"),
+            server.url("/latest-rune.json"),
             &key_good.public_key_encoded,
-            "windows-x86_64",
+            "windows-x86_64-rune",
         );
         assert!(matches!(
             check_for_update(&prod_cfg).await,
@@ -667,11 +702,20 @@ fn installer_args_match_setup_contract_and_reject_unsafe_paths() {
         Err(UpdateError::InvalidInstallOption { .. })
     ));
 
+    #[cfg(target_os = "windows")]
+    {
+        opts.install_root = Some(PathBuf::from(r"\\?\C:\Users\Test\CodeNomad Rune"));
+        assert!(matches!(
+            build_installer_args(&opts),
+            Err(UpdateError::InvalidInstallOption { .. })
+        ));
+    }
+
     // Non-existent staged artifact must fail before attempting spawn.
     let missing = super::UpdateStageOutcome {
         info: super::UpdateInfo {
             version: "2.0.0".into(),
-            target: "windows-x86_64".into(),
+            target: "windows-x86_64-rune".into(),
             url: "https://example.com/setup.exe".into(),
             signature: String::new(),
             sha256: None,
@@ -687,6 +731,71 @@ fn installer_args_match_setup_contract_and_reject_unsafe_paths() {
     assert!(launch_installer(&missing, &InstallLaunchOptions::silent_update("1.2.0")).is_err());
     // A cargo test binary runs from target/deps, never a registered install root.
     assert!(!super::in_place_update_supported("0.1.0-test"));
+}
+
+#[test]
+fn tauri_manifest_and_targets_are_rejected_by_rune_updater() {
+    run_async(async {
+        let key = TestKeypair::generate(*b"TAURIKEY");
+        let nsis_payload = b"tauri-nsis-installer-payload";
+        let sig = key.sign(
+            nsis_payload,
+            MinisignAlgorithm::PrehashedBlake2b512,
+            "timestamp:1700000000\tfile:CodeNomad-Tauri-windows-x64-2.0.0.exe\tversion:2.0.0",
+        );
+        // A real Tauri latest.json signed with the same key only publishes "windows-x86_64".
+        let tauri_manifest = manifest_json(
+            "2.0.0",
+            "windows-x86_64",
+            "https://github.com/NeuralNomadsAI/CodeNomad/releases/download/v2.0.0/CodeNomad-Tauri-windows-x64-2.0.0.exe",
+            &sig,
+            Some(&sha256_hex_lowercase(nsis_payload)),
+        );
+
+        // 1. Parsing directly with Tauri's non-Rune target key is refused fail-closed.
+        assert!(matches!(
+            parse_manifest(&tauri_manifest, "windows-x86_64", false),
+            Err(UpdateError::UnsupportedPlatform { .. })
+        ));
+
+        // 2. Rune's updater querying a Tauri latest.json gets TargetUnavailable, never NSIS.
+        let mut routes = BTreeMap::new();
+        routes.insert(
+            "/latest.json".into(),
+            HttpFixtureResponse::ok(tauri_manifest),
+        );
+        let server = LoopbackServer::start(routes).await;
+        let cfg = UpdaterConfig::for_target(
+            "1.2.0",
+            server.url("/latest.json"),
+            &key.public_key_encoded,
+            "windows-x86_64-rune",
+        )
+        .with_loopback_http_for_tests();
+        assert_eq!(
+            check_for_update(&cfg).await,
+            Err(UpdateError::TargetUnavailable {
+                target: "windows-x86_64-rune".into()
+            })
+        );
+
+        // 3. Even a forged UpdateInfo carrying a Tauri target is refused before download.
+        let staging_root = temp_test_dir("tauri-reject");
+        let forged_info = super::UpdateInfo {
+            version: "2.0.0".into(),
+            target: "windows-x86_64".into(),
+            url: server.url("/latest.json"),
+            signature: sig,
+            sha256: None,
+            notes: None,
+            pub_date: None,
+        };
+        assert!(matches!(
+            download_and_verify(&cfg, &forged_info, &staging_root).await,
+            Err(UpdateError::UnsupportedPlatform { .. })
+        ));
+        let _ = fs::remove_dir_all(&staging_root);
+    });
 }
 
 #[test]

@@ -14,10 +14,11 @@ use ring::digest::{Context as DigestContext, SHA256};
 
 use super::{
     InstallLaunchOptions, UpdateError, UpdateInfo, UpdateStageOutcome, UpdaterConfig,
-    manifest::validate_update_url,
+    manifest::{is_rune_target, validate_update_url},
     minisign::{
         Blake2b512, MinisignAlgorithm, MinisignPublicKey, MinisignSignature, encode_lower_hex,
     },
+    resolve_expected_version,
 };
 
 /// Default upper bound for `latest.json` downloads (1 MiB).
@@ -126,10 +127,25 @@ pub(crate) async fn download_and_verify(
     info: &UpdateInfo,
     staging_root: &Path,
 ) -> Result<UpdateStageOutcome, UpdateError> {
-    // Fail closed on key, signature header, signed version, and URL BEFORE opening the network.
+    // Fail closed on target, expected version, key, signature header, and URL BEFORE networking.
+    if !is_rune_target(&info.target) {
+        return Err(UpdateError::UnsupportedPlatform {
+            detail: format!("non-Rune updater target rejected: {}", info.target),
+        });
+    }
+    let expected_version = resolve_expected_version(config)?;
+    if let Some(expected) = expected_version
+        && info.version != expected
+    {
+        return Err(UpdateError::ManifestVersionMismatch {
+            expected: expected.to_string(),
+            actual: info.version.clone(),
+        });
+    }
+    let bound_version = expected_version.unwrap_or(&info.version);
     let pubkey = MinisignPublicKey::parse(&config.public_key)?;
     let sig = MinisignSignature::parse(&info.signature)?;
-    sig.check_header(&pubkey, &info.version)?;
+    sig.check_header(&pubkey, bound_version)?;
     let artifact_url = validate_update_url(&info.url, config.allow_loopback_http())?;
 
     let stage_guard = StageDirGuard::create_under(staging_root)?;
@@ -218,9 +234,9 @@ pub(crate) async fn download_and_verify(
         }
     };
 
-    if verified.signed_version.as_deref() != Some(info.version.as_str()) {
+    if verified.signed_version.as_deref() != Some(bound_version) {
         return Err(UpdateError::SignedVersionMismatch {
-            expected: info.version.clone(),
+            expected: bound_version.to_string(),
             signed: verified.signed_version,
         });
     }
@@ -369,6 +385,20 @@ fn validate_plain_absolute_path(path: &Path, field: &str) -> Result<(), UpdateEr
             reason: format!("{field} must be an absolute path"),
         });
     }
+    #[cfg(target_os = "windows")]
+    {
+        use std::path::Prefix;
+        let is_plain_prefix = matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(..))
+        );
+        if !is_plain_prefix {
+            return Err(UpdateError::InvalidInstallOption {
+                reason: format!("{field} must use a plain drive or UNC prefix"),
+            });
+        }
+    }
     if path
         .components()
         .any(|component| matches!(component, Component::ParentDir))
@@ -392,9 +422,9 @@ fn staged_filename(target: &str, version: &str) -> String {
         })
         .collect();
     let ext = match target {
-        "windows-x86_64" => ".exe",
-        "darwin-aarch64" | "darwin-x86_64" => ".app.tar.gz",
-        "linux-x86_64" => ".AppImage",
+        "windows-x86_64-rune" => ".exe",
+        "darwin-aarch64-rune" | "darwin-x86_64-rune" => ".app.tar.gz",
+        "linux-x86_64-rune" => ".AppImage",
         _ => ".bin",
     };
     format!("codenomad-rune-update-{safe_version}{ext}")

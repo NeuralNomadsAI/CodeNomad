@@ -7,6 +7,21 @@ use url::{Host, Url};
 
 use super::{UpdateCheckOutcome, UpdateError, UpdateInfo, minisign::normalize_sha256_hex};
 
+/// Dedicated release manifest filename published for CodeNomad Rune desktop builds,
+/// separated from Tauri's `latest.json` so Rune never consumes a Tauri NSIS payload.
+pub const RUNE_MANIFEST_FILENAME: &str = "latest-rune.json";
+
+/// Suffix required on every Rune updater target key (e.g. `windows-x86_64-rune`).
+pub const RUNE_TARGET_SUFFIX: &str = "-rune";
+
+/// Returns `true` only for known CodeNomad Rune desktop target keys.
+pub fn is_rune_target(target: &str) -> bool {
+    matches!(
+        target,
+        "windows-x86_64-rune" | "darwin-aarch64-rune" | "darwin-x86_64-rune" | "linux-x86_64-rune"
+    )
+}
+
 /// Release channel selected by the user or inferred from the installed build label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateFeed {
@@ -72,7 +87,7 @@ pub struct ReleaseCandidate {
 }
 
 impl ReleaseCandidate {
-    /// Builds the official HTTPS `latest.json` release asset URL for `repository` (`owner/name`).
+    /// Builds the official HTTPS `latest-rune.json` release asset URL for `repository` (`owner/name`).
     pub fn manifest_url(&self, repository: &str) -> Result<Url, UpdateError> {
         let mut parts = repository.split('/');
         let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
@@ -96,7 +111,7 @@ impl ReleaseCandidate {
                 "releases",
                 "download",
                 &self.tag,
-                "latest.json",
+                RUNE_MANIFEST_FILENAME,
             ]);
         Ok(url)
     }
@@ -114,7 +129,10 @@ pub fn select_release_candidate(
         .filter(|release| {
             release.is_listed()
                 && (feed == UpdateFeed::Preview || !release.prerelease)
-                && release.asset_names.iter().any(|name| name == "latest.json")
+                && release
+                    .asset_names
+                    .iter()
+                    .any(|name| name == RUNE_MANIFEST_FILENAME)
         })
         .max_by(|a, b| a.published().cmp(&b.published()))?;
     let version = newest.version()?;
@@ -191,6 +209,11 @@ pub fn parse_manifest(
     target: &str,
     allow_loopback_http: bool,
 ) -> Result<UpdateInfo, UpdateError> {
+    if !is_rune_target(target) {
+        return Err(UpdateError::UnsupportedPlatform {
+            detail: format!("non-Rune updater target rejected: {target}"),
+        });
+    }
     let root: Value = serde_json::from_slice(body).map_err(|err| UpdateError::InvalidManifest {
         reason: format!("JSON parse error: {err}"),
     })?;

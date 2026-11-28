@@ -484,7 +484,7 @@ fn run_app() {
                 #[cfg(not(target_arch = "wasm32"))]
                 ("git-commits", probes::git_scene::commits),
             ],
-            ..layout::app_spec(strings::t("window.title.main"), init, view)
+            ..layout::app_spec(platform::desktop_window_title(), init, view)
         },
         |s, tx| {
             #[cfg(not(target_arch = "wasm32"))]

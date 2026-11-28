@@ -17,8 +17,9 @@ use std::{
 };
 
 pub use manifest::{
-    GithubRelease, PreviewOrdering, ReleaseCandidate, UpdateFeed, compare_versions, parse_manifest,
-    select_release_candidate, validate_update_url,
+    GithubRelease, PreviewOrdering, RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX, ReleaseCandidate,
+    UpdateFeed, compare_versions, is_rune_target, parse_manifest, select_release_candidate,
+    validate_update_url,
 };
 pub use minisign::{
     MinisignAlgorithm, MinisignPublicKey, MinisignSignature, VerifiedMinisign, parse_public_key,
@@ -66,8 +67,14 @@ pub struct UpdaterConfig {
     pub manifest_url: String,
     /// Pinned base64-encoded minisign public key (2-line minisign pubkey format).
     pub public_key: String,
-    /// Target identifier inside `latest.json` `platforms` (e.g. `windows-x86_64`).
+    /// Rune-specific target identifier inside `latest-rune.json` `platforms`
+    /// (e.g. `windows-x86_64-rune`), intentionally distinct from Tauri's `windows-x86_64`
+    /// NSIS target so Rune can never download or execute a Tauri installer.
     pub target: String,
+    /// Expected release version selected from the feed. Mandatory when `preview_ordering`
+    /// is set so both the manifest version and minisign `version:<v>` binding match the
+    /// chosen release and cannot be downgraded to an older signed artifact.
+    pub expected_version: Option<String>,
     /// Optional publication timestamps when evaluating a preview feed by publication order.
     pub preview_ordering: Option<PreviewOrdering>,
     /// Maximum accepted manifest byte count.
@@ -108,11 +115,31 @@ impl UpdaterConfig {
             manifest_url: manifest_url.into(),
             public_key: public_key.into(),
             target: target.into(),
+            expected_version: None,
             preview_ordering: None,
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_artifact_bytes: DEFAULT_MAX_ARTIFACT_BYTES,
             allow_loopback_http: false,
         }
+    }
+
+    /// Pins the expected candidate release version that both the manifest and minisign
+    /// trusted comment (`version:<v>`) must match.
+    pub fn with_expected_version(mut self, version: impl Into<String>) -> Self {
+        self.expected_version = Some(version.into());
+        self
+    }
+
+    /// Configures preview publication ordering together with the mandatory expected release
+    /// version selected from the release feed.
+    pub fn with_preview_ordering(
+        mut self,
+        expected_version: impl Into<String>,
+        ordering: PreviewOrdering,
+    ) -> Self {
+        self.expected_version = Some(expected_version.into());
+        self.preview_ordering = Some(ordering);
+        self
     }
 
     /// Enables HTTP strictly for loopback hosts inside unit/integration tests.
@@ -215,6 +242,10 @@ pub enum UpdateError {
     SignatureVerificationFailed {
         reason: String,
     },
+    ManifestVersionMismatch {
+        expected: String,
+        actual: String,
+    },
     SignedVersionMismatch {
         expected: String,
         signed: Option<String>,
@@ -264,6 +295,10 @@ impl fmt::Display for UpdateError {
             Self::SignatureVerificationFailed { reason } => {
                 write!(f, "Updater signature verification failed: {reason}")
             }
+            Self::ManifestVersionMismatch { expected, actual } => write!(
+                f,
+                "Manifest version ({actual}) does not match expected release version ({expected})"
+            ),
             Self::SignedVersionMismatch { expected, signed } => match signed {
                 Some(signed) => write!(
                     f,
@@ -297,25 +332,55 @@ impl fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
-/// Maps the current compilation target to the Tauri/CodeNomad `latest.json` platform key.
+/// Maps the current compilation target to the Rune-specific `latest-rune.json` platform key.
+/// Keys carry the `-rune` suffix so Rune never selects a Tauri NSIS/AppImage target entry.
 pub fn current_target() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Some("windows-x86_64"),
-        ("macos", "aarch64") => Some("darwin-aarch64"),
-        ("macos", "x86_64") => Some("darwin-x86_64"),
-        ("linux", "x86_64") => Some("linux-x86_64"),
+        ("windows", "x86_64") => Some("windows-x86_64-rune"),
+        ("macos", "aarch64") => Some("darwin-aarch64-rune"),
+        ("macos", "x86_64") => Some("darwin-x86_64-rune"),
+        ("linux", "x86_64") => Some("linux-x86_64-rune"),
         _ => None,
     }
 }
 
-/// Fetches `latest.json`, validates its structure, target entry, URL policy, public key,
-/// signature header, and version monotonicity (refusing downgrades).
+/// Validates that `preview_ordering` always carries a non-empty `expected_version`, and returns
+/// the pinned expected version when present.
+pub(crate) fn resolve_expected_version(
+    config: &UpdaterConfig,
+) -> Result<Option<&str>, UpdateError> {
+    let expected = config
+        .expected_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if config.preview_ordering.is_some() && expected.is_none() {
+        return Err(UpdateError::InvalidManifest {
+            reason: "preview_ordering requires expected_version to bind the selected release"
+                .into(),
+        });
+    }
+    Ok(expected)
+}
+
+/// Fetches `latest-rune.json`, validates its structure, Rune target entry, URL policy, public key,
+/// expected version binding, signature header, and version monotonicity (refusing downgrades).
 pub async fn check_for_update(config: &UpdaterConfig) -> Result<UpdateCheckOutcome, UpdateError> {
+    let expected_version = resolve_expected_version(config)?;
     let pubkey = parse_public_key(&config.public_key)?;
     let body = stage::fetch_manifest(config).await?;
     let info = parse_manifest(&body, &config.target, config.allow_loopback_http())?;
+    if let Some(expected) = expected_version
+        && info.version != expected
+    {
+        return Err(UpdateError::ManifestVersionMismatch {
+            expected: expected.to_string(),
+            actual: info.version,
+        });
+    }
     let sig = MinisignSignature::parse(&info.signature)?;
-    sig.check_header(&pubkey, &info.version)?;
+    let bound_version = expected_version.unwrap_or(&info.version);
+    sig.check_header(&pubkey, bound_version)?;
     compare_versions(
         &config.current_version,
         &info,
