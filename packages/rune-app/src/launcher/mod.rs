@@ -78,10 +78,12 @@ impl VersionMeta {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
+        let ui_source = non_empty(&value["ui"]["source"])
+            .filter(|source| !source.eq_ignore_ascii_case("missing"));
         let meta = Self {
             server_version: non_empty(&value["serverVersion"]),
             ui_version: non_empty(&value["ui"]["version"]),
-            ui_source: non_empty(&value["ui"]["source"]),
+            ui_source,
         };
         (meta.server_version.is_some() || meta.ui_version.is_some() || meta.ui_source.is_some())
             .then_some(meta)

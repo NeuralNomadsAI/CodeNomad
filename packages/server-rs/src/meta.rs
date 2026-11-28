@@ -59,6 +59,7 @@ pub fn document(
         "workspace-files",
         "workspace-git",
         "linked-worktrees",
+        "workspace-clone",
         "history-search",
         "config-files",
         "sidecars",
@@ -179,7 +180,7 @@ mod tests {
         }
 
         // Required ported route families are declared; `speech` stays undeclared (no live conversation route).
-        for required in ["integrations", "history-search", "opencode-admin"] {
+        for required in ["workspace-clone", "integrations", "history-search", "opencode-admin"] {
             assert!(unique.contains(required), "missing capability {required} in {caps:?}");
         }
         assert!(!unique.contains("speech"), "speech must remain undeclared while live conversation is unported");
@@ -254,6 +255,7 @@ mod tests {
             ("workspace-files", reqwest::Method::GET, "/api/workspaces/missing/files"),
             ("workspace-git", reqwest::Method::GET, "/api/workspaces/missing/git-branches"),
             ("linked-worktrees", reqwest::Method::GET, "/api/workspaces/missing/worktrees"),
+            ("workspace-clone", reqwest::Method::POST, "/api/workspaces/clone"),
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("config-files", reqwest::Method::GET, "/api/config-files"),
             ("sidecars", reqwest::Method::GET, "/api/sidecars"),

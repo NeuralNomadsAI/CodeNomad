@@ -193,6 +193,15 @@ impl MockCloneServer {
                             .to_string(),
                         )
                     }
+                    ("POST", "/api/auth/login") => (
+                        "200 OK",
+                        json!({ "authenticated": true }).to_string(),
+                    ),
+                    ("GET", "/api/auth/status") => (
+                        "200 OK",
+                        json!({ "authenticated": true, "authRequired": false }).to_string(),
+                    ),
+                    ("GET", "/api/workspaces") => ("200 OK", "[]".to_string()),
                     ("GET", p) if p.starts_with("/api/storage/config/ui") => (
                         "200 OK",
                         json!({ "settings": {} }).to_string(),
@@ -744,5 +753,74 @@ fn a6_ime_higher_modal_french_errors_and_dismissable_clone_across_renewal() {
             .and_then(|l| l.project.as_ref())
             .map(|p| p.path.as_str()),
         Some("/Users/alice/clones/demo")
+    );
+}
+
+#[test]
+fn a6_direct_backend_connect_displays_temporary_and_clone_actions_and_hides_missing_ui_source() {
+    let srv = MockCloneServer::start(true);
+    let mut state = init();
+    let mut ui = workspace::Ui::new();
+    ui.fixture_ready();
+    state.workspace = Some(ui);
+    let mut l = Launcher::fixture();
+    l.address = rune::edit::TextEdit::new(&srv.base);
+    l.password = rune::edit::TextEdit::new("secret");
+    state.screen = Screen::Launcher(Box::new(l));
+    let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(false, 1.0));
+    settle(&mut rt);
+
+    // Connect through the exact RUNE_BACKEND address + password path.
+    rt.update(crate::launcher::connect);
+    let hydrate_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        rt.update(|s, tx| {
+            let _ = strings::with_locale("en", || crate::poll(s, 0.0, tx));
+        });
+        rt.frame(1.0 / 60.0);
+        let ready = rt
+            .state
+            .screen
+            .launcher()
+            .is_some_and(|l| l.connection.is_some() && !l.pending && l.version_meta.is_some());
+        if ready && rt.find("preferences-bootstrap").is_none() {
+            break;
+        }
+        assert!(
+            Instant::now() < hydrate_deadline,
+            "timeout waiting for direct backend connect and preferences hydration"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut rt);
+    assert!(crate::shell::temporary::host_supports_temporary(&rt.state));
+    assert!(clone_dialog::host_supports_clone(&rt.state));
+
+    assert!(
+        rt.find("new-temporary-tab").is_some(),
+        "Temporary tab button must appear after direct RUNE_BACKEND connect when server advertises temporary-workspaces"
+    );
+    assert!(
+        rt.find(clone_dialog::TRIGGER_KEY).is_some(),
+        "Clone repository button must appear after direct RUNE_BACKEND connect when server advertises workspace-clone"
+    );
+
+    // When public/ is absent, server-rs reports ui.source = "missing": footer must omit "UI (missing)".
+    let missing_ui = crate::launcher::VersionMeta::from_json(&json!({
+        "serverVersion": "0.1.0",
+        "ui": { "source": "missing" }
+    }))
+    .expect("serverVersion keeps VersionMeta present");
+    assert_eq!(missing_ui.ui_source, None);
+    let pill = crate::launcher::recent::format_version_pill(&missing_ui)
+        .expect("version pill keeps app version");
+    assert!(
+        !pill.contains("missing") && !pill.contains("UI"),
+        "version pill must hide UI (missing): got {pill:?}"
+    );
+    assert!(
+        crate::launcher::VersionMeta::from_json(&json!({ "ui": { "source": "missing" } }))
+            .is_none(),
+        "missing UI without serverVersion must omit version pill"
     );
 }
