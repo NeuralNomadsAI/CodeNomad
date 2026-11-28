@@ -3,7 +3,10 @@
 mod branches;
 mod config_guard;
 pub use config_guard::filter_disables;
+mod discard;
 mod history;
+#[cfg(test)]
+mod p95_tests;
 mod repository_source;
 mod status_read;
 mod user_command;
@@ -19,7 +22,9 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/workspaces/{id}/worktrees/{slug}/git-history/{commit}", get(history::commit_details))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-stage", post(stage))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-unstage", post(unstage))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-discard", post(discard::discard))
         .route("/api/workspaces/{id}/worktrees/{slug}/git-commit", post(commit))
+        .route("/api/workspaces/{id}/worktrees/{slug}/git-commit-amend", post(commit_amend))
         .route("/api/workspaces/{id}/git-init", post(init))
 }
 
@@ -542,6 +547,16 @@ async fn paths(app: Shared, id: String, slug: String, items: Vec<String>, stage:
     .await
     .map_err(|_| conflict("Git outcome unavailable"))?
 }
+async fn head_exists(path: &Path) -> Result<bool, Error> {
+    let out = user_command::run(path, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?;
+    if out.code == 0 {
+        Ok(true)
+    } else if out.code == 1 && out.err.is_empty() {
+        Ok(false)
+    } else {
+        Err(bad("Git read failed"))
+    }
+}
 #[derive(Deserialize)]
 pub struct Commit {
     message: String,
@@ -551,7 +566,23 @@ pub async fn commit(
     Route((id, slug)): Route<(String, String)>,
     Json(body): Json<Commit>,
 ) -> Result<Json<Value>, Error> {
-    let message = body.message.trim();
+    commit_inner(app, id, slug, body.message, false).await
+}
+pub async fn commit_amend(
+    State(app): State<Shared>,
+    Route((id, slug)): Route<(String, String)>,
+    Json(body): Json<Commit>,
+) -> Result<Json<Value>, Error> {
+    commit_inner(app, id, slug, body.message, true).await
+}
+async fn commit_inner(
+    app: Shared,
+    id: String,
+    slug: String,
+    raw_message: String,
+    amend: bool,
+) -> Result<Json<Value>, Error> {
+    let message = raw_message.trim();
     if message.is_empty() || message.len() > 16384 || message.contains('\0') {
         return Err(bad("Invalid commit message"));
     }
@@ -571,7 +602,14 @@ pub async fn commit(
         {
             return Err(conflict("Worktree changed"));
         }
-        user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
+        if amend {
+            if !head_exists(&w.path).await? {
+                return Err(bad("Cannot amend without an existing commit"));
+            }
+            user_command::run(&w.path, &["commit", "--amend", "-m", &message]).await?.mutation()?;
+        } else {
+            user_command::run(&w.path, &["commit", "-m", &message]).await?.mutation()?;
+        }
         notify(&app, &w);
         let mut ack = json!({"ok":true});
         if let Ok(head) = user_command::run(&w.path, &["rev-parse", "HEAD"]).await

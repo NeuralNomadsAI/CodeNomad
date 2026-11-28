@@ -1,0 +1,342 @@
+//! Bounded HTTP contracts for workspace background shells (`GET /api/workspaces/:id/background-shells`,
+//! `GET /api/shell/:id/output`, `DELETE /api/shell/:id`), mirroring `packages/ui/src/stores/shells.ts`
+//! and `packages/ui/src/stores/shell-store.ts`.
+use crate::{
+    backend::{Backend, read_json_limited},
+    history::{Result, valid_id},
+};
+use serde_json::{Map, Value};
+
+const SHELL_LIST_BYTES: usize = 2 * 1024 * 1024;
+const SHELL_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SHELLS: usize = 512;
+pub const DEFAULT_OUTPUT_LIMIT: usize = 1024 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
+const SHELL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellInfo {
+    pub id: String,
+    pub command: String,
+    pub cwd: String,
+    pub shell: String,
+    pub file: String,
+    pub status: String,
+    pub pid: Option<u64>,
+    pub exit_code: Option<i64>,
+    pub signal: Option<String>,
+    pub metadata: Map<String, Value>,
+    pub started_at: Option<u64>,
+    pub completed_at: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellOutput {
+    pub output: String,
+    pub cursor: u64,
+    pub size: u64,
+    pub truncated: bool,
+}
+
+fn with_timeout(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        request.timeout(SHELL_TIMEOUT)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        request
+    }
+}
+
+fn parse_shell(row: &Value) -> Option<ShellInfo> {
+    let id = row["id"].as_str()?.trim();
+    if !valid_id(id) {
+        return None;
+    }
+    let command = row["command"].as_str().unwrap_or("").to_owned();
+    let cwd = row["cwd"].as_str().unwrap_or("").to_owned();
+    let shell = row["shell"].as_str().unwrap_or("").to_owned();
+    let file = row["file"].as_str().unwrap_or("").to_owned();
+    let status = row["status"].as_str().unwrap_or("unknown").to_owned();
+    let pid = row["pid"].as_u64();
+    let exit_code = row["exit"].as_i64();
+    let signal = row["signal"].as_str().map(str::to_owned);
+    let metadata = row["metadata"].as_object().cloned().unwrap_or_default();
+    let started_at = row["time"]["started"].as_u64();
+    let completed_at = row["time"]["completed"].as_u64();
+    Some(ShellInfo {
+        id: id.to_owned(),
+        command,
+        cwd,
+        shell,
+        file,
+        status,
+        pid,
+        exit_code,
+        signal,
+        metadata,
+        started_at,
+        completed_at,
+    })
+}
+
+impl Backend {
+    fn shell_api_url(&self, path: &str) -> String {
+        format!(
+            "{}workspaces/{}/instance/api/{path}",
+            self.base, self.workspace
+        )
+    }
+
+    /// Lists running background shells owned by the workspace for `directory`
+    /// (`GET /api/workspaces/:id/background-shells?directory=...`).
+    pub async fn background_shells(&self, directory: &str) -> Result<Vec<ShellInfo>> {
+        if !valid_id(&self.workspace) || directory.trim().is_empty() || directory.contains('\0') {
+            return Err("invalid background shells request".into());
+        }
+        let url = format!(
+            "{}api/workspaces/{}/background-shells",
+            self.base, self.workspace
+        );
+        let response = with_timeout(self.client.get(url).query(&[("directory", directory)]))
+            .send()
+            .await?
+            .error_for_status()?;
+        let body = read_json_limited(response, SHELL_LIST_BYTES).await?;
+        let items = body["data"]
+            .as_array()
+            .or_else(|| body.as_array())
+            .ok_or("unexpected shell list response")?;
+        if items.len() > MAX_SHELLS {
+            return Err("shell list exceeds limit".into());
+        }
+        let mut shells = Vec::with_capacity(items.len());
+        let mut seen = std::collections::HashSet::with_capacity(items.len());
+        for row in items {
+            if let Some(shell) = parse_shell(row)
+                && seen.insert(shell.id.clone())
+            {
+                shells.push(shell);
+            }
+        }
+        Ok(shells)
+    }
+
+    /// Reads incremental output for a workspace-owned background shell starting at `cursor`.
+    pub async fn background_shell_output(
+        &self,
+        directory: &str,
+        shell_id: &str,
+        cursor: u64,
+        limit: Option<usize>,
+    ) -> Result<ShellOutput> {
+        if !valid_id(&self.workspace)
+            || directory.trim().is_empty()
+            || directory.contains('\0')
+            || !valid_id(shell_id)
+        {
+            return Err("invalid background shell output request".into());
+        }
+        let effective_limit = limit
+            .unwrap_or(DEFAULT_OUTPUT_LIMIT)
+            .clamp(1, DEFAULT_OUTPUT_LIMIT);
+        let cursor_str = cursor.to_string();
+        let limit_str = effective_limit.to_string();
+        let response = with_timeout(
+            self.client
+                .get(self.shell_api_url(&format!("shell/{shell_id}/output")))
+                .query(&[
+                    ("location[directory]", directory),
+                    ("cursor", cursor_str.as_str()),
+                    ("limit", limit_str.as_str()),
+                ]),
+        )
+        .send()
+        .await?
+        .error_for_status()?;
+        let body = read_json_limited(response, SHELL_OUTPUT_BYTES).await?;
+        let data = if body["data"].is_object() {
+            &body["data"]
+        } else {
+            &body
+        };
+        let output = data["output"]
+            .as_str()
+            .ok_or("unexpected shell output response")?
+            .to_owned();
+        let next_cursor = data["cursor"]
+            .as_u64()
+            .ok_or("unexpected shell output cursor")?;
+        let size = data["size"].as_u64().unwrap_or(next_cursor);
+        let truncated = data["truncated"].as_bool().unwrap_or(false);
+        Ok(ShellOutput {
+            output,
+            cursor: next_cursor,
+            size,
+            truncated,
+        })
+    }
+
+    /// Terminates / removes a workspace-owned background shell (`DELETE /api/shell/:id`).
+    pub async fn terminate_background_shell(&self, directory: &str, shell_id: &str) -> Result<()> {
+        if !valid_id(&self.workspace)
+            || directory.trim().is_empty()
+            || directory.contains('\0')
+            || !valid_id(shell_id)
+        {
+            return Err("invalid terminate background shell request".into());
+        }
+        with_timeout(
+            self.client
+                .delete(self.shell_api_url(&format!("shell/{shell_id}")))
+                .query(&[("location[directory]", directory)]),
+        )
+        .send()
+        .await?
+        .error_for_status()?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::http::Http;
+    use serde_json::json;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+        thread,
+    };
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn list_output_and_terminate_follow_native_shell_contract() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_c = Arc::clone(&seen);
+        let replies = vec![
+            (
+                "200 OK",
+                json!({
+                    "data": [
+                        {
+                            "id": "sh_1",
+                            "command": "npm run dev",
+                            "cwd": "/repo",
+                            "shell": "/bin/bash",
+                            "file": "/tmp/sh_1.log",
+                            "status": "running",
+                            "pid": 42,
+                            "metadata": {"sessionID": "ses_1"},
+                            "time": {"started": 100}
+                        },
+                        {
+                            "id": "sh_2",
+                            "command": "cargo test",
+                            "cwd": "/repo",
+                            "shell": "/bin/zsh",
+                            "file": "/tmp/sh_2.log",
+                            "status": "killed",
+                            "exit": 137,
+                            "signal": "SIGKILL",
+                            "metadata": {},
+                            "time": {"started": 101, "completed": 250}
+                        }
+                    ]
+                })
+                .to_string(),
+            ),
+            (
+                "200 OK",
+                json!({"data": {"output": "ready\n", "cursor": 6, "size": 6, "truncated": false}})
+                    .to_string(),
+            ),
+            ("204 No Content", String::new()),
+        ];
+        let handle = thread::spawn(move || {
+            for (status, body) in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let req_line = String::from_utf8_lossy(&buf)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_owned();
+                seen_c.lock().unwrap().push(req_line);
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let backend = Backend {
+            client: Http::new().unwrap(),
+            base: format!("http://{addr}/"),
+            workspace: "ws_1".into(),
+            session: "ses_1".into(),
+            session_directory: None,
+            client_id: "c1".into(),
+            fresh_mode: false,
+        };
+        let list = block_on(backend.background_shells("/repo")).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "sh_1");
+        assert_eq!(list[0].shell, "/bin/bash");
+        assert_eq!(list[0].file, "/tmp/sh_1.log");
+        assert_eq!(list[0].pid, Some(42));
+        assert_eq!(list[0].metadata.get("sessionID"), Some(&json!("ses_1")));
+        assert_eq!(list[0].exit_code, None);
+        assert_eq!(list[0].completed_at, None);
+        assert_eq!(list[1].id, "sh_2");
+        assert_eq!(list[1].shell, "/bin/zsh");
+        assert_eq!(list[1].file, "/tmp/sh_2.log");
+        assert_eq!(list[1].exit_code, Some(137));
+        assert_eq!(list[1].signal.as_deref(), Some("SIGKILL"));
+        assert_eq!(list[1].started_at, Some(101));
+        assert_eq!(list[1].completed_at, Some(250));
+
+        // Unsafe shell IDs are rejected before any HTTP call.
+        assert!(block_on(backend.background_shell_output("/repo", "sh_1?x=1", 0, None)).is_err());
+        assert!(block_on(backend.terminate_background_shell("/repo", "../sh_1")).is_err());
+        assert!(block_on(backend.terminate_background_shell("/repo", "sh_1#frag")).is_err());
+
+        let out = block_on(backend.background_shell_output("/repo", "sh_1", 0, None)).unwrap();
+        assert_eq!(out.output, "ready\n");
+        assert_eq!(out.cursor, 6);
+
+        block_on(backend.terminate_background_shell("/repo", "sh_1")).unwrap();
+        handle.join().unwrap();
+
+        let reqs = seen.lock().unwrap();
+        assert!(reqs[0].starts_with("GET /api/workspaces/ws_1/background-shells?directory="));
+        assert!(reqs[1].starts_with("GET /workspaces/ws_1/instance/api/shell/sh_1/output?"));
+        assert!(reqs[1].contains("cursor=0"));
+        assert!(reqs[2].starts_with("DELETE /workspaces/ws_1/instance/api/shell/sh_1?"));
+    }
+}
