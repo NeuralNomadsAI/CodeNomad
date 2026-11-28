@@ -510,7 +510,7 @@ try {
             await drawer.waitFor({state:'hidden'})
             const projectTablist = page.getByRole('tablist', {name:messages['instanceShell.rightPanel.customize.tabs'], exact:true})
             await projectTablist.waitFor()
-            await projectTablist.getByRole('tab', {name:values.project, exact:true, selected:true}).waitFor()
+            await projectTablist.getByRole('tab', {name:path.basename(values.project), exact:true, selected:true}).waitFor()
             tabBar = await mobileTabBar(page, [
               messages['instanceTabs.new.ariaLabel'], messages['settings.title'],
               messages['toastHistory.title'], messages['instanceTabs.remote.ariaLabel'],
@@ -528,7 +528,7 @@ try {
             await writeFile(path.join(out, `${name}-${colorScheme}-tab-bar.json`),
               JSON.stringify({tabBar, permissionOnlyInPreferences:true}, null, 2))
           } else if (values.mobile) {
-            await page.getByRole('tab',{name:values.project,exact:true,selected:true}).waitFor()
+            await page.getByRole('tab',{name:path.basename(values.project),exact:true,selected:true}).waitFor()
           }
           await openSessions()
           if(values.mobile&&!recallScene){
@@ -536,8 +536,8 @@ try {
             if(colorScheme==='dark'){
               await linkedRequested
               await press(messages['instanceTabs.new.ariaLabel'])
-              const blank=page.getByRole('tab',{name:messages['instanceTabs.new.ariaLabel'],exact:true})
-              await page.waitForFunction(tab=>[...document.querySelectorAll('[role=tab][aria-selected=true]')].some(el=>el.textContent===tab),messages['instanceTabs.new.ariaLabel'])
+              const blank=page.getByRole('tab',{name:messages['newTab.title'],exact:true})
+              await page.waitForFunction(tab=>[...document.querySelectorAll('[role=tab][aria-selected=true]')].some(el=>el.textContent===tab),messages['newTab.title'])
               assert.equal(await blank.getAttribute('aria-selected'),'true')
               await writeFile(path.join(out, `${name}-${colorScheme}-tab-bar.json`),
                 JSON.stringify({tabBar, permissionOnlyInPreferences:true, newTabSelected:true}, null, 2))
