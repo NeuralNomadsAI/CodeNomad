@@ -55,23 +55,21 @@ pub(super) fn input_json(value: &Value, limit: usize, partial: bool) -> Option<S
     String::from_utf8(out.0).ok()
 }
 
-pub(super) fn title(tool: &Tool) -> String {
+pub(super) fn header_parts(tool: &Tool) -> (String, Option<String>) {
     let name = tool
         .name
         .trim()
         .strip_prefix("opencode_")
         .unwrap_or(tool.name.trim());
-    let mut title = if name == "websearch" {
-        name.into()
-    } else if name == "invalid" && !string(&tool.input, &["tool"]).trim().is_empty() {
-        format!(
-            "{} {}",
-            label("invalid"),
-            label(string(&tool.input, &["tool"]))
-        )
+    let mut tool_type = if name == "websearch" {
+        name.to_owned()
     } else {
         label(name)
     };
+    let mut detail = String::new();
+    if name == "invalid" && !string(&tool.input, &["tool"]).trim().is_empty() {
+        detail.push_str(&label(string(&tool.input, &["tool"])));
+    }
     let summary = match name {
         "read" | "edit" | "write" => {
             let path = path(tool);
@@ -86,27 +84,72 @@ pub(super) fn title(tool: &Tool) -> String {
         _ => "",
     };
     if !summary.is_empty() {
-        title.push(' ');
-        title.extend(summary.chars().take(250));
+        if !detail.is_empty() {
+            detail.push(' ');
+        }
+        detail.extend(summary.chars().take(250));
     }
     if name == "websearch" {
-        search::web_title(tool, &mut title);
+        search::web_title(tool, &mut detail);
     }
     if task::is_task(tool) {
-        let detail = task::detail(tool);
-        if !detail.is_empty() {
-            if !detail.starts_with('[') {
-                title.push(' ');
+        let task_detail = task::detail(tool);
+        if let Some(bracket_end) = task_detail
+            .starts_with('[')
+            .then(|| task_detail.find(']'))
+            .flatten()
+        {
+            tool_type.push_str(&task_detail[..=bracket_end]);
+            let rest = task_detail[bracket_end + 1..].trim();
+            if !rest.is_empty() {
+                if !detail.is_empty() {
+                    detail.push(' ');
+                }
+                detail.push_str(rest);
             }
-            title.push_str(&detail);
+        } else if !task_detail.is_empty() {
+            if !detail.is_empty() {
+                detail.push(' ');
+            }
+            detail.push_str(&task_detail);
         }
     }
     match name {
-        "read" => read::detail(tool, &mut title),
-        "bash" | "shell" => shell::detail(tool, &mut title),
+        "read" => read::detail(tool, &mut detail),
+        "bash" | "shell" => shell::detail(tool, &mut detail),
         _ => (),
     }
-    title
+    let detail = detail.trim();
+    let detail = if detail.is_empty() {
+        None
+    } else {
+        Some(detail.to_owned())
+    };
+    (tool_type, detail)
+}
+
+pub(super) fn split_title(tool_type: String, full: String) -> (String, Option<String>) {
+    let trimmed = full.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(&tool_type) {
+        return (tool_type, None);
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix(&tool_type)
+        .map(str::trim_start)
+        .filter(|rest| !rest.is_empty())
+    {
+        return (tool_type, Some(rest.to_owned()));
+    }
+    (tool_type, Some(trimmed.to_owned()))
+}
+
+pub(super) fn title(tool: &Tool) -> String {
+    let (tool_type, detail) = header_parts(tool);
+    match detail {
+        Some(detail) if !tool_type.is_empty() => format!("{tool_type} {detail}"),
+        Some(detail) => detail,
+        None => tool_type,
+    }
 }
 
 pub(super) fn label(name: &str) -> String {

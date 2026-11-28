@@ -119,6 +119,103 @@ fn message_timestamp(s: &State, m: &crate::Message) -> Option<String> {
     format_message_timestamp(created_ms as f64, locale())
 }
 
+fn capitalize_agent(agent: &str) -> String {
+    let mut chars = agent.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => agent.to_owned(),
+    }
+}
+
+fn message_agent_meta(s: &State, m: &crate::Message) -> Option<String> {
+    if m.role == "user" {
+        return None;
+    }
+    let meta = s
+        .transcript_display
+        .messages
+        .backend()
+        .and_then(|backend| backend.message_meta(&m.id))?;
+    let models = s
+        .agent
+        .as_ref()
+        .map(|agent| agent.models.as_slice())
+        .unwrap_or(&[]);
+    format_agent_meta(&meta, models)
+}
+
+fn format_agent_meta(
+    meta: &codenomad_client::http::MessageAgentMeta,
+    models: &[codenomad_client::agent_api::Model],
+) -> Option<String> {
+    let mut segments = Vec::with_capacity(3);
+    if let Some(agent) = meta.agent.as_deref() {
+        segments.push(capitalize_agent(agent));
+    }
+    if let Some(model_id) = meta.model_id.as_deref() {
+        let provider_id = meta.provider_id.as_deref();
+        let display_name = models
+            .iter()
+            .find(|model| {
+                model.reference["id"].as_str() == Some(model_id)
+                    && (provider_id.is_none()
+                        || model.reference["providerID"].as_str() == provider_id)
+                    && model
+                        .reference
+                        .get("variant")
+                        .is_none_or(serde_json::Value::is_null)
+            })
+            .map(|model| {
+                model
+                    .label
+                    .split_once(" · ")
+                    .map(|(_, name)| name.to_owned())
+                    .unwrap_or_else(|| model.label.clone())
+            });
+        let base = display_name.unwrap_or_else(|| match provider_id {
+            Some(provider) => format!("{provider}/{model_id}"),
+            None => model_id.to_owned(),
+        });
+        segments.push(base);
+        if let Some(variant) = meta.variant.as_deref().filter(|v| !v.is_empty()) {
+            segments.push(variant.to_owned());
+        }
+    }
+    (!segments.is_empty()).then(|| segments.join(" • "))
+}
+
+#[cfg(test)]
+#[test]
+fn assistant_agent_meta_formats_agent_model_and_variant() {
+    let models = vec![codenomad_client::agent_api::Model {
+        reference: serde_json::json!({"providerID": "claude-agent", "id": "fable-5-2"}),
+        label: "claude-agent · Fable 5.2".into(),
+        included: true,
+    }];
+    let meta = codenomad_client::http::MessageAgentMeta {
+        agent: Some("build".into()),
+        provider_id: Some("claude-agent".into()),
+        model_id: Some("fable-5-2".into()),
+        variant: Some("high".into()),
+    };
+    assert_eq!(
+        format_agent_meta(&meta, &models).as_deref(),
+        Some("Build • Fable 5.2 • high")
+    );
+    let fallback = codenomad_client::http::MessageAgentMeta {
+        agent: Some("plan".into()),
+        provider_id: Some("openai".into()),
+        model_id: Some("gpt-5".into()),
+        variant: None,
+    };
+    assert_eq!(
+        format_agent_meta(&fallback, &models).as_deref(),
+        Some("Plan • openai/gpt-5")
+    );
+}
+
 // Matches Solid's message-item.tsx Date.toLocaleString(locale, { year: "numeric", month: "2-digit",
 // day: "2-digit", hour: "2-digit", minute: "2-digit" }).
 pub(super) fn format_message_timestamp(millis: f64, locale: &str) -> Option<String> {
@@ -203,32 +300,43 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
     };
     let is_user = m.role == "user";
     let timestamp = message_timestamp(s, m);
+    let agent_meta = message_agent_meta(s, m);
+    let speaker = if is_user {
+        t("messageItem.speaker.you")
+    } else {
+        agent_meta
+            .as_deref()
+            .unwrap_or(t("messageItem.speaker.assistant"))
+    };
     let header = transcript::message_header(
         is_user,
-        t(if is_user {
-            "messageItem.speaker.you"
-        } else {
-            "messageItem.speaker.assistant"
-        }),
+        speaker,
         timestamp.as_deref(),
         super::message_actions::actions(s, m),
     );
     let mut view = transcript::message_card(m.id.clone(), is_user, header);
     let mut ordinal = 0;
     let text_claimed = std::cell::Cell::new(false);
+    let prose_accent = if is_user {
+        rune_theme_codenomad::markdown::ProseAccent::User
+    } else {
+        rune_theme_codenomad::markdown::ProseAccent::Assistant
+    };
     if (m.role == "user" || m.parts.is_empty()) && !m.body.is_empty() {
         let key = format!("body-{}", m.id);
         view = view.child(super::reading::passage(
             s,
-            document::prose_claimed(
-                s,
-                &m.id,
-                key.clone(),
-                &m.body,
-                false,
-                None,
-                Some(&text_claimed),
-            ),
+            rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
+                document::prose_claimed(
+                    s,
+                    &m.id,
+                    key.clone(),
+                    &m.body,
+                    false,
+                    None,
+                    Some(&text_claimed),
+                )
+            }),
             &m.id,
             key,
             None,
@@ -294,15 +402,17 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
                 if visible && !body.text.trim().is_empty() {
                     Some(super::reading::passage(
                         s,
-                        document::prose_claimed(
-                            s,
-                            &m.id,
-                            key.clone(),
-                            &body.text,
-                            !m.completed && body.provenance != TextProvenance::Closed,
-                            body.part_index,
-                            Some(&text_claimed),
-                        ),
+                        rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
+                            document::prose_claimed(
+                                s,
+                                &m.id,
+                                key.clone(),
+                                &body.text,
+                                !m.completed && body.provenance != TextProvenance::Closed,
+                                body.part_index,
+                                Some(&text_claimed),
+                            )
+                        }),
                         &m.id,
                         key,
                         None,

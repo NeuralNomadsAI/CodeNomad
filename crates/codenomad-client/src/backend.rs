@@ -287,6 +287,47 @@ impl Backend {
         self.client.message_created(&self.session, message_id)
     }
 
+    pub fn record_message_meta(&self, message_id: &str, meta: crate::http::MessageAgentMeta) {
+        self.client
+            .record_message_meta(&self.session, message_id, meta, true);
+    }
+
+    pub fn record_message_meta_if_absent(
+        &self,
+        message_id: &str,
+        meta: crate::http::MessageAgentMeta,
+    ) {
+        self.client
+            .record_message_meta(&self.session, message_id, meta, false);
+    }
+
+    pub fn message_meta(&self, message_id: &str) -> Option<crate::http::MessageAgentMeta> {
+        self.client.message_meta(&self.session, message_id)
+    }
+
+    pub(crate) fn extract_message_meta(row: &Value) -> Option<crate::http::MessageAgentMeta> {
+        let bounded = |v: &Value, max: usize| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= max)
+                .map(str::to_owned)
+        };
+        let model = row.get("model").filter(|v| v.is_object());
+        let meta = crate::http::MessageAgentMeta {
+            agent: bounded(&row["agent"], 128).or_else(|| bounded(&row["mode"], 128)),
+            provider_id: model
+                .and_then(|m| bounded(&m["providerID"], 256))
+                .or_else(|| bounded(&row["providerID"], 256)),
+            model_id: model
+                .and_then(|m| bounded(&m["id"], 256).or_else(|| bounded(&m["modelID"], 256)))
+                .or_else(|| bounded(&row["modelID"], 256)),
+            variant: model
+                .and_then(|m| bounded(&m["variant"], 128))
+                .or_else(|| bounded(&row["variant"], 128)),
+        };
+        (!meta.is_empty()).then_some(meta)
+    }
+
     fn current_unix_ms() -> Option<u64> {
         web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
@@ -316,11 +357,16 @@ impl Backend {
         .await?;
         if let Some(rows) = value["messages"].as_array() {
             for row in rows {
-                if let (Some(id), Some(created)) = (
-                    row["id"].as_str().filter(|id| history::valid_id(id)),
-                    row["time"]["created"].as_u64().filter(|ms| *ms > 0),
-                ) {
-                    self.record_message_created(id, created);
+                if let Some(id) = row["id"].as_str().filter(|id| history::valid_id(id)) {
+                    if let Some(created) = row["time"]["created"].as_u64().filter(|ms| *ms > 0) {
+                        self.record_message_created(id, created);
+                    }
+                    if row["type"].as_str() != Some("user")
+                        && row["role"].as_str() != Some("user")
+                        && let Some(meta) = Self::extract_message_meta(row)
+                    {
+                        self.record_message_meta(id, meta);
+                    }
                 }
             }
         }

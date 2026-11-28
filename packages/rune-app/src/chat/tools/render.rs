@@ -1,4 +1,4 @@
-use super::format::{error, input_json, output, path, title};
+use super::format::{error, header_parts, input_json, label, output, path, split_title};
 use super::{
     Tool, apply_patch,
     clipboard::{Section, copy},
@@ -222,16 +222,16 @@ fn render_body(
             "pending" | "streaming" => "toolCall.status.pending",
             _ => "toolCall.status.unknown",
         });
-    let title = if tool.name == "execute" {
-        execute::title(tool)
+    let (tool_type, tool_detail) = if tool.name == "execute" {
+        split_title(label("execute"), execute::title(tool))
     } else if tool.name == "todowrite" {
-        todo::title(tool)
+        split_title(label("todowrite"), todo::title(tool))
     } else if tool.name == "question" {
-        question::title(tool).into()
+        split_title(label("question"), question::title(tool).into())
     } else if tool.name == "apply_patch" {
-        apply_patch::title(tool)
+        split_title(label("apply_patch"), apply_patch::title(tool))
     } else {
-        title(tool)
+        header_parts(tool)
     };
     let toggle = key.to_owned();
     let mut parts = [""; 4];
@@ -251,6 +251,7 @@ fn render_body(
         (expanded && !active && tool.name == "websearch" && tool.status == "completed")
             .then(|| search::view(s, parts[0]))
             .flatten();
+    let has_result_list = result_list.is_some();
     let rich_diff = !active && !nested && tool_diff::candidate(tool, parts[0]);
     let wrap_key = format!("{key}-wrap");
     let wrap = !s.transcript_display.toggled(&wrap_key);
@@ -260,7 +261,7 @@ fn render_body(
         && !skill
         && (tool.name != "apply_patch" || !apply_patch::has_patch(tool))
         && !is_patch(tool)
-        && result_list.is_none()
+        && !has_result_list
         && !rich_diff
         && !matches!(tool.name.as_str(), "question" | "todowrite");
     // Per dev-docs/TRANSCRIPT.md, latestChildState drives both status and end time
@@ -450,7 +451,8 @@ fn render_body(
     }
     let header = transcript::tool_header(
         format!("toggle-{key}"),
-        &title,
+        &tool_type,
+        tool_detail.as_deref(),
         expanded,
         status_el,
         header_actions,
@@ -485,16 +487,21 @@ fn render_body(
         );
     }
     if tool.name == "todowrite" {
+        let pictures: Vec<_> = media::tool(s, key, &tool.pictures).collect();
+        if failure.is_none() && pictures.is_empty() {
+            return transcript::tool_card_framed(header, Some(todo::view(tool)), diagnostics());
+        }
         let body = col()
             .full_width()
             .separate(Space::Sm)
             .children(failure)
             .child(todo::view(tool))
-            .children(media::tool(s, key, &tool.pictures));
+            .children(pictures);
         return transcript::tool_card(header, Some(body), diagnostics());
     }
     let mut block = col().full_width().separate(Space::Sm);
     let mut has_body_content = false;
+    let mut rendered_framed_body = false;
     let task_body = (is_task && !probe)
         .then(|| {
             task::body(
@@ -799,6 +806,7 @@ fn render_body(
                                 pane
                             }
                         };
+                        rendered_framed_body = !has_result_list && (rich_diff || !shared_wrap);
                         block = block.child(if let Some(results) = result_list {
                             results
                         } else if rich_diff {
@@ -854,21 +862,43 @@ fn render_body(
             }
         }
     }
+    let has_failure = failure.is_some();
     if let Some(err) = failure {
         has_body_content = true;
         block = block.child(err);
     }
+    let mut has_notice = false;
     if tool.name == "execute"
         && let Some(notice) = execute::notice(tool)
     {
         has_body_content = true;
+        has_notice = true;
         block = block.child(notice);
     }
+    let mut has_pictures = false;
     for picture in media::tool(s, key, &tool.pictures) {
+        has_pictures = true;
         has_body_content = true;
         block = block.child(picture);
     }
-    let card = transcript::tool_card(header, has_body_content.then_some(block), diagnostics());
+    let standalone_framed = has_body_content
+        && rendered_framed_body
+        && !input_visible
+        && !has_failure
+        && !has_notice
+        && !has_pictures
+        && !has_apply_patch_body
+        && !is_patch(tool)
+        && !is_task
+        && !skill
+        && tool.name != "execute"
+        && !is_tool_truncated
+        && !has_result_list;
+    let card = if standalone_framed {
+        transcript::tool_card_framed(header, Some(block), diagnostics())
+    } else {
+        transcript::tool_card(header, has_body_content.then_some(block), diagnostics())
+    };
     if !probe && can_watch_child {
         task::observe(s, key, task::parent_child(message), tool, card)
     } else {

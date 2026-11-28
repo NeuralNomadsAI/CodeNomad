@@ -8,14 +8,16 @@ use crate::{
     timeline::icons as timeline_icons,
     tokens,
 };
-use rune::{El, Icon, TextStyle, Tx, col, icon, row, text};
+use rune::{El, Icon, Span, TextStyle, Tx, col, icon, rich, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, State};
 use std::rc::Rc;
 
 const CHEVRON_SIZE: f32 = 12.0;
 const STATUS_ICON_SIZE: f32 = 12.0;
+const TODO_ICON_SIZE: f32 = 16.0;
 const SPEAKER_ICON_SIZE: f32 = 14.0;
 const TIMESTAMP_FONT_SIZE: f32 = 11.0;
+const TODO_PILL_FONT_SIZE: f32 = 10.0;
 const SCROLL_BUTTON_SIZE: f32 = 28.0;
 const SCROLL_BUTTON_RADIUS: f32 = 14.0;
 const SCROLL_ICON_SIZE: f32 = 14.0;
@@ -73,6 +75,26 @@ static ERASER: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></g>"#,
 };
+static CHECK_CIRCLE: Icon = Icon {
+    name: "lucide-check-circle",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></g>"#,
+};
+static CIRCLE_ELLIPSIS: Icon = Icon {
+    name: "lucide-circle-ellipsis",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M17 12h.01"/><path d="M12 12h.01"/><path d="M7 12h.01"/></g>"#,
+};
+static PAUSE_CIRCLE: Icon = Icon {
+    name: "lucide-circle-pause",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/></g>"#,
+};
+static MINUS_CIRCLE: Icon = Icon {
+    name: "lucide-circle-minus",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></g>"#,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -83,6 +105,14 @@ pub enum ToolStatus {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TodoStatus {
+    Completed,
+    InProgress,
+    Pending,
+    Cancelled,
+}
+
 fn focus_outline() -> (f32, f32) {
     let t = tokens(dark());
     (
@@ -91,20 +121,95 @@ fn focus_outline() -> (f32, f32) {
     )
 }
 
-fn header_mono() -> TextStyle {
+fn header_type_font() -> TextStyle {
     let t = tokens(dark());
-    let size = t.number("font-size-xs").px().max(13.0);
+    let size = t.number("font-size-sm").px();
+    let weight = t.number("font-weight-medium").px();
+    let lh = (size * t.number("line-height-tight").px()).ceil();
+    TextStyle::new(size, weight).lh(lh)
+}
+
+fn header_title_font() -> TextStyle {
+    let t = tokens(dark());
+    let size = t.number("font-size-sm").px();
     let weight = t.number("font-weight-regular").px();
     let lh = (size * t.number("line-height-tight").px()).ceil();
-    TextStyle::new(size, weight).lh(lh).mono()
+    TextStyle::new(size, weight).lh(lh)
+}
+
+fn duration_font() -> TextStyle {
+    let t = tokens(dark());
+    let weight = t.number("font-weight-regular").px();
+    let lh = (TIMESTAMP_FONT_SIZE * t.number("line-height-tight").px()).ceil();
+    TextStyle::new(TIMESTAMP_FONT_SIZE, weight).lh(lh)
 }
 
 fn header_label_font() -> TextStyle {
     let t = tokens(dark());
     let size = t.number("font-size-xs").px();
-    let weight = t.number("font-weight-semibold").px();
+    let weight = t.number("font-weight-medium").px();
     let lh = (size * t.number("line-height-tight").px()).ceil();
     TextStyle::new(size, weight).lh(lh)
+}
+
+/// Compact muted duration caption matching Solid `.message-duration` and `.message-reasoning-duration`.
+pub fn duration_text(label: String) -> El {
+    let t = tokens(dark());
+    text(label)
+        .font(duration_font())
+        .color(t.color("text-muted"))
+}
+
+/// Status indicator paired with an optional muted duration caption in tool headers.
+pub fn duration_row(status: El, label: Option<String>) -> El {
+    let t = tokens(dark());
+    row()
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .gap(t.space(Space::Sm).px())
+        .child(status)
+        .children(label.map(duration_text))
+}
+
+/// Primary title styling for reasoning and group headers matching Solid `.message-part-header-title`.
+pub fn part_header_title(el: El) -> El {
+    let t = tokens(dark());
+    el.font(header_title_font())
+        .color(t.color("message-part-header-title"))
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+/// Combined tool type + detail headline using Solid's two-tier sans typography while keeping one accessible name.
+pub fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
+    let t = tokens(dark());
+    let type_color = t.color("message-part-header-type");
+    let title_color = t.color("message-part-header-title");
+    let type_weight = t.number("font-weight-medium").px();
+    let trimmed_detail = detail.map(str::trim).filter(|s| !s.is_empty());
+    let full = match trimmed_detail {
+        Some(detail) if !tool_type.is_empty() => format!("{tool_type} {detail}"),
+        Some(detail) => detail.to_owned(),
+        None => tool_type.to_owned(),
+    };
+    let spans = if tool_type.is_empty() {
+        Vec::new()
+    } else {
+        vec![
+            Span::new(0, tool_type.len())
+                .color(type_color)
+                .weight(type_weight),
+        ]
+    };
+    rich(full, spans)
+        .font(header_title_font())
+        .color(title_color)
+        .truncate()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
 }
 
 fn chevron(expanded: bool) -> El {
@@ -203,26 +308,7 @@ pub fn icon_action<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let button = IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label(label)
-        .help(label)
-        .disabled(disabled)
-        .state(if disabled {
-            State::Disabled
-        } else {
-            State::Rest
-        })
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&kit(dark()));
-    if disabled {
-        button
-    } else {
-        button.on_key(layout::enter_action(action))
-    }
+    bare_action(glyph, label, None, disabled, press)
 }
 
 pub fn icon_toggle<S: 'static>(
@@ -233,18 +319,21 @@ pub fn icon_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = dark();
-    let k = &*kit(dark);
-    let mut selected;
-    let k = if active && !disabled {
-        selected = k.clone();
-        let tint = tokens(dark).color("icon-toggle-active-bg");
-        selected.c.hover = tint;
-        selected.c.pressed = tint;
-        selected.c.icon_muted = tokens(dark).color("text-primary");
-        &selected
+    let t = tokens(dark);
+    let mut k = kit(dark).clone();
+    k.elevation.button_neutral = Vec::new();
+    if active && !disabled {
+        let tint = t.color("icon-toggle-active-bg");
+        k.c.hover = tint;
+        k.c.pressed = tint;
+        k.c.icon_muted = t.color("text-primary");
     } else {
-        k
-    };
+        k.c.icon_muted = t
+            .color("icon-button-color")
+            .alpha(t.number("icon-button-idle-opacity").px());
+        k.c.icon_base = t.color("icon-button-hover-color");
+        k.c.hover = t.color("surface-hover");
+    }
     let action = Rc::new(press);
     let on_press = action.clone();
     let button = IconButton::new(glyph)
@@ -261,7 +350,7 @@ pub fn icon_toggle<S: 'static>(
             State::Rest
         })
         .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(k)
+        .build(&k)
         .checked(active);
     if disabled {
         button
@@ -346,7 +435,8 @@ pub fn tool_status(status: ToolStatus, label: &str) -> El {
 
 pub fn tool_header<S: 'static>(
     toggle_key: String,
-    title: &str,
+    tool_type: &str,
+    detail: Option<&str>,
     expanded: bool,
     status: El,
     actions: Vec<El>,
@@ -363,8 +453,8 @@ pub fn tool_header<S: 'static>(
         .min_h(HEADER_BAR_MIN_HEIGHT)
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
+        .pr(t.space(Space::Sm).px())
         .role("button")
         .expanded(expanded)
         .focusable(true)
@@ -373,44 +463,35 @@ pub fn tool_header<S: 'static>(
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .child(chevron(expanded))
-        .child(
-            text(title)
-                .font(header_mono())
-                .color(t.color("text-primary"))
-                .truncate()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        )
+        .child(part_header_text(tool_type, detail))
         .child(status);
     row()
         .w_full()
         .items_center()
         .gap(t.space(Space::Xxs).px())
-        .pr(t.space(Space::Xs).px())
         .hover(t.color("message-part-hover"))
         .child(toggle)
         .children(actions)
 }
 
+/// Borderless tool container with a single bordered `surface-code` inset body, matching Solid `.tool-call`.
 pub fn tool_card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
     let t = tokens(dark());
     let card = col()
         .w_full()
         .fill(t.color("message-assistant-bg"))
-        .border(1.0, t.color("border-muted"))
-        .border_layout()
         .child(header);
     let card = if let Some(body) = body {
         card.child(
             col()
                 .w_full()
-                .px(t.space(Space::Sm).px())
-                .pb(t.space(Space::Sm).px())
+                .pl(t.space(Space::Md).px())
+                .pr(t.space(Space::Xs).px())
+                .pb(t.space(Space::Xs).px())
                 .child(
                     col()
                         .w_full()
-                        .fill(t.color("surface-inset"))
+                        .fill(t.color("surface-code"))
                         .border(1.0, t.color("border-base"))
                         .border_layout()
                         .pad(Space::Sm)
@@ -422,6 +503,185 @@ pub fn tool_card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
         card
     };
     card.children(diagnostics)
+}
+
+/// Borderless tool container for bodies that already draw their own outer `border-base` frame
+/// (diffs, framed code blocks, todo lists), avoiding nested double borders.
+pub fn tool_card_framed(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
+    let t = tokens(dark());
+    let card = col()
+        .w_full()
+        .fill(t.color("message-assistant-bg"))
+        .child(header);
+    let card = if let Some(body) = body {
+        card.child(
+            col()
+                .w_full()
+                .pl(t.space(Space::Md).px())
+                .pr(t.space(Space::Xs).px())
+                .pb(t.space(Space::Xs).px())
+                .child(body),
+        )
+    } else {
+        card
+    };
+    card.children(diagnostics)
+}
+
+/// Reasoning card header matching Solid `.message-reasoning-header`: chevron, muted type label,
+/// primary truncated title + duration, and borderless right-side actions (Copy).
+pub fn reasoning_header<S: 'static>(
+    toggle_key: String,
+    type_label: &str,
+    title_el: El,
+    actions: Vec<El>,
+    expanded: bool,
+    disabled: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let (outline, _) = focus_outline();
+    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
+    let on_press = action.clone();
+    let mut toggle = row()
+        .key(toggle_key)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(HEADER_BAR_MIN_HEIGHT)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .py(t.space(Space::Xs).px())
+        .pr(t.space(Space::Sm).px())
+        .role("button")
+        .expanded(expanded)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .hover(t.color("message-part-hover"))
+        .focus_ring(outline, -outline, t.color("focus-ring-color"));
+    if !disabled {
+        toggle = toggle.child(chevron(expanded));
+    }
+    toggle = toggle
+        .child(
+            text(type_label)
+                .font(header_type_font())
+                .color(t.color("message-part-header-type")),
+        )
+        .child(title_el.grow(1.0).shrink().min_w(0.0));
+    let toggle = if disabled {
+        toggle
+    } else {
+        toggle
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(layout::enter_action(action))
+    };
+    row()
+        .w_full()
+        .items_center()
+        .gap(t.space(Space::Xxs).px())
+        .hover(t.color("message-part-hover"))
+        .child(toggle)
+        .children(actions)
+}
+
+/// Borderless reasoning card matching Solid `.message-reasoning-card` with single bordered body.
+pub fn reasoning_card(header: El, body: Option<El>) -> El {
+    tool_card(header, body, None)
+}
+
+/// Bordered todo list matching Solid `.tool-call-todos`.
+pub fn todo_list(items: Vec<El>) -> El {
+    let t = tokens(dark());
+    col()
+        .role("list")
+        .w_full()
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .children(items)
+}
+
+/// Single todo item row matching Solid `.tool-call-todo-item` with Lucide status icon and pill.
+pub fn todo_item(status: TodoStatus, content: &str, status_label: &str, first: bool) -> El {
+    let t = tokens(dark());
+    let (glyph, icon_color, text_color, pill_bg, pill_fg) = match status {
+        TodoStatus::Completed => (
+            &CHECK_CIRCLE,
+            t.color("status-success"),
+            t.color("text-secondary"),
+            t.color("badge-success-bg"),
+            t.color("status-success"),
+        ),
+        TodoStatus::InProgress => (
+            &CIRCLE_ELLIPSIS,
+            t.color("accent-primary"),
+            t.color("text-primary"),
+            t.color("badge-neutral-bg"),
+            t.color("text-primary"),
+        ),
+        TodoStatus::Cancelled => (
+            &MINUS_CIRCLE,
+            t.color("status-error"),
+            t.color("text-secondary"),
+            t.color("status-error-bg"),
+            t.color("status-error"),
+        ),
+        TodoStatus::Pending => (
+            &PAUSE_CIRCLE,
+            t.color("text-muted"),
+            t.color("text-primary"),
+            t.color("surface-hover"),
+            t.color("text-muted"),
+        ),
+    };
+    let pill_font = TextStyle::new(TODO_PILL_FONT_SIZE, t.number("font-weight-medium").px())
+        .lh((TODO_PILL_FONT_SIZE * t.number("line-height-tight").px()).ceil())
+        .tracking(TODO_PILL_FONT_SIZE * 0.08);
+    let pill = row()
+        .items_center()
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .radius(t.length(crate::Length::ChipRadius).px())
+        .fill(pill_bg)
+        .child(
+            text(status_label.to_uppercase())
+                .label(status_label)
+                .font(pill_font)
+                .color(pill_fg),
+        );
+    let mut item = row()
+        .role("listitem")
+        .w_full()
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Xs).px())
+        .fill(t.color("surface-secondary"));
+    if !first {
+        item = item
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+            .border_layout();
+    }
+    item.child(icon(glyph, TODO_ICON_SIZE).color(icon_color).a11y_hidden())
+        .child(
+            text(content)
+                .font(header_title_font())
+                .color(text_color)
+                .wrap()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(pill)
+}
+
+/// Empty todo list notice matching Solid `.tool-call-todo-empty`.
+pub fn todo_empty(label: &str) -> El {
+    let t = tokens(dark());
+    text(label)
+        .font(header_title_font())
+        .color(t.color("text-muted"))
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Xs).px())
 }
 
 pub fn io_section_header<S: 'static>(
@@ -515,8 +775,8 @@ pub fn nested_tool_header<S: 'static>(
             .px(t.space(Space::Sm).px())
             .child(
                 text(name)
-                    .font(header_mono())
-                    .color(t.color("text-primary"))
+                    .font(header_title_font())
+                    .color(t.color("message-part-header-title"))
                     .truncate()
                     .grow(1.0)
                     .shrink()
@@ -544,8 +804,8 @@ pub fn nested_tool_header<S: 'static>(
         .child(chevron(expanded))
         .child(
             text(name)
-                .font(header_mono())
-                .color(t.color("text-primary"))
+                .font(header_title_font())
+                .color(t.color("message-part-header-title"))
                 .truncate()
                 .grow(1.0)
                 .shrink()
@@ -584,14 +844,14 @@ pub fn group_header<S: 'static>(
         .child(chevron(expanded))
         .child(
             text(label)
-                .font(header_label_font())
-                .color(t.color("text-secondary")),
+                .font(header_type_font())
+                .color(t.color("message-part-header-type")),
         )
         .children(detail);
     for item in meta {
         trigger = trigger.child(
             text(format!("· {item}"))
-                .text_role(TextRole::Small)
+                .font(duration_font())
                 .color(t.color("text-muted")),
         );
     }
@@ -681,8 +941,9 @@ pub fn message_header(
     } else {
         (&timeline_icons::BOT, t.color("message-assistant-border"))
     };
-    let mut speaker_style = t.text(TextRole::Small);
-    speaker_style.weight = t.number("font-weight-semibold").px();
+    let speaker_size = t.number("font-size-sm").px();
+    let speaker_style = TextStyle::new(speaker_size, t.number("font-weight-semibold").px())
+        .lh((speaker_size * t.number("line-height-tight").px()).ceil());
     let timestamp_style = TextStyle::new(TIMESTAMP_FONT_SIZE, t.number("font-weight-regular").px())
         .lh((TIMESTAMP_FONT_SIZE * t.number("line-height-tight").px()).ceil());
     let speaker_group = row()
@@ -779,12 +1040,13 @@ pub fn scroll_controls(locale: &str, oldest: Option<El>, latest: Option<El>) -> 
         return None;
     }
     let t = tokens(dark());
-    let inset = t.space(Space::Lg).px();
+    let inline_inset = t.space(Space::Lg).px();
+    let bottom_inset = t.space(Space::Xs).px();
     let rtl = crate::catalogue::direction(locale) == "rtl";
     let (left, right) = if rtl {
-        (Some(inset), None)
+        (Some(inline_inset), None)
     } else {
-        (None, Some(inset))
+        (None, Some(inline_inset))
     };
     Some(
         row()
@@ -793,7 +1055,7 @@ pub fn scroll_controls(locale: &str, oldest: Option<El>, latest: Option<El>) -> 
             .gap(t.space(Space::Xs).px())
             .children(oldest)
             .children(latest)
-            .pin(left, None, right, Some(inset))
+            .pin(left, None, right, Some(bottom_inset))
             .raise(),
     )
 }
@@ -829,7 +1091,8 @@ mod tests {
                     let card = tool_card(
                         tool_header(
                             "toggle-tool-1".into(),
-                            "Read src/lib.rs",
+                            "Read",
+                            Some("src/lib.rs"),
                             true,
                             tool_status(ToolStatus::Completed, "Completed"),
                             vec![

@@ -1091,6 +1091,12 @@ pub(crate) async fn run_with_reading(
                             {
                                 backend.record_message_created_if_absent(&row.id, created);
                             }
+                            if row.role != "user"
+                                && let Some(meta) = Backend::extract_message_meta(&native["data"])
+                                    .or_else(|| Backend::extract_message_meta(&native))
+                            {
+                                backend.record_message_meta_if_absent(&row.id, meta);
+                            }
                             if reader.known.insert(row.id.clone()) {
                                 if reader.resident.len() >= history::MAX_ROWS {
                                     return Err("resident row budget reached".into());

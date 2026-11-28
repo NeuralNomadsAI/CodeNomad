@@ -251,7 +251,7 @@ pub(super) fn view_chunk<'a>(
     let header = transcript::group_header(
         format!("toggle-{}", group.key),
         base,
-        Some(text(title)),
+        Some(transcript::part_header_title(text(title))),
         meta,
         expanded,
         false,
@@ -373,13 +373,13 @@ fn reasoning_card(
     let (retained, total) = body_totals(part, &summary);
     let has_body = !summary.body.is_empty() || total > retained;
     let open = has_body && expanded;
-    let title_el = match summary.title {
+    let title_el = transcript::part_header_title(match summary.title {
         Some(title) => {
             let shown = bounded_prefix(title, document::search_limit_for(s, fragment, query));
             rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
         }
         None => text(t("messageBlock.reasoning.thoughtsFallback")),
-    };
+    });
     let timing = part
         .created
         .map(|start| (start, part.completed))
@@ -387,11 +387,25 @@ fn reasoning_card(
             end.is_some() || (!message_completed && s.phase == crate::Phase::Streaming)
         });
     let meta = super::tools::duration::view(s, fragment, timing, title_el);
-    let header = transcript::group_header(
+    let copy_text = part.text.trim().to_owned();
+    let actions = (!copy_text.is_empty())
+        .then(|| {
+            transcript::copy_action(
+                t("messageBlock.reasoning.copyAriaLabel"),
+                screen::action_tx(&s.input_scope, move |s, tx| {
+                    s.transcript_display.children.cancel_copy();
+                    tx.copy(copy_text.as_str());
+                }),
+            )
+            .key(format!("copy-reasoning-{fragment}"))
+        })
+        .into_iter()
+        .collect();
+    let header = transcript::reasoning_header(
         toggle_key,
         t("messageBlock.reasoning.thinkingLabel"),
-        Some(meta),
-        Vec::new(),
+        meta,
+        actions,
         open,
         !has_body,
         screen::action(&s.input_scope, move |s| {
@@ -400,7 +414,7 @@ fn reasoning_card(
             }
         }),
     );
-    let card = transcript::tool_card(
+    let card = transcript::reasoning_card(
         header,
         open.then(|| {
             body(
@@ -413,7 +427,6 @@ fn reasoning_card(
                 query,
             )
         }),
-        None,
     );
     match card_key {
         Some(key) => card.key(key),
