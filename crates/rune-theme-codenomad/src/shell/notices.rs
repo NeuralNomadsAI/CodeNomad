@@ -1,3 +1,5 @@
+pub mod sidebar;
+
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout},

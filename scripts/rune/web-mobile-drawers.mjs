@@ -178,7 +178,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
       await page.keyboard.press('Tab')
       await page.waitForTimeout(20)
     }
-    await mirror(page).getByRole('tab', {name: values.project, exact: true}).waitFor()
+    await mirror(page).getByRole('tab', {name: path.basename(values.project), exact: true}).waitFor()
     await button(page, m['window.menu.leftPanel']).waitFor()
     await flush(page)
     return {context, page}
@@ -364,7 +364,7 @@ export async function mobileDrawersBrowser({values, m, out, browser, storageStat
     // Outside non-modal top-bar tap (active project tab) dismisses floating left drawer immediately before any key press.
     await press(left)
     await waitExpanded(left, true)
-    await press(mirror(page).getByRole('tab', {name: values.project, exact: true}))
+    await press(mirror(page).getByRole('tab', {name: path.basename(values.project), exact: true}))
     await flush(page)
     await waitExpanded(left, false)
     await leftRegion.waitFor({state: 'detached'})

@@ -51,7 +51,7 @@ pub(crate) use sessions::{
 };
 pub use sessions::{
     can_change_session, can_open_child_session, can_visit, choose, close_session, create,
-    create_blank, list, visit,
+    create_blank, list, reload_session, visit,
 };
 use std::{collections::HashSet, future::Future};
 pub(crate) use visits::Visits;
@@ -144,6 +144,9 @@ pub struct Launcher {
     pub(crate) version_meta: Option<VersionMeta>,
     meta_flight: Option<(u64, Receiver<Option<VersionMeta>>)>,
     folders: folders::Browser,
+    pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
+    pub(crate) open_session_menu: Option<(String, bool)>,
+    pub(crate) focused_session_row: Option<String>,
     wake: rune::Waker,
 }
 enum Reply {
@@ -333,6 +336,9 @@ impl Launcher {
             version_meta: None,
             meta_flight: None,
             folders: Default::default(),
+            session_menu: Default::default(),
+            open_session_menu: None,
+            focused_session_row: None,
             wake,
         }
     }
@@ -465,6 +471,111 @@ pub(crate) fn session_loaded(s: &State) -> bool {
         || s.incoming.is_some()
         || s.composer.pending()
         || s.status_permissions.writing()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionRowFocus {
+    Main,
+    Copy,
+    Reload,
+    Overflow,
+}
+
+pub(crate) fn parse_session_row_focus(focused: &str) -> Option<(&str, SessionRowFocus)> {
+    if let Some(id) = focused.strip_prefix("session-copy-") {
+        return (!id.is_empty()).then_some((id, SessionRowFocus::Copy));
+    }
+    if let Some(id) = focused.strip_prefix("session-reload-") {
+        return (!id.is_empty()).then_some((id, SessionRowFocus::Reload));
+    }
+    if let Some(rest) = focused.strip_prefix("session-actions-")
+        && let Some(id) = rest.strip_suffix(":trigger")
+    {
+        return (!id.is_empty()).then_some((id, SessionRowFocus::Overflow));
+    }
+    if let Some(id) = focused.strip_prefix("session-") {
+        if id.is_empty()
+            || matches!(
+                focused,
+                "session-new"
+                    | "session-search"
+                    | "session-search-toggle"
+                    | "session-search-bar"
+                    | "session-title"
+                    | "session-create"
+                    | "session-create-form"
+                    | "session-list"
+                    | "session-header"
+                    | "session-stack"
+            )
+            || focused.starts_with("session-row-")
+            || focused.starts_with("session-status-")
+            || focused.starts_with("session-actions-")
+        {
+            return None;
+        }
+        return Some((id, SessionRowFocus::Main));
+    }
+    None
+}
+
+fn session_menu_state(
+    s: &mut State,
+) -> Option<&mut rune_theme_codenomad::action_menu::State<State>> {
+    s.screen.launcher_mut().map(|l| &mut l.session_menu)
+}
+
+fn has_known_session(l: &Launcher, id: &str) -> bool {
+    l.sessions.iter().any(|r| r.id == id)
+        || l.linked.rows.iter().any(|r| r.id == id)
+        || l.search_results.rows.iter().any(|r| r.id == id)
+}
+
+fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
+    let focused_row = tx
+        .focused()
+        .and_then(|key| parse_session_row_focus(key).map(|(id, _)| id))
+        .filter(|id| {
+            s.screen
+                .launcher()
+                .is_some_and(|l| has_known_session(l, id))
+        })
+        .map(str::to_owned);
+    let mut changed = false;
+    if let Some(l) = s.screen.launcher_mut()
+        && l.focused_session_row != focused_row
+    {
+        l.focused_session_row = focused_row;
+        changed = true;
+    }
+    let open = s
+        .screen
+        .launcher()
+        .and_then(|l| l.open_session_menu.clone());
+    if let Some((id, opened_on_touch)) = open {
+        let compact = opened_on_touch || s.shell.floating_sessions().is_some();
+        let keep = s.shell.visible(0)
+            && compact
+            && s.screen.launcher().is_some_and(|l| {
+                l.connection.is_some()
+                    && !l.authentication_required
+                    && l.project.is_some()
+                    && has_known_session(l, &id)
+            });
+        if !keep {
+            rune_theme_codenomad::action_menu::clear(
+                s,
+                session_menu_state,
+                &format!("session-actions-{id}"),
+                tx,
+            );
+            if let Some(l) = s.screen.launcher_mut() {
+                l.open_session_menu = None;
+            }
+            changed = true;
+        }
+    }
+    changed | rune_theme_codenomad::action_menu::poll(s, session_menu_state, tx)
 }
 
 pub(crate) fn recent_menu_state(
@@ -670,7 +781,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
     }
+    let session_menu_changed = poll_session_menu(s, tx);
     let browser_changed = menu_changed
+        | session_menu_changed
         | save_changed
         | (cfg!(target_arch = "wasm32") && (search::poll(s) | linked::poll(s)));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
