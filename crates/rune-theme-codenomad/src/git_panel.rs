@@ -743,9 +743,26 @@ fn history_action<S: 'static>(
     }
 }
 
+pub fn history_subject(subject: String) -> El {
+    let t = tokens(dark());
+    // Solid `.git-panel` sets `--font-size-sm` (12 px); `.git-history-row strong` inherits 12 px
+    // with `--font-weight-medium` (500) and `--line-height-normal` (18 px).
+    let size = t.number("font-size-sm").px();
+    let font = rune::TextStyle::new(size, t.number("font-weight-medium").px())
+        .lh(size * t.number("line-height-normal").px());
+    text(subject)
+        .font(font)
+        .color(t.color("text-primary"))
+        .wrap_anywhere()
+        .content_direction()
+}
+
 pub fn history_summary(id: &str, message: &str, count: String) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
+    let body_size = t.number("font-size-sm").px();
+    let body = rune::TextStyle::new(body_size, t.number("font-weight-regular").px())
+        .lh(body_size * t.number("line-height-normal").px());
     let muted = t.color("text-muted");
     band("gitCommitSummary")
         .child(
@@ -753,7 +770,13 @@ pub fn history_summary(id: &str, message: &str, count: String) -> El {
                 .font(small.mono())
                 .color(muted),
         )
-        .child(text(message).wrap_anywhere().content_direction())
+        .child(
+            text(message)
+                .font(body)
+                .color(t.color("text-primary"))
+                .wrap_anywhere()
+                .content_direction(),
+        )
         .child(text(count).font(small).color(muted))
 }
 
@@ -1087,6 +1110,120 @@ mod tests {
                 .find(|el| el.key.as_deref() == Some("load-more"))
                 .expect("load-more button");
             assert_eq!(more.border_color, None);
+        }
+    }
+
+    #[test]
+    fn history_subject_and_worktree_picker_follow_solid_typography_and_surface_tokens() {
+        for dark in [false, true] {
+            for open in [false, true] {
+                let mut rt = rune::Runtime::new(
+                    (dark, open),
+                    |&(dark, open), cx| {
+                        let labels = vec![
+                            "CodeNomad · dev".to_string(),
+                            "wt-1 · HEAD détachée".to_string(),
+                        ];
+                        crate::layout::render_with_dark(cx, dark, |_| {
+                            let mut overlay = Vec::new();
+                            let picker = worktree_picker(
+                                &labels,
+                                Some("CodeNomad · dev"),
+                                "Worktree",
+                                Some("D:/CodeNomad"),
+                                360.0,
+                                open,
+                                false,
+                                |_: &mut (bool, bool)| {},
+                                |_: &mut (bool, bool)| {},
+                                |_: &mut (bool, bool), _, _| {},
+                                &mut overlay,
+                            );
+                            let mut root = col()
+                                .full_width()
+                                .child(
+                                    history_subject("feat: real bench parity".into())
+                                        .key("subject"),
+                                )
+                                .child(picker);
+                            for layer in overlay {
+                                root = root.child(layer);
+                            }
+                            root
+                        })
+                    },
+                    (360.0, 320.0),
+                    rune::Env::new(dark, 1.0),
+                );
+                rt.frame(0.0);
+                let t = tokens(dark);
+                let elements = rt.elements();
+
+                let subject = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some("subject"))
+                    .expect("history_subject");
+                assert_eq!(t.number("font-size-sm").px(), 12.0);
+                assert_eq!(t.number("font-weight-medium").px(), 500.0);
+                assert_eq!(subject.text_color, Some(t.color("text-primary")));
+                let expected_subject_lh =
+                    t.number("font-size-sm").px() * t.number("line-height-normal").px();
+                assert!(
+                    (subject.rect[3] - expected_subject_lh).abs() <= 1.0,
+                    "commit subject height {} must match 12px line height ({expected_subject_lh})",
+                    subject.rect[3]
+                );
+
+                let trigger = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some("git-worktree-trigger"))
+                    .expect("git-worktree-trigger");
+                if !open {
+                    assert_eq!(trigger.fill, t.color("surface-control"));
+                }
+                assert_eq!(
+                    trigger.border_color, None,
+                    "worktree trigger relies on SelectAppearance::Field inset ring without a duplicate outer border"
+                );
+                let trigger_label = elements
+                    .iter()
+                    .find(|el| {
+                        el.text.as_deref() == Some("CodeNomad · dev")
+                            && el.path.contains("/git-worktree-trigger/")
+                    })
+                    .expect("worktree trigger label");
+                assert_eq!(
+                    trigger_label.text_color,
+                    Some(t.color("text-muted")),
+                    "worktree trigger ink must stay muted both closed and open (dark={dark}, open={open})"
+                );
+                assert!(
+                    trigger_label.rect[3] <= t.text(TextRole::Small).line_px() + 1.0,
+                    "worktree trigger height {} must stay at 11px TextRole::Small",
+                    trigger_label.rect[3]
+                );
+
+                if open {
+                    let option_label = elements
+                        .iter()
+                        .find(|el| {
+                            el.text.as_deref() == Some("wt-1 · HEAD détachée")
+                                && el.path.contains("/git-worktree-content/")
+                        })
+                        .expect("open worktree option label");
+                    assert_eq!(
+                        option_label.text_color,
+                        Some(t.color("text-primary")),
+                        "open worktree options must use text-primary (dark={dark})"
+                    );
+                    assert!(
+                        option_label.rect[3] >= t.text(TextRole::Body).line_px() - 1.0,
+                        "open worktree option height {} must reflect 13px TextRole::Body ({})",
+                        option_label.rect[3],
+                        t.text(TextRole::Body).line_px()
+                    );
+                }
+            }
         }
     }
 }

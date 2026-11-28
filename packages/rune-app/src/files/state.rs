@@ -11,6 +11,12 @@ use std::{
 
 const MAX_TRACKED_PATHS: usize = 1024;
 
+/// Root `.git` is listed in Workspace for Solid parity, while server-rs audit I7 blocks
+/// listing or reading inside `.git`. Keep it a non-expandable folder leaf in the tree.
+pub(crate) fn is_protected_git_path(path: &str) -> bool {
+    path == ".git" || cfg!(any(windows, target_os = "macos")) && path.eq_ignore_ascii_case(".git")
+}
+
 #[derive(Default)]
 struct Snapshot {
     directories: BTreeMap<String, Vec<Entry>>,
@@ -139,8 +145,9 @@ impl Tree {
     pub fn rows(&self) -> Vec<Row<'_>> {
         fn visit<'a>(state: &'a Snapshot, path: &'a str, depth: usize, rows: &mut Vec<Row<'a>>) {
             for entry in state.directories.get(path).into_iter().flatten() {
-                let expanded = (entry.kind == EntryKind::Directory)
-                    .then(|| state.expanded.contains(&entry.path));
+                let expanded = (entry.kind == EntryKind::Directory
+                    && !is_protected_git_path(&entry.path))
+                .then(|| state.expanded.contains(&entry.path));
                 rows.push(Row {
                     entry,
                     parent: path,
@@ -261,7 +268,7 @@ impl Tree {
             .collect()
     }
     pub fn toggle(&mut self, path: &str) -> Vec<Read> {
-        if self.closed {
+        if self.closed || is_protected_git_path(path) {
             return vec![];
         }
         if !self.state.expanded.insert(path.into()) {
@@ -284,6 +291,7 @@ impl Tree {
     pub fn load(&mut self, path: &str, force: bool) -> Option<Read> {
         if !self.active
             || self.closed
+            || is_protected_git_path(path)
             || self.requests.contains_key(path)
             || !force && self.state.directories.contains_key(path)
         {

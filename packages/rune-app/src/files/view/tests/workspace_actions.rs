@@ -215,3 +215,169 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
         http.quiet().await;
     });
 }
+
+#[test]
+fn loopback_desktop_bind_enables_french_folder_and_file_actions_while_remote_hides_them() {
+    let mut remote_state = crate::init();
+    crate::gallery::shell::fixture(&mut remote_state);
+    let remote_backend = crate::backend::Backend {
+        base: "https://remote.example/".into(),
+        workspace: "ws".into(),
+        session: "ses".into(),
+        client: codenomad_client::http::Http::new().unwrap(),
+        client_id: "test".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    let remote_project = crate::catalog::Project {
+        id: remote_backend.workspace.clone(),
+        path: "/remote/repo".into(),
+        temporary: false,
+    };
+    remote_state.screen.launcher_mut().unwrap().project = Some(remote_project);
+    crate::files::bind(&mut remote_state, &remote_backend);
+    assert!(
+        !remote_state.files.as_ref().unwrap().local,
+        "remote non-loopback backend must not enable local desktop actions"
+    );
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    {
+        let mut local_state = crate::init();
+        crate::gallery::shell::fixture(&mut local_state);
+        let local_backend = crate::backend::Backend {
+            base: "http://127.0.0.1:9898/".into(),
+            workspace: "ws".into(),
+            session: "ses".into(),
+            client: codenomad_client::http::Http::new().unwrap(),
+            client_id: "test".into(),
+            session_directory: None,
+            fresh_mode: false,
+        };
+        let project = crate::catalog::Project {
+            id: local_backend.workspace.clone(),
+            path: "D:/CodeNomad".into(),
+            temporary: false,
+        };
+        local_state.screen.launcher_mut().unwrap().project = Some(project.clone());
+        local_state.workspace = Some(crate::workspace::Ui::new());
+        crate::workspace::opened(&mut local_state, &project);
+        crate::workspace::bound(&mut local_state, &local_backend);
+        crate::files::bind(&mut local_state, &local_backend);
+        assert!(
+            local_state.files.as_ref().unwrap().local,
+            "loopback desktop backend must enable local desktop actions"
+        );
+        local_state.git.owner = Some(crate::git::Ui::new(
+            local_backend,
+            Some(project.path),
+            local_state.reads.clone(),
+            local_state.wake.clone(),
+        ));
+        let ui = local_state.files.as_mut().unwrap();
+        ui.online(true);
+        ui.tree.activate(true);
+        let read = ui.tree.take_refresh().pop().unwrap();
+        let entry = |name: &str, kind| Entry {
+            path: name.into(),
+            name: name.into(),
+            kind,
+            absolute_path: None,
+            directory_identity: None,
+            size: None,
+            modified_at: None,
+        };
+        ui.tree.complete(
+            read,
+            Ok(vec![
+                entry(".codenomad", EntryKind::Directory),
+                entry(".git", EntryKind::Directory),
+                entry(".github", EntryKind::Directory),
+                entry("README.md", EntryKind::File),
+            ]),
+            Ok,
+        );
+
+        fn french(s: &State, cx: &mut rune::Cx<State>) -> El {
+            crate::strings::with_locale("fr", || {
+                crate::settings::render(s, cx, |cx| crate::shell::view(s, cx, |_, _| rune::el()))
+            })
+        }
+
+        let mut rt = Runtime::new(local_state, french, (1400.0, 900.0), Env::new(true, 1.0));
+        for _ in 0..10 {
+            rt.update(|s, tx| {
+                crate::shell::sync(s);
+                crate::files::view::poll_actions(s, tx);
+            });
+            rt.frame(0.025);
+        }
+        click(&mut rt, "right-panel-tab-1");
+        for _ in 0..10 {
+            rt.update(|s, tx| {
+                crate::shell::sync(s);
+                crate::files::view::poll_actions(s, tx);
+            });
+            rt.frame(0.025);
+        }
+
+        // Clicking and pressing Enter/ArrowRight on root `.git` selects it cleanly as a
+        // non-expandable folder leaf without dispatching a failing `list(".git")` request.
+        click(&mut rt, "file-row-.git");
+        rt.update(|s, tx| {
+            let ui = s.files.as_mut().unwrap();
+            assert_eq!(ui.tree.selected(), Some(".git"));
+            assert!(!ui.tree.expanded(".git"));
+            assert!(!ui.tree.busy(".git"));
+            assert!(ui.tree.errors().is_empty());
+            ui.navigate(".git", &rune::Key::Enter, false, tx);
+            ui.navigate(".git", &rune::Key::Right, false, tx);
+            assert!(!ui.tree.expanded(".git"));
+            assert!(!ui.tree.busy(".git"));
+            assert!(ui.tree.errors().is_empty());
+        });
+
+        let tree = rt.accessibility_json();
+        assert!(
+            accessible(&tree, "workspace-actions:.git:pinned:preview").is_none(),
+            "root .git directory must never expose file preview action"
+        );
+        #[cfg(windows)]
+        for (key, expected_fr) in [
+            (
+                "workspace-actions:.git:inline:open-folder",
+                "Ouvrir dans le gestionnaire de fichiers",
+            ),
+            (
+                "workspace-actions:.git:inline:open-terminal",
+                "Ouvrir un terminal ici",
+            ),
+            (
+                "workspace-actions:.git:inline:copy-path",
+                "Copier le chemin",
+            ),
+            (
+                "workspace-actions:README.md:pinned:preview",
+                "Aperçu du fichier",
+            ),
+            (
+                "workspace-actions:README.md:inline:open-default",
+                "Ouvrir avec l'application par défaut",
+            ),
+            (
+                "workspace-actions:README.md:inline:show-in-folder",
+                "Afficher dans le dossier",
+            ),
+            (
+                "workspace-actions:README.md:inline:copy-path",
+                "Copier le chemin",
+            ),
+        ] {
+            let node = accessible(&tree, key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                node.to_string().contains(expected_fr),
+                "{key} expected '{expected_fr}' in {node}"
+            );
+        }
+    }
+}

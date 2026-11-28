@@ -807,3 +807,132 @@ fn no_session_notice_renders_exactly_once_across_workspace_changes_and_commits()
         "Workspace fallback without files panel must show notice once"
     );
 }
+
+#[test]
+fn worktree_picker_handles_150_worktrees_single_border_and_history_subject_size() {
+    let mut s = crate::init();
+    let mut owner = sample_ui(Repository::Git);
+    let mut trees = Vec::with_capacity(150);
+    trees.push(Worktree {
+        slug: "root".into(),
+        label: None,
+        directory: "D:/CodeNomad".into(),
+        service_directory: None,
+        branch: Some("dev".into()),
+        head: Some("abcdef123456".into()),
+        missing: false,
+    });
+    for i in 1..150 {
+        trees.push(Worktree {
+            slug: format!("wt-{i:03}"),
+            label: None,
+            directory: format!("D:/CodeNomad/.codenomad/worktrees/wt-{i:03}"),
+            service_directory: None,
+            branch: (i % 5 != 0).then(|| format!("feat/branch-{i:03}")),
+            head: Some(format!("{i:012x}")),
+            missing: false,
+        });
+    }
+    owner.accept(
+        Lane::Worktrees,
+        Value::Worktrees(Worktrees {
+            repository: Repository::Git,
+            trees,
+        }),
+    );
+    owner.mode = Mode::History;
+    owner.accept(
+        Lane::History,
+        Value::History(
+            Page {
+                head: Some("deadbeef12345678".into()),
+                commits: vec![Commit {
+                    id: "deadbeef12345678".into(),
+                    subject: "feat(files): real bench FI1-FI3 and GI2 parity".into(),
+                    author: "Developer".into(),
+                    date: "2026-11-28T23:00:00Z".into(),
+                    refs: "HEAD -> dev".into(),
+                }],
+                has_more: false,
+            },
+            false,
+        ),
+    );
+    s.git.owner = Some(owner);
+
+    fn render_panel_fr(s: &State, cx: &mut Cx<State>) -> El {
+        strings::with_locale("fr", || {
+            crate::settings::render(s, cx, |_| super::view::panel(s, 360.0, rune::el()))
+        })
+    }
+
+    // Before inventory arrives, the worktree picker falls back to the workspace folder basename.
+    let mut pre = crate::init();
+    let mut pre_owner = sample_ui(Repository::Git);
+    pre_owner.inventory = None;
+    pre.git.owner = Some(pre_owner);
+    let mut pre_rt = Runtime::new(pre, render_panel_fr, (360.0, 640.0), Env::new(true, 1.0));
+    settle(&mut pre_rt);
+    assert!(
+        pre_rt
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("repo")
+                && el.path.contains("/git-worktree-trigger/")),
+        "worktree trigger must display workspace basename before inventory arrives"
+    );
+
+    let mut rt = Runtime::new(s, render_panel_fr, (360.0, 640.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    // Closed worktree trigger renders SelectAppearance::Field's single inset ring (no duplicate outer border).
+    let elements = rt.elements();
+    let trigger = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("git-worktree-trigger"))
+        .expect("git-worktree-trigger");
+    assert_eq!(
+        trigger.border_color, None,
+        "worktree trigger must not add a duplicate outer border"
+    );
+    let subject = elements
+        .iter()
+        .find(|el| el.text.as_deref() == Some("feat(files): real bench FI1-FI3 and GI2 parity"))
+        .expect("commit subject");
+    assert!(
+        subject.rect[3] >= 17.5 && subject.rect[3] <= 38.0,
+        "12px commit subject height must match 18px line height (1-2 wrapped lines), got {}",
+        subject.rect[3]
+    );
+
+    // Opening picker exposes all 150 worktrees formatted `dossier · branche` / `dossier · HEAD détachée`
+    // inside a height-bounded scrollable popup.
+    click(&mut rt, "git-worktree-trigger");
+    let open_elements = rt.elements();
+    let listbox = open_elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("git-worktree-content"))
+        .expect("git-worktree-content");
+    assert!(
+        listbox.rect[3] > 100.0 && listbox.rect[3] <= 240.0,
+        "150-worktree popup listbox must stay height-bounded, got {}",
+        listbox.rect[3]
+    );
+    assert!(
+        open_elements
+            .iter()
+            .any(|el| el.key.as_deref() == Some("git-worktree-scroll-area")),
+        "150-worktree popup must mount its scrollable viewport"
+    );
+    let tree = rt.accessibility_json();
+    let json = tree.to_string();
+    assert!(json.contains("CodeNomad · dev"), "missing root option");
+    assert!(
+        json.contains("wt-005 · HEAD détachée"),
+        "missing detached HEAD French option"
+    );
+    assert!(
+        json.contains("wt-149 · feat/branch-149"),
+        "missing 150th worktree option"
+    );
+}

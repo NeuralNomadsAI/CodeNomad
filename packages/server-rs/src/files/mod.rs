@@ -332,12 +332,22 @@ pub async fn list(
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             let p = if key == "." { name.to_owned() } else { format!("{key}/{name}") };
-            if relative(&p, false).is_err() || links::guard(&workspace_path, &p).is_err() {
+            // Solid's Workspace tree lists `.git` alongside sibling root entries, while
+            // reads, writes and symlink/junction traversal into `.git` stay blocked by `relative`/`links`.
+            let direct_dot_git = key == "."
+                && (name == ".git" || cfg!(any(windows, target_os = "macos")) && name.eq_ignore_ascii_case(".git"))
+                && std::fs::symlink_metadata(entry.path()).is_ok_and(|meta| !meta.file_type().is_symlink())
+                && std::fs::read_link(entry.path()).is_err();
+            if !direct_dot_git && (relative(&p, false).is_err() || links::guard(&workspace_path, &p).is_err()) {
                 continue;
             }
             // Followed like the reference's `stat`; a dangling link or loop is skipped.
             let entry_path = links::target(&workspace_path, &p);
-            let Ok(m) = std::fs::metadata(&entry_path) else { continue };
+            let Ok(m) =
+                (if direct_dot_git { std::fs::symlink_metadata(&entry_path) } else { std::fs::metadata(&entry_path) })
+            else {
+                continue;
+            };
             if !m.is_dir() && !m.is_file() {
                 continue;
             }
@@ -346,7 +356,9 @@ pub async fn list(
                 "type":if m.is_dir(){"directory"}else{"file"},
                 "modifiedAt":DateTime::<Utc>::from(modified).to_rfc3339_opts(SecondsFormat::Millis,true)});
             if m.is_dir() {
-                row["directoryIdentity"] = json!(host_identity(&entry_path).unwrap_or_default());
+                let identity =
+                    if direct_dot_git { directory_identity(&entry_path) } else { host_identity(&entry_path) };
+                row["directoryIdentity"] = json!(identity.unwrap_or_default());
             } else {
                 row["size"] = json!(m.len());
             }
@@ -852,6 +864,183 @@ mod tests {
             links::read_lenient_async(ws_dir.clone(), "oversized.bin".into(), MAX).await.unwrap_err().1.0["error"],
             "Selected file is too large to attach"
         );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn lists_direct_dot_git_entry_at_root_while_blocking_reads_and_nested_listing() {
+        use std::sync::Arc;
+        let dir = crate::shared::test_dir("files-fi1-dot-git");
+        let root_dir = dunce::canonicalize(&dir).unwrap();
+        let ws_dir = root_dir.join("repo");
+        std::fs::create_dir_all(ws_dir.join(".codenomad")).unwrap();
+        std::fs::create_dir_all(ws_dir.join(".git")).unwrap();
+        std::fs::write(ws_dir.join(".git").join("config"), "[core]\n").unwrap();
+        std::fs::create_dir_all(ws_dir.join(".github")).unwrap();
+        std::fs::create_dir_all(ws_dir.join("sub").join(".git")).unwrap();
+
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "codenomad".into(),
+            password: None,
+            file: None,
+            cookie: "fixture".into(),
+            token: false,
+            managed_local: false,
+            skip: true,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = Arc::new(crate::App::new(
+            auth,
+            0,
+            root_dir.clone(),
+            root_dir.clone(),
+            false,
+            settings,
+            Value::Null,
+            crate::opencode::Native::test_connection(([127, 0, 0, 1], 9).into()),
+            PathBuf::new(),
+            None,
+            watch::Watches::new(tx),
+            None,
+        ));
+        let id = uuid::Uuid::new_v4();
+        app.inner.lock().unwrap().workspaces.push(Workspace {
+            id,
+            request_id: None,
+            path: ws_dir.clone(),
+            name: None,
+            status: "running",
+            proxy_path: format!("/workspaces/{id}/instance"),
+            binary_id: PathBuf::new(),
+            binary_label: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            location: json!({ "directory": ws_dir }),
+            temporary: None,
+        });
+
+        let listed = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some(".".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let names: Vec<&str> = listed.as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec![".codenomad", ".git", ".github", "sub"]);
+        assert_eq!(listed.as_array().unwrap()[1]["type"], "directory");
+
+        // Linked worktree `.git` file at root is also listed.
+        std::fs::remove_dir_all(ws_dir.join(".git")).unwrap();
+        std::fs::write(ws_dir.join(".git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
+        let worktree_listed = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some(".".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let dot_git_row = worktree_listed.as_array().unwrap().iter().find(|r| r["name"] == ".git").unwrap();
+        assert_eq!(dot_git_row["type"], "file");
+
+        // A symlink or Windows junction named `.git` at root is never admitted (audit I7).
+        std::fs::remove_file(ws_dir.join(".git")).unwrap();
+        let outside = root_dir.join("outside-git");
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, ws_dir.join(".git")).unwrap();
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(ws_dir.join(".git"))
+                .arg(&outside)
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
+        let junction_listed = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some(".".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(
+            !junction_listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(".git"))),
+            "symlink/junction .git must never be listed"
+        );
+        #[cfg(unix)]
+        std::fs::remove_file(ws_dir.join(".git")).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(ws_dir.join(".git")).unwrap();
+
+        // Case-insensitive `.GIT` at root on Windows/macOS is listed, while nested/reads stay blocked.
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            std::fs::create_dir_all(ws_dir.join(".GIT")).unwrap();
+            let upper_listed = list(
+                State(app.clone()),
+                Route(id.to_string()),
+                Query(Input { path: Some(".".into()), directory: None, worktree: None }),
+            )
+            .await
+            .unwrap()
+            .0;
+            assert!(upper_listed.as_array().unwrap().iter().any(|r| r["name"] == ".GIT"));
+            let upper_inside = list(
+                State(app.clone()),
+                Route(id.to_string()),
+                Query(Input { path: Some(".GIT".into()), directory: None, worktree: None }),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(upper_inside.0, Status::BAD_REQUEST);
+            std::fs::remove_dir_all(ws_dir.join(".GIT")).unwrap();
+        }
+
+        // Nested `.git` stays hidden and direct reads/traversals into `.git` stay blocked.
+        let sub_listed = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some("sub".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(sub_listed.as_array().unwrap().is_empty());
+
+        let inside_git = list(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some(".git".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(inside_git.0, Status::BAD_REQUEST);
+
+        let git_preview = preview(
+            State(app.clone()),
+            Route(id.to_string()),
+            Query(Input { path: Some(".git".into()), directory: None, worktree: None }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(git_preview.0, Status::BAD_REQUEST);
 
         let _ = std::fs::remove_dir_all(dir);
     }

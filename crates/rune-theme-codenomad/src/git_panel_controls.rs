@@ -347,18 +347,46 @@ pub fn worktree_picker<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlay: &mut Vec<El>,
 ) -> El {
-    let picker = Select::new("git-worktree", labels)
+    let dark = dark();
+    let t = crate::tokens(dark);
+    let selector_w = super::selector_width(width);
+    let mut trigger_kit = kit(dark).clone();
+    trigger_kit.c.bg_base = t.color("surface-control");
+    trigger_kit.c.text_base = t.color("text-muted");
+    trigger_kit.c.icon_muted = t.color("text-muted");
+    trigger_kit.ty.ui_compact = t.text(crate::TextRole::Small);
+
+    let trigger = Select::new("git-worktree", labels)
         .current(current)
         .label(name)
         .appearance(SelectAppearance::Field)
-        .width(super::selector_width(width))
+        .width(selector_w)
         .open(open)
         .disabled(disabled)
         .step_closed(true)
         .on_toggle(toggle)
-        .on_close(close)
-        .on_choose(choose);
-    let trigger = crate::settings::build_picker(picker, overlay);
+        .on_choose(choose.clone())
+        .trigger(&trigger_kit)
+        .has_popup(rune::HasPopup::Listbox)
+        .controls("git-worktree-content");
+
+    if open && !disabled {
+        let mut menu_kit = kit(dark).clone();
+        menu_kit.c.layer_01 = t.color("surface-overlay");
+        menu_kit.c.text_base = t.color("text-primary");
+        menu_kit.ty.ui_compact = t.text(crate::TextRole::Body);
+        let _ = Select::new("git-worktree", labels)
+            .current(current)
+            .label(name)
+            .appearance(SelectAppearance::Field)
+            .width(selector_w)
+            .menu_width(selector_w)
+            .open(true)
+            .on_close(close)
+            .on_choose(choose)
+            .build(&menu_kit, overlay);
+    }
+
     // Select has no help builder; set the accessible description on its trigger explicitly.
     match directory {
         Some(directory) => trigger.help(directory).description(directory),
