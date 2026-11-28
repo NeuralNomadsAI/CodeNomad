@@ -15,6 +15,8 @@ use rune_theme_codenomad::{
     settings, shell,
 };
 
+const PLUGINS_INFO_KEY: &str = "status-info:plugins";
+
 pub(super) fn view(s: &State) -> Option<El> {
     let panel = &s.status_services.plugins;
     panel.backend.as_ref()?;
@@ -79,17 +81,25 @@ pub(super) fn view(s: &State) -> Option<El> {
             body = body.child(rows_list(s, panel, snap, locked));
         }
     }
-    Some(
-        settings::disclosure(
-            t("instanceServiceStatus.sections.plugins"),
-            panel.expanded,
-            body,
-            screen::action(&s.input_scope, |s| {
-                s.status_services.plugins.toggle_section();
-            }),
-        )
-        .key("status-plugins"),
-    )
+    let title = t("instanceShell.rightPanel.sections.plugins");
+    let info = crate::shell::right_panel::section_info_tip(
+        s,
+        "status-plugins-info",
+        PLUGINS_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.plugins.tooltip"),
+    );
+    Some(crate::shell::right_panel::status_section(
+        "status-plugins",
+        title,
+        panel.expanded,
+        Some(info),
+        Some(body),
+        screen::action(&s.input_scope, |s| {
+            s.status_services.plugins.toggle_section();
+            crate::shell::right_panel::close_info_tip(s, PLUGINS_INFO_KEY);
+        }),
+    ))
 }
 
 fn header_row(

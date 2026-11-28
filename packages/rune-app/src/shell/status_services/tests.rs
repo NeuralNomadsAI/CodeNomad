@@ -9,6 +9,13 @@ use std::time::{Duration, Instant};
 const REV_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REV_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+fn init_folded() -> State {
+    let mut s = crate::init();
+    s.status_services.mcp.expanded = false;
+    s.status_services.plugins.expanded = false;
+    s
+}
+
 fn poll_at(s: &mut State, now: f64) -> bool {
     let mut tx = Tx::default();
     let mcp = s.status_services.mcp.poll(&s.reads, &s.wake);
@@ -109,7 +116,7 @@ fn folded_sections_stay_idle_and_expand_fetches_with_location() {
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/wt1".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -165,7 +172,7 @@ fn folded_sections_stay_idle_and_expand_fetches_with_location() {
 
         // Render both themes without panics and verify accessible controls + keyboard info tips.
         for dark in [false, true] {
-            let mut render_state = crate::init();
+            let mut render_state = init_folded();
             render_state.status_services.bind(&backend);
             render_state.status_services.online(true);
             render_state.status_services.mcp.expanded = true;
@@ -207,7 +214,7 @@ fn mcp_resolves_conversation_location_and_enforces_multitab_generation_barrier()
         let mut backend = http.backend.clone();
         backend.session_directory = None;
 
-        let mut tab_a = crate::init();
+        let mut tab_a = init_folded();
         tab_a.status_services.bind(&backend);
         tab_a.status_services.online(true);
         tab_a.status_services.show(true);
@@ -253,7 +260,7 @@ fn mcp_resolves_conversation_location_and_enforces_multitab_generation_barrier()
         });
 
         // Second tab on same backend loads the same generation.
-        let mut tab_b = crate::init();
+        let mut tab_b = init_folded();
         let mut backend_b = http.backend.clone();
         backend_b.session_directory = Some("/repo/wt-conv".into());
         tab_b.status_services.bind(&backend_b);
@@ -340,7 +347,7 @@ fn plugins_consent_guard_install_cycle_uncertain_add_and_patch_revision_refresh(
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/a".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -544,7 +551,7 @@ fn plugins_package_actions_and_fallback_vs_domain_404() {
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -673,7 +680,7 @@ fn reconnect_re_resolves_conversation_location_and_mcp_failed_reconcile_offers_r
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/old-wt".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -781,7 +788,7 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/a".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -968,8 +975,8 @@ fn managed_reload_pending_detached_native_status_and_multitab_package_fence() {
             })
         };
 
-        let mut tab_a = crate::init();
-        let mut tab_b = crate::init();
+        let mut tab_a = init_folded();
+        let mut tab_b = init_folded();
         for tab in [&mut tab_a, &mut tab_b] {
             tab.status_services.bind(&backend);
             tab.status_services.online(true);
@@ -1094,7 +1101,7 @@ fn late_patch_after_reconnect_cannot_publish_stale_worktree_or_unlock_writes() {
         backend.session = "ses-1".into();
         backend.session_directory = Some("/repo/old-wt".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -1215,7 +1222,7 @@ fn failed_reconciliation_does_not_auto_retry_until_refresh_and_mcp_uses_neutral_
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/a".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -1267,7 +1274,7 @@ fn failed_reconciliation_does_not_auto_retry_until_refresh_and_mcp_uses_neutral_
         let mcp_snap = s.status_services.mcp.snapshot.clone();
         layout::with_source_palette(|| {
             let mut rt = Runtime::new(
-                crate::init(),
+                init_folded(),
                 |st, cx| {
                     layout::render(cx, |_| col().full_width().full_height().children(view(st)))
                 },
@@ -1346,7 +1353,7 @@ fn unseen_acknowledged_install_stays_visible_past_120s_until_loaded_or_removed()
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/a".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);
@@ -1440,7 +1447,7 @@ fn remove_confirm_modal_traps_focus_has_description_and_restores_focus_on_expiry
         let mut backend = http.backend.clone();
         backend.session_directory = Some("/repo/a".into());
 
-        let mut s = crate::init();
+        let mut s = init_folded();
         s.status_services.bind(&backend);
         s.status_services.online(true);
         s.status_services.show(true);

@@ -24,10 +24,12 @@ enum ReadOutcome {
 
 type ReadFlight = (Sender<()>, Receiver<ReadOutcome>, HashMap<String, u64>);
 
+const MCP_INFO_KEY: &str = "status-info:mcp";
+
 pub(super) struct McpPanel {
     observer: u64,
     pub(super) expanded: bool,
-    backend: Option<Backend>,
+    pub(super) backend: Option<Backend>,
     online: bool,
     visible: bool,
     dirty: bool,
@@ -48,7 +50,7 @@ impl Default for McpPanel {
     fn default() -> Self {
         Self {
             observer: barrier::next_observer(),
-            expanded: false,
+            expanded: true,
             backend: None,
             online: false,
             visible: false,
@@ -524,15 +526,23 @@ pub(super) fn view(s: &State) -> Option<El> {
             body = body.child(settings::palette::save_error(&msg).key("mcp-action-error"));
         }
     }
-    Some(
-        settings::disclosure(
-            t("instanceServiceStatus.sections.mcp"),
-            panel.expanded,
-            body,
-            screen::action(&s.input_scope, |s| {
-                s.status_services.mcp.toggle_section();
-            }),
-        )
-        .key("status-mcp"),
-    )
+    let title = t("instanceShell.rightPanel.sections.mcp");
+    let info = crate::shell::right_panel::section_info_tip(
+        s,
+        "status-mcp-info",
+        MCP_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.mcp.tooltip"),
+    );
+    Some(crate::shell::right_panel::status_section(
+        "status-mcp",
+        title,
+        panel.expanded,
+        Some(info),
+        Some(body),
+        screen::action(&s.input_scope, |s| {
+            s.status_services.mcp.toggle_section();
+            crate::shell::right_panel::close_info_tip(s, MCP_INFO_KEY);
+        }),
+    ))
 }

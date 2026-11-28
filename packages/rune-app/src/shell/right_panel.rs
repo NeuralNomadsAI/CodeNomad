@@ -1,11 +1,119 @@
-use super::connection;
 use crate::{
-    State,
+    State, screen,
     strings::t,
     workspace::{self, RightPanelTab},
 };
-use rune::{El, col, text};
-use rune_theme_codenomad::{Space, layout::Layout, shell};
+use rune::{El, col};
+use rune_theme_codenomad::{Space, git_panel, layout::Layout, settings, shell, transcript};
+
+const TOKENS_COLLAPSED_KEY: &str = "status-collapsed:tokens";
+const TOKENS_INFO_KEY: &str = "status-info:tokens";
+const BACKGROUND_COLLAPSED_KEY: &str = "status-collapsed:background-processes";
+const BACKGROUND_INFO_KEY: &str = "status-info:background-processes";
+
+pub(super) fn section_info_tip(
+    s: &State,
+    button_key: &'static str,
+    toggle_key: &'static str,
+    label: &str,
+    help: &str,
+) -> El {
+    settings::info_tip(
+        label,
+        help,
+        s.transcript_display.toggled(toggle_key),
+        screen::action(&s.input_scope, move |s| {
+            crate::chat::actions::Display::toggle(s, toggle_key);
+        }),
+    )
+    .key(button_key)
+}
+
+pub(super) fn close_info_tip(s: &mut State, toggle_key: &str) {
+    if s.transcript_display.toggled(toggle_key) {
+        crate::chat::actions::Display::toggle(s, toggle_key);
+    }
+}
+
+pub(super) fn status_section(
+    section_key: &'static str,
+    title: &str,
+    expanded: bool,
+    info: Option<El>,
+    body: Option<El>,
+    toggle: impl Fn(&mut State) + 'static,
+) -> El {
+    let mut section = col()
+        .key(section_key)
+        .full_width()
+        .separate(Space::Xs)
+        .child(transcript::io_section_header(
+            "trigger".into(),
+            title,
+            expanded,
+            info,
+            toggle,
+        ));
+    if expanded && let Some(body) = body {
+        section = section.child(body);
+    }
+    section
+}
+
+fn project_status_attached(s: &State) -> bool {
+    s.status_services.attached() || s.status_usage.attached()
+}
+
+fn tokens_section(s: &State) -> El {
+    let expanded = !s.transcript_display.toggled(TOKENS_COLLAPSED_KEY);
+    let title = t("instanceShell.rightPanel.sections.tokens");
+    let info = section_info_tip(
+        s,
+        "status-tokens-info",
+        TOKENS_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.tokens.tooltip"),
+    );
+    let body = expanded.then(|| crate::chat::usage::session(s)).flatten();
+    status_section(
+        "status-tokens",
+        title,
+        expanded,
+        Some(info),
+        body,
+        screen::action(&s.input_scope, |s| {
+            crate::chat::actions::Display::toggle(s, TOKENS_COLLAPSED_KEY);
+            close_info_tip(s, TOKENS_INFO_KEY);
+        }),
+    )
+}
+
+fn background_processes_section(s: &State) -> El {
+    let expanded = !s.transcript_display.toggled(BACKGROUND_COLLAPSED_KEY);
+    let title = t("instanceShell.rightPanel.sections.backgroundProcesses");
+    let info = section_info_tip(
+        s,
+        "status-background-processes-info",
+        BACKGROUND_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.backgroundProcesses.tooltip"),
+    );
+    let body = expanded.then(|| {
+        git_panel::note(t("instanceShell.backgroundProcesses.empty"), "status")
+            .key("status-background-processes-empty")
+    });
+    status_section(
+        "status-background-processes",
+        title,
+        expanded,
+        Some(info),
+        body,
+        screen::action(&s.input_scope, |s| {
+            crate::chat::actions::Display::toggle(s, BACKGROUND_COLLAPSED_KEY);
+            close_info_tip(s, BACKGROUND_INFO_KEY);
+        }),
+    )
+}
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     let label = t("instanceShell.rightPanel.tabs.status");
@@ -62,17 +170,20 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .on_scroll_offset(move |at| {
                             status_scroll.set((at.offset[1], at.max[1]));
                         })
-                        .child(
+                        .child({
+                            let attached = project_status_attached(s);
+                            let show_tokens = attached
+                                || s.agent.as_ref().and_then(|agent| agent.usage).is_some();
                             col()
                                 .full_width()
                                 .pad(Space::Md)
                                 .separate(Space::Sm)
-                                .child(text(connection(s)))
-                                .children(crate::chat::usage::session(s))
-                                .children(super::status_permissions::view(s))
+                                .children(show_tokens.then(|| tokens_section(s)))
+                                .children(super::status_permissions::view_in_panel(s, attached))
                                 .children(super::status_usage::section(s))
-                                .children(super::status_services::view(s)),
-                        )
+                                .children(attached.then(|| background_processes_section(s)))
+                                .children(super::status_services::view(s))
+                        })
                 }
             }),
         crate::chat::reading::HOVER_RIGHT_PANEL,

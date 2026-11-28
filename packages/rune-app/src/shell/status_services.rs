@@ -105,6 +105,10 @@ impl Services {
         self.mcp.show(visible);
         self.plugins.show(visible);
     }
+
+    pub(super) fn attached(&self) -> bool {
+        self.mcp.backend.is_some() || self.plugins.backend.is_some()
+    }
 }
 
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {

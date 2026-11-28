@@ -116,13 +116,14 @@ pub(crate) fn session(s: &State) -> Option<El> {
     let mut panel = rune::col()
         .full_width()
         .separate(Space::Sm)
-        .child(disclosure(
+        .child(disclosure_with_heading(
             s,
             family::KEY.into(),
             usage,
             true,
             false,
             included,
+            false,
         ));
     let totals = &s.transcript_display.usage_family;
     if !s.transcript_display.toggled(family::KEY) {
@@ -179,6 +180,18 @@ fn disclosure(
     open: bool,
     included: bool,
 ) -> El {
+    disclosure_with_heading(s, key, usage, session, open, included, session)
+}
+
+fn disclosure_with_heading(
+    s: &State,
+    key: String,
+    usage: Usage,
+    session: bool,
+    open: bool,
+    included: bool,
+    show_heading: bool,
+) -> El {
     let expanded = if session {
         s.transcript_display.toggled(&key)
     } else {
@@ -212,7 +225,7 @@ fn disclosure(
     } else {
         "messageBlock.usage.expandAriaLabel"
     });
-    let title = session.then(|| t("instanceShell.rightPanel.sections.tokens"));
+    let title = show_heading.then(|| t("instanceShell.rightPanel.sections.tokens"));
     let detail = entries
         .iter()
         .map(|(label, _, full)| format!("{label}: {full}"))

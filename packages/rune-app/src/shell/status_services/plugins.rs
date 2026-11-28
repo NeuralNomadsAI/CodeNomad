@@ -112,7 +112,7 @@ impl Default for PluginsPanel {
     fn default() -> Self {
         Self {
             observer: barrier::next_observer(),
-            expanded: false,
+            expanded: true,
             backend: None,
             online: false,
             visible: false,

@@ -41,6 +41,7 @@ fn status_exposes_the_folded_mode_and_keyboard_controls_in_both_themes() {
             backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
             visible: true,
             online: true,
+            expanded: false,
             confirmed: Some(Snapshot {
                 mode: Mode::Supervised,
                 root: None,

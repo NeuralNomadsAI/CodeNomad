@@ -19,7 +19,6 @@ fn label(mode: Mode) -> &'static str {
     })
 }
 
-#[derive(Default)]
 pub(crate) struct Permissions {
     backend: Option<Backend>,
     online: bool,
@@ -36,6 +35,28 @@ pub(crate) struct Permissions {
     issue: Option<WriteIssue>,
     #[cfg(any(test, target_arch = "wasm32"))]
     announced_errors: [Option<&'static str>; 2],
+}
+
+impl Default for Permissions {
+    fn default() -> Self {
+        Self {
+            backend: None,
+            online: false,
+            revalidating: false,
+            visible: false,
+            expanded: true,
+            info: false,
+            dirty: false,
+            failed: false,
+            confirmed: None,
+            read: None,
+            write: None,
+            checking: None,
+            issue: None,
+            #[cfg(any(test, target_arch = "wasm32"))]
+            announced_errors: [None, None],
+        }
+    }
 }
 
 impl Permissions {
@@ -135,6 +156,7 @@ impl Permissions {
         self.backend = Some(backend);
         self.online = true;
         self.visible = true;
+        self.expanded = false;
     }
 
     pub(crate) fn settling(&self) -> bool {
@@ -341,28 +363,17 @@ fn retry(s: &State) -> El {
     )
 }
 
+#[cfg(test)]
 pub(super) fn view(s: &State) -> Option<El> {
+    view_in_panel(s, false)
+}
+
+pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
     let owner = &s.status_permissions;
-    owner.backend.as_ref()?;
+    if owner.backend.is_none() && !show_empty {
+        return None;
+    }
     let title = t("permissions.title");
-    let mode = owner.confirmed.as_ref().map(|snapshot| snapshot.mode);
-    let applying = owner.writing() || (owner.checking.is_some() && !owner.failed);
-    let status = if owner.unconfirmed() {
-        Some(t("permissions.unconfirmed"))
-    } else if applying {
-        Some(t("permissions.applying"))
-    } else {
-        None
-    };
-    let summary = [
-        Some(title),
-        mode.map(label),
-        (!owner.expanded).then_some(status).flatten(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
     let info = t("permissions.info.label");
     let help = format!(
         "{} — {}\n{} — {}\n{}",
@@ -381,59 +392,87 @@ pub(super) fn view(s: &State) -> Option<El> {
         }),
     )
     .key("permission-mode-info");
-    let mut body = col().full_width().separate(Space::Xs);
-    if mode.is_some() {
-        body = body.child(
-            layout::action_row()
-                .child(
-                    settings::committing_segments(
-                        title,
-                        &MODES.map(label),
-                        MODES.iter().position(|candidate| Some(*candidate) == mode),
-                        crate::strings::locale(),
-                        {
-                            let scope = s.input_scope.clone();
-                            move |s: &mut State, index| {
-                                if s.current_scope(&scope)
-                                    && s.status_permissions.expanded
-                                    && let Some(&mode) = MODES.get(index)
-                                {
-                                    Permissions::change(s, mode);
-                                }
-                            }
-                        },
-                    )
-                    .key("permission-mode")
-                    .aria_disabled(!owner.available()),
-                )
-                .child(info_button),
-        );
-    } else {
-        let mut row = layout::action_row().child(info_button);
-        if owner.failed {
-            row = row.child(retry(s).key("permission-mode-retry"));
-        }
-        body = body.child(row);
-    }
-    if let Some(status) = status {
-        body = body.child(attachment::status_badge(status).key("permission-mode-status"));
-    }
-    if owner.failed && mode.is_some() {
-        body = body.child(retry(s).key("permission-mode-retry"));
-    }
-    if let Some(key) = owner.issue_key() {
-        body = body.child(settings::palette::save_error(t(key)).key("permission-mode-error"));
-    }
-    Some(
-        settings::disclosure(
-            &summary,
+    if owner.backend.is_none() {
+        return Some(super::right_panel::status_section(
+            "status-permissions",
+            title,
             owner.expanded,
-            body,
+            Some(info_button),
+            None,
             screen::action(&s.input_scope, |s| {
                 s.status_permissions.expanded = !s.status_permissions.expanded;
                 s.status_permissions.info = false;
             }),
-        )
-        .key("status-permissions"),
-    )
+        ));
+    }
+    let mode = owner.confirmed.as_ref().map(|snapshot| snapshot.mode);
+    let applying = owner.writing() || (owner.checking.is_some() && !owner.failed);
+    let status = if owner.unconfirmed() {
+        Some(t("permissions.unconfirmed"))
+    } else if applying {
+        Some(t("permissions.applying"))
+    } else {
+        None
+    };
+    let heading = if owner.expanded {
+        title.to_owned()
+    } else {
+        [Some(title), mode.map(label), status]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let mut body = col().full_width().separate(Space::Xs);
+    let mut has_body = false;
+    if mode.is_some() {
+        has_body = true;
+        body = body.child(
+            settings::committing_segments(
+                title,
+                &MODES.map(label),
+                MODES.iter().position(|candidate| Some(*candidate) == mode),
+                crate::strings::locale(),
+                {
+                    let scope = s.input_scope.clone();
+                    move |s: &mut State, index| {
+                        if s.current_scope(&scope)
+                            && s.status_permissions.expanded
+                            && let Some(&mode) = MODES.get(index)
+                        {
+                            Permissions::change(s, mode);
+                        }
+                    }
+                },
+            )
+            .key("permission-mode")
+            .aria_disabled(!owner.available()),
+        );
+    } else if owner.failed {
+        has_body = true;
+        body = body.child(layout::action_row().child(retry(s).key("permission-mode-retry")));
+    }
+    if let Some(status) = status {
+        has_body = true;
+        body = body.child(attachment::status_badge(status).key("permission-mode-status"));
+    }
+    if owner.failed && mode.is_some() {
+        has_body = true;
+        body = body.child(retry(s).key("permission-mode-retry"));
+    }
+    if let Some(key) = owner.issue_key() {
+        has_body = true;
+        body = body.child(settings::palette::save_error(t(key)).key("permission-mode-error"));
+    }
+    Some(super::right_panel::status_section(
+        "status-permissions",
+        &heading,
+        owner.expanded,
+        Some(info_button),
+        has_body.then_some(body),
+        screen::action(&s.input_scope, |s| {
+            s.status_permissions.expanded = !s.status_permissions.expanded;
+            s.status_permissions.info = false;
+        }),
+    ))
 }
