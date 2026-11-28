@@ -295,7 +295,7 @@ pub(super) fn view<S: 'static>(
     let prefs = shared.borrow();
     let title = t("settings.appearance.startup.restore.title");
     let subtitle = t("settings.appearance.startup.restore.subtitle");
-    let restore = prefs.startup.is_primary() && prefs.startup.restore_enabled();
+    let restore = prefs.startup.restore_enabled();
     let disabled = !prefs.startup.is_primary() || prefs.startup.busy();
     let feedback = prefs
         .startup

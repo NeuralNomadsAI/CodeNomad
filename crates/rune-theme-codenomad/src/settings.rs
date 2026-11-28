@@ -763,6 +763,14 @@ pub fn segments<S: 'static>(
     disabled: bool,
     choose: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let mut kit = crate::kit(dark).clone();
+    let control_bg = t.color("surface-control");
+    let accent = t.color("accent-primary");
+    kit.c.layer_01 = control_bg;
+    kit.c.bg_base = blend(accent, control_bg, if dark { 0.16 } else { 0.14 });
+    kit.c.border_strong = blend(accent, t.color("border-base"), 0.48);
     let mut control = SegmentedControl::new(options, selected)
         .label(label)
         .fit()
@@ -772,7 +780,7 @@ pub fn segments<S: 'static>(
             control = control.segment_state(index, rune_kit::State::Disabled);
         }
     }
-    control.build(&crate::kit(layout::dark()))
+    control.build(&kit)
 }
 
 const PICKER_WIDTH: f32 = 220.0;
@@ -872,9 +880,16 @@ pub fn table_picker(key: &str, label: &str, options: &[&str], compact: bool) -> 
 
 pub fn build_picker(control: Select, layers: &mut Vec<El>) -> El {
     let dark = layout::dark();
+    let t = tokens(dark);
     let mut kit = crate::kit(dark).clone();
-    kit.c.bg_base = tokens(dark).color("surface-control");
-    kit.c.layer_01 = tokens(dark).color("surface-overlay");
+    kit.c.bg_base = t.color("surface-control");
+    kit.c.layer_01 = t.color("surface-overlay");
+    kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
+        inset: true,
+        spread: 1.0,
+        color: t.color("border-base"),
+        ..Default::default()
+    }]);
     control.build(&kit, layers)
 }
 
@@ -1106,6 +1121,24 @@ pub fn card(child: El) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .motion(rune::Spring::NONE)
         .child(child)
+}
+
+fn setting_label_style() -> rune::TextStyle {
+    let t = tokens(layout::dark());
+    let mut style = t.text(TextRole::Body);
+    style.weight = t.number("font-weight-medium").px();
+    style
+}
+
+/// Full-width medium-weight status line placed below a section/card heading (Solid `.settings-toggle-title`).
+pub fn setting_status_title(status: &str) -> El {
+    let t = tokens(layout::dark());
+    text(status)
+        .font(setting_label_style())
+        .color(t.color("text-primary"))
+        .full_width()
+        .wrap()
+        .role("status")
 }
 
 pub fn card_header(title: &str, status: Option<&str>) -> El {
@@ -1349,7 +1382,7 @@ pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
                 .shrink()
                 .min_w(0.0)
                 .separate(Space::Xs)
-                .child(text(label).text_role(TextRole::Body).shrink().wrap())
+                .child(text(label).font(setting_label_style()).shrink().wrap())
                 .children(info),
         )
         .child(
@@ -1776,14 +1809,18 @@ pub fn setting_table_row_with_icon(
                     .color(t.color("text-secondary"))
                     .a11y_hidden(),
             )
-            .child(
+            .child({
+                let size = t.number("font-size-sm").px();
+                let mono = rune::TextStyle::new(size, t.number("font-weight-regular").px())
+                    .lh(size * t.number("line-height-normal").px())
+                    .mono();
                 text(label)
-                    .text_role(TextRole::Mono)
+                    .font(mono)
                     .color(t.color("text-primary"))
                     .shrink()
                     .wrap()
-                    .a11y_hidden(),
-            ),
+                    .a11y_hidden()
+            }),
     )
     .child(el().role("cell").w(table_width(compact)).child(control))
 }
@@ -1792,7 +1829,7 @@ fn table_header(label: &str, role: &'static str) -> El {
     col()
         .role(role)
         .label(label)
-        .child(text(label).wrap().a11y_hidden())
+        .child(text(label).font(setting_label_style()).wrap().a11y_hidden())
 }
 
 pub fn checkbox_table_header_with_info(sr_label: &str, columns: [(&str, El); 3]) -> El {
@@ -1894,7 +1931,7 @@ pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
                 .min_w(0.0)
                 .center_y()
                 .separate(Space::Xs)
-                .child(text(label).text_role(TextRole::Body).shrink().wrap())
+                .child(text(label).font(setting_label_style()).shrink().wrap())
                 .children(info),
         )
         .child(control)
@@ -1982,8 +2019,8 @@ pub fn primary_action_tx<S: 'static>(
         .motion(rune::Spring::NONE)
 }
 
-/// T1-bis secondary action button for settings rows: regular weight (400), compact label size,
-/// and muted ink on the bordered control surface, keeping weight 500 for primary actions.
+/// Secondary action button for settings rows: medium weight (500) and primary ink on the
+/// bordered control surface, matching Solid's `.button-secondary` and `.selector-button-secondary`.
 pub fn secondary_action<S: 'static>(
     label: &str,
     disabled: bool,
@@ -2002,15 +2039,11 @@ pub fn secondary_action_tx<S: 'static>(
     let kit = &*crate::kit(dark);
     let action = std::rc::Rc::new(press);
     let click = action.clone();
-    let style = rune::TextStyle::new(
-        t.number("font-size-xs").px(),
-        t.number("font-weight-regular").px(),
-    )
-    .lh(t.metric("secondary", "lineHeight").px());
+    let style = t.text(TextRole::Button);
     let ink = if disabled {
         t.color("text-muted")
     } else {
-        t.color("text-secondary")
+        t.color("text-primary")
     };
     let mut btn = el()
         .role("button")

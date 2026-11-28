@@ -1137,3 +1137,35 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
         "narrow Chat container (<672px) must fold presets into a 2×2 grid: {b0_narrow:?} vs {b2_narrow:?}"
     );
 }
+
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[test]
+fn initial_gallery_connect_shows_loading_until_real_failure() {
+    let (tx, rx) = codenomad_client::bounded(1);
+    let mut state = Window::gallery_init();
+    state.gallery_connect = Some(rx);
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    rt.frame(0.0);
+    let loading_tree = rt.accessibility_json().to_string();
+    assert!(
+        loading_tree.contains("\"role\":\"status\"") && loading_tree.contains(t("rune.loading")),
+        "initial pending connect must render a loading status: {loading_tree}"
+    );
+    assert!(
+        !loading_tree.contains("\"role\":\"alert\""),
+        "initial pending connect must not show a false connection error alert: {loading_tree}"
+    );
+
+    // Once the initial connection attempt genuinely fails (None), poll_gallery_backend reports
+    // a redraw and the next frame surfaces the connection error alert.
+    crate::platform::block_on(async {
+        let _ = tx.send(None).await;
+    });
+    assert!(rt.state.poll_gallery_backend());
+    rt.frame(0.02);
+    let failed_tree = rt.accessibility_json().to_string();
+    assert!(
+        failed_tree.contains("\"role\":\"alert\"") && failed_tree.contains(t("rune.connect_error")),
+        "real initial connect failure must surface the connection error alert: {failed_tree}"
+    );
+}

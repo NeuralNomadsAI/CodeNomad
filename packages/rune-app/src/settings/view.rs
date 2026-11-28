@@ -166,9 +166,8 @@ impl Window {
             let mut prefs = self.shared.borrow_mut();
             prefs.bind(Some(backend));
             prefs.refresh();
-            return true;
         }
-        false
+        true
     }
 
     pub fn with_close_request(
@@ -214,6 +213,19 @@ impl Window {
 
     fn is_narrow(&self) -> bool {
         self.narrow.is_narrow()
+    }
+
+    /// True while an initial connection attempt is still in flight so the UI shows a quiet
+    /// loading status instead of a false "Connection failed" alert before any real failure.
+    fn is_initial_connecting(&self, prefs: &Preferences) -> bool {
+        #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+        if self.gallery_connect.is_some() {
+            return true;
+        }
+        prefs.backend.is_some()
+            && prefs.saved(Owner::Config).is_none()
+            && prefs.general_error().is_none()
+            && prefs.transcript_error().is_none()
     }
 
     fn measure_viewport(&mut self, width: f32, tx: &mut rune::Tx) {
@@ -487,8 +499,11 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             .map(|item| (item.nav_key(), item.label(), s.section == item))
             .collect();
         let mut layers = Vec::new();
+        let initial_connecting = s.is_initial_connecting(&prefs);
         let (key, status, controls) = {
-            let status = if let Some(error) = match s.section {
+            let status = if initial_connecting {
+                text(t("rune.loading")).role("status")
+            } else if let Some(error) = match s.section {
                 Section::General => prefs.general_error(),
                 Section::Conversation => prefs.transcript_error(),
                 _ => None,
@@ -679,6 +694,8 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     if s.host_support.config_files(&prefs) {
                         s.config_files
                             .view(&mut layers, &s.shared, |s: &mut Window| &mut s.config_files)
+                    } else if initial_connecting {
+                        text(t("rune.loading")).role("status")
                     } else if prefs.transport_lost()
                         || !prefs.can_retry()
                         || prefs

@@ -311,6 +311,30 @@ fn startup_state_card_renders_and_controls_native_persistence() {
 }
 
 #[test]
+fn startup_restore_switch_defaults_to_enabled_like_solid_even_before_primary_sync() {
+    let state = Window::default();
+    state.shared.borrow_mut().fixture();
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let switch = node(&tree, "startup-restore-switch").expect("startup restore switch");
+    let states = switch["states"]
+        .as_array()
+        .expect("switch states")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        states.contains(&"checked"),
+        "default restore_enabled must render checked like Solid: {states:?}"
+    );
+    assert!(
+        states.contains(&"disabled"),
+        "non-primary window keeps the switch disabled while still reflecting restore_enabled: {states:?}"
+    );
+}
+
+#[test]
 fn delete_confirmation_dialog_labels_question_and_buttons_correctly() {
     let state = Window::default();
     {
