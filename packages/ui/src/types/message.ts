@@ -22,6 +22,15 @@ interface ReasoningMessagePart extends PartBase { type: "reasoning"; text: strin
 interface FileMessagePart extends PartBase { type: "file"; filename?: string }
 interface SkillMessagePart extends PartBase { type: "skill"; skillId: string; name: string }
 interface ToolMessagePart extends PartBase { type: "tool"; tool: string; state?: ToolState }
+/** A command the user ran through composer shell mode, stored natively as a shell message. */
+interface ShellMessagePart extends PartBase {
+  type: "shell"
+  command: string
+  status: "running" | "exited" | "timeout" | "killed"
+  exit?: number
+  output?: string
+  time?: { created: number; completed?: number }
+}
 interface CompactionMessagePart extends PartBase {
   type: "compaction"
   model?: ModelRef
@@ -34,6 +43,7 @@ export type NormalizedMessagePart =
   | FileMessagePart
   | SkillMessagePart
   | ToolMessagePart
+  | ShellMessagePart
   | CompactionMessagePart
 
 export interface MermaidCodeBlock {
