@@ -375,6 +375,20 @@ fn opencode_status_card_renders_header_and_error_in_both_themes() {
         status: Status,
         prefs: Preferences,
     }
+    fn find_role_name<'a>(
+        node: &'a serde_json::Value,
+        role: &str,
+        name: &str,
+    ) -> Option<&'a serde_json::Value> {
+        if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find_role_name(child, role, name))
+    }
+
     for dark in [false, true] {
         let mut prefs = Preferences::default();
         prefs.fixture();
@@ -410,19 +424,18 @@ fn opencode_status_card_renders_header_and_error_in_both_themes() {
         assert!(tree.contains("\"role\":\"heading\""), "dark={dark}");
         assert!(tree.contains("\"role\":\"status\""), "dark={dark}");
         assert!(tree.contains("\"role\":\"alert\""), "dark={dark}");
-        fn find_role<'a>(node: &'a serde_json::Value, role: &str) -> Option<&'a serde_json::Value> {
-            if node["role"].as_str() == Some(role) {
-                return Some(node);
-            }
-            node["children"]
-                .as_array()?
-                .iter()
-                .find_map(|child| find_role(child, role))
-        }
-        let heading_bounds = find_role(&tree_val, "heading").unwrap()["bounds"]
+        let (expected_title, expected_status) = crate::strings::with_locale("en", || {
+            (
+                t("settings.opencode.update.title"),
+                t("settings.opencode.setup.disconnected"),
+            )
+        });
+        let heading_bounds = find_role_name(&tree_val, "heading", expected_title)
+            .expect("OpenCode card heading")["bounds"]
             .as_array()
             .unwrap();
-        let status_bounds = find_role(&tree_val, "status").unwrap()["bounds"]
+        let status_bounds = find_role_name(&tree_val, "status", expected_status)
+            .expect("OpenCode disconnected status")["bounds"]
             .as_array()
             .unwrap();
         let heading_bottom =

@@ -312,7 +312,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             ("opencode", |s| {
                 s.shared
                     .borrow_mut()
-                    .fixture_locale(crate::strings::locale());
+                    .fixture_opencode(crate::strings::locale());
                 s.section = Section::OpenCode;
                 s.opencode.fixture();
             }),

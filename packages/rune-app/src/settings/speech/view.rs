@@ -386,13 +386,13 @@ impl Speech {
                     t("settings.speech.provider.title"),
                     text(self.provider_label()).wrap(),
                 ),
-                chrome::setting_row_with_info(
+                chrome::picker_row(
                     t("settings.speech.playbackMode.title"),
                     Some(mode_info),
                     mode_picker,
                 ),
                 chrome::field_row(t("settings.speech.ttsVoice.title"), None, voice_field),
-                chrome::setting_row(t("settings.speech.ttsFormat.title"), fmt_picker),
+                chrome::picker_row(t("settings.speech.ttsFormat.title"), None, fmt_picker),
             ]));
 
         if streaming_incompatible {
@@ -684,7 +684,7 @@ struct DirectionSpec<'a> {
 }
 
 fn card_header(title: &'static str, status: &'static str) -> El {
-    chrome::setting_row_with_info(title, None, text(status).role("status"))
+    chrome::card_header(title, Some(status))
 }
 
 #[allow(clippy::too_many_arguments)]

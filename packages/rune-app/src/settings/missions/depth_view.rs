@@ -170,7 +170,7 @@ impl State {
         let mut card = col()
             .full_width()
             .separate(Space::Sm)
-            .child(chrome::setting_row_with_info(
+            .child(chrome::picker_row(
                 t("missions.depth.label"),
                 Some(info),
                 picker,

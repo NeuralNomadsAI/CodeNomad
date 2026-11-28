@@ -2,7 +2,7 @@
 pub mod palette;
 pub mod stats;
 use crate::{
-    Space, TextRole,
+    Length, Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
@@ -12,9 +12,34 @@ use rune_kit::{Checkbox, SegmentedControl, Select, SelectAppearance, Sidebar, Si
 pub const WINDOW_SIZE: (f32, f32) = (1100.0, 760.0);
 pub const WINDOW_MIN: (f32, f32) = (760.0, 560.0);
 pub const NARROW_BREAKPOINT: f32 = 600.0;
+pub const STACK_BREAKPOINT: f32 = 640.0;
+
+thread_local! {
+    static STACKED_CONTROLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 pub fn is_narrow(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width < NARROW_BREAKPOINT
+}
+
+pub fn is_stacked(viewport_width: f32) -> bool {
+    viewport_width > 0.0 && viewport_width <= STACK_BREAKPOINT
+}
+
+pub fn stacked_controls() -> bool {
+    STACKED_CONTROLS.with(std::cell::Cell::get)
+}
+
+pub fn with_stacked<R>(stacked: bool, f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            STACKED_CONTROLS.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = STACKED_CONTROLS.with(|cell| cell.replace(stacked));
+    let _reset = Reset(previous);
+    f()
 }
 
 pub fn spec<S: 'static>(
@@ -306,7 +331,7 @@ pub fn nav<S: 'static>(
                         .color(t.color("text-secondary")),
                 ),
         )
-        .child(text(title).role("heading").text_role(TextRole::Title));
+        .child(card_title(title));
     let mut sidebar = Sidebar::new()
         .inset(t.space(Space::Sm).px())
         .header(header)
@@ -763,14 +788,34 @@ pub fn segments<S: 'static>(
     disabled: bool,
     choose: impl Fn(&mut S, usize) + Clone + 'static,
 ) -> El {
+    let mut control = SegmentedControl::new(options, selected)
+        .label(label)
+        .fit()
+        .on_pick(move |s, index, _| choose(s, index));
+    if disabled {
+        for index in 0..options.len() {
+            control = control.segment_state(index, rune_kit::State::Disabled);
+        }
+    }
+    control.build(&crate::kit(layout::dark()))
+}
+
+/// Appearance segmented control matching Solid `.theme-scheme-appearance-option[data-selected="true"]`:
+/// 12% accent tint blended over `surface-control`.
+pub fn theme_segments<S: 'static>(
+    label: &str,
+    options: &[&str],
+    selected: Option<usize>,
+    disabled: bool,
+    choose: impl Fn(&mut S, usize) + Clone + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let mut kit = crate::kit(dark).clone();
     let control_bg = t.color("surface-control");
-    let accent = t.color("accent-primary");
     kit.c.layer_01 = control_bg;
-    kit.c.bg_base = blend(accent, control_bg, if dark { 0.16 } else { 0.14 });
-    kit.c.border_strong = blend(accent, t.color("border-base"), 0.48);
+    kit.c.bg_base = blend(t.color("accent-primary"), control_bg, 0.12);
+    kit.c.border_strong = t.color("border-base");
     let mut control = SegmentedControl::new(options, selected)
         .label(label)
         .fit()
@@ -835,18 +880,23 @@ pub fn committing_segments<S: 'static>(
     })
 }
 
-pub fn picker(key: &str, label: &str, options: &[&str]) -> Select {
-    Select::new(key, options)
+fn sized_picker(key: &str, label: &str, options: &[&str], width: f32) -> Select {
+    let select = Select::new(key, options)
         .label(label)
-        .width(PICKER_WIDTH)
-        .appearance(SelectAppearance::Field)
+        .appearance(SelectAppearance::Field);
+    if stacked_controls() {
+        select.fill()
+    } else {
+        select.width(width)
+    }
+}
+
+pub fn picker(key: &str, label: &str, options: &[&str]) -> Select {
+    sized_picker(key, label, options, PICKER_WIDTH)
 }
 
 pub fn wide_picker(key: &str, label: &str, options: &[&str]) -> Select {
-    Select::new(key, options)
-        .label(label)
-        .width(WIDE_PICKER_WIDTH)
-        .appearance(SelectAppearance::Field)
+    sized_picker(key, label, options, WIDE_PICKER_WIDTH)
 }
 
 pub fn language_picker(key: &str, label: &str, options: &[&str]) -> Select {
@@ -1125,9 +1175,27 @@ pub fn card(child: El) -> El {
 
 fn setting_label_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
-    let mut style = t.text(TextRole::Body);
-    style.weight = t.number("font-weight-medium").px();
-    style
+    let size = t.number("font-size-sm").px();
+    rune::TextStyle::new(size, t.number("font-weight-medium").px())
+        .lh(size * t.number("line-height-normal").px())
+}
+
+fn card_title_style() -> rune::TextStyle {
+    let t = tokens(layout::dark());
+    let size = t.number("font-size-base").px();
+    rune::TextStyle::new(size, t.number("font-weight-semibold").px())
+        .lh(size * t.number("line-height-tight").px())
+}
+
+/// Card heading one step above the 12px setting labels (Solid `.settings-card-title`).
+pub fn card_title(title: &str) -> El {
+    let t = tokens(layout::dark());
+    text(title)
+        .role("heading")
+        .font(card_title_style())
+        .color(t.color("text-primary"))
+        .shrink()
+        .wrap()
 }
 
 /// Full-width medium-weight status line placed below a section/card heading (Solid `.settings-toggle-title`).
@@ -1142,6 +1210,7 @@ pub fn setting_status_title(status: &str) -> El {
 }
 
 pub fn card_header(title: &str, status: Option<&str>) -> El {
+    let t = tokens(layout::dark());
     let mut header = row()
         .full_width()
         .min_w(0.0)
@@ -1149,17 +1218,12 @@ pub fn card_header(title: &str, status: Option<&str>) -> El {
         .center_y()
         .justify_between()
         .separate(Space::Sm)
-        .child(
-            text(title)
-                .role("heading")
-                .text_role(TextRole::Button)
-                .shrink()
-                .wrap(),
-        );
+        .child(card_title(title));
     if let Some(status) = status {
         header = header.child(
             text(status)
                 .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
                 .role("status")
                 .wrap(),
         );
@@ -1179,13 +1243,7 @@ pub fn card_header_control(title: &str, control: El) -> El {
         .justify_between()
         .flex_wrap()
         .separate(Space::Md)
-        .child(
-            text(title)
-                .text_role(TextRole::Title)
-                .role("heading")
-                .shrink()
-                .wrap(),
-        )
+        .child(card_title(title))
         .child(control)
 }
 
@@ -1352,6 +1410,29 @@ pub fn setting_row(label: &str, control: El) -> El {
     setting_row_with_info(label, None, control)
 }
 
+/// Setting row holding a select/picker control: horizontal on desktop, stacked with a full-width
+/// control below its label on narrow/mobile viewports (matching Solid `settings-screen.css`).
+pub fn picker_row(label: &str, info: Option<El>, picker: El) -> El {
+    if !stacked_controls() {
+        return setting_row_with_info(label, info, picker);
+    }
+    col()
+        .full_width()
+        .min_w(0.0)
+        .py(4.0)
+        .separate(Space::Xs)
+        .child(
+            row()
+                .full_width()
+                .min_w(0.0)
+                .center_y()
+                .separate(Space::Xs)
+                .child(text(label).font(setting_label_style()).shrink().wrap())
+                .children(info),
+        )
+        .child(el().full_width().min_w(0.0).child(picker))
+}
+
 pub fn language_row(label: &str, picker: El) -> El {
     let t = tokens(layout::dark());
     let control = row()
@@ -1367,6 +1448,23 @@ pub fn language_row(label: &str, picker: El) -> El {
 }
 
 pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
+    if stacked_controls() {
+        return col()
+            .full_width()
+            .min_w(0.0)
+            .py(4.0)
+            .separate(Space::Xs)
+            .child(
+                row()
+                    .full_width()
+                    .min_w(0.0)
+                    .center_y()
+                    .separate(Space::Xs)
+                    .child(text(label).font(setting_label_style()).shrink().wrap())
+                    .children(info),
+            )
+            .child(el().full_width().min_w(0.0).child(field));
+    }
     row()
         .full_width()
         .min_w(0.0)
@@ -1396,6 +1494,10 @@ pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
 
 pub fn info_row(label: &str, value: &str, muted: bool) -> El {
     let t = tokens(layout::dark());
+    let size = t.number("font-size-sm").px();
+    let value_style = rune::TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px())
+        .mono();
     row()
         .full_width()
         .min_w(0.0)
@@ -1406,14 +1508,14 @@ pub fn info_row(label: &str, value: &str, muted: bool) -> El {
         .separate(Space::Md)
         .child(
             text(label)
-                .text_role(TextRole::Label)
+                .font(setting_label_style())
                 .color(t.color("text-secondary"))
                 .shrink()
                 .wrap(),
         )
         .child(
             text(value)
-                .text_role(TextRole::Mono)
+                .font(value_style)
                 .color(t.color(if muted { "text-muted" } else { "text-primary" }))
                 .literal_direction()
                 .shrink()
@@ -1443,6 +1545,7 @@ pub fn server_scope_badge(label: &str) -> El {
     let accent = t.color("accent-primary");
     el().px(8.0)
         .py(3.0)
+        .radius(t.length(Length::ChipRadius).px())
         .fill(blend(
             accent,
             t.color("surface-inset"),
@@ -1905,14 +2008,76 @@ pub fn checkbox_leading<S: 'static>(
     disabled: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    Checkbox::new(checked)
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let box_el = Checkbox::new(checked)
         .label(label)
+        .hide_label()
         .disabled(disabled)
-        .on_toggle(toggle)
-        .build(&crate::kit(layout::dark()))
+        .build(kit)
+        .focusable(false)
+        .a11y_hidden()
+        .motion(rune::Spring::NONE);
+    let text_el = text(label)
+        .font(setting_label_style())
+        .color(if disabled {
+            t.color("text-muted")
+        } else {
+            t.color("text-primary")
+        })
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .wrap()
+        .a11y_hidden();
+    let mut item = row()
         .full_width()
         .min_w(0.0)
-        .motion(rune::Spring::NONE)
+        .py(3.0)
+        .center_y()
+        .separate(Space::Sm)
+        .role("checkbox")
+        .label(label)
+        .checked(checked)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .cursor(if disabled {
+            rune::Cursor::Default
+        } else {
+            rune::Cursor::Pointer
+        })
+        .child(box_el)
+        .child(text_el)
+        .focus_ring(2.0, 2.0, kit.c.border_focus)
+        .motion(rune::Spring::NONE);
+    if !disabled {
+        let toggle = std::rc::Rc::new(toggle);
+        let press = toggle.clone();
+        item = item
+            .on_press(move |s| press(s))
+            .on_key(move |s, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            toggle(s);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            toggle(s);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+    }
+    item
 }
 
 pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
@@ -2019,8 +2184,8 @@ pub fn primary_action_tx<S: 'static>(
         .motion(rune::Spring::NONE)
 }
 
-/// Secondary action button for settings rows: medium weight (500) and primary ink on the
-/// bordered control surface, matching Solid's `.button-secondary` and `.selector-button-secondary`.
+/// Secondary action button for settings rows: 12px medium weight (500) and primary ink on the
+/// bordered control surface, matching Solid's `.selector-button.selector-button-secondary`.
 pub fn secondary_action<S: 'static>(
     label: &str,
     disabled: bool,
@@ -2215,6 +2380,8 @@ pub fn disclosure_with_meta<S: 'static>(
         arrow = arrow.mirror_in_rtl();
     }
     let mut trigger_inner = row()
+        .shrink()
+        .min_w(0.0)
         .center_y()
         .separate(Space::Xs)
         .a11y_hidden()
@@ -2239,6 +2406,8 @@ pub fn disclosure_with_meta<S: 'static>(
         .label(label)
         .expanded(open)
         .focusable(true)
+        .shrink()
+        .min_w(0.0)
         .min_h(28.0)
         .center_y()
         .hover(t.color("surface-hover-overlay"))
@@ -2678,4 +2847,135 @@ fn secondary_action_responds_once_to_click_enter_and_space_and_is_inert_when_dis
     rt.pointer_up(dx, dy);
     rt.frame(0.02);
     assert_eq!(rt.state.disabled_hits, 0);
+}
+
+#[test]
+fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
+    const OPTIONS: [&str; 2] = ["English", "Français"];
+
+    fn render(stacked: bool, width: f32) -> rune::Runtime<(bool, f32)> {
+        let mut rt = rune::Runtime::new(
+            (stacked, width),
+            |&(stacked, width), cx| {
+                layout::render(cx, |_| {
+                    with_stacked(stacked, || {
+                        let mut layers = Vec::new();
+                        let lang = build_picker(
+                            language_picker("lang", "Language", &OPTIONS).current(Some("Français")),
+                            &mut layers,
+                        );
+                        let perm = build_picker(
+                            stepping_picker("perm", "Permissions", &OPTIONS)
+                                .current(Some("English")),
+                            &mut layers,
+                        );
+                        col()
+                            .w(width)
+                            .child(language_row("Language", lang))
+                            .child(picker_row("Permissions", None, perm))
+                    })
+                })
+            },
+            (width, 280.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    fn bounds(tree: &serde_json::Value, key: &str) -> [f64; 4] {
+        fn find<'a>(n: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if n.get("key").and_then(|v| v.as_str()) == Some(key) {
+                return Some(n);
+            }
+            n.get("children")?
+                .as_array()?
+                .iter()
+                .find_map(|c| find(c, key))
+        }
+        let arr = find(tree, key).expect("node")["bounds"].as_array().unwrap();
+        [
+            arr[0].as_f64().unwrap(),
+            arr[1].as_f64().unwrap(),
+            arr[2].as_f64().unwrap(),
+            arr[3].as_f64().unwrap(),
+        ]
+    }
+
+    let stacked_rt = render(true, 380.0);
+    let stacked_tree = stacked_rt.accessibility_json();
+    let perm_stacked = bounds(&stacked_tree, "perm-trigger");
+    let lang_stacked = bounds(&stacked_tree, "lang-trigger");
+    assert!(
+        perm_stacked[2] >= 370.0,
+        "stacked picker must expand to full row width: {perm_stacked:?}"
+    );
+    assert!(
+        (lang_stacked[2] - LANGUAGE_PICKER_WIDTH as f64).abs() <= 1.0,
+        "language picker stays horizontal with its fixed width: {lang_stacked:?}"
+    );
+    assert!(
+        perm_stacked[1] > lang_stacked[1] + lang_stacked[3],
+        "stacked picker must sit below the language row and its own label: perm={perm_stacked:?} lang={lang_stacked:?}"
+    );
+
+    let wide_rt = render(false, 680.0);
+    let wide_tree = wide_rt.accessibility_json();
+    let perm_wide = bounds(&wide_tree, "perm-trigger");
+    assert!(
+        (perm_wide[2] - PICKER_WIDTH as f64).abs() <= 1.0,
+        "desktop picker keeps its fixed width: {perm_wide:?}"
+    );
+
+    // Long disclosure and leading-checkbox labels wrap inside a 380pt mobile container without clipping.
+    #[derive(Default)]
+    struct WrapState {
+        toggled: usize,
+    }
+    let mut wrap_rt = rune::Runtime::new(
+        WrapState::default(),
+        |_, cx| {
+            layout::render(cx, |_| {
+                col()
+                    .w(380.0)
+                    .child(
+                        disclosure(
+                            "Agents et modèles · Coordinateur: build / openai/gpt-6.2-astra / high · Tâches: general / openai/gpt-6.2-sol / high",
+                            false,
+                            el(),
+                            |_: &mut WrapState| {},
+                        )
+                        .key("long-disc"),
+                    )
+                    .child(
+                        checkbox_leading(
+                            "Supprimer une mission supprime aussi les conversations de ses tâches",
+                            true,
+                            false,
+                            |s: &mut WrapState| s.toggled += 1,
+                        )
+                        .key("long-check"),
+                    )
+            })
+        },
+        (380.0, 280.0),
+        rune::Env::new(true, 1.0),
+    );
+    wrap_rt.frame(0.0);
+    let wrap_tree = wrap_rt.accessibility_json();
+    let disc_bounds = bounds(&wrap_tree, "trigger");
+    let check_bounds = bounds(&wrap_tree, "long-check");
+    assert!(
+        disc_bounds[0] + disc_bounds[2] <= 380.5,
+        "long disclosure trigger must wrap inside 380pt: {disc_bounds:?}"
+    );
+    assert!(
+        check_bounds[0] + check_bounds[2] <= 380.5,
+        "long checkbox_leading must wrap inside 380pt: {check_bounds:?}"
+    );
+    let (cx_pt, cy_pt) = wrap_rt.find("long-check").expect("long-check");
+    wrap_rt.pointer_down(cx_pt, cy_pt);
+    wrap_rt.pointer_up(cx_pt, cy_pt);
+    wrap_rt.frame(0.02);
+    assert_eq!(wrap_rt.state.toggled, 1);
 }

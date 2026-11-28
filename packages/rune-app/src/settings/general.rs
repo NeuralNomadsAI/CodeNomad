@@ -702,7 +702,7 @@ impl Controls {
         let saving = self.busy(&prefs);
         let mode = t("settings.appearance.palette.mode");
         let mode_shared = shared.clone();
-        let segments = chrome::segments(
+        let segments = chrome::theme_segments(
             mode,
             &MODES.map(|(_, label)| t(label)),
             MODES.iter().position(|(id, _)| *id == prefs.mode_display()),

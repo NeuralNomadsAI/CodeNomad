@@ -158,8 +158,10 @@ impl Window {
         let Some(rx) = &self.gallery_connect else {
             return false;
         };
-        let Ok(connected) = rx.try_recv() else {
-            return false;
+        let connected = match rx.try_recv() {
+            Ok(connected) => connected,
+            Err(_) if rx.is_closed() => None,
+            Err(_) => return false,
         };
         self.gallery_connect = None;
         if let Some(backend) = connected {
@@ -222,7 +224,11 @@ impl Window {
         if self.gallery_connect.is_some() {
             return true;
         }
-        prefs.backend.is_some()
+        prefs
+            .backend
+            .as_ref()
+            .is_some_and(super::ServerOwner::backend_verified)
+            && !prefs.transport_lost()
             && prefs.saved(Owner::Config).is_none()
             && prefs.general_error().is_none()
             && prefs.transcript_error().is_none()
@@ -527,258 +533,267 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             } else {
                 rune::el()
             };
-            let (key, controls) = match s.section {
-                Section::Shortcuts => (
-                    "hotkeys",
-                    super::shortcuts::editor::view(
-                        &s.shared,
-                        &s.shortcut_filter,
-                        |s: &mut Window| &mut s.shortcut_filter,
-                        s.recording_shortcut,
-                        &s.shortcut_capture,
-                        |s| {
-                            (s.section == Section::Shortcuts
-                                && !s.closing
-                                && s.confirm_close.is_none())
-                            .then_some((&mut s.recording_shortcut, &mut s.shortcut_capture))
-                        },
+            let (key, controls) =
+                chrome::with_stacked(chrome::is_stacked(s.narrow.width()), || match s.section {
+                    Section::Shortcuts => (
+                        "hotkeys",
+                        super::shortcuts::editor::view(
+                            &s.shared,
+                            &s.shortcut_filter,
+                            |s: &mut Window| &mut s.shortcut_filter,
+                            s.recording_shortcut,
+                            &s.shortcut_capture,
+                            |s| {
+                                (s.section == Section::Shortcuts
+                                    && !s.closing
+                                    && s.confirm_close.is_none())
+                                .then_some((&mut s.recording_shortcut, &mut s.shortcut_capture))
+                            },
+                        ),
                     ),
-                ),
-                Section::OpenCode => {
-                    let wake = prefs.window_wake.clone();
-                    let logs_action = opencode::logs_action_view(
-                        &s.opencode,
-                        &prefs,
-                        &s.shared,
-                        wake.clone(),
-                        &mut layers,
-                        |s: &mut Window| &mut s.opencode,
-                    );
-                    (
-                        "opencode",
-                        col()
-                            .full_width()
-                            .child(opencode::view(
-                                &s.opencode,
-                                &prefs,
-                                Window::start_opencode_install,
-                                |s: &mut Window| s.check_opencode(Some(true)),
-                                |s| &mut s.opencode,
-                            ))
-                            .child(opencode::executable_view(
-                                &s.opencode,
-                                &prefs,
-                                &s.shared,
-                                wake.clone(),
-                                |s: &mut Window| &mut s.opencode,
-                            ))
-                            .child(opencode::login_start_view(
-                                &s.opencode,
-                                &prefs,
-                                &s.shared,
-                                wake,
-                                |s: &mut Window| &mut s.opencode,
-                            ))
-                            .child(s.logging.view(
-                                &s.shared,
-                                &mut layers,
-                                logs_action,
-                                |s: &mut Window| &mut s.logging,
-                            )),
-                    )
-                }
-                Section::Conversation => {
-                    if !prefs.transcript_ready() {
-                        s.transcript_picker.set(None);
-                    }
-                    (
-                        "conversation",
-                        super::conversation::content(
+                    Section::OpenCode => {
+                        let wake = prefs.window_wake.clone();
+                        let logs_action = opencode::logs_action_view(
+                            &s.opencode,
                             &prefs,
-                            s.transcript_picker.get(),
-                            cx.window_layout_with("transcript-presets", |rect| {
-                                chrome::preset_columns(rect[2])
-                            })
-                            .unwrap_or_else(|| chrome::preset_columns(s.narrow.width())),
+                            &s.shared,
+                            wake.clone(),
                             &mut layers,
-                            |s: &mut Window, row| s.transcript_picker.set(row),
-                            |s: &mut Window, row, mode| {
-                                s.shared.borrow_mut().set_transcript(row, mode)
+                            |s: &mut Window| &mut s.opencode,
+                        );
+                        (
+                            "opencode",
+                            col()
+                                .full_width()
+                                .child(opencode::view(
+                                    &s.opencode,
+                                    &prefs,
+                                    Window::start_opencode_install,
+                                    |s: &mut Window| s.check_opencode(Some(true)),
+                                    |s| &mut s.opencode,
+                                ))
+                                .child(opencode::executable_view(
+                                    &s.opencode,
+                                    &prefs,
+                                    &s.shared,
+                                    wake.clone(),
+                                    |s: &mut Window| &mut s.opencode,
+                                ))
+                                .child(opencode::login_start_view(
+                                    &s.opencode,
+                                    &prefs,
+                                    &s.shared,
+                                    wake,
+                                    |s: &mut Window| &mut s.opencode,
+                                ))
+                                .child(s.logging.view(
+                                    &s.shared,
+                                    &mut layers,
+                                    logs_action,
+                                    |s: &mut Window| &mut s.logging,
+                                )),
+                        )
+                    }
+                    Section::Conversation => {
+                        if !prefs.transcript_ready() {
+                            s.transcript_picker.set(None);
+                        }
+                        (
+                            "conversation",
+                            super::conversation::content(
+                                &prefs,
+                                s.transcript_picker.get(),
+                                cx.window_layout_with("transcript-presets", |rect| {
+                                    chrome::preset_columns(rect[2])
+                                })
+                                .unwrap_or_else(|| chrome::preset_columns(s.narrow.width())),
+                                &mut layers,
+                                |s: &mut Window, row| s.transcript_picker.set(row),
+                                |s: &mut Window, row, mode| {
+                                    s.shared.borrow_mut().set_transcript(row, mode)
+                                },
+                            ),
+                        )
+                    }
+                    Section::General => (
+                        "general",
+                        general::view(s, cx, &prefs, system_dark, system_more, &mut layers),
+                    ),
+                    Section::Notifications => (
+                        "notifications",
+                        notification_settings::view(
+                            &s.shared,
+                            s.notification_permission,
+                            s.notification_info,
+                            |s: &mut Window, dest| {
+                                s.notification_info =
+                                    (s.notification_info != Some(dest)).then_some(dest);
+                            },
+                            |_: &mut Window| {},
+                        ),
+                    ),
+                    Section::Voice => (
+                        "voice",
+                        s.speech.view(
+                            &s.shared,
+                            !s.closing && s.confirm_close.is_none(),
+                            &mut layers,
+                            |s: &mut Window| &mut s.speech,
+                        ),
+                    ),
+                    Section::Providers => (
+                        "providers",
+                        providers::view(
+                            s,
+                            prefs.can_retry()
+                                && prefs
+                                    .provider_target
+                                    .as_ref()
+                                    .is_some_and(providers::Target::online),
+                            &mut layers,
+                        ),
+                    ),
+                    Section::Missions => (
+                        "missions",
+                        s.missions.view(
+                            &s.shared,
+                            !s.closing && s.confirm_close.is_none(),
+                            &mut layers,
+                            |s: &mut Window| {
+                                (s.section == Section::Missions
+                                    && !s.closing
+                                    && s.confirm_close.is_none())
+                                .then_some(&mut s.missions)
                             },
                         ),
-                    )
-                }
-                Section::General => (
-                    "general",
-                    general::view(s, cx, &prefs, system_dark, system_more, &mut layers),
-                ),
-                Section::Notifications => (
-                    "notifications",
-                    notification_settings::view(
-                        &s.shared,
-                        s.notification_permission,
-                        s.notification_info,
-                        |s: &mut Window, dest| {
-                            s.notification_info =
-                                (s.notification_info != Some(dest)).then_some(dest);
-                        },
-                        |_: &mut Window| {},
                     ),
-                ),
-                Section::Voice => (
-                    "voice",
-                    s.speech.view(
-                        &s.shared,
-                        !s.closing && s.confirm_close.is_none(),
-                        &mut layers,
-                        |s: &mut Window| &mut s.speech,
-                    ),
-                ),
-                Section::Providers => (
-                    "providers",
-                    providers::view(
-                        s,
-                        prefs.can_retry()
-                            && prefs
-                                .provider_target
-                                .as_ref()
-                                .is_some_and(providers::Target::online),
-                        &mut layers,
-                    ),
-                ),
-                Section::Missions => (
-                    "missions",
-                    s.missions.view(
-                        &s.shared,
-                        !s.closing && s.confirm_close.is_none(),
-                        &mut layers,
-                        |s: &mut Window| {
-                            (s.section == Section::Missions
-                                && !s.closing
-                                && s.confirm_close.is_none())
-                            .then_some(&mut s.missions)
-                        },
-                    ),
-                ),
-                Section::Integrations => (
-                    "integrations",
-                    super::integrations::view(&s.integrations, &mut layers, |s: &mut Window| {
-                        (s.section == Section::Integrations
-                            && !s.closing
-                            && s.confirm_close.is_none())
-                        .then_some(&mut s.integrations)
-                    }),
-                ),
-                Section::Stats => (
-                    "stats",
-                    super::stats::view(cx, &s.stats, &mut layers, |s: &mut Window| {
-                        (s.section == Section::Stats && !s.closing && s.confirm_close.is_none())
-                            .then_some(&mut s.stats)
-                    }),
-                ),
-                Section::Remote => (
-                    "remote",
-                    s.remote.view(
-                        &s.shared,
-                        |s: &mut Window| {
-                            (s.section == Section::Remote
-                                && !s.closing
-                                && s.confirm_close.is_none())
-                            .then_some(&mut s.remote)
-                        },
-                        |s: &mut Window| &mut s.remote,
-                    ),
-                ),
-                Section::ConfigFiles => (
-                    "config-files",
-                    if s.host_support.config_files(&prefs) {
-                        s.config_files
-                            .view(&mut layers, &s.shared, |s: &mut Window| &mut s.config_files)
-                    } else if initial_connecting {
-                        text(t("rune.loading")).role("status")
-                    } else if prefs.transport_lost()
-                        || !prefs.can_retry()
-                        || prefs
-                            .backend
-                            .as_ref()
-                            .is_some_and(|b| !super::ServerOwner::backend_verified(b))
-                    {
-                        col()
-                            .full_width()
-                            .child(
-                                layout::action_row()
-                                    .child(text(t("rune.connect_error")).role("alert").wrap())
-                                    .child(layout::button(
-                                        t("sessionList.loadError.retry"),
-                                        !prefs.can_retry(),
-                                        |s: &mut Window| {
-                                            s.shared.borrow_mut().retry_general();
-                                            s.host_support.retry();
-                                        },
-                                    )),
-                            )
-                            .children(s.config_files.has_editor().then(|| {
-                                s.config_files
-                                    .view(&mut layers, &s.shared, |s: &mut Window| {
-                                        &mut s.config_files
-                                    })
-                            }))
-                    } else if s.host_support.config_files_failed(&prefs) {
-                        layout::action_row()
-                            .child(text(t("rune.connect_error")).role("alert").wrap())
-                            .child(layout::button(
-                                t("sessionList.loadError.retry"),
-                                false,
-                                |s: &mut Window| s.host_support.retry(),
-                            ))
-                    } else if s.host_support.config_files_unsupported(&prefs) {
-                        text(t("settings.configFiles.errors.loadList"))
-                            .role("alert")
-                            .wrap()
-                    } else {
-                        text(t("rune.loading")).role("status")
-                    },
-                ),
-                Section::Advanced => (
-                    "advanced",
-                    col()
-                        .full_width()
-                        .child(super::advanced::view(
-                            &prefs,
-                            true,
-                            s.advanced_help,
-                            |s: &mut Window, choice| {
-                                s.advanced_help =
-                                    (s.advanced_help != Some(choice)).then_some(choice);
+                    Section::Integrations => (
+                        "integrations",
+                        super::integrations::view(
+                            &s.integrations,
+                            &mut layers,
+                            |s: &mut Window| {
+                                (s.section == Section::Integrations
+                                    && !s.closing
+                                    && s.confirm_close.is_none())
+                                .then_some(&mut s.integrations)
                             },
-                            |s: &mut Window, toggle, checked| {
-                                s.shared.borrow_mut().set_advanced_toggle(toggle, checked);
-                            },
-                            |s: &mut Window| s.shared.borrow_mut().retry_advanced(),
-                        ))
-                        .child(
-                            s.environment
-                                .view(&prefs, &s.shared, |s: &mut Window| &mut s.environment),
                         ),
-                ),
-                Section::Info => (
-                    "info",
-                    s.info.view(
-                        &s.shared,
-                        |s: &mut Window| {
-                            (s.section == Section::Info && s.confirm_close.is_none() && !s.closing)
-                                .then_some(&mut s.info)
-                        },
-                        Some(|s: &mut Window| {
-                            if s.section == Section::Info && s.confirm_close.is_none() && !s.closing
-                            {
-                                s.info.close();
-                                s.section = Section::Remote;
-                            }
+                    ),
+                    Section::Stats => (
+                        "stats",
+                        super::stats::view(cx, &s.stats, &mut layers, |s: &mut Window| {
+                            (s.section == Section::Stats && !s.closing && s.confirm_close.is_none())
+                                .then_some(&mut s.stats)
                         }),
                     ),
-                ),
-            };
+                    Section::Remote => (
+                        "remote",
+                        s.remote.view(
+                            &s.shared,
+                            |s: &mut Window| {
+                                (s.section == Section::Remote
+                                    && !s.closing
+                                    && s.confirm_close.is_none())
+                                .then_some(&mut s.remote)
+                            },
+                            |s: &mut Window| &mut s.remote,
+                        ),
+                    ),
+                    Section::ConfigFiles => (
+                        "config-files",
+                        if s.host_support.config_files(&prefs) {
+                            s.config_files
+                                .view(&mut layers, &s.shared, |s: &mut Window| &mut s.config_files)
+                        } else if initial_connecting {
+                            text(t("rune.loading")).role("status")
+                        } else if prefs.transport_lost()
+                            || !prefs.can_retry()
+                            || prefs
+                                .backend
+                                .as_ref()
+                                .is_some_and(|b| !super::ServerOwner::backend_verified(b))
+                        {
+                            col()
+                                .full_width()
+                                .child(
+                                    layout::action_row()
+                                        .child(text(t("rune.connect_error")).role("alert").wrap())
+                                        .child(layout::button(
+                                            t("sessionList.loadError.retry"),
+                                            !prefs.can_retry(),
+                                            |s: &mut Window| {
+                                                s.shared.borrow_mut().retry_general();
+                                                s.host_support.retry();
+                                            },
+                                        )),
+                                )
+                                .children(s.config_files.has_editor().then(|| {
+                                    s.config_files
+                                        .view(&mut layers, &s.shared, |s: &mut Window| {
+                                            &mut s.config_files
+                                        })
+                                }))
+                        } else if s.host_support.config_files_failed(&prefs) {
+                            layout::action_row()
+                                .child(text(t("rune.connect_error")).role("alert").wrap())
+                                .child(layout::button(
+                                    t("sessionList.loadError.retry"),
+                                    false,
+                                    |s: &mut Window| s.host_support.retry(),
+                                ))
+                        } else if s.host_support.config_files_unsupported(&prefs) {
+                            text(t("settings.configFiles.errors.loadList"))
+                                .role("alert")
+                                .wrap()
+                        } else {
+                            text(t("rune.loading")).role("status")
+                        },
+                    ),
+                    Section::Advanced => (
+                        "advanced",
+                        col()
+                            .full_width()
+                            .child(super::advanced::view(
+                                &prefs,
+                                true,
+                                s.advanced_help,
+                                |s: &mut Window, choice| {
+                                    s.advanced_help =
+                                        (s.advanced_help != Some(choice)).then_some(choice);
+                                },
+                                |s: &mut Window, toggle, checked| {
+                                    s.shared.borrow_mut().set_advanced_toggle(toggle, checked);
+                                },
+                                |s: &mut Window| s.shared.borrow_mut().retry_advanced(),
+                            ))
+                            .child(
+                                s.environment
+                                    .view(&prefs, &s.shared, |s: &mut Window| &mut s.environment),
+                            ),
+                    ),
+                    Section::Info => (
+                        "info",
+                        s.info.view(
+                            &s.shared,
+                            |s: &mut Window| {
+                                (s.section == Section::Info
+                                    && s.confirm_close.is_none()
+                                    && !s.closing)
+                                    .then_some(&mut s.info)
+                            },
+                            Some(|s: &mut Window| {
+                                if s.section == Section::Info
+                                    && s.confirm_close.is_none()
+                                    && !s.closing
+                                {
+                                    s.info.close();
+                                    s.section = Section::Remote;
+                                }
+                            }),
+                        ),
+                    ),
+                });
             (key, status, controls)
         };
         if let Some(editor) = prefs.memory.editor_view(

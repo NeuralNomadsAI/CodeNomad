@@ -1911,6 +1911,13 @@ impl Preferences {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fixture_opencode(&mut self, locale: &str) {
+        self.fixture_locale(locale);
+        self.show_server = true;
+        self.server.snapshot = Some(json!({"logLevel":"DEBUG"}));
+    }
+
     #[cfg(test)]
     pub(super) fn fixture_state(&mut self, value: Value) {
         self.state.snapshot = Some(value);

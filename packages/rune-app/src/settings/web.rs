@@ -563,7 +563,7 @@ pub(super) fn view(
         })
         .collect();
     let mut layers = Vec::new();
-    let body = match panel.section {
+    let body = chrome::with_stacked(chrome::is_stacked(width), || match panel.section {
         Section::General => {
             let system_dark = cx.system_dark();
             let workbench_width = cx
@@ -941,7 +941,7 @@ pub(super) fn view(
             local.then_some(open_remote_from_info),
         ),
         Section::OpenCode | Section::Remote => rune::el(),
-    };
+    });
     if let Some(editor) = prefs.memory.editor_view(
         &panel.memory_editor,
         |s: &mut State| &mut s.settings.web.memory_editor,

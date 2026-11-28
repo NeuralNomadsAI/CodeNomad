@@ -79,7 +79,7 @@ impl Logging {
                         && tx.focused() == Some("opencode-log-level-trigger")
                         && toggle(s)
                 })
-                .child(chrome::setting_row(title, trigger))
+                .child(chrome::picker_row(title, None, trigger))
                 .children(prefs.log_level_failed().map(|error| {
                     layout::action_row()
                         .child(chrome::palette::save_error(t(error)))
