@@ -44,6 +44,20 @@ enum RowFocus {
 }
 
 fn parse_row_focus(focused: &str) -> Option<(&str, RowFocus)> {
+    if matches!(
+        focused,
+        "session-rename-dialog"
+            | "session-rename-input"
+            | "session-rename-cancel"
+            | "session-rename-confirm"
+            | "session-rename-close"
+            | "session-delete-dialog"
+            | "session-delete-cancel"
+            | "session-delete-confirm"
+    ) || focused.starts_with("session-rename-input/")
+    {
+        return None;
+    }
     if let Some(id) = focused.strip_prefix("session-favorite-") {
         return (!id.is_empty()).then_some((id, RowFocus::Favorite));
     }
@@ -77,7 +91,10 @@ fn parse_row_focus(focused: &str) -> Option<(&str, RowFocus)> {
                     | "session-search-bar"
                     | "session-list"
                     | "session-title"
+                    | "session-create"
                     | "session-create-form"
+                    | "session-header"
+                    | "session-stack"
             )
             || focused.starts_with("session-row-")
             || focused.starts_with("session-status-")
@@ -714,20 +731,23 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     format!("session-actions-{current_id}:trigger"),
                 ));
             } else {
-                if !session_actions::favorite_disabled(s, current_id) {
+                // Keep the currently focused slot in order even if it became disabled mid-flight
+                // so Left/Right can always move away to neighboring enabled actions.
+                if part == RowFocus::Favorite || !session_actions::favorite_disabled(s, current_id)
+                {
                     slots.push((RowFocus::Favorite, format!("session-favorite-{current_id}")));
                 }
-                if !session_actions::rename_disabled(s, current_id) {
+                if part == RowFocus::Rename || !session_actions::rename_disabled(s, current_id) {
                     slots.push((RowFocus::Rename, format!("session-rename-{current_id}")));
                 }
                 slots.push((RowFocus::Copy, format!("session-copy-{current_id}")));
-                if !disabled {
+                if part == RowFocus::Reload || !disabled {
                     slots.push((RowFocus::Reload, format!("session-reload-{current_id}")));
                 }
-                if !session_actions::archive_disabled(s, current_id) {
+                if part == RowFocus::Archive || !session_actions::archive_disabled(s, current_id) {
                     slots.push((RowFocus::Archive, format!("session-archive-{current_id}")));
                 }
-                if !session_actions::delete_disabled(s, current_id) {
+                if part == RowFocus::Delete || !session_actions::delete_disabled(s, current_id) {
                     slots.push((RowFocus::Delete, format!("session-delete-{current_id}")));
                 }
             }
@@ -1491,10 +1511,14 @@ mod visual_parity_tests {
         let worker = thread::spawn(move || {
             let fav_get = format!("GET /api/workspaces/{srv_pid}/session-favorites");
             let fav_put = format!("PUT /api/workspaces/{srv_pid}/session-favorites/");
+            let wt_get = format!("GET /api/workspaces/{srv_pid}/worktrees");
+            let sess_list = format!("GET /workspaces/{srv_pid}/instance/api/session");
             let sess_patch = format!("PATCH /workspaces/{srv_pid}/instance/api/session/");
             let sess_del = format!("DELETE /workspaces/{srv_pid}/instance/api/session/");
             let mut fav_rev = 1u64;
             let mut favs = std::collections::BTreeSet::<String>::new();
+            // Seed "session" as already archived on the server to verify native `time.archived` hydration.
+            let mut archived = std::collections::BTreeSet::<String>::from(["session".to_owned()]);
             while !stop_srv.load(std::sync::atomic::Ordering::Relaxed) {
                 let mut stream = match listener.accept() {
                     Ok((s, _)) => s,
@@ -1581,7 +1605,46 @@ mod visual_parity_tests {
                         }))
                         .unwrap(),
                     )
-                } else if req_line.starts_with(&sess_patch) || req_line.starts_with(&sess_del) {
+                } else if req_line.starts_with(&wt_get) {
+                    (
+                        200,
+                        "OK",
+                        serde_json::to_vec(&serde_json::json!({ "worktrees": [] })).unwrap(),
+                    )
+                } else if req_line.starts_with(&sess_list) {
+                    let rows: Vec<serde_json::Value> = ["session", "second"]
+                        .iter()
+                        .map(|id| {
+                            let mut time = serde_json::json!({ "created": 1 });
+                            if archived.contains(*id) {
+                                time["archived"] = serde_json::json!(1700000000);
+                            }
+                            serde_json::json!({
+                                "id": id,
+                                "parentID": null,
+                                "location": { "directory": "/repo" },
+                                "time": time
+                            })
+                        })
+                        .collect();
+                    (
+                        200,
+                        "OK",
+                        serde_json::to_vec(&serde_json::json!({ "data": rows, "cursor": {} }))
+                            .unwrap(),
+                    )
+                } else if let Some(rest) = req_line.strip_prefix(&sess_patch) {
+                    let sid = rest.split_whitespace().next().unwrap_or("");
+                    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                    if let Some(flag) = parsed.get("archived").and_then(|v| v.as_bool()) {
+                        if flag {
+                            archived.insert(sid.to_owned());
+                        } else {
+                            archived.remove(sid);
+                        }
+                    }
+                    (204, "No Content", Vec::new())
+                } else if req_line.starts_with(&sess_del) {
                     (204, "No Content", Vec::new())
                 } else {
                     (
@@ -1601,7 +1664,15 @@ mod visual_parity_tests {
         });
 
         let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
         let backend = crate::backend::Backend::unauthenticated(&addr).unwrap();
+        // Hydrate native `time.archived` through the ordinary catalog inventory fetch.
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(backend.sessions(&project, None))
+            .unwrap();
         if let Some(l) = s.screen.launcher_mut() {
             l.connection = Some(backend);
         }
@@ -1642,10 +1713,12 @@ mod visual_parity_tests {
             }
         };
 
-        // Open phone floating drawer so the sessions sidebar mounts and loads favorites.
+        // Open phone floating drawer so the sessions sidebar mounts and loads favorites + archived state.
         click_and_poll(&mut rt, "sessions-panel-toggle");
-        poll_until(&mut rt, "favorites-load", &|s| {
+        poll_until(&mut rt, "favorites-and-archived-load", &|s| {
             !crate::shell::session_actions::favorite_disabled(s, "second")
+                && crate::shell::session_actions::is_archived(s, "session")
+                && !crate::shell::session_actions::is_archived(s, "second")
         });
         click_and_poll(&mut rt, "session-actions-second:trigger");
         for item in [

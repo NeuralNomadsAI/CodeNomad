@@ -394,6 +394,7 @@ impl Backend {
         }
         let data = read_json(response.error_for_status()?).await?;
         let page = inventory::decode_page(&data)?;
+        inventory::record_page_archived(&self.client, &project.id, &data);
         let mut sessions = vec![];
         for member in page.members {
             if !crate::server_path::same(&member.directory, directory) {

@@ -118,6 +118,12 @@ impl Backend {
         Ok(())
     }
 
+    /// Returns true when the latest native session inventory or archive write observed
+    /// `time.archived` set for this root session on the current connection.
+    pub fn is_session_archived(&self, project: &Project, session_id: &str) -> bool {
+        self.client.is_session_archived(&project.id, session_id)
+    }
+
     /// Archive or restore a session (`PATCH /workspaces/{id}/instance/api/session/{session}`).
     pub async fn set_session_archived(
         &self,
@@ -137,6 +143,8 @@ impl Backend {
             .send()
             .await?
             .error_for_status()?;
+        self.client
+            .set_session_archived_flag(&project.id, session_id, archived);
         Ok(())
     }
 
@@ -153,6 +161,8 @@ impl Backend {
             .send()
             .await?
             .error_for_status()?;
+        self.client
+            .remove_session_archived_flag(&project.id, session_id);
         Ok(())
     }
 }
@@ -252,6 +262,43 @@ mod tests {
                 204,
                 None,
             ),
+            (
+                "GET /workspaces/ws_1/instance/api/session?directory=%2Frepo&limit=200 HTTP/1.1",
+                None,
+                200,
+                Some(json!({
+                    "data": [
+                        {
+                            "id": "ses_arch",
+                            "parentID": null,
+                            "location": { "directory": "/repo" },
+                            "title": "Archived",
+                            "time": { "created": 1, "archived": 1700000000 }
+                        },
+                        {
+                            "id": "ses_live",
+                            "parentID": null,
+                            "location": { "directory": "/repo" },
+                            "title": "Live",
+                            "time": { "created": 2, "archived": null }
+                        },
+                        {
+                            "id": "ses_child",
+                            "parentID": "ses_arch",
+                            "location": { "directory": "/repo" },
+                            "title": "Child",
+                            "time": { "created": 3, "archived": 1700000001 }
+                        }
+                    ],
+                    "cursor": {}
+                })),
+            ),
+            (
+                "DELETE /workspaces/ws_1/instance/api/session/ses_unauth HTTP/1.1",
+                None,
+                401,
+                Some(json!({ "error": "Unauthorized" })),
+            ),
         ];
 
         let worker = thread::spawn(move || {
@@ -270,15 +317,22 @@ mod tests {
                         Err(e) => panic!("accept: {e}"),
                     }
                 };
+                let _ = stream.set_nonblocking(false);
                 let (req_line, raw_body) = read_http_request(&mut stream);
                 assert_eq!(req_line, want_line);
                 if let Some(expected_body) = want_body {
                     let parsed: Value = serde_json::from_str(&raw_body).unwrap();
                     assert_eq!(parsed, expected_body);
                 }
-                let (reason, payload) = match resp_json {
-                    Some(v) => ("OK", serde_json::to_vec(&v).unwrap()),
-                    None => ("No Content", Vec::new()),
+                let reason = match status {
+                    200 => "OK",
+                    204 => "No Content",
+                    401 => "Unauthorized",
+                    _ => "Error",
+                };
+                let payload = match resp_json {
+                    Some(v) => serde_json::to_vec(&v).unwrap(),
+                    None => Vec::new(),
                 };
                 let header = format!(
                     "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -323,7 +377,20 @@ mod tests {
                 .set_session_archived(&project, "ses_two", true)
                 .await
                 .unwrap();
+            assert!(backend.is_session_archived(&project, "ses_two"));
             backend.delete_session(&project, "ses_two").await.unwrap();
+            assert!(!backend.is_session_archived(&project, "ses_two"));
+
+            let _ = backend.sessions(&project, None).await.unwrap();
+            assert!(backend.is_session_archived(&project, "ses_arch"));
+            assert!(!backend.is_session_archived(&project, "ses_live"));
+            assert!(!backend.is_session_archived(&project, "ses_child"));
+
+            let err = backend
+                .delete_session(&project, "ses_unauth")
+                .await
+                .unwrap_err();
+            assert!(is_unauthorized(err.as_ref()));
 
             assert!(
                 backend

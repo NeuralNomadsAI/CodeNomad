@@ -418,14 +418,10 @@ pub fn delete_dialog<S: 'static>(
     let cancel_btn = layout::button_tx(cancel_label, false, move |s, tx| cancel_press(s, tx))
         .key(DELETE_CANCEL)
         .autofocus();
-    let mut danger_kit = k.clone();
-    let err = t.color("status-error");
-    danger_kit.c.bg_contrast = err;
-    danger_kit.c.submit_hover = err.alpha(0.85);
     let confirm_btn = rune_kit::Button::new(confirm_label)
-        .variant(rune_kit::ButtonVariant::Submit)
+        .variant(rune_kit::ButtonVariant::Danger)
         .on_press_tx(move |s, tx| confirm_press(s, tx))
-        .build(&danger_kit)
+        .build(&k)
         .key(DELETE_CONFIRM)
         .on_key(enter_action(on_confirm));
     let header = row()

@@ -32,6 +32,7 @@ struct CapabilityState {
     probe_seq: AtomicU64,
     stream_drop_epoch: AtomicU64,
     attested_drop_epoch: AtomicU64,
+    archived_sessions: Mutex<std::collections::HashMap<(String, String), bool>>,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
 }
@@ -223,6 +224,7 @@ impl Http {
                 probe_seq: AtomicU64::new(0),
                 stream_drop_epoch: AtomicU64::new(0),
                 attested_drop_epoch: AtomicU64::new(0),
+                archived_sessions: Mutex::new(std::collections::HashMap::new()),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
             }),
@@ -287,6 +289,45 @@ impl Http {
     }
     pub fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.1, &other.1)
+    }
+
+    /// Record authoritative native `time.archived` flags observed while decoding session pages.
+    pub(crate) fn record_archived_flags(
+        &self,
+        project_id: &str,
+        entries: impl IntoIterator<Item = (String, bool)>,
+    ) {
+        let mut map = self.6.archived_sessions.lock().unwrap();
+        for (session_id, archived) in entries {
+            if map.len() >= 4096 && !map.contains_key(&(project_id.to_owned(), session_id.clone()))
+            {
+                break;
+            }
+            map.insert((project_id.to_owned(), session_id), archived);
+        }
+    }
+
+    pub fn is_session_archived(&self, project_id: &str, session_id: &str) -> bool {
+        self.6
+            .archived_sessions
+            .lock()
+            .unwrap()
+            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn set_session_archived_flag(&self, project_id: &str, session_id: &str, archived: bool) {
+        let mut map = self.6.archived_sessions.lock().unwrap();
+        map.insert((project_id.to_owned(), session_id.to_owned()), archived);
+    }
+
+    pub fn remove_session_archived_flag(&self, project_id: &str, session_id: &str) {
+        self.6
+            .archived_sessions
+            .lock()
+            .unwrap()
+            .remove(&(project_id.to_owned(), session_id.to_owned()));
     }
     pub(crate) fn sse_hub(&self) -> &Arc<crate::stream::Hub> {
         &self.7

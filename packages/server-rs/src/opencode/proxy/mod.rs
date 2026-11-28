@@ -13,6 +13,8 @@ mod inbox_tests;
 mod m7_shell_tests;
 mod mutation;
 #[cfg(test)]
+mod session_patch_tests;
+#[cfg(test)]
 mod stack_tests;
 
 pub use guards::verify_mutation;
