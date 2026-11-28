@@ -17,15 +17,13 @@ pub(crate) fn offline_status(a: &super::Ui) -> Option<El> {
 }
 pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> El {
     let Some(a) = &s.agent else { return rune::el() };
-    let scope = s.input_scope.clone();
-    let label = a
-        .models
-        .iter()
-        .find(|m| Some(&m.reference) == a.current.as_ref())
-        .map(|m| m.label.as_str())
-        .unwrap_or(t("rune.model"));
     let ids = a.ids();
     let pending = !ids.is_empty();
+    if !a.picker && !pending && !a.error {
+        a.panel_mounted.set(false);
+        return rune::el();
+    }
+    let scope = s.input_scope.clone();
     let mut body = interruption::panel(
         cx,
         a.picker,
@@ -33,50 +31,27 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
         ids.len() > 1,
         a.error,
         layout_viewport_height,
-    )
-    .child(
-        rune_theme_codenomad::layout::action_row()
-            .key("agent-actions")
-            .separate(Space::Sm)
-            .child(
-                button(
-                    "model-picker",
-                    label,
+    );
+    if a.error {
+        body = body.child(
+            rune_theme_codenomad::layout::action_row()
+                .key("agent-error-row")
+                .separate(Space::Sm)
+                .child(form_controls::field_error(
+                    "agent-error",
+                    t("rune.control_error"),
+                ))
+                .child(button(
+                    "controls-refresh",
+                    t("rune.refresh_controls"),
                     a.busy,
                     crate::screen::action(&scope, |s: &mut State| {
                         if let Some(a) = s.agent.as_mut() {
-                            a.toggle_picker()
+                            a.refresh_controls()
                         }
                     }),
-                )
-                .expanded(a.picker),
-            )
-            .child(button(
-                "controls-refresh",
-                t("rune.refresh_controls"),
-                a.busy,
-                crate::screen::action(&scope, |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut() {
-                        a.refresh_controls()
-                    }
-                }),
-            ))
-            .child(button(
-                "stop-response",
-                t("rune.stop"),
-                a.stopping || !(a.running || s.phase == Phase::Streaming),
-                crate::screen::action(&scope, |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut() {
-                        a.stop()
-                    }
-                }),
-            )),
-    );
-    if a.error {
-        body = body.child(form_controls::field_error(
-            "agent-error",
-            t("rune.control_error"),
-        ));
+                )),
+        );
     }
     if a.picker {
         let mut list = col().key("model-items").full_width().separate(Space::Xs);
@@ -267,5 +242,22 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
             ))
             .child(footer.key("pending-actions"));
     }
-    body
+    interruption::panel_host(body.on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
+        let Some(a) = s.agent.as_ref() else {
+            tx.live_only();
+            return;
+        };
+        if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+            tx.live_only();
+            return;
+        }
+        let was_mounted = a.panel_mounted.replace(true);
+        if !was_mounted && !s.screen.is_launcher() && s.draft.focused {
+            s.revision += 1;
+            tx.instant();
+            tx.scroll_into_view("composer");
+            return;
+        }
+        tx.live_only();
+    }))
 }

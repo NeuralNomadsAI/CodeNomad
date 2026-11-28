@@ -144,7 +144,7 @@ pub fn session_layout<S>(
     let gap = t.space(Space::Sm).px();
     let pad = t.space(Space::Md).px();
     let agent_h = if has_agent {
-        measured(cx, "agent-panel", control + gap * 2.0)
+        measured(cx, "agent-panel", 0.0)
     } else {
         0.0
     };
@@ -230,9 +230,8 @@ pub fn panel<S>(
     if !picker && !pending {
         return root;
     }
-    let header = measured(cx, "agent-actions", control);
     let error = if has_error {
-        measured(cx, "agent-error", t.text(TextRole::Body).line_px())
+        measured(cx, "agent-error-row", control)
     } else {
         0.0
     };
@@ -252,12 +251,10 @@ pub fn panel<S>(
         0.0
     };
     let regions = usize::from(picker) + usize::from(pending);
-    let sections = 1
-        + usize::from(has_error)
+    let sections = usize::from(has_error)
         + usize::from(pending) * (2 + usize::from(multiple_pending))
         + usize::from(picker) * 2;
-    let minimum = header
-        + error
+    let minimum = error
         + navigation
         + footer
         + search
@@ -284,6 +281,11 @@ pub fn panel<S>(
         minimum + (natural_fields + natural_models - input_minimum() * regions as f32).max(0.0);
     root = root.h(desired.min(bound));
     root
+}
+
+/// Full-width host wrapping an active interruption/picker panel so both mount and layout hooks run.
+pub fn panel_host(panel: El) -> El {
+    rune::el().key("agent-panel-host").w_full().child(panel)
 }
 
 fn dock_bound(session: f32, window: f32, minimum: f32) -> f32 {

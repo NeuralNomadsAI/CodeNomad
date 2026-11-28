@@ -94,11 +94,17 @@ fn workspace_chat_keeps_history_agent_and_composer_inside_the_viewport() {
             .into(),
         );
         let rt = runtime(state, size);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| !matches!(e.key.as_deref(), Some("agent-panel" | "agent-actions"))),
+            "idle session must not mount a duplicate agent-actions bar above the composer"
+        );
         for key in [
             "tab-body-tab-0",
             "history",
-            "agent-panel",
-            "model-picker",
+            "composer-model-selector",
+            "composer-stop",
             "session-composer",
             "composer",
             "send",
@@ -247,7 +253,7 @@ fn question_fields_model_list_and_composer_remain_scroll_reachable() {
         });
         settle(&mut rt);
         reveal(&mut rt, "model-\"model39\"");
-        reveal(&mut rt, "stop-response");
+        reveal(&mut rt, "composer-stop");
         reveal(&mut rt, "composer");
     }
 }
@@ -641,10 +647,9 @@ fn short_viewport_without_interruption_bounds_long_draft_and_preserves_reading()
     // must NOT enable outer stack scroll, caps composer to 44px, and gives remaining ~46px to history.
     let shell_chrome = 384.0 - element_rect(&rt, "session-stack")[3];
     let controls_h = element_rect(&rt, "transcript-controls")[3];
-    let agent_h = element_rect(&rt, "agent-panel")[3];
     let composer_chrome =
         element_rect(&rt, "session-composer")[3] - element_rect(&rt, "composer")[3];
-    let non_field = shell_chrome + controls_h + agent_h + composer_chrome;
+    let non_field = shell_chrome + controls_h + composer_chrome;
     // Empty draft parity: at a short viewport with fieldSpace=160, Solid gives a 44px composer
     // floor (minimumForViewport) and ~116px transcript rather than forcing a 96px floor.
     rt.update(|s, tx| {
@@ -929,7 +934,6 @@ fn rotation_clamps_shortened_long_message_and_attachment_error_keeps_send_reacha
     resize(&mut rt, (720.0, 360.0));
     let header_a = 360.0 - element_rect(&rt, "session-stack")[3];
     let controls_a = element_rect(&rt, "transcript-controls")[3];
-    let agent_a = element_rect(&rt, "agent-panel")[3];
     let comp_chrome_a = element_rect(&rt, "session-composer")[3] - element_rect(&rt, "composer")[3];
     rt.update(|s, tx| {
         s.attachments.error = true;
@@ -941,7 +945,7 @@ fn rotation_clamps_shortened_long_message_and_attachment_error_keeps_send_reacha
         err_h > 10.0,
         "expected visible attachment error row, got {err_h}"
     );
-    let threshold_h = header_a + controls_a + agent_a + comp_chrome_a + 44.0 + err_h * 0.5;
+    let threshold_h = header_a + controls_a + comp_chrome_a + 44.0 + err_h * 0.5;
     rt.update(|s, tx| {
         s.attachments.error = false;
         tx.instant();
@@ -1438,6 +1442,7 @@ fn ultra_short_touch_drag_cases_10_to_13() {
         included: true,
     });
     ui.current = Some(serde_json::json!("m-wrap-12"));
+    ui.error = true;
     let mut rt = Runtime::new(s, view, (720.0, 260.0), Env::new(false, 1.0));
     settle(&mut rt);
     let stack_wide = element_rect(&rt, "session-stack");
@@ -1667,10 +1672,9 @@ fn ultra_short_touch_drag_cases_14_to_17() {
         comp_tall[3]
     );
     let header_c = 560.0 - element_rect(&rt, "session-stack")[3];
-    let agent_c = element_rect(&rt, "agent-panel")[3];
     let comp_chrome_c = element_rect(&rt, "session-composer")[3] - comp_tall[3];
     // Target fieldSpace = 90px -> scroll_stack = false, composer max_h = 44px.
-    let short_caret_h = header_c + agent_c + comp_chrome_c + 90.0;
+    let short_caret_h = header_c + comp_chrome_c + 90.0;
     resize(&mut rt, (720.0, short_caret_h));
     assert!(rt.state.draft.focused);
     assert!(
@@ -1697,12 +1701,12 @@ fn ultra_short_touch_drag_cases_14_to_17() {
         "typing after shrink must not jump inner composer scroll: before={scroll_y}, after={scroll_after_type}"
     );
 
-    // 17. Width-only shrink while scroll_stack is ALREADY true (active permission + long model label)
+    // 17. Width-only shrink while scroll_stack is ALREADY true (active permission + error row)
     // must keep the focused composer scrolled into view even when the dock wraps taller.
     let mut s = state();
     seed_passages(&mut s, 20);
     let ui = s.agent.as_mut().unwrap();
-    ui.models.push(crate::agent_api::Model {
+    ui.models.push(Model {
         reference: "provider/very-long-model-name-for-wrapping".into(),
         label: "provider · Very Long Model Name That Wraps Narrow Dock".into(),
         included: true,
@@ -1718,6 +1722,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
         supported: true,
     });
     ui.reasons.insert("perm-wrap".into(), TextEdit::new(""));
+    ui.error = true;
     let mut rt = Runtime::new(s, view, (720.0, 260.0), Env::new(false, 1.0));
     settle(&mut rt);
     let stack_720 = element_rect(&rt, "session-stack");
@@ -1742,8 +1747,8 @@ fn ultra_short_touch_drag_cases_14_to_17() {
     assert!(rt.state.draft.focused);
     assert!(rt.scroll_at_bottom("session-stack").is_some());
     let dock_before = element_rect(&rt, "agent-panel");
-    // Shrink WIDTH ONLY at the exact same height so the dock action bar wraps onto extra rows.
-    resize(&mut rt, (320.0, 260.0));
+    // Shrink WIDTH ONLY at the exact same height so the dock chrome wraps onto extra rows.
+    resize(&mut rt, (200.0, 260.0));
     assert!(rt.state.draft.focused);
     let dock_after = element_rect(&rt, "agent-panel");
     assert!(
@@ -1878,9 +1883,8 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     settle(&mut rt);
     let comp_tall_20 = element_rect(&rt, "composer");
     let header_20 = 560.0 - element_rect(&rt, "session-stack")[3];
-    let agent_20 = element_rect(&rt, "agent-panel")[3];
     let comp_chrome_20 = element_rect(&rt, "session-composer")[3] - comp_tall_20[3];
-    let short_h_20 = header_20 + agent_20 + comp_chrome_20 + 90.0;
+    let short_h_20 = header_20 + comp_chrome_20 + 90.0;
     rt.set_viewport((720.0, short_h_20), 1.0);
     rt.frame(0.02); // Frame 1: relayout composer to 44px, queues Action::Layout("composer")
     rt.frame(0.02); // Frame 2: composer_field_layout arms reveal_composer_caret & mounts probe
@@ -2189,7 +2193,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         let hist_22 = element_rect(&rt, "history");
         let (hx, hy) = (hist_22[0] + hist_22[2] / 2.0, hist_22[1] + hist_22[3] / 2.0);
         if use_wheel_event {
-            rt.wheel_event(rune::WheelEvent::new(0.0, 220.0).at(hx, hy));
+            rt.wheel_event(rune::WheelEvent::new(0.0, 520.0).at(hx, hy));
             rt.frame(0.02); // Frame 2 itself must apply the user's wheel (0-frame blip)
             assert_eq!(
                 rt.scroll_at_bottom("history"),
@@ -2202,7 +2206,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
                 "wheel_event between Frame 1 and Frame 2 must not snap back to passage-28 on Frame 2: {f2_top:?}"
             );
         } else {
-            rt.wheel(hx, hy, 220.0);
+            rt.wheel(hx, hy, 520.0);
         }
         settle(&mut rt);
         let after_22 = top_passage_key(&rt).expect("visible passage after settle");
@@ -2351,9 +2355,11 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     // Select a model label long enough to wrap `agent-actions` at 220px and unwrap at 600px
     // regardless of the host OS locale (e.g., English "Model"+"Refresh"+"Stop" fits in 204px).
     ui.current = Some(serde_json::json!("m-0"));
+    // Mount the control-error row above model-search so it wraps at 220px and unwraps at 600px.
+    ui.error = true;
     let mut rt = Runtime::new(s, view, (220.0, 220.0), Env::new(false, 1.0));
     settle(&mut rt);
-    let actions_narrow = element_rect(&rt, "agent-actions");
+    let error_narrow = element_rect(&rt, "agent-error-row");
     reveal(&mut rt, "model-search");
     let (mx, my) = rt.find("model-search").unwrap();
     rt.pointer_down(mx, my);
@@ -2371,10 +2377,10 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     settle(&mut rt);
     assert!(rt.state.agent.as_ref().unwrap().search.focused);
     resize(&mut rt, (600.0, 220.0));
-    let actions_wide = element_rect(&rt, "agent-actions");
+    let error_wide = element_rect(&rt, "agent-error-row");
     assert!(
-        actions_wide[3] < actions_narrow[3] - 4.0,
-        "expected agent-actions to unwrap on width grow: narrow={actions_narrow:?}, wide={actions_wide:?}"
+        error_wide[3] < error_narrow[3] - 4.0,
+        "expected agent-error-row to unwrap on width grow: narrow={error_narrow:?}, wide={error_wide:?}"
     );
     assert!(rt.state.agent.as_ref().unwrap().search.focused);
     let stack_24 = element_rect(&rt, "session-stack");
@@ -2382,7 +2388,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     assert!(
         search_24[1] >= stack_24[1] - 1.0
             && search_24[1] + search_24[3] <= stack_24[1] + stack_24[3] + 1.0,
-        "focused model-search must remain visible after width-only grow unwraps agent-actions: search={search_24:?}, stack={stack_24:?}"
+        "focused model-search must remain visible after width-only grow unwraps agent-error-row: search={search_24:?}, stack={stack_24:?}"
     );
 
     // 25. Clearing attachments.error while the composer is focused near the top of a scrolling
@@ -2620,13 +2626,11 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     settle(&mut rt);
     let header_29 = element_rect(&rt, "session-stack")[1];
     resize(&mut rt, (390.0, header_29 + 56.0));
-    // Place controls-refresh just above the bottom edge of session-stack so reason-perm-29 is off-screen below.
+    // Place agent-panel top just above the bottom edge of session-stack so reason-perm-29 is off-screen below.
     let stack_29_0 = element_rect(&rt, "session-stack");
-    let refresh_29 = element_rect(&rt, "controls-refresh");
+    let panel_29 = element_rect(&rt, "agent-panel");
     let cur_sy_29 = rt.state.tool_diff_preferences.stack_scroll.get().0;
-    let target_sy_29 =
-        (cur_sy_29 + (refresh_29[1] + refresh_29[3]) - (stack_29_0[1] + stack_29_0[3]) + 2.0)
-            .max(0.0);
+    let target_sy_29 = (cur_sy_29 + panel_29[1] - (stack_29_0[1] + stack_29_0[3]) + 8.0).max(0.0);
     rt.update(move |_, tx| {
         tx.instant();
         tx.scroll_to_y("session-stack", target_sy_29);
@@ -2802,6 +2806,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     let mut s = state();
     seed_passages(&mut s, 16);
     let ui = s.agent.as_mut().unwrap();
+    ui.error = true;
     ui.selected = "form-33".into();
     let form_33 = Form {
         tool: None,
@@ -2871,6 +2876,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     let mut s = state();
     seed_passages(&mut s, 16);
     let ui = s.agent.as_mut().unwrap();
+    ui.error = true;
     ui.selected = "perm-34".into();
     ui.permissions.push(Permission {
         tool: None,

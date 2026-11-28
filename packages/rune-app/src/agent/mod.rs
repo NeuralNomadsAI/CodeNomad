@@ -133,7 +133,7 @@ pub(crate) fn focused_control_key(
     }
     let key = focused?;
     let a = s.agent.as_ref()?;
-    if matches!(key, "model-picker" | "controls-refresh" | "stop-response") {
+    if key == "controls-refresh" && a.error {
         return Some((key.to_string(), None));
     }
     if matches!(key, "pending-prev" | "pending-next") && a.ids().len() > 1 {
@@ -347,6 +347,7 @@ pub struct Ui {
     usage_during_job: bool,
     trailing: Option<bool>,
     catalog_trailing: Option<String>,
+    pub(crate) panel_mounted: std::cell::Cell<bool>,
 }
 
 struct PendingDeferredSubmission {
@@ -908,6 +909,7 @@ impl Ui {
             usage_during_job: false,
             trailing: None,
             catalog_trailing: None,
+            panel_mounted: std::cell::Cell::new(false),
         };
         ui.refresh(true);
         ui

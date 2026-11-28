@@ -229,7 +229,7 @@ pub fn run() {
                     .any(|p| p.id == id)
         });
     }
-    tap(&mut rt, "model-picker");
+    tap(&mut rt, "composer-model-selector");
     wait(&mut rt, "catalogue", idle);
     let reference = rt.state.agent.as_ref().unwrap().models[1].reference.clone();
     tap(&mut rt, &format!("model-{reference}"));
@@ -241,7 +241,7 @@ pub fn run() {
     tap(&mut rt, "send");
     // Bring the stop button into view before waiting for idle + holding /api/model.
     rt.update(|_, tx| {
-        tx.scroll_into_view("stop-response".to_string());
+        tx.scroll_into_view("composer-stop".to_string());
         tx.instant()
     });
     for _ in 0..12 {
@@ -264,19 +264,19 @@ pub fn run() {
             .is_some_and(|m| m.body.contains("holding-catalogue"))
     });
     rt.update(|_, tx| {
-        tx.scroll_into_view("stop-response".to_string());
+        tx.scroll_into_view("composer-stop".to_string());
         tx.instant()
     });
     rt.frame(1.0 / 60.0);
     let (x, y) = rt
-        .find("stop-response")
-        .expect("missing control: stop-response");
+        .find("composer-stop")
+        .expect("missing control: composer-stop");
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
     assert!(
         rt.state.agent.as_ref().unwrap().stopping,
-        "stop-response click must be admitted"
+        "composer-stop click must be admitted"
     );
     wait(&mut rt, "urgent stop lane", |s| {
         !s.agent.as_ref().unwrap().stopping

@@ -110,7 +110,8 @@ pub fn run() {
         "field-name",
         "Réponse native Rune 🦀\nDeuxième ligne",
     );
-    tap(&mut rt, "controls-refresh");
+    rt.state.agent.as_mut().unwrap().refresh_controls();
+    rt.frame(1.0 / 60.0);
     wait(&mut rt, "native question draft refresh", ready);
     assert_eq!(
         rt.state.agent.as_ref().unwrap().drafts[&(form.clone(), "name".into())]
