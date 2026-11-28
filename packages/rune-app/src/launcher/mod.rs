@@ -3,6 +3,7 @@ pub(crate) mod clone_dialog;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod clone_tests;
 mod connection;
+pub(crate) mod github_stars;
 pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod managed_renewal_tests;
@@ -152,6 +153,7 @@ pub struct Launcher {
     projects_refresh: Option<(u64, Receiver<connection::ProjectsRefresh>)>,
     pub(crate) version_meta: Option<VersionMeta>,
     meta_flight: Option<(u64, Receiver<Option<VersionMeta>>)>,
+    pub(crate) github_stars: github_stars::GithubStars,
     pub(crate) clone_dialog: clone_dialog::CloneDialog,
     pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
     pub(crate) open_session_menu: Option<(String, bool)>,
@@ -275,7 +277,9 @@ impl Launcher {
         } else {
             None
         };
-        Self::with_boot(wake, boot)
+        let mut launcher = Self::with_boot(wake.clone(), boot);
+        launcher.github_stars = github_stars::GithubStars::start(wake);
+        launcher
     }
     fn with_boot(
         wake: rune::Waker,
@@ -344,6 +348,7 @@ impl Launcher {
             projects_refresh: None,
             version_meta: None,
             meta_flight: None,
+            github_stars: github_stars::GithubStars::idle(),
             clone_dialog: Default::default(),
             session_menu: Default::default(),
             open_session_menu: None,
@@ -791,9 +796,14 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let session_menu_changed = poll_session_menu(s, tx);
+    let stars_changed = s
+        .screen
+        .launcher_mut()
+        .is_some_and(|l| l.github_stars.poll());
     let browser_changed = menu_changed
         | session_menu_changed
         | save_changed
+        | stars_changed
         | (cfg!(target_arch = "wasm32") && (search::poll(s) | linked::poll(s)));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let stream_update = s.screen.launcher_mut().and_then(|l| {

@@ -4,7 +4,7 @@ use crate::{
     launcher::{self, recent},
     screen, settings,
     shell::{self, tab_rename, temporary},
-    strings::t,
+    strings::{locale, t},
     workspace,
 };
 use rune::{El, Tx, col, text};
@@ -149,12 +149,20 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
 
 fn hero_section(s: &State) -> El {
     let scope = s.input_scope.clone();
+    let loc = locale();
+    let stars_count = s.screen.launcher().and_then(|l| l.github_stars.count());
+    let stars_label = t("folderSelection.links.githubStars");
+    let stars_caption =
+        stars_count.map(|count| launcher::github_stars::format_compact_count(loc, count));
+    let stars_tooltip = launcher::github_stars::format_tooltip(loc, stars_label, stars_count);
     let links = vec![
         theme::link_button(
             "launcher-link-sponsor",
             &theme::HEART,
             Some(t("newTab.sponsor")),
             t("newTab.sponsor"),
+            t("newTab.sponsor"),
+            false,
             screen::action_tx(&scope, shell::open_sponsor_page),
         ),
         theme::link_button(
@@ -162,6 +170,8 @@ fn hero_section(s: &State) -> El {
             &theme::GITHUB,
             None,
             t("folderSelection.links.github"),
+            t("folderSelection.links.github"),
+            false,
             screen::action_tx(&scope, |_, tx| {
                 let _ = tx.open_url_then(GITHUB_URL, |_: &mut State, _, _| {});
             }),
@@ -169,8 +179,10 @@ fn hero_section(s: &State) -> El {
         theme::link_button(
             "launcher-link-stars",
             &theme::STAR,
-            None,
-            t("folderSelection.links.githubStars"),
+            stars_caption.as_deref(),
+            stars_label,
+            &stars_tooltip,
+            true,
             screen::action_tx(&scope, |_, tx| {
                 let _ = tx.open_url_then(GITHUB_URL, |_: &mut State, _, _| {});
             }),
@@ -180,6 +192,8 @@ fn hero_section(s: &State) -> El {
             &theme::DISCORD,
             None,
             t("folderSelection.links.discord"),
+            t("folderSelection.links.discord"),
+            false,
             screen::action_tx(&scope, |_, tx| {
                 let _ = tx.open_url_then(DISCORD_URL, |_: &mut State, _, _| {});
             }),

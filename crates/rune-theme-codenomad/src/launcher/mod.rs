@@ -20,6 +20,9 @@ pub const MOBILE_BREAKPOINT: f32 = 640.0;
 const SHELL_MAX_WIDTH: f32 = 960.0;
 const LOGO_SIZE: f32 = 64.0;
 const HERO_TITLE_SIZE: f32 = 28.0;
+const LINK_BUTTON_HEIGHT: f32 = 34.0;
+const LINK_ICON_SIZE: f32 = 16.0;
+const LINK_CAPTION_GAP: f32 = 6.0;
 const PANEL_MIN_HEIGHT: f32 = 256.0;
 const STACKED_RECENT_MIN_HEIGHT: f32 = 160.0;
 const OPEN_ELSEWHERE_DOT_SIZE: f32 = 6.0;
@@ -233,40 +236,50 @@ pub fn link_button<S: 'static>(
     glyph: &'static Icon,
     label_text: Option<&str>,
     a11y_label: &str,
+    tooltip: &str,
+    compact_caption: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let height = t.length(Length::Control).px();
-    let icon_size = t.length(Length::Icon).px();
     let action = Rc::new(press);
     let on_press = action.clone();
     let mut btn = row()
-        .h(height)
-        .min_w(height)
+        .h(LINK_BUTTON_HEIGHT)
+        .min_w(LINK_BUTTON_HEIGHT)
         .center()
-        .separate(Space::Xs)
+        .gap(LINK_CAPTION_GAP)
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .hover(t.color("surface-hover"))
         .role("button")
-        .help(a11y_label)
+        .help(tooltip)
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .key(key.to_owned())
         .child(
-            icon(glyph, icon_size)
+            icon(glyph, LINK_ICON_SIZE)
                 .color(t.color("text-primary"))
                 .a11y_hidden(),
         );
     match label_text {
         Some(caption) => {
-            btn = btn.px(t.space(Space::Sm).px()).child(
+            let size = t
+                .number(if compact_caption {
+                    "font-size-sm"
+                } else {
+                    "font-size-base"
+                })
+                .px();
+            let weight = t.number("font-weight-medium").px();
+            let line_height = size * t.number("line-height-normal").px();
+            let caption_style = TextStyle::new(size, weight).lh(line_height);
+            btn = btn.px(t.space(Space::Md).px()).child(
                 text(caption)
-                    .text_role(TextRole::Label)
+                    .font(caption_style)
                     .color(t.color("text-primary")),
             );
             if caption != a11y_label {
-                btn = btn.description(a11y_label);
+                btn = btn.label(a11y_label).description(caption);
             }
             btn
         }
