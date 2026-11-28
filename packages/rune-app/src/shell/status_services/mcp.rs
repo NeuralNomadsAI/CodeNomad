@@ -531,6 +531,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         s,
         "status-mcp-info",
         MCP_INFO_KEY,
+        title,
         t("instanceShell.rightPanel.sections.mcp.tooltip"),
     );
     Some(crate::shell::right_panel::status_section(

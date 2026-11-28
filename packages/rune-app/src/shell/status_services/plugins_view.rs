@@ -86,6 +86,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         s,
         "status-plugins-info",
         PLUGINS_INFO_KEY,
+        title,
         t("instanceShell.rightPanel.sections.plugins.tooltip"),
     );
     Some(crate::shell::right_panel::status_section(

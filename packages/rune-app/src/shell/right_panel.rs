@@ -4,19 +4,19 @@ use crate::{
     workspace::{self, RightPanelTab},
 };
 use rune::{El, col};
-use rune_theme_codenomad::{Space, git_panel, layout::Layout, settings, shell, transcript};
+use rune_theme_codenomad::{Space, layout::Layout, settings, shell, transcript};
 
 const TOKENS_INFO_KEY: &str = "tokens";
-const BACKGROUND_INFO_KEY: &str = "background-processes";
 
 pub(super) fn section_info_tip(
     s: &State,
     button_key: &'static str,
     info_id: &'static str,
+    label: &str,
     help: &str,
 ) -> El {
     settings::info_tip(
-        help,
+        label,
         help,
         s.status_services.open_info == Some(info_id),
         screen::action(&s.input_scope, move |s| {
@@ -88,6 +88,7 @@ fn tokens_section(s: &State) -> El {
         s,
         "status-tokens-info",
         TOKENS_INFO_KEY,
+        title,
         t("instanceShell.rightPanel.sections.tokens.tooltip"),
     );
     let body = expanded.then(|| crate::chat::usage::session(s)).flatten();
@@ -102,36 +103,6 @@ fn tokens_section(s: &State) -> El {
             close_info_tip(s, TOKENS_INFO_KEY);
         }),
     )
-}
-
-fn background_processes_section(s: &State) -> Option<El> {
-    if !status_supports(s, "background-shells") {
-        return None;
-    }
-    let expanded = s.status_services.background_expanded;
-    let title = t("instanceShell.rightPanel.sections.backgroundProcesses");
-    let info = section_info_tip(
-        s,
-        "status-background-processes-info",
-        BACKGROUND_INFO_KEY,
-        t("instanceShell.rightPanel.sections.backgroundProcesses.tooltip"),
-    );
-    // Rune has no background-shells reader yet; report unavailable rather than a false empty state.
-    let body = expanded.then(|| {
-        git_panel::note(t("instanceShell.backgroundProcesses.error"), "status")
-            .key("status-background-processes-status")
-    });
-    Some(status_section(
-        "status-background-processes",
-        title,
-        expanded,
-        Some(info),
-        body,
-        screen::action(&s.input_scope, |s| {
-            s.status_services.background_expanded = !s.status_services.background_expanded;
-            close_info_tip(s, BACKGROUND_INFO_KEY);
-        }),
-    ))
 }
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
@@ -206,13 +177,75 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                                     show_empty_permissions,
                                 ))
                                 .children(super::status_usage::section(s))
-                                .children(
-                                    attached.then(|| background_processes_section(s)).flatten(),
-                                )
                                 .children(super::status_services::view(s))
                         })
                 }
             }),
         crate::chat::reading::HOVER_RIGHT_PANEL,
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::files::test_http::Http;
+    use crate::platform;
+    use rune::{Env, Runtime};
+    use rune_theme_codenomad::layout;
+
+    #[test]
+    fn status_tab_omits_background_shells_stub_and_collapses_tokens_with_summary() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.show_chat();
+            s.status_services.attach(Some(&http.backend));
+            s.status_usage.bind(&http.backend);
+            s.agent = Some(crate::agent::Ui::new(crate::agent::start(
+                http.backend.clone(),
+                s.wake.clone(),
+            )));
+
+            let render = |s: &State, cx: &mut rune::Cx<State>| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("en", || view(s, 360.0, false, false))
+                })
+            };
+            let mut rt = Runtime::new(s, render, (360.0, 640.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+
+            let elements = rt.elements();
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-tokens"))
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-session-usage"))
+            );
+            assert!(
+                !elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-background-processes")),
+                "Status tab must not render a fake background-shells load error without a reader"
+            );
+
+            rt.update(|s, tx| {
+                s.status_services.tokens_expanded = false;
+                tx.instant();
+            });
+            rt.frame(1.0);
+            let folded_a11y = rt.accessibility_json().to_string();
+            assert!(
+                !folded_a11y.contains("status-session-usage"),
+                "collapsed Tokens section must hide session usage body: {folded_a11y}"
+            );
+            assert!(
+                folded_a11y.contains("Tokens · "),
+                "collapsed Tokens header should show the inline summary: {folded_a11y}"
+            );
+        });
+    }
 }

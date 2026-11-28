@@ -256,6 +256,7 @@ pub(super) fn section(s: &State) -> Option<El> {
         s,
         "status-usage-info",
         USAGE_INFO_KEY,
+        title,
         t("providerUsage.tooltip"),
     );
     Some(super::right_panel::status_section(

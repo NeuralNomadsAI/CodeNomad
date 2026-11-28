@@ -17,7 +17,6 @@ pub(crate) struct Services {
     mcp: mcp::McpPanel,
     pub(crate) plugins: plugins::PluginsPanel,
     pub(crate) tokens_expanded: bool,
-    pub(super) background_expanded: bool,
     pub(super) open_info: Option<&'static str>,
 }
 
@@ -27,7 +26,6 @@ impl Default for Services {
             mcp: mcp::McpPanel::default(),
             plugins: plugins::PluginsPanel::default(),
             tokens_expanded: true,
-            background_expanded: true,
             open_info: None,
         }
     }
