@@ -55,25 +55,28 @@ pub fn authentication_dialog<S: 'static>(
         .children(fields)
         .children(error)
         .child(layout::action_row().children(actions));
+    let kit = crate::kit(dark);
+    let dialog = crate::tokens::apply_shadows(
+        col()
+            .key("direct-recovery-dialog")
+            .role("dialog")
+            .label(title)
+            .full_width()
+            .max_w(460.0)
+            .fill(tokens.color("surface-overlay"))
+            .child(heading(title))
+            .child(body)
+            .modal(false, |_: &mut S| {})
+            .modal_click_outside(false),
+        &kit.elevation.overlay,
+    );
     el().key("direct-recovery-layer")
         .absolute(0.0, 0.0)
         .full_width()
         .full_height()
         .center()
-        .fill(crate::kit(dark).c.scrim)
-        .child(
-            col()
-                .key("direct-recovery-dialog")
-                .role("dialog")
-                .label(title)
-                .full_width()
-                .max_w(460.0)
-                .fill(tokens.color("surface-overlay"))
-                .child(heading(title))
-                .child(body)
-                .modal(false, |_: &mut S| {})
-                .modal_click_outside(false),
-        )
+        .fill(kit.c.scrim)
+        .child(dialog)
 }
 
 pub fn modal_dialog<S: 'static>(
@@ -102,28 +105,32 @@ pub fn modal_dialog<S: 'static>(
                 .truncate(),
         )
         .child(close_button);
-    let mut dialog = col()
-        .key(key)
-        .role("dialog")
-        .label(title)
-        .full_width()
-        .max_w(520.0)
-        .fill(theme.color("surface-overlay"))
-        .border(1.0, theme.color("border-base"))
-        .child(header)
-        .child(
-            col()
-                .full_width()
-                .max_h(560.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .pad(Space::Md)
-                .separate(Space::Sm)
-                .child(body),
-        )
-        .modal_tx(true, dismiss)
-        .modal_click_outside(false);
+    let kit = crate::kit(dark);
+    let mut dialog = crate::tokens::apply_shadows(
+        col()
+            .key(key)
+            .role("dialog")
+            .label(title)
+            .full_width()
+            .max_w(520.0)
+            .fill(theme.color("surface-overlay"))
+            .border(1.0, theme.color("border-base"))
+            .child(header)
+            .child(
+                col()
+                    .full_width()
+                    .max_h(560.0)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .pad(Space::Md)
+                    .separate(Space::Sm)
+                    .child(body),
+            )
+            .modal_tx(true, dismiss)
+            .modal_click_outside(false),
+        &kit.elevation.overlay,
+    );
     if let Some(target) = focus_return {
         dialog = dialog.focus_return(target);
     }
@@ -132,7 +139,7 @@ pub fn modal_dialog<S: 'static>(
         .full_width()
         .full_height()
         .center()
-        .fill(crate::kit(dark).c.scrim)
+        .fill(kit.c.scrim)
         .child(dialog)
 }
 
@@ -204,48 +211,51 @@ pub fn output_window<S: 'static>(
                 .truncate(),
         );
     }
+    let kit = crate::kit(dark);
+    let window = crate::tokens::apply_shadows(
+        col()
+            .role("dialog")
+            .label(title)
+            .focus_return(return_focus)
+            .full_width()
+            .full_height()
+            .max_w(860.0)
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base"))
+            .child(
+                row()
+                    .full_width()
+                    .center_y()
+                    .separate(Space::Sm)
+                    .px(t.space(Space::Md).px())
+                    .py(t.space(Space::Sm).px())
+                    .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+                    .child(header)
+                    .child(actions),
+            )
+            .child(
+                col()
+                    .full_width()
+                    .remaining()
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .pad(Space::Md)
+                    .separate(Space::Sm)
+                    .child(body),
+            )
+            .modal(true, close)
+            .modal_click_outside(false),
+        &kit.elevation.overlay,
+    );
     el().key(key)
         .absolute(0.0, 0.0)
         .full_width()
         .full_height()
         .pad(Space::Lg)
         .center()
-        .fill(crate::kit(dark).c.scrim)
-        .child(
-            col()
-                .role("dialog")
-                .label(title)
-                .focus_return(return_focus)
-                .full_width()
-                .full_height()
-                .max_w(860.0)
-                .fill(t.color("surface-overlay"))
-                .border(1.0, t.color("border-base"))
-                .child(
-                    row()
-                        .full_width()
-                        .center_y()
-                        .separate(Space::Sm)
-                        .px(t.space(Space::Md).px())
-                        .py(t.space(Space::Sm).px())
-                        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-                        .child(header)
-                        .child(actions),
-                )
-                .child(
-                    col()
-                        .full_width()
-                        .remaining()
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .pad(Space::Md)
-                        .separate(Space::Sm)
-                        .child(body),
-                )
-                .modal(true, close)
-                .modal_click_outside(false),
-        )
+        .fill(kit.c.scrim)
+        .child(window)
 }
 
 pub fn log_block(content: &str) -> El {
@@ -297,12 +307,12 @@ pub fn nav<S: 'static>(
         .separate(Space::Sm)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .child(
-            el().size(26.0, 26.0)
+            el().size(24.0, 24.0)
                 .center()
                 .fill(t.color("surface-control"))
                 .a11y_hidden()
                 .child(
-                    rune::icon(&crate::shell::icons::SETTINGS, 16.0)
+                    rune::icon(&crate::shell::icons::SETTINGS, 18.0)
                         .color(t.color("text-secondary")),
                 ),
         )
@@ -316,7 +326,7 @@ pub fn nav<S: 'static>(
         sidebar = sidebar.child(
             SidebarRow::new(label)
                 .icon(section_icon(key))
-                .height(35.0)
+                .height(32.0)
                 .selected(selected)
                 .on_select(move |s, _| select(s, key))
                 .build(kit)
@@ -875,7 +885,9 @@ pub fn build_picker(control: Select, layers: &mut Vec<El>) -> El {
     let mut kit = crate::kit(dark).clone();
     kit.c.bg_base = tokens(dark).color("surface-control");
     kit.c.layer_01 = tokens(dark).color("surface-overlay");
-    control.build(&kit, layers)
+    control
+        .appearance(SelectAppearance::Field)
+        .build(&kit, layers)
 }
 
 pub fn transcript_popup<S: 'static>(

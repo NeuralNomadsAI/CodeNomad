@@ -43,10 +43,13 @@ pub enum TextRole {
     Button,
     SecondaryButton,
     Small,
+    Caption,
+    UiSmall,
     Label,
     Title,
     Heading,
     Mono,
+    MonoSmall,
 }
 #[derive(Clone, Copy)]
 pub enum MotionRole {
@@ -138,12 +141,19 @@ impl Tokens {
         }
         let size = self
             .number(match role {
-                TextRole::Small => "font-size-xs",
+                TextRole::Small | TextRole::Caption => "font-size-xs",
+                TextRole::UiSmall | TextRole::MonoSmall => "font-size-sm",
                 TextRole::Heading => "font-size-lg",
                 _ => "font-size-base",
             })
             .px();
-        let weight = self.number("font-weight-regular").px();
+        let weight = self
+            .number(if matches!(role, TextRole::Heading) {
+                "font-weight-semibold"
+            } else {
+                "font-weight-regular"
+            })
+            .px();
         let line = self
             .number(if matches!(role, TextRole::Heading) {
                 "line-height-tight"
@@ -152,11 +162,25 @@ impl Tokens {
             })
             .px();
         let style = TextStyle::new(size, weight).lh(size * line);
-        if matches!(role, TextRole::Mono) {
+        if matches!(role, TextRole::Mono | TextRole::MonoSmall) {
             style.mono()
         } else {
             style
         }
+    }
+    pub fn shadows(&self, name: &str) -> Vec<rune::Shadow> {
+        let css = if let Some(palette) = crate::palettes::active(self.dark) {
+            palette.shadow(name)
+        } else if crate::layout::source_palette() {
+            document()["product"][self.mode()]["shadows"][name]
+                .as_str()
+                .unwrap_or_else(|| panic!("No generated product shadow {name}"))
+        } else {
+            document()["shadows"][self.mode()][name]
+                .as_str()
+                .unwrap_or_else(|| panic!("No generated CSS shadow {name}"))
+        };
+        rune_kit::css::box_shadows(css, |color| color)
     }
     pub fn duration_seconds(&self, role: MotionRole) -> f32 {
         let raw = self.metric_string(
@@ -177,4 +201,11 @@ impl Tokens {
                 .expect("CSS duration")
         }
     }
+}
+
+pub(crate) fn apply_shadows(mut el: rune::El, shadows: &[rune::Shadow]) -> rune::El {
+    for &shadow in shadows {
+        el = el.box_shadow(shadow);
+    }
+    el
 }

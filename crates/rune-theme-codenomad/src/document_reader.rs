@@ -305,19 +305,13 @@ pub fn mermaid_error(dark: bool, message: &str, source: &str) -> El {
 /// Combined Mermaid element cap (`nodes + edges + subgraphs`) covering Solid's `maxEdges: 500`.
 pub(crate) const MERMAID_MAX_ITEMS: usize = 1_500;
 
-fn markdown_style(dark: bool) -> MarkdownStyle {
-    let t = tokens(dark);
-    let mut style = MarkdownStyle::from_kit(&kit(dark))
-        .body_font(font(t, "readerMarkdown"))
-        .strong_weight(t.number("font-weight-regular").px())
-        .link_underline(rune::Color::TRANSPARENT)
-        .link_hover(t.color("accent-hover"))
-        .code_block(t.color("surface-inset"), t.color("border-muted"))
-        .diagram_max_items(MERMAID_MAX_ITEMS);
-    for level in 1..=4 {
-        style = style.heading_font(level, font(t, &format!("readerHeading{level}")));
-    }
-    style
+fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
+    crate::markdown::codenomad_markdown_style(
+        &kit(dark),
+        dark,
+        tokens(dark).color("border-muted"),
+        true,
+    )
 }
 pub fn markdown<S: 'static>(
     dark: bool,
@@ -329,12 +323,13 @@ pub fn markdown<S: 'static>(
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
 ) -> El {
     Markdown::new(text)
-        .style(markdown_style(dark))
+        .style(*markdown_style(dark))
         .tasks_read_only()
         .selectable(true)
         .scroll_wide(true)
         .code_wrap(wrap)
         .code_frame(move |body, code| rune::col().w_full().child(code_header(code)).child(body))
+        .quote_frame(crate::markdown::blockquote_frame(dark))
         .on_link_tx(open)
         .images(image)
         .diagram_frame(move |diagram, _| diagram.label(diagram_label))
@@ -364,6 +359,9 @@ pub fn markdown_image_sources(text: &str) -> Vec<String> {
 }
 pub fn code_header(dark: bool, language: &str, wrap: El, copy: El) -> El {
     let t = tokens(dark);
+    let size = t.number("font-size-xs").px();
+    let line = t.number("line-height-tight").px();
+    let label_font = TextStyle::new(size, t.number("font-weight-semibold").px()).lh(size * line);
     rune::row()
         .w_full()
         .items_center()
@@ -373,7 +371,7 @@ pub fn code_header(dark: bool, language: &str, wrap: El, copy: El) -> El {
         .child(
             rune::text(language.to_uppercase())
                 .grow(1.0)
-                .text_role(TextRole::Small),
+                .font(label_font),
         )
         .child(wrap)
         .child(copy)
@@ -405,7 +403,7 @@ pub fn mermaid(dark: bool, text: &str) -> Option<El> {
     let t = tokens(dark);
     rune_kit::mermaid::render(
         text,
-        &markdown_style(dark).diagram_surface(
+        &(*markdown_style(dark)).diagram_surface(
             t.color("surface-inset"),
             rune::Color::TRANSPARENT,
             t.color("surface-inset"),

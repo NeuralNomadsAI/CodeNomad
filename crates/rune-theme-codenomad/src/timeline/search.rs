@@ -253,11 +253,13 @@ pub fn close<S: 'static>(label: &str, action: impl Fn(&mut S, &mut rune::Tx) + '
 pub fn scope_picker(key: &str, options: &[&str], label: String) -> rune_kit::Select {
     rune_kit::Select::new(key, options)
         .label(label)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .width(160.0)
         .step_closed(true)
 }
 
 pub fn build_scope(picker: rune_kit::Select, layer: &mut Vec<El>) -> El {
-    picker.build(&crate::kit(layout::dark()), layer)
+    crate::settings::build_picker(picker, layer).shrink()
 }
 
 pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S) + 'static) -> El {

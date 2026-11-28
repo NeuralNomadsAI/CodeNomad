@@ -91,6 +91,9 @@ pub fn qualification_gaps() -> &'static [Value] {
 }
 
 #[cfg(test)]
+mod source_alignment_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

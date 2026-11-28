@@ -378,18 +378,19 @@ pub fn session_worktree_picker<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
-    Select::new("session-worktree", labels)
+    let picker = Select::new("session-worktree", labels)
         .label(name)
         .placeholder(unavailable)
         .current(current)
+        .appearance(SelectAppearance::Field)
+        .width(160.0)
         .open(open)
         .disabled(disabled)
         .step_closed(true)
         .on_toggle(toggle)
         .on_close(close)
-        .on_choose(choose)
-        .build(&kit(dark()), overlays)
-        .shrink()
+        .on_choose(choose);
+    crate::settings::build_picker(picker, overlays).shrink()
 }
 
 pub fn commit_message<S: 'static>(
