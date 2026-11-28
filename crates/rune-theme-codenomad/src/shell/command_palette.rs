@@ -1,13 +1,34 @@
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole, field_kit, kit,
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, KeyEvent, ScrollSpec, Tx, col, icon, row, text};
+use rune::{Color, El, KeyEvent, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use std::rc::Rc;
 
 pub const TRIGGER: &str = "command-palette-toggle";
 pub const LIST: &str = "command-palette-list";
+
+const MODAL_MAX_WIDTH: f32 = 670.0;
+const SEARCH_ICON_SIZE: f32 = 18.0;
+
+/// Borderless input kit for the command-palette search row, matching Solid `.modal-search-input`.
+pub fn search_field_kit(dark: bool) -> rune_kit::Kit {
+    let mut k = field_kit(dark).clone();
+    k.c.bg_base = Color::TRANSPARENT;
+    k.c.surface_base = Color::TRANSPARENT;
+    k.c.border_base = Color::TRANSPARENT;
+    k.c.border_hover = Color::TRANSPARENT;
+    k.c.border_focus = Color::TRANSPARENT;
+    k.c.border_active = Color::TRANSPARENT;
+    k.c.std_border = Color::TRANSPARENT;
+    k.elevation = k.elevation.with_input(Vec::new());
+    if let Some(field) = &mut k.metrics.field {
+        field.focus_width = 0.0;
+        field.padding_x = 0.0;
+    }
+    k
+}
 
 pub fn trigger<S: 'static>(
     label: &'static str,
@@ -37,35 +58,42 @@ pub fn modal<S: 'static>(
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
     let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
-    let width = (vw - inset * 2.0).clamp(0.0, 600.0);
+    let width = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
     let left = ((vw - width) / 2.0).max(inset);
     let top = (vh * 0.12).clamp(inset, 96.0);
     let toolbar = row()
         .full_width()
         .center_y()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
+        .gap(t.space(Space::Md).px())
+        .fill(t.color("surface-field"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
         .child(
-            icon(&super::icons::SEARCH, t.length(Length::Icon).px())
+            icon(&super::icons::SEARCH, SEARCH_ICON_SIZE)
                 .color(t.color("text-muted"))
                 .a11y_hidden(),
         )
         .child(search_field.remaining())
         .child(close_control);
-    col()
+    let surface = col()
         .key("command-palette")
         .role("dialog")
         .label(title)
         .w(width)
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
+        .border_layout()
         .child(toolbar)
-        .child(list)
+        .child(list);
+    k.elevate(surface, &k.elevation.overlay)
         .pin(Some(left), Some(top), None, None)
         .on_key(on_key)
         .modal_tx(true, close)
@@ -89,8 +117,7 @@ pub fn list(title: &str, viewport_height: f32, rows: impl IntoIterator<Item = El
         .label(title)
         .full_width()
         .max_h(max_height)
-        .pad(Space::Xs)
-        .separate(Space::Xs)
+        .py(t.space(Space::Sm).px())
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -99,16 +126,23 @@ pub fn list(title: &str, viewport_height: f32, rows: impl IntoIterator<Item = El
 
 pub fn category_heading(label: &str) -> El {
     let t = tokens(layout::dark());
+    let base = t.text(TextRole::Small);
+    let style = TextStyle {
+        weight: 600.0,
+        tracking: 0.6,
+        ..base
+    };
     row()
         .full_width()
-        .px(t.space(Space::Sm).px())
+        .px(t.space(Space::Md).px())
         .pt(t.space(Space::Sm).px())
         .pb(t.space(Space::Xs).px())
         .child(
-            text(label)
-                .text_role(TextRole::Small)
+            text(label.to_uppercase())
+                .font(style)
                 .color(t.color("text-muted"))
-                .role("heading"),
+                .role("heading")
+                .label(label),
         )
 }
 
@@ -132,9 +166,13 @@ pub fn command_row<S: 'static>(
         (_, Some(binding)) if !binding.is_empty() => format!("{label} ({binding})"),
         _ => label.to_owned(),
     };
-    let mut details = col().grow(1.0).min_w(0.0).child(
+    let label_style = TextStyle {
+        weight: 600.0,
+        ..t.text(TextRole::Label)
+    };
+    let mut details = col().grow(1.0).min_w(0.0).gap(2.0).child(
         text(label)
-            .text_role(TextRole::Label)
+            .font(label_style)
             .color(t.color(if disabled {
                 "text-muted"
             } else {
@@ -147,7 +185,7 @@ pub fn command_row<S: 'static>(
         details = details.child(
             text(desc)
                 .text_role(TextRole::Small)
-                .color(t.color("text-muted"))
+                .color(t.color("text-secondary"))
                 .truncate()
                 .a11y_hidden(),
         );
@@ -170,13 +208,14 @@ pub fn command_row<S: 'static>(
         .label(accessible)
         .full_width()
         .center_y()
-        .pad(Space::Sm)
-        .separate(Space::Sm)
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
+        .gap(t.space(Space::Sm).px())
         .focus_selected(selected)
         .fill(if selected {
-            t.color("menu-item-selected-bg")
+            t.color("selection-highlight-bg")
         } else {
-            rune::Color::TRANSPARENT
+            Color::TRANSPARENT
         })
         .child(details)
         .children(badge);

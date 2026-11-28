@@ -114,7 +114,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         items.push(static_item(
             "new-instance",
             t("commands.newInstance.label"),
-            None,
+            Some(t("commands.newInstance.description")),
             t("commands.newInstance.keywords"),
             Category::Instance,
             Some("new-instance"),
@@ -132,7 +132,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         items.push(static_item(
             "new-temporary-instance",
             t("commands.newTemporaryInstance.label"),
-            None,
+            Some(t("commands.newTemporaryInstance.description")),
             t("commands.newTemporaryInstance.keywords"),
             Category::Instance,
             Some("new-temporary-instance"),

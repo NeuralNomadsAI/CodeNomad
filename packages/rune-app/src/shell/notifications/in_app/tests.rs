@@ -414,3 +414,80 @@ fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
         rt.wake_deadline()
     );
 }
+
+#[test]
+fn empty_history_hides_bulk_actions_and_keeps_settings_gear_while_non_empty_exposes_clear_all() {
+    let mut s = crate::init();
+    crate::settings::notification_fixture(&s);
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (bx, by) = rt.find(theme::ANCHOR).expect("bell toggle");
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.notifications.in_app.opened);
+    assert!(
+        rt.find("notification-history-mark-all-read").is_none()
+            && rt.find("notification-history-clear-all").is_none(),
+        "empty notification history must hide Mark all read and Clear all"
+    );
+    assert!(
+        rt.find("notification-history-settings").is_some(),
+        "notification history toolbar must expose the Settings gear button even when empty"
+    );
+    assert!(
+        rt.find("notification-history-empty").is_some(),
+        "empty notification history must render the empty state"
+    );
+
+    // Push a notification into history: bulk actions appear and Clear all empties + hides them again.
+    rt.update(|s, _| {
+        s.notifications.in_app.push(
+            "Project",
+            "Build finished",
+            None,
+            &Route {
+                screen: false,
+                history: true,
+                system: false,
+            },
+            BubbleOptions::Default,
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        rt.find("notification-history-mark-all-read").is_some()
+            && rt.find("notification-history-clear-all").is_some()
+            && rt.find("notification-history-settings").is_some(),
+        "non-empty notification history must expose Mark all read, Clear all, and Settings"
+    );
+    let (cx, cy) = rt
+        .find("notification-history-clear-all")
+        .expect("clear-all button");
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.notifications.in_app.history.is_empty());
+    assert!(
+        rt.find("notification-history-mark-all-read").is_none()
+            && rt.find("notification-history-clear-all").is_none()
+            && rt.find("notification-history-empty").is_some(),
+        "clearing all notifications must return to empty state and hide bulk actions"
+    );
+
+    let (sx, sy) = rt
+        .find("notification-history-settings")
+        .expect("settings gear button");
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(!rt.state.notifications.in_app.opened);
+}

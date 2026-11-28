@@ -1,7 +1,10 @@
 use super::{Target, activate_notice};
 use crate::{State, settings::notification_routing::Route, strings::t};
-use rune::{El, Tx, text};
-use rune_theme_codenomad::{layout, shell::notices as theme};
+use rune::{El, Tx};
+use rune_theme_codenomad::{
+    layout,
+    shell::{icons, notices as theme},
+};
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 
 const HISTORY: usize = 50;
@@ -306,35 +309,60 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
         );
     }
     if inbox.opened {
-        let toolbar = layout::action_row()
-            .child(layout::button(
-                t("toastHistory.markAllRead"),
-                inbox.unread() == 0,
-                |s: &mut State| {
-                    s.notifications
-                        .in_app
-                        .history
-                        .iter_mut()
-                        .for_each(|(_, read)| *read = true);
-                },
-            ))
-            .child(layout::button(
+        let empty = inbox.history.is_empty();
+        let unread_count = inbox.unread();
+        let unread = (unread_count > 0).then(|| {
+            let count = unread_count.to_string();
+            let aria = t("toastHistory.unread").replace("{count}", &count);
+            (count, aria)
+        });
+        let mut toolbar = Vec::new();
+        if !empty {
+            toolbar.push(
+                layout::button(
+                    t("toastHistory.markAllRead"),
+                    unread_count == 0,
+                    |s: &mut State| {
+                        s.notifications
+                            .in_app
+                            .history
+                            .iter_mut()
+                            .for_each(|(_, read)| *read = true);
+                    },
+                )
+                .key("notification-history-mark-all-read"),
+            );
+            toolbar.push(theme::toolbar_icon_button(
+                "notification-history-clear-all",
+                &icons::TRASH,
                 t("toastHistory.clearAll"),
-                inbox.history.is_empty(),
-                |s: &mut State| {
+                true,
+                |s: &mut State, _| {
                     s.notifications.in_app.history.clear();
                 },
             ));
+        }
+        toolbar.push(theme::toolbar_icon_button(
+            "notification-history-settings",
+            &icons::SETTINGS,
+            t("toastHistory.viewSettings"),
+            false,
+            |s: &mut State, tx| {
+                close(s, tx);
+                crate::settings::open_preferences(s);
+            },
+        ));
         let mut rows: Vec<_> = inbox
             .history
             .iter()
             .map(|(record, read)| card(s, record, Some(*read), inbox.viewport.1))
             .collect();
-        if rows.is_empty() {
-            rows.push(text(t("toastHistory.empty")));
+        if empty {
+            rows.push(theme::empty_state(t("toastHistory.empty")));
         }
         output.push(theme::history(
             t("toastHistory.title"),
+            unread,
             crate::window_control::close_button(
                 &inbox.close_control,
                 "notification-history-close",
@@ -345,6 +373,7 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
             ),
             toolbar,
             rows,
+            empty,
             inbox.viewport,
             close,
         ));
