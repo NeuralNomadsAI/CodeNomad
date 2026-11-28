@@ -31,6 +31,7 @@ pub fn wrap_button<S: 'static>(
             "surface-canvas"
         }))
         .border(outline, t.color("border-base"))
+        .border_layout()
         .focus_ring(
             outline,
             t.metric("windowIconFocus", "outlineOffset").px(),
@@ -45,11 +46,11 @@ pub fn wrap_button<S: 'static>(
                 }))
                 .a11y_hidden(),
         )
-        .hover(if active {
-            t.color("icon-toggle-active-bg").alpha(0.15)
+        .hover(t.color(if active {
+            "icon-toggle-active-bg"
         } else {
-            t.color("surface-hover")
-        })
+            "surface-hover"
+        }))
         .on_key(move |s: &mut S, key, tx| {
             if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                 return false;

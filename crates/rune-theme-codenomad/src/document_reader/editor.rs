@@ -1,6 +1,6 @@
 use super::*;
 use rune::{TextEdit, Tx};
-use rune_kit::{ButtonVariant, ControlSize, IconButton, IconButtonVariant, TextArea};
+use rune_kit::{ButtonVariant, TextArea};
 use std::sync::OnceLock;
 
 mod anchor;
@@ -128,24 +128,53 @@ pub fn save<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    k.c.bg_button_neutral = t.color("surface-canvas");
-    k.c.hover = t.color("surface-hover");
-    k.c.pressed = t.color("surface-hover");
-    k.c.text_base = t.color("icon-button-color");
-    let button = IconButton::new(&SAVE)
-        .variant(IconButtonVariant::Neutral)
-        .control_size(ControlSize::Small)
-        .label(label)
-        .help(label)
-        .disabled(disabled)
-        .on_press_tx(press);
-    let button = if shortcut.is_empty() {
-        button
+    let side = t.length(Length::IconButton).px();
+    let border = t.metric("gitContext", "borderBottomWidth").px();
+    let outline = t.metric("windowIconFocus", "outlineWidth").px();
+    let help = if shortcut.is_empty() {
+        label.to_owned()
     } else {
-        button.shortcut(shortcut)
+        format!("{label} ({shortcut})")
     };
-    button.build(&k)
+    let button = rune::row()
+        .size(side, side)
+        .center()
+        .role("button")
+        .label(label)
+        .help(help)
+        .focusable(!disabled)
+        .disabled(disabled)
+        .fill(t.color("surface-canvas"))
+        .border(border, t.color("border-base"))
+        .border_layout()
+        .focus_ring(
+            outline,
+            t.metric("windowIconFocus", "outlineOffset").px(),
+            t.color("focus-ring-color"),
+        )
+        .child(
+            rune::icon(&SAVE, t.length(Length::Icon).px())
+                .color(t.color("icon-button-color"))
+                .a11y_hidden(),
+        );
+    if disabled {
+        button.opacity(0.55)
+    } else {
+        let press = std::rc::Rc::new(press);
+        let enter = press.clone();
+        button
+            .hover(t.color("surface-hover"))
+            .on_press_tx(move |s, tx| press(s, tx))
+            .on_key(move |s: &mut S, key, tx| {
+                if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
+                    return false;
+                }
+                if !tx.key_repeat() {
+                    enter(s, tx);
+                }
+                true
+            })
+    }
 }
 
 pub fn confirmation<S: 'static>(

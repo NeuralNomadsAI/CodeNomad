@@ -103,16 +103,19 @@ fn commit_box(s: &State, ui: &Ui) -> El {
         let actions = ui.changes.action_rows(section);
         if let Some(first) = actions.first() {
             let target = first.id.clone();
-            let name = if actions.len() == 1 {
-                format!("{} · {}", stage_label(section), target.path)
+            let (action_label, single_path) = if actions.len() == 1 {
+                (stage_label(section).to_owned(), Some(target.path.clone()))
             } else {
-                numbered(
-                    if section == Section::Staged {
-                        "instanceShell.gitChanges.actions.unstageSelected"
-                    } else {
-                        "instanceShell.gitChanges.actions.stageSelected"
-                    },
-                    actions.len(),
+                (
+                    numbered(
+                        if section == Section::Staged {
+                            "instanceShell.gitChanges.actions.unstageSelected"
+                        } else {
+                            "instanceShell.gitChanges.actions.stageSelected"
+                        },
+                        actions.len(),
+                    ),
+                    None,
                 )
             };
             let help = actions
@@ -121,8 +124,9 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 .collect::<Vec<_>>()
                 .join("\n");
             group = group.child(
-                theme::panel_more_button(
-                    name,
+                theme::stage_action_button(
+                    action_label,
+                    single_path.as_deref(),
                     Some(help),
                     !ui.can_change_index(),
                     handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),

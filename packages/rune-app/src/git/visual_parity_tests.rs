@@ -345,7 +345,33 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
                 "{bulk_key} must span full section width (got {})",
                 bulk.rect[2]
             );
+            assert_eq!(
+                bulk.fill,
+                kit(dark).c.page,
+                "{bulk_key} must sit on --surface-canvas in dark={dark}"
+            );
+            assert_eq!(
+                bulk.border_color,
+                Some(kit(dark).c.border_base),
+                "{bulk_key} must carry 1px --border-base in dark={dark}"
+            );
         }
+        assert!(
+            elements.iter().any(|el| {
+                el.key.as_deref() == Some("git-stage-action-verb")
+                    && el.text_color == Some(kit(dark).c.text_base)
+            }),
+            "bulk stage/unstage verb must use primary text ink in dark={dark}"
+        );
+        assert!(
+            elements.iter().any(|el| {
+                el.key.as_deref() == Some("git-stage-action-path")
+                    && el.text_color.is_some_and(|ink| {
+                        ink != kit(dark).c.text_base && ink != kit(dark).c.text_muted
+                    })
+            }),
+            "single-file stage/unstage path must use accented ink distinct from body/muted in dark={dark}"
+        );
 
         let tree = rt.accessibility_json();
         assert!(find_node(&tree, "git-commit-box").is_some());

@@ -29,10 +29,18 @@ pub fn view<S: 'static>(
     get_mut: impl Fn(&mut S) -> &mut DiffState + 'static,
     comment: Option<LineAction<S>>,
 ) -> El {
-    let view = rune_kit::diff::DiffView::new(get, get_mut).key(key);
+    let k = kit(dark());
+    let code_font = rune::TextStyle {
+        size: 12.0,
+        line_height: 18.0,
+        ..k.ty.mono
+    };
+    let view = rune_kit::diff::DiffView::new(get, get_mut)
+        .key(key)
+        .code_font(code_font);
     let view = match comment {
         Some(comment) => view.on_comment(move |s, lines, tx| comment(s, lines, tx)),
         None => view,
     };
-    view.build(state, &kit(dark()))
+    view.build(state, &k)
 }

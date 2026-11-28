@@ -310,9 +310,22 @@ fn markdown_style(dark: bool) -> MarkdownStyle {
     let mut style = MarkdownStyle::from_kit(&kit(dark))
         .body_font(font(t, "readerMarkdown"))
         .strong_weight(t.number("font-weight-regular").px())
+        // Match Solid `.markdown-body`: list markers and H4+ inherit primary text ink,
+        // and unordered lists render outside CSS discs with 1.5 rem (24 px) indent.
+        .muted(t.color("text-primary"))
+        .list(24.0, 4.0)
+        .list_markers_outside(true)
+        .link(t.color("accent-primary"))
         .link_underline(rune::Color::TRANSPARENT)
         .link_hover(t.color("accent-hover"))
-        .code_block(t.color("surface-inset"), t.color("border-muted"))
+        .inline_code_bg(t.color("surface-muted"))
+        .inline_code_text(t.color("text-primary"))
+        .code_block(t.color("surface-inset"), t.color("border-base"))
+        .code_block_radius(0.0)
+        .code_block_text(t.color("text-primary"))
+        .plain_code_text(t.color("text-primary"))
+        .quote(t.color("border-base"), 3.0, 12.0, t.color("text-secondary"))
+        .rule(t.color("border-base"))
         .diagram_max_items(MERMAID_MAX_ITEMS);
     for level in 1..=4 {
         style = style.heading_font(level, font(t, &format!("readerHeading{level}")));

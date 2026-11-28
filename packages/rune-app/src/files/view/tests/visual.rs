@@ -76,6 +76,18 @@ fn reader_uses_product_palette_and_compact_named_actions() {
             let wrap = find("file-wrap");
             assert!(close.rect[0] > wrap.rect[0]);
             assert_eq!(close.label.as_deref(), Some("Back to conversation"));
+            assert_eq!(
+                close.rect[2], wrap.rect[2],
+                "file-close and file-wrap must share square header icon width"
+            );
+            assert_eq!(
+                close.rect[3], wrap.rect[3],
+                "file-close and file-wrap must share square header icon height"
+            );
+            assert!(
+                close.border_color.is_some() && close.border_color == wrap.border_color,
+                "file-close and file-wrap must share 1px border-base treatment"
+            );
             assert!(wrap.text.as_ref().is_none_or(String::is_empty));
             let gutter = find("file-line-numbers");
             let source = nodes
