@@ -17,6 +17,7 @@ pub struct Owner {
     pub picker: super::picker::Picker,
     pub menu: rune_theme_codenomad::action_menu::State<State>,
     pub shell_mode: bool,
+    pub(super) thinking_picker: Option<usize>,
     pub(super) draft_was_empty: std::cell::Cell<bool>,
     sending: Option<PendingSend>,
     pub send_error: bool,
@@ -38,6 +39,7 @@ impl Default for Owner {
             picker: Default::default(),
             menu: Default::default(),
             shell_mode: false,
+            thinking_picker: None,
             draft_was_empty: std::cell::Cell::new(true),
             sending: None,
             send_error: false,
@@ -72,6 +74,7 @@ impl Owner {
         self.sending.as_ref().is_some_and(|send| !send.recallable)
     }
     pub(crate) fn exit_shell_mode(&mut self) {
+        self.thinking_picker = None;
         if self.shell_mode {
             self.shell_mode = false;
             self.mark_edited();
@@ -79,6 +82,7 @@ impl Owner {
     }
     pub(crate) fn on_tab_stash(&mut self) {
         self.shell_mode = false;
+        self.thinking_picker = None;
         if let Some(send) = &mut self.sending {
             send.stashed = true;
         }

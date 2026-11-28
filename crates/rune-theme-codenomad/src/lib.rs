@@ -7,6 +7,7 @@ pub mod ansi;
 pub mod attachment;
 pub mod catalogue;
 pub mod clipboard;
+pub mod composer;
 pub mod document_reader;
 pub mod empty_state;
 pub mod file_row_actions;

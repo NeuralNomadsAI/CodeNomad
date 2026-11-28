@@ -1,12 +1,12 @@
 use super::{can_send, picker::Item, send};
 use crate::{Phase, State, platform, screen, strings::t};
-use rune::{El, Key, KeyEvent, Tx, col};
+use rune::{El, Key, KeyEvent, Tx};
 use rune_theme_codenomad::{
-    Space, attachment, catalogue, form_controls,
+    attachment, catalogue,
+    composer::{self as theme_composer, Selector},
+    form_controls,
     git_panel::{self, ButtonLook},
-    kit,
-    layout::{self, Layout},
-    settings as theme_settings, shell,
+    kit, layout, shell,
     timeline::{icons as timeline_icons, search as timeline_search},
     workspace_tree::{self, icons as tree_icons},
 };
@@ -26,6 +26,220 @@ fn enter_activate(action: Action) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> 
     }
 }
 
+fn base_model_key(reference: &serde_json::Value) -> Option<(&str, &str)> {
+    Some((
+        reference.get("providerID")?.as_str()?,
+        reference.get("id")?.as_str()?,
+    ))
+}
+
+fn model_variant(reference: &serde_json::Value) -> Option<&str> {
+    reference
+        .get("variant")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.is_empty())
+}
+
+fn short_model_name(label: &str) -> &str {
+    let mut parts = label.split(" · ");
+    let first = parts.next().unwrap_or(label);
+    match (parts.next(), parts.next()) {
+        (Some(name), _) if !name.is_empty() => name,
+        _ => first,
+    }
+}
+
+fn thinking_variants(
+    agent: &crate::agent::Ui,
+) -> Vec<(Option<String>, String, Option<serde_json::Value>)> {
+    let mut default_entry: Option<(Option<String>, String, Option<serde_json::Value>)> = None;
+    let mut named: Vec<(Option<String>, String, Option<serde_json::Value>)> = Vec::new();
+    if let Some((provider_id, model_id)) = agent.current.as_ref().and_then(base_model_key) {
+        for model in &agent.models {
+            if base_model_key(&model.reference) != Some((provider_id, model_id)) {
+                continue;
+            }
+            match model_variant(&model.reference) {
+                None => {
+                    if default_entry.is_none() {
+                        default_entry = Some((
+                            None,
+                            t("thinkingSelector.variant.default").to_owned(),
+                            Some(model.reference.clone()),
+                        ));
+                    }
+                }
+                Some(variant) => {
+                    if !named
+                        .iter()
+                        .any(|(existing, _, _)| existing.as_deref() == Some(variant))
+                    {
+                        named.push((
+                            Some(variant.to_owned()),
+                            variant.to_owned(),
+                            Some(model.reference.clone()),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(named.len() + 1);
+    out.push(
+        default_entry
+            .unwrap_or_else(|| (None, t("thinkingSelector.variant.default").to_owned(), None)),
+    );
+    out.extend(named);
+    out
+}
+
+fn active_variant_index(
+    agent: &crate::agent::Ui,
+    variants: &[(Option<String>, String, Option<serde_json::Value>)],
+) -> usize {
+    let current = agent.current.as_ref().and_then(model_variant);
+    variants
+        .iter()
+        .position(|(variant, _, _)| variant.as_deref() == current)
+        .unwrap_or(0)
+}
+
+fn thinking_can_open(s: &State) -> bool {
+    !s.composer.shell_mode
+        && s.phase == Phase::Ready
+        && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
+}
+
+pub(super) fn thinking_menu_eligible(s: &State) -> bool {
+    thinking_can_open(s) && s.agent.as_ref().is_some_and(|agent| !agent.picker)
+}
+
+fn thinking_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Tab
+        && !(event.mods.alt || event.mods.ctrl || event.mods.cmd || event.mods.logo)
+    {
+        s.composer.thinking_picker = None;
+        return false;
+    }
+    if event.mods != rune::Mods::default() {
+        return false;
+    }
+    if !thinking_can_open(s) {
+        s.composer.thinking_picker = None;
+        return false;
+    }
+    let Some(agent) = s.agent.as_ref() else {
+        return false;
+    };
+    let variants = thinking_variants(agent);
+    let len = variants.len();
+    let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
+    match s.composer.thinking_picker {
+        None => {
+            if matches!(event.key, Key::Enter | Key::Down | Key::Up) || is_space {
+                if !tx.key_repeat() {
+                    let initial = active_variant_index(agent, &variants);
+                    s.composer.thinking_picker = Some(initial);
+                    if let Some(agent) = s.agent.as_mut() {
+                        agent.picker = false;
+                    }
+                }
+                return true;
+            }
+            false
+        }
+        Some(active) => {
+            let current = active.min(len - 1);
+            match event.key {
+                Key::Down => {
+                    s.composer.thinking_picker = Some((current + 1) % len);
+                    true
+                }
+                Key::Up => {
+                    s.composer.thinking_picker = Some((current + len - 1) % len);
+                    true
+                }
+                Key::Home => {
+                    s.composer.thinking_picker = Some(0);
+                    true
+                }
+                Key::End => {
+                    s.composer.thinking_picker = Some(len - 1);
+                    true
+                }
+                Key::Escape => {
+                    if !tx.key_repeat() {
+                        s.composer.thinking_picker = None;
+                        tx.focus("composer-thinking-selector", true);
+                    }
+                    true
+                }
+                Key::Enter => commit_thinking_variant(s, variants[current].2.clone(), tx),
+                _ if is_space => commit_thinking_variant(s, variants[current].2.clone(), tx),
+                _ => false,
+            }
+        }
+    }
+}
+
+fn commit_thinking_variant(s: &mut State, chosen: Option<serde_json::Value>, tx: &mut Tx) -> bool {
+    if !tx.key_repeat() {
+        s.composer.thinking_picker = None;
+        if let Some(reference) = chosen
+            && let Some(agent) = s.agent.as_mut()
+        {
+            agent.choose_model(reference);
+        }
+        tx.focus("composer-thinking-selector", true);
+    }
+    true
+}
+
+fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
+    let locale = crate::strings::locale();
+    let current = agent.current.as_ref();
+    let matched = current.and_then(|cur| {
+        agent
+            .models
+            .iter()
+            .find(|model| &model.reference == cur)
+            .or_else(|| {
+                let key = base_model_key(cur)?;
+                agent
+                    .models
+                    .iter()
+                    .find(|model| base_model_key(&model.reference) == Some(key))
+            })
+    });
+    let value = matched
+        .map(|model| short_model_name(&model.label).to_owned())
+        .or_else(|| {
+            current
+                .and_then(|cur| cur.get("id"))
+                .and_then(|id| id.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| t("modelSelector.none").to_owned());
+    let primary = catalogue::format(
+        locale,
+        "modelSelector.trigger.primary",
+        &[("model", value.as_str())],
+    );
+    let aria = match current.and_then(base_model_key) {
+        Some((provider, id)) if !provider.is_empty() && !id.is_empty() => catalogue::format(
+            locale,
+            "modelSelector.trigger.ariaLabel",
+            &[
+                ("model", value.as_str()),
+                ("provider", provider),
+                ("id", id),
+            ],
+        ),
+        _ => primary.clone(),
+    };
+    (value, aria, primary)
+}
+
 pub fn view(
     s: &State,
     bounds: rune_theme_codenomad::interruption::SessionLayout,
@@ -34,54 +248,139 @@ pub fn view(
     more: El,
 ) -> El {
     let scope = s.input_scope.clone();
-    let stop = s.phase == Phase::Streaming && s.agent.is_some();
+    let locale = crate::strings::locale();
+    let compact = s.shell.width() < theme_composer::COMPACT_PADDING_BREAKPOINT;
     let editor = editor(s, bounds, caret_pins);
     let retry = s.reader.as_ref().is_some_and(|reader| reader.can_retry());
-    let mut actions = layout::action_row()
-        .key("composer-footer")
-        .children(worktree)
-        .children(
-            crate::git::placement_hold(s)
-                .is_some_and(|hold| hold.answered)
-                .then(|| {
-                    crate::components::button_tx(
-                        "placement-retry",
-                        t("sessionList.loadError.retry"),
-                        s.screen.launcher().is_some_and(|launcher| launcher.pending),
-                        screen::action_tx(&scope, |s, _| crate::launcher::placement::retry(s)),
-                    )
-                }),
-        )
-        .children(
-            (s.can_older || retry || s.history_error && s.phase != Phase::Failed).then(|| {
-                shell::older_button(
-                    t(if s.paging {
-                        "rune.loading"
-                    } else if s.history_error {
-                        "sessionList.loadError.retry"
-                    } else {
-                        "rune.older"
-                    }),
-                    s.paging
-                        || s.phase == Phase::Failed
-                        || !retry && (s.phase.reconnecting() || s.stream_offline),
-                    screen::action_tx(
-                        &scope,
-                        if retry {
-                            crate::chat::reader::retry
-                        } else {
-                            crate::request_older
-                        },
-                    ),
-                )
+
+    let mut context = theme_composer::context_row();
+    let mut has_context = false;
+    if let Some(worktree) = worktree {
+        context = context.child(theme_composer::context_worktree_slot(worktree, compact));
+        has_context = true;
+    }
+    if let Some(agent) = s.agent.as_ref() {
+        let (model_value, model_aria, model_help) = current_model_labels(agent);
+        if has_context {
+            context = context.child(theme_composer::context_divider());
+        }
+        context = context.child(theme_composer::selector_trigger(
+            Selector {
+                key: "composer-model-selector",
+                role: "button",
+                aria_label: model_aria,
+                help: &model_help,
+                value: &model_value,
+                open: agent.picker,
+                disabled: agent.busy,
+                weight: 1.4,
+                compact,
+            },
+            screen::action_tx(&scope, |s, _| {
+                s.composer.thinking_picker = None;
+                if let Some(agent) = s.agent.as_mut() {
+                    agent.toggle_picker();
+                }
             }),
+        ));
+        has_context = true;
+
+        let active_variant = agent
+            .current
+            .as_ref()
+            .and_then(model_variant)
+            .unwrap_or(t("thinkingSelector.variant.default"));
+        let thinking_full = catalogue::format(
+            locale,
+            "thinkingSelector.label",
+            &[("variant", active_variant)],
         );
+        let thinking_disabled =
+            agent.model_locked() || s.phase != Phase::Ready || s.composer.shell_mode;
+        let thinking_open =
+            s.composer.thinking_picker.is_some() && !thinking_disabled && !agent.picker;
+        let key_scope = scope.clone();
+        context = context.child(theme_composer::context_divider()).child(
+            theme_composer::selector_trigger_with_keys(
+                Selector {
+                    key: "composer-thinking-selector",
+                    role: "combobox",
+                    aria_label: thinking_full.clone(),
+                    help: &thinking_full,
+                    value: active_variant,
+                    open: thinking_open,
+                    disabled: thinking_disabled,
+                    weight: 1.0,
+                    compact,
+                },
+                screen::action_tx(&scope, |s, tx| {
+                    if !thinking_can_open(s) {
+                        s.composer.thinking_picker = None;
+                        return;
+                    }
+                    if s.composer.thinking_picker.is_some() {
+                        s.composer.thinking_picker = None;
+                    } else if let Some(agent) = s.agent.as_mut() {
+                        let variants = thinking_variants(agent);
+                        let initial = active_variant_index(agent, &variants);
+                        agent.picker = false;
+                        s.composer.thinking_picker = Some(initial);
+                        tx.focus("composer-thinking-selector", false);
+                    }
+                }),
+                move |s: &mut State, event, tx| {
+                    s.current_scope(&key_scope) && thinking_selector_key(s, event, tx)
+                },
+            ),
+        );
+    }
+    if crate::git::placement_hold(s).is_some_and(|hold| hold.answered) {
+        if has_context {
+            context = context.child(theme_composer::context_divider());
+        }
+        context = context.child(crate::components::button_tx(
+            "placement-retry",
+            t("sessionList.loadError.retry"),
+            s.screen.launcher().is_some_and(|launcher| launcher.pending),
+            screen::action_tx(&scope, |s, _| crate::launcher::placement::retry(s)),
+        ));
+        has_context = true;
+    }
+    if s.can_older || retry || s.history_error && s.phase != Phase::Failed {
+        if has_context {
+            context = context.child(theme_composer::context_divider());
+        }
+        context = context.child(shell::older_button(
+            t(if s.paging {
+                "rune.loading"
+            } else if s.history_error {
+                "sessionList.loadError.retry"
+            } else {
+                "rune.older"
+            }),
+            s.paging
+                || s.phase == Phase::Failed
+                || !retry && (s.phase.reconnecting() || s.stream_offline),
+            screen::action_tx(
+                &scope,
+                if retry {
+                    crate::chat::reader::retry
+                } else {
+                    crate::request_older
+                },
+            ),
+        ));
+        has_context = true;
+    }
     if !s.composer.shell_mode && s.composer.picker.command_unavailable(&s.draft.text) {
         let refresh: Action = Rc::new(screen::action_tx(&scope, |s, _| {
             s.composer.picker.refresh_commands(&s.reads, &s.wake);
         }));
         let click = refresh.clone();
-        actions = actions.child(
+        if has_context {
+            context = context.child(theme_composer::context_divider());
+        }
+        context = context.child(
             git_panel::button(
                 t("rune.refresh"),
                 ButtonLook::WithIcon(&git_panel::REFRESH_CW),
@@ -92,9 +391,13 @@ pub fn view(
             .help(t("rune.refresh"))
             .on_key(enter_activate(refresh)),
         );
+        has_context = true;
     }
     if s.composer.attachments_missing {
-        actions = actions.child(
+        if has_context {
+            context = context.child(theme_composer::context_divider());
+        }
+        context = context.child(
             layout::button_tx(
                 t("rune.attachments_keep_text"),
                 false,
@@ -111,30 +414,24 @@ pub fn view(
             .description_static(t("rune.attachments_missing")),
         );
     }
-    actions = actions.child(shell::spacer());
-    if s.composer.device.busy() {
-        actions = actions.child(
-            attachment::status_badge(t("promptInput.attachFiles.reading"))
-                .key("composer-reading-files"),
-        );
-    }
-    actions = actions.child(more);
-    if stop {
-        actions = actions.child(
-            layout::button(
-                t("rune.stop"),
-                s.agent.as_ref().is_some_and(|a| a.stopping),
-                screen::action(&scope, |s| {
-                    if let Some(agent) = &mut s.agent {
-                        agent.stop();
-                    }
-                }),
-            )
-            .key("composer-stop")
-            .description_static(t("promptInput.stopSession.ariaLabel"))
-            .help(t("promptInput.stopSession.title")),
-        );
-    }
+
+    let reading_badge = s.composer.device.busy().then(|| {
+        attachment::status_badge(t("promptInput.attachFiles.reading")).key("composer-reading-files")
+    });
+    let stop_active = s.phase == Phase::Streaming && s.agent.is_some();
+    let stop_disabled = !stop_active || s.agent.as_ref().is_some_and(|agent| agent.stopping);
+    let stop_button = theme_composer::stop_button(
+        t("rune.stop"),
+        t("promptInput.stopSession.ariaLabel"),
+        t("promptInput.stopSession.title"),
+        stop_disabled,
+        screen::action_tx(&scope, |s, _| {
+            if let Some(agent) = &mut s.agent {
+                agent.stop();
+            }
+        }),
+    );
+
     let send_aria = t(
         if !s.composer.shell_mode && s.phase.running() && crate::settings::queues_follow_ups(s) {
             "promptInput.send.queueAriaLabel"
@@ -143,42 +440,25 @@ pub fn view(
         },
     );
     let send_disabled = !can_send(s);
-    let send_button = if s.composer.shell_mode {
-        layout::shell_send_button_tx(
-            t("promptInput.overlay.send"),
-            t("promptInput.send.ariaLabel"),
-            send_disabled,
-            screen::action_tx(&scope, super::actions::send_button),
-        )
+    let (send_label, send_description) = if s.composer.shell_mode {
+        (t("promptInput.send.ariaLabel"), None)
     } else {
-        let send_action: Action = Rc::new(screen::action_tx(&scope, super::actions::send_button));
-        let click = send_action.clone();
-        let button = theme_settings::primary_action_tx(
-            t("promptInput.overlay.send"),
-            send_disabled,
-            move |s, tx| click(s, tx),
-        )
-        .description_static(send_aria);
-        if send_disabled {
-            button
-        } else {
-            button.on_key(enter_activate(send_action))
-        }
-    }
-    .key("send")
-    .help(crate::settings::with_shortcut_label(
-        s,
-        send_aria,
-        super::shortcuts::Action::Send.id(),
-    ));
-    actions = actions.child(send_button);
-    let mut body = col()
-        .key("session-composer")
-        .role("group")
-        .label(t("rune.prompt"))
-        .full_width()
-        .pad(Space::Md)
-        .separate(Space::Sm)
+        (t("promptInput.overlay.send"), Some(send_aria))
+    };
+    let send_button = theme_composer::send_button(
+        send_label,
+        send_description,
+        crate::settings::with_shortcut_label(s, send_aria, super::shortcuts::Action::Send.id()),
+        s.composer.shell_mode,
+        send_disabled,
+        screen::action_tx(&scope, super::actions::send_button),
+    );
+    let footer = theme_composer::footer_bar(
+        context,
+        theme_composer::trailing_actions(reading_badge, more, stop_button, send_button),
+    );
+
+    let mut body = theme_composer::container(t("rune.prompt"))
         .children(crate::shell::status_permissions::confirmation(s));
     let pasted = std::cell::OnceCell::new();
     let mut attachments = s
@@ -201,8 +481,7 @@ pub fn view(
         })
         .peekable();
     if attachments.peek().is_some() {
-        let locale = crate::strings::locale();
-        let mut chips = layout::action_row().key("composer-attachments");
+        let mut chips = theme_composer::attachments_bar();
         for (index, item) in attachments {
             use super::draft::Attachment;
             let (label, glyph, kind_description) = match item {
@@ -294,31 +573,39 @@ pub fn view(
             }
             chips = chips.child(chip);
         }
-        body = body.child(chips);
+        body = body.child(theme_composer::attachments_section(chips));
     }
-    body.child(col().content_direction().child(editor))
-        .child(actions)
-        .children(
-            s.composer
-                .device
-                .notice
-                .as_ref()
-                .map(|notice| form_controls::field_error("composer-device-notice", notice)),
-        )
+    body.child(theme_composer::editor_slot(editor))
+        .child(footer)
+        .children(s.composer.device.notice.as_ref().map(|notice| {
+            theme_composer::notice_slot(
+                "composer-device-notice-slot",
+                form_controls::field_error("composer-device-notice", notice),
+            )
+        }))
         .children(s.composer.attachments_missing.then(|| {
-            form_controls::field_error(
-                "composer-attachments-missing",
-                t("rune.attachments_missing"),
+            theme_composer::notice_slot(
+                "composer-attachments-missing-slot",
+                form_controls::field_error(
+                    "composer-attachments-missing",
+                    t("rune.attachments_missing"),
+                ),
             )
         }))
         .children(s.composer.send_error.then(|| {
-            form_controls::field_error("composer-send-error", t("promptInput.send.errorTitle"))
+            theme_composer::notice_slot(
+                "composer-send-error-slot",
+                form_controls::field_error("composer-send-error", t("promptInput.send.errorTitle")),
+            )
         }))
         .children(
             (s.composer.unconfirmed_id().is_some() || super::actions::command_held(s)).then(|| {
-                form_controls::field_error(
-                    "composer-unconfirmed-notice",
-                    t("missionsPanel.action.requestUpdateUncertain"),
+                theme_composer::notice_slot(
+                    "composer-unconfirmed-notice-slot",
+                    form_controls::field_error(
+                        "composer-unconfirmed-notice",
+                        t("missionsPanel.action.requestUpdateUncertain"),
+                    ),
                 )
             }),
         )
@@ -446,11 +733,63 @@ fn editor(
 }
 
 pub fn overlays(s: &State, layer: &mut Vec<El>) {
+    let scope = s.input_scope.clone();
+    if let Some(highlighted) = s.composer.thinking_picker
+        && thinking_menu_eligible(s)
+        && let Some(agent) = s.agent.as_ref()
+    {
+        let variants = thinking_variants(agent);
+        let locale = crate::strings::locale();
+        let current_variant = agent.current.as_ref().and_then(model_variant);
+        let active = Some(highlighted.min(variants.len() - 1));
+        let label = catalogue::format(
+            locale,
+            "thinkingSelector.label",
+            &[(
+                "variant",
+                current_variant.unwrap_or(t("thinkingSelector.variant.default")),
+            )],
+        );
+        let items = variants
+            .iter()
+            .enumerate()
+            .map(|(index, (_, name, _))| (index.to_string(), name.clone()));
+        let active_scope = scope.clone();
+        let choose_scope = scope.clone();
+        theme_composer::thinking_menu("composer-thinking-selector", &label, active, items)
+            .on_close(screen::action(&scope, |s| {
+                s.composer.thinking_picker = None;
+            }))
+            .on_active(move |s: &mut State, index| {
+                if s.current_scope(&active_scope) && s.composer.thinking_picker.is_some() {
+                    s.composer.thinking_picker = Some(index);
+                }
+            })
+            .on_choose(move |s: &mut State, id, tx| {
+                if !s.current_scope(&choose_scope) {
+                    return;
+                }
+                s.composer.thinking_picker = None;
+                if s.phase != Phase::Ready {
+                    return;
+                }
+                if let Ok(index) = id.parse::<usize>()
+                    && let Some(agent) = s.agent.as_mut()
+                    && !agent.model_locked()
+                {
+                    let variants = thinking_variants(agent);
+                    if let Some((_, _, Some(reference))) = variants.get(index) {
+                        agent.choose_model(reference.clone());
+                    }
+                }
+                tx.focus("composer-thinking-selector", false);
+            })
+            .build(&kit(layout::dark()), layer);
+    }
     let picker = &s.composer.picker;
     if s.composer.shell_mode || !picker.open() {
         return;
     }
-    let scope = s.input_scope.clone();
     let click_scope = scope.clone();
     let hover_scope = scope.clone();
     let generation = picker.generation;
@@ -508,6 +847,7 @@ pub(super) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
     {
         s.draft.clear();
         s.composer.shell_mode = true;
+        s.composer.thinking_picker = None;
         s.composer.mark_edited();
         s.composer.picker.reset();
         s.composer.draft_was_empty.set(true);
@@ -608,6 +948,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         #[cfg(target_arch = "wasm32")]
         super::web_bang::clear();
         s.composer.shell_mode = true;
+        s.composer.thinking_picker = None;
         s.composer.mark_edited();
         s.composer.picker.reset();
         layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
