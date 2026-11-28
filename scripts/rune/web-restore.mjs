@@ -327,7 +327,7 @@ const resetKeyboard=()=>new Promise((resolve,reject)=>{
       },{existing:session==='ses_existing',keyboard:Boolean(values['keyboard-viewport'])})
       if(draft!==undefined)assert.equal(await (await field(m['rune.prompt'])).inputValue(),draft,'Occurrence draft must match exactly')
     }
-    const tab=async index=>{await press(mirror().getByRole('tab',{name:values.project,exact:true}).nth(index))}
+    const tab=async index=>{await press(mirror().getByRole('tab',{name:path.basename(values.project),exact:true}).nth(index))}
     const selected=async index=>{
       await page.waitForFunction(index=>{const list=[...document.querySelectorAll('[data-rune-a11y] [role=tab]')];return list.length===2&&list[index].getAttribute('aria-selected')==='true'},index)
     }

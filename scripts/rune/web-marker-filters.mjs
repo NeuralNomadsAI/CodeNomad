@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import path from 'node:path'
 
 export async function markerFilters(page, messages, url, project, {touch, pages, attestedPatch}) {
   assert(typeof attestedPatch==='function','Attested PATCH helper required for markerFilters')
@@ -76,9 +77,9 @@ export async function markerFilters(page, messages, url, project, {touch, pages,
     await update(true,false)
     await reason.first().waitFor()
     if(!touch){
-      const tab=page.getByRole('tab',{name:project,exact:true})
+      const tab=page.getByRole('tab',{name:path.basename(project),exact:true})
       await press(button(messages['instanceTabs.new.ariaLabel']))
-      const blank=page.getByRole('tab',{name:messages['instanceTabs.new.ariaLabel'],exact:true})
+      const blank=page.getByRole('tab',{name:messages['newTab.title'],exact:true})
       await blank.and(page.locator('[aria-selected="true"]')).waitFor()
       await update(false)
       await press(tab)
