@@ -536,7 +536,12 @@ pub fn session_row<S: 'static>(
             .border_layout();
     }
 
-    let mut wrapper = row().role("listitem").w_full().min_w(0.0).child(inner);
+    let mut wrapper = row()
+        .role("listitem")
+        .label(title)
+        .w_full()
+        .min_w(0.0)
+        .child(inner);
     if !is_last {
         wrapper = wrapper
             .border_sides([0.0, 0.0, border_w, 0.0], t.color("border-base"))

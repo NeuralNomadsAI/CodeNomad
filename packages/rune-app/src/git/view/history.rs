@@ -1,17 +1,14 @@
 use super::*;
-use rune_theme_codenomad::git_panel::ButtonLook::Flat;
 
 pub(super) fn view(s: &State, ui: &Ui) -> El {
     let name = t("gitPanel.filter");
     let mut body = theme::saved_scroll::<State>("git-history-list", &ui.history_scroll).child(
-        theme::header().child(
-            layout::hinted_field(&ui.filter, name)
-                .label(name)
-                .input_mode(rune::InputMode::Search)
-                .on_edit(edit(s, |ui| &mut ui.filter))
-                .build(&field_kit(dark()))
-                .key("git-filter"),
-        ),
+        theme::filter_bar(theme::filter_input(
+            &ui.filter,
+            name,
+            edit(s, |ui| &mut ui.filter),
+        ))
+        .key("git-filter-bar"),
     );
     let filter = ui.filter.text.to_lowercase();
     let dates = ui.history.dates(locale());
@@ -39,11 +36,17 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         let content = col()
             .full_width()
             .separate(Space::Xs)
-            .child(text(subject).text_role(TextRole::Button).wrap_anywhere())
+            .child(
+                text(subject)
+                    .text_role(TextRole::Button)
+                    .wrap_anywhere()
+                    .content_direction(),
+            )
             .child(if refs.is_empty() {
                 el()
             } else {
-                theme::history_refs(refs)
+                let tooltip = refs.clone();
+                theme::history_refs(refs).literal_direction().help(tooltip)
             })
             .child(theme::history_meta(author, short));
         body = body.child(
@@ -61,27 +64,24 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
             .key(key),
         );
     }
-    if empty
-        && !ui.loading()
-        && ui.history.page.is_some()
-        && ui.requests.slot(Lane::History).error.is_none()
-    {
-        body = body.child(theme::note(t("gitPanel.emptyHistory"), "status"));
+    if empty && !ui.loading() {
+        body =
+            body.child(theme::note(t("gitPanel.emptyHistory"), "status").key("git-history-empty"));
     }
     if ui.history.page.as_ref().is_some_and(|page| page.has_more) {
         body = body.child(
-            button(
-                s,
+            theme::panel_more_button(
                 t("gitPanel.more"),
-                Flat,
+                None,
                 ui.loading() || !ui.online,
-                |ui, _| ui.more(),
+                handler(s, |ui, _| ui.more()),
             )
             .key("git-history-more"),
         );
     }
     if ui.loading() {
-        body = body.child(theme::note(t("instanceInfo.loading"), "status"));
+        body =
+            body.child(theme::note(t("instanceInfo.loading"), "status").key("git-history-loading"));
     }
     body
 }

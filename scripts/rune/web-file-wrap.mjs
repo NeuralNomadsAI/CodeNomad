@@ -65,7 +65,7 @@ export async function fileWrapBrowser({values,m,out,browser,storageState,fulfill
         await page.keyboard.press('Tab')
         await page.waitForTimeout(20)
       }
-      await mirror(page).getByRole('tab',{name:values.project,exact:true}).waitFor()
+      await mirror(page).getByRole('tab',{name:path.basename(values.project),exact:true}).waitFor()
       const label=m['window.menu.leftPanel'],left=button(page,label)
       await left.waitFor()
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))

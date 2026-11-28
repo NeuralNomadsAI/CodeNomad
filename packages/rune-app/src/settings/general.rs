@@ -155,6 +155,11 @@ impl Controls {
         self.draft.borrow().dirty
     }
 
+    #[cfg(test)]
+    pub(super) fn fixture_dirty(&mut self) {
+        self.draft.get_mut().dirty = true;
+    }
+
     pub(super) fn busy(&self, prefs: &Preferences) -> bool {
         prefs.palette_saving() || self.draft.borrow().awaiting_save.is_some()
     }
@@ -867,7 +872,7 @@ impl Controls {
             let preset_id = preset_id.clone();
             let preset_name = option.name.clone();
             action_buttons.push(
-                layout::button(
+                chrome::secondary_action(
                     t("settings.appearance.colorScheme.custom.delete"),
                     draft.creating || saving,
                     move |s: &mut S| {
@@ -881,7 +886,7 @@ impl Controls {
         if saved_builtin_override {
             let reset_shared = shared.clone();
             action_buttons.push(
-                layout::button(
+                chrome::secondary_action(
                     t("settings.appearance.colorScheme.custom.reset"),
                     draft.creating || saving,
                     move |s: &mut S| {
@@ -894,7 +899,7 @@ impl Controls {
         if !draft.creating {
             let new_shared = shared.clone();
             action_buttons.push(
-                layout::button(
+                chrome::secondary_action(
                     t("settings.appearance.colorScheme.custom.new"),
                     !prefs.palette_ready() || saving,
                     move |s: &mut S| {
@@ -923,7 +928,7 @@ impl Controls {
 
         let workbench = palette_ui::workbench(
             palette_picker,
-            swatches,
+            swatches.or_else(|| Some(rune::el())),
             palette_ui::action_bar(action_buttons, stacked),
             stacked,
         );
@@ -1118,7 +1123,10 @@ impl Controls {
                 }
                 true
             })
-            .child(chrome::card(chrome::setting_row(language, language_picker)))
+            .child(chrome::card(chrome::language_row(
+                language,
+                language_picker,
+            )))
             .child(chrome::card(chrome::color_scheme(
                 palette_title,
                 mode,
@@ -1157,7 +1165,7 @@ impl Controls {
         // Pick callbacks run outside the scoped render.
         let locale = crate::strings::locale();
         let control = match picker {
-            Picker::Locale => chrome::picker(picker.key(), label, options),
+            Picker::Locale => chrome::language_picker(picker.key(), label, options),
             Picker::Palette(_) => chrome::palette_picker(picker.key(), label, options),
         }
         .current(current)

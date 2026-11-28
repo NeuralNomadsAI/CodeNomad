@@ -1,9 +1,6 @@
 use super::*;
 use crate::{
-    components::{
-        diff::{self, LineRange, Side},
-        window_close_button,
-    },
+    components::diff::{LineRange, Side},
     git::{Source, diff::Hidden},
 };
 use codenomad_client::git::Diff;
@@ -29,104 +26,106 @@ pub(crate) fn reader(s: &State) -> El {
         ),
     };
     let image = matches!(&ui.reader.content, Some(Diff::Image { .. }));
-    let mut subtitle = theme::clipped(format!("{} · {label}", ui.slug), TextRole::Label);
+    let mut subtitle = theme::diff_subtitle(format!("{} · {label}", ui.slug));
     if let Some(directory) = ui.tree().map(|tree| tree.directory.as_str()) {
         subtitle = subtitle.help(directory);
     }
     let mut header = theme::chrome()
+        .key("git-diff-header")
         .child(
             col()
                 .remaining()
                 .separate(Space::Xs)
-                .child(
-                    theme::clipped(path, TextRole::Body)
-                        .literal_direction()
-                        .help(path),
-                )
+                .child(theme::diff_title(path).help(path))
                 .child(subtitle),
         )
-        .child(icon(
-            "git-diff-mode",
-            if split { &theme::COLUMNS } else { &theme::ROWS },
-            t(if split {
-                "instanceShell.diff.switchToUnified"
-            } else {
-                "instanceShell.diff.switchToSplit"
-            }),
-            false,
-            Some(split),
-            run(s, move |s, _| {
-                crate::git::set_diff_preferences(
-                    s,
-                    crate::git::DiffPreferences {
-                        split: !split,
-                        ..crate::git::diff_preferences(s)
-                    },
-                );
-            }),
-        ));
+        .child(
+            theme::header_icon_button(
+                if split { &theme::COLUMNS } else { &theme::ROWS },
+                t(if split {
+                    "instanceShell.diff.switchToUnified"
+                } else {
+                    "instanceShell.diff.switchToSplit"
+                }),
+                false,
+                Some(split),
+                run(s, move |s, _| {
+                    crate::git::set_diff_preferences(
+                        s,
+                        crate::git::DiffPreferences {
+                            split: !split,
+                            ..crate::git::diff_preferences(s)
+                        },
+                    );
+                }),
+            )
+            .key("git-diff-mode"),
+        );
     if !image {
         let full = preferences.full;
         let wrap = preferences.wrap;
         header = header
-            .child(icon(
-                "git-diff-context",
-                if full {
-                    &theme::FOLD_VERTICAL
-                } else {
-                    &theme::UNFOLD_VERTICAL
-                },
-                t(if full {
-                    "instanceShell.diff.hideUnchanged"
-                } else {
-                    "instanceShell.diff.showFull"
-                }),
-                false,
-                Some(full),
-                run(s, move |s, _| {
-                    crate::git::set_diff_preferences(
-                        s,
-                        crate::git::DiffPreferences {
-                            full: !full,
-                            ..crate::git::diff_preferences(s)
-                        },
-                    );
-                }),
-            ))
-            .child(icon(
-                "git-diff-wrap",
-                &theme::WRAP_TEXT,
-                t(if wrap {
-                    "instanceShell.filesShell.disableWordWrap"
-                } else {
-                    "instanceShell.filesShell.enableWordWrap"
-                }),
-                split,
-                Some(wrap),
-                run(s, move |s, _| {
-                    crate::git::set_diff_preferences(
-                        s,
-                        crate::git::DiffPreferences {
-                            wrap: !wrap,
-                            ..crate::git::diff_preferences(s)
-                        },
-                    );
-                }),
-            ));
+            .child(
+                theme::header_icon_button(
+                    if full {
+                        &theme::FOLD_VERTICAL
+                    } else {
+                        &theme::UNFOLD_VERTICAL
+                    },
+                    t(if full {
+                        "instanceShell.diff.hideUnchanged"
+                    } else {
+                        "instanceShell.diff.showFull"
+                    }),
+                    false,
+                    Some(full),
+                    run(s, move |s, _| {
+                        crate::git::set_diff_preferences(
+                            s,
+                            crate::git::DiffPreferences {
+                                full: !full,
+                                ..crate::git::diff_preferences(s)
+                            },
+                        );
+                    }),
+                )
+                .key("git-diff-context"),
+            )
+            .child(
+                theme::header_icon_button(
+                    &theme::WRAP_TEXT,
+                    t(if wrap {
+                        "instanceShell.filesShell.disableWordWrap"
+                    } else {
+                        "instanceShell.filesShell.enableWordWrap"
+                    }),
+                    split,
+                    Some(wrap),
+                    run(s, move |s, _| {
+                        crate::git::set_diff_preferences(
+                            s,
+                            crate::git::DiffPreferences {
+                                wrap: !wrap,
+                                ..crate::git::diff_preferences(s)
+                            },
+                        );
+                    }),
+                )
+                .key("git-diff-wrap"),
+            );
     }
-    header = header.child(window_close_button::close_button(
-        &s.git.close,
-        "git-diff-close",
-        dark(),
-        Some(t("gitPanel.backChat")),
-        |s: &mut State| &mut s.git.close,
-        run(s, |s, tx| {
-            let had_preview = crate::git::has_preview(s);
-            crate::git::close_preview(s);
-            crate::git::restore_reading_if_closed(s, had_preview, tx);
-            tx.focus("composer", tx.focus_visible());
-        }),
-    ));
+    header = header.child(
+        theme::diff_close_button(
+            t("gitPanel.backChat"),
+            run(s, |s, tx| {
+                let had_preview = crate::git::has_preview(s);
+                crate::git::close_preview(s);
+                crate::git::restore_reading_if_closed(s, had_preview, tx);
+                tx.focus("composer", tx.focus_visible());
+            }),
+        )
+        .key("git-diff-close"),
+    );
 
     let mut root = col()
         .full_width()
@@ -138,34 +137,38 @@ pub(crate) fn reader(s: &State) -> El {
         .child(header);
     let lane = ui.requests.slot(Lane::Preview);
     if let Some(error) = &lane.error {
-        root = root.child(theme::note(error.localized(), "alert")).child(
-            layout::action_row().pad(Space::Md).child(
-                button(
-                    s,
-                    t("instanceShell.rightPanel.actions.refresh"),
-                    Neutral,
-                    !ui.online,
-                    |ui, _| {
-                        ui.dirty(&[Lane::Preview]);
-                        ui.demand();
-                    },
-                )
-                .key("git-diff-retry"),
-            ),
-        );
+        root = root
+            .child(theme::note(error.localized(), "alert").key("git-diff-error"))
+            .child(
+                layout::action_row().pad(Space::Md).child(
+                    button(
+                        s,
+                        t("instanceShell.rightPanel.actions.refresh"),
+                        Neutral,
+                        !ui.online,
+                        |ui, _| {
+                            ui.dirty(&[Lane::Preview]);
+                            ui.demand();
+                        },
+                    )
+                    .key("git-diff-retry"),
+                ),
+            );
     }
     if let Some(notice) = ui.reader.notice {
-        root = root.child(theme::note(
-            t(match notice {
+        root = root.child(
+            theme::diff_notice(t(match notice {
                 Hidden::Whitespace => "instanceShell.diff.whitespaceOnly",
                 Hidden::Invisible => "instanceShell.diff.lineEndingsOnly",
-            }),
-            "status",
-        ));
+            }))
+            .key("git-diff-notice"),
+        );
     }
     let target = target.clone();
     root.child(match &ui.reader.content {
-        Some(Diff::Binary) => theme::note(t("instanceShell.gitChanges.binaryViewer"), "status"),
+        Some(Diff::Binary) => {
+            theme::note(t("instanceShell.gitChanges.binaryViewer"), "status").key("git-diff-binary")
+        }
         Some(Diff::Image { .. }) => image_diff(ui, path, split),
         Some(Diff::Text { .. }) => {
             let can_insert = !s.screen.is_launcher();
@@ -174,19 +177,21 @@ pub(crate) fn reader(s: &State) -> El {
             let action = selected
                 .filter(|range| range.start.side == Side::New && range.end.side == Side::New)
                 .map(|range| {
-                    theme::tools().child(theme::button(
-                        t("instanceShell.gitChanges.actions.insertContext"),
-                        Flat,
-                        false,
-                        move |s, tx| comment(s, range, tx),
-                    ))
+                    theme::tools()
+                        .key("git-diff-insert-context")
+                        .child(theme::button(
+                            t("instanceShell.gitChanges.actions.insertContext"),
+                            Flat,
+                            false,
+                            move |s, tx| comment(s, range, tx),
+                        ))
                 })
                 .unwrap_or_else(el);
             col()
                 .remaining()
                 .full_width()
                 .child(action)
-                .child(diff::view(
+                .child(theme::diff_body(
                     s,
                     format!("git-diff-{}", ui.preview_revision),
                     |s: &State| {
@@ -208,7 +213,9 @@ pub(crate) fn reader(s: &State) -> El {
                     },
                 ))
         }
-        None if lane.error.is_none() => theme::note(t("instanceInfo.loading"), "status"),
+        None if lane.error.is_none() => {
+            theme::note(t("instanceInfo.loading"), "status").key("git-diff-loading")
+        }
         None => el(),
     })
 }

@@ -182,7 +182,6 @@ impl Setting {
             && self.review.cleanup_current(intent)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn cancel_cleanup_confirmation(&mut self) -> bool {
         self.review.cancel_cleanup_confirmation()
     }
@@ -384,7 +383,7 @@ pub(super) fn view<S: 'static>(
                     .child(chrome::palette::save_error(t(
                         "settings.memory.error.unavailable",
                     )))
-                    .child(layout::button(
+                    .child(chrome::secondary_action(
                         t("settings.memory.retry"),
                         !verified || setting.busy(),
                         move |s| apply(s, None),

@@ -79,7 +79,7 @@ fn select(rt: &mut Runtime<State>, index: usize, id: &str) {
     tap(rt, &tab);
     wait(rt, "selected conversation", |s| ready(s, id));
 }
-fn open(rt: &mut Runtime<State>, title: &str, id: &str) {
+fn open(rt: &mut Runtime<State>, _title: &str, id: &str) {
     wait_control(rt, "folder-path");
     type_text(
         rt,
@@ -92,8 +92,7 @@ fn open(rt: &mut Runtime<State>, title: &str, id: &str) {
             .launcher()
             .is_some_and(|l| l.project.is_some() && !l.pending)
     });
-    type_text(rt, "session-title", title);
-    tap(rt, "create-session");
+    tap(rt, "session-new");
     wait(rt, "new conversation", |s| ready(s, id));
     assert!(rt.state.messages.is_empty());
 }
