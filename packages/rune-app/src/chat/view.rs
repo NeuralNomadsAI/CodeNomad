@@ -16,14 +16,23 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let worktree = git::session_worktree(s, &mut overlays);
     overlays.extend(super::media::preview(s));
     super::message_actions::overlays(s, &mut overlays);
-    let has_controls = !git::has_preview(s)
-        && !crate::files::has_preview(s)
-        && !crate::workspace::mission_has_reader(s);
-    let controls = has_controls.then(|| {
-        layout::action_row().key("transcript-controls").child(
-            crate::settings::transcript_filters::trigger(s, &mut overlays, cx.touch_controls()),
+    let has_header = s.screen.launcher().is_some_and(|l| l.project.is_some())
+        || !s.chat_title.is_empty()
+        || s.files.is_some();
+    let has_controls = !has_header && crate::settings::transcript_filters::available(s);
+    let controls = if has_controls {
+        crate::settings::transcript_filters::overlay(s, &mut overlays, cx.touch_controls(), 0.0);
+        crate::settings::transcript_filters::trigger(s, cx.touch_controls()).map(|button| {
+            layout::action_row()
+                .key("transcript-controls")
+                .child(button)
+        })
+    } else {
+        Some(
+            rune_theme_codenomad::shell::transcript_filters::empty_controls_placeholder()
+                .key("transcript-controls"),
         )
-    });
+    };
     let restore: Vec<El> = super::message_actions::restore(s)
         .chain(super::queue::recovery(s))
         .chain(super::queue::error(s))

@@ -6,6 +6,7 @@ pub mod icons;
 pub mod notices;
 pub mod tab_rename;
 pub mod temporary_close;
+pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout, enter_action},
@@ -306,6 +307,197 @@ pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<I
                 .gap(t.space(Space::Xs).px())
                 .children(actions),
         )
+}
+
+/// Two-row conversation header for phone/narrow viewports:
+/// row 1 holds meter, overflow trigger and connection status between the pinned panel toggles;
+/// row 2 centres the conversation title across the full header width.
+pub fn header_two_row(
+    left: bool,
+    right: bool,
+    touch: bool,
+    top_actions: impl IntoIterator<Item = El>,
+    title_row: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let inset = |reserve| {
+        if reserve {
+            t.space(Space::Xs).px() + control_size(touch) + t.space(Space::Sm).px()
+        } else {
+            t.space(Space::Sm).px()
+        }
+    };
+    let line = t.number("panel-header-action-center").px() * 2.0;
+    let border = t.metric("tabActive", "borderBottomWidth").px();
+    let pad_x = t.space(Space::Md).px();
+    let pad_b = t.space(Space::Xs).px();
+    col()
+        .w_full()
+        .fill(t.color("surface-shade-light"))
+        .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .h(line)
+                .pl(inset(left))
+                .pr(inset(right))
+                .items_center()
+                .gap(t.space(Space::Xs).px())
+                .children(top_actions),
+        )
+        .children(title_row.map(|heading| {
+            row()
+                .w_full()
+                .min_w(0.0)
+                .px(pad_x)
+                .pb(pad_b)
+                .items_center()
+                .justify_center()
+                .child(heading)
+        }))
+}
+
+static MORE_HORIZONTAL: Icon = Icon {
+    name: "lucide-ellipsis",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g>"#,
+};
+
+pub(crate) fn icon_toggle_kit(dark: bool, active: bool) -> rune_kit::Kit {
+    let mut k = kit(dark).clone();
+    if active {
+        let t = tokens(dark);
+        let tint = t.color("icon-toggle-active-bg");
+        k.c.text_muted = t.color("text-primary");
+        k.c.pressed = tint;
+        k.c.hover = tint.alpha(0.56);
+    }
+    k
+}
+
+pub fn header_overflow_trigger<S: 'static>(
+    label: &'static str,
+    open: bool,
+    touch: bool,
+    first_item: &'static str,
+    last_item: &'static str,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    open_menu: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let k = icon_toggle_kit(dark, open);
+    control(&MORE_HORIZONTAL, label, touch)
+        .help(label)
+        .expanded(open)
+        .on_press_tx(move |s, tx| {
+            toggle(s, tx);
+            if !open {
+                if tx.by_keys() || tx.press_point().is_none() {
+                    tx.focus(first_item, true);
+                } else {
+                    tx.focus("session-header-actions-popover", false);
+                }
+            }
+        })
+        .build(&k)
+        .on_key(move |s, event, tx| {
+            if event.mods != rune::Mods::default() {
+                return false;
+            }
+            let target = match event.key {
+                rune::Key::Down | rune::Key::Enter => first_item,
+                rune::Key::Up => last_item,
+                _ => return false,
+            };
+            open_menu(s, tx);
+            tx.focus(target, true);
+            true
+        })
+}
+
+pub fn header_overflow_menu<S: 'static>(
+    anchor: &str,
+    bounds: &str,
+    label: &str,
+    items: Vec<El>,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let body = col()
+        .key("session-header-actions-popover")
+        .role("menu")
+        .label(label)
+        .focus_group()
+        .focusable(true)
+        .tab_index(-1)
+        .focus_return(anchor)
+        .modal_tx(true, dismiss)
+        .w(220.0)
+        .py(t.space(Space::Xs).px())
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .children(items);
+    rune_kit::popover::anchored(
+        &kit(dark),
+        body,
+        anchor,
+        rune_kit::Placement::BottomEnd,
+        6.0,
+    )
+    .anchored_in(bounds)
+}
+
+pub fn header_overflow_item<S: 'static>(
+    key: &'static str,
+    glyph: &'static Icon,
+    label: &str,
+    active: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let press = Rc::new(press);
+    let click = press.clone();
+    row()
+        .key(key)
+        .w_full()
+        .min_h(32.0)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .role("menuitem")
+        .label(label)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .no_focus_ring()
+        .focus_highlight(t.color("menu-item-hover-bg"))
+        .fill(if active {
+            t.color("menu-item-selected-bg")
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover(t.color("menu-item-hover-bg"))
+        .child(
+            rune::icon(glyph, t.length(Length::Icon).px())
+                .color(if active {
+                    t.color("text-primary")
+                } else {
+                    t.color("text-secondary")
+                })
+                .a11y_hidden(),
+        )
+        .child(
+            text(label)
+                .font(t.text(TextRole::Body))
+                .color(t.color("text-primary"))
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        )
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(enter_action(press))
 }
 
 pub fn control(icon: &'static Icon, label: &'static str, touch: bool) -> IconButton {

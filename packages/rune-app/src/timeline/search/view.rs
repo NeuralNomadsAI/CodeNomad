@@ -14,9 +14,11 @@ use rune_theme_codenomad::{
 
 pub(crate) fn trigger(s: &State) -> Option<El> {
     visible(s).then(|| {
+        let open = is_open(s);
         let keyboard = screen::action_tx(&s.input_scope, toggle);
         search::toggle(
             t("messageSection.search.ariaLabel"),
+            open,
             screen::action_tx(&s.input_scope, toggle),
         )
         .help(crate::settings::with_shortcut_label(
@@ -32,11 +34,14 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
             keyboard(s, tx);
             true
         })
-        .expanded(is_open(s))
     })
 }
 
-fn toggle(s: &mut State, tx: &mut Tx) {
+pub(super) fn return_focus_key(s: &State) -> &'static str {
+    crate::shell::Panels::search_return_focus_key(s)
+}
+
+pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     if is_open(s) {
         close(s);
     } else {
@@ -118,51 +123,49 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
         }
     });
     let drag_scope = scope.clone();
-    let title = search::drag_title(
-        t("messageSection.search.ariaLabel"),
-        move |s: &mut State, gesture, tx| {
-            if s.current_scope(&drag_scope) {
-                drag(s, gesture, tx)
-            }
-        },
-    )
+    let drag_spacer = search::drag_handle(move |s: &mut State, gesture, tx| {
+        if s.current_scope(&drag_scope) {
+            drag(s, gesture, tx)
+        }
+    })
     .key("history-search-drag");
-    let toolbar = layout::action_row()
-        .child(title)
-        .child(search::build_scope(picker, layers))
-        .child(
-            search::technical(
-                model.technical,
-                t("history.technical"),
-                screen::action(&scope, |s| {
-                    super::clear_selection(s);
-                    let model = state(s);
-                    model.technical = !model.technical;
-                    model.reset();
-                }),
-            )
-            .key("history-search-technical"),
+    let toolbar = search::toolbar_row([
+        search::build_scope(picker, layers),
+        search::technical(
+            model.technical,
+            t("history.technical"),
+            screen::action(&scope, |s| {
+                super::clear_selection(s);
+                let model = state(s);
+                model.technical = !model.technical;
+                model.reset();
+            }),
         )
-        .child(
-            search::close(
-                t("messageSection.search.closeAriaLabel"),
-                screen::action_tx(&scope, |s, tx| {
-                    close(s);
-                    tx.focus("history-search-toggle", true);
-                }),
-            )
-            .help(t("messageSection.search.closeAriaLabel"))
-            .key("history-search-close"),
-        );
+        .key("history-search-technical"),
+        drag_spacer,
+        search::close(
+            t("messageSection.search.closeAriaLabel"),
+            screen::action_tx(&scope, |s, tx| {
+                let target = return_focus_key(s);
+                close(s);
+                tx.focus(target, true);
+            }),
+        )
+        .help(t("messageSection.search.closeAriaLabel"))
+        .key("history-search-close"),
+    ]);
     let change = screen::action_tx(&scope, super::query_changed);
     let input = layout::hinted_field(&model.query, t("messageSection.search.placeholder"))
         .label(t("messageSection.search.ariaLabel"))
         .input_mode(rune::InputMode::Search)
-        .on_edit(move |s: &mut State| {
-            if s.current_scope(&scope) {
-                &mut state(s).query
-            } else {
-                &mut s.rejected_edit
+        .on_edit({
+            let scope = scope.clone();
+            move |s: &mut State| {
+                if s.current_scope(&scope) {
+                    &mut state(s).query
+                } else {
+                    &mut s.rejected_edit
+                }
             }
         })
         .on_change(change)
@@ -179,59 +182,65 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
         })
         .build(&field_kit(layout::dark()))
         .key(super::FIELD);
-    let count = model
-        .page()
-        .filter(|page| !page.hits.is_empty())
-        .map(|page| {
-            let current = model.selected.map_or(0, |i| i + 1).to_string();
-            let total = page.hits.len().to_string();
-            let text = catalogue::format(
-                locale(),
-                "messageSection.search.count.matches",
-                &[("current", &current), ("total", &total)],
-            );
-            attachment::status_badge(&text).key("history-search-count")
-        })
-        .or_else(|| {
-            model
-                .minimum_hint()
-                .map(|hint| git_panel::count(hint).key("history-search-min-chars"))
-        });
-    let header = layout::action_row()
-        .child(input.remaining())
-        .children(count);
+    let hits_len = model.page().map_or(0, |p| p.hits.len());
+    let has_hits = hits_len > 0;
+    let status_el = if has_hits {
+        let current = model.selected.map_or(0, |i| (i + 1).min(hits_len));
+        let text = catalogue::format(
+            locale(),
+            "messageSection.search.count.matches",
+            &[
+                ("current", &current.to_string()),
+                ("total", &hits_len.to_string()),
+            ],
+        );
+        Some(attachment::status_badge(&text).key("history-search-count"))
+    } else if let Some(hint) = model.minimum_hint() {
+        Some(git_panel::count(hint).key("history-search-min-chars"))
+    } else if model.error || model.flight.is_some() || model.results.is_some() {
+        None
+    } else {
+        Some(search::count_label(t("messageSection.search.count.empty")))
+    };
+    let has_body = model.flight.is_some()
+        || model.error
+        || s.transcript_display.timeline.jump.filtered
+        || model.results.is_some()
+        || model.open_error;
+    let mut search_bar_items = Vec::with_capacity(4);
+    search_bar_items.push(input.remaining());
+    if let Some(status) = status_el {
+        search_bar_items.push(status);
+    }
+    search_bar_items.push(
+        search::nav_button(
+            false,
+            t("messageSection.search.previousAriaLabel"),
+            !has_hits,
+            screen::action_tx(&scope, |s, tx| super::move_match(s, tx, false)),
+        )
+        .key("history-search-prev"),
+    );
+    search_bar_items.push(
+        search::nav_button(
+            true,
+            t("messageSection.search.nextAriaLabel"),
+            !has_hits,
+            screen::action_tx(&scope, |s, tx| super::move_match(s, tx, true)),
+        )
+        .key("history-search-next"),
+    );
+    let search_bar = search::search_row(search_bar_items, has_body);
     let body_scroll = model.body_scroll.0.clone();
     let mut frame = crate::chat::reading::track_other_scroller_hover(
-        search::body()
+        search::body(has_body)
             .key(BODY)
             .drawn_rect_into(&model.body_frame.0)
             .on_scroll_offset(move |at| {
                 body_scroll.set((at, None));
             }),
         crate::chat::reading::HOVER_SEARCH_BODY,
-    )
-    .child(header)
-    .children(model.page().filter(|p| !p.hits.is_empty()).map(|_| {
-        layout::action_row()
-            .child(
-                button(
-                    s,
-                    "history-search-prev",
-                    "messageSection.search.previousAriaLabel",
-                    |s, tx| super::move_match(s, tx, false),
-                )
-                .help(t("messageSection.search.previousAriaLabel")),
-            )
-            .child(
-                button(
-                    s,
-                    "history-search-next",
-                    "messageSection.search.nextAriaLabel",
-                    |s, tx| super::move_match(s, tx, true),
-                )
-                .help(t("messageSection.search.nextAriaLabel")),
-            )
-    }));
+    );
     if model.flight.is_some() {
         frame = frame.child(
             git_panel::note(t("messageSection.search.searching"), "status")
@@ -479,6 +488,7 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
             .label_static(t("messageSection.search.ariaLabel"))
             .drawn_rect_into(&model.frame.0)
             .child(toolbar)
+            .child(search_bar)
             .child(frame),
     )
 }

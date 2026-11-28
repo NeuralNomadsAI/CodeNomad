@@ -1,3 +1,5 @@
+mod header_menu;
+
 use super::{connection, panel_keys, right_panel, sidebar};
 use crate::{State, strings};
 use rune::{El, Tx, text};
@@ -28,6 +30,8 @@ pub struct Panels {
     floating: Option<usize>,
     floating_epoch: u64,
     resizing: Option<usize>,
+    pub(crate) header_menu_open: bool,
+    pub(crate) pending_header_palette: bool,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
     #[cfg(target_arch = "wasm32")]
@@ -57,6 +61,8 @@ impl Default for Panels {
             floating: None,
             floating_epoch: 0,
             resizing: None,
+            header_menu_open: false,
+            pending_header_palette: false,
             directory_browser: Box::default(),
             new_instance_launcher: Box::default(),
             #[cfg(target_arch = "wasm32")]
@@ -285,6 +291,7 @@ impl Panels {
         if self.resizing.is_some_and(|i| !self.visible(i)) {
             self.resizing = None;
         }
+        self.clear_header_menu_if_wide();
         tx.instant();
         prev_floating.filter(|&index| self.floating != Some(index))
     }
@@ -294,6 +301,8 @@ impl Panels {
     }
 
     fn toggle(&mut self, index: usize, tx: &mut Tx) {
+        self.header_menu_open = false;
+        self.pending_header_palette = false;
         if self.floating == Some(index) {
             self.close_floating(tx);
         } else if self.docked(self.wanted())[index].is_some() {
@@ -309,6 +318,18 @@ impl Panels {
         }
         self.dock_floating();
         tx.instant();
+    }
+
+    fn clear_header_menu_if_wide(&mut self) {
+        if self.header_menu_open || self.pending_header_palette {
+            let docked = self.docked(self.wanted());
+            let center =
+                (self.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0);
+            if !((center > 0.0 && center < 480.0) || (self.touch && self.portrait)) {
+                self.header_menu_open = false;
+                self.pending_header_palette = false;
+            }
+        }
     }
 
     fn dock_floating(&mut self) {
@@ -340,12 +361,18 @@ impl Panels {
     pub fn leave_project(&mut self) {
         self.floating = None;
         self.resizing = None;
+        self.header_menu_open = false;
+        self.pending_header_palette = false;
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
     }
 
     pub fn dismiss_outside(s: &mut State, tx: &mut Tx) {
-        if s.shell.floating.take().is_some() {
+        let mut changed = s.shell.floating.take().is_some();
+        if std::mem::take(&mut s.shell.header_menu_open) {
+            changed = true;
+        }
+        if changed {
             tx.instant();
         }
     }
@@ -360,6 +387,7 @@ impl Panels {
                 if width < max || self.preferred[index] <= max {
                     self.preferred[index] = width.clamp(PANEL_MIN[index], max);
                     self.dock_floating();
+                    self.clear_header_menu_if_wide();
                 }
             }
             shell::Resize::End if self.resizing == Some(index) => self.resizing = None,
@@ -471,16 +499,50 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         }
     };
     let session = crate::workspace::active_session(s);
-    let mut center = shell::conversation_column().key(match session {
+    let center_key = match session {
         Some(id) => format!("conversation-session-{id}"),
         None => "conversation-draft".into(),
-    });
-    if project || !s.chat_title.is_empty() || s.files.is_some() {
-        center = center.child(header(s, project, docked, touch));
+    };
+    let mut center = shell::conversation_column().key(center_key.clone());
+    let show_header = project || !s.chat_title.is_empty() || s.files.is_some();
+    let center_width = if s.shell.width > 0.0 {
+        (s.shell.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0)
+    } else {
+        0.0
+    };
+    let mobile_two_row = is_compact_mobile_at(s, center_width, touch);
+    if show_header {
+        center = center.child(header(
+            s,
+            project,
+            docked,
+            touch,
+            center_width,
+            mobile_two_row,
+        ));
     } else if let Some(warning) = connection_warning(s) {
         center = center.child(shell::floating_notice(warning).key("connection-warning"));
     }
     let center = center.child(body.remaining());
+    let mut header_overlays = Vec::new();
+    if show_header {
+        if mobile_two_row {
+            header_menu::overlay(s, &center_key, &mut header_overlays);
+        }
+        let filters_anchor = if mobile_two_row {
+            header_menu::TRIGGER
+        } else {
+            crate::settings::transcript_filters::TRIGGER
+        };
+        crate::settings::transcript_filters::overlay_anchored(
+            s,
+            &mut header_overlays,
+            touch,
+            center_width,
+            filters_anchor,
+            Some(&center_key),
+        );
+    }
     let mut columns = shell::columns();
     if let Some(width) = docked[0].filter(|_| floating != Some(0)) {
         columns = columns.child(panel(0, width, false));
@@ -512,10 +574,42 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         };
         root = root.child(panel(index, width, true));
     }
-    root
+    rune_theme_codenomad::layout::with_overlays(root, header_overlays)
 }
 
-fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El {
+impl Panels {
+    pub(crate) fn search_return_focus_key(s: &State) -> &'static str {
+        let project = super::shortcuts::has_project(s);
+        let docked = if project {
+            s.shell.docked(s.shell.wanted())
+        } else {
+            [None, None]
+        };
+        let center_width = if s.shell.width > 0.0 {
+            (s.shell.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0)
+        } else {
+            0.0
+        };
+        if is_compact_mobile_at(s, center_width, s.shell.touch) {
+            header_menu::TRIGGER
+        } else {
+            "history-search-toggle"
+        }
+    }
+}
+
+fn is_compact_mobile_at(s: &State, center_width: f32, touch: bool) -> bool {
+    (center_width > 0.0 && center_width < 480.0) || (touch && s.shell.portrait)
+}
+
+fn header(
+    s: &State,
+    project: bool,
+    docked: [Option<f32>; 2],
+    touch: bool,
+    center_width: f32,
+    mobile_two_row: bool,
+) -> El {
     let title = if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {
             s.screen
@@ -533,11 +627,6 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
     let reserve = |i: usize| project && docked[i].is_none();
     let reserve_left = reserve(0);
     let reserve_right = reserve(1);
-    let center_width = if s.shell.width > 0.0 {
-        (s.shell.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0)
-    } else {
-        0.0
-    };
     let inset_w = |reserved: bool| {
         if reserved {
             if touch { 56.0 } else { 44.0 }
@@ -550,6 +639,48 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
     } else {
         0.0
     };
+    let retry = connection_retry(s);
+
+    if mobile_two_row {
+        let (meter_density, show_connection_label) = if row_budget == 0.0 {
+            (shell::ContextMeterDensity::DialOnly, false)
+        } else if row_budget >= 310.0 && retry.is_none() {
+            (shell::ContextMeterDensity::Full, true)
+        } else if row_budget >= 290.0 {
+            (shell::ContextMeterDensity::Compact, retry.is_none())
+        } else {
+            (shell::ContextMeterDensity::DialOnly, false)
+        };
+        let mut top_actions = Vec::with_capacity(5);
+        if project || active_conversation {
+            top_actions.push(context_meter(s, meter_density));
+        }
+        top_actions.push(shell::spacer());
+        top_actions.push(header_menu::trigger(s, touch));
+        top_actions.push(shell::connection_indicator(
+            connection_dot(s),
+            connection(s),
+            show_connection_label,
+        ));
+        if let Some(retry) = retry {
+            top_actions.push(retry);
+        }
+        let heading_text = if !title.is_empty() {
+            title
+        } else if project || active_conversation {
+            strings::t("sessionList.session.untitled")
+        } else {
+            ""
+        };
+        let title_row = (!heading_text.is_empty()).then(|| {
+            shell::panel_title(heading_text)
+                .key("chat-title")
+                .role("heading")
+        });
+        return shell::header_two_row(reserve_left, reserve_right, touch, top_actions, title_row)
+            .key("session-header");
+    }
+
     let (meter_density, show_connection_label) = if row_budget == 0.0 {
         if touch {
             (shell::ContextMeterDensity::DialOnly, false)
@@ -569,10 +700,7 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
     let show_center_title = !left_open && !title.is_empty();
     let center_title =
         show_center_title.then(|| shell::panel_title(title).key("chat-title").role("heading"));
-    let retry = connection_retry(s);
-    let compact_actions =
-        row_budget > 0.0 && (row_budget < 220.0 || (retry.is_some() && row_budget < 270.0));
-    let mut actions = Vec::with_capacity(9);
+    let mut actions = Vec::with_capacity(10);
     if let Some(meter) = meter {
         actions.push(meter);
     }
@@ -581,12 +709,15 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
         actions.push(heading);
         actions.push(shell::spacer());
     }
-    if !compact_actions && let Some(rename) = super::tab_rename::trigger(s, touch) {
+    if let Some(rename) = super::tab_rename::trigger(s, touch) {
         actions.push(rename);
     }
     actions.push(super::command_palette::trigger(s, touch));
     if let Some(search) = crate::timeline::search::trigger(s) {
         actions.push(search);
+    }
+    if let Some(filters) = crate::settings::transcript_filters::trigger(s, touch) {
+        actions.push(filters);
     }
     actions.push(crate::files::view::toggle(s));
     actions.push(shell::connection_indicator(

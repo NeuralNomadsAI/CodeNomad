@@ -5,7 +5,7 @@ mod tests;
 mod view;
 #[cfg(test)]
 mod visual_tests;
-pub(crate) use view::{HOST, overlay, trigger};
+pub(crate) use view::{HOST, overlay, toggle, trigger};
 
 use crate::{
     State,
@@ -259,8 +259,9 @@ pub(crate) fn close_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if std::mem::take(&mut state(s).scope_open) {
             return true;
         }
+        let target = view::return_focus_key(s);
         close(s);
-        tx.focus("history-search-toggle", true);
+        tx.focus(target, true);
         return true;
     }
     false

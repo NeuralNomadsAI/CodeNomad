@@ -207,21 +207,95 @@ pub fn result_button(text: &str, terms: &[String], selected: bool) -> El {
         .child(excerpt(text, terms).a11y_hidden())
 }
 
+const POPOVER_MAX_WIDTH: f32 = 608.0; // Solid message-section.css:297 max-width: 38rem.
+
+static CHEVRON_UP: rune::Icon = rune::Icon {
+    name: "lucide-chevron-up",
+    view: 24.0,
+    body: r#"<path d="m18 15-6-6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+static CHEVRON_DOWN: rune::Icon = rune::Icon {
+    name: "lucide-chevron-down",
+    view: 24.0,
+    body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
 pub fn panel() -> El {
     let t = tokens(layout::dark());
-    // Solid message-section.css:295–304 uses a centred surface capped at 38rem.
     rune::col()
         .w_full()
-        .max_w(38.0 * t.number("font-size-base").px())
-        .pad(Space::Sm)
-        .separate(Space::Sm)
+        .max_w(POPOVER_MAX_WIDTH)
         .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+}
+
+pub fn toolbar_row(children: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    rune::row()
+        .w_full()
+        .min_w(0.0)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+        .fill(t.color("surface-chrome"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .children(children)
+}
+
+pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El {
+    let t = tokens(layout::dark());
+    let row = rune::row()
+        .w_full()
+        .min_w(0.0)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Sm).px())
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+        .children(children);
+    if has_body {
+        row.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+    } else {
+        row
+    }
+}
+
+pub fn count_label(text: impl Into<String>) -> El {
+    let t = tokens(layout::dark());
+    rune::text(text.into())
+        .role("status")
+        .text_role(crate::TextRole::Small)
+        .color(t.color("text-secondary"))
+        .shrink()
+}
+
+pub fn nav_button<S: 'static>(
+    next: bool,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let glyph = if next { &CHEVRON_DOWN } else { &CHEVRON_UP };
+    rune_kit::IconButton::new(glyph)
+        .label(label)
+        .help(label)
+        .variant(rune_kit::IconButtonVariant::Neutral)
+        .state(if disabled {
+            rune_kit::State::Disabled
+        } else {
+            rune_kit::State::Rest
+        })
+        .on_press_tx(press)
+        .build(&crate::kit(dark))
         .border(1.0, t.color("border-base"))
 }
 
 pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f32) -> El {
     let t = tokens(layout::dark());
-    let inset = t.space(Space::Md).px();
+    let inset = t.space(Space::Sm).px();
     let [left, top, w, h] = host;
     if w <= inset * 2.0 || h <= inset * 2.0 {
         return rune::col()
@@ -229,12 +303,12 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
             .items_center()
             .child(panel);
     }
-    let width = (w - 2.0 * inset).min(38.0 * t.number("font-size-base").px());
+    let width = (w - 2.0 * inset).min(POPOVER_MAX_WIDTH);
     let available = h - 2.0 * inset;
     let [x, y] = position.unwrap_or([left + (w - width) / 2.0, top + inset]);
     panel.w(width).max_h(available).pin(
-        Some((x - left).clamp(inset, w - width - inset)),
-        Some((y - top).clamp(inset, h - height.min(available) - inset)),
+        Some((x - left).clamp(inset, (w - width - inset).max(inset))),
+        Some((y - top).clamp(inset, (h - height.min(available) - inset).max(inset))),
         None,
         None,
     )
@@ -265,6 +339,8 @@ pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S)
         .label(label)
         .on_toggle(action)
         .build(&crate::kit(layout::dark()))
+        .min_w(0.0)
+        .shrink()
 }
 
 pub enum WindowDrag {
@@ -273,16 +349,12 @@ pub enum WindowDrag {
     End(Option<[f32; 2]>),
 }
 
-pub fn drag_title<S: 'static>(
-    label: &str,
-    drag: impl Fn(&mut S, WindowDrag, &mut rune::Tx) + 'static,
-) -> El {
+pub fn drag_handle<S: 'static>(drag: impl Fn(&mut S, WindowDrag, &mut rune::Tx) + 'static) -> El {
     rune::row()
         .grow(1.0)
         .min_w(0.0)
-        .center_y()
-        .pad(Space::Xs)
-        .child(rune::text(label).text_role(crate::TextRole::Label))
+        .h(28.0)
+        .cursor(rune::Cursor::Grab)
         .preserve_focus_on_press(true)
         .touch_drags_at_once()
         .on_drag(move |s, gesture, tx| {
@@ -296,23 +368,34 @@ pub fn drag_title<S: 'static>(
         })
 }
 
-pub fn toggle<S: 'static>(label: &str, press: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
+pub fn toggle<S: 'static>(
+    label: &str,
+    open: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let k = crate::shell::icon_toggle_kit(dark, open);
     rune_kit::IconButton::new(&crate::shell::icons::SEARCH)
         .label(label)
         .help(label)
+        .variant(rune_kit::IconButtonVariant::GhostMuted)
+        .expanded(open)
         .on_press_tx(press)
-        .build(&crate::kit(layout::dark()))
+        .build(&k)
 }
 
-pub fn body() -> El {
-    rune::col()
-        .w_full()
-        .min_h(0.0)
-        .shrink()
-        .separate(Space::Sm)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
+pub fn body(has_content: bool) -> El {
+    let t = tokens(layout::dark());
+    let base = rune::col().w_full().min_h(0.0).shrink().scroll(ScrollSpec {
+        stick_bottom: false,
+    });
+    if has_content {
+        base.px(t.space(Space::Sm).px())
+            .py(t.space(Space::Sm).px())
+            .separate(Space::Sm)
+    } else {
+        base
+    }
 }
 
 pub fn announce(tx: &mut rune::Tx, hint: String) {
