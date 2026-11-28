@@ -2,11 +2,12 @@ use super::{
     super::{
         detail::Snapshot,
         directory::{Panel, title},
-        view::status,
+        task_rows::{role_label, task_status_meta},
+        view::{status, status_tone},
     },
     BodyStatus, MAX_WHOLE_BODY_UNITS, ReaderTarget, current_task_report, overview_progress,
     sections::{
-        body_status_note, json_list_section, local_section, remote_section, task_status_label,
+        body_status_note, json_list_section, local_section, local_section_body, remote_section,
     },
     task_history_reports,
 };
@@ -22,6 +23,7 @@ use rune_theme_codenomad::{
     Space, TextRole, attachment, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout, dark},
+    missions::{self as mtheme, StatusTone},
 };
 use std::collections::HashSet;
 
@@ -65,7 +67,7 @@ pub(crate) fn view<S: 'static>(
         .snapshot
         .as_ref()
         .filter(|s| s.header.root.id == target.mission_id());
-    let (heading, subtitle) = header_text(panel, target, snapshot);
+    let (heading, status_label, badge_tone, subtitle) = header_meta(panel, target, snapshot);
     let close_owner = scoped.clone();
     let close_btn = window_close_button::scoped_close_button(
         &panel.reader.close,
@@ -75,19 +77,13 @@ pub(crate) fn view<S: 'static>(
         move |s: &mut S| close_owner.get(s).map(|p| &mut p.reader.close),
         move |s: &mut S, tx| on_close(s, tx),
     );
-    let header = theme::chrome()
-        .child(
-            col()
-                .remaining()
-                .separate(Space::Xs)
-                .child(
-                    theme::clipped(&heading, TextRole::Body)
-                        .role("heading")
-                        .help(&heading),
-                )
-                .child(theme::clipped(&subtitle, TextRole::Label).help(&subtitle)),
-        )
-        .child(close_btn);
+    let header = mtheme::reader_header(
+        &heading,
+        &status_label,
+        badge_tone,
+        subtitle.as_deref(),
+        close_btn,
+    );
 
     let mut content = col().full_width().pad(Space::Md).separate(Space::Md);
     if let Some(snapshot) = snapshot {
@@ -207,11 +203,11 @@ pub(crate) fn view<S: 'static>(
         .child(theme::scroll().remaining().child(content))
 }
 
-fn header_text(
+fn header_meta(
     panel: &Panel,
     target: &ReaderTarget,
     snapshot: Option<&Snapshot>,
-) -> (String, String) {
+) -> (String, String, StatusTone, Option<String>) {
     match target {
         ReaderTarget::Overview { mission_id } => {
             if let Some(snap) = snapshot {
@@ -231,6 +227,8 @@ fn header_text(
                 (
                     name.to_owned(),
                     status(root.status, root.run_state).to_owned(),
+                    status_tone(root.status, root.run_state),
+                    None,
                 )
             } else {
                 let fallback = panel
@@ -242,6 +240,8 @@ fn header_text(
                 (
                     fallback.to_owned(),
                     t("missions.control.overview").to_owned(),
+                    StatusTone::Neutral,
+                    None,
                 )
             }
         }
@@ -255,17 +255,20 @@ fn header_text(
                 } else {
                     task.title.clone()
                 };
-                let subtitle = format!(
-                    "{} · {} · {}",
-                    task.key,
-                    task.role(),
-                    task_status_label(task.status)
-                );
-                (heading, subtitle)
+                let (state_label, _, tone) = task_status_meta(task.status);
+                let role = role_label(task.role());
+                let subtitle = if role.is_empty() {
+                    task.key.clone()
+                } else {
+                    format!("{} · {role}", task.key)
+                };
+                (heading, state_label.to_owned(), tone, Some(subtitle))
             } else {
                 (
                     task_key.clone(),
                     t("missions.control.task.details").to_owned(),
+                    StatusTone::Neutral,
+                    None,
                 )
             }
         }
@@ -292,11 +295,11 @@ fn overview_body<S: 'static>(
             && loaded.utf16_len >= loaded.characters
             && let Ok(doc) = serde_json::from_str::<BriefingDoc>(&loaded.text)
         {
-            if root.revision > doc.based_on_revision.saturating_add(1) {
-                body = body.child(theme::note(t("missions.briefing.changed"), "status"));
-            }
+            let stale = (root.revision > doc.based_on_revision.saturating_add(1))
+                .then(|| t("missions.briefing.changed"));
+            let mut groups = Vec::new();
             if !doc.summary.is_empty() {
-                body = body.child(local_section(
+                groups.push(local_section(
                     panel,
                     scoped,
                     "briefing-summary",
@@ -306,21 +309,49 @@ fn overview_body<S: 'static>(
                     true,
                 ));
             }
-            for (name, label, items) in [
-                ("achieved", "missions.briefing.achieved", &doc.achieved),
-                ("ongoing", "missions.briefing.ongoing", &doc.ongoing),
-                ("obstacles", "missions.briefing.obstacles", &doc.obstacles),
-                ("next", "missions.briefing.next", &doc.next),
+            for (name, label, glyph, tone, items) in [
+                (
+                    "achieved",
+                    "missions.briefing.achieved",
+                    &mtheme::CHECK_CIRCLE,
+                    StatusTone::Completed,
+                    &doc.achieved,
+                ),
+                (
+                    "ongoing",
+                    "missions.briefing.ongoing",
+                    &mtheme::PLAY,
+                    StatusTone::Running,
+                    &doc.ongoing,
+                ),
+                (
+                    "obstacles",
+                    "missions.briefing.obstacles",
+                    &mtheme::ALERT_CIRCLE,
+                    StatusTone::Blocked,
+                    &doc.obstacles,
+                ),
+                (
+                    "next",
+                    "missions.briefing.next",
+                    &mtheme::CIRCLE_DOT,
+                    StatusTone::Prepared,
+                    &doc.next,
+                ),
             ] {
-                if let Some(el) =
-                    briefing_section(panel, snapshot, mission_id, scoped, name, label, items)
+                if let Some(el) = briefing_section(panel, snapshot, mission_id, scoped, name, items)
                 {
-                    body = body.child(el);
+                    groups.push(mtheme::briefing_group(t(label), glyph, tone, el));
                 }
             }
             if view.status == BodyStatus::Error {
-                body = body.child(body_status_note(BodyStatus::Error, key, "briefing", scoped));
+                groups.push(body_status_note(BodyStatus::Error, key, "briefing", scoped));
             }
+            body = body.child(mtheme::briefing_card(
+                t("missions.briefing.title"),
+                stale,
+                groups,
+            ));
         } else {
             body = body.child(body_status_note(view.status, key, "briefing", scoped));
         }
@@ -476,7 +507,6 @@ fn briefing_section<S: 'static>(
     mission_id: &str,
     scoped: &Scoped<S>,
     name: &str,
-    label: &str,
     items: &[BriefingItem],
 ) -> Option<El> {
     let lines: Vec<&str> = items
@@ -488,11 +518,10 @@ fn briefing_section<S: 'static>(
         return None;
     }
     let joined = lines.join("\n\n");
-    let mut section = local_section(
+    let mut section = local_section_body(
         panel,
         scoped,
         &format!("briefing-{name}"),
-        label,
         &joined,
         false,
         true,

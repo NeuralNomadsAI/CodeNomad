@@ -10,7 +10,8 @@ use rune::{El, Tx};
 use rune_theme_codenomad::{
     document_reader::editor,
     git_panel::{self as theme, ButtonLook::Flat},
-    layout, shell,
+    layout,
+    missions::{self as mtheme, ActionTone, CalloutTone},
 };
 
 pub(crate) type BriefingAct = fn(&mut State, &str, &BriefingKey, BriefingGesture);
@@ -51,7 +52,7 @@ fn controls_body<S: 'static>(
     let waiting = owner.waiting(key, header);
     let request_disabled = waiting || messaging_disabled || owner.at_capacity(key);
     let coordinator = header.root.coordinator_session_id().to_owned();
-    let mut row = layout::action_row();
+    let mut row = mtheme::action_bar();
 
     if available {
         let label = if !waiting {
@@ -63,14 +64,18 @@ fn controls_body<S: 'static>(
         };
         let origin_occ = occurrence.to_owned();
         let origin_key = key.clone();
-        let mut button = layout::button_tx(label, false, move |s: &mut S, tx| {
-            if !request_disabled {
+        let mut button = mtheme::toolbar_icon_button(
+            &mtheme::REFRESH_CW,
+            label,
+            ActionTone::Neutral,
+            request_disabled,
+            true,
+            None,
+            move |s: &mut S, tx| {
                 act(s, &origin_occ, &origin_key, BriefingGesture::Ask);
                 tx.instant();
-            }
-        })
-        .disabled(request_disabled)
-        .focusable(true)
+            },
+        )
         .key("mission-briefing-request");
         if waiting && let Some(msg_key) = phase.and_then(BriefingPhase::message_key) {
             let desc = t(msg_key);
@@ -81,9 +86,11 @@ fn controls_body<S: 'static>(
 
     let coord_open = coordinator.clone();
     row = row.child(
-        theme::icon_button(
-            &shell::icons::CONVERSATION,
+        mtheme::toolbar_icon_button(
+            &mtheme::CONVERSATION,
             t("missionsPanel.action.openConversation"),
+            ActionTone::Neutral,
+            false,
             false,
             None,
             move |s: &mut S, tx| {
@@ -94,13 +101,22 @@ fn controls_body<S: 'static>(
         .key("mission-open-coordinator"),
     );
 
-    let mut view = theme::context().child(row);
+    let has_feedback = phase.and_then(BriefingPhase::message_key).is_some();
+    if !has_feedback {
+        return row;
+    }
+    let mut view = mtheme::column().child(row);
 
     if let Some(phase) = phase
         && let Some(msg_key) = phase.message_key()
     {
         let role = if phase.is_alert() { "alert" } else { "status" };
-        view = view.child(theme::note(t(msg_key), role).key("mission-briefing-feedback"));
+        let tone = if phase.is_alert() {
+            CalloutTone::Danger
+        } else {
+            CalloutTone::Info
+        };
+        view = view.child(mtheme::callout(t(msg_key), tone, role).key("mission-briefing-feedback"));
         if phase.offers_followup() {
             let coord_followup = coordinator;
             let origin_occ = occurrence.to_owned();

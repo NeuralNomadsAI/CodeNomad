@@ -5,13 +5,14 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::MapHeader;
 use codenomad_client::{
     history::valid_id,
-    missions::{Task, TaskStatus},
+    missions::{ReportOutcome, Task, TaskStatus},
 };
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
-    TextRole, attachment, catalogue, git_panel as theme,
+    TextRole, catalogue,
+    git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
-    shell,
+    missions::{self as mtheme, Glyph, StatusTone},
 };
 use std::{
     borrow::Cow,
@@ -48,6 +49,77 @@ pub(super) fn task_conversation(
 }
 
 pub(super) type TaskOpen<S> = Rc<dyn Fn(&mut S, String, String, &mut Tx)>;
+pub(super) type ToggleExpand<S> = Rc<dyn Fn(&mut S, String, &mut Tx)>;
+
+pub(super) fn task_status_meta(status: TaskStatus) -> (&'static str, &'static Glyph, StatusTone) {
+    match status {
+        TaskStatus::Blocked => (
+            t("missions.control.task.status.blocked"),
+            &mtheme::LOCK,
+            StatusTone::Neutral,
+        ),
+        TaskStatus::Ready => (
+            t("missions.control.task.status.ready"),
+            &mtheme::CIRCLE_DOT,
+            StatusTone::Prepared,
+        ),
+        TaskStatus::Dispatching => (
+            t("missions.control.task.status.dispatching"),
+            &mtheme::PLAY,
+            StatusTone::Running,
+        ),
+        TaskStatus::Queued => (
+            t("missions.control.task.status.queued"),
+            &mtheme::PLAY,
+            StatusTone::Running,
+        ),
+        TaskStatus::Completed => (
+            t("missions.control.task.status.completed"),
+            &mtheme::CHECK_CIRCLE,
+            StatusTone::Completed,
+        ),
+        TaskStatus::NeedsInput => (
+            t("missions.control.task.status.needs-input"),
+            &mtheme::ALERT_CIRCLE,
+            StatusTone::Blocked,
+        ),
+        TaskStatus::Failed => (
+            t("missions.control.task.status.failed"),
+            &mtheme::X_CIRCLE,
+            StatusTone::Failed,
+        ),
+        TaskStatus::Withdrawn => (
+            t("missions.control.task.status.superseded"),
+            &mtheme::SLASH_CIRCLE,
+            StatusTone::Stopped,
+        ),
+    }
+}
+
+pub(super) fn role_label(role: &str) -> Cow<'static, str> {
+    if role.is_empty() {
+        return Cow::Borrowed("");
+    }
+    let key = format!("missions.control.profiles.role.{role}");
+    match catalogue::message(locale(), &key) {
+        Some(label) => Cow::Borrowed(label),
+        None => Cow::Owned(role.to_owned()),
+    }
+}
+
+fn outcome_meta(outcome: ReportOutcome) -> (&'static str, StatusTone) {
+    match outcome {
+        ReportOutcome::Completed => (
+            t("missions.control.task.status.completed"),
+            StatusTone::Completed,
+        ),
+        ReportOutcome::Blocked => (
+            t("missions.control.task.status.blocked"),
+            StatusTone::Blocked,
+        ),
+        ReportOutcome::Failed => (t("missions.control.task.status.failed"), StatusTone::Failed),
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct TaskRows {
@@ -133,15 +205,57 @@ impl TaskRows {
         self.view_with_open::<S>(None, None, None)
     }
 
+    #[cfg(test)]
     pub fn view_with_open<S: 'static>(
         self: &Rc<Self>,
         open_task_id: Option<String>,
         on_open: Option<TaskOpen<S>>,
         conversation: Option<(String, Rc<HashSet<String>>, OpenTask<S>)>,
     ) -> El {
+        self.view_with_expandable(open_task_id, on_open, conversation, None, None)
+    }
+
+    pub fn view_with_expandable<S: 'static>(
+        self: &Rc<Self>,
+        open_task_id: Option<String>,
+        on_open: Option<TaskOpen<S>>,
+        conversation: Option<(String, Rc<HashSet<String>>, OpenTask<S>)>,
+        expanded_tasks: Option<Rc<HashSet<String>>>,
+        on_toggle_expand: Option<ToggleExpand<S>>,
+    ) -> El {
+        let language = locale();
+        // Keep ordinary task pages (<= 60 rows) in a direct flow column so intrinsic
+        // row heights never collide with sibling mission rows inside the shared panel
+        // scroller; keep virtual_rows for oversized plans (e.g. 2,400 tasks).
+        if self.rows.len() <= 60 {
+            let mut list = mtheme::column()
+                .role("list")
+                .label(t("missions.control.profiles.role.specialist"));
+            for task in &self.rows {
+                let action = conversation.as_ref().and_then(|(coordinator, actors, cb)| {
+                    task_conversation_with_actors(coordinator, actors, task)
+                        .map(|session_id| (session_id, cb.clone()))
+                });
+                let expanded = expanded_tasks
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&task.id));
+                let row_el = crate::strings::with_locale(language, || {
+                    self.row(
+                        task,
+                        open_task_id.as_deref(),
+                        on_open.as_ref(),
+                        action,
+                        expanded,
+                        on_toggle_expand.as_ref(),
+                    )
+                })
+                .key(format!("mission-task-{}", task.id));
+                list = list.child(row_el);
+            }
+            return list;
+        }
         let keys = self.clone();
         let rows = self.clone();
-        let language = locale();
         layout::transcript_rows(
             rows.rows.len(),
             move |_: &S, i| Cow::Owned(format!("mission-task-{}", keys.rows[i].id)),
@@ -151,8 +265,18 @@ impl TaskRows {
                     task_conversation_with_actors(coordinator, actors, task)
                         .map(|session_id| (session_id, cb.clone()))
                 });
+                let expanded = expanded_tasks
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&task.id));
                 crate::strings::with_locale(language, || {
-                    rows.row(task, open_task_id.as_deref(), on_open.as_ref(), action)
+                    rows.row(
+                        task,
+                        open_task_id.as_deref(),
+                        on_open.as_ref(),
+                        action,
+                        expanded,
+                        on_toggle_expand.as_ref(),
+                    )
                 })
             },
         )
@@ -166,27 +290,52 @@ impl TaskRows {
         open_task_id: Option<&str>,
         on_open: Option<&TaskOpen<S>>,
         action: Option<(String, OpenTask<S>)>,
+        expanded: bool,
+        on_toggle_expand: Option<&ToggleExpand<S>>,
     ) -> El {
         let title = title(task);
-        let state = t(match task.status {
-            TaskStatus::Blocked => "missions.control.task.status.blocked",
-            TaskStatus::Ready => "missions.control.task.status.ready",
-            TaskStatus::Dispatching => "missions.control.task.status.dispatching",
-            TaskStatus::Queued => "missions.control.task.status.queued",
-            TaskStatus::Completed => "missions.control.task.status.completed",
-            TaskStatus::NeedsInput => "missions.control.task.status.needs-input",
-            TaskStatus::Failed => "missions.control.task.status.failed",
-            TaskStatus::Withdrawn => "missions.control.task.status.superseded",
-        });
+        let (state, glyph, tone) = task_status_meta(task.status);
         let active = on_open.is_some() && open_task_id == Some(task.id.as_str());
-        let mut header = theme::file_row(active).child(text(title).wrap_anywhere().remaining());
+        let role = role_label(task.role());
+        let role_opt = (!role.is_empty()).then_some(role.as_ref());
+        let has_preview = task
+            .report()
+            .is_some_and(|report| report.excerpt().is_some_and(|e| !e.trim().is_empty()))
+            || task.report_count > 0;
+        let mut actions = Vec::new();
+        if has_preview && let Some(toggle) = on_toggle_expand {
+            let id = task.id.clone();
+            let toggle = toggle.clone();
+            let label = t(if expanded {
+                "missionsPanel.row.collapse"
+            } else {
+                "missionsPanel.row.expand"
+            });
+            actions.push(
+                theme::icon_button(
+                    if expanded {
+                        &mtheme::CHEVRON_DOWN
+                    } else {
+                        &mtheme::CHEVRON_RIGHT
+                    },
+                    format!("{label} · {title}"),
+                    false,
+                    Some(expanded),
+                    move |s: &mut S, tx| {
+                        toggle(s, id.clone(), tx);
+                        tx.instant();
+                    },
+                )
+                .key(format!("mission-task-expand-{}", task.id)),
+            );
+        }
         if let Some(open) = on_open {
             let id = task.id.clone();
             let key = task.key.clone();
             let open = open.clone();
-            header = header.child(
+            actions.push(
                 theme::icon_button(
-                    &theme::EYE,
+                    &mtheme::EYE,
                     format!("{} · {title}", t("missions.control.task.details")),
                     false,
                     Some(active),
@@ -196,9 +345,9 @@ impl TaskRows {
             );
         }
         if let Some((session_id, open)) = action {
-            header = header.child(
+            actions.push(
                 theme::icon_button(
-                    &shell::icons::CONVERSATION,
+                    &mtheme::CONVERSATION,
                     t("missionsPanel.task.openConversation"),
                     false,
                     None,
@@ -210,12 +359,7 @@ impl TaskRows {
                 .key(format!("mission-task-open-{}", task.id)),
             );
         }
-        let mut row = theme::tools()
-            .role("listitem")
-            .label(title)
-            .child(header)
-            .child(attachment::status_badge(state));
-        if !task.blocked_by.is_empty() {
+        let blocked_by = (!task.blocked_by.is_empty()).then(|| {
             let dependencies = task
                 .blocked_by
                 .iter()
@@ -225,17 +369,52 @@ impl TaskRows {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            row = row.child(
-                text(catalogue::format(
-                    locale(),
-                    "missions.control.task.blockedBy",
-                    &[("tasks", &dependencies)],
-                ))
-                .text_role(TextRole::Small)
-                .wrap_anywhere(),
-            );
-        }
-        row
+            catalogue::format(
+                locale(),
+                "missions.control.task.blockedBy",
+                &[("tasks", dependencies.as_str())],
+            )
+        });
+        let expanded_body = (expanded && has_preview).then(|| {
+            let mut box_el = mtheme::inset_box().key(format!("mission-task-preview-{}", task.id));
+            if let Some(report) = task.report() {
+                let (outcome_label, outcome_tone) = outcome_meta(report.outcome);
+                box_el = box_el.child(mtheme::status_badge(outcome_label, outcome_tone));
+                if let Some(excerpt) = report.excerpt().filter(|s| !s.trim().is_empty()) {
+                    box_el = box_el.child(text(excerpt).text_role(TextRole::Small).wrap_anywhere());
+                }
+            }
+            if let Some(open) = on_open {
+                let id = task.id.clone();
+                let key = task.key.clone();
+                let open = open.clone();
+                box_el = box_el.child(
+                    mtheme::action_bar().child(
+                        theme::button(
+                            t("missions.control.task.details"),
+                            Flat,
+                            false,
+                            move |s: &mut S, tx| open(s, id.clone(), key.clone(), tx),
+                        )
+                        .key(format!("mission-task-preview-open-{}", task.id)),
+                    ),
+                );
+            }
+            box_el
+        });
+        mtheme::task_card(
+            active,
+            task.status == TaskStatus::Withdrawn,
+            glyph,
+            tone,
+            title,
+            state,
+            role_opt,
+            None,
+            actions,
+            blocked_by.as_deref(),
+            expanded_body,
+        )
     }
 }
 
@@ -467,5 +646,84 @@ mod tests {
             vec![("tsk-worker".to_owned(), "task-worker".to_owned())]
         );
         assert_eq!(rt.state.opened_conversation, vec!["ses_worker".to_owned()]);
+    }
+
+    #[test]
+    fn task_row_expands_and_collapses_inline_report_excerpt_and_resolves_roles() {
+        struct Harness {
+            rows: Rc<TaskRows>,
+            expanded: HashSet<String>,
+            opened_reader: Vec<(String, String)>,
+        }
+        let task: Task = serde_json::from_value(json!({
+            "id": "tsk-1", "key": "task-1", "title": "Implement parser",
+            "role": "developer", "status": "completed", "blockedBy": [], "order": 0,
+            "createdAt": 1, "updatedAt": 2, "dependents": 0,
+            "reportCount": 1, "outstandingExecution": false,
+            "report": {
+                "id": "rep-1", "taskKey": "task-1", "sessionId": "ses_dev",
+                "outcome": "completed", "createdAt": 2,
+                "excerpt": "Parser handles UTF-8 boundaries cleanly."
+            }
+        }))
+        .unwrap();
+        let harness = Harness {
+            rows: Rc::new(TaskRows::new(vec![task])),
+            expanded: HashSet::new(),
+            opened_reader: Vec::new(),
+        };
+        let mut rt = Runtime::new(
+            harness,
+            |s, _| {
+                crate::strings::with_locale("en", || {
+                    let on_open: TaskOpen<Harness> = Rc::new(|h, id, key, _| {
+                        h.opened_reader.push((id, key));
+                    });
+                    let on_toggle: ToggleExpand<Harness> = Rc::new(|h, id, _| {
+                        if !h.expanded.remove(&id) {
+                            h.expanded.insert(id);
+                        }
+                    });
+                    col()
+                        .full_width()
+                        .full_height()
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(s.rows.view_with_expandable(
+                            None,
+                            Some(on_open),
+                            None,
+                            Some(Rc::new(s.expanded.clone())),
+                            Some(on_toggle),
+                        ))
+                })
+            },
+            (360.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.accessibility_json().to_string().contains("Developer"));
+        assert!(rt.find("mission-task-preview-tsk-1").is_none());
+        let (x, y) = rt.find("mission-task-expand-tsk-1").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(rt.find("mission-task-preview-tsk-1").is_some());
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("Parser handles UTF-8 boundaries cleanly.")
+        );
+        let (dx, dy) = rt.find("mission-task-preview-open-tsk-1").unwrap();
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.opened_reader,
+            vec![("tsk-1".to_owned(), "task-1".to_owned())]
+        );
     }
 }

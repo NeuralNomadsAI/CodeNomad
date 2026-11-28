@@ -1,6 +1,6 @@
 use super::{
     detail::{CancelToken, Detail, read_window},
-    observation::Observation,
+    observation::{Observation, RowActivity},
     reader::Reader,
 };
 use crate::platform::{self, reads::Reads};
@@ -9,10 +9,18 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{Cleanup, DirectoryChanged, DirectoryPage, DirectoryRows, Summary, Window},
+    missions::{
+        Cleanup, DirectoryChanged, DirectoryPage, DirectoryRows, RunState, Status, Summary, Window,
+    },
+    runtime::timeout,
 };
 use rune::edit::TextEdit;
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+const MAX_ROW_ACTIVITY_PROBES: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -68,6 +76,14 @@ pub(crate) struct Panel {
     pub(super) observation: Observation,
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
+    pub(super) expanded_missions: HashSet<String>,
+    pub(super) expanded_tasks: HashSet<String>,
+    row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
+    row_activity_in: Receiver<(String, u64, u64, Result<RowActivity>)>,
+    row_activity_epoch: u64,
+    row_activity_due: Option<f64>,
+    row_activities: HashMap<String, (u64, u64, RowActivity)>,
+    row_activity_flights: HashMap<String, (u64, CancelToken)>,
     reader_suspended: bool,
 }
 
@@ -80,6 +96,7 @@ impl Panel {
 
     pub(crate) fn new(backend: Backend, project: Option<String>, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(4);
+        let (row_activity_out, row_activity_in) = bounded(16);
         Self {
             backend,
             project,
@@ -106,6 +123,14 @@ impl Panel {
             observation: Observation::default(),
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
+            expanded_missions: HashSet::new(),
+            expanded_tasks: HashSet::new(),
+            row_activity_out,
+            row_activity_in,
+            row_activity_epoch: 1,
+            row_activity_due: None,
+            row_activities: HashMap::new(),
+            row_activity_flights: HashMap::new(),
             reader_suspended: false,
         }
     }
@@ -126,6 +151,9 @@ impl Panel {
             self.control_fields.mark_cancel();
         }
         self.observation.mark_cancel();
+        for (_, cancel) in self.row_activity_flights.values() {
+            cancel.mark_aborted();
+        }
         self.calendars.mark_cancel_reads();
         for lane in &self.lanes {
             if let Some((_, cancel)) = &lane.active {
@@ -151,6 +179,7 @@ impl Panel {
         }
         self.control_fields.cancel();
         self.observation.cancel();
+        self.cancel_row_activities();
         self.detail.cancel();
         self.detail.clear_lookup_cache();
         self.reader.invalidate();
@@ -319,6 +348,7 @@ impl Panel {
             }
             self.control_fields.cancel();
             self.observation.cancel();
+            self.cancel_row_activities();
             self.calendars.cancel();
             for lane in &mut self.lanes {
                 if let Some((_, cancel)) = lane.active.take() {
@@ -333,6 +363,9 @@ impl Panel {
         if self.visible {
             self.detail.refresh();
             self.observation.refresh();
+            self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
+            self.cancel_row_activities();
+            self.row_activity_due = Some(self.now + 0.25);
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
             for kind in KINDS {
@@ -380,6 +413,7 @@ impl Panel {
             self.mark_panel_flights(true, false, false);
             self.detail.cancel();
             self.observation.cancel();
+            self.cancel_row_activities();
             self.calendars.on_reconnect();
             self.reader.invalidate();
             for lane in &mut self.lanes {
@@ -397,6 +431,14 @@ impl Panel {
     pub(crate) fn refresh_when_due(&mut self, now: f64, tx: &mut rune::Tx) {
         self.now = now;
         self.observation.schedule(now, tx);
+        if let Some(due) = self.row_activity_due {
+            if due > now {
+                tx.wake_at(due);
+            } else {
+                self.row_activity_due = None;
+                self.sync_row_activities();
+            }
+        }
         if let Some(due) = self.refresh_due {
             if due > now {
                 tx.wake_at(due);
@@ -795,6 +837,20 @@ impl Panel {
                 }
             }
         }
+        while let Ok((id, revision, epoch, result)) = self.row_activity_in.try_recv() {
+            if self
+                .row_activity_flights
+                .get(&id)
+                .is_none_or(|(flight_epoch, _)| *flight_epoch != epoch)
+            {
+                continue;
+            }
+            self.row_activity_flights.remove(&id);
+            if let Ok(activity) = result {
+                self.row_activities.insert(id, (revision, epoch, activity));
+                changed = true;
+            }
+        }
         changed | self.poll_control_fields()
     }
 
@@ -842,6 +898,10 @@ impl Panel {
                     self.selected = None;
                     self.reader.follow_selection(None);
                 }
+                if self.visible && self.row_activity_due.is_none() {
+                    self.row_activity_due = Some(self.now + 0.25);
+                    (self.wake)();
+                }
             }
             (Kind::Cleanups, DirectoryRows::Cleanups(rows)) => {
                 if rows.iter().any(|row| {
@@ -870,13 +930,37 @@ impl Panel {
             self.control_fields.cancel();
             self.detail.clear();
             self.observation = Observation::default();
+            self.expanded_tasks.clear();
             self.selected = Some(id.into());
+            self.expanded_missions.insert(id.to_owned());
             self.reader.follow_selection(Some(id));
         }
     }
 
+    pub(super) fn is_mission_expanded(&self, id: &str) -> bool {
+        self.expanded_missions.contains(id)
+    }
+
+    pub(super) fn toggle_mission_expanded(&mut self, id: &str) {
+        if self.expanded_missions.remove(id) {
+            return;
+        }
+        self.expanded_missions.insert(id.to_owned());
+        self.select(id);
+    }
+
+    pub(super) fn toggle_task_expanded(&mut self, task_id: &str) {
+        if !self.expanded_tasks.remove(task_id) {
+            self.expanded_tasks.insert(task_id.to_owned());
+        }
+    }
+
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
-        if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
+        if key == "mission-toolbar-overview" {
+            self.selected.is_some()
+        } else if key == "mission-detail-overview" {
+            self.detail.snapshot.is_some()
+        } else if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
             self.shown_rows().any(|row| row.id == mission_id)
         } else if let Some(task_id) = key.strip_prefix("mission-task-eye-") {
             self.detail
@@ -885,6 +969,119 @@ impl Panel {
                 .is_some_and(|snap| snap.tasks.find_by_id_or_key(task_id, "").is_some())
         } else {
             false
+        }
+    }
+
+    pub(super) fn row_activity(&self, item: &Summary) -> Option<RowActivity> {
+        if self.selected.as_deref() == Some(item.id.as_str())
+            && let Some(live) = self.observation.row_activity(&item.coordinator_session_id)
+        {
+            return Some(live);
+        }
+        self.row_activities
+            .get(&item.id)
+            .map(|(_, _, activity)| *activity)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_row_activity(&mut self, id: &str, revision: u64, activity: RowActivity) {
+        self.row_activities
+            .insert(id.to_owned(), (revision, self.row_activity_epoch, activity));
+    }
+
+    fn cancel_row_activities(&mut self) {
+        self.row_activity_due = None;
+        for (_, (_, cancel)) in self.row_activity_flights.drain() {
+            cancel.cancel();
+        }
+    }
+
+    fn sync_row_activities(&mut self) {
+        if !self.visible {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let active: Vec<(String, u64, String)> = self
+            .summaries
+            .iter()
+            .filter(|row| {
+                self.selected.as_deref() != Some(row.id.as_str())
+                    && row.status == Status::Active
+                    && !matches!(
+                        row.run_state,
+                        Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
+                    )
+            })
+            .take(MAX_ROW_ACTIVITY_PROBES)
+            .map(|row| {
+                (
+                    row.id.clone(),
+                    row.revision,
+                    row.coordinator_session_id.clone(),
+                )
+            })
+            .collect();
+        let active_ids: HashSet<&str> = active.iter().map(|(id, _, _)| id.as_str()).collect();
+        self.row_activities
+            .retain(|id, _| active_ids.contains(id.as_str()));
+        let stale_flights: Vec<String> = self
+            .row_activity_flights
+            .keys()
+            .filter(|id| !active_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in stale_flights {
+            if let Some((_, cancel)) = self.row_activity_flights.remove(&id) {
+                cancel.cancel();
+            }
+        }
+        let epoch = self.row_activity_epoch;
+        for (id, revision, coordinator) in active {
+            if self
+                .row_activities
+                .get(&id)
+                .is_some_and(|(rev, cached_epoch, _)| *rev == revision && *cached_epoch == epoch)
+                || self
+                    .row_activity_flights
+                    .get(&id)
+                    .is_some_and(|(flight_epoch, _)| *flight_epoch == epoch)
+            {
+                continue;
+            }
+            let Ok(read) = self.backend.mission_activity(&project, &id, 0, None) else {
+                continue;
+            };
+            let (cancel, signal) = CancelToken::new();
+            if let Some((_, old)) = self
+                .row_activity_flights
+                .insert(id.clone(), (epoch, cancel))
+            {
+                old.cancel();
+            }
+            let reads = self.reads.clone();
+            let out = self.row_activity_out.clone();
+            let wake = self.wake.clone();
+            platform::spawn(async move {
+                let task = async {
+                    let read_fut = async {
+                        read_window(read, &reads, &signal)
+                            .await
+                            .ok_or("cancelled Mission row observation")?
+                    };
+                    let activity = timeout(Duration::from_secs(30), read_fut)
+                        .await
+                        .ok_or("Mission row observation timed out")??;
+                    Ok(RowActivity::from_activity(&activity, &coordinator))
+                };
+                if let Some(result) = signal.run(task).await
+                    && !signal.is_cancelled()
+                    && out.send((id, revision, epoch, result)).await.is_ok()
+                {
+                    wake();
+                }
+            });
         }
     }
 

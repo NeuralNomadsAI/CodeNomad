@@ -1,24 +1,48 @@
 use super::detail::{CancelToken, read_window};
-use crate::{
-    platform::{self, reads::Reads},
-    strings::t,
-};
+use crate::platform::{self, reads::Reads};
+#[cfg(test)]
+use codenomad_client::missions::Coverage;
 use codenomad_client::{
     Receiver, Wake,
     backend::Backend,
     bounded,
     history::Result,
-    missions::{Activity, ActorState, Coverage, DirectoryChanged},
+    missions::{Activity, ActorState, DirectoryChanged},
     runtime::timeout,
 };
-use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space, attachment,
-    git_panel::{self as theme, ButtonLook::Flat},
-    layout::{self, Layout},
-    shell,
-};
 use std::{collections::HashSet, rc::Rc, time::Duration};
+
+/// Compact row-level activity digest mirroring `missionMark` inputs in `mission-picker-model.ts`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct RowActivity {
+    pub has_permission: bool,
+    pub has_working: bool,
+    pub coordinator_state: Option<ActorState>,
+}
+
+impl RowActivity {
+    pub(super) fn from_activity(activity: &Activity, coordinator_session_id: &str) -> Self {
+        let mut out = Self::default();
+        for actor in &activity.actors {
+            if actor.session_id == coordinator_session_id {
+                out.coordinator_state = Some(actor.state);
+                if matches!(
+                    actor.request,
+                    Some(ActorState::Permission | ActorState::Form)
+                ) {
+                    out.has_permission = true;
+                }
+            }
+            if matches!(
+                actor.state,
+                ActorState::Running | ActorState::Queued | ActorState::Background
+            ) {
+                out.has_working = true;
+            }
+        }
+        out
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Observation {
@@ -82,6 +106,21 @@ impl Observation {
             .map(|actor| actor.session_id.clone())
             .collect();
         self.current_actors = Rc::new(actors);
+    }
+
+    pub fn row_activity(&self, coordinator_session_id: &str) -> Option<RowActivity> {
+        let mut saw_current = false;
+        let mut out = RowActivity::default();
+        for page in self.pages.iter().filter(|page| self.current(page)) {
+            saw_current = true;
+            let part = RowActivity::from_activity(page, coordinator_session_id);
+            out.has_permission |= part.has_permission;
+            out.has_working |= part.has_working;
+            if out.coordinator_state.is_none() {
+                out.coordinator_state = part.coordinator_state;
+            }
+        }
+        saw_current.then_some(out)
     }
 
     pub fn working(&self) -> bool {
@@ -312,12 +351,7 @@ impl Observation {
         true
     }
 
-    pub fn more(&mut self) {
-        if !self.busy() {
-            self.pending = self.failed.or_else(|| self.more_offset());
-        }
-    }
-
+    #[cfg(test)]
     fn more_offset(&self) -> Option<u64> {
         let end = self.current_end?;
         self.pages
@@ -326,6 +360,7 @@ impl Observation {
             .map(|_| end)
     }
 
+    #[cfg(test)]
     fn busy(&self) -> bool {
         self.active.is_some() || self.pending.is_some()
     }
@@ -336,80 +371,6 @@ impl Observation {
             && self
                 .failed
                 .is_none_or(|offset| offset != 0 && offset != page.window.offset)
-    }
-
-    pub fn view<S: 'static>(&self, more: impl Fn(&mut S) + 'static) -> El {
-        let label = t("missions.control.activity.title");
-        let partial = self.more_offset().is_some()
-            || self.pages.len() > 1
-            || self.pages.iter().any(|page| {
-                page.coverage != Coverage::Observed
-                    || page.requests != Coverage::Observed
-                    || !self.current(page)
-            });
-        let mut view = theme::context()
-            .role("region")
-            .label(label)
-            .key("mission-activity")
-            .child(shell::panel_title(label).role("heading"));
-        let mut list = col().full_width().role("list").label(label);
-        for page in &self.pages {
-            for actor in &page.actors {
-                let title = if actor.title.is_empty() {
-                    &actor.session_id
-                } else {
-                    &actor.title
-                };
-                let state = if !self.current(page) {
-                    ActorState::Unknown
-                } else {
-                    actor.request.unwrap_or(actor.state)
-                };
-                list = list.child(
-                    layout::action_row()
-                        .pad(Space::Xs)
-                        .role("listitem")
-                        .label(title)
-                        .key(format!("mission-actor-{}", actor.session_id))
-                        .child(text(title).wrap_anywhere().remaining())
-                        .child(attachment::status_badge(status(state))),
-                );
-            }
-        }
-        view = view.child(list);
-        if self.busy() {
-            view = view.child(theme::note(t("missions.control.loading"), "status"));
-        } else if self.failed.is_some() || self.more_offset().is_some() {
-            let failed = self.failed.is_some();
-            if failed {
-                view = view.child(theme::note(t("missionsPanel.pages.failed"), "alert"));
-            }
-            let mut action = theme::button(
-                t(if failed {
-                    "missionsPanel.reader.retry"
-                } else {
-                    "missionsPanel.pages.more"
-                }),
-                Flat,
-                false,
-                move |s, tx| {
-                    more(s);
-                    tx.instant();
-                },
-            )
-            .key("mission-activity-more");
-            if partial {
-                let help = t("missionsPanel.pages.observations");
-                action = action.help(help).description(help);
-            }
-            view = view.child(layout::action_row().child(action));
-        } else if partial {
-            view = view.child(
-                theme::note(status(ActorState::Unknown), "status")
-                    .description(t("missionsPanel.pages.observations")),
-            );
-        }
-        view
     }
 }
 
@@ -499,17 +460,4 @@ mod tests {
         assert!(state.settle(Some(3), 2.0, &wake));
         assert!(!state.includes_actor("ses_worker"));
     }
-}
-
-fn status(state: ActorState) -> &'static str {
-    t(match state {
-        ActorState::Running => "missions.control.activity.state.running",
-        ActorState::Queued => "missions.control.activity.state.queued",
-        ActorState::Background => "missions.control.activity.state.background",
-        ActorState::Permission => "missions.control.activity.state.permission",
-        ActorState::Form => "missions.control.activity.state.form",
-        ActorState::Missing => "missions.control.activity.state.missing",
-        ActorState::IdleWithoutReport => "missions.control.activity.state.idle-without-report",
-        ActorState::Unknown => "missions.control.activity.state.unknown",
-    })
 }

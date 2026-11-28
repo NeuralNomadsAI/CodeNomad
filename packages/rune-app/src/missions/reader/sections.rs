@@ -1,8 +1,7 @@
 use super::{super::directory::Panel, BodyKey, BodyStatus, MAX_WHOLE_BODY_UNITS, view::Scoped};
 use crate::strings::{locale, t};
 use codenomad_client::missions::{
-    ContentSelector, READER_PAGE_SIZE, TaskStatus, body_covers, markdown_page, page_count,
-    utf16_len,
+    ContentSelector, READER_PAGE_SIZE, body_covers, markdown_page, page_count, utf16_len,
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
@@ -137,6 +136,37 @@ pub(super) fn local_section<S: 'static>(
     raw: bool,
     can_copy: bool,
 ) -> El {
+    local_section_inner(
+        panel,
+        scoped,
+        section_id,
+        Some(label_key),
+        source,
+        raw,
+        can_copy,
+    )
+}
+
+pub(super) fn local_section_body<S: 'static>(
+    panel: &Panel,
+    scoped: &Scoped<S>,
+    section_id: &str,
+    source: &str,
+    raw: bool,
+    can_copy: bool,
+) -> El {
+    local_section_inner(panel, scoped, section_id, None, source, raw, can_copy)
+}
+
+fn local_section_inner<S: 'static>(
+    panel: &Panel,
+    scoped: &Scoped<S>,
+    section_id: &str,
+    label_key: Option<&str>,
+    source: &str,
+    raw: bool,
+    can_copy: bool,
+) -> El {
     let characters = utf16_len(source) as u64;
     let total = page_count(characters, READER_PAGE_SIZE);
     let page = panel.reader.page(section_id).min(total.saturating_sub(1));
@@ -144,16 +174,18 @@ pub(super) fn local_section<S: 'static>(
     let mut section = col()
         .full_width()
         .separate(Space::Xs)
-        .key(format!("mission-reader-section-{section_id}"))
-        .child(text(t(label_key)).role("heading"))
-        .child(section_toolbar(
-            scoped,
-            section_id,
-            page,
-            total,
-            can_copy,
-            move |_: &mut S, tx: &mut Tx| tx.copy(copy_text.as_str()),
-        ));
+        .key(format!("mission-reader-section-{section_id}"));
+    if let Some(label_key) = label_key {
+        section = section.child(text(t(label_key)).role("heading"));
+    }
+    section = section.child(section_toolbar(
+        scoped,
+        section_id,
+        page,
+        total,
+        can_copy,
+        move |_: &mut S, tx: &mut Tx| tx.copy(copy_text.as_str()),
+    ));
     if let Some(content) = markdown_page(source, page, READER_PAGE_SIZE) {
         section = section.child(render_page::<S>(
             &content.source_text,
@@ -314,17 +346,4 @@ pub(super) fn body_status_note<S: 'static>(
                 )
         }
     }
-}
-
-pub(super) fn task_status_label(status: TaskStatus) -> &'static str {
-    t(match status {
-        TaskStatus::Blocked => "missions.control.task.status.blocked",
-        TaskStatus::Ready => "missions.control.task.status.ready",
-        TaskStatus::Dispatching => "missions.control.task.status.dispatching",
-        TaskStatus::Queued => "missions.control.task.status.queued",
-        TaskStatus::Completed => "missions.control.task.status.completed",
-        TaskStatus::NeedsInput => "missions.control.task.status.needs-input",
-        TaskStatus::Failed => "missions.control.task.status.failed",
-        TaskStatus::Withdrawn => "missions.control.task.status.superseded",
-    })
 }
