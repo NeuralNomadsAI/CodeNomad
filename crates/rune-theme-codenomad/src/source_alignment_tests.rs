@@ -2,7 +2,10 @@ use crate::{
     Space, TextRole, attachment, catalogue, document_reader, git_panel, kit, layout, markdown,
     settings, shell, tabs, timeline, tokens, transcript,
 };
-use rune::{Color, Env, Family, Runtime, col, el};
+use rune::{
+    Color, Env, Family, Runtime, col, el,
+    render::{KIND_INSET, KIND_RECT, KIND_SHADOW},
+};
 use rune_kit::Select;
 
 #[test]
@@ -81,14 +84,24 @@ fn unified_markdown_style_matches_solid_values() {
             "heading margins must match Solid h1..h4: {debug}"
         );
         assert!(
-            debug.contains("size: 13.0") && debug.contains("19.5"),
-            "markdown body font must be 13px / 19.5px: {debug}"
+            debug.contains(
+                "body: TextStyle { size: 13.0, weight: 400.0, family: Sans, line_height: 19.5"
+            ),
+            "markdown body font must be 13px / 19.5px Sans w400: {debug}"
         );
         assert!(
-            debug.contains("size: 12.0")
-                && debug.contains("line_height: 18.0")
-                && debug.contains("family: Mono"),
-            "markdown code block font must be 12px / 18px mono: {debug}"
+            debug.contains(
+                "code_block: TextStyle { size: 12.0, weight: 400.0, family: Mono, line_height: 18.0"
+            ),
+            "markdown code block font must be 12px / 18px Mono w400: {debug}"
+        );
+        assert!(
+            debug.contains(
+                "headings: [TextStyle { size: 16.0, weight: 600.0, family: Sans, line_height: 20.8"
+            ) && debug.contains("size: 15.5, weight: 600.0, family: Sans, line_height: 20.15")
+                && debug.contains("size: 15.0, weight: 600.0, family: Sans, line_height: 19.5")
+                && debug.contains("size: 14.5, weight: 600.0, family: Sans, line_height: 18.85"),
+            "markdown h1..h4 fonts must match Solid readerHeading1..4: {debug}"
         );
 
         let quote_fill = t.color("surface-muted");
@@ -246,39 +259,49 @@ fn session_status_badge_and_sidebar_row_match_solid_tokens() {
             );
         }
 
-        // Verify sidebar::session_row infers tone across locales (e.g. French "En cours").
+        // Verify sidebar::session_row infers tone across locales (e.g. French "En cours")
+        // and falls back to Neutral for unrecognized status labels.
         let fr_working = catalogue::message("fr", "sessionList.status.working").unwrap();
-        let mut row_rt = Runtime::new(
-            fr_working,
-            |&label, cx| {
-                layout::render(cx, |_| {
-                    shell::notices::sidebar::session_row::<&str>(
-                        "row-1",
-                        "Session",
-                        true,
-                        false,
-                        false,
-                        true,
-                        false,
-                        false,
-                        Some((label, "row-1-status".into())),
-                        Vec::new(),
-                        None,
-                        |_, _| {},
-                    )
-                    .w(260.0)
-                })
-            },
-            (300.0, 80.0),
-            Env::new(dark, 1.0),
-        );
-        row_rt.frame(0.0);
-        let row_badge = row_rt
-            .elements()
-            .into_iter()
-            .find(|n| n.key.as_deref() == Some("row-1-status"))
-            .expect("sidebar row status badge");
-        assert_eq!(row_badge.fill, t.color("session-status-working-bg"));
+        for (label, expected_bg) in [
+            (fr_working, "session-status-working-bg"),
+            ("Unrecognized status", "badge-neutral-bg"),
+        ] {
+            let mut row_rt = Runtime::new(
+                label,
+                |&label, cx| {
+                    layout::render(cx, |_| {
+                        shell::notices::sidebar::session_row::<&str>(
+                            "row-1",
+                            "Session",
+                            true,
+                            false,
+                            false,
+                            true,
+                            false,
+                            false,
+                            Some((label, "row-1-status".into())),
+                            Vec::new(),
+                            None,
+                            |_, _| {},
+                        )
+                        .w(260.0)
+                    })
+                },
+                (300.0, 80.0),
+                Env::new(dark, 1.0),
+            );
+            row_rt.frame(0.0);
+            let row_badge = row_rt
+                .elements()
+                .into_iter()
+                .find(|n| n.key.as_deref() == Some("row-1-status"))
+                .expect("sidebar row status badge");
+            assert_eq!(
+                row_badge.fill,
+                t.color(expected_bg),
+                "sidebar row status fill for '{label}'"
+            );
+        }
     }
 }
 
@@ -345,10 +368,42 @@ fn colors_elevations_and_settings_nav_match_solid() {
             .iter()
             .find(|n| n.key.as_deref() == Some("active-toggle"))
             .expect("active toggle button");
+        let active_bg = t.color("icon-toggle-active-bg");
         assert_eq!(
-            toggle.fill,
-            t.color("icon-toggle-active-bg"),
-            "active toggle button must use icon-toggle-active-bg"
+            toggle.fill, active_bg,
+            "active toggle button must use icon-toggle-active-bg at rest"
+        );
+        let toggle_rect = toggle.rect;
+        let rest_alpha = rt
+            .instances
+            .iter()
+            .find(|inst| {
+                inst.params[1] == KIND_RECT
+                    && (0..4).all(|i| (inst.rect[i] - toggle_rect[i]).abs() <= 1.0)
+            })
+            .expect("active toggle painted rest rect")
+            .fill[3];
+        let (tx, ty) = rt.find("active-toggle").expect("active toggle center");
+        rt.pointer_move(tx, ty);
+        rt.frame(1.0);
+        let hover_alpha = rt
+            .instances
+            .iter()
+            .find(|inst| {
+                inst.params[1] == KIND_RECT
+                    && (0..4).all(|i| (inst.rect[i] - toggle_rect[i]).abs() <= 1.0)
+            })
+            .expect("active toggle painted hover rect")
+            .fill[3];
+        assert!(
+            hover_alpha > rest_alpha + 0.08 && (hover_alpha - 0.56).abs() < 0.02,
+            "active toggle hover must intensify from ~0.44 to 0.56 (rest={rest_alpha}, hover={hover_alpha})"
+        );
+        assert!(
+            rt.instances
+                .iter()
+                .any(|inst| inst.params[1] == KIND_SHADOW),
+            "scroll_button must emit scroll-elevation-shadow instances"
         );
 
         let nav_row = elements
@@ -417,6 +472,13 @@ fn colors_elevations_and_settings_nav_match_solid() {
                 .iter()
                 .any(|n| n.key.as_deref() == Some("test-modal")),
             "modal dialog must render"
+        );
+        assert!(
+            dialog_rt
+                .instances
+                .iter()
+                .any(|inst| inst.params[1] == KIND_SHADOW),
+            "modal dialog must emit elevation.overlay shadow instances"
         );
     }
 }
@@ -504,15 +566,30 @@ fn dropdown_pickers_share_bordered_field_chrome() {
                 "{trigger_key} must use 28px Field control height (not 24px Inline), got {}",
                 trigger.rect[3]
             );
-            // Verify the 1px inset border shadow from kit.elevation.input() is emitted for the trigger rect.
-            let has_inset_border = rt.instances.iter().any(|inst| {
-                inst.params[0] > 0.0
-                    && inst.fill[3] > 0.0
+            // Verify exactly one 1px KIND_INSET border-base shadow is painted and no duplicate outer border exists.
+            let inset_borders = rt
+                .instances
+                .iter()
+                .filter(|inst| {
+                    inst.params[1] == KIND_INSET
+                        && (inst.params[0] - 1.0).abs() < 0.01
+                        && inst.fill[3] > 0.0
+                        && (0..4).all(|i| (inst.rect[i] - trigger.rect[i]).abs() <= 1.0)
+                })
+                .count();
+            assert_eq!(
+                inset_borders, 1,
+                "{trigger_key} must paint exactly one 1px KIND_INSET border-base ring"
+            );
+            let outer_bordered = rt.instances.iter().any(|inst| {
+                inst.params[1] == KIND_RECT
+                    && inst.params[0] > 0.0
+                    && inst.border[3] > 0.0
                     && (0..4).all(|i| (inst.rect[i] - trigger.rect[i]).abs() <= 1.0)
             });
             assert!(
-                has_inset_border,
-                "{trigger_key} must paint 1px border-base inset border"
+                !outer_bordered,
+                "{trigger_key} must not combine KIND_INSET with a second outer border"
             );
         }
     }

@@ -201,37 +201,38 @@ pub(crate) fn codenomad_markdown_style(
     code_block_border: rune::Color,
     highlight: bool,
 ) -> Box<MarkdownStyle> {
-    let style = codenomad_markdown_typography(kit, dark);
+    let style = codenomad_markdown_headings(kit, dark);
+    let style = codenomad_markdown_margins(style);
     let style = codenomad_markdown_code(style, dark, code_block_border);
-    codenomad_markdown_misc(style, dark, highlight)
+    let style = codenomad_markdown_blocks(style, dark);
+    codenomad_markdown_links(style, dark, highlight)
 }
 
 #[inline(never)]
-fn codenomad_markdown_typography(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownStyle> {
+fn codenomad_markdown_headings(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownStyle> {
     let t = tokens(dark);
-    let heading_weight = t.number("font-weight-semibold").px();
-    // Solid `.markdown-body h1..h4` uses `line-height: 1.3`.
-    let heading_line = 1.3_f32;
+    let heading = |role: &str| {
+        rune::TextStyle::new(
+            t.metric(role, "fontSize").px(),
+            t.metric(role, "fontWeight").px(),
+        )
+        .lh(t.metric(role, "lineHeight").px())
+    };
     // Apply levels 1..=4 in ascending order because rune-kit's level 3 also populates level 4+.
     Box::new(
         MarkdownStyle::from_kit(kit)
             .body_font(t.text(TextRole::Body))
-            .heading_font(
-                1,
-                rune::TextStyle::new(16.0, heading_weight).lh(16.0 * heading_line),
-            )
-            .heading_font(
-                2,
-                rune::TextStyle::new(15.5, heading_weight).lh(15.5 * heading_line),
-            )
-            .heading_font(
-                3,
-                rune::TextStyle::new(15.0, heading_weight).lh(15.0 * heading_line),
-            )
-            .heading_font(
-                4,
-                rune::TextStyle::new(14.5, heading_weight).lh(14.5 * heading_line),
-            )
+            .heading_font(1, heading("readerHeading1"))
+            .heading_font(2, heading("readerHeading2"))
+            .heading_font(3, heading("readerHeading3"))
+            .heading_font(4, heading("readerHeading4")),
+    )
+}
+
+#[inline(never)]
+fn codenomad_markdown_margins(style: Box<MarkdownStyle>) -> Box<MarkdownStyle> {
+    Box::new(
+        (*style)
             .heading_margin(1, 14.4, 8.8)
             .heading_margin(2, 13.95, 8.53)
             .heading_margin(3, 13.5, 8.25)
@@ -267,11 +268,7 @@ fn codenomad_markdown_code(
 }
 
 #[inline(never)]
-fn codenomad_markdown_misc(
-    style: Box<MarkdownStyle>,
-    dark: bool,
-    highlight: bool,
-) -> Box<MarkdownStyle> {
+fn codenomad_markdown_blocks(style: Box<MarkdownStyle>, dark: bool) -> Box<MarkdownStyle> {
     let t = tokens(dark);
     Box::new(
         (*style)
@@ -280,7 +277,19 @@ fn codenomad_markdown_misc(
             .quote(t.color("border-base"), 3.0, 16.0, t.color("text-secondary"))
             .quote_margin(0.0, 16.0)
             .rule(t.color("border-base"))
-            .rule_margin(14.4, 14.4)
+            .rule_margin(14.4, 14.4),
+    )
+}
+
+#[inline(never)]
+fn codenomad_markdown_links(
+    style: Box<MarkdownStyle>,
+    dark: bool,
+    highlight: bool,
+) -> Box<MarkdownStyle> {
+    let t = tokens(dark);
+    Box::new(
+        (*style)
             // Keep strong text semibold (600) until upstream rune-kit exposes
             // MarkdownStyle::strong_color (https://github.com/anomalyco/rune/issues/2772);
             // dropping to 400 without accent color makes bold text indistinguishable from body.

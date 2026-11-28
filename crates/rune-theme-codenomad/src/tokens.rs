@@ -202,10 +202,3 @@ impl Tokens {
         }
     }
 }
-
-pub(crate) fn apply_shadows(mut el: rune::El, shadows: &[rune::Shadow]) -> rune::El {
-    for &shadow in shadows {
-        el = el.box_shadow(shadow);
-    }
-    el
-}

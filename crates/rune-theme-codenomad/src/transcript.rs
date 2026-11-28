@@ -638,16 +638,19 @@ pub fn message_header(
 
 pub fn message_card(key: String, is_user: bool, header: El) -> El {
     let t = tokens(dark());
-    let card = col().key(key).w_full().fill(t.color(if is_user {
-        "message-user-bg"
-    } else {
-        "message-assistant-bg"
-    }));
+    let card = col()
+        .key(key)
+        .w_full()
+        .fill(t.color(if is_user {
+            "message-user-bg"
+        } else {
+            "message-assistant-bg"
+        }))
+        .gap(t.space(Space::Sm).px());
     let card = if is_user {
         card.padding(t.space(Space::Md).px())
-            .gap(t.space(Space::Sm).px())
     } else {
-        card.py(9.6).pl(10.4).pr(t.space(Space::Md).px()).gap(1.0)
+        card.py(9.6).pl(10.4).pr(t.space(Space::Md).px())
     };
     card.child(header)
 }
@@ -659,12 +662,13 @@ pub fn scroll_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark = dark();
+    let t = tokens(dark);
     let (outline, offset) = focus_outline();
     let glyph = if up { &shell_icons::UP } else { &ARROW_DOWN };
     let action = Rc::new(press);
     let on_press = action.clone();
-    let button = crate::tokens::apply_shadows(
+    let button = crate::kit(dark).elevate(
         row()
             .key(key)
             .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)

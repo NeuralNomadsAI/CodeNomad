@@ -215,10 +215,14 @@ pub fn session_status_badge(tone: SessionStatusTone, label: &str) -> El {
         .child(dot)
         .child(
             text(label.to_uppercase())
-                .font(TextStyle::new(
-                    SESSION_STATUS_FONT_SIZE,
-                    t.number("font-weight-medium").px(),
-                ))
+                .font(
+                    TextStyle::new(
+                        SESSION_STATUS_FONT_SIZE,
+                        t.number("font-weight-medium").px(),
+                    )
+                    .lh(SESSION_STATUS_FONT_SIZE)
+                    .tracking(SESSION_STATUS_FONT_SIZE * 0.05),
+                )
                 .color(fg)
                 .a11y_hidden(),
         )

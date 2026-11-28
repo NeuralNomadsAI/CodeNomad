@@ -116,6 +116,7 @@ pub fn overflow_trigger(label: &str, touch: bool) -> El {
 fn infer_status_tone(label: &str) -> attachment::SessionStatusTone {
     use crate::catalogue::{SUPPORTED_LOCALES, message, render_locale};
     use attachment::SessionStatusTone;
+    use std::{collections::HashMap, sync::OnceLock};
 
     const KEYS: [(&str, SessionStatusTone); 10] = [
         ("sessionList.status.working", SessionStatusTone::Working),
@@ -151,17 +152,22 @@ fn infer_status_tone(label: &str) -> attachment::SessionStatusTone {
             return tone;
         }
     }
-    for &locale in SUPPORTED_LOCALES {
-        if locale == active_locale {
-            continue;
-        }
-        for (key, tone) in KEYS {
-            if message(locale, key) == Some(label) {
-                return tone;
+    static ALL_LOCALES: OnceLock<HashMap<&'static str, SessionStatusTone>> = OnceLock::new();
+    let table = ALL_LOCALES.get_or_init(|| {
+        let mut map = HashMap::new();
+        for &locale in SUPPORTED_LOCALES {
+            for (key, tone) in KEYS {
+                if let Some(value) = message(locale, key) {
+                    map.entry(value).or_insert(tone);
+                }
             }
         }
-    }
-    SessionStatusTone::Neutral
+        map
+    });
+    table
+        .get(label)
+        .copied()
+        .unwrap_or(SessionStatusTone::Neutral)
 }
 
 #[allow(clippy::too_many_arguments)]

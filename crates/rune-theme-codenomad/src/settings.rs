@@ -56,7 +56,7 @@ pub fn authentication_dialog<S: 'static>(
         .children(error)
         .child(layout::action_row().children(actions));
     let kit = crate::kit(dark);
-    let dialog = crate::tokens::apply_shadows(
+    let dialog = kit.elevate(
         col()
             .key("direct-recovery-dialog")
             .role("dialog")
@@ -106,7 +106,7 @@ pub fn modal_dialog<S: 'static>(
         )
         .child(close_button);
     let kit = crate::kit(dark);
-    let mut dialog = crate::tokens::apply_shadows(
+    let mut dialog = kit.elevate(
         col()
             .key(key)
             .role("dialog")
@@ -212,7 +212,7 @@ pub fn output_window<S: 'static>(
         );
     }
     let kit = crate::kit(dark);
-    let window = crate::tokens::apply_shadows(
+    let window = kit.elevate(
         col()
             .role("dialog")
             .label(title)
