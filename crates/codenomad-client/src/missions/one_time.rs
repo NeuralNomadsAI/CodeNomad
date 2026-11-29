@@ -296,18 +296,30 @@ pub(crate) fn settle_create(status: StatusCode, body: &Value) -> CreateMissionOu
             .map(CreateMissionOutcome::Created)
             .unwrap_or(CreateMissionOutcome::Uncertain);
     }
-    if matches!(
-        status,
-        StatusCode::BAD_REQUEST
-            | StatusCode::FORBIDDEN
-            | StatusCode::NOT_FOUND
-            | StatusCode::CONFLICT
-    ) {
-        return CreateMissionOutcome::Rejected {
-            code: error_code(body),
-        };
+    let code = error_code(body);
+    match code.as_deref() {
+        Some("creation-uncertain" | "creation-conflict") => CreateMissionOutcome::Uncertain,
+        Some(
+            "creation-capacity"
+            | "creation-unavailable"
+            | "creation-worktree-deleting"
+            | "compare-models-required"
+            | "compare-models-identical"
+            | "request-conflict"
+            | "revision-conflict"
+            | "forbidden",
+        ) => CreateMissionOutcome::Rejected { code },
+        _ if matches!(
+            status,
+            StatusCode::BAD_REQUEST | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ) =>
+        {
+            CreateMissionOutcome::Rejected {
+                code: (status == StatusCode::FORBIDDEN).then(|| "forbidden".to_owned()),
+            }
+        }
+        _ => CreateMissionOutcome::Uncertain,
     }
-    CreateMissionOutcome::Uncertain
 }
 
 pub(crate) fn settle_creation_receipt(
@@ -388,8 +400,13 @@ pub(crate) fn settle_delete(status: StatusCode, body: &Value) -> DeleteMissionOu
             Some("request-conflict") => DeleteMissionOutcome::RequestConflict,
             Some("control-pending") => DeleteMissionOutcome::ControlPending,
             Some("revision-conflict") => DeleteMissionOutcome::RevisionConflict,
-            _ => DeleteMissionOutcome::RevisionConflict,
+            _ => DeleteMissionOutcome::Unconfirmed,
         },
+        StatusCode::SERVICE_UNAVAILABLE
+            if error_code(body).as_deref() == Some("control-pending") =>
+        {
+            DeleteMissionOutcome::ControlPending
+        }
         _ => DeleteMissionOutcome::Unconfirmed,
     }
 }
@@ -628,6 +645,44 @@ mod tests {
             CreateMissionOutcome::Rejected {
                 code: Some("compare-models-identical".into())
             }
+        );
+        assert_eq!(
+            settle_create(
+                StatusCode::CONFLICT,
+                &json!({"code": "creation-uncertain", "error": "uncertain"})
+            ),
+            CreateMissionOutcome::Uncertain
+        );
+        assert_eq!(
+            settle_create(
+                StatusCode::CONFLICT,
+                &json!({"code": "creation-conflict", "error": "conflict"})
+            ),
+            CreateMissionOutcome::Uncertain
+        );
+        assert_eq!(
+            settle_create(StatusCode::CONFLICT, &json!({})),
+            CreateMissionOutcome::Uncertain
+        );
+        assert_eq!(
+            settle_create(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"code": "creation-capacity"})
+            ),
+            CreateMissionOutcome::Rejected {
+                code: Some("creation-capacity".into())
+            }
+        );
+        assert_eq!(
+            settle_delete(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"code": "control-pending"})
+            ),
+            DeleteMissionOutcome::ControlPending
+        );
+        assert_eq!(
+            settle_delete(StatusCode::CONFLICT, &json!({})),
+            DeleteMissionOutcome::Unconfirmed
         );
         assert_eq!(
             settle_update(StatusCode::OK, &json!({"mission": {"revision": 4}})),

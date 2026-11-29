@@ -265,7 +265,7 @@ pub(crate) fn panel_body<S: 'static>(
     let create_btn = theme::icon_button(
         &mtheme::PLUS,
         t("missions.control.create"),
-        ui.one_time.busy,
+        ui.one_time.busy || ui.one_time.is_open(),
         None,
         move |s, tx| {
             if let Some(panel) = create_scoped.get(s).0 {
@@ -355,7 +355,7 @@ pub(crate) fn panel_body<S: 'static>(
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
                 mtheme::ActionTone::Neutral,
-                ui.one_time.busy || !selected_active,
+                ui.one_time.busy || ui.one_time.is_open() || !selected_active,
                 false,
                 None,
                 move |state, tx| {
@@ -373,7 +373,7 @@ pub(crate) fn panel_body<S: 'static>(
                 &mtheme::TRASH,
                 t("missionsPanel.picker.delete"),
                 mtheme::ActionTone::Danger,
-                ui.one_time.busy,
+                ui.one_time.busy || ui.one_time.is_open(),
                 false,
                 None,
                 move |state, tx| {

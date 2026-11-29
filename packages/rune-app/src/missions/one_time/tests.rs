@@ -166,7 +166,10 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
 
         let create_req = http.accept().await;
         let req_id = create_req.body["requestId"].as_str().unwrap().to_owned();
-        create_req.reply(502, json!({ "error": "gateway" })).await;
+        // Server returns 409 {"code": "creation-uncertain"} when dispatch outcome is unproven.
+        create_req
+            .reply(409, json!({ "code": "creation-uncertain", "error": "uncertain" }))
+            .await;
 
         poll_until(&mut panel, |p| {
             matches!(
@@ -175,6 +178,26 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
             )
         })
         .await;
+
+        // While Create is open, edit/delete/create cannot clobber the draft; submit cannot duplicate.
+        panel.summaries = vec![summary("msn_existing", "Existing", 1)];
+        panel.open_edit_mission("msn_existing");
+        panel.open_delete_mission("msn_existing");
+        panel.submit_one_time();
+        assert!(!panel.one_time.busy);
+        assert!(matches!(
+            &panel.one_time.mode,
+            Some(Mode::Create(d)) if d.uncertain_request.as_deref() == Some(req_id.as_str())
+        ));
+
+        // Closing the editor preserves the held uncertain creation across close & reopen.
+        panel.one_time.close();
+        assert!(!panel.one_time.is_open());
+        panel.open_create_mission();
+        assert!(matches!(
+            &panel.one_time.mode,
+            Some(Mode::Create(d)) if d.uncertain_request.as_deref() == Some(req_id.as_str())
+        ));
 
         // First receipt returns "unknown": draft remains uncertain.
         panel.reconcile_one_time_creation();
@@ -355,6 +378,7 @@ fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
         .await;
 
         // 2. Delete uses deleteManagedSessions preference and removes mission from list/selection.
+        panel.one_time.close();
         panel.open_delete_mission("msn_1");
         assert!(matches!(
             &panel.one_time.mode,
@@ -500,7 +524,10 @@ fn one_time_editor_and_delete_dialog_render_without_overlap() {
     assert!(rt.find("mission-one-time-submit").is_some());
 
     // Switch to delete confirmation and verify alertdialog + checkbox + danger confirm button.
-    rt.update(|s, _| s.0.open_delete_mission("msn_1"));
+    rt.update(|s, _| {
+        s.0.one_time.close();
+        s.0.open_delete_mission("msn_1");
+    });
     rt.frame(0.02);
     let tree: Value = rt.accessibility_json();
     let delete_dump = tree.to_string();
@@ -696,6 +723,7 @@ fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hid
 
         // 4. Hiding panel while edit bodies load cancels cleanly and flags reload without sticking.
         panel.fixture_set_visible(true);
+        panel.one_time.close();
         panel.open_edit_mission("msn_safe");
         let cancelled_req = http.accept().await;
         panel.show(false);

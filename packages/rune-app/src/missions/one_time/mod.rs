@@ -298,6 +298,7 @@ enum Event {
     PrefsLoaded(Result<MissionPreferencesSnapshot, ()>),
     CatalogLoaded(Result<MissionCatalog, ()>),
     EditBodiesLoaded {
+        read_serial: u64,
         mission_id: String,
         result: Result<(Option<String>, Option<String>), ReadFieldError>,
     },
@@ -329,7 +330,9 @@ pub(super) struct OneTimeController {
     out: Sender<Event>,
     incoming: Receiver<Event>,
     serial: u64,
+    read_serial: u64,
     pub(super) mode: Option<Mode>,
+    held_creation: Option<Box<CreateDraft>>,
     pub(super) busy: bool,
     pub(super) error: Option<&'static str>,
     pub(super) status_note: Option<&'static str>,
@@ -353,7 +356,9 @@ impl Default for OneTimeController {
             out,
             incoming,
             serial: 0,
+            read_serial: 0,
             mode: None,
+            held_creation: None,
             busy: false,
             error: None,
             status_note: None,
@@ -392,6 +397,7 @@ impl OneTimeController {
     pub(super) fn cancel_reads(&mut self) {
         if let Some(cancel) = self.read_cancel.take() {
             cancel.cancel();
+            self.read_serial = self.read_serial.wrapping_add(1);
             if let Some(Mode::Edit(draft)) = &mut self.mode
                 && draft.loading_bodies
             {
@@ -480,18 +486,27 @@ impl OneTimeController {
             return;
         }
         self.cancel_reads();
-        self.mode = None;
+        if let Some(Mode::Create(draft)) = self.mode.take()
+            && draft.uncertain_request.is_some()
+        {
+            self.held_creation = Some(draft);
+        }
         self.error = None;
         self.status_note = None;
     }
 
     pub(super) fn open_create(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
-        if self.busy {
+        if self.busy || self.is_open() {
             return;
         }
         self.cancel_reads();
-        self.error = None;
         self.status_note = None;
+        if let Some(held) = self.held_creation.take() {
+            self.mode = Some(Mode::Create(held));
+            self.error = Some("missions.control.run.error");
+            return;
+        }
+        self.error = None;
         self.mode = Some(Mode::Create(Box::new(CreateDraft::new(&self.prefs))));
         if !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
@@ -514,7 +529,7 @@ impl OneTimeController {
         fetch_notes: bool,
         notes_allow_not_found: bool,
     ) {
-        if self.busy {
+        if self.busy || self.is_open() {
             return;
         }
         self.cancel_reads();
@@ -633,7 +648,7 @@ impl OneTimeController {
         title: &str,
         revision: u64,
     ) {
-        if self.busy {
+        if self.busy || self.is_open() {
             return;
         }
         self.cancel_reads();
@@ -721,6 +736,8 @@ impl OneTimeController {
     ) {
         let (cancel, signal) = CancelToken::new();
         self.read_cancel = Some(cancel);
+        self.read_serial = self.read_serial.wrapping_add(1);
+        let read_serial = self.read_serial;
         let backend = backend.clone();
         let out = self.out.clone();
         let wake = wake.clone();
@@ -756,6 +773,7 @@ impl OneTimeController {
             {
                 let _ = out
                     .send(Event::EditBodiesLoaded {
+                        read_serial,
                         mission_id: mid,
                         result,
                     })
@@ -773,6 +791,9 @@ impl OneTimeController {
         self.status_note = None;
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
+                if draft.uncertain_request.is_some() {
+                    return;
+                }
                 draft.validation_error = None;
                 let request = match draft.build_request() {
                     Ok(req) => req,
@@ -993,7 +1014,14 @@ impl OneTimeController {
                     }
                     changed = true;
                 }
-                Event::EditBodiesLoaded { mission_id, result } => {
+                Event::EditBodiesLoaded {
+                    read_serial,
+                    mission_id,
+                    result,
+                } => {
+                    if read_serial != self.read_serial {
+                        continue;
+                    }
                     self.read_cancel = None;
                     if let Some(Mode::Edit(draft)) = &mut self.mode
                         && draft.mission_id == mission_id
@@ -1076,10 +1104,12 @@ impl OneTimeController {
                     match outcome {
                         CreationReceipt::Created(created) => {
                             self.mode = None;
+                            self.held_creation = None;
                             self.error = None;
                             effect = PollEffect::Created(created.id);
                         }
                         CreationReceipt::Rejected => {
+                            self.held_creation = None;
                             if let Some(Mode::Create(draft)) = &mut self.mode {
                                 draft.uncertain_request = None;
                                 draft.last_payload = None;
@@ -1242,6 +1272,9 @@ fn create_error_key(code: Option<&str>) -> &'static str {
     match code {
         Some("compare-models-required") => "missions.compare.compare-models-required",
         Some("compare-models-identical") => "missions.compare.compare-models-identical",
+        Some("creation-capacity") => "missions.control.creation.capacity",
+        Some("creation-unavailable") => "missions.control.creation.unavailable",
+        Some("creation-worktree-deleting") => "missions.control.creation.worktreeDeleting",
         Some("forbidden") => "missions.control.mutation.forbidden",
         Some("request-conflict") => "missions.control.mutation.requestConflict",
         _ => "missions.control.mutation.error",
