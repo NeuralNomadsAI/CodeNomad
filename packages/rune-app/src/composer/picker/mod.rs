@@ -240,7 +240,18 @@ impl Picker {
         self.generation = self.generation.wrapping_add(1);
         self.entries.clear();
         if matches!(token, Query::Command(_)) {
-            matching(&self.commands.items, text, &mut self.entries);
+            let builtins = super::slash_builtin::catalogue_items();
+            let mut combined = Vec::with_capacity(self.commands.items.len() + builtins.len());
+            combined.push(builtins[0].clone());
+            combined.extend(
+                self.commands
+                    .items
+                    .iter()
+                    .filter(|item| !super::slash_builtin::is_builtin_name(item.label()))
+                    .cloned(),
+            );
+            combined.extend(builtins[1..].iter().cloned());
+            matching(&combined, text, &mut self.entries);
         } else {
             self.mentions.entries(text, &mut self.entries);
             if !self.attachments_supported {

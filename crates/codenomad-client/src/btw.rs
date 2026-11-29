@@ -77,6 +77,22 @@ impl Backend {
         }
         self.session_generate(&format_btw_prompt(trimmed)).await
     }
+
+    /// Triggers native session compaction (`POST /workspaces/:id/instance/api/session/:session/compact`).
+    pub async fn session_compact(&self) -> Result<()> {
+        if !valid_id(&self.workspace) || !valid_id(&self.session) {
+            return Err("invalid session compact request".into());
+        }
+        let url = format!(
+            "{}workspaces/{}/instance/api/session/{}/compact",
+            self.base, self.workspace, self.session
+        );
+        with_timeout(self.client.post(url).json(&json!({})))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -185,5 +201,77 @@ mod tests {
             fresh_mode: false,
         };
         assert!(block_on(backend.ask_btw("   ")).is_err());
+    }
+
+    #[test]
+    fn session_compact_posts_to_session_endpoint_and_rejects_invalid_ids() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let seen_c = Arc::clone(&seen);
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let head_end = loop {
+                let n = stream.read(&mut tmp).unwrap();
+                if n == 0 {
+                    break buf.len();
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break p + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+            let len = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while buf.len() < head_end + len {
+                let n = stream.read(&mut tmp).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            seen_c.lock().unwrap().push((
+                head.lines().next().unwrap_or("").to_owned(),
+                String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned(),
+            ));
+            let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            stream.write_all(resp.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let backend = Backend {
+            client: Http::new().unwrap(),
+            base: format!("http://{addr}/"),
+            workspace: "ws_1".into(),
+            session: "ses_1".into(),
+            session_directory: None,
+            client_id: "c1".into(),
+            fresh_mode: false,
+        };
+        block_on(backend.session_compact()).unwrap();
+        handle.join().unwrap();
+
+        let reqs = seen.lock().unwrap();
+        assert_eq!(
+            reqs[0].0,
+            "POST /workspaces/ws_1/instance/api/session/ses_1/compact HTTP/1.1"
+        );
+        assert_eq!(reqs[0].1, "{}");
+
+        let bad = Backend {
+            workspace: String::new(),
+            ..backend
+        };
+        assert!(block_on(bad.session_compact()).is_err());
     }
 }

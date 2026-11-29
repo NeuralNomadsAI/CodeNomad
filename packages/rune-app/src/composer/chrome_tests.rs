@@ -447,16 +447,19 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
                 reference: json!({"id": "claude-opus", "providerID": "anthropic"}),
                 label: "anthropic · Claude Opus".into(),
                 included: false,
+                limit: None,
             },
             Model {
                 reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}),
                 label: "anthropic · Claude Opus · high".into(),
                 included: false,
+                limit: None,
             },
             Model {
                 reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "low"}),
                 label: "anthropic · Claude Opus · low".into(),
                 included: false,
+                limit: None,
             },
         ];
         ui.current = Some(json!({"id": "claude-opus", "providerID": "anthropic"}));
@@ -645,16 +648,19 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
                 reference: json!({"id": "fable-5.2", "providerID": "anthropic"}),
                 label: "anthropic · Fable 5.2".into(),
                 included: false,
+                limit: None,
             },
             crate::agent_api::Model {
                 reference: json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}),
                 label: "anthropic · Fable 5.2 · high".into(),
                 included: false,
+                limit: None,
             },
             crate::agent_api::Model {
                 reference: json!({"id": "sonnet-4", "providerID": "anthropic"}),
                 label: "anthropic · Sonnet 4".into(),
                 included: false,
+                limit: None,
             },
         ];
         agent.current =

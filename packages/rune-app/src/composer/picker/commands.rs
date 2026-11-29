@@ -85,15 +85,20 @@ impl Picker {
     }
 
     pub fn command_pending(&self, text: &str) -> bool {
-        parts(text).is_some() && (self.commands.loading() || self.command_unavailable(text))
+        parts(text).is_some_and(|(name, args)| {
+            name != "btw"
+                && !(super::super::slash_builtin::is_builtin_name(name) && args.is_empty())
+        }) && (self.commands.loading() || self.command_unavailable(text))
     }
 
     pub fn command_unavailable(&self, text: &str) -> bool {
         !self.commands.loading()
-            && parts(text).is_some_and(|(name, _)| {
-                self.commands.error()
-                    || (self.commands.intent.as_deref() == Some(name)
-                        && self.selected_command(text).is_none())
+            && parts(text).is_some_and(|(name, args)| {
+                name != "btw"
+                    && !(super::super::slash_builtin::is_builtin_name(name) && args.is_empty())
+                    && (self.commands.error()
+                        || (self.commands.intent.as_deref() == Some(name)
+                            && self.selected_command(text).is_none()))
             })
     }
 
