@@ -2152,3 +2152,71 @@ fn git_visual_parity_uninitialized_and_diff_header_tooltips_and_padded_retry() {
         retry.rect
     );
 }
+
+#[test]
+fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    let mut s = crate::init();
+    let mut owner = ui();
+    owner.online = true;
+    owner.shown = true;
+    owner.mode = Mode::Changes;
+    statuses(
+        &mut owner,
+        vec![
+            change("a.rs", false, false, 10),
+            change("b.rs", false, false, 2),
+            change("c.rs", false, false, 1),
+        ],
+    );
+    s.git.owner = Some(owner);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, _| crate::strings::with_locale("en", || super::view::panel(s, 360.0, rune::el())),
+        (360.0, 480.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // Focus row c.rs and activate with Shift+Enter from initial selection a.rs -> selects a, b, c.
+    let key_c = Id {
+        section: Section::Unstaged,
+        path: "c.rs".into(),
+    }
+    .key();
+    rt.update(|_, tx| tx.focus(&key_c, true));
+    rt.frame(0.0);
+    let shift_enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    rt.key(shift_enter.clone());
+    rt.key_up(shift_enter);
+    rt.frame(0.0);
+
+    let owner = rt.state.git.owner.as_ref().unwrap();
+    assert_eq!(owner.changes.action_rows(Section::Unstaged).len(), 3);
+    let bulk = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("git-bulk-unstaged"))
+        .expect("bulk stage button");
+    assert!(bulk.text.is_none() || bulk.rect[2] > 0.0);
+
+    // Pressing Escape on the Changes panel clears bulk selection back to the single current row.
+    let esc = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
+    rt.key(esc.clone());
+    rt.key_up(esc);
+    rt.frame(0.0);
+
+    let owner = rt.state.git.owner.as_ref().unwrap();
+    assert_eq!(owner.changes.action_rows(Section::Unstaged).len(), 1);
+}

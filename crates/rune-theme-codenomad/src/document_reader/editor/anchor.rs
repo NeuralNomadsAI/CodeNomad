@@ -224,6 +224,57 @@ impl SourceLayout {
         }
         None
     }
+
+    /// Compute the `(x, y)` drawing coordinates of `byte_offset` in `text`,
+    /// accounting for top/left padding, wrapped sub-lines when wrap is active,
+    /// and horizontal character advance when unwrapped.
+    pub fn offset_position(self, text: &str, byte_offset: usize) -> Option<(f32, f32)> {
+        let target = byte_offset.min(text.len());
+        let mut y = self.padding;
+        let mut line_start = 0;
+        for raw in text.split('\n') {
+            let line_end = line_start + raw.len();
+            let trimmed = raw.trim_end_matches('\r');
+            if target <= line_end {
+                let mut col_byte = (target - line_start).min(trimmed.len());
+                while col_byte > 0 && !trimmed.is_char_boundary(col_byte) {
+                    col_byte -= 1;
+                }
+                if self.wrap_width.is_none() {
+                    let x = if col_byte == 0 {
+                        0.0
+                    } else {
+                        with_line_layout(&trimmed[..col_byte], self.style, None, |layout| {
+                            layout.full_width()
+                        })
+                    };
+                    return Some((x, y));
+                }
+                if is_plain_single_row(trimmed, self.wrap_width) {
+                    return Some((0.0, y));
+                }
+                let subline_y = with_line_layout(trimmed, self.style, self.wrap_width, |layout| {
+                    let chosen = if col_byte == 0 {
+                        layout.lines().next()
+                    } else {
+                        layout
+                            .lines()
+                            .find(|row| {
+                                let range = row.text_range();
+                                range.contains(&col_byte)
+                                    || (range.is_empty() && range.start == col_byte)
+                            })
+                            .or_else(|| layout.lines().next_back())
+                    };
+                    chosen.map_or(0.0, |row| row.metrics().block_min_coord)
+                });
+                return Some((0.0, y + subline_y));
+            }
+            y += self.line_height(trimmed);
+            line_start = line_end + 1;
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -368,6 +419,36 @@ mod tests {
         assert_eq!(
             SourceLayout::new(false, &text, true, Some(f32::INFINITY)).width_key(),
             0
+        );
+    }
+
+    #[test]
+    fn offset_position_accounts_for_wrapped_rows_padding_and_horizontal_scroll() {
+        let m = metrics(true);
+        let long_line = format!("{}needle", "word ".repeat(40));
+        let text = format!("{long_line}\nsecond line target");
+        let needle_offset = long_line.find("needle").unwrap();
+        let second_offset = text.find("target").unwrap();
+
+        let wrapped = SourceLayout::new(true, &text, true, Some(220.0));
+        let (wx, wy) = wrapped.offset_position(&text, needle_offset).unwrap();
+        assert_eq!(wx, 0.0);
+        assert!(
+            wy > m.padding + m.style.line_px(),
+            "wrapped needle should land on a later sub-line (y={wy})"
+        );
+        let (_, second_y) = wrapped.offset_position(&text, second_offset).unwrap();
+        assert!(
+            second_y > wy,
+            "line after wrapped paragraph must account for wrapped height ({second_y} > {wy})"
+        );
+
+        let unwrapped = SourceLayout::new(true, &text, false, Some(220.0));
+        let (ux, uy) = unwrapped.offset_position(&text, needle_offset).unwrap();
+        assert_eq!(uy, m.padding);
+        assert!(
+            ux > 200.0,
+            "unwrapped far-right match should report non-zero x advance (x={ux})"
         );
     }
 }

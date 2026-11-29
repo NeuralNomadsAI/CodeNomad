@@ -104,16 +104,13 @@ impl FileSearch {
     pub fn query_empty(&self) -> bool {
         self.query.text.is_empty()
     }
+}
 
-    /// Approximate vertical scroll offset placing the matched line near the
-    /// top of the source viewport with a few lines of leading context.
-    pub fn scroll_y_for_offset(text: &str, offset: usize, line_height: f32) -> f32 {
-        let clamped = offset.min(text.len());
-        let line = text.as_bytes()[..clamped]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
-        ((line as f32 - 3.0).max(0.0)) * line_height
+fn fold_char(ch: char) -> char {
+    match ch {
+        '\u{17f}' => 's',
+        'ς' => 'σ',
+        _ => ch,
     }
 }
 
@@ -148,41 +145,62 @@ pub fn find_matches(haystack: &str, needle: &str) -> Vec<Range<usize>> {
         return out;
     }
 
-    let folded_needle = needle.to_lowercase();
+    let folded_needle: String = needle
+        .chars()
+        .flat_map(|ch| ch.to_lowercase().map(fold_char))
+        .collect();
     if folded_needle.is_empty() {
         return Vec::new();
     }
-    let mut folded = String::with_capacity(haystack.len());
-    // For each byte in `folded`, record `(orig_start, orig_end)` of the source char.
-    let mut byte_map: Vec<(usize, usize)> = Vec::with_capacity(haystack.len());
-    for (orig_start, ch) in haystack.char_indices() {
-        let orig_end = orig_start + ch.len_utf8();
-        for lower in ch.to_lowercase() {
-            let start = folded.len();
-            folded.push(lower);
-            for _ in start..folded.len() {
-                byte_map.push((orig_start, orig_end));
-            }
-        }
-    }
-
+    let folded: String = haystack
+        .chars()
+        .flat_map(|ch| ch.to_lowercase().map(fold_char))
+        .collect();
+    // Stream source UTF-8 character byte bounds alongside folded offsets instead
+    // of allocating a per-byte map table, and drop any overlapping mapping from
+    // expanding folds (such as U+0130 'İ' -> "i\u{307}").
+    let mut offsets = haystack
+        .char_indices()
+        .scan(0usize, |at, (source, ch)| {
+            let start = *at;
+            *at += ch
+                .to_lowercase()
+                .map(|c| fold_char(c).len_utf8())
+                .sum::<usize>();
+            Some((start, *at, source, source + ch.len_utf8()))
+        })
+        .peekable();
     let mut out = Vec::new();
-    let mut pos = 0;
-    while pos < folded.len() && out.len() < MAX_SEARCH_MATCHES {
-        let Some(rel) = folded[pos..].find(&folded_needle) else {
+    let mut last_end = 0usize;
+    for (start, _) in folded.match_indices(&folded_needle) {
+        if out.len() >= MAX_SEARCH_MATCHES {
             break;
-        };
-        let match_start = pos + rel;
-        let match_end = match_start + folded_needle.len();
-        if let (Some(&(orig_start, _)), Some(&(_, orig_end))) =
-            (byte_map.get(match_start), byte_map.get(match_end - 1))
+        }
+        let end = start + folded_needle.len();
+        let mut first = None;
+        let mut last = None;
+        while let Some(&(from, to, left, right)) = offsets.peek() {
+            if from >= end {
+                break;
+            }
+            if to > start {
+                first.get_or_insert(left);
+                last = Some(right);
+                if to >= end {
+                    break;
+                }
+            }
+            offsets.next();
+        }
+        if let (Some(orig_start), Some(orig_end)) = (first, last)
+            && orig_start >= last_end
             && orig_start < orig_end
             && haystack.is_char_boundary(orig_start)
             && haystack.is_char_boundary(orig_end)
         {
             out.push(orig_start..orig_end);
+            last_end = orig_end;
         }
-        pos = match_end;
     }
     out
 }
@@ -201,8 +219,9 @@ mod tests {
 
     #[test]
     fn unicode_case_folding_stays_on_utf8_boundaries() {
-        // 'İ' (U+0130) expands to two chars on to_lowercase(); ranges must stay valid.
-        let text = "Café ÉTÉ İstanbul café";
+        // 'İ' (U+0130) expands to two chars on to_lowercase(); ranges must stay
+        // valid and strictly non-overlapping.
+        let text = "Café ÉTÉ İstanbul café ſigma ς";
         let ranges = find_matches(text, "café");
         let hits: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
         assert_eq!(hits, vec!["Café", "café"]);
@@ -214,6 +233,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["ÉTÉ"]
         );
+        let expanding = find_matches("İ", "i");
+        assert_eq!(expanding, vec![0.."İ".len()]);
+        for pair in expanding.windows(2) {
+            assert!(pair[0].end <= pair[1].start);
+        }
+        assert_eq!(find_matches(text, "sigma").len(), 1);
     }
 
     #[test]

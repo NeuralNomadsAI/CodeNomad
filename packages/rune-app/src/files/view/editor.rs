@@ -78,7 +78,7 @@ pub(super) fn source(
     }))
     .on_key({
         let save = document_action_tx(s, save);
-        let open_search = document_action_tx(s, super::open_search);
+        let open_search = document_action_tx(s, move |ui, tx| super::open_search(ui, wrap, tx));
         move |s: &mut State, key, tx| {
             let composing = s
                 .files

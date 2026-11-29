@@ -9,7 +9,6 @@ use std::{cell::Cell, rc::Rc};
 mod controls;
 pub use controls::*;
 
-pub use crate::document_reader::PAPERCLIP;
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 #[path = "git_panel_icons.rs"]
 mod icons;
@@ -377,6 +376,7 @@ pub fn stage_action_button<S: 'static>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn file_item<S: 'static>(
     path: String,
     kind: String,
@@ -385,7 +385,8 @@ pub fn file_item<S: 'static>(
     help: String,
     disabled: bool,
     selected: bool,
-    click: impl Fn(&mut S, &mut Tx) + 'static,
+    multi_select: bool,
+    click: impl Fn(&mut S, rune::Mods, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
@@ -448,15 +449,20 @@ pub fn file_item<S: 'static>(
         let click = Rc::new(click);
         let key_click = click.clone();
         item = item
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press_tx(move |s, tx| click(s, tx.mods(), tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-                if !activate || key.mods.alt {
+                let allowed_mods = if multi_select {
+                    !key.mods.alt
+                } else {
+                    key.mods == rune::Mods::default()
+                };
+                if !activate || !allowed_mods {
                     return false;
                 }
                 if !tx.key_repeat() {
-                    key_click(s, tx);
+                    key_click(s, key.mods, tx);
                 }
                 true
             });

@@ -1,4 +1,4 @@
-use super::{El, Preview, State, Ui, file_count, handler, preview_button, t, theme};
+use super::{El, Preview, State, Ui, action, file_count, handler, preview_button, t, theme};
 use crate::git::Source;
 
 pub(super) fn view(s: &State, ui: &Ui) -> El {
@@ -54,7 +54,12 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
                 hover,
                 false,
                 selected,
-                handler(s, move |ui, _| ui.history.file = Some(path.clone())),
+                false,
+                action(s, move |s, _: rune::Mods, _| {
+                    if let Some(ui) = &mut s.git.owner {
+                        ui.history.file = Some(path.clone());
+                    }
+                }),
             );
             body = body.child(
                 theme::file_row(selected)

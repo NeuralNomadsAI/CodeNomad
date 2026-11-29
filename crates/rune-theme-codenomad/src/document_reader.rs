@@ -200,12 +200,9 @@ fn layer_search_spans(
             .collect();
     };
     let t = tokens(dark);
-    let match_bg = t
-        .color("status-warning")
-        .alpha(if dark { 0.26 } else { 0.22 });
-    let active_bg = t
-        .color("accent-primary")
-        .alpha(if dark { 0.44 } else { 0.34 });
+    let match_bg = t.color("transcript-search-mark");
+    let active_bg = t.color("transcript-search-active");
+    let active_ink = t.color("transcript-search-active-ink");
     let mut cuts: Vec<usize> = syntax
         .iter()
         .flat_map(|(r, _)| [r.start, r.end])
@@ -217,22 +214,22 @@ fn layer_search_spans(
     let mut out: Vec<rune::Span> = Vec::new();
     for w in cuts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let color = syntax
+        let syntax_color = syntax
             .get(syntax.partition_point(|(r, _)| r.end <= a))
             .filter(|(r, _)| r.start <= a)
             .map(|(_, c)| *c);
         let match_idx = highlights.ranges.partition_point(|r| r.end <= a);
-        let bg = highlights
+        let matched = highlights
             .ranges
             .get(match_idx)
-            .filter(|r| r.start <= a)
-            .map(|_| {
-                if highlights.active == Some(match_idx) {
-                    active_bg
-                } else {
-                    match_bg
-                }
-            });
+            .is_some_and(|r| r.start <= a);
+        let is_active = matched && highlights.active == Some(match_idx);
+        let bg = matched.then_some(if is_active { active_bg } else { match_bg });
+        let color = if is_active {
+            Some(active_ink)
+        } else {
+            syntax_color
+        };
         if color.is_none() && bg.is_none() {
             continue;
         }
@@ -631,7 +628,18 @@ mod mermaid_tests {
             .iter()
             .find(|s| s.start == 12 && s.end == 17)
             .expect("active match span");
-        assert!(active.bg.is_some());
+        assert_eq!(
+            active.bg,
+            Some(tokens(true).color("transcript-search-active"))
+        );
+        assert_eq!(
+            active.color,
+            Some(tokens(true).color("transcript-search-active-ink"))
+        );
+        assert_eq!(
+            overlap.bg,
+            Some(tokens(true).color("transcript-search-mark"))
+        );
         assert_ne!(
             active.bg, overlap.bg,
             "active match background must differ from inactive matches"

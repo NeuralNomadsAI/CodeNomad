@@ -101,7 +101,6 @@ fn text_diff(
         3
     };
     let mut file = FileDiff::from_texts_with_context(path, &old, &new, context);
-    rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
     if hide && !old.is_empty() && !new.is_empty() {
         let (a, b) = (trimmed(&old), trimmed(&new));
         if a != old || b != new {
@@ -125,7 +124,11 @@ fn text_diff(
                     line.text = (*text).into();
                 }
             }
+        } else {
+            rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
         }
+    } else {
+        rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
     }
     // The Kit builds no rows for equal texts, including ignored whitespace. A
     // context-only hunk keeps the actual modified-side text readable/selectable.

@@ -129,24 +129,44 @@ pub(super) fn is_find_shortcut(key: &rune::KeyEvent) -> bool {
         rune::Key::Text(ch) => ch.eq_ignore_ascii_case("f"),
         _ => false,
     };
-    is_f && key.mods.primary() && !key.mods.alt && !key.mods.shift
+    let primary_alone = key.mods.primary()
+        && !key.mods.alt
+        && !key.mods.shift
+        && !(cfg!(target_os = "macos") && key.mods.ctrl);
+    is_f && primary_alone
 }
 
-fn scroll_to_match(ui: &super::Ui, offset: usize, dark: bool, tx: &mut rune::Tx) {
-    let y = super::search::FileSearch::scroll_y_for_offset(
-        &ui.document.edit().text,
-        offset,
-        theme::source_font(dark).line_px(),
-    );
+fn reader_view_width(ui: &super::Ui) -> Option<f32> {
+    let drawer = ui.drawer();
+    ui.reader_width.or_else(|| {
+        ui.host_width.map(|width| {
+            if !ui.shell_managed && drawer.pinned {
+                width - drawer.width
+            } else {
+                width
+            }
+        })
+    })
+}
+
+fn scroll_to_match(ui: &super::Ui, offset: usize, dark: bool, wrap: bool, tx: &mut rune::Tx) {
+    let text = &ui.document.edit().text;
+    let source_layout = theme::editor::SourceLayout::new(dark, text, wrap, reader_view_width(ui));
+    let line_px = theme::source_font(dark).line_px();
+    let (x, y) = source_layout
+        .offset_position(text, offset)
+        .unwrap_or((0.0, 0.0));
+    let scroll_x = if wrap { 0.0 } else { (x - 40.0).max(0.0) };
+    let scroll_y = (y - 2.0 * line_px).max(0.0);
     let scroll_key = if ui.document.editable() {
         format!("file-source-scroll-{}", ui.document.scope())
     } else {
         "file-source-scroll".to_owned()
     };
-    tx.scroll_to_y(&scroll_key, y);
+    tx.scroll_to_instant(&scroll_key, scroll_x, scroll_y);
 }
 
-pub(super) fn open_search(ui: &mut super::Ui, tx: &mut rune::Tx) {
+pub(super) fn open_search(ui: &mut super::Ui, wrap: bool, tx: &mut rune::Tx) {
     if !matches!(ui.document_kind(), Some(Kind::Text(_))) {
         return;
     }
@@ -155,10 +175,15 @@ pub(super) fn open_search(ui: &mut super::Ui, tx: &mut rune::Tx) {
         ui.pictures.suspend();
     }
     let revision = ui.document.revision();
-    let text = ui.document.edit().text.clone();
-    ui.presentation.search.open(&text, revision, tx);
-    if let Some(offset) = ui.presentation.search.active_offset() {
-        scroll_to_match(ui, offset, layout::dark(), tx);
+    let offset = {
+        let ui = &mut *ui;
+        ui.presentation
+            .search
+            .open(&ui.document.edit().text, revision, tx);
+        ui.presentation.search.active_offset()
+    };
+    if let Some(offset) = offset {
+        scroll_to_match(ui, offset, layout::dark(), wrap, tx);
     }
 }
 
@@ -178,47 +203,71 @@ pub(crate) fn attach_path_to_composer(
     } else {
         format!("./{trimmed}")
     };
-    let dir_seps = if directory.starts_with('/') {
-        &['/'][..]
+    let plain_text = s.composer.shell_mode || !s.composer.picker.attachments_supported();
+    let attached = if plain_text {
+        false
     } else {
-        &['/', '\\'][..]
-    };
-    let base = directory.trim_end_matches(dir_seps);
-    let absolute = if trimmed.is_empty() || trimmed == "." {
-        format!("{base}/")
-    } else {
-        format!("{base}/{trimmed}")
-    };
-    let attachment = match codenomad_client::server_file_uri(&absolute) {
-        Ok(uri) => {
-            let label = trimmed.rsplit('/').next().unwrap_or(trimmed);
-            crate::composer::draft::Attachment::Project {
-                name: if folder {
-                    format!("{label}/")
-                } else {
-                    label.to_owned()
-                },
-                path: normalized.clone(),
-                uri,
-                directory: folder,
+        let dir_seps = if directory.starts_with('/') {
+            &['/'][..]
+        } else {
+            &['/', '\\'][..]
+        };
+        let base = directory.trim_end_matches(dir_seps);
+        let absolute = if trimmed.is_empty() || trimmed == "." {
+            format!("{base}/")
+        } else {
+            format!("{base}/{trimmed}")
+        };
+        let attachment = match codenomad_client::server_file_uri(&absolute) {
+            Ok(uri) => {
+                let label = trimmed.rsplit('/').next().unwrap_or(trimmed);
+                crate::composer::draft::Attachment::Project {
+                    name: if folder {
+                        format!("{label}/")
+                    } else {
+                        label.to_owned()
+                    },
+                    path: normalized.clone(),
+                    uri,
+                    directory: folder,
+                }
             }
-        }
-        Err(_) => crate::composer::draft::Attachment::Path(normalized.clone()),
+            Err(_) => crate::composer::draft::Attachment::Path(normalized.clone()),
+        };
+        let already = s
+            .composer
+            .draft
+            .attachments
+            .iter()
+            .any(|existing| match existing {
+                crate::composer::draft::Attachment::Project {
+                    path: p,
+                    directory: d,
+                    ..
+                } => *p == normalized && *d == folder,
+                crate::composer::draft::Attachment::Path(p) => *p == normalized,
+                _ => false,
+            });
+        already || s.composer.draft.attach_for(&s.draft, attachment)
     };
-    let end = s.draft.text.len();
-    s.draft.set_selection(end, end);
-    s.composer.draft.attach_for(&s.draft, attachment);
+    let cursor = s.draft.range().0.min(s.draft.text.len());
     let needs_space = s
         .draft
         .text
-        .chars()
-        .last()
+        .get(..cursor)
+        .and_then(|before| before.chars().last())
         .is_some_and(|ch| !ch.is_whitespace());
     let prefix = if needs_space { " " } else { "" };
-    let token = if folder && trimmed != "." && !trimmed.is_empty() {
-        format!("{prefix}@{trimmed}/ ")
+    let token = if attached {
+        if folder && trimmed != "." && !trimmed.is_empty() {
+            format!("{prefix}@{trimmed}/ ")
+        } else {
+            format!("{prefix}@{normalized} ")
+        }
+    } else if folder && trimmed != "." && !trimmed.is_empty() {
+        format!("{prefix}{normalized}/ ")
     } else {
-        format!("{prefix}@{normalized} ")
+        format!("{prefix}{normalized} ")
     };
     s.draft.insert(&token);
     crate::workspace::draft_changed(s, tx);
@@ -254,17 +303,9 @@ fn reader_content(s: &State) -> El {
         return rune::el();
     };
     let dark = layout::dark();
+    let wrap = crate::workspace::file_wrap(s);
     let scope = ui.document.scope();
-    let drawer = ui.drawer();
-    let view_width = ui.reader_width.or_else(|| {
-        ui.host_width.map(|width| {
-            if !ui.shell_managed && drawer.pinned {
-                width - drawer.width
-            } else {
-                width
-            }
-        })
-    });
+    let view_width = reader_view_width(ui);
     let mut actions = vec![reader_action(
         s,
         "file-refresh",
@@ -329,11 +370,11 @@ fn reader_content(s: &State) -> El {
                         dark,
                         t("messageSection.search.count.empty"),
                         ui.presentation.search.open,
-                        document_action_tx(s, |ui, tx| {
+                        document_action_tx(s, move |ui, tx| {
                             if ui.presentation.search.open {
                                 ui.presentation.search.close(tx);
                             } else {
-                                open_search(ui, tx);
+                                open_search(ui, wrap, tx);
                             }
                         }),
                     )
@@ -540,36 +581,55 @@ fn reader_content(s: &State) -> El {
                 },
                 document_action_tx(s, move |ui, tx| {
                     let revision = ui.document.revision();
-                    let text = ui.document.edit().text.clone();
-                    if let Some(offset) = ui.presentation.search.on_query_changed(&text, revision) {
-                        scroll_to_match(ui, offset, dark, tx);
+                    let offset = {
+                        let ui = &mut *ui;
+                        ui.presentation
+                            .search
+                            .on_query_changed(&ui.document.edit().text, revision)
+                    };
+                    if let Some(offset) = offset {
+                        scroll_to_match(ui, offset, dark, wrap, tx);
                     }
                 }),
                 document_action_tx(s, move |ui, tx| {
                     let revision = ui.document.revision();
-                    let text = ui.document.edit().text.clone();
-                    if let Some(offset) = ui.presentation.search.step(&text, revision, -1) {
-                        scroll_to_match(ui, offset, dark, tx);
+                    let offset = {
+                        let ui = &mut *ui;
+                        ui.presentation
+                            .search
+                            .step(&ui.document.edit().text, revision, -1)
+                    };
+                    if let Some(offset) = offset {
+                        scroll_to_match(ui, offset, dark, wrap, tx);
                     }
                 }),
                 document_action_tx(s, move |ui, tx| {
                     let revision = ui.document.revision();
-                    let text = ui.document.edit().text.clone();
-                    if let Some(offset) = ui.presentation.search.step(&text, revision, 1) {
-                        scroll_to_match(ui, offset, dark, tx);
+                    let offset = {
+                        let ui = &mut *ui;
+                        ui.presentation
+                            .search
+                            .step(&ui.document.edit().text, revision, 1)
+                    };
+                    if let Some(offset) = offset {
+                        scroll_to_match(ui, offset, dark, wrap, tx);
                     }
                 }),
                 document_action_tx(s, |ui, tx| ui.presentation.search.close(tx)),
             )
         });
-    let key_open_search = document_action_tx(s, open_search);
+    let key_open_search = document_action_tx(s, move |ui, tx| open_search(ui, wrap, tx));
     let key_close_search = document_action_tx(s, |ui, tx| ui.presentation.search.close(tx));
     theme::surface(dark)
         .key(format!("file-reader-{scope}"))
         .role("region")
         .label(t("filesPanel.viewer"))
         .on_key(move |s: &mut State, key, tx| {
-            if is_find_shortcut(key) {
+            if is_find_shortcut(key)
+                && s.files
+                    .as_ref()
+                    .is_some_and(|ui| matches!(ui.document_kind(), Some(Kind::Text(_))))
+            {
                 if !tx.key_repeat() {
                     key_open_search(s, tx);
                 }

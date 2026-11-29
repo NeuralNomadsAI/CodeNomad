@@ -190,10 +190,12 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
         path,
         disabled,
         selected,
-        handler(s, move |ui, tx| {
-            let mods = tx.mods();
-            ui.changes
-                .select(selection_id.clone(), mods.primary(), mods.shift);
+        true,
+        action(s, move |s, mods: rune::Mods, _| {
+            if let Some(ui) = &mut s.git.owner {
+                ui.changes
+                    .select(selection_id.clone(), mods.primary(), mods.shift);
+            }
         }),
     )
     .key(&key);
