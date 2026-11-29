@@ -229,6 +229,17 @@ fn clear_selection(s: &mut State) {
     s.transcript_display.search_highlight = None;
 }
 
+fn clear_query(s: &mut State, tx: &mut Tx) {
+    clear_selection(s);
+    let model = state(s);
+    model.query = TextEdit::new("");
+    model.query.focused = true;
+    model.text.clear();
+    model.reset();
+    model.due = None;
+    tx.focus_when_shown(FOCUS, true);
+}
+
 fn query_changed(s: &mut State, tx: &mut Tx) {
     let model = state(s);
     if model.query.text.trim() != model.text {
@@ -308,6 +319,11 @@ pub(crate) fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 impl Search {
     fn short_query(&self) -> bool {
         !self.text.is_empty() && self.text.encode_utf16().count() < MIN_QUERY_UNITS
+    }
+
+    fn is_pending(&self, online: bool) -> bool {
+        self.flight.is_some()
+            || (online && self.due.is_some() && !self.text.is_empty() && !self.short_query())
     }
 
     fn minimum_hint(&self) -> Option<String> {

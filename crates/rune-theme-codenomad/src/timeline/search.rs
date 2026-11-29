@@ -244,18 +244,107 @@ pub fn toolbar_row(children: impl IntoIterator<Item = El>) -> El {
         .children(children)
 }
 
+pub fn toolbar_stacked(top: impl IntoIterator<Item = El>, bottom: El) -> El {
+    let t = tokens(layout::dark());
+    rune::col()
+        .w_full()
+        .min_w(0.0)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .gap(t.space(Space::Xs).px())
+        .fill(t.color("surface-chrome"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .child(
+            rune::row()
+                .w_full()
+                .min_w(0.0)
+                .center_y()
+                .gap(t.space(Space::Xs).px())
+                .children(top),
+        )
+        .child(rune::row().w_full().min_w(0.0).center_y().child(bottom))
+}
+
+pub fn toolbar_wraps(host_width: f32) -> bool {
+    host_width > 0.0 && host_width < 520.0
+}
+
+pub fn build_query(input: rune_kit::TextInput) -> El {
+    let dark = layout::dark();
+    let mut kit = crate::field_kit(dark).clone();
+    kit.elevation = kit.elevation.with_input(Vec::new());
+    kit.c.border_base = rune::Color::TRANSPARENT;
+    kit.c.border_hover = rune::Color::TRANSPARENT;
+    kit.c.border_active = rune::Color::TRANSPARENT;
+    kit.c.border_focus = rune::Color::TRANSPARENT;
+    if let Some(field) = &mut kit.metrics.field {
+        field.padding_x = 0.0;
+        field.focus_width = 0.0;
+        field.focus_offset = 0.0;
+    }
+    input.build(&kit)
+}
+
 pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El {
     let t = tokens(layout::dark());
     let row = rune::row()
         .w_full()
         .min_w(0.0)
-        .px(t.space(Space::Sm).px())
+        .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .center_y()
-        .gap(t.space(Space::Xs).px())
+        .gap(t.space(Space::Sm).px())
+        .fill(t.color("surface-field"))
+        .child(
+            rune::icon(
+                &crate::shell::icons::SEARCH,
+                t.length(crate::Length::Icon).px(),
+            )
+            .color(t.color("text-muted"))
+            .a11y_hidden(),
+        )
         .children(children);
     if has_body {
-        row.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        row.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+    } else {
+        row
+    }
+}
+
+pub fn clear_button<S: 'static>(
+    label: &str,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let press = std::rc::Rc::new(press);
+    let click = press.clone();
+    rune_kit::IconButton::new(&crate::window_control::CLOSE)
+        .label(label)
+        .help(label)
+        .variant(rune_kit::IconButtonVariant::GhostMuted)
+        .control_size(rune_kit::ControlSize::Small)
+        .on_press_tx(move |s, tx| click(s, tx))
+        .build(&crate::kit(dark))
+        .on_key(layout::enter_action(press))
+}
+
+pub fn status_banner(key: &str, text: &str, top_border: bool) -> El {
+    let t = tokens(layout::dark());
+    let row = rune::row()
+        .w_full()
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
+        .center()
+        .child(
+            rune::text(text)
+                .key(key)
+                .role("status")
+                .text_role(crate::TextRole::Small)
+                .color(t.color("text-muted"))
+                .wrap(),
+        );
+    if top_border {
+        row.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
     } else {
         row
     }
@@ -266,7 +355,7 @@ pub fn count_label(text: impl Into<String>) -> El {
     rune::text(text.into())
         .role("status")
         .text_role(crate::TextRole::Small)
-        .color(t.color("text-secondary"))
+        .color(t.color("text-muted"))
         .shrink()
 }
 
@@ -327,18 +416,25 @@ pub fn close<S: 'static>(label: &str, action: impl Fn(&mut S, &mut rune::Tx) + '
 pub fn scope_picker(key: &str, options: &[&str], label: String) -> rune_kit::Select {
     rune_kit::Select::new(key, options)
         .label(label)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .width(184.0)
         .step_closed(true)
 }
 
 pub fn build_scope(picker: rune_kit::Select, layer: &mut Vec<El>) -> El {
-    picker.build(&crate::kit(layout::dark()), layer)
+    crate::settings::build_picker(picker, layer)
 }
 
 pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S) + 'static) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let mut kit = crate::kit(dark).clone();
+    kit.c.border_weak = t.color("border-strong");
+    kit.c.border_hover = t.color("border-strong");
     rune_kit::Checkbox::new(checked)
         .label(label)
         .on_toggle(action)
-        .build(&crate::kit(layout::dark()))
+        .build(&kit)
         .min_w(0.0)
         .shrink()
 }

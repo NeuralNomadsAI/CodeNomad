@@ -4,14 +4,19 @@ use crate::{
     layout::{self, DrawnRect, Layout, enter_action},
     tokens,
 };
-use rune::{Color, El, Icon, Key, ScrollSpec, Tx, col, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Placement, Select};
+use rune::{Color, El, Icon, Key, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Placement, Select, SelectAppearance};
 use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 288.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
 const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
+// Tighter than Solid's 4px vertical row padding so all 21 rows fit in a 1280x800 desktop viewport.
+const ROW_PAD_Y: f32 = 2.0;
+const DEFAULT_LIST_MAX_HEIGHT: f32 = 676.0;
+const LIST_VIEWPORT_OVERHEAD: f32 = 124.0;
+const MIN_LIST_MAX_HEIGHT: f32 = 200.0;
 
 pub static LIST_FILTER: Icon = Icon {
     name: "lucide-list-filter",
@@ -236,6 +241,7 @@ pub fn preset_picker(key: &str, label: &str, options: &[&str], popup_width: f32)
     let width = (popup_width - t.space(Space::Sm).px() * 2.0).max(160.0);
     Select::new(key, options)
         .label(label)
+        .appearance(SelectAppearance::Field)
         .step_closed(true)
         .width(width)
 }
@@ -245,27 +251,35 @@ pub fn preset_section(picker: El) -> El {
     col()
         .w_full()
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Sm).px())
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .pt(t.space(Space::Sm).px())
+        .pb(t.space(Space::Xs).px())
         .child(picker)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn popup<S: 'static>(
     anchor: &str,
     bounds: Option<&str>,
     label: &str,
-    content: El,
+    top: El,
+    rows: El,
     viewport: &DrawnRect,
     popup_width: f32,
+    viewport_height: f32,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let list_max_height = if viewport_height > 0.0 {
+        (viewport_height - LIST_VIEWPORT_OVERHEAD).max(MIN_LIST_MAX_HEIGHT)
+    } else {
+        DEFAULT_LIST_MAX_HEIGHT
+    };
     let header = row()
         .w_full()
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base").alpha(0.5))
         .child(
             text(label)
                 .font(t.text(TextRole::Label))
@@ -278,18 +292,23 @@ pub fn popup<S: 'static>(
         .focus_return(anchor)
         .modal_tx(true, dismiss)
         .w(popup_width)
+        .min_h(0.0)
         .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+        .border(1.0, t.color("border-base").alpha(0.5))
         .child(header)
+        .child(top)
         .child(
             col()
                 .w_full()
-                .max_h(400.0)
+                .min_h(0.0)
+                .shrink()
+                .max_h(list_max_height)
+                .pad(Space::Xs)
                 .drawn_rect_into(viewport)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(content),
+                .child(rows),
         );
     let pop =
         rune_kit::popover::anchored(&crate::kit(dark), body, anchor, Placement::BottomEnd, 6.0);
@@ -300,6 +319,7 @@ pub fn popup<S: 'static>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn filter_row<S: 'static>(
     kind: RowIcon,
     label: &str,
@@ -307,23 +327,26 @@ pub fn filter_row<S: 'static>(
     expansion: (&str, bool, impl Fn(&mut S, &mut Tx) + 'static),
     disabled: bool,
     disabled_tag: &str,
+    is_last: bool,
     decorate: impl Fn(El, bool) -> El,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let (visibility_name, visible, set_visibility) = visibility;
     let (expansion_name, expanded, set_expansion) = expansion;
-    let row_divider = t.color("border-base").alpha(0.32);
+    let label_size = t.number("font-size-sm").px();
+    let label_font = TextStyle::new(label_size, t.number("font-weight-regular").px())
+        .lh(label_size * t.number("line-height-normal").px());
+    let row_divider = t.color("border-base").alpha(0.25);
 
-    row()
+    let line = row()
         .role("group")
         .label(label)
         .full_width()
         .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .px(t.space(Space::Xs).px())
+        .py(ROW_PAD_Y)
         .gap(t.space(Space::Sm).px())
-        .border_sides([0.0, 0.0, 1.0, 0.0], row_divider)
         .child(
             icon(kind.glyph(), ROW_ICON_SIZE)
                 .color(t.color("text-secondary"))
@@ -331,8 +354,8 @@ pub fn filter_row<S: 'static>(
         )
         .child(
             text(label)
-                .text_role(TextRole::Body)
-                .color(t.color("text-primary"))
+                .font(label_font)
+                .color(t.color("text-secondary"))
                 .grow(1.0)
                 .shrink()
                 .truncate(),
@@ -364,7 +387,12 @@ pub fn filter_row<S: 'static>(
             )
             .key("expansion"),
             true,
-        ))
+        ));
+    if is_last {
+        line
+    } else {
+        line.border_sides([0.0, 0.0, 1.0, 0.0], row_divider)
+    }
 }
 
 fn toggle_cell<S: 'static>(
@@ -377,12 +405,12 @@ fn toggle_cell<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let active_bg = t.color("border-base").alpha(0.22);
-    let hover_bg = t.color("surface-hover-overlay");
+    let active_bg = t.color("border-base").alpha(0.20);
+    let hover_bg = t.color("surface-interactive-hover");
     let fg = if disabled {
-        t.color("text-muted").alpha(0.45)
+        t.color("text-muted").alpha(0.35)
     } else if active {
-        t.color("text-primary")
+        t.color("text-secondary")
     } else {
         t.color("text-muted")
     };

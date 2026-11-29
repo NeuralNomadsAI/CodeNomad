@@ -144,7 +144,7 @@ pub(crate) fn overlay_anchored(
         }
     });
     let key_scope = scope.clone();
-    let body = col()
+    let top = col()
         .full_width()
         .on_key(move |s: &mut State, event, tx| {
             if !key_scope.ptr_eq(&Rc::downgrade(&s.input_scope))
@@ -174,8 +174,12 @@ pub(crate) fn overlay_anchored(
         .child(theme::preset_section(chrome::build_picker(
             preset,
             &mut selects,
-        )))
-        .children(TranscriptRow::all().map(|row| {
+        )));
+    let all_rows: Vec<_> = TranscriptRow::all().collect();
+    let total_rows = all_rows.len();
+    let rows = col()
+        .full_width()
+        .children(all_rows.into_iter().enumerate().map(|(index, row)| {
             let title = row_label(row);
             let mode = filters
                 .sweep
@@ -227,6 +231,7 @@ pub(crate) fn overlay_anchored(
                 ),
                 disabled,
                 t("commands.common.disabled"),
+                index + 1 == total_rows,
                 |button, expansion| {
                     if touch || disabled || expansion && !visible {
                         button
@@ -241,9 +246,11 @@ pub(crate) fn overlay_anchored(
         anchor,
         bounds,
         label,
-        body,
+        top,
+        rows,
         &filters.sweep.viewport,
         popup_width,
+        s.window_size[1],
         |s: &mut State, _| close(s),
     ));
     overlay.extend(selects);

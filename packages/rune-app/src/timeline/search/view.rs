@@ -6,7 +6,7 @@ use crate::{
 use codenomad_client::search::{Kind, Ranked};
 use rune::{Cx, El, Tx};
 use rune_theme_codenomad::{
-    Space, TextRole, attachment, catalogue, field_kit, git_panel,
+    Space, TextRole, attachment, catalogue, git_panel,
     layout::{self, Layout},
     settings,
     timeline::search,
@@ -80,16 +80,16 @@ fn drag(s: &mut State, gesture: search::WindowDrag, tx: &mut Tx) {
 
 pub(crate) fn overlay(s: &State, cx: &Cx<State>, layers: &mut Vec<El>) {
     let mut picker = Vec::new();
-    if let Some(panel) = panel(s, &mut picker) {
+    let host = cx.window_layout(HOST).unwrap_or_default();
+    if let Some(panel) = panel(s, host[2], &mut picker) {
         let m = &s.transcript_display.timeline.search;
-        let host = cx.window_layout(HOST).unwrap_or_default();
         let height = cx.layout_with(WINDOW, |rect| rect[3]).unwrap_or_default();
         layers.push(search::floating(panel, m.position, host, height));
         layers.extend(picker);
     }
 }
 
-fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
+fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
     if !is_open(s) {
         return None;
     }
@@ -129,62 +129,84 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
         }
     })
     .key("history-search-drag");
-    let toolbar = search::toolbar_row([
-        search::build_scope(picker, layers),
-        search::technical(
-            model.technical,
-            t("history.technical"),
-            screen::action(&scope, |s| {
-                super::clear_selection(s);
-                let model = state(s);
-                model.technical = !model.technical;
-                model.reset();
-            }),
+    let scope_control = search::build_scope(picker, layers);
+    let technical_control = search::technical(
+        model.technical,
+        t("history.technical"),
+        screen::action(&scope, |s| {
+            super::clear_selection(s);
+            let model = state(s);
+            model.technical = !model.technical;
+            model.reset();
+        }),
+    )
+    .key("history-search-technical");
+    let close_control = search::close(
+        t("messageSection.search.closeAriaLabel"),
+        screen::action_tx(&scope, |s, tx| {
+            let target = return_focus_key(s);
+            close(s);
+            tx.focus(target, true);
+        }),
+    )
+    .help(t("messageSection.search.closeAriaLabel"))
+    .key("history-search-close");
+    let toolbar = if search::toolbar_wraps(host_width) {
+        search::toolbar_stacked(
+            [scope_control, drag_spacer, close_control],
+            technical_control,
         )
-        .key("history-search-technical"),
-        drag_spacer,
-        search::close(
-            t("messageSection.search.closeAriaLabel"),
-            screen::action_tx(&scope, |s, tx| {
-                let target = return_focus_key(s);
-                close(s);
-                tx.focus(target, true);
-            }),
-        )
-        .help(t("messageSection.search.closeAriaLabel"))
-        .key("history-search-close"),
-    ]);
+    } else {
+        search::toolbar_row([scope_control, technical_control, drag_spacer, close_control])
+    };
     let change = screen::action_tx(&scope, super::query_changed);
-    let input = layout::hinted_field(&model.query, t("messageSection.search.placeholder"))
-        .label(t("messageSection.search.ariaLabel"))
-        .input_mode(rune::InputMode::Search)
-        .on_edit({
-            let scope = scope.clone();
-            move |s: &mut State| {
-                if s.current_scope(&scope) {
-                    &mut state(s).query
-                } else {
-                    &mut s.rejected_edit
+    let input = search::build_query(
+        layout::hinted_field(&model.query, t("messageSection.search.placeholder"))
+            .label(t("messageSection.search.ariaLabel"))
+            .input_mode(rune::InputMode::Search)
+            .on_edit({
+                let scope = scope.clone();
+                move |s: &mut State| {
+                    if s.current_scope(&scope) {
+                        &mut state(s).query
+                    } else {
+                        &mut s.rejected_edit
+                    }
                 }
-            }
-        })
-        .on_change(change)
-        .on_key(|s: &mut State, event, tx| {
-            if event.key == rune::Key::Enter
-                && !event.mods.alt
-                && !event.mods.ctrl
-                && !event.mods.cmd
-            {
-                super::move_match(s, tx, !event.mods.shift);
-                return true;
-            }
-            super::keys(s, event, tx)
-        })
-        .build(&field_kit(layout::dark()))
-        .key(super::FIELD);
+            })
+            .on_change(change)
+            .on_key(|s: &mut State, event, tx| {
+                if event.key == rune::Key::Enter
+                    && !event.mods.alt
+                    && !event.mods.ctrl
+                    && !event.mods.cmd
+                {
+                    super::move_match(s, tx, !event.mods.shift);
+                    return true;
+                }
+                super::keys(s, event, tx)
+            }),
+    )
+    .key(super::FIELD);
+    let pending = model.is_pending(s.transcript_display.timeline.online);
     let hits_len = model.page().map_or(0, |p| p.hits.len());
     let has_hits = hits_len > 0;
-    let status_el = if has_hits {
+    let status_el = if model.query.text.trim().is_empty() && model.text.is_empty() {
+        Some(search::count_label(t("messageSection.search.count.empty")))
+    } else if let Some(hint) = model.minimum_hint() {
+        Some(git_panel::count(hint).key("history-search-min-chars"))
+    } else if pending {
+        Some(search::count_label(t(
+            "messageSection.search.count.searching",
+        )))
+    } else if model.error {
+        Some(search::count_label(t("messageSection.search.failed")))
+    } else if matches!(
+        model.results,
+        Some(Ranked::Unsupported | Ranked::RestartRequired)
+    ) {
+        Some(search::count_label(t("history.rankedUnavailable")))
+    } else if has_hits {
         let current = model.selected.map_or(0, |i| (i + 1).min(hits_len));
         let text = catalogue::format(
             locale(),
@@ -195,20 +217,27 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
             ],
         );
         Some(attachment::status_badge(&text).key("history-search-count"))
-    } else if let Some(hint) = model.minimum_hint() {
-        Some(git_panel::count(hint).key("history-search-min-chars"))
-    } else if model.error || model.flight.is_some() || model.results.is_some() {
-        None
+    } else if model.results.is_some() {
+        Some(search::count_label(t("messageSection.search.count.none")))
     } else {
-        Some(search::count_label(t("messageSection.search.count.empty")))
+        None
     };
-    let has_body = model.flight.is_some()
+    let has_body = pending
         || model.error
         || s.transcript_display.timeline.jump.filtered
         || model.results.is_some()
         || model.open_error;
-    let mut search_bar_items = Vec::with_capacity(4);
+    let mut search_bar_items = Vec::with_capacity(5);
     search_bar_items.push(input.remaining());
+    if !model.query.text.is_empty() {
+        search_bar_items.push(
+            search::clear_button(
+                t("sessionList.status.clear"),
+                screen::action_tx(&scope, super::clear_query),
+            )
+            .key("history-search-clear"),
+        );
+    }
     if let Some(status) = status_el {
         search_bar_items.push(status);
     }
@@ -241,11 +270,12 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
             }),
         crate::chat::reading::HOVER_SEARCH_BODY,
     );
-    if model.flight.is_some() {
-        frame = frame.child(
-            git_panel::note(t("messageSection.search.searching"), "status")
-                .key("history-search-searching"),
-        );
+    if pending {
+        frame = frame.child(search::status_banner(
+            "history-search-searching",
+            t("messageSection.search.searching"),
+            false,
+        ));
     }
     if model.error {
         frame = frame.child(
@@ -363,12 +393,6 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
                     .key("history-search-skipped"),
                 );
             }
-            if page.hits.is_empty() && model.flight.is_none() {
-                frame = frame.child(
-                    git_panel::note(t("messageSection.search.count.none"), "status")
-                        .key("history-search-empty"),
-                );
-            }
             let terms = if model.ranked {
                 search::terms(&model.text)
             } else {
@@ -458,9 +482,7 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
             {
                 frame = frame.child(preview(s, model, hit, &terms));
             }
-            if model.flight.is_none()
-                && let Some(cursor) = &page.cursor
-            {
+            if !pending && let Some(cursor) = &page.cursor {
                 let cursor = cursor.clone();
                 frame = frame.child(button(
                     s,
@@ -476,6 +498,13 @@ fn panel(s: &State, layers: &mut Vec<El>) -> Option<El> {
                         state(s).run();
                         tx.scroll_to_y(BODY, 0.);
                     },
+                ));
+            }
+            if page.hits.is_empty() && !pending && !model.error {
+                frame = frame.child(search::status_banner(
+                    "history-search-empty",
+                    t("messageSection.search.noVisibleMatches"),
+                    true,
                 ));
             }
         }
