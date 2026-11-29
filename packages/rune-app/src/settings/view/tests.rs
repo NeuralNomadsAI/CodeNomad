@@ -1112,8 +1112,8 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
         "transport_lost must render the Retry button in Chat: {offline_tree}"
     );
 
-    // Preset grid reflows from 4 columns on wide Chat container (1100px window) to 2×2 on narrow
-    // Chat container (760px window, where sidebar shrinks Chat below 42rem / 672px).
+    // Preset grid uses a 2-column layout matching Solid (b0 and b1 on row 1, b2 below b0),
+    // and stays 2-column at narrow desktop widths (760px window).
     let preset_rect = |rt: &rune::Runtime<Window>, key: &str| {
         rt.elements()
             .iter()
@@ -1122,10 +1122,15 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
             .rect
     };
     let b0_wide = preset_rect(&rt, "transcript-preset-0");
+    let b1_wide = preset_rect(&rt, "transcript-preset-1");
     let b2_wide = preset_rect(&rt, "transcript-preset-2");
     assert!(
-        (b0_wide[1] - b2_wide[1]).abs() < 1.0,
-        "wide Chat container must place all 4 presets on one row: {b0_wide:?} vs {b2_wide:?}"
+        (b0_wide[1] - b1_wide[1]).abs() < 1.0,
+        "2-column Chat preset grid must place presets 0 and 1 on the first row: {b0_wide:?} vs {b1_wide:?}"
+    );
+    assert!(
+        b2_wide[1] > b0_wide[1] + b0_wide[3] * 0.5,
+        "2-column Chat preset grid must wrap preset 2 onto the second row: {b0_wide:?} vs {b2_wide:?}"
     );
     rt.set_viewport((760.0, 560.0), 1.0);
     for _ in 0..3 {
@@ -1135,7 +1140,7 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
     let b2_narrow = preset_rect(&rt, "transcript-preset-2");
     assert!(
         b2_narrow[1] > b0_narrow[1] + b0_narrow[3] * 0.5,
-        "narrow Chat container (<672px) must fold presets into a 2×2 grid: {b0_narrow:?} vs {b2_narrow:?}"
+        "narrow Chat container (<672px) must keep presets in a 2-column grid: {b0_narrow:?} vs {b2_narrow:?}"
     );
 }
 

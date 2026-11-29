@@ -11,7 +11,7 @@ use codenomad_client::{
 };
 use rune::{El, TextEdit, Tx, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, field_kit,
+    Space,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -26,7 +26,9 @@ use std::{
 
 const POLL_INTERVAL_S: f64 = 1.0;
 const MAX_RENAME_LEN: usize = 256;
+#[cfg(test)]
 pub(super) const SEARCH_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
+#[cfg(test)]
 pub(super) const SEARCH_AUTOFILL: rune::Autofill = rune::Autofill::Off;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1740,6 +1742,11 @@ impl Manager {
                 body = body.child(
                     chrome::empty_box(t("settings.providers.empty.noInstance")).role("status"),
                 );
+            } else if let Some(vis_pid) = catalog.visibility.provider_id.as_deref()
+                && let Some(snap) = &mgr.snapshot
+                && let Some(provider) = snap.providers.iter().find(|p| p.id == vis_pid)
+            {
+                body = body.child(catalog.visibility.view(provider, access));
             } else {
                 body = body.child(connect_bar(catalog, layers, access));
                 if mgr.flight.is_some() && mgr.snapshot.is_none() {
@@ -1757,14 +1764,24 @@ impl Manager {
                             ),
                     );
                 } else if let Some(err) = &mgr.load_error {
-                    body = body.child(text(err.as_str()).wrap().role("alert"));
+                    body = body.child(
+                        layout::action_row()
+                            .child(text(err.as_str()).wrap().role("alert"))
+                            .child(
+                                chrome::secondary_action(
+                                    t("settings.providers.refresh"),
+                                    mgr.flight.is_some() || mgr.modal_open(),
+                                    move |s: &mut S| access(s).manager.request_refresh(),
+                                )
+                                .key("providers-refresh"),
+                            ),
+                    );
                 }
                 if let Some(snap) = &mgr.snapshot {
-                    let query = mgr.search.text.trim().to_lowercase();
                     let configured: Vec<&ListedProvider> = snap
                         .providers
                         .iter()
-                        .filter(|p| p.is_configured() && matches_query(p, &query))
+                        .filter(|p| p.is_configured())
                         .collect();
                     if configured.is_empty() {
                         body = body.child(
@@ -1801,7 +1818,6 @@ fn connect_bar<S: 'static>(
     access: fn(&mut S) -> &mut Catalog,
 ) -> El {
     let mgr = &catalog.manager;
-    let query = mgr.search.text.trim().to_lowercase();
     let configurable: Vec<(String, String)> = mgr
         .snapshot
         .as_ref()
@@ -1809,7 +1825,7 @@ fn connect_bar<S: 'static>(
             let mut items: Vec<(String, String)> = snap
                 .providers
                 .iter()
-                .filter(|p| p.is_configurable() && matches_query(p, &query))
+                .filter(|p| p.is_configurable())
                 .map(|p| (p.id.clone(), p.name.clone()))
                 .collect();
             items.sort_by_cached_key(|(id, _)| id.to_lowercase());
@@ -1824,80 +1840,60 @@ fn connect_bar<S: 'static>(
         .or_else(|| configurable.first())
         .cloned();
 
-    let mut bar = col().full_width().separate(Space::Xs);
-    let search_input = layout::hinted_field(&mgr.search, t("settings.providers.selectProvider"))
-        .label(t("settings.providers.selectProvider"))
-        .input_mode(SEARCH_INPUT_MODE)
-        .autofill(SEARCH_AUTOFILL)
-        .disabled(mgr.modal_open())
-        .on_edit(move |s: &mut S| &mut access(s).manager.search)
-        .build(&field_kit(layout::dark()))
-        .key("providers-search");
-
-    let mut row_el = layout::action_row();
-    if !configurable.is_empty() {
-        let raw_names: Vec<String> = configurable.iter().map(|(_, n)| n.clone()).collect();
-        let display_names = unique_labels(&raw_names);
-        let labels: Vec<&str> = display_names.iter().map(String::as_str).collect();
-        let pairs: Vec<(String, String)> = configurable
-            .iter()
-            .zip(display_names.iter())
-            .map(|((id, _), disp)| (id.clone(), disp.clone()))
-            .collect();
-        let current_name = selected
-            .as_ref()
-            .and_then(|(sel_id, _)| pairs.iter().find(|(id, _)| id == sel_id))
-            .map(|(_, disp)| disp.as_str());
-        let stale_or_busy = mgr.modal_open() || mgr.location_stale() || mgr.any_account_busy();
-        let select = chrome::picker(
-            "providers-connect-select",
-            t("settings.providers.selectProvider"),
-            &labels,
-        )
-        .current(current_name)
-        .disabled(stale_or_busy)
-        .open(mgr.open_picker == Some(PickerId::ConnectProvider))
-        .on_toggle(move |s: &mut S| access(s).manager.toggle_picker(PickerId::ConnectProvider))
-        .on_close(move |s: &mut S| access(s).manager.close_picker())
-        .on_choose(move |s: &mut S, chosen, _| {
-            let mgr = &mut access(s).manager;
-            if mgr.open_picker == Some(PickerId::ConnectProvider) {
-                mgr.close_picker();
-                if let Some((id, _)) = pairs.iter().find(|(_, disp)| disp == chosen) {
-                    mgr.select_configurable_provider(id.clone());
-                }
+    let raw_names: Vec<String> = configurable.iter().map(|(_, n)| n.clone()).collect();
+    let display_names = unique_labels(&raw_names);
+    let labels: Vec<&str> = display_names.iter().map(String::as_str).collect();
+    let pairs: Vec<(String, String)> = configurable
+        .iter()
+        .zip(display_names.iter())
+        .map(|((id, _), disp)| (id.clone(), disp.clone()))
+        .collect();
+    let current_name = selected
+        .as_ref()
+        .and_then(|(sel_id, _)| pairs.iter().find(|(id, _)| id == sel_id))
+        .map(|(_, disp)| disp.as_str());
+    let stale_or_busy = configurable.is_empty()
+        || mgr.modal_open()
+        || mgr.location_stale()
+        || mgr.any_account_busy();
+    let select = chrome::full_picker(
+        "providers-connect-select",
+        t("settings.providers.selectProvider"),
+        &labels,
+    )
+    .hint(t("settings.providers.selectProvider"))
+    .current(current_name)
+    .disabled(stale_or_busy)
+    .open(mgr.open_picker == Some(PickerId::ConnectProvider))
+    .on_toggle(move |s: &mut S| access(s).manager.toggle_picker(PickerId::ConnectProvider))
+    .on_close(move |s: &mut S| access(s).manager.close_picker())
+    .on_choose(move |s: &mut S, chosen, _| {
+        let mgr = &mut access(s).manager;
+        if mgr.open_picker == Some(PickerId::ConnectProvider) {
+            mgr.close_picker();
+            if let Some((id, _)) = pairs.iter().find(|(_, disp)| disp == chosen) {
+                mgr.select_configurable_provider(id.clone());
             }
-        });
-        let connect_id = selected.as_ref().map(|(id, _)| id.clone());
-        row_el = row_el.child(chrome::build_picker(select, layers)).child(
-            chrome::primary_action_tx(
-                t("settings.providers.actions.connect"),
-                connect_id.is_none() || stale_or_busy,
-                move |s: &mut S, tx| {
-                    if let Some(id) = connect_id.clone() {
-                        access(s).manager.open_connect_modal(
-                            id,
-                            Some("providers-connect-button".into()),
-                            tx,
-                        );
-                    }
-                },
-            )
-            .key("providers-connect-button"),
-        );
-    }
-
-    row_el = row_el.child(
-        chrome::secondary_action(
-            t("settings.providers.refresh"),
-            mgr.flight.is_some() || mgr.modal_open(),
-            move |s: &mut S| access(s).manager.request_refresh(),
+        }
+    });
+    let connect_id = selected.as_ref().map(|(id, _)| id.clone());
+    chrome::input_action_row(
+        chrome::build_picker(select, layers),
+        chrome::primary_action_tx(
+            t("settings.providers.actions.connect"),
+            connect_id.is_none() || stale_or_busy,
+            move |s: &mut S, tx| {
+                if let Some(id) = connect_id.clone() {
+                    access(s).manager.open_connect_modal(
+                        id,
+                        Some("providers-connect-button".into()),
+                        tx,
+                    );
+                }
+            },
         )
-        .key("providers-refresh"),
-    );
-
-    bar = bar.child(search_input).child(row_el);
-    bar
+        .key("providers-connect-button"),
+    )
 }
 
 pub(super) fn unique_labels(raw: &[String]) -> Vec<String> {
@@ -1969,13 +1965,6 @@ pub(super) fn unique_labels_stable(raw: &[String], stable_keys: &[String]) -> Ve
         }
     }
     out
-}
-
-fn matches_query(provider: &ListedProvider, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    provider.name.to_lowercase().contains(query) || provider.id.to_lowercase().contains(query)
 }
 
 fn seed_form_edits(

@@ -505,7 +505,7 @@ fn accounts_rename_survives_refresh_and_failure_and_501_degrades_gracefully() {
                 rune::TextEdit::new("Personal");
         });
         rt.frame(1.0);
-        click(&mut rt, "providers-refresh", 1.0);
+        rt.update(|h, _| h.catalog.manager.request_refresh());
         assert!(tick(&mut rt, 1.0));
         reply_catalog(
             &http,

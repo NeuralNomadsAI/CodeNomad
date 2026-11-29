@@ -428,8 +428,8 @@ fn colors_elevations_and_settings_nav_match_solid() {
             .find(|n| n.key.as_deref() == Some("general"))
             .expect("settings nav row");
         assert!(
-            (nav_row.rect[3] - 32.0).abs() < 0.01,
-            "settings nav row height must be 32px, got {}",
+            (nav_row.rect[3] - 38.0).abs() < 0.01,
+            "settings nav row height must be 38px (PR10), got {}",
             nav_row.rect[3]
         );
         assert!(

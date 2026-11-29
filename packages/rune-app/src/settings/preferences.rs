@@ -159,6 +159,15 @@ impl Preferences {
         transcript_preset::selected(self.transcript_settings())
     }
 
+    pub(super) fn transcript_custom_available(&self) -> bool {
+        self.transcript_preset_display() == "custom"
+            || self.transcript_settings()["transcriptCustomPreset"].is_object()
+    }
+
+    pub(super) fn transcript_has_saved_custom(&self) -> bool {
+        self.transcript_settings()["transcriptCustomPreset"].is_object()
+    }
+
     pub(super) fn transcript_preset_display(&self) -> &'static str {
         let Some((pending, base_preset, pending_usage_exp)) = self
             .config

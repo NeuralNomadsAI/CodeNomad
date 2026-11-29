@@ -3,7 +3,7 @@ use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{Receiver, Sender, bounded, settings::config_files as api};
 use rune::{El, TextEdit, Waker, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -35,6 +35,7 @@ pub(super) struct Editor {
     verified_stamp: Option<Stamp>,
     reverify: bool,
     conflict: bool,
+    picker_open: bool,
 }
 
 type Stamp = (u64, u64, u64);
@@ -67,6 +68,7 @@ impl Editor {
         self.read = None;
         self.goal = None;
         self.confirm = None;
+        self.picker_open = false;
     }
 
     pub fn has_editor(&self) -> bool {
@@ -574,69 +576,73 @@ impl Editor {
         let waiting =
             self.busy() || self.read.is_some() || (self.goal.is_some() && self.notice.is_none());
         let files = self.files.as_deref().unwrap_or_default();
-        let names: Vec<_> = files.iter().map(|file| file.label.as_str()).collect();
+        let file_labels: Vec<String> = files
+            .iter()
+            .map(|file| format!("{} — {}", file.label, file.path))
+            .collect();
+        let file_refs: Vec<&str> = file_labels.iter().map(String::as_str).collect();
         let mut view = col().full_width().separate(Space::Sm);
         if files.is_empty() && !waiting && self.notice.is_none() {
             view = view.child(text(t("settings.configFiles.empty")).text_role(TextRole::Small));
         }
         if !files.is_empty() {
-            view = view.child(chrome::segments(
-                t("settings.configFiles.selector.label"),
-                &names,
-                self.active,
-                waiting || !readable,
-                move |s, index| {
+            let current_label = self.active.and_then(|i| file_refs.get(i).copied());
+            let labels_for_choose = file_labels.clone();
+            let picker_open = self.picker_open && !(waiting || !readable);
+            let file_picker = chrome::build_picker(
+                chrome::full_picker(
+                    "config-files-selector",
+                    t("settings.configFiles.selector.label"),
+                    &file_refs,
+                )
+                .current(current_label)
+                .disabled(waiting || !readable)
+                .open(picker_open)
+                .on_toggle(move |s: &mut S| {
                     let editor = edit(s);
-                    if editor.active != Some(index) {
+                    editor.picker_open = !editor.picker_open;
+                })
+                .on_close(move |s: &mut S| {
+                    edit(s).picker_open = false;
+                })
+                .on_choose(move |s: &mut S, chosen, _| {
+                    let editor = edit(s);
+                    editor.picker_open = false;
+                    if let Some(index) = labels_for_choose.iter().position(|lbl| lbl == chosen)
+                        && editor.active != Some(index)
+                    {
                         editor.choose(index);
                     }
+                }),
+                layers,
+            );
+            let shared_save = shared.clone();
+            let save_disabled = self.active.is_none()
+                || waiting
+                || !writable
+                || !self.dirty()
+                || self.draft.text.len() > api::MAX_CONTENT;
+            let active_index = self.active;
+            let save_btn = chrome::tool_icon_button(
+                "save",
+                t("settings.configFiles.actions.save"),
+                save_disabled,
+                move |s: &mut S, _| edit(s).save(&shared_save.borrow()),
+            )
+            .key("config-files-save");
+            let reload_btn = chrome::tool_icon_button(
+                "reload",
+                t("settings.configFiles.actions.reload"),
+                active_index.is_none() || waiting || !readable,
+                move |s: &mut S, _| {
+                    if let Some(index) = active_index {
+                        edit(s).choose(index);
+                    }
                 },
-            ));
-        }
-        if let Some(index) = self.active {
-            let shared = shared.clone();
-            view = view
-                .child(
-                    text(&files[index].path)
-                        .text_role(TextRole::Mono)
-                        .literal_direction()
-                        .wrap(),
-                )
-                .child(
-                    layout::textarea(&self.draft)
-                        .rows(12)
-                        .label(t("settings.configFiles.title"))
-                        .disabled(waiting || !writable || self.confirm.is_some())
-                        .on_edit(move |s| &mut edit(s).draft)
-                        .on_change(move |s, _| {
-                            let editor = edit(s);
-                            editor.saved_notice = false;
-                            editor.diagnose();
-                        })
-                        .build(&field_kit(layout::dark())),
-                )
-                .children(self.syntax_line.map(|line| {
-                    text(t("settings.configFiles.syntaxLine").replace("{line}", &line.to_string()))
-                        .text_role(TextRole::Small)
-                        .role("status")
-                }))
-                .child(
-                    layout::action_row()
-                        .child(chrome::primary_action(
-                            t("settings.configFiles.actions.save"),
-                            waiting
-                                || !writable
-                                || !self.dirty()
-                                || self.draft.text.len() > api::MAX_CONTENT,
-                            move |s| edit(s).save(&shared.borrow()),
-                        ))
-                        .child(layout::button(
-                            t("settings.configFiles.actions.reload"),
-                            waiting || !readable,
-                            move |s| edit(s).choose(index),
-                        )),
-                )
-                .children((self.dirty() || !self.exists).then(|| {
+            )
+            .key("config-files-reload");
+            let status_el = self.active.and_then(|_| {
+                (self.dirty() || !self.exists).then(|| {
                     text(t(if self.dirty() {
                         "settings.configFiles.state.unsaved"
                     } else {
@@ -644,6 +650,36 @@ impl Editor {
                     }))
                     .text_role(TextRole::Small)
                     .role("status")
+                })
+            });
+            view = view.child(chrome::config_files_toolbar(
+                file_picker,
+                status_el,
+                save_btn,
+                reload_btn,
+            ));
+        }
+        if self.active.is_some() {
+            view = view
+                .child(
+                    chrome::code_editor(
+                        &self.draft,
+                        t("settings.configFiles.title"),
+                        "",
+                        waiting || !writable || self.confirm.is_some(),
+                        move |s| &mut edit(s).draft,
+                        move |s, _| {
+                            let editor = edit(s);
+                            editor.saved_notice = false;
+                            editor.diagnose();
+                        },
+                    )
+                    .key("config-files-editor"),
+                )
+                .children(self.syntax_line.map(|line| {
+                    text(t("settings.configFiles.syntaxLine").replace("{line}", &line.to_string()))
+                        .text_role(TextRole::Small)
+                        .role("status")
                 }));
         }
         if let Some(key) = self.notice {
@@ -715,6 +751,62 @@ pub(super) fn confirm_discard<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multiline_json_renders_as_full_multiline_code_editor_not_single_line() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let sample_json = "{\n  \"theme\": \"dark\",\n  \"model\": \"claude-opus\",\n  \"mcp\": {\n    \"enabled\": true\n  }\n}";
+        let mut editor = Editor {
+            files: Some(vec![api::File {
+                id: "codenomad".into(),
+                label: "CodeNomad".into(),
+                path: "/home/user/.config/codenomad/config.json".into(),
+                language: "json".into(),
+            }]),
+            active: Some(0),
+            exists: true,
+            original: Some(sample_json.into()),
+            draft: TextEdit::new(sample_json),
+            ..Editor::default()
+        };
+        editor.diagnose();
+        let shared = Rc::new(RefCell::new(Preferences::default()));
+        let mut rt = rune::Runtime::new(
+            (editor, shared),
+            |(editor, shared), cx| {
+                chrome::render(cx, true, None, |_| {
+                    crate::strings::with_locale("en", || {
+                        let mut layers = Vec::new();
+                        let body = editor.view(
+                            &mut layers,
+                            shared,
+                            |s: &mut (Editor, Rc<RefCell<Preferences>>)| &mut s.0,
+                        );
+                        layout::with_overlays(body, layers)
+                    })
+                })
+            },
+            (720.0, 900.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.02);
+        let elements = rt.elements();
+        let box_el = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("config-files-editor"))
+            .expect("config-files-editor rendered");
+        assert!(
+            box_el.rect[3] >= 200.0,
+            "config-files-editor must be a tall multiline editor, not a single line (height={})",
+            box_el.rect[3]
+        );
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("config-files-selector-trigger"));
+        assert!(a11y.contains("config-files-save"));
+        assert!(a11y.contains("config-files-reload"));
+        assert!(a11y.contains("claude-opus"));
+    }
 
     #[test]
     fn switching_and_reloading_a_dirty_config_require_consent() {

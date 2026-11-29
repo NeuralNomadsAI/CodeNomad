@@ -44,6 +44,25 @@ pub(in crate::settings) fn active(id: &str) -> bool {
             | "session-new"
             | "session-prev"
             | "session-next"
+            | "switch-to-info"
+            | "session-abort"
+            | "user-message-prev"
+            | "user-message-next"
+            | "clear-input"
+            | "focus-input"
+            | "focus-model"
+            | "open-agent-selector"
+            | "focus-variant"
+            | "session-background"
+            | "prompt-send"
+            | "prompt-alternate-send"
+            | "prompt-newline"
+            | "prompt-history-prev"
+            | "prompt-history-next"
+            | "prompt-blur"
+            | "aside-send"
+            | "search-next-result"
+            | "search-prev-result"
             | "session-tab-1"
             | "session-tab-2"
             | "session-tab-3"
@@ -242,7 +261,7 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
     assert_eq!(keys.len(), 75);
     assert_eq!(
         keys.iter().filter(|id| active(id)).count(),
-        33 + usize::from(crate::platform::folder_picker_available())
+        52 + usize::from(crate::platform::folder_picker_available())
             + 6 * usize::from(crate::platform::workspace_open::AVAILABLE)
     );
     for def in defs {
@@ -297,9 +316,21 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
             .active
     );
     assert!(
+        rows.iter()
+            .find(|row| row.id == "switch-to-info")
+            .unwrap()
+            .active
+    );
+    assert!(
+        rows.iter()
+            .find(|row| row.id == "prompt-send")
+            .unwrap()
+            .active
+    );
+    assert!(
         !rows
             .iter()
-            .find(|row| row.id == "switch-to-info")
+            .find(|row| row.id == "open-about")
             .unwrap()
             .active
     );

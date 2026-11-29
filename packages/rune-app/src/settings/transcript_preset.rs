@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
 pub(super) const PRESETS: [&str; 4] = ["nothing", "minimal", "balanced", "everything"];
+pub(super) const PRESETS_WITH_CUSTOM: [&str; 5] =
+    ["nothing", "minimal", "balanced", "everything", "custom"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Row {
@@ -347,7 +349,56 @@ pub(super) fn patch(preset: &str) -> Value {
     })
 }
 
+pub(super) fn custom_snapshot(settings: &Value) -> Value {
+    let thinking_exp = thinking(settings);
+    let tool_output_exp = expansion(&settings["toolOutputExpansion"]).unwrap_or_else(|| {
+        if Row::Tool("other").mode(settings) == "expanded" {
+            "expanded"
+        } else {
+            "collapsed"
+        }
+    });
+    json!({
+        "showThinkingBlocks": Row::Thinking.mode(settings) != "hidden",
+        "thinkingBlocksExpansion": thinking_exp,
+        "toolCallExpansionDefaults": {
+            "preset": "custom",
+            "thinking": thinking_exp,
+            "tools": tools(|id| Row::Tool(id).mode(settings)),
+        },
+        "toolOutputExpansion": tool_output_exp,
+        "diagnosticsExpansion": Row::Diagnostics.mode(settings),
+        "systemMessagesVisibility": Row::System.mode(settings),
+        "toolGroupVisibility": Row::Groups.mode(settings),
+        "toolInputsVisibility": Row::Inputs.mode(settings),
+        "showUsageMetrics": Row::Usage.mode(settings) != "hidden",
+        "usageMetricsExpansion": usage_expansion(settings),
+    })
+}
+
+pub(super) fn patch_for(preset: &str, saved: &Value) -> Value {
+    let replaced_custom = selected(saved) == "custom";
+    if preset == "custom" {
+        if replaced_custom {
+            return json!({});
+        }
+        return saved
+            .get("transcriptCustomPreset")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+    }
+    let mut out = patch(preset);
+    if replaced_custom && let Some(map) = out.as_object_mut() {
+        map.insert("transcriptCustomPreset".into(), custom_snapshot(saved));
+    }
+    out
+}
+
 pub(super) fn confirmed(preset: &str, settings: &Value) -> bool {
+    if preset == "custom" {
+        return selected(settings) == "custom";
+    }
     fn contains(expected: &Value, actual: &Value) -> bool {
         expected.as_object().map_or_else(
             || expected == actual,

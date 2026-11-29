@@ -1,12 +1,12 @@
-//! View rendering for Preferences → Voice (Dictation card + Playback & API credentials card).
-use super::{CapState, Direction, InfoTip, Picker, Speech, TextField};
+//! View rendering for Preferences → Voice (Dictation, Playback & API credentials, Conversation).
+use super::{CapState, Direction, InfoTip, Picker, Speech, TextField, device::DeviceEngine};
 use crate::{
     settings::preferences::{Owner, Preferences, behavior::GeneralToggle},
     strings::t,
 };
 use codenomad_client::settings::speech::{
-    DEFAULT_PROVIDER, SpeechPlaybackMode, SpeechSettings, SpeechTtsFormat, js_trim,
-    normalize_speech_settings, url_display_host,
+    DEFAULT_PROVIDER, SpeechPlaybackMode, SpeechPlaybackSupport, SpeechSettings, SpeechTtsFormat,
+    js_trim, normalize_speech_settings, speech_playback_support, url_display_host,
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
@@ -33,7 +33,8 @@ impl Speech {
         let config_unavailable = !active || !prefs.locale_ready() || !prefs.can_retry();
         let fields_disabled = !active || saving || !server_ready;
 
-        let dictation_card = self.view_dictation_card(shared, &prefs, config_unavailable, access);
+        let dictation_card =
+            self.view_dictation_card(shared, &prefs, config_unavailable, layers, access);
         let playback_card = self.view_playback_card(
             shared,
             &prefs,
@@ -47,17 +48,29 @@ impl Speech {
             layers,
             access,
         );
+        let conversation_card = self
+            .conversation
+            .view(self, shared, &prefs, active, layers, access);
 
         col()
             .full_width()
             .separate(Space::Sm)
             .child(dictation_card)
             .child(playback_card)
+            .child(conversation_card)
     }
 
     fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.device.engine == DeviceEngine::Hex {
+            return if self.device.hex_ready {
+                t("settings.voice.ready")
+            } else {
+                t("settings.speech.device.hexUnavailable")
+            };
         }
         if self.cap_failed() {
             return t("settings.speech.status.error");
@@ -66,17 +79,23 @@ impl Speech {
             CapState::Idle | CapState::Loading => t("settings.speech.status.loading"),
             CapState::Unsupported => t("settings.voice.unavailable"),
             CapState::Loaded => match self.loaded_capabilities() {
+                Some(caps) if caps.available && caps.supports_stt && caps.stt_configured => {
+                    t("settings.voice.ready")
+                }
                 Some(caps) if caps.available && caps.supports_stt && !caps.stt_configured => {
                     t("settings.voice.notConfigured")
                 }
-                // Rune has no microphone capture path yet; match Solid's voice-dictation-card
-                // (`test.canUseTranscription() ? ready : unavailable`) instead of claiming Ready.
                 _ => t("settings.voice.unavailable"),
             },
         }
     }
 
-    fn playback_status(&self, server_loaded: bool, server_failed: bool) -> &'static str {
+    fn playback_status(
+        &self,
+        saved: &SpeechSettings,
+        server_loaded: bool,
+        server_failed: bool,
+    ) -> &'static str {
         if server_failed || self.cap_failed() {
             return t("settings.speech.status.error");
         }
@@ -89,7 +108,12 @@ impl Speech {
                     t("settings.voice.unavailable")
                 }
                 Some(caps) if !caps.tts_configured => t("settings.voice.notConfigured"),
-                Some(_) => t("settings.speech.status.configured"),
+                Some(caps) => {
+                    match speech_playback_support(saved.playback_mode, saved.tts_format, caps) {
+                        SpeechPlaybackSupport::Available => t("settings.speech.status.configured"),
+                        _ => t("voice.command.unsupportedFormat"),
+                    }
+                }
                 None => t("settings.speech.status.loading"),
             },
         }
@@ -119,6 +143,7 @@ impl Speech {
         shared: &Rc<RefCell<Preferences>>,
         prefs: &Preferences,
         config_unavailable: bool,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
     ) -> El {
         let toggle = GeneralToggle::PromptVoiceInput;
@@ -152,11 +177,62 @@ impl Speech {
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
-        // Match Solid's `voice-dictation-card.tsx`: without a native device-speech bridge
-        // (including web/WASM), show the static "API provider" row rather than a dead selector.
-        let engine_value = text(t("settings.speech.device.api"))
-            .text_role(TextRole::Small)
-            .key("speech-device-engine");
+        let engine_row = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let api_label = t("settings.speech.device.api");
+                let hex_label = if self.device.hex_ready {
+                    t("settings.speech.device.hex")
+                } else {
+                    t("settings.speech.device.hexUnavailable")
+                };
+                let engine_options = [api_label, hex_label];
+                let current_label = match self.device.engine {
+                    DeviceEngine::Api => api_label,
+                    DeviceEngine::Hex => hex_label,
+                };
+                let disabled_flags = [false, !self.device.hex_ready];
+                let engine_picker = chrome::build_stacked_picker(
+                    chrome::picker(
+                        "speech-device-engine",
+                        t("settings.speech.device.engine"),
+                        &engine_options,
+                    )
+                    .current(Some(current_label))
+                    .disabled_options(&disabled_flags)
+                    .open(self.open_picker == Some(Picker::DeviceEngine))
+                    .on_toggle(move |s: &mut S| {
+                        let sp = access(s);
+                        sp.open_picker = (sp.open_picker != Some(Picker::DeviceEngine))
+                            .then_some(Picker::DeviceEngine);
+                    })
+                    .on_close(move |s: &mut S| access(s).open_picker = None)
+                    .on_choose(move |s: &mut S, chosen, _| {
+                        let sp = access(s);
+                        sp.open_picker = None;
+                        if chosen == api_label {
+                            sp.device.select(DeviceEngine::Api);
+                        } else if chosen == hex_label {
+                            sp.device.select(DeviceEngine::Hex);
+                        }
+                    }),
+                    layers,
+                );
+                chrome::picker_row(t("settings.speech.device.engine"), None, engine_picker)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = layers;
+                let engine_value = text(t("settings.speech.device.api"))
+                    .text_role(TextRole::Small)
+                    .key("speech-device-engine");
+                chrome::setting_row(t("settings.speech.device.engine"), engine_value)
+            }
+        };
+
+        let can_test_api_input = self
+            .loaded_capabilities()
+            .is_some_and(|c| c.available && c.supports_stt && c.stt_configured);
 
         let mut actions = layout::action_row()
             .child(
@@ -180,10 +256,13 @@ impl Speech {
                 .key("speech-open-credentials"),
             )
             .child(
-                chrome::secondary_action(
+                chrome::icon_label_action(
+                    "mic",
                     t("settings.speech.testInput.action"),
-                    true,
-                    |_: &mut S| {},
+                    !can_test_api_input,
+                    move |s: &mut S, _| {
+                        access(s).test_notice = Some("voice.microphone.unavailable");
+                    },
                 )
                 .key("speech-test-input"),
             );
@@ -209,15 +288,25 @@ impl Speech {
             .child(card_header(t("settings.voice.dictation.title"), status))
             .child(chrome::divided_rows([
                 chrome::setting_row_with_info(title, Some(info), control),
-                chrome::setting_row(t("settings.speech.device.engine"), engine_value),
-            ]))
-            .child(
-                text(t("voice.microphone.unavailable"))
+                engine_row,
+            ]));
+        if self.device.save_failed {
+            card = card.child(
+                text(t("settings.speech.device.failed"))
+                    .text_role(TextRole::Small)
+                    .wrap()
+                    .role("alert"),
+            );
+        }
+        if let Some(notice) = self.test_notice {
+            card = card.child(
+                text(t(notice))
                     .text_role(TextRole::Small)
                     .wrap()
                     .role("status")
                     .key("speech-microphone-status"),
             );
+        }
         if toggle_failed {
             card = card.child(
                 text(t("settings.preferenceSaveFailed"))
@@ -252,10 +341,6 @@ impl Speech {
                 .separate_providers
                 .unwrap_or(saved.separate_providers);
         let dirty = self.pending_patch(saved).is_some();
-        let has_local_draft = dirty
-            || self
-                .drafts
-                .has_any_local_draft(saved, self.capabilities_voice());
 
         let mode_labels = SpeechPlaybackMode::ALL.map(|m| t(m.label_key()));
         let mode_index = SpeechPlaybackMode::ALL
@@ -337,12 +422,25 @@ impl Speech {
             layers,
         );
 
-        let streaming_incompatible = self.loaded_capabilities().is_some_and(|c| {
+        let compatibility_warning = self.loaded_capabilities().and_then(|c| {
+            if !c.available || !c.tts_configured || !c.supports_tts {
+                return None;
+            }
+            match speech_playback_support(mode, format, c) {
+                SpeechPlaybackSupport::ProviderStreamingUnavailable => {
+                    Some(t("settings.speech.compatibility.streamingUnavailable"))
+                }
+                SpeechPlaybackSupport::BrowserStreamingUnavailable => Some(t(
+                    "settings.speech.compatibility.browserStreamingUnavailable",
+                )),
+                _ => None,
+            }
+        });
+        let can_test_playback = self.loaded_capabilities().is_some_and(|c| {
             c.available
-                && c.tts_configured
                 && c.supports_tts
-                && mode == SpeechPlaybackMode::Streaming
-                && !c.supports_streaming_tts
+                && c.tts_configured
+                && speech_playback_support(mode, format, c) == SpeechPlaybackSupport::Available
         });
 
         let credentials_body = self.view_credentials_body(
@@ -354,35 +452,46 @@ impl Speech {
         );
 
         let save_shared = shared.clone();
-        let cancel_shared = shared.clone();
         let retry_shared = shared.clone();
         let save_label = t(if saving {
             "settings.speech.save.saving"
         } else {
             "settings.speech.save.action"
         });
-        let mut actions = chrome::trailing_action_row()
+        let test_playback_info = chrome::info_tip(
+            t("settings.speech.testPlayback.action"),
+            t("settings.speech.testPlayback.note"),
+            self.info_open == Some(InfoTip::TestPlayback),
+            move |s: &mut S| {
+                let sp = access(s);
+                sp.info_open =
+                    (sp.info_open != Some(InfoTip::TestPlayback)).then_some(InfoTip::TestPlayback);
+            },
+        )
+        .key("speech-info-testPlayback");
+        let test_playback_row = layout::action_row()
             .child(
-                chrome::primary_action(
-                    save_label,
-                    !active || !dirty || saving || !server_ready,
-                    move |s: &mut S| {
-                        access(s).save(&mut save_shared.borrow_mut());
-                    },
+                chrome::icon_label_action(
+                    "volume",
+                    t("settings.speech.testPlayback.action"),
+                    saving || !can_test_playback,
+                    move |_: &mut S, _| {},
                 )
-                .busy(saving)
-                .key("speech-save"),
+                .key("speech-test-playback"),
             )
-            .child(
-                layout::button(
-                    t("alertDialog.actions.cancel"),
-                    !active || saving || (!has_local_draft && !prefs.speech.failed),
-                    move |s: &mut S| {
-                        access(s).cancel_drafts(&mut cancel_shared.borrow_mut());
-                    },
-                )
-                .key("speech-cancel"),
-            );
+            .child(test_playback_info);
+
+        let mut actions = chrome::trailing_action_row().child(
+            chrome::primary_action(
+                save_label,
+                !active || !dirty || saving || !server_ready,
+                move |s: &mut S| {
+                    access(s).save(&mut save_shared.borrow_mut());
+                },
+            )
+            .busy(saving)
+            .key("speech-save"),
+        );
         if prefs.speech.failed || server_failed || self.cap_failed() {
             actions = actions.child(
                 layout::button(
@@ -403,7 +512,7 @@ impl Speech {
             .separate(Space::Sm)
             .child(card_header(
                 t("settings.voice.playback.title"),
-                self.playback_status(server_loaded, server_failed),
+                self.playback_status(saved, server_loaded, server_failed),
             ))
             .child(chrome::divided_rows([
                 chrome::setting_row(
@@ -419,13 +528,10 @@ impl Speech {
                 chrome::picker_row(t("settings.speech.ttsFormat.title"), None, fmt_picker),
             ]));
 
-        if streaming_incompatible {
-            card = card.child(
-                text(t("settings.speech.compatibility.streamingUnavailable"))
-                    .wrap()
-                    .role("status"),
-            );
+        if let Some(warning) = compatibility_warning {
+            card = card.child(text(warning).wrap().role("status"));
         }
+        card = card.child(test_playback_row);
 
         card = card.child(
             chrome::disclosure(
@@ -772,11 +878,31 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             tts_configured: true,
             stt_base_url: None,
             tts_base_url: None,
+            voice_conversation: Some(
+                codenomad_client::settings::speech::VoiceConversationCapabilities {
+                    gemini_live:
+                        codenomad_client::settings::speech::VoiceConversationProviderCapabilities {
+                            configured: true,
+                        },
+                    openai_realtime:
+                        codenomad_client::settings::speech::VoiceConversationProviderCapabilities {
+                            configured: false,
+                        },
+                },
+            ),
+            desktop_voice_conversation_engine: true,
         });
         assert_eq!(
             crate::strings::with_locale("en", || speech.dictation_status(true)),
-            "Unavailable",
-            "dictation status must stay Unavailable without microphone capture"
+            crate::strings::with_locale("en", || t("settings.voice.ready")),
+            "dictation status must be Ready when STT is available and configured"
+        );
+        let mut hex_speech = Speech::default();
+        hex_speech.device.fixture_hex_ready();
+        assert_eq!(
+            crate::strings::with_locale("en", || hex_speech.dictation_status(true)),
+            crate::strings::with_locale("en", || t("settings.voice.ready")),
+            "dictation status must be Ready when Hex local engine is ready"
         );
         let mut unconfigured = Speech::default();
         unconfigured.cap_state = CapState::Loaded;
@@ -812,9 +938,18 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             rune::Env::new(dark, 1.0),
         );
         rt.frame(0.02);
-        assert!(rt.find("speech-device-engine").is_some(), "dark={dark}");
+        assert!(
+            rt.find("speech-device-engine-trigger").is_some()
+                || rt.find("speech-device-engine").is_some(),
+            "dark={dark}"
+        );
         assert!(rt.find("speech-test-input").is_some(), "dark={dark}");
-        assert!(rt.find("speech-microphone-status").is_some(), "dark={dark}");
+        assert!(rt.find("speech-test-playback").is_some(), "dark={dark}");
+        assert!(rt.find("voice-conversation").is_some(), "dark={dark}");
+        assert!(
+            rt.find("speech-microphone-status").is_none(),
+            "must not show false microphone unavailable warning when ready (dark={dark})"
+        );
         let tree = rt.accessibility_json().to_string();
         assert!(
             tree.contains("Dictation engine on this device"),
@@ -822,11 +957,13 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
         );
         assert!(tree.contains("API provider"), "dark={dark}");
         assert!(tree.contains("Test API input"), "dark={dark}");
+        assert!(tree.contains("Test playback"), "dark={dark}");
+        assert!(tree.contains("Conversation"), "dark={dark}");
         assert!(
-            tree.contains("The microphone is unavailable in this window."),
+            !tree.contains("The microphone is unavailable in this window."),
             "dark={dark}"
         );
-        assert!(!tree.contains("\"Ready\""), "dark={dark}");
+        assert!(tree.contains("\"Ready\""), "dark={dark}");
         assert!(
             !tree.contains("Hex unavailable on this device"),
             "dark={dark}"

@@ -48,8 +48,8 @@ pub fn period(label: &str, picker: El, refresh: El) -> El {
 
 pub fn metric_columns(width: f32) -> usize {
     let t = tokens(layout::dark());
-    let wide = 5.0 * (8.0 * t.space(Space::Lg).px()) + 4.0 * t.space(Space::Sm).px();
-    if width >= wide { 5 } else { 2 }
+    let wide = 4.0 * 140.0 + 3.0 * t.space(Space::Sm).px();
+    if width >= wide { 4 } else { 2 }
 }
 
 pub fn metrics(columns: usize, items: impl IntoIterator<Item = El>) -> El {
@@ -228,7 +228,7 @@ fn metrics_share_tracks_and_reflow_when_the_panel_resizes() {
         )
     }
     let mut rt = rune::Runtime::new((), view, (1100.0, 900.0), rune::Env::new(false, 1.0));
-    for (width, columns) in [(1100.0, 5), (390.0, 2), (1100.0, 5)] {
+    for (width, columns) in [(1100.0, 4), (390.0, 2), (1100.0, 4)] {
         rt.set_viewport((width, 900.0), 1.0);
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);

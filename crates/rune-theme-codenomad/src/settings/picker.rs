@@ -1,0 +1,492 @@
+//! Centered settings combobox picker matching Solid `native-select.css` and `PR10`/`PR15`.
+use crate::{
+    layout::{self, Layout},
+    tokens,
+};
+use rune::{El, Key, Mods, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune_kit::{Placement, Select, SelectAppearance};
+use std::rc::Rc;
+
+type ToggleFn = Box<dyn Fn(El) -> El>;
+type CloseFn = Box<dyn Fn(El) -> El>;
+type ChooseFn = Box<dyn Fn(String) -> Box<dyn Fn(El) -> El>>;
+type StepFn = Box<dyn Fn(El, Vec<(String, bool)>, Option<String>) -> El>;
+
+pub trait SettingsPicker {
+    fn build_picker_el(self, fill_stacked: bool, layers: &mut Vec<El>) -> El;
+}
+
+impl SettingsPicker for Select {
+    fn build_picker_el(self, fill_stacked: bool, layers: &mut Vec<El>) -> El {
+        let dark = layout::dark();
+        let t = tokens(dark);
+        let mut kit = super::settings_kit(dark);
+        kit.c.bg_base = t.color("surface-control");
+        kit.c.layer_01 = t.color("surface-overlay");
+        kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
+            inset: true,
+            spread: 1.0,
+            color: t.color("border-base"),
+            ..Default::default()
+        }]);
+        let control = if fill_stacked { self.fill() } else { self };
+        control
+            .appearance(SelectAppearance::Field)
+            .build(&kit, layers)
+    }
+}
+
+pub struct SettingsSelect {
+    key: String,
+    label: Option<String>,
+    placeholder: String,
+    options: Vec<(String, bool)>,
+    current: Option<String>,
+    width: f32,
+    fill: bool,
+    open: bool,
+    disabled: bool,
+    step_closed: bool,
+    toggle: Option<ToggleFn>,
+    toggle_key: Option<Box<dyn Fn(El, Option<String>) -> El>>,
+    close_modal: Option<CloseFn>,
+    close_esc: Option<Box<dyn Fn(El, String, Vec<String>) -> El>>,
+    choose: Option<ChooseFn>,
+    step_key: Option<StepFn>,
+}
+
+impl SettingsSelect {
+    pub fn new(key: &str, options: &[&str]) -> Self {
+        Self {
+            key: key.to_owned(),
+            label: None,
+            placeholder: String::new(),
+            options: options.iter().map(|&o| (o.to_owned(), false)).collect(),
+            current: None,
+            width: 196.0,
+            fill: false,
+            open: false,
+            disabled: false,
+            step_closed: false,
+            toggle: None,
+            toggle_key: None,
+            close_modal: None,
+            close_esc: None,
+            choose: None,
+            step_key: None,
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn hint(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+
+    pub fn current(mut self, current: Option<&str>) -> Self {
+        self.current = current.map(str::to_owned);
+        self
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn step_closed(mut self, step_closed: bool) -> Self {
+        self.step_closed = step_closed;
+        self
+    }
+
+    pub fn disabled_options(mut self, flags: &[bool]) -> Self {
+        for (entry, &flag) in self.options.iter_mut().zip(flags.iter()) {
+            entry.1 = flag;
+        }
+        self
+    }
+
+    pub fn on_toggle<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
+        let f = Rc::new(f);
+        let click = f.clone();
+        self.toggle = Some(Box::new(move |el| {
+            let click = click.clone();
+            el.on_press(move |s: &mut S| click(s))
+        }));
+        self.toggle_key = Some(Box::new(move |el, first| {
+            let f = f.clone();
+            el.on_key(move |s: &mut S, event, tx| {
+                if event.mods.alt
+                    && !event.mods.ctrl
+                    && !event.mods.cmd
+                    && !event.mods.logo
+                    && !event.mods.shift
+                    && event.key == Key::Down
+                {
+                    if !tx.key_repeat() {
+                        f(s);
+                        if let Some(target) = &first {
+                            tx.focus(target, true);
+                        }
+                    }
+                    return true;
+                }
+                if event.mods != Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    Key::Enter => {
+                        if !tx.key_repeat() {
+                            f(s);
+                            if let Some(target) = &first {
+                                tx.focus(target, true);
+                            }
+                        }
+                        true
+                    }
+                    Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            f(s);
+                            if let Some(target) = &first {
+                                tx.focus(target, true);
+                            }
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            })
+        }));
+        self
+    }
+
+    pub fn on_close<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
+        let f = Rc::new(f);
+        let modal = f.clone();
+        self.close_modal = Some(Box::new(move |el| {
+            let modal = modal.clone();
+            el.modal_tx(true, move |s: &mut S, _| modal(s))
+        }));
+        self.close_esc = Some(Box::new(move |el, trigger_key, keys| {
+            let esc = f.clone();
+            el.on_key(move |s: &mut S, event, tx| {
+                if event.mods != Mods::default() {
+                    return false;
+                }
+                if event.key == Key::Escape {
+                    esc(s);
+                    tx.focus(trigger_key.clone(), true);
+                    return true;
+                }
+                if keys.is_empty() {
+                    return false;
+                }
+                let current_idx = tx
+                    .focused()
+                    .and_then(|focused| keys.iter().position(|k| k == focused));
+                let next = match event.key {
+                    Key::Down => Some(current_idx.map_or(0, |i| (i + 1) % keys.len())),
+                    Key::Up => Some(
+                        current_idx.map_or(keys.len() - 1, |i| (i + keys.len() - 1) % keys.len()),
+                    ),
+                    Key::Home => Some(0),
+                    Key::End => Some(keys.len() - 1),
+                    _ => None,
+                };
+                if let Some(index) = next {
+                    tx.focus(keys[index].clone(), true);
+                    return true;
+                }
+                false
+            })
+        }));
+        self
+    }
+
+    pub fn on_choose<S: 'static>(mut self, f: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
+        let f = Rc::new(f);
+        let pick = f.clone();
+        self.choose = Some(Box::new(move |value| {
+            let pick = pick.clone();
+            Box::new(move |el| {
+                let click = pick.clone();
+                let key = pick.clone();
+                let click_val = value.clone();
+                let key_val = value.clone();
+                el.on_press_tx(move |s: &mut S, tx| click(s, &click_val, tx))
+                    .on_key(move |s: &mut S, event, tx| {
+                        if event.mods != Mods::default() {
+                            return false;
+                        }
+                        match event.key {
+                            Key::Enter => {
+                                if !tx.key_repeat() {
+                                    key(s, &key_val, tx);
+                                }
+                                true
+                            }
+                            Key::Text(ref ch) if ch == " " => {
+                                if !tx.key_repeat() {
+                                    key(s, &key_val, tx);
+                                }
+                                true
+                            }
+                            _ => false,
+                        }
+                    })
+            })
+        }));
+        self.step_key = Some(Box::new(move |el, options, current| {
+            let step = f.clone();
+            el.on_key(move |s: &mut S, event, tx| {
+                if event.mods != Mods::default() || tx.key_repeat() {
+                    return false;
+                }
+                let delta = match event.key {
+                    Key::Down => 1isize,
+                    Key::Up => -1isize,
+                    _ => return false,
+                };
+                let enabled: Vec<&str> = options
+                    .iter()
+                    .filter(|(_, dis)| !*dis)
+                    .map(|(label, _)| label.as_str())
+                    .collect();
+                if enabled.is_empty() {
+                    return true;
+                }
+                let idx = current
+                    .as_deref()
+                    .and_then(|c| enabled.iter().position(|o| *o == c));
+                let next = match idx {
+                    Some(i) => (i as isize + delta).clamp(0, (enabled.len() - 1) as isize) as usize,
+                    None if delta > 0 => 0,
+                    None => enabled.len() - 1,
+                };
+                if current.as_deref() != Some(enabled[next]) {
+                    step(s, enabled[next], tx);
+                }
+                true
+            })
+        }));
+        self
+    }
+}
+
+impl SettingsPicker for SettingsSelect {
+    fn build_picker_el(mut self, fill_stacked: bool, layers: &mut Vec<El>) -> El {
+        let dark = layout::dark();
+        let t = tokens(dark);
+        let kit = super::settings_kit(dark);
+        let trigger_key = format!("{}-trigger", self.key);
+        let name = self.label.unwrap_or_else(|| self.placeholder.clone());
+        let open = self.open && !self.disabled;
+        let display = self
+            .current
+            .clone()
+            .unwrap_or_else(|| self.placeholder.clone());
+        let muted = self.current.is_none() || self.disabled;
+        let fill_width = self.fill || fill_stacked;
+        let font = TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
+
+        let mut trigger = row()
+            .key(trigger_key.clone())
+            .role("combobox")
+            .label(name.clone())
+            .expanded(open)
+            .disabled(self.disabled)
+            .focusable(!self.disabled)
+            .h(34.0)
+            .px(10.0)
+            .gap(6.0)
+            .center_y()
+            .fill(t.color("surface-control"))
+            .border(1.0, t.color("border-base"))
+            .motion(rune::Spring::NONE);
+        trigger = if fill_width {
+            trigger.full_width().shrink().min_w(0.0)
+        } else {
+            trigger.w(self.width)
+        };
+        if let Some(val) = &self.current {
+            trigger = trigger.a11y_value(val.clone());
+        }
+        trigger = trigger
+            .child(el().w(12.0).a11y_hidden())
+            .child(
+                el().grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .center()
+                    .a11y_hidden()
+                    .child(
+                        text(display)
+                            .font(font)
+                            .color(t.color(if muted { "text-muted" } else { "text-primary" }))
+                            .truncate(),
+                    ),
+            )
+            .child(
+                rune::icon(
+                    if open {
+                        &super::icons::CHEVRON_UP
+                    } else {
+                        &crate::git_panel::CHEVRON_DOWN
+                    },
+                    12.0,
+                )
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+            );
+
+        let enabled_keys: Vec<String> = self
+            .options
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, dis))| !*dis)
+            .map(|(i, _)| format!("option{i}"))
+            .collect();
+        let selected_key = self
+            .current
+            .as_deref()
+            .and_then(|cur| {
+                self.options
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (o, dis))| !*dis && o == cur)
+                    .map(|(i, _)| format!("option{i}"))
+            })
+            .or_else(|| enabled_keys.first().cloned());
+
+        if self.disabled {
+            trigger = trigger.opacity(0.55);
+        } else {
+            trigger = trigger.hover(t.color("surface-hover"));
+            if let Some(toggle) = self.toggle.take() {
+                trigger = toggle(trigger);
+            }
+            if let Some(toggle_key) = self.toggle_key.take() {
+                trigger = toggle_key(trigger, selected_key);
+            }
+            if self.step_closed
+                && !open
+                && let Some(step) = self.step_key.take()
+            {
+                trigger = step(trigger, self.options.clone(), self.current.clone());
+            }
+        }
+        let trigger = trigger.focus_ring(2.0, 2.0, kit.c.border_focus);
+
+        if open {
+            let count = self.options.len();
+            let mut list = col().key("rows").padding(4.0).items_stretch();
+            for (i, (opt, opt_disabled)) in self.options.iter().enumerate() {
+                let selected = self.current.as_deref() == Some(opt.as_str());
+                let fill = if selected {
+                    t.color("menu-item-selected-bg")
+                } else {
+                    rune::Color::TRANSPARENT
+                };
+                let mut item = row()
+                    .key(format!("option{i}"))
+                    .role("option")
+                    .label(opt.clone())
+                    .position_in_set(i + 1, count)
+                    .disabled(*opt_disabled)
+                    .focusable(!*opt_disabled)
+                    .focus_selected(selected)
+                    .full_width()
+                    .min_w(0.0)
+                    .h(34.0)
+                    .pl(12.0)
+                    .pr(8.0)
+                    .gap(8.0)
+                    .center_y()
+                    .fill(fill)
+                    .child(
+                        text(opt.clone())
+                            .font(font)
+                            .color(t.color(if *opt_disabled {
+                                "text-muted"
+                            } else {
+                                "text-primary"
+                            }))
+                            .grow(1.0)
+                            .shrink()
+                            .truncate()
+                            .a11y_hidden(),
+                    )
+                    .child(
+                        el().size(16.0, 16.0).center().a11y_hidden().child(
+                            rune::icon(kit.glyph.check_small, 14.0)
+                                .color(t.color("text-primary"))
+                                .opacity(if selected { 1.0 } else { 0.0 }),
+                        ),
+                    );
+                if *opt_disabled {
+                    item = item.opacity(0.5);
+                } else {
+                    item = item.hover(t.color("menu-item-hover-bg")).focus_ring(
+                        1.0,
+                        0.0,
+                        kit.c.border_focus,
+                    );
+                    if let Some(choose) = &self.choose {
+                        item = choose(opt.clone())(item);
+                    }
+                }
+                list = list.child(item);
+            }
+            let min_menu_w = self.width.max(160.0);
+            let mut popover = col()
+                .key(format!("{}-content", self.key))
+                .role("listbox")
+                .label(name)
+                .focus_group()
+                .focus_return(trigger_key.clone())
+                .min_w(min_menu_w)
+                .max_w(368.0)
+                .max_h(320.0)
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list)
+                .modal_click_outside(true);
+            if let Some(close_modal) = self.close_modal.take() {
+                popover = close_modal(popover);
+            }
+            if let Some(close_esc) = self.close_esc.take() {
+                popover = close_esc(popover, trigger_key.clone(), enabled_keys);
+            }
+            layers.push(rune_kit::popover::anchored(
+                &kit,
+                popover,
+                &trigger_key,
+                Placement::BottomStart,
+                2.0,
+            ));
+        }
+
+        trigger
+    }
+}

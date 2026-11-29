@@ -1,5 +1,6 @@
 //! Preferences geometry follows settings-screen.css and the native Preferences bounds.
 pub mod palette;
+pub mod picker;
 pub mod qr;
 pub mod stats;
 use crate::{
@@ -7,8 +8,17 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
+pub use picker::{SettingsPicker, SettingsSelect};
 use rune::{AppSpec, Cx, El, ScrollSpec, col, el, row, text};
-use rune_kit::{Checkbox, SegmentedControl, Select, SelectAppearance, Sidebar, SidebarRow};
+use rune_kit::{SegmentedControl, Select, SelectAppearance, Sidebar, SidebarRow};
+
+pub(crate) fn settings_kit(dark: bool) -> rune_kit::Kit {
+    let mut kit = crate::kit(dark).clone();
+    kit.ty.ui = rune::TextStyle::new(14.0, 400.0).lh(20.0);
+    kit.ty.ui_medium = rune::TextStyle::new(14.0, 500.0).lh(20.0);
+    kit.ty.ui_compact = rune::TextStyle::new(14.0, 400.0).lh(20.0);
+    kit
+}
 
 pub const WINDOW_SIZE: (f32, f32) = (1100.0, 760.0);
 pub const WINDOW_MIN: (f32, f32) = (760.0, 560.0);
@@ -327,11 +337,11 @@ pub fn nav<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let kit = &*crate::kit(dark);
+    let kit = settings_kit(dark);
     let header = row()
         .full_width()
         .center_y()
-        .h(t.length(crate::Length::Chrome).px())
+        .h(44.0)
         .fill(t.color("surface-chrome"))
         .px(t.space(Space::Md).px())
         .separate(Space::Sm)
@@ -356,14 +366,14 @@ pub fn nav<S: 'static>(
         sidebar = sidebar.child(
             SidebarRow::new(label)
                 .icon(section_icon(key))
-                .height(32.0)
+                .height(38.0)
                 .selected(selected)
                 .on_select(move |s, _| select(s, key))
-                .build(kit)
+                .build(&kit)
                 .key(key),
         );
     }
-    sidebar.build(kit)
+    sidebar.build(&kit)
 }
 
 fn blend(fg: rune::Color, bg: rune::Color, weight: f32) -> rune::Color {
@@ -710,14 +720,8 @@ pub fn narrow_pane(section: &str, header: El, children: impl IntoIterator<Item =
         )
 }
 
-const PRESET_NARROW_BREAKPOINT: f32 = 672.0;
-
-pub fn preset_columns(viewport_width: f32) -> usize {
-    if viewport_width > 0.0 && viewport_width < PRESET_NARROW_BREAKPOINT {
-        2
-    } else {
-        4
-    }
+pub fn preset_columns(_viewport_width: f32) -> usize {
+    2
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -737,8 +741,9 @@ pub fn preset_buttons<S: 'static>(
     let accent = t.color("accent-primary");
     let border_base = t.color("border-base");
     let control_bg = t.color("surface-control");
-    let selected_fill = blend(accent, control_bg, if dark { 0.035 } else { 0.10 });
-    let selected_border = blend(accent, border_base, 0.48);
+    let selected_fill = blend(accent, control_bg, if dark { 0.16 } else { 0.12 });
+    let selected_border = blend(accent, border_base, 0.72);
+    let label_font = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
     col()
         .key("transcript-presets")
         .role("group")
@@ -765,7 +770,7 @@ pub fn preset_buttons<S: 'static>(
                 .min_h(64.0)
                 .fill(fill)
                 .border(1.0, border_color)
-                .children(active.then(|| el().w(2.0).full_height().fill(accent).a11y_hidden()))
+                .children(active.then(|| el().w(3.0).full_height().fill(accent).a11y_hidden()))
                 .child(
                     col()
                         .grow(1.0)
@@ -776,7 +781,7 @@ pub fn preset_buttons<S: 'static>(
                         .justify_start()
                         .child(
                             text(option)
-                                .text_role(TextRole::Button)
+                                .font(label_font)
                                 .color(t.color("text-primary"))
                                 .wrap()
                                 .a11y_hidden(),
@@ -901,76 +906,56 @@ pub fn committing_segments<S: 'static>(
     })
 }
 
-fn sized_picker(key: &str, label: &str, options: &[&str], width: f32) -> Select {
-    Select::new(key, options)
-        .label(label)
-        .width(width)
-        .appearance(SelectAppearance::Field)
+fn sized_picker(key: &str, label: &str, options: &[&str], width: f32) -> SettingsSelect {
+    SettingsSelect::new(key, options).label(label).width(width)
 }
 
-pub fn picker(key: &str, label: &str, options: &[&str]) -> Select {
+pub fn picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     sized_picker(key, label, options, PICKER_WIDTH)
 }
 
-pub fn wide_picker(key: &str, label: &str, options: &[&str]) -> Select {
+pub fn wide_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     sized_picker(key, label, options, WIDE_PICKER_WIDTH)
 }
 
-pub fn language_picker(key: &str, label: &str, options: &[&str]) -> Select {
-    Select::new(key, options)
+pub fn full_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
+    SettingsSelect::new(key, options).label(label).fill()
+}
+
+pub fn language_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
+    SettingsSelect::new(key, options)
         .label(label)
         .width(LANGUAGE_PICKER_WIDTH)
-        .appearance(SelectAppearance::Field)
 }
 
-pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> Select {
-    Select::new(key, options)
+pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
+    SettingsSelect::new(key, options)
         .label(label)
         .width(PALETTE_PICKER_WIDTH)
-        .appearance(SelectAppearance::Field)
 }
 
-pub fn stepping_picker(key: &str, label: &str, options: &[&str]) -> Select {
+pub fn stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     picker(key, label, options).step_closed(true)
 }
 
-pub fn wide_stepping_picker(key: &str, label: &str, options: &[&str]) -> Select {
+pub fn wide_stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
     wide_picker(key, label, options).step_closed(true)
 }
 
-pub fn table_picker(key: &str, label: &str, options: &[&str], compact: bool) -> Select {
-    Select::new(key, options)
+pub fn table_picker(key: &str, label: &str, options: &[&str], compact: bool) -> SettingsSelect {
+    SettingsSelect::new(key, options)
         .label(label)
         .width(table_width(compact))
-        .appearance(SelectAppearance::Field)
 }
 
-pub fn build_picker(control: Select, layers: &mut Vec<El>) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut kit = crate::kit(dark).clone();
-    kit.c.bg_base = t.color("surface-control");
-    kit.c.layer_01 = t.color("surface-overlay");
-    kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
-        inset: true,
-        spread: 1.0,
-        color: t.color("border-base"),
-        ..Default::default()
-    }]);
-    control
-        .appearance(SelectAppearance::Field)
-        .build(&kit, layers)
+pub fn build_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {
+    control.build_picker_el(false, layers)
 }
 
 /// Builds a picker that expands to full row width only when rendered inside a stacked mobile row
 /// (`with_stacked(true)`), keeping horizontal/inline pickers at their fixed width.
-pub fn build_stacked_picker(control: Select, layers: &mut Vec<El>) -> El {
-    let control = if stacked_controls() {
-        control.fill()
-    } else {
-        control
-    };
-    build_picker(control, layers)
+pub fn build_stacked_picker(control: impl SettingsPicker, layers: &mut Vec<El>) -> El {
+    control.build_picker_el(stacked_controls(), layers)
 }
 
 pub fn transcript_popup<S: 'static>(
@@ -1012,7 +997,10 @@ pub fn transcript_popup<S: 'static>(
 }
 
 pub fn transcript_preset_picker(key: &str, label: &str, options: &[&str]) -> Select {
-    picker(key, label, options).width(272.0)
+    Select::new(key, options)
+        .label(label)
+        .width(272.0)
+        .appearance(SelectAppearance::Field)
 }
 
 pub enum FilterDrag {
@@ -1149,7 +1137,7 @@ pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
                 .full_height()
                 .child(
                     col()
-                        .w(260.0)
+                        .w(278.0)
                         .full_height()
                         .border_sides([0.0, 1.0, 0.0, 0.0], t.color("border-divider"))
                         .child(sidebar),
@@ -1161,14 +1149,20 @@ pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
 
 pub fn heading(title: &str) -> El {
     let t = tokens(layout::dark());
+    let title_style = rune::TextStyle::new(16.0, t.number("font-weight-semibold").px()).lh(22.0);
     row()
         .full_width()
         .center_y()
-        .h(t.length(crate::Length::Chrome).px())
+        .h(44.0)
         .fill(t.color("surface-chrome"))
         .px(t.space(Space::Md).px())
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(text(title).role("heading").text_role(TextRole::Title))
+        .child(
+            text(title)
+                .role("heading")
+                .font(title_style)
+                .color(t.color("text-primary")),
+        )
 }
 
 pub fn pane(section: &str, title: &str, children: impl IntoIterator<Item = El>) -> El {
@@ -1188,7 +1182,13 @@ pub fn pane(section: &str, title: &str, children: impl IntoIterator<Item = El>) 
                 })
                 .px(t.space(Space::Lg).px())
                 .py(t.space(Space::Md).px())
-                .children(children),
+                .child(
+                    col()
+                        .full_width()
+                        .max_w(655.0)
+                        .min_w(0.0)
+                        .children(children),
+                ),
         )
 }
 
@@ -1196,7 +1196,7 @@ pub fn card(child: El) -> El {
     let t = tokens(layout::dark());
     col()
         .full_width()
-        .py(14.0)
+        .py(16.0)
         .separate(Space::Sm)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .motion(rune::Spring::NONE)
@@ -1205,14 +1205,14 @@ pub fn card(child: El) -> El {
 
 fn setting_label_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
-    let size = t.number("font-size-sm").px();
+    let size = 14.0;
     rune::TextStyle::new(size, t.number("font-weight-medium").px())
         .lh(size * t.number("line-height-normal").px())
 }
 
 fn card_title_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
-    let size = t.number("font-size-base").px();
+    let size = 15.0;
     rune::TextStyle::new(size, t.number("font-weight-semibold").px())
         .lh(size * t.number("line-height-tight").px())
 }
@@ -1533,7 +1533,8 @@ pub fn build_language_picker<S: 'static>(
     let kit = &*crate::kit(dark);
     let trigger_key = format!("{key}-trigger");
     let current_label = current.unwrap_or("");
-    let trigger_h = t.number("control-height").px();
+    let trigger_h = 34.0;
+    let label_font = rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
 
     let toggle_click = on_toggle.clone();
     let toggle_key = on_toggle;
@@ -1567,7 +1568,7 @@ pub fn build_language_picker<S: 'static>(
         .child(
             el().grow(1.0).shrink().min_w(0.0).center().child(
                 text(current_label)
-                    .text_role(TextRole::Body)
+                    .font(label_font)
                     .color(if disabled {
                         t.color("text-muted")
                     } else {
@@ -1799,8 +1800,8 @@ pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
     row()
         .full_width()
         .min_w(0.0)
-        .min_h(35.0)
-        .py(2.0)
+        .min_h(42.0)
+        .py(6.0)
         .flex_wrap()
         .center_y()
         .justify_between()
@@ -1825,15 +1826,15 @@ pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
 
 pub fn info_row(label: &str, value: &str, muted: bool) -> El {
     let t = tokens(layout::dark());
-    let size = t.number("font-size-sm").px();
+    let size = 14.0;
     let value_style = rune::TextStyle::new(size, t.number("font-weight-regular").px())
         .lh(size * t.number("line-height-normal").px())
         .mono();
     row()
         .full_width()
         .min_w(0.0)
-        .min_h(35.0)
-        .py(3.0)
+        .min_h(42.0)
+        .py(6.0)
         .center_y()
         .justify_between()
         .separate(Space::Md)
@@ -2320,18 +2321,93 @@ pub fn checkbox_table_row(label: &str, cells: [El; 3]) -> El {
         .children(cells.map(|cell| col().role("cell").w(108.0).center().child(cell)))
 }
 
+fn checkbox_box(checked: bool, disabled: bool) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let accent = t.color("accent-primary");
+    let mut box_el = el()
+        .size(12.0, 12.0)
+        .radius(2.0)
+        .center()
+        .fill(if checked {
+            accent
+        } else {
+            t.color("surface-field")
+        })
+        .border(
+            1.0,
+            if checked {
+                accent
+            } else {
+                t.color("border-strong")
+            },
+        )
+        .motion(rune::Spring::NONE);
+    if checked {
+        box_el = box_el.child(
+            rune::icon(kit.glyph.check_small, 10.0)
+                .color(t.color("text-on-accent"))
+                .a11y_hidden(),
+        );
+    }
+    if disabled {
+        box_el = box_el.opacity(0.55);
+    }
+    box_el
+}
+
 pub fn checkbox_cell<S: 'static>(
     label: String,
     checked: bool,
     disabled: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    Checkbox::new(checked)
+    let dark = layout::dark();
+    let kit = &*crate::kit(dark);
+    let mut cell = el()
+        .role("checkbox")
         .label(label)
-        .hide_label()
+        .checked(checked)
         .disabled(disabled)
-        .on_toggle(toggle)
-        .build(&crate::kit(layout::dark()))
+        .focusable(!disabled)
+        .size(20.0, 20.0)
+        .center()
+        .cursor(if disabled {
+            rune::Cursor::Default
+        } else {
+            rune::Cursor::Pointer
+        })
+        .child(checkbox_box(checked, disabled).a11y_hidden())
+        .focus_ring(2.0, 2.0, kit.c.border_focus)
+        .motion(rune::Spring::NONE);
+    if !disabled {
+        let toggle = std::rc::Rc::new(toggle);
+        let press = toggle.clone();
+        cell = cell
+            .on_press(move |s| press(s))
+            .on_key(move |s, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            toggle(s);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            toggle(s);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+    }
+    cell
 }
 
 pub fn checkbox_leading<S: 'static>(
@@ -2343,13 +2419,7 @@ pub fn checkbox_leading<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
-    let box_el = Checkbox::new(checked)
-        .hide_label()
-        .disabled(disabled)
-        .build(kit)
-        .focusable(false)
-        .a11y_hidden()
-        .motion(rune::Spring::NONE);
+    let box_el = checkbox_box(checked, disabled).a11y_hidden();
     let text_el = text(label)
         .font(setting_label_style())
         .color(if disabled {
@@ -2365,7 +2435,8 @@ pub fn checkbox_leading<S: 'static>(
     let mut item = row()
         .full_width()
         .min_w(0.0)
-        .py(3.0)
+        .min_h(38.0)
+        .py(6.0)
         .center_y()
         .separate(Space::Sm)
         .role("checkbox")
@@ -2415,8 +2486,8 @@ pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
     row()
         .full_width()
         .min_w(0.0)
-        .min_h(35.0)
-        .py(3.0)
+        .min_h(42.0)
+        .py(6.0)
         .center_y()
         .justify_between()
         .separate(Space::Md)
@@ -2486,12 +2557,103 @@ pub fn setting_switch<S: 'static>(
     disabled: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    rune_kit::Switch::new(checked)
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let accent = t.color("accent-primary");
+    let surface = t.color("surface-secondary");
+    let track_fill = if checked {
+        blend(accent, surface, if dark { 0.45 } else { 0.48 })
+    } else {
+        blend(
+            t.color("text-muted"),
+            surface,
+            if dark { 0.34 } else { 0.28 },
+        )
+    };
+    let thumb_fill = if checked {
+        accent
+    } else if dark {
+        t.color("text-primary")
+    } else {
+        t.color("surface-base")
+    };
+    let mut thumb = el()
+        .size(18.0, 18.0)
+        .radius(9.0)
+        .fill(thumb_fill)
+        .a11y_hidden();
+    if !checked {
+        thumb = thumb.border(1.0, t.color("border-base"));
+    }
+    let track = el()
+        .w(34.0)
+        .h(14.0)
+        .radius(7.0)
+        .fill(track_fill)
+        .a11y_hidden();
+    let thumb_slot = row()
+        .w(38.0)
+        .h(20.0)
+        .px(1.0)
+        .center_y()
+        .justify_end()
+        .a11y_hidden();
+    let thumb_overlay = if checked {
+        thumb_slot.child(thumb)
+    } else {
+        row()
+            .w(38.0)
+            .h(20.0)
+            .px(1.0)
+            .center_y()
+            .justify_start()
+            .a11y_hidden()
+            .child(thumb)
+    };
+    let mut sw = el()
+        .role("switch")
         .label(label)
-        .hide_label()
+        .checked(checked)
         .disabled(disabled)
-        .on_toggle(toggle)
-        .build(&crate::kit(layout::dark()))
+        .focusable(!disabled)
+        .w(38.0)
+        .h(20.0)
+        .cursor(if disabled {
+            rune::Cursor::Default
+        } else {
+            rune::Cursor::Pointer
+        })
+        .child(el().w(38.0).h(20.0).center().a11y_hidden().child(track))
+        .child(thumb_overlay.absolute(0.0, 0.0))
+        .motion(rune::Spring::NONE);
+    if disabled {
+        sw = sw.opacity(0.5);
+    } else {
+        let toggle = std::rc::Rc::new(toggle);
+        let press = toggle.clone();
+        sw = sw.on_press(move |s| press(s)).on_key(move |s, event, tx| {
+            if event.mods != rune::Mods::default() {
+                return false;
+            }
+            match event.key {
+                rune::Key::Enter => {
+                    if !tx.key_repeat() {
+                        toggle(s);
+                    }
+                    true
+                }
+                rune::Key::Text(ref ch) if ch == " " => {
+                    if !tx.key_repeat() {
+                        toggle(s);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        });
+    }
+    sw.focus_ring(2.0, 2.0, kit.c.border_focus)
 }
 
 pub fn primary_action<S: 'static>(
@@ -2507,22 +2669,61 @@ pub fn primary_action_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
     let action = std::rc::Rc::new(press);
     let click = action.clone();
-    let button = rune_kit::Button::new(label)
-        .variant(rune_kit::ButtonVariant::Submit)
+    let accent = t.color("accent-primary");
+    let style = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
+    let mut btn = el()
+        .role("button")
+        .label(label)
         .disabled(disabled)
-        .on_press_tx(move |s, tx| click(s, tx))
-        .build(&crate::kit(layout::dark()))
-        .motion(rune::Spring::NONE);
+        .focusable(!disabled)
+        .min_h(34.0)
+        .px(14.0)
+        .center()
+        .fill(accent)
+        .border(1.0, accent)
+        .motion(rune::Spring::NONE)
+        .child(
+            text(label)
+                .font(style)
+                .color(t.color("text-on-accent"))
+                .a11y_hidden(),
+        );
     if disabled {
-        button
+        btn = btn.opacity(0.5);
     } else {
-        button.on_key(layout::enter_action(action))
+        btn = btn
+            .hover(t.color("accent-hover"))
+            .on_press_tx(move |s, tx| click(s, tx))
+            .on_key(move |s, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            action(s, tx);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            action(s, tx);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
     }
+    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
 }
 
-/// Secondary action button for settings rows: 12px medium weight (500) and primary ink on the
+/// Secondary action button for settings rows: 14px medium weight (500) and primary ink on the
 /// bordered control surface, matching Solid's `.selector-button.selector-button-secondary`.
 pub fn secondary_action<S: 'static>(
     label: &str,
@@ -2542,7 +2743,7 @@ pub fn secondary_action_tx<S: 'static>(
     let kit = &*crate::kit(dark);
     let action = std::rc::Rc::new(press);
     let click = action.clone();
-    let style = t.text(TextRole::Button);
+    let style = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
     let ink = if disabled {
         t.color("text-muted")
     } else {
@@ -2553,8 +2754,8 @@ pub fn secondary_action_tx<S: 'static>(
         .label(label)
         .disabled(disabled)
         .focusable(!disabled)
-        .min_h(t.number("control-height").px())
-        .px(t.space(Space::Md).px())
+        .min_h(34.0)
+        .px(14.0)
         .center()
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
@@ -2673,27 +2874,440 @@ pub fn startup_state_card_with_profiles(
         .children(profiles)
 }
 
-/// Pill chip badge for memory status counts and profile tags (`--chip-radius`).
-pub fn memory_badge(label: &str, warning: bool) -> El {
+/// Sober pill chip badge for memory status counts matching Solid `.agent-memory-badge` (`PR20`).
+pub fn memory_badge(label: &str, _warning: bool) -> El {
+    let t = tokens(layout::dark());
+    el().px(7.0)
+        .py(2.0)
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base"))
+        .child(
+            text(label)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary")),
+        )
+}
+
+/// Memory toolbar: scope selector on the left, Tidy button + info icon aligned to the right (`PR20`).
+pub fn memory_toolbar(left: El, right: El) -> El {
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .separate(Space::Sm)
+        .child(left)
+        .child(right)
+}
+
+/// Provider card header row: name + info icon on the left, optional "Manage models" button on the right (`PR30`).
+pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .separate(Space::Sm)
+        .child(
+            row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .separate(Space::Xs)
+                .child(
+                    text(title)
+                        .font(card_title_style())
+                        .color(t.color("text-primary"))
+                        .wrap_anywhere()
+                        .role("heading"),
+                )
+                .child(info),
+        )
+        .children(manage_btn)
+}
+
+/// Provider "Active account" row: label on left, dropdown + compact icon buttons inline (`PR30`).
+pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
+    let controls = row()
+        .center_y()
+        .separate(Space::Xs)
+        .child(picker)
+        .children(actions);
+    if stacked_controls() {
+        return stacked_row(label, None, controls);
+    }
+    setting_row_with_info(label, None, controls)
+}
+
+/// Compact bordered icon button for provider accounts and config-file toolbars (`PR30`/`PR34`).
+pub fn tool_icon_button<S: 'static>(
+    icon_kind: &str,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let tone = if warning {
-        t.color("status-warning")
-    } else {
-        t.color("accent-primary")
+    let kit = &*crate::kit(dark);
+    let glyph: &'static rune::Icon = match icon_kind {
+        "plus" => &icons::PLUS,
+        "pencil" => &icons::PENCIL,
+        "trash" => &icons::TRASH_2,
+        "lock" => &icons::LOCK,
+        "save" => &icons::SAVE,
+        "reload" => &crate::git_panel::REFRESH_CW,
+        "back" => &icons::ARROW_LEFT,
+        "mic" => &icons::MIC,
+        "volume" => &icons::VOLUME_2,
+        _ => &icons::INFO,
     };
-    let fill = blend(
-        tone,
-        t.color("surface-inset"),
-        if dark { 0.14 } else { 0.12 },
-    );
-    let border = blend(tone, t.color("border-base"), 0.35);
-    el().px(7.0)
-        .py(1.0)
-        .radius(t.length(Length::ChipRadius).px())
-        .fill(fill)
-        .border(1.0, border)
-        .child(text(label).text_role(TextRole::Small).color(tone))
+    let action = std::rc::Rc::new(press);
+    let click = action.clone();
+    let mut btn = el()
+        .role("button")
+        .label(label)
+        .help(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .size(34.0, 34.0)
+        .center()
+        .fill(t.color("surface-control"))
+        .border(1.0, t.color("border-base"))
+        .motion(rune::Spring::NONE)
+        .child(
+            rune::icon(glyph, 16.0)
+                .color(t.color(if disabled {
+                    "text-muted"
+                } else {
+                    "text-primary"
+                }))
+                .a11y_hidden(),
+        );
+    if disabled {
+        btn = btn.opacity(0.5);
+    } else {
+        btn = btn
+            .hover(t.color("surface-hover"))
+            .on_press_tx(move |s, tx| click(s, tx))
+            .on_key(move |s, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            action(s, tx);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            action(s, tx);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+    }
+    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
+}
+
+/// Static lock indicator on environment-variable provider accounts (`PR30`).
+pub fn account_env_badge(label: &str) -> El {
+    let t = tokens(layout::dark());
+    el().label(label)
+        .help(label)
+        .size(34.0, 34.0)
+        .center()
+        .fill(t.color("surface-inset"))
+        .border(1.0, t.color("border-base"))
+        .child(
+            rune::icon(&icons::LOCK, 15.0)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+}
+
+/// Model visibility manager header (`PR30`).
+pub fn model_visibility_header(back_btn: El, title: &str, info: El) -> El {
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .separate(Space::Sm)
+        .child(back_btn)
+        .child(
+            row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .center_y()
+                .separate(Space::Xs)
+                .child(card_title(title))
+                .child(info),
+        )
+}
+
+/// Model visibility manager toolbar: search input + visible count + Show all / Hide all (`PR30`).
+pub fn model_visibility_toolbar(search: El, count: &str, show_all: El, hide_all: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .separate(Space::Sm)
+        .child(el().grow(1.0).shrink().min_w(180.0).child(search))
+        .child(
+            text(count)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
+                .role("status"),
+        )
+        .child(show_all)
+        .child(hide_all)
+}
+
+/// Scrollable list of toggleable provider models (`PR30`).
+pub fn model_visibility_list(label: &str, rows: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
+    col()
+        .key("provider-model-visibility-list")
+        .role("list")
+        .label(label)
+        .full_width()
+        .min_w(0.0)
+        .max_h(440.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .border(1.0, t.color("border-base"))
+        .fill(t.color("surface-canvas"))
+        .children(rows)
+}
+
+/// Single model visibility checkbox row (`PR30`).
+pub fn model_visibility_row<S: 'static>(
+    name: &str,
+    id: &str,
+    checked: bool,
+    disabled: bool,
+    first: bool,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let id_font = rune::TextStyle::new(12.0, t.number("font-weight-regular").px())
+        .lh(16.0)
+        .mono();
+    let mut item = row()
+        .full_width()
+        .min_w(0.0)
+        .px(10.0)
+        .py(8.0)
+        .center_y()
+        .separate(Space::Sm)
+        .role("checkbox")
+        .label(format!("{name} ({id})"))
+        .checked(checked)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .cursor(if disabled {
+            rune::Cursor::Default
+        } else {
+            rune::Cursor::Pointer
+        })
+        .child(checkbox_box(checked, disabled).a11y_hidden())
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .a11y_hidden()
+                .child(
+                    text(name)
+                        .font(setting_label_style())
+                        .color(t.color("text-primary"))
+                        .truncate(),
+                )
+                .child(
+                    text(id)
+                        .font(id_font)
+                        .color(t.color("text-muted"))
+                        .literal_direction()
+                        .truncate(),
+                ),
+        )
+        .focus_ring(1.0, 0.0, kit.c.border_focus)
+        .motion(rune::Spring::NONE);
+    if !first {
+        item = item.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
+    }
+    if !disabled {
+        let toggle = std::rc::Rc::new(toggle);
+        let press = toggle.clone();
+        item = item
+            .hover(t.color("surface-hover-overlay"))
+            .on_press(move |s| press(s))
+            .on_key(move |s, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            toggle(s);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            toggle(s);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+    }
+    item
+}
+
+/// Top toolbar for Config Files: file selector on the left, status + icon buttons on the right (`PR34`).
+pub fn config_files_toolbar(picker: El, status: Option<El>, save_btn: El, reload_btn: El) -> El {
+    row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .justify_between()
+        .separate(Space::Sm)
+        .child(el().grow(1.0).shrink().min_w(200.0).child(picker))
+        .child(
+            row()
+                .center_y()
+                .separate(Space::Xs)
+                .children(status)
+                .child(save_btn)
+                .child(reload_btn),
+        )
+}
+
+/// Multi-line scrollable monospace code editor for Config Files (`PR34`).
+/// Never clamps to 1 line (`auto_grow(1, 1)` is never applied here).
+pub fn code_editor<S: 'static>(
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    disabled: bool,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut rune::TextEdit + 'static,
+    on_change: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let mut kit = settings_kit(dark);
+    let mono = rune::TextStyle::new(13.0, t.number("font-weight-regular").px())
+        .lh(19.5)
+        .mono();
+    kit.ty.ui = mono;
+    kit.ty.ui_compact = mono;
+    kit.c.bg_base = t.color("surface-canvas");
+    kit.c.border_muted = t.color("border-base");
+    kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
+        inset: true,
+        spread: 1.0,
+        color: t.color("border-base"),
+        ..Default::default()
+    }]);
+    rune_kit::TextArea::new(edit)
+        .label(label)
+        .placeholder(placeholder)
+        .width(None)
+        .rows(24)
+        .max_height(540.0)
+        .scroll_bar(true)
+        .disabled(disabled)
+        .on_edit(on_edit)
+        .on_change(on_change)
+        .build(&kit)
+        .literal_direction()
+}
+
+/// Secondary action button with a leading icon (for Voice test dictation / test playback).
+pub fn icon_label_action<S: 'static>(
+    icon_kind: &str,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let glyph: &'static rune::Icon = match icon_kind {
+        "mic" => &icons::MIC,
+        "volume" => &icons::VOLUME_2,
+        "back" => &icons::ARROW_LEFT,
+        _ => &icons::INFO,
+    };
+    let action = std::rc::Rc::new(press);
+    let click = action.clone();
+    let style = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
+    let ink = if disabled {
+        t.color("text-muted")
+    } else {
+        t.color("text-primary")
+    };
+    let mut btn = row()
+        .role("button")
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .min_h(34.0)
+        .px(12.0)
+        .center_y()
+        .separate(Space::Xs)
+        .fill(t.color("surface-control"))
+        .border(1.0, t.color("border-base"))
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(glyph, 14.0).color(ink).a11y_hidden())
+        .child(text(label).font(style).color(ink).a11y_hidden());
+    if disabled {
+        btn = btn.opacity(0.55);
+    } else {
+        btn = btn
+            .hover(t.color("surface-hover"))
+            .on_press_tx(move |s, tx| click(s, tx))
+            .on_key(move |s, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            action(s, tx);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            action(s, tx);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+    }
+    btn.focus_ring(2.0, 2.0, kit.c.border_focus)
 }
 
 /// Compact muted pill tag for profile badges (`Ouvert`, `Suivant`).
@@ -3405,6 +4019,31 @@ mod icons {
         name: "lucide-layout-grid",
         view: 24.0,
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></g>"#,
+    };
+    pub static PENCIL: Icon = Icon {
+        name: "lucide-pencil",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></g>"#,
+    };
+    pub static LOCK: Icon = Icon {
+        name: "lucide-lock",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g>"#,
+    };
+    pub static SAVE: Icon = Icon {
+        name: "lucide-save",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></g>"#,
+    };
+    pub static ARROW_LEFT: Icon = Icon {
+        name: "lucide-arrow-left",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></g>"#,
+    };
+    pub static MIC: Icon = Icon {
+        name: "lucide-mic",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></g>"#,
     };
 }
 

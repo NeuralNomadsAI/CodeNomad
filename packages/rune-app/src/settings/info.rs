@@ -25,6 +25,7 @@ pub(super) struct Info {
     failed: bool,
     refresh: bool,
     reread_feed: bool,
+    feed_picker_open: bool,
     support_open: ExternalLink,
     release_open: ExternalLink,
     diagnostics: diagnostics::Diagnostics,
@@ -153,6 +154,7 @@ impl Info {
     pub fn view<S: 'static>(
         &self,
         shared: &Rc<RefCell<Preferences>>,
+        layers: &mut Vec<El>,
         access: fn(&mut S) -> Option<&mut Info>,
         remote: Option<fn(&mut S)>,
     ) -> El {
@@ -167,22 +169,17 @@ impl Info {
         let version =
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
         let ui = value_text(&value["ui"]["version"]).filter(|ui| Some(*ui) != version);
+        let ui_source = value_text(&value["ui"]["source"]).filter(|source| *source != "missing");
+        let client = platform::diagnostics::Client::snapshot();
         let mut about_rows = vec![row("settings.info.version.app", version)];
         if let Some(version) = ui {
             about_rows.push(row("settings.info.version.ui", Some(version)));
         }
-        about_rows.push(row(
-            "settings.info.version.uiSource",
-            value_text(&value["ui"]["source"]),
-        ));
-        about_rows.push(row(
-            "settings.info.runtime.type",
-            Some(platform::diagnostics::RUNTIME),
-        ));
-        about_rows.push(row(
-            "settings.info.runtime.platform",
-            Some(platform::diagnostics::PLATFORM),
-        ));
+        if let Some(source) = ui_source {
+            about_rows.push(row("settings.info.version.uiSource", Some(source)));
+        }
+        about_rows.push(row("settings.info.runtime.type", Some(client.runtime)));
+        about_rows.push(row("settings.info.runtime.platform", Some(client.platform)));
         about_rows.push(row(
             "settings.info.runtime.os",
             Some(&self.diagnostics.os()),
@@ -191,31 +188,31 @@ impl Info {
 
         let update = shared.clone();
         let source = shared.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let update_action_label = t("settings.info.updates.install");
+        #[cfg(target_arch = "wasm32")]
+        let update_action_label = t("settings.info.updates.download");
         let update_actions = layout::action_row()
             .children(release.map(|release| {
-                chrome::primary_action_tx(
-                    t("settings.info.updates.download"),
-                    false,
-                    move |s: &mut S, tx| {
-                        let Some(info) = access(s) else {
-                            return;
-                        };
-                        let prefs = source.borrow();
-                        if !info.failed
-                            && info.flight.is_none()
-                            && !prefs.update_feed_pending()
-                            && info
-                                .current(&prefs)
-                                .and_then(|m| release_offer(m).1)
-                                .as_ref()
-                                == Some(&release)
-                        {
-                            info.release_open.open(&release, tx, move |s| {
-                                access(s).map(|i| &mut i.release_open)
-                            });
-                        }
-                    },
-                )
+                chrome::primary_action_tx(update_action_label, false, move |s: &mut S, tx| {
+                    let Some(info) = access(s) else {
+                        return;
+                    };
+                    let prefs = source.borrow();
+                    if !info.failed
+                        && info.flight.is_none()
+                        && !prefs.update_feed_pending()
+                        && info
+                            .current(&prefs)
+                            .and_then(|m| release_offer(m).1)
+                            .as_ref()
+                            == Some(&release)
+                    {
+                        info.release_open.open(&release, tx, move |s| {
+                            access(s).map(|i| &mut i.release_open)
+                        });
+                    }
+                })
             }))
             .child(layout::button(
                 t("settings.info.updates.refresh"),
@@ -239,8 +236,14 @@ impl Info {
                     .then(|| text(t("settings.info.actions.failed")).wrap().role("alert")),
             )
             .children(feed.map(|feed| {
-                col().full_width().role("group").label(t("settings.info.updates.feed"))
-                    .child(chrome::info_link(t("settings.info.updates.feed.help"), move |s: &mut S, tx| {
+                let feed_labels = [
+                    t("settings.info.updates.feed.stable"),
+                    t("settings.info.updates.feed.preview"),
+                ];
+                let feed_disabled = busy || self.failed;
+                let feed_info = chrome::info_link(
+                    t("settings.info.updates.feed.help"),
+                    move |s: &mut S, tx| {
                         if let Some(info) = access(s) {
                             let url = format!(
                                 "https://neuralnomadsai.github.io/CodeNomad/{}/updates.html#feed",
@@ -249,25 +252,46 @@ impl Info {
                             info.release_open
                                 .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
                         }
-                    }))
-                    .child(chrome::segments(
-                    t("settings.info.updates.feed"),
-                    &[
-                        t("settings.info.updates.feed.stable"),
-                        t("settings.info.updates.feed.preview"),
-                    ],
-                    Some(feed),
-                    busy || self.failed,
-                    move |s: &mut S, index| {
+                    },
+                );
+                let feed_picker = chrome::build_stacked_picker(
+                    chrome::stepping_picker(
+                        "info-update-feed",
+                        t("settings.info.updates.feed"),
+                        &feed_labels,
+                    )
+                    .current(feed_labels.get(feed).copied())
+                    .disabled(feed_disabled)
+                    .open(self.feed_picker_open && !feed_disabled)
+                    .on_toggle(move |s: &mut S| {
+                        if let Some(info) = access(s) {
+                            info.feed_picker_open = !info.feed_picker_open;
+                        }
+                    })
+                    .on_close(move |s: &mut S| {
+                        if let Some(info) = access(s) {
+                            info.feed_picker_open = false;
+                        }
+                    })
+                    .on_choose(move |s: &mut S, chosen, _| {
                         let Some(info) = access(s) else {
                             return;
                         };
-                        let mut prefs = update.borrow_mut();
-                        if let Some(&feed) = FEEDS.get(index) {
-                            info.change_feed(&mut prefs, feed);
+                        info.feed_picker_open = false;
+                        if let Some(index) = feed_labels.iter().position(|lbl| *lbl == chosen)
+                            && let Some(&next_feed) = FEEDS.get(index)
+                        {
+                            let mut prefs = update.borrow_mut();
+                            info.change_feed(&mut prefs, next_feed);
                         }
-                    },
-                ))
+                    }),
+                    layers,
+                );
+                chrome::picker_row(
+                    t("settings.info.updates.feed"),
+                    Some(feed_info),
+                    feed_picker,
+                )
             }))
             .children(prefs.update_feed_failed().then(|| {
                 text(t("settings.info.updates.feed.saveFailed"))

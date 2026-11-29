@@ -154,6 +154,83 @@ pub(super) fn view<S: 'static>(
         )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_rfc3339_millis(stamp: &str) -> Option<u64> {
+    let s = stamp.trim();
+    if s.len() < 20 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't' | b' ')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year: i64 = s[0..4].parse().ok()?;
+    let month: u32 = s[5..7].parse().ok()?;
+    let day: u32 = s[8..10].parse().ok()?;
+    let hour: u64 = s[11..13].parse().ok()?;
+    let minute: u64 = s[14..16].parse().ok()?;
+    let second: u64 = s[17..19].parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let mut rest = &s[19..];
+    let mut millis: u64 = 0;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let frac = &after_dot[..digits];
+        let scaled = match frac.len() {
+            1 => frac.parse::<u64>().ok()? * 100,
+            2 => frac.parse::<u64>().ok()? * 10,
+            _ => frac[..3].parse::<u64>().ok()?,
+        };
+        millis = scaled;
+        rest = &after_dot[digits..];
+    }
+    let tz_offset_secs: i64 = if rest.eq_ignore_ascii_case("Z") {
+        0
+    } else if rest.len() == 6
+        && matches!(rest.as_bytes()[0], b'+' | b'-')
+        && rest.as_bytes()[3] == b':'
+    {
+        let sign = if rest.as_bytes()[0] == b'-' { -1 } else { 1 };
+        let th: i64 = rest[1..3].parse().ok()?;
+        let tm: i64 = rest[4..6].parse().ok()?;
+        if th > 23 || tm > 59 {
+            return None;
+        }
+        sign * (th * 3600 + tm * 60)
+    } else {
+        return None;
+    };
+    // Howard Hinnant's civil-from-days inverse (days since 1970-01-01).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    let secs = days * 86_400 + (hour * 3600 + minute * 60 + second) as i64 - tz_offset_secs;
+    u64::try_from(secs)
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(millis)
+}
+
 pub(super) fn last_seen(stamp: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     {
@@ -166,6 +243,11 @@ pub(super) fn last_seen(stamp: &str) -> String {
         {
             return value;
         }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(millis) = parse_rfc3339_millis(stamp) {
+        let zone = crate::settings::stats::dates::timezone();
+        return crate::settings::stats::dates::date_time(millis, crate::strings::locale(), &zone);
     }
     stamp.to_owned()
 }
@@ -183,6 +265,11 @@ fn expiry_time(stamp: &str) -> String {
             let _ = Object::new();
             return value;
         }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(millis) = parse_rfc3339_millis(stamp) {
+        let zone = crate::settings::stats::dates::timezone();
+        return crate::settings::stats::dates::date_time(millis, crate::strings::locale(), &zone);
     }
     stamp.to_owned()
 }

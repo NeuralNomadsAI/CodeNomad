@@ -23,7 +23,7 @@ pub(in crate::settings) fn view<S: 'static>(
     if stats.scope.is_none() {
         return chrome::card(body.child(status("settings.usage.noProject", "status")));
     }
-    let days = stats.days.unwrap_or(30);
+    let days = stats.days.unwrap_or(7);
     let period = t("settings.usage.period");
     let labels = PERIODS.map(|days| {
         t("settings.usage.days").replace("{count}", &numbers::exact(locale(), days.into()))
@@ -136,14 +136,6 @@ fn contents(
     .map(|(key, value)| style::metric(labels(key), number(value), None, None));
     let cost = style::metric(labels("cost"), money(stats.cost), Some(help), detail);
     let header = ["model", "steps", "input", "output", "cost"].map(|key| labels(key).to_owned());
-    let max_model_steps = stats
-        .models
-        .iter()
-        .map(|m| m.steps)
-        .max()
-        .unwrap_or(0)
-        .max(1);
-    let mut model_bars = Vec::with_capacity(stats.models.len());
     let mut model_rows = Vec::with_capacity(stats.models.len());
     for m in &stats.models {
         let mut name = format!("{}/{}", m.model.provider, m.model.id);
@@ -152,13 +144,6 @@ fn contents(
             name.push_str(variant);
         }
         let steps_text = number(m.steps);
-        let bar_label = format!("{name} · {}: {steps_text}", labels("steps"));
-        model_bars.push(style::model_bar(
-            &name,
-            steps_text.clone(),
-            m.steps as f32 / max_model_steps as f32,
-            bar_label,
-        ));
         model_rows.push(style::model_row(
             [
                 name,
@@ -182,18 +167,12 @@ fn contents(
         let name = format!("{} · {}: {steps}", day.date, labels("steps"));
         style::activity(&day.date, steps, day.steps as f32 / max as f32, name)
     });
-    let mut models_section = col().full_width().separate(Space::Sm);
-    if !model_bars.is_empty() {
-        models_section = models_section.child(style::model_bars(model_bars));
-    }
-    models_section = models_section.child(
-        col()
-            .full_width()
-            .role("table")
-            .label(labels("models"))
-            .child(style::model_row(header, true))
-            .children(model_rows),
-    );
+    let models_section = col()
+        .full_width()
+        .role("table")
+        .label(labels("models"))
+        .child(style::model_row(header, true))
+        .children(model_rows);
     let mut activity_section = col()
         .full_width()
         .separate(Space::Xs)

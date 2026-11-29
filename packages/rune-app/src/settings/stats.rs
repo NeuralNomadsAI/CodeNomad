@@ -179,6 +179,17 @@ impl Dashboard {
             }
         };
         let Some((backend, workspace, authority, hints, online, native)) = resolved else {
+            if !active && target.is_some() {
+                let changed = self.busy || self.visible || self.due.is_some();
+                self.stop();
+                self.visible = false;
+                self.due = None;
+                self.restore = true;
+                if self.snapshot.is_some() {
+                    self.stale = true;
+                }
+                return changed;
+            }
             let changed = self.scope.is_some();
             if changed {
                 self.suspend();
@@ -198,7 +209,7 @@ impl Dashboard {
             self.stop();
             self.transport = Some(transport);
             self.restore = true;
-            self.invalidate(now + EVENT_DEBOUNCE);
+            self.invalidate(if new_scope { now } else { now + EVENT_DEBOUNCE });
         }
         let visible = self.visibility.visible(wake);
         if !visible || !online {
@@ -278,7 +289,7 @@ impl Dashboard {
                                 &backend,
                                 &workspace,
                                 &zone,
-                                days.unwrap_or(30),
+                                days.unwrap_or(7),
                                 to,
                                 restore_period || days.is_none(),
                             )

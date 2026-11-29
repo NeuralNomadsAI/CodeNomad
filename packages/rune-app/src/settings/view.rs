@@ -113,6 +113,12 @@ impl Window {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::settings) fn cancel_speech_drafts(&mut self) {
+        let mut prefs = self.shared.borrow_mut();
+        self.speech.cancel_drafts(&mut prefs);
+    }
+
     pub fn new(shared: Rc<RefCell<Preferences>>, token: Rc<Cell<bool>>) -> Self {
         Self {
             shared,
@@ -791,6 +797,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         "info",
                         s.info.view(
                             &s.shared,
+                            &mut layers,
                             |s: &mut Window| {
                                 (s.section == Section::Info
                                     && s.confirm_close.is_none()

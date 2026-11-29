@@ -956,6 +956,7 @@ pub(super) fn view(
             ),
         Section::Info => panel.info.view(
             &s.settings.shared,
+            &mut layers,
             |s: &mut State| {
                 let paired = !crate::platform::pairing::required(s);
                 let panel = &mut s.settings.web;
