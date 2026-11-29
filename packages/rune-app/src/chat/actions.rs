@@ -125,6 +125,49 @@ impl SessionDisplay {
     }
 }
 
+fn transcript_action_owner(key: Option<&str>) -> Option<&str> {
+    let key = key?;
+    if let Some(rest) = key
+        .strip_prefix("copy-message-")
+        .or_else(|| key.strip_prefix("fork-message-"))
+        .or_else(|| key.strip_prefix("revert-message-"))
+        .or_else(|| key.strip_prefix("prune-message-"))
+        .or_else(|| key.strip_prefix("message-actions-"))
+    {
+        return Some(rest);
+    }
+    if let Some(rest) = key
+        .strip_prefix("toggle-card-reasoning-")
+        .or_else(|| key.strip_prefix("toggle-reasoning-"))
+        .or_else(|| key.strip_prefix("copy-reasoning-"))
+        .or_else(|| key.strip_prefix("delete-reasoning-"))
+    {
+        return Some(rest);
+    }
+    if let Some(rest) = key
+        .strip_prefix("toggle-group-")
+        .or_else(|| key.strip_prefix("background-group-"))
+        .or_else(|| key.strip_prefix("delete-group-"))
+    {
+        return Some(rest);
+    }
+    if let Some(rest) = key.strip_prefix("toggle-") {
+        return Some(rest.strip_suffix("-tool_input").unwrap_or(rest));
+    }
+    if let Some(rest) = key
+        .strip_prefix("goto-")
+        .or_else(|| key.strip_prefix("background-"))
+        .or_else(|| key.strip_prefix("header-input-"))
+        .or_else(|| key.strip_prefix("delete-"))
+    {
+        return Some(rest);
+    }
+    if let Some(rest) = key.strip_prefix("copy-") {
+        return rest.strip_suffix("-output");
+    }
+    key.strip_suffix("-wrap")
+}
+
 impl Display {
     pub(crate) fn evictable_rendered_bytes(&self, active_outline_ptr: Option<usize>) -> usize {
         let live_ansi: usize = self
@@ -556,12 +599,15 @@ impl Display {
 
     pub fn poll(s: &mut State, changed: bool, now: f64, tx: &mut rune::Tx) -> bool {
         let next_focus = tx.focused().map(str::to_owned);
-        let mut focus_released = false;
+        let mut focus_changed = false;
         if s.transcript_display.focused_key != next_focus {
+            let owner_changed =
+                transcript_action_owner(s.transcript_display.focused_key.as_deref())
+                    != transcript_action_owner(next_focus.as_deref());
             s.transcript_display.focused_key = next_focus;
-            if s.transcript_display.task_focus_pinned.replace(false) {
+            if s.transcript_display.task_focus_pinned.replace(false) || owner_changed {
                 s.revision += 1;
-                focus_released = true;
+                focus_changed = true;
             }
         }
         let clock = if !s.history_detached
@@ -576,8 +622,8 @@ impl Display {
         let timeline = crate::timeline::poll(s, tx)
             | crate::timeline::search::poll(s, now, tx)
             | super::tools::children::Children::poll_actions(s, tx)
-            | clock
-            | focus_released;
+            | clock;
+        let dirty = timeline | focus_changed;
         let stream = &mut s.transcript_display.stream;
         if changed {
             stream.pending = s.messages.last().is_some_and(|row| {
@@ -593,11 +639,11 @@ impl Display {
             });
         }
         if !stream.pending {
-            return timeline;
+            return dirty;
         }
         if now < stream.due {
             tx.wake_at(stream.due);
-            return timeline;
+            return dirty;
         }
         stream.pending = false;
         stream.due = now + RENDER_INTERVAL;

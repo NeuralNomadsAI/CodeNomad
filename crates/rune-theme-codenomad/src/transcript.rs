@@ -160,6 +160,38 @@ fn header_label_font() -> TextStyle {
     TextStyle::new(size, weight).lh(lh)
 }
 
+fn reasoning_model_font() -> TextStyle {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px();
+    let weight = t.number("font-weight-regular").px();
+    TextStyle::new(size, weight).lh(size)
+}
+
+/// Reasoning body typography matching Solid `.message-reasoning-text` (mono, xs, tight line height).
+pub fn reasoning_text_style() -> TextStyle {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px();
+    let weight = t.number("font-weight-regular").px();
+    let lh = (size * t.number("line-height-tight").px()).ceil();
+    TextStyle::new(size, weight).lh(lh).mono()
+}
+
+/// Applies Solid `.message-reasoning-text` typography and primary text color to a reasoning body element.
+pub fn reasoning_text(el: El) -> El {
+    let t = tokens(dark());
+    el.font(reasoning_text_style())
+        .color(t.color("text-primary"))
+}
+
+fn hover_actions(actions: Vec<El>, reveal: bool) -> El {
+    row()
+        .items_center()
+        .gap(0.0)
+        .motion(rune::Spring::NONE)
+        .group_opacity(if reveal { 1.0 } else { 0.0 }, 1.0)
+        .children(actions)
+}
+
 /// Compact muted duration caption matching Solid `.message-duration` and `.message-reasoning-duration`.
 pub fn duration_text(label: String) -> El {
     let t = tokens(dark());
@@ -451,6 +483,7 @@ pub fn tool_status(status: ToolStatus, label: &str) -> El {
         .child(text(label).font(style).color(color))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn tool_header<S: 'static>(
     toggle_key: String,
     tool_type: &str,
@@ -458,6 +491,7 @@ pub fn tool_header<S: 'static>(
     expanded: bool,
     status: El,
     actions: Vec<El>,
+    reveal_actions: bool,
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let t = tokens(dark());
@@ -487,9 +521,11 @@ pub fn tool_header<S: 'static>(
         .w_full()
         .items_center()
         .gap(t.space(Space::Xxs).px())
+        .pr(t.space(Space::Md).px())
         .hover(t.color("message-part-hover"))
+        .hover_group()
         .child(toggle)
-        .children(actions)
+        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
 }
 
 /// Borderless tool container with a single bordered `surface-code` inset body, matching Solid `.tool-call`.
@@ -504,7 +540,7 @@ pub fn tool_card(header: El, body: Option<El>, diagnostics: Option<El>) -> El {
             col()
                 .w_full()
                 .pl(t.space(Space::Md).px())
-                .pr(t.space(Space::Xs).px())
+                .pr(t.space(Space::Md).px())
                 .pb(t.space(Space::Xs).px())
                 .child(
                     col()
@@ -536,7 +572,7 @@ pub fn tool_card_framed(header: El, body: Option<El>, diagnostics: Option<El>) -
             col()
                 .w_full()
                 .pl(t.space(Space::Md).px())
-                .pr(t.space(Space::Xs).px())
+                .pr(t.space(Space::Md).px())
                 .pb(t.space(Space::Xs).px())
                 .child(body),
         )
@@ -547,12 +583,16 @@ pub fn tool_card_framed(header: El, body: Option<El>, diagnostics: Option<El>) -
 }
 
 /// Reasoning card header matching Solid `.message-reasoning-header`: chevron, muted type label,
-/// primary truncated title + duration, and borderless right-side actions (Copy).
+/// primary truncated title + duration + optional inline muted agent/model metadata, and borderless
+/// right-side actions (Copy / Delete) revealed on hover or keyboard focus on desktop.
+#[allow(clippy::too_many_arguments)]
 pub fn reasoning_header<S: 'static>(
     toggle_key: String,
     type_label: &str,
     title_el: El,
+    agent_meta: Option<&str>,
     actions: Vec<El>,
+    reveal_actions: bool,
     expanded: bool,
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
@@ -585,7 +625,17 @@ pub fn reasoning_header<S: 'static>(
                 .font(header_type_font())
                 .color(t.color("message-part-header-type")),
         )
-        .child(title_el.grow(1.0).shrink().min_w(0.0));
+        .child(title_el.shrink().min_w(0.0));
+    if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
+        toggle = toggle.child(
+            text(meta)
+                .font(reasoning_model_font())
+                .color(t.color("text-muted"))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+    }
     let toggle = if disabled {
         toggle
     } else {
@@ -597,9 +647,11 @@ pub fn reasoning_header<S: 'static>(
         .w_full()
         .items_center()
         .gap(t.space(Space::Xxs).px())
+        .pr(t.space(Space::Md).px())
         .hover(t.color("message-part-hover"))
+        .hover_group()
         .child(toggle)
-        .children(actions)
+        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
 }
 
 /// Borderless reasoning card matching Solid `.message-reasoning-card` with single bordered body.
@@ -844,10 +896,12 @@ pub fn group_header<S: 'static>(
 ) -> El {
     group_header_with_actions(
         toggle_key,
+        None,
         label,
         detail,
         meta,
         Vec::new(),
+        false,
         expanded,
         disabled,
         press,
@@ -857,10 +911,12 @@ pub fn group_header<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn group_header_with_actions<S: 'static>(
     toggle_key: String,
+    agent_meta: Option<&str>,
     label: &str,
     detail: Option<El>,
     meta: Vec<String>,
     actions: Vec<El>,
+    reveal_actions: bool,
     expanded: bool,
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
@@ -884,7 +940,18 @@ pub fn group_header_with_actions<S: 'static>(
         .focusable(!disabled)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .child(chevron(expanded))
+        .child(chevron(expanded));
+    if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
+        trigger = trigger.child(
+            text(format!("· {meta}"))
+                .font(header_title_font())
+                .color(t.color("text-muted"))
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        );
+    }
+    trigger = trigger
         .child(
             text(label)
                 .font(header_type_font())
@@ -905,17 +972,15 @@ pub fn group_header_with_actions<S: 'static>(
             .on_press_tx(move |s, tx| on_press(s, tx))
             .on_key(layout::enter_action(action))
     };
-    if actions.is_empty() {
-        return trigger.w_full();
-    }
     row()
         .w_full()
         .items_center()
         .gap(t.space(Space::Xxs).px())
-        .pr(t.space(Space::Xs).px())
+        .pr(t.space(Space::Md).px())
         .hover(t.color("message-part-hover"))
+        .hover_group()
         .child(trigger)
-        .children(actions)
+        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1083,6 +1148,7 @@ pub fn message_header(
     speaker: &str,
     timestamp: Option<&str>,
     actions: Vec<El>,
+    reveal_actions: bool,
 ) -> El {
     let t = tokens(dark());
     let (glyph, accent) = if is_user {
@@ -1119,7 +1185,12 @@ pub fn message_header(
         .justify_between()
         .gap(t.space(Space::Sm).px())
         .child(left)
-        .child(row().items_center().gap(0.0).children(actions))
+        .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
+}
+
+/// Borderless message stream block matching Solid `.message-stream-block` (1px vertical gap).
+pub fn message_block(key: String) -> El {
+    col().key(key).w_full().gap(1.0)
 }
 
 pub fn message_card(key: String, is_user: bool, header: El) -> El {
@@ -1135,13 +1206,105 @@ pub fn message_card(key: String, is_user: bool, header: El) -> El {
         .fill(t.color(bg))
         .border_sides([0.0, 0.0, 0.0, 1.0], t.color(accent))
         .border_layout()
-        .gap(t.space(Space::Sm).px());
+        .gap(t.space(Space::Sm).px())
+        .hover_group();
     let card = if is_user {
         card.padding(t.space(Space::Md).px())
     } else {
         card.py(9.6).pl(10.4).pr(t.space(Space::Md).px())
     };
     card.child(header)
+}
+
+/// Assistant content segment matching Solid `.message-item-base.assistant-message`, with an
+/// optional speaker header (rendered on the first content segment of an assistant message).
+pub fn assistant_content_card(header: Option<El>) -> El {
+    let t = tokens(dark());
+    col()
+        .w_full()
+        .fill(t.color("message-assistant-bg"))
+        .border_sides([0.0, 0.0, 0.0, 1.0], t.color("message-assistant-border"))
+        .border_layout()
+        .gap(t.space(Space::Sm).px())
+        .py(9.6)
+        .pl(10.4)
+        .pr(t.space(Space::Md).px())
+        .hover_group()
+        .children(header)
+}
+
+/// System context message card matching Solid `system-message.tsx`:
+/// bordered `surface-secondary` section with chevron, Info icon, `System` label,
+/// optional truncated description, and top-bordered `surface-inset` body when expanded.
+pub fn system_card<S: 'static>(
+    key: String,
+    label: &str,
+    description: Option<&str>,
+    expanded: bool,
+    press: impl Fn(&mut S) + 'static,
+    body: Option<El>,
+) -> El {
+    let t = tokens(dark());
+    let (outline, _) = focus_outline();
+    let size = t.number("font-size-xs").px();
+    let lh = (size * t.number("line-height-tight").px()).ceil();
+    let label_font = TextStyle::new(size, t.number("font-weight-medium").px()).lh(lh);
+    let desc_font = TextStyle::new(size, t.number("font-weight-regular").px()).lh(lh);
+    let fg = t.color("text-secondary");
+    let action = Rc::new(move |s: &mut S, _: &mut Tx| press(s));
+    let on_press = action.clone();
+    let toggle = row()
+        .key(format!("toggle-{key}"))
+        .w_full()
+        .min_h(HEADER_BAR_MIN_HEIGHT)
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
+        .role("button")
+        .expanded(expanded)
+        .focusable(true)
+        .hover(t.color("message-part-hover"))
+        .focus_ring(outline, -outline, t.color("focus-ring-color"))
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_key(layout::enter_action(action))
+        .child(chevron(expanded))
+        .child(
+            icon(&timeline_icons::INFO, SPEAKER_ICON_SIZE)
+                .color(fg)
+                .a11y_hidden(),
+        )
+        .child(text(label).font(label_font).color(fg).nowrap())
+        .children(description.map(|desc| {
+            text(desc)
+                .font(desc_font)
+                .color(fg)
+                .min_w(0.0)
+                .grow(1.0)
+                .truncate()
+        }));
+    let card = col()
+        .key(key)
+        .w_full()
+        .role("region")
+        .label(label)
+        .fill(t.color("surface-secondary"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(toggle);
+    if let Some(body) = body {
+        card.child(
+            col()
+                .w_full()
+                .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+                .border_layout()
+                .fill(t.color("surface-inset"))
+                .pad(Space::Md)
+                .child(body),
+        )
+    } else {
+        card
+    }
 }
 
 pub fn scroll_button<S: 'static>(
@@ -1260,6 +1423,7 @@ mod tests {
                                 )
                                 .key("toggle-tool-1-tool_input"),
                             ],
+                            false,
                             |_: &mut &'static str| {},
                         ),
                         Some(code_block_frame(
@@ -1296,5 +1460,95 @@ mod tests {
         let (x_rtl, y_rtl) = rtl.find("transcript-scroll-controls").unwrap();
         assert!(x_rtl < 100.0, "RTL controls on left (x={x_rtl})");
         assert!(y_rtl > 300.0, "RTL controls near bottom (y={y_rtl})");
+    }
+
+    #[test]
+    fn reasoning_typography_is_mono_xs_and_header_actions_reveal_on_hover() {
+        let style = reasoning_text_style();
+        let t = tokens(dark());
+        let expected_size = t.number("font-size-xs").px();
+        let expected_lh = (expected_size * t.number("line-height-tight").px()).ceil();
+        let expected = TextStyle::new(expected_size, t.number("font-weight-regular").px())
+            .lh(expected_lh)
+            .mono();
+        assert_eq!(style.size, expected_size);
+        assert_eq!(style.line_height, expected_lh);
+        assert_eq!(style.family, expected.family);
+        assert_ne!(
+            style.family,
+            TextStyle::new(expected_size, t.number("font-weight-regular").px()).family
+        );
+
+        let mut rt = Runtime::new(
+            false,
+            |reveal, _| {
+                reasoning_card(
+                    reasoning_header(
+                        "toggle-r1".into(),
+                        "Thinking",
+                        part_header_title(text("Thoughts")),
+                        Some("Build • Fable 5.2 • high"),
+                        vec![
+                            copy_action("Copy", |_: &mut bool, _| {}).key("copy-r1"),
+                            delete_button("Delete", false, |_: &mut bool| {}).key("delete-r1"),
+                        ],
+                        *reveal,
+                        false,
+                        false,
+                        |_: &mut bool| {},
+                    ),
+                    None,
+                )
+            },
+            (720.0, 120.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        rt.pointer_move(710.0, 110.0);
+        rt.frame(0.016);
+        let actions_opacity = |rt: &Runtime<bool>| {
+            let elements = rt.elements();
+            let copy = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("copy-r1"))
+                .expect("copy action mounted");
+            let parent_path = copy.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+            elements
+                .iter()
+                .find(|el| el.path == parent_path)
+                .expect("actions wrapper")
+                .opacity
+        };
+        assert_eq!(
+            actions_opacity(&rt),
+            0.0,
+            "reasoning actions hidden at rest"
+        );
+
+        let toggle = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("toggle-r1"))
+            .expect("reasoning toggle");
+        assert!(
+            toggle.rect[3] <= 40.0,
+            "single reasoning line must stay compact: {:?}",
+            toggle.rect
+        );
+        rt.pointer_move(toggle.rect[0] + 16.0, toggle.rect[1] + toggle.rect[3] / 2.0);
+        rt.frame(0.016);
+        assert_eq!(
+            actions_opacity(&rt),
+            1.0,
+            "hovering reasoning header must reveal actions"
+        );
+        rt.update(|reveal, _| *reveal = true);
+        rt.pointer_move(710.0, 110.0);
+        rt.frame(0.016);
+        assert_eq!(
+            actions_opacity(&rt),
+            1.0,
+            "reveal_actions=true keeps actions visible without hover"
+        );
     }
 }

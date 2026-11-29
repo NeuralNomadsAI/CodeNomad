@@ -36,6 +36,7 @@ pub(super) struct StepsInput<'a> {
     pub step_count: usize,
     pub live_truncated: bool,
     pub live_incomplete: bool,
+    pub touch: bool,
 }
 
 pub(super) fn append_steps(
@@ -59,6 +60,7 @@ pub(super) fn append_steps(
         step_count,
         live_truncated,
         live_incomplete,
+        touch,
     } = input;
     let step_key = format!("{key}-task-steps");
     let pane_clip = s.transcript_display.tool_clock.clip_rect(&step_key);
@@ -306,7 +308,8 @@ pub(super) fn append_steps(
             ^ s.transcript_display.tool_clock.epoch().wrapping_mul(31)
             ^ fnv64(active_locale)
             ^ ((row_count as u64) << 16)
-            ^ (start as u64);
+            ^ (start as u64)
+            ^ (u64::from(touch) << 63);
         let anchor_key = step_key.clone();
         let bottom_key = step_key.clone();
         let sel_key = step_key.clone();
@@ -412,6 +415,7 @@ pub(super) fn append_steps(
                                                             row_key,
                                                             &anc_refs,
                                                             &mut row_budget,
+                                                            touch,
                                                         ))
                                                 },
                                             )

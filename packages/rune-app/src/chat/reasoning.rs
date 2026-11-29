@@ -110,12 +110,35 @@ pub(super) struct GroupView<'a> {
     pub count: usize,
     pub duration_ms: u64,
     pub title: Option<&'a str>,
+    pub agent_meta: Option<&'a str>,
+    pub touch: bool,
     pub completed: bool,
     pub all_completed: bool,
     pub message_completed: bool,
     pub expanded: bool,
     pub search_id: Option<u64>,
     pub first: bool,
+}
+
+fn reasoning_header_focused(s: &State, toggle_key: &str, fragment: &str) -> bool {
+    let Some(focused) = s.transcript_display.focused_key() else {
+        return false;
+    };
+    focused == toggle_key
+        || focused
+            .strip_prefix("copy-")
+            .or_else(|| focused.strip_prefix("delete-"))
+            .is_some_and(|rest| rest == fragment)
+}
+
+fn group_header_focused(s: &State, key: &str) -> bool {
+    let Some(focused) = s.transcript_display.focused_key() else {
+        return false;
+    };
+    focused
+        .strip_prefix("toggle-")
+        .or_else(|| focused.strip_prefix("delete-group-"))
+        .is_some_and(|rest| rest == key)
 }
 
 /// Resolve a rail run to the first displayed fragment of its visible segment.
@@ -184,6 +207,8 @@ pub(super) fn view_chunk<'a>(
             &fragment,
             part,
             group.message_completed,
+            group.agent_meta,
+            group.touch,
             format!("toggle-{fragment}"),
             None,
             expanded,
@@ -221,7 +246,14 @@ pub(super) fn view_chunk<'a>(
             };
             any = true;
             let fragment = block_key(message, part.ordinal);
-            let card = sub_card(s, message, &fragment, part, group.message_completed);
+            let card = sub_card(
+                s,
+                message,
+                &fragment,
+                part,
+                group.message_completed,
+                group.touch,
+            );
             container = container.child(super::reading::passage(
                 s,
                 card,
@@ -273,12 +305,15 @@ pub(super) fn view_chunk<'a>(
             .key(format!("delete-group-{}", group.key)),
         );
     }
+    let reveal_group_actions = group.touch || group_header_focused(s, group.key);
     let header = transcript::group_header_with_actions(
         format!("toggle-{}", group.key),
+        group.agent_meta,
         base,
         Some(transcript::part_header_title(text(title))),
         meta,
         group_actions,
+        reveal_group_actions,
         expanded,
         false,
         screen::action(&s.input_scope, move |s| {
@@ -300,7 +335,14 @@ pub(super) fn view_chunk<'a>(
                 continue;
             }
             let fragment = block_key(message, part.ordinal);
-            let card = sub_card(s, message, &fragment, part, group.message_completed);
+            let card = sub_card(
+                s,
+                message,
+                &fragment,
+                part,
+                group.message_completed,
+                group.touch,
+            );
             if is_first_visible {
                 is_first_visible = false;
                 container = container.child(card);
@@ -332,6 +374,7 @@ fn sub_card(
     fragment: &str,
     part: &Reasoning,
     message_completed: bool,
+    touch: bool,
 ) -> El {
     let card_key = format!("card-{fragment}");
     let query = super::search_hit::query(
@@ -359,6 +402,8 @@ fn sub_card(
         fragment,
         part,
         message_completed,
+        None,
+        touch,
         format!("toggle-card-{fragment}"),
         Some(card_key),
         expanded,
@@ -379,6 +424,8 @@ fn reasoning_card(
     fragment: &str,
     part: &Reasoning,
     message_completed: bool,
+    agent_meta: Option<&str>,
+    touch: bool,
     toggle_key: String,
     card_key: Option<String>,
     expanded: bool,
@@ -440,11 +487,14 @@ fn reasoning_card(
             .key(format!("delete-{fragment}")),
         );
     }
+    let reveal_actions = touch || reasoning_header_focused(s, &toggle_key, fragment);
     let header = transcript::reasoning_header(
         toggle_key,
         t("messageBlock.reasoning.thinkingLabel"),
         meta,
+        agent_meta,
         card_actions,
+        reveal_actions,
         open,
         !has_body,
         screen::action(&s.input_scope, move |s| {
@@ -492,11 +542,13 @@ fn body(
                 Some(totals),
                 |shown, units| {
                     let build = || {
-                        rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
-                            .full_width()
-                            .wrap()
-                            .content_direction()
-                            .selectable(true)
+                        transcript::reasoning_text(
+                            rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
+                                .full_width()
+                                .wrap()
+                                .content_direction()
+                                .selectable(true),
+                        )
                     };
                     if part.provenance != TextProvenance::Closed && units > document::TOOL_LIMIT {
                         markdown::hold_frame(

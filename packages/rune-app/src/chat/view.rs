@@ -247,6 +247,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(restore)
             .child(shell::reader(s, || {
                 let empty = session_is_empty(s);
+                let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(
                     s,
                     rune_theme_codenomad::interruption::history(layout)
@@ -254,7 +255,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .label(crate::strings::t("settings.voice.conversation.title"))
                         .drawn_rect_into(&s.tool_diff_preferences.history_bounds)
                         .children(super::receipts::session(s))
-                        .child(transcript::rows(s))
+                        .child(transcript::rows(s, touch))
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history"))),
                 );
                 crate::timeline::view(

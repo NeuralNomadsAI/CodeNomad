@@ -71,7 +71,7 @@ struct ActionEntry {
     press: Rc<dyn Fn(&mut State, &mut Tx)>,
 }
 
-fn entries(s: &State, message: &Message) -> Vec<ActionEntry> {
+fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEntry> {
     let owner = &s.transcript_display.messages;
     let user = message.role == "user";
     let eligible = user || message.role == "assistant" && message.completed;
@@ -81,7 +81,7 @@ fn entries(s: &State, message: &Message) -> Vec<ActionEntry> {
         actions.push(ActionEntry {
             kind: ActionKind::Copy,
             menu_key: "copy",
-            inline_key: format!("copy-message-{id}"),
+            inline_key: format!("copy-message-{scope_id}"),
             label: t("messageItem.actions.copy"),
             description: None,
             disabled: false,
@@ -93,7 +93,7 @@ fn entries(s: &State, message: &Message) -> Vec<ActionEntry> {
         actions.push(ActionEntry {
             kind: ActionKind::Fork,
             menu_key: "fork",
-            inline_key: format!("fork-message-{id}"),
+            inline_key: format!("fork-message-{scope_id}"),
             label: t("messageItem.actions.forkTitle"),
             description: None,
             disabled: !available(s) || !crate::launcher::can_change_session(s),
@@ -109,7 +109,7 @@ fn entries(s: &State, message: &Message) -> Vec<ActionEntry> {
         actions.push(ActionEntry {
             kind: ActionKind::Revert,
             menu_key: "revert",
-            inline_key: format!("revert-message-{id}"),
+            inline_key: format!("revert-message-{scope_id}"),
             label: t("messageItem.actions.revertTitle"),
             description: None,
             disabled: !available(s) || !empty_draft(s),
@@ -137,7 +137,7 @@ fn entries(s: &State, message: &Message) -> Vec<ActionEntry> {
         actions.push(ActionEntry {
             kind: ActionKind::Prune,
             menu_key: "delete-technical-parts",
-            inline_key: format!("prune-message-{id}"),
+            inline_key: format!("prune-message-{scope_id}"),
             label: t("messageItem.actions.deleteTechnicalParts"),
             description: owner
                 .backend
@@ -175,8 +175,8 @@ fn inline_button(entry: ActionEntry) -> El {
     button.key(entry.inline_key)
 }
 
-fn controls(s: &State, message: &Message) -> Option<Rc<Menu<State>>> {
-    let actions = entries(s, message);
+fn controls_with_id(s: &State, message: &Message, scope_id: &str) -> Option<Rc<Menu<State>>> {
+    let actions = entries_with_id(s, message, scope_id);
     if actions.is_empty() || actions.len() == 1 && actions[0].kind == ActionKind::Copy {
         return None;
     }
@@ -190,16 +190,20 @@ fn controls(s: &State, message: &Message) -> Option<Rc<Menu<State>>> {
             Rc::new(item)
         })
         .collect();
-    let id = message.id.clone();
+    let open_id = scope_id.to_owned();
     let mut menu = Menu::new(
-        &format!("message-actions-{id}"),
+        &format!("message-actions-{scope_id}"),
         t("messageItem.actions.more"),
         items,
     );
     let scope = s.input_scope.clone();
     menu.on_open_change = Some(Rc::new(move |s, open, _| {
         if s.current_scope(&scope) {
-            s.transcript_display.messages.open_menu = open.then(|| id.clone());
+            let next = open.then(|| open_id.clone());
+            if s.transcript_display.messages.open_menu != next {
+                s.transcript_display.messages.open_menu = next;
+                s.revision += 1;
+            }
         }
     }));
     Some(Rc::new(menu))
@@ -221,23 +225,31 @@ fn is_narrow(s: &State) -> bool {
 }
 
 pub(in crate::chat) fn actions(s: &State, message: &Message) -> Vec<El> {
+    actions_with_id(s, message, &message.id)
+}
+
+pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<El> {
     if is_narrow(s) {
-        if let Some(menu) = controls(s, message) {
+        if let Some(menu) = controls_with_id(s, message, scope_id) {
             return vec![parts(s, menu).0];
         }
-        return entries(s, message).into_iter().map(inline_button).collect();
+        return entries_with_id(s, message, scope_id)
+            .into_iter()
+            .map(inline_button)
+            .collect();
     }
-    entries(s, message).into_iter().map(inline_button).collect()
+    entries_with_id(s, message, scope_id)
+        .into_iter()
+        .map(inline_button)
+        .collect()
 }
 
 pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     let owner = &s.transcript_display.messages;
     if is_narrow(s)
-        && let Some(menu) = owner
-            .open_menu
-            .as_deref()
-            .and_then(|id| lookup(s, id))
-            .and_then(|row| controls(s, row))
+        && let Some(open_id) = owner.open_menu.as_deref()
+        && let Some(row) = lookup(s, open_id.split_once("-seg-").map_or(open_id, |(id, _)| id))
+        && let Some(menu) = controls_with_id(s, row, open_id)
         && let Some(popup) = parts(s, menu).1
     {
         layers.push(popup);

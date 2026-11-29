@@ -38,7 +38,7 @@ fn specialized_titles_prose_and_header_controls() {
                     let crate::content::Part::Tool(tool) = part else {
                         return None;
                     };
-                    Some(super::view(s, "result", tool))
+                    Some(super::view(s, "result", tool, false))
                 }))
             })
         },
@@ -175,7 +175,7 @@ fn running_tool_duration_ticks_through_view_memo_and_stops_when_settled() {
                         let crate::content::Part::Tool(tool) = part else {
                             return None;
                         };
-                        Some(super::view(s, &row.id, tool))
+                        Some(super::view(s, &row.id, tool, false))
                     })
                 }))
             })
@@ -324,7 +324,7 @@ fn active_search_keeps_skill_prose_bounded_and_uses_prose_step() {
                 let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                     panic!("tool part")
                 };
-                super::view(s, "msg", tool)
+                super::view(s, "msg", tool, false)
             })
         },
         (960.0, 820.0),
@@ -408,7 +408,7 @@ fn clock_stops_offscreen_or_on_session_change_and_rearms_after_same_session_susp
                 s.transcript_display.tool_clock.with_clip(&clip, || {
                     rune_theme_codenomad::markdown::tool_pane(
                         rune::col()
-                            .child(super::view(s, "live", tool))
+                            .child(super::view(s, "live", tool, false))
                             .children((0..40).map(|_| rune::text("spacer"))),
                         false,
                     )
@@ -578,7 +578,7 @@ fn task_duration_runs_for_foreground_and_follows_background_reports() {
                         let crate::content::Part::Tool(tool) = part else {
                             return None;
                         };
-                        Some(super::view(s, &row.id, tool))
+                        Some(super::view(s, &row.id, tool, false))
                     })
                 }))
             })
@@ -669,7 +669,7 @@ fn clipped_running_tool_inside_observe_clip_does_not_spin_wakes() {
                         let crate::content::Part::Tool(tool) = part else {
                             return None;
                         };
-                        Some(super::view(s, "clipped", tool))
+                        Some(super::view(s, "clipped", tool, false))
                     })),
                 )
             })
@@ -726,7 +726,7 @@ fn skill_search_hit_inside_mermaid_fence_reveals_source_with_match_anchor() {
                 let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                     panic!("tool part")
                 };
-                super::view(s, "mmd", tool)
+                super::view(s, "mmd", tool, false)
             })
         },
         (960.0, 820.0),
@@ -807,7 +807,7 @@ fn nested_subagent_uses_parent_child_snapshot_reports_for_status_duration_and_ou
                 let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                     panic!("tool part")
                 };
-                super::view(s, "root_msg", tool)
+                super::view(s, "root_msg", tool, false)
             })
         },
         (960.0, 820.0),
@@ -861,7 +861,7 @@ fn task_search_highlights_and_reveals_deep_prompt_matches() {
                 let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                     panic!("tool part")
                 };
-                super::view(s, "task_msg", tool)
+                super::view(s, "task_msg", tool, false)
             })
         },
         (960.0, 820.0),
@@ -916,7 +916,7 @@ fn webfetch_structured_output_execute_search_and_localized_patch_title() {
                 let mut col = rune::col();
                 for part in &s.messages[0].parts {
                     if let crate::content::Part::Tool(tool) = part {
-                        col = col.child(super::view(s, "wf_msg", tool));
+                        col = col.child(super::view(s, "wf_msg", tool, false));
                     }
                 }
                 col
@@ -966,7 +966,7 @@ fn running_webfetch_plain_text_and_hidden_inputs_per_card_toggle() {
                 let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                     panic!("expected tool")
                 };
-                super::view(s, "wf_live", tool)
+                super::view(s, "wf_live", tool, false)
             })
         },
         (960.0, 900.0),
