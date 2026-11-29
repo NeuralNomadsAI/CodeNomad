@@ -260,6 +260,7 @@ pub(super) fn section(s: &State) -> Option<El> {
         t("providerUsage.tooltip"),
     );
     Some(super::right_panel::status_section(
+        s,
         "status-provider-usage",
         title,
         panel.expanded,

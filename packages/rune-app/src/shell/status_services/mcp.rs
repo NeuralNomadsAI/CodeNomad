@@ -535,6 +535,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         t("instanceShell.rightPanel.sections.mcp.tooltip"),
     );
     Some(crate::shell::right_panel::status_section(
+        s,
         "status-mcp",
         title,
         panel.expanded,

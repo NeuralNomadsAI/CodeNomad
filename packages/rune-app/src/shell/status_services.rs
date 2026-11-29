@@ -16,6 +16,8 @@ mod visual_tests;
 pub(crate) struct Services {
     mcp: mcp::McpPanel,
     pub(crate) plugins: plugins::PluginsPanel,
+    pub(crate) automations: super::status_automations::AutomationsPanel,
+    pub(crate) customize: super::right_panel_customize::CustomizationState,
     pub(crate) tokens_expanded: bool,
     pub(super) open_info: Option<&'static str>,
 }
@@ -25,6 +27,8 @@ impl Default for Services {
         Self {
             mcp: mcp::McpPanel::default(),
             plugins: plugins::PluginsPanel::default(),
+            automations: super::status_automations::AutomationsPanel::default(),
+            customize: super::right_panel_customize::CustomizationState::default(),
             tokens_expanded: true,
             open_info: None,
         }
@@ -35,11 +39,13 @@ impl Services {
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         self.mcp.attach(backend);
         self.plugins.attach(backend);
+        self.automations.attach(backend);
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
         self.mcp.bind(backend);
         self.plugins.bind(backend);
+        self.automations.bind(backend);
     }
 
     pub(crate) fn same_scope(&self, backend: &Backend) -> bool {
@@ -55,16 +61,19 @@ impl Services {
     pub(crate) fn online(&mut self, online: bool) {
         self.mcp.online(online);
         self.plugins.online(online);
+        self.automations.online(online);
     }
 
     pub(crate) fn synchronized(&mut self) {
         self.mcp.synchronized();
         self.plugins.synchronized();
+        self.automations.synchronized();
     }
 
     pub(crate) fn location_moved(&mut self) {
         self.mcp.location_moved();
         self.plugins.location_moved();
+        self.automations.invalidate();
     }
 
     pub(crate) fn invalidate_mcp(&mut self) {
@@ -77,9 +86,23 @@ impl Services {
 
     pub(crate) fn confirm_open(&self) -> bool {
         self.plugins.confirm_remove.is_some()
+            || self.plugins.open_overflow_key.is_some()
+            || self.automations.confirm_open()
+            || self.customize.popover_open
     }
 
     pub(crate) fn dismiss_confirm(&mut self, tx: &mut rune::Tx) -> bool {
+        if self.customize.popover_open {
+            self.customize.popover_open = false;
+            tx.return_focus("right-panel-customize-toggle", false);
+            return true;
+        }
+        if self.automations.dismiss_confirm(tx) {
+            return true;
+        }
+        if self.plugins.open_overflow_key.take().is_some() {
+            return true;
+        }
         self.plugins.cancel_remove_confirm(tx)
     }
 
@@ -99,6 +122,8 @@ impl Services {
                 if *connected {
                     self.mcp.require_revalidation();
                     self.plugins.require_revalidation();
+                    self.automations.online(true);
+                    self.automations.invalidate();
                 } else {
                     self.online(false);
                 }
@@ -116,8 +141,11 @@ impl Services {
     pub(crate) fn show(&mut self, visible: bool) {
         self.mcp.show(visible);
         self.plugins.show(visible);
+        self.automations.show(visible);
         if !visible {
             self.open_info = None;
+            self.customize.popover_open = false;
+            self.customize.dragging_section = None;
         }
     }
 
@@ -162,9 +190,19 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     s.status_services.show(visible);
     let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
-    mcp_changed || plugins_changed
+    let automations_changed = s.status_services.automations.poll(&s.reads, &s.wake);
+    mcp_changed || plugins_changed || automations_changed
 }
 
+pub(super) fn view_mcp(s: &State) -> Option<El> {
+    mcp::view(s)
+}
+
+pub(super) fn view_plugins(s: &State) -> Option<El> {
+    plugins_view::view(s)
+}
+
+#[cfg(test)]
 pub(super) fn view(s: &State) -> impl IntoIterator<Item = El> {
     [mcp::view(s), plugins_view::view(s)].into_iter().flatten()
 }

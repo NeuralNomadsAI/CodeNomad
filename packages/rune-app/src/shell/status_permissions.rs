@@ -394,6 +394,7 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
     .key("permission-mode-info");
     if owner.backend.is_none() {
         return Some(super::right_panel::status_section(
+            s,
             "status-permissions",
             title,
             owner.expanded,
@@ -465,6 +466,7 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
         body = body.child(settings::palette::save_error(t(key)).key("permission-mode-error"));
     }
     Some(super::right_panel::status_section(
+        s,
         "status-permissions",
         &heading,
         owner.expanded,

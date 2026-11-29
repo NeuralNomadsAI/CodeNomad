@@ -7,6 +7,7 @@
 pub mod agent_api;
 mod agent_permissions;
 pub mod attachments;
+pub mod automations;
 pub mod backend;
 pub mod blank_session_cleanup;
 pub mod catalog;

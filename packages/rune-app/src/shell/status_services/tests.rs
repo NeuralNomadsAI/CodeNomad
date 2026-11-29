@@ -192,7 +192,10 @@ fn folded_sections_stay_idle_and_expand_fetches_with_location() {
                 rt.frame(0.0);
                 let tree = rt.accessibility_json();
                 assert!(node(&tree, "mcp-switch-docs").is_some(), "{tree}");
-                assert!(node(&tree, "plugin-info-acme-plugin").is_some(), "{tree}");
+                assert!(
+                    node(&tree, "plugin-actions-ctrl:acme-plugin").is_some(),
+                    "{tree}"
+                );
                 assert!(
                     node(&tree, "plugin-switch-acme-plugin-global").is_some(),
                     "{tree}"
@@ -855,7 +858,14 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
                 "{before_modal}"
             );
 
-            // Open confirmation from the Remove button via real keyboard Enter.
+            // Open row overflow menu, then open confirmation from the Remove item via keyboard Enter.
+            rt.update(|_, tx| tx.focus("plugin-actions-ctrl:acme-plugin", true));
+            rt.frame(10.0);
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Enter,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(10.0);
             rt.update(|_, tx| tx.focus("plugin-remove-global-@acme/plugin", true));
             rt.frame(10.0);
             assert!(is_focused(&rt, "plugin-remove-global-@acme/plugin"));
@@ -887,7 +897,7 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
             // Subsequent idle poll before expiry does not spin.
             assert!(!poll_at(&mut rt.state, 10.7));
 
-            // Real Escape key closes confirmation and restores keyboard focus to the trigger button.
+            // Real Escape key closes confirmation and restores keyboard focus to the overflow trigger.
             rt.key(rune::KeyEvent {
                 key: rune::Key::Escape,
                 mods: rune::Mods::default(),
@@ -895,7 +905,7 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
             rt.frame(10.7);
             rt.frame(10.7);
             assert!(node(&rt.accessibility_json(), "plugins-remove-dialog").is_none());
-            assert!(is_focused(&rt, "plugin-remove-global-@acme/plugin"));
+            assert!(is_focused(&rt, "plugin-actions-ctrl:acme-plugin"));
 
             // At +121s with NO user input: poll reports changed=true and Installing becomes Not confirmed.
             assert!(poll_at(&mut rt.state, 131.0));
@@ -904,9 +914,16 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
             let expired = rt.accessibility_json();
             let unconfirmed = t("instanceServiceStatus.plugins.sources.unconfirmedLabel");
             assert!(expired.to_string().contains(unconfirmed), "{expired}");
+            rt.update(|st, _| {
+                st.status_services
+                    .plugins
+                    .toggle_overflow("src:@acme/pending@1.0.0".into());
+            });
+            rt.frame(131.0);
+            let expired_menu = rt.accessibility_json();
             assert!(
-                node(&expired, "plugin-src-refresh-@acme/pending@1.0.0").is_some(),
-                "{expired}"
+                node(&expired_menu, "plugin-src-refresh-src:@acme/pending@1.0.0").is_some(),
+                "{expired_menu}"
             );
             assert!(!poll_at(&mut rt.state, 131.5));
         });
@@ -1481,6 +1498,13 @@ fn remove_confirm_modal_traps_focus_has_description_and_restores_focus_on_expiry
             };
             assert!(!super::super::shortcuts::modal_open(&rt.state));
 
+            rt.update(|_, tx| tx.focus("plugin-actions-ctrl:acme-plugin", true));
+            rt.frame(10.0);
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Enter,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(10.0);
             rt.update(|_, tx| tx.focus("plugin-remove-global-@acme/plugin", true));
             rt.frame(10.0);
             rt.key(rune::KeyEvent {
@@ -1532,7 +1556,7 @@ fn remove_confirm_modal_traps_focus_has_description_and_restores_focus_on_expiry
             rt.frame(10.65);
             assert!(is_focused(&rt, "plugins-remove-confirm"));
 
-            // Natural 120s expiry dismisses the dialog and restores focus to the Remove trigger.
+            // Natural 120s expiry dismisses the dialog and restores focus to the overflow trigger.
             rt.update(|st, tx| {
                 assert!(
                     st.status_services
@@ -1544,7 +1568,7 @@ fn remove_confirm_modal_traps_focus_has_description_and_restores_focus_on_expiry
             rt.frame(131.0);
             assert!(!super::super::shortcuts::modal_open(&rt.state));
             assert!(node(&rt.accessibility_json(), "plugins-remove-dialog").is_none());
-            assert!(is_focused(&rt, "plugin-remove-global-@acme/plugin"));
+            assert!(is_focused(&rt, "plugin-actions-ctrl:acme-plugin"));
         });
     });
 }

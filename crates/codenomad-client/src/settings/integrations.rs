@@ -130,6 +130,13 @@ pub struct IntegrationPlugin {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfiguredSourceRef {
+    pub scope: IntegrationScope,
+    pub entry_index: usize,
+    pub expected_revision: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegrationView {
     pub id: String,
     pub display_name: String,
@@ -142,6 +149,8 @@ pub struct IntegrationView {
     pub plugin: IntegrationPlugin,
     pub ambiguous: bool,
     pub scopes: Vec<IntegrationScope>,
+    pub configured_sources: Vec<ConfiguredSourceRef>,
+    pub configured_rules: Vec<ConfiguredSourceRef>,
     pub version: Option<String>,
     pub outdated: bool,
     pub state: RuntimeState,
@@ -164,6 +173,7 @@ pub struct IntegrationsSnapshot {
     pub catalog_state: CatalogState,
     pub fetched_at: Option<String>,
     pub integrations: Vec<IntegrationView>,
+    pub ambiguous_sources: Vec<ConfiguredSourceRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -849,12 +859,44 @@ fn parse_snapshot(value: &Value, requested_dir: &str) -> IntegrationResult<Integ
     for item in items {
         integrations.push(parse_entry(item)?);
     }
+    let ambiguous_sources = parse_source_refs(value.get("ambiguousSources"));
     Ok(IntegrationsSnapshot {
         directory: received_dir.to_owned(),
         catalog_state,
         fetched_at,
         integrations,
+        ambiguous_sources,
     })
+}
+
+fn parse_source_refs(raw: Option<&Value>) -> Vec<ConfiguredSourceRef> {
+    let Some(items) = raw.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items.iter().take(MAX_INTEGRATIONS * 4) {
+        let scope = match item["scope"].as_str() {
+            Some("global") => IntegrationScope::Global,
+            Some("project") => IntegrationScope::Project,
+            _ => continue,
+        };
+        let Some(entry_index) = item["entryIndex"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+        else {
+            continue;
+        };
+        let expected_revision = item["expectedRevision"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .map(str::to_owned);
+        out.push(ConfiguredSourceRef {
+            scope,
+            entry_index,
+            expected_revision,
+        });
+    }
+    out
 }
 
 fn parse_entry(item: &Value) -> IntegrationResult<IntegrationView> {
@@ -954,6 +996,8 @@ fn parse_entry(item: &Value) -> IntegrationResult<IntegrationView> {
     } else {
         None
     };
+    let configured_sources = parse_source_refs(item.get("configuredSources"));
+    let configured_rules = parse_source_refs(item.get("configuredRules"));
     Ok(IntegrationView {
         id: id.to_owned(),
         display_name: display_name.to_owned(),
@@ -969,6 +1013,8 @@ fn parse_entry(item: &Value) -> IntegrationResult<IntegrationView> {
         plugin,
         ambiguous,
         scopes,
+        configured_sources,
+        configured_rules,
         version,
         outdated,
         state,

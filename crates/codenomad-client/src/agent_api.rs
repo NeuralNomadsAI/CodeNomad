@@ -1021,6 +1021,14 @@ fn string(value: &Value, max: usize) -> Result<String> {
         .map(str::to_string)
         .ok_or_else(|| "invalid control string".into())
 }
+fn model_cost(raw: &Value) -> Value {
+    let entry = raw.get(0).unwrap_or(raw);
+    json!({
+        "input": entry["input"].as_f64().unwrap_or(0.0),
+        "output": entry["output"].as_f64().unwrap_or(0.0),
+    })
+}
+
 pub fn models(value: &Value) -> Result<Vec<Model>> {
     let rows = value["data"]
         .as_array()
@@ -1034,7 +1042,7 @@ pub fn models(value: &Value) -> Result<Vec<Model>> {
         if id.is_empty() || provider.is_empty() {
             return Err("empty model identity".into());
         }
-        let cost = &row["cost"][0];
+        let cost = model_cost(&row["cost"]);
         let included = cost["input"].as_f64() == Some(0.0) && cost["output"].as_f64() == Some(0.0);
         out.push(Model {
             reference: json!({"id":id,"providerID":provider}),

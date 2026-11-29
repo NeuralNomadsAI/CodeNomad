@@ -23,6 +23,7 @@ pub mod palettes;
 pub mod provider_usage;
 pub mod settings;
 pub mod shell;
+pub mod status_panel;
 pub mod tabs;
 pub mod timeline;
 mod tokens;

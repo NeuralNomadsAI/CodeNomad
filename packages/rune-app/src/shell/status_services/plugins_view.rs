@@ -1,18 +1,26 @@
-//! Right-panel Status: Plugins section view (switches, row actions, pending install state).
+//! Right-panel Status: Plugins section view (ST4: human display names, real runtime state
+//! subtitles, compact `…` overflow menus, green switches under GLOBAL/PROJET, compact `+` button).
 use super::{
     plugins::PluginsPanel,
     plugins_cards::{add_source_panel, remove_confirm_card, system_attention_block},
 };
 use crate::{State, screen, strings::t};
-use codenomad_client::plugins::{
-    ActivationControl, ConfigScope, RemovalTarget, RuntimeEntry, RuntimeSource, RuntimeState,
-    Scope, ScopeRuleState, Snapshot,
+use codenomad_client::{
+    plugins::{
+        ActivationControl, ConfigScope, RemovalTarget, RuntimeEntry, RuntimeSource, RuntimeState,
+        Scope, ScopeRuleState, Snapshot,
+    },
+    settings::integrations::{
+        ConnectionState, HostState, IntegrationFamily, IntegrationView,
+        RuntimeState as IntegrationRuntimeState,
+    },
 };
-use rune::{El, col, row};
+use rune::{El, Tx, col, row};
 use rune_theme_codenomad::{
     Space, attachment, git_panel,
-    layout::{self, Layout},
+    layout::Layout,
     settings, shell,
+    status_panel::{self, PluginStateTone},
 };
 
 const PLUGINS_INFO_KEY: &str = "plugins";
@@ -90,6 +98,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         t("instanceShell.rightPanel.sections.plugins.tooltip"),
     );
     Some(crate::shell::right_panel::status_section(
+        s,
         "status-plugins",
         title,
         panel.expanded,
@@ -109,33 +118,35 @@ fn header_row(
     locked: bool,
     controls_available: bool,
 ) -> El {
-    let mut actions = row().separate(Space::Sm).child(
-        git_panel::icon_button(
+    let scope_refresh = s.input_scope.clone();
+    let mut actions = row().separate(Space::Xs).child(
+        status_panel::compact_icon_button(
             &git_panel::REFRESH_CW,
             t("instanceServiceStatus.plugins.refresh"),
             !panel.online || reading || panel.write_active,
-            None,
-            {
-                let scope = s.input_scope.clone();
-                move |s: &mut State, _tx: &mut rune::Tx| {
-                    if s.current_scope(&scope) {
-                        s.status_services.plugins.request_refresh();
-                    }
+            false,
+            move |s: &mut State, _tx: &mut Tx| {
+                if s.current_scope(&scope_refresh) {
+                    s.status_services.plugins.request_refresh();
                 }
             },
         )
         .key("plugins-refresh"),
     );
     if controls_available {
+        let scope_add = s.input_scope.clone();
         actions = actions.child(
-            layout::button(
+            status_panel::compact_icon_button(
+                &status_panel::PLUS,
                 t("instanceServiceStatus.plugins.sources.add"),
                 locked,
-                screen::action(&s.input_scope, |s| {
-                    s.status_services.plugins.open_add();
-                }),
+                panel.add_open,
+                move |s: &mut State, _tx: &mut Tx| {
+                    if s.current_scope(&scope_add) {
+                        s.status_services.plugins.open_add();
+                    }
+                },
             )
-            .expanded(panel.add_open)
             .key("plugins-add-toggle"),
         );
     }
@@ -143,19 +154,11 @@ fn header_row(
         .snapshot
         .as_ref()
         .is_none_or(Snapshot::project_available);
-    let mut project_label =
-        shell::panel_title(t(Scope::Project.i18n_key())).key("plugins-scope-project");
-    if !project_available {
-        let reason = t("instanceServiceStatus.plugins.scope.unavailable");
-        project_label = project_label.help(reason).description(reason);
-    }
-    shell::service_row(
-        Some(actions),
-        "",
-        [
-            shell::panel_title(t(Scope::Global.i18n_key())).key("plugins-scope-global"),
-            project_label,
-        ],
+    status_panel::plugins_header_row(
+        actions,
+        t(Scope::Global.i18n_key()),
+        t(Scope::Project.i18n_key()),
+        (!project_available).then(|| t("instanceServiceStatus.plugins.scope.unavailable")),
     )
 }
 
@@ -184,41 +187,7 @@ fn rows_list(s: &State, panel: &PluginsPanel, snap: &Snapshot, locked: bool) -> 
         list = list.child(runtime_row(s, panel, snap, entry, locked));
     }
     for target in pending_targets {
-        let installing = panel.is_install_pending(&snap.directory, target);
-        let removals = snap.removable_for_target(target);
-        let details = t("instanceServiceStatus.plugins.source.package").replace("{source}", target);
-        let status_key = if installing {
-            "instanceServiceStatus.plugins.sources.pendingLabel"
-        } else {
-            "instanceServiceStatus.plugins.sources.unconfirmedLabel"
-        };
-        let mut trailing = vec![attachment::status_badge(t(status_key))];
-        if !installing {
-            trailing.push(
-                layout::button(
-                    t("settings.providers.refresh"),
-                    !panel.online || panel.reading() || panel.write_active,
-                    screen::action(&s.input_scope, |s| {
-                        s.status_services.plugins.request_refresh();
-                    }),
-                )
-                .key(format!("plugin-src-refresh-{target}")),
-            );
-        }
-        let mut item = col()
-            .full_width()
-            .inset_surface()
-            .pad(Space::Sm)
-            .separate(Space::Xs)
-            .role("group")
-            .label(target)
-            .help(&details)
-            .description(&details)
-            .child(shell::service_row(None, target, trailing));
-        if snap.controls_available && !removals.is_empty() {
-            item = item.child(row_actions(s, panel, None, &removals, locked));
-        }
-        list = list.child(item.key(format!("plugin-src-{target}")));
+        list = list.child(source_row(s, panel, snap, target, locked));
     }
     list
 }
@@ -230,66 +199,91 @@ fn control_row(
     control: &ActivationControl,
     locked: bool,
 ) -> El {
-    let details = control_details(control, snap);
-    let version = control
-        .runtime
-        .as_ref()
-        .and_then(RuntimeEntry::display_version);
+    let integration = panel.recognized_integration_for_control(snap, control);
+    let display_name = integration
+        .map(|entry| entry.display_name.as_str())
+        .unwrap_or(&control.id);
+    let version = integration
+        .and_then(|entry| entry.version.clone())
+        .or_else(|| {
+            control
+                .runtime
+                .as_ref()
+                .and_then(RuntimeEntry::display_version)
+        });
+    let details = control_details(control, snap, integration);
     let failed = control
         .runtime
         .as_ref()
         .is_some_and(|r| matches!(r.state, RuntimeState::Failed { .. }));
 
-    let info_key = format!("ctrl:{}", control.id);
-    let info_key_toggle = info_key.clone();
-    let info_label =
-        t("instanceServiceStatus.plugins.system.details").replace("{name}", &control.id);
-    let mut trailing = vec![
-        settings::info_tip(
-            &info_label,
-            &details,
-            panel.open_info_key.as_deref() == Some(info_key.as_str()),
-            screen::action(&s.input_scope, move |s| {
-                s.status_services
-                    .plugins
-                    .toggle_info(info_key_toggle.clone());
-            }),
-        )
-        .key(format!("plugin-info-{}", control.id)),
-    ];
-    if let Some(ver) = &version {
-        trailing.push(shell::panel_title(ver).help(ver));
-    }
-    if failed {
-        trailing.push(settings::palette::save_error(t(
-            "instanceServiceStatus.plugins.runtime.failed",
-        )));
-    }
-    if !control.orphan {
-        trailing.push(scope_switch(s, snap, control, Scope::Global, locked));
-        trailing.push(scope_switch(s, snap, control, Scope::Project, locked));
-    }
-    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
-    let header = shell::service_row(leading, &control.id, trailing);
-
-    let mut row_el = col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
-        .separate(Space::Xs)
-        .role("group")
-        .label(&control.id)
-        .help(&details)
-        .description(&details)
-        .child(header);
+    let state_line = integration.map(integration_state_line);
+    let connection_info = integration.map(integration_connection_message);
     let removals = snap.removable_for_control(control);
     let pkg = control.runtime.as_ref().map(|r| &r.source);
-    if snap.controls_available
-        && (matches!(pkg, Some(RuntimeSource::Package { .. })) || !removals.is_empty())
-    {
-        row_el = row_el.child(row_actions(s, panel, pkg, &removals, locked));
-    }
-    row_el.key(format!("plugin-row-{}", control.id))
+    let overflow_key = format!("ctrl:{}", control.id);
+    let (overflow_trigger, overflow_menu) = row_overflow(
+        s,
+        panel,
+        &overflow_key,
+        display_name,
+        snap.controls_available.then_some(pkg).flatten(),
+        if snap.controls_available {
+            &removals
+        } else {
+            &[]
+        },
+        integration.and_then(|e| e.docs.as_deref()),
+        connection_info.as_deref(),
+        false,
+        locked,
+    );
+
+    let global_sw = (!control.orphan).then(|| {
+        scope_switch(
+            s,
+            snap,
+            control,
+            display_name,
+            Scope::Global,
+            locked,
+            false,
+            None,
+        )
+    });
+    let project_locked = integration.is_some_and(|e| e.family == IntegrationFamily::Native);
+    let project_sw = (!control.orphan).then(|| {
+        scope_switch(
+            s,
+            snap,
+            control,
+            display_name,
+            Scope::Project,
+            locked,
+            project_locked,
+            project_locked.then(|| t("integrations.section.scopeGlobalOnly")),
+        )
+    });
+
+    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
+    let badge = failed
+        .then(|| settings::palette::save_error(t("instanceServiceStatus.plugins.runtime.failed")));
+
+    status_panel::plugin_control_row(
+        format!("plugin-row-{}", control.id),
+        display_name,
+        version.as_deref(),
+        &details,
+        leading,
+        badge,
+        overflow_trigger,
+        global_sw,
+        project_sw,
+        state_line
+            .as_ref()
+            .map(|(text, tone)| (text.as_str(), *tone)),
+        overflow_menu,
+    )
 }
 
 fn runtime_row(
@@ -299,69 +293,118 @@ fn runtime_row(
     entry: &RuntimeEntry,
     locked: bool,
 ) -> El {
-    let title = entry.id.as_deref().unwrap_or(&entry.key);
-    let details = runtime_details(entry);
+    let target_key = match &entry.source {
+        RuntimeSource::Package { target, .. } => target.as_str(),
+        RuntimeSource::Local { path } => path.as_str(),
+        _ => entry.id.as_deref().unwrap_or(&entry.key),
+    };
+    let integration = panel.recognized_integration_for_target(snap, target_key);
+    let title = integration
+        .map(|i| i.display_name.as_str())
+        .or(entry.id.as_deref())
+        .unwrap_or(&entry.key);
+    let version = integration
+        .and_then(|i| i.version.clone())
+        .or_else(|| entry.display_version());
+    let details = runtime_details(entry, integration);
     let failed = matches!(entry.state, RuntimeState::Failed { .. });
-    let info_key = format!("rt:{}", entry.key);
-    let info_key_toggle = info_key.clone();
-    let info_label = t("instanceServiceStatus.plugins.system.details").replace("{name}", title);
-    let mut trailing = vec![
-        settings::info_tip(
-            &info_label,
-            &details,
-            panel.open_info_key.as_deref() == Some(info_key.as_str()),
-            screen::action(&s.input_scope, move |s| {
-                s.status_services
-                    .plugins
-                    .toggle_info(info_key_toggle.clone());
-            }),
-        )
-        .key(format!("plugin-rt-info-{}", entry.key)),
-    ];
-    if let Some(ver) = entry.display_version() {
-        trailing.push(shell::panel_title(&ver).help(&ver));
-    }
-    if failed {
-        trailing.push(settings::palette::save_error(t(
-            "instanceServiceStatus.plugins.runtime.failed",
-        )));
-    }
-    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
-    let header = shell::service_row(leading, title, trailing);
-    let mut row_el = col()
-        .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
-        .separate(Space::Xs)
-        .role("group")
-        .label(title)
-        .help(&details)
-        .description(&details)
-        .child(header);
-    if snap.controls_available {
-        let removals = match &entry.source {
-            RuntimeSource::Package { target, .. } => snap.removable_for_target(target),
-            _ => Vec::new(),
-        };
-        if matches!(entry.source, RuntimeSource::Package { .. }) || !removals.is_empty() {
-            row_el = row_el.child(row_actions(
-                s,
-                panel,
-                Some(&entry.source),
-                &removals,
-                locked,
-            ));
+    let removals = match &entry.source {
+        RuntimeSource::Package { target, .. } if snap.controls_available => {
+            snap.removable_for_target(target)
         }
-    }
-    row_el.key(format!("plugin-rt-{}", entry.key))
+        _ => Vec::new(),
+    };
+    let overflow_key = format!("rt:{}", entry.key);
+    let (overflow_trigger, overflow_menu) = row_overflow(
+        s,
+        panel,
+        &overflow_key,
+        title,
+        snap.controls_available.then_some(&entry.source),
+        &removals,
+        integration.and_then(|i| i.docs.as_deref()),
+        integration.map(integration_connection_message).as_deref(),
+        false,
+        locked,
+    );
+    let state_line = integration.map(integration_state_line);
+    let leading = failed.then(|| shell::status_dot(shell::ServiceDot::Error));
+    let badge = failed
+        .then(|| settings::palette::save_error(t("instanceServiceStatus.plugins.runtime.failed")));
+
+    status_panel::plugin_control_row(
+        format!("plugin-rt-{}", entry.key),
+        title,
+        version.as_deref(),
+        &details,
+        leading,
+        badge,
+        overflow_trigger,
+        None,
+        None,
+        state_line
+            .as_ref()
+            .map(|(text, tone)| (text.as_str(), *tone)),
+        overflow_menu,
+    )
 }
 
+fn source_row(s: &State, panel: &PluginsPanel, snap: &Snapshot, target: &str, locked: bool) -> El {
+    let integration = panel.recognized_integration_for_target(snap, target);
+    let name = integration
+        .map(|i| i.display_name.as_str())
+        .unwrap_or(target);
+    let installing = panel.is_install_pending(&snap.directory, target);
+    let removals = if snap.controls_available {
+        snap.removable_for_target(target)
+    } else {
+        Vec::new()
+    };
+    let details = t("instanceServiceStatus.plugins.source.package").replace("{source}", target);
+    let status_key = if installing {
+        "instanceServiceStatus.plugins.sources.pendingLabel"
+    } else {
+        "instanceServiceStatus.plugins.sources.unconfirmedLabel"
+    };
+    let badge = Some(attachment::status_badge(t(status_key)));
+    let overflow_key = format!("src:{target}");
+    let (overflow_trigger, overflow_menu) = row_overflow(
+        s,
+        panel,
+        &overflow_key,
+        name,
+        None,
+        &removals,
+        integration.and_then(|i| i.docs.as_deref()),
+        None,
+        !installing,
+        locked,
+    );
+    status_panel::plugin_control_row(
+        format!("plugin-src-{target}"),
+        name,
+        None,
+        &details,
+        None,
+        badge,
+        overflow_trigger,
+        None,
+        None,
+        None,
+        overflow_menu,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn scope_switch(
     s: &State,
     snap: &Snapshot,
     control: &ActivationControl,
+    display_name: &str,
     scope: Scope,
     locked: bool,
+    scope_locked: bool,
+    locked_reason: Option<&str>,
 ) -> El {
     let available = snap.scope_available(scope);
     let checked = control.checked(scope);
@@ -370,12 +413,13 @@ fn scope_switch(
     let managed = control.managed_by_codenomad;
     let aria = t("instanceServiceStatus.plugins.toggleAriaLabel").replace(
         "{name}",
-        &format!("{} — {}", control.id, t(scope.i18n_key())),
+        &format!("{display_name} — {}", t(scope.i18n_key())),
     );
-    let mut sw = shell::compact_switch(
+    let mut sw = status_panel::success_switch(
         &aria,
         checked,
         locked || !available,
+        scope_locked,
         screen::action(&s.input_scope, move |s| {
             let wake = s.wake.clone();
             s.status_services.plugins.toggle_activation(
@@ -388,21 +432,80 @@ fn scope_switch(
         }),
     )
     .key(format!("plugin-switch-{}-{}", control.id, scope.as_str()));
-    if scope == Scope::Global && control.project != ScopeRuleState::Default {
+    if let Some(reason) = locked_reason {
+        sw = sw.help(reason).description(reason);
+    } else if scope == Scope::Global && control.project != ScopeRuleState::Default {
         let hint = t("instanceServiceStatus.plugins.globalOverridden");
         sw = sw.help(hint).description(hint);
     }
     sw
 }
 
-fn row_actions(
+#[allow(clippy::too_many_arguments)]
+fn row_overflow(
     s: &State,
     panel: &PluginsPanel,
+    overflow_key: &str,
+    display_name: &str,
     source: Option<&RuntimeSource>,
     removals: &[RemovalTarget],
+    docs_url: Option<&str>,
+    connection_info: Option<&str>,
+    include_refresh: bool,
     locked: bool,
-) -> El {
-    let mut actions = layout::action_row();
+) -> (Option<El>, Option<El>) {
+    let has_pkg = matches!(source, Some(RuntimeSource::Package { .. }));
+    let has_items = has_pkg
+        || !removals.is_empty()
+        || docs_url.is_some()
+        || include_refresh
+        || connection_info.is_some();
+    if !has_items {
+        return (None, None);
+    }
+    let open = panel.open_overflow_key.as_deref() == Some(overflow_key);
+    let trigger_key = format!("plugin-actions-{overflow_key}");
+    let toggle_key = overflow_key.to_owned();
+    let trigger_label =
+        t("instanceServiceStatus.plugins.system.details").replace("{name}", display_name);
+    let scope_toggle = s.input_scope.clone();
+    let trigger = status_panel::compact_icon_button(
+        &status_panel::MORE_HORIZONTAL,
+        &trigger_label,
+        false,
+        open,
+        move |s: &mut State, _tx: &mut Tx| {
+            if s.current_scope(&scope_toggle) {
+                s.status_services
+                    .plugins
+                    .toggle_overflow(toggle_key.clone());
+            }
+        },
+    )
+    .key(trigger_key.clone());
+
+    if !open {
+        return (Some(trigger), None);
+    }
+
+    let mut items = Vec::new();
+    if let Some(url) = docs_url {
+        let url_owned = url.to_owned();
+        let scope_docs = s.input_scope.clone();
+        items.push(status_panel::plugin_overflow_item(
+            format!("plugin-docs-{overflow_key}"),
+            t("integrations.docs"),
+            None,
+            false,
+            move |s: &mut State, tx: &mut Tx| {
+                if s.current_scope(&scope_docs) {
+                    s.status_services.plugins.open_overflow_key = None;
+                    let _ = tx.open_url(&url_owned);
+                }
+            },
+        ));
+    }
+
     if let Some(RuntimeSource::Package {
         target,
         outdated,
@@ -421,54 +524,269 @@ fn row_actions(
         let target_id = target.clone();
         let is_update = *outdated;
         let help = t("settings.pluginPackages.shared");
-        actions = actions.child(
-            layout::button(
-                &label,
-                busy,
-                screen::action(&s.input_scope, move |s| {
+        let scope_pkg = s.input_scope.clone();
+        items.push(status_panel::plugin_overflow_item(
+            format!("plugin-pkg-{target}"),
+            &label,
+            Some(help),
+            busy,
+            move |s: &mut State, _tx: &mut Tx| {
+                if s.current_scope(&scope_pkg) {
+                    s.status_services.plugins.open_overflow_key = None;
                     let wake = s.wake.clone();
                     s.status_services
                         .plugins
                         .run_package(target_id.clone(), is_update, &wake);
-                }),
-            )
-            .help(help)
-            .description(help)
-            .key(format!("plugin-pkg-{target}")),
-        );
+                }
+            },
+        ));
     }
+
     for removal in removals {
         let scope_label = t(removal.scope.i18n_key());
         let label =
             t("instanceServiceStatus.plugins.sources.remove").replace("{scope}", scope_label);
         let item = removal.clone();
-        let trigger_key = format!(
+        let item_key = format!(
             "plugin-remove-{}-{}",
             removal.scope.as_str(),
             removal.target
         );
-        let trigger_key_for_action = trigger_key.clone();
-        actions = actions.child(
-            layout::button_tx(
-                &label,
-                locked,
-                screen::action_tx(&s.input_scope, move |s, tx| {
+        let return_key = trigger_key.clone();
+        let scope_rm = s.input_scope.clone();
+        items.push(status_panel::plugin_overflow_item(
+            item_key,
+            &label,
+            None,
+            locked,
+            move |s: &mut State, tx: &mut Tx| {
+                if s.current_scope(&scope_rm) {
+                    s.status_services.plugins.open_overflow_key = None;
                     s.status_services.plugins.request_remove_confirm(
                         item.clone(),
-                        trigger_key_for_action.clone(),
+                        return_key.clone(),
                         tx,
                     );
-                }),
-            )
-            .key(trigger_key),
-        );
+                }
+            },
+        ));
     }
-    actions
+
+    if include_refresh {
+        let disabled = !panel.online || panel.reading() || panel.write_active;
+        let scope_ref = s.input_scope.clone();
+        items.push(status_panel::plugin_overflow_item(
+            format!("plugin-src-refresh-{overflow_key}"),
+            t("settings.providers.refresh"),
+            None,
+            disabled,
+            move |s: &mut State, _tx: &mut Tx| {
+                if s.current_scope(&scope_ref) {
+                    s.status_services.plugins.open_overflow_key = None;
+                    s.status_services.plugins.request_refresh();
+                }
+            },
+        ));
+    }
+
+    let scope_close = s.input_scope.clone();
+    let return_on_close = trigger_key.clone();
+    let menu = status_panel::plugin_overflow_menu(
+        format!("plugin-menu-{overflow_key}"),
+        connection_info,
+        items,
+        move |s: &mut State, tx: &mut Tx| {
+            if s.current_scope(&scope_close) {
+                s.status_services.plugins.open_overflow_key = None;
+                tx.return_focus(return_on_close.clone(), false);
+            }
+        },
+    );
+    (Some(trigger), Some(menu))
 }
 
-fn control_details(control: &ActivationControl, snap: &Snapshot) -> String {
-    let mut lines =
-        vec![t("instanceServiceStatus.plugins.kind.plugin").replace("{id}", &control.id)];
+fn integration_state_line(entry: &IntegrationView) -> (String, PluginStateTone) {
+    let app = entry.app.name.as_str();
+    match entry.state {
+        IntegrationRuntimeState::Inactive => (
+            t("integrations.line.inactive").to_owned(),
+            PluginStateTone::Info,
+        ),
+        IntegrationRuntimeState::Failed => (
+            t("integrations.line.failed").to_owned(),
+            PluginStateTone::Warning,
+        ),
+        IntegrationRuntimeState::NonConforming => (
+            t("integrations.state.nonConforming").to_owned(),
+            PluginStateTone::Warning,
+        ),
+        IntegrationRuntimeState::Unsupported => (
+            t("integrations.line.unsupported").to_owned(),
+            PluginStateTone::Info,
+        ),
+        IntegrationRuntimeState::Unknown | IntegrationRuntimeState::Absent => (
+            t("integrations.line.unknown").to_owned(),
+            PluginStateTone::Info,
+        ),
+        IntegrationRuntimeState::Ok => match entry.family {
+            IntegrationFamily::VendorMcp => {
+                let connected = entry
+                    .status
+                    .as_ref()
+                    .and_then(|st| st.connection.as_ref())
+                    .is_some_and(|c| c.state == Some(ConnectionState::Connected));
+                let key = if connected {
+                    "integrations.connection.detected"
+                } else {
+                    "integrations.connection.absent"
+                };
+                (t(key).replace("{app}", app), PluginStateTone::Info)
+            }
+            IntegrationFamily::Api => {
+                let connected = entry
+                    .status
+                    .as_ref()
+                    .and_then(|st| st.connection.as_ref())
+                    .is_some_and(|c| c.state == Some(ConnectionState::Connected));
+                let key = if connected {
+                    "integrations.connection.connected"
+                } else {
+                    "integrations.connection.disconnected"
+                };
+                (t(key).replace("{app}", app), PluginStateTone::Info)
+            }
+            IntegrationFamily::Native => {
+                let host = entry
+                    .status
+                    .as_ref()
+                    .and_then(|st| st.host.as_ref())
+                    .map(|h| h.state);
+                match host {
+                    Some(HostState::Unsupported) => (
+                        t("integrations.line.unsupported").to_owned(),
+                        PluginStateTone::Info,
+                    ),
+                    Some(HostState::Absent) => (
+                        t("integrations.attention.hostAbsent").replace("{app}", app),
+                        PluginStateTone::Info,
+                    ),
+                    Some(HostState::Outdated) => (
+                        t("integrations.attention.hostOutdated").replace("{app}", app),
+                        PluginStateTone::Info,
+                    ),
+                    Some(HostState::Incompatible) => (
+                        t("integrations.attention.incompatible").replace("{app}", app),
+                        PluginStateTone::Warning,
+                    ),
+                    Some(HostState::Unknown) => (
+                        t("integrations.connection.hostClosed").replace("{app}", app),
+                        PluginStateTone::Info,
+                    ),
+                    _ => {
+                        let offers = entry
+                            .status
+                            .as_ref()
+                            .and_then(|st| st.connection.as_ref())
+                            .and_then(|c| c.offers)
+                            .unwrap_or(0);
+                        if offers == 0 {
+                            (
+                                t("integrations.connection.noOffer").replace("{app}", app),
+                                PluginStateTone::Info,
+                            )
+                        } else if offers == 1 {
+                            (
+                                t("integrations.connection.offers.one").replace("{app}", app),
+                                PluginStateTone::Info,
+                            )
+                        } else {
+                            (
+                                t("integrations.connection.offers.other")
+                                    .replace("{app}", app)
+                                    .replace("{count}", &offers.to_string()),
+                                PluginStateTone::Info,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    }
+}
+
+fn integration_connection_message(entry: &IntegrationView) -> String {
+    let app = entry.app.name.as_str();
+    if entry.state != IntegrationRuntimeState::Ok {
+        return t("integrations.connection.unknown").replace("{app}", app);
+    }
+    match entry.family {
+        IntegrationFamily::Native => {
+            let host = entry
+                .status
+                .as_ref()
+                .and_then(|st| st.host.as_ref())
+                .map(|h| h.state);
+            if host == Some(HostState::Unsupported) {
+                return t("integrations.connection.unsupported").replace("{app}", app);
+            }
+            let offers = entry
+                .status
+                .as_ref()
+                .and_then(|st| st.connection.as_ref())
+                .and_then(|c| c.offers)
+                .unwrap_or(0);
+            if offers == 1 {
+                t("integrations.connection.offers.one").replace("{app}", app)
+            } else if offers > 1 {
+                t("integrations.connection.offers.other")
+                    .replace("{app}", app)
+                    .replace("{count}", &offers.to_string())
+            } else if host == Some(HostState::Unknown) {
+                t("integrations.connection.hostClosed").replace("{app}", app)
+            } else {
+                t("integrations.connection.noOffer").replace("{app}", app)
+            }
+        }
+        IntegrationFamily::VendorMcp => {
+            let connected = entry
+                .status
+                .as_ref()
+                .and_then(|st| st.connection.as_ref())
+                .is_some_and(|c| c.state == Some(ConnectionState::Connected));
+            t(if connected {
+                "integrations.connection.detected"
+            } else {
+                "integrations.connection.absent"
+            })
+            .replace("{app}", app)
+        }
+        IntegrationFamily::Api => {
+            let connected = entry
+                .status
+                .as_ref()
+                .and_then(|st| st.connection.as_ref())
+                .is_some_and(|c| c.state == Some(ConnectionState::Connected));
+            t(if connected {
+                "integrations.connection.connected"
+            } else {
+                "integrations.connection.disconnected"
+            })
+            .replace("{app}", app)
+        }
+    }
+}
+
+fn control_details(
+    control: &ActivationControl,
+    snap: &Snapshot,
+    integration: Option<&IntegrationView>,
+) -> String {
+    let kind_key = if integration.is_some() {
+        "instanceServiceStatus.plugins.kind.integration"
+    } else {
+        "instanceServiceStatus.plugins.kind.plugin"
+    };
+    let mut lines = vec![t(kind_key).replace("{id}", &control.id)];
     if let Some(rt) = &control.runtime {
         lines.extend(runtime_detail_lines(rt));
         if rt.gui_feature {
@@ -482,15 +800,32 @@ fn control_details(control: &ActivationControl, snap: &Snapshot) -> String {
             }
         }
     }
+    if let Some(entry) = integration
+        && let Some(part) = entry
+            .status
+            .as_ref()
+            .and_then(|st| st.host.as_ref())
+            .and_then(|h| h.part_version.as_deref())
+    {
+        lines.push(
+            t("integrations.partVersion")
+                .replace("{app}", &entry.app.name)
+                .replace("{version}", part),
+        );
+    }
     if control.project != ScopeRuleState::Default {
         lines.push(t("instanceServiceStatus.plugins.globalOverridden").to_owned());
     }
     lines.join("\n")
 }
 
-fn runtime_details(entry: &RuntimeEntry) -> String {
+fn runtime_details(entry: &RuntimeEntry, integration: Option<&IntegrationView>) -> String {
     let mut lines = Vec::new();
-    if let Some(id) = &entry.id {
+    if let Some(int) = integration {
+        lines.push(
+            t("instanceServiceStatus.plugins.kind.integration").replace("{id}", &int.display_name),
+        );
+    } else if let Some(id) = &entry.id {
         lines.push(t("instanceServiceStatus.plugins.kind.plugin").replace("{id}", id));
     }
     lines.extend(runtime_detail_lines(entry));
