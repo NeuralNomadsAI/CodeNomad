@@ -111,7 +111,15 @@ pub async fn operation(
     }) else {
         return Ok(finish(remote, Err(fail(Code::Invalid, "Invalid memory request")), &principal));
     };
-    let result = service::execute_ui(&app, &o["operation"], o.get("context").cloned(), Some(&principal.0)).await;
+    let op = o["operation"].clone();
+    let ctx = o.get("context").cloned();
+    let task_app = app.clone();
+    let task_cancel = principal.0.clone();
+    // Detach execution from the HTTP request task so client disconnect never kills Git
+    // mid-transaction (`kill_on_drop(true)` in `memory::git::execute`), matching `worktrees::linked::place`.
+    let result = tokio::spawn(async move { service::execute_ui(&task_app, &op, ctx, Some(&task_cancel)).await })
+        .await
+        .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")));
     Ok(finish(remote, result, &principal))
 }
 
@@ -131,7 +139,12 @@ pub async fn bridge(app: &Shared, mode: &str, session: &str, command: Option<Val
                 Ok(prepare(app, session).await)
             }
             _ => {
-                service::execute(app, &command.unwrap_or(Value::Null), Target::Session(session.to_owned()), None).await
+                let task_app = app.clone();
+                let cmd = command.unwrap_or(Value::Null);
+                let session_id = session.to_owned();
+                tokio::spawn(async move { service::execute(&task_app, &cmd, Target::Session(session_id), None).await })
+                    .await
+                    .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")))
             }
         }
     }

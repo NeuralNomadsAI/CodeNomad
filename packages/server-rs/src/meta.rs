@@ -54,6 +54,7 @@ pub fn document(
     root: &Path,
     tls: Option<&tls::Listener>,
     ui: Value,
+    host_locked: bool,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let mut capabilities = vec![
         "workspaces",
@@ -94,6 +95,9 @@ pub fn document(
     });
     if let Some(server_id) = server_id {
         meta["serverId"] = json!(server_id);
+    }
+    if host_locked {
+        meta["listeningLocked"] = json!(true);
     }
     if let Some(tls) = tls {
         let address = tls.socket.local_addr()?;
@@ -165,14 +169,43 @@ mod tests {
         "settings-atomic-patches",
     ];
 
+    fn write_stub_cli(dir: &Path) -> String {
+        #[cfg(windows)]
+        {
+            let script = dir.join("fake-opencode.cmd");
+            std::fs::write(
+                &script,
+                "@echo off\r\n(echo invoked)>\"%~dp0stub-invoked.txt\"\r\necho stub-opencode-unavailable 1>&2\r\nexit /b 1\r\n",
+            )
+            .unwrap();
+            script.to_string_lossy().into_owned()
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = dir.join("fake-opencode");
+            let marker = dir.join("stub-invoked.txt");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\necho invoked > '{}'\necho stub-opencode-unavailable >&2\nexit 1\n",
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            script.to_string_lossy().into_owned()
+        }
+    }
+
     #[test]
     fn document_omits_server_id_when_unavailable() {
         let root = std::env::temp_dir();
-        let without = document(None, 9899, &root, None, json!({})).unwrap();
+        let without = document(None, 9899, &root, None, json!({}), false).unwrap();
         assert!(without.get("serverId").is_none());
 
         let id = Uuid::new_v4();
-        let with = document(Some(id), 9899, &root, None, json!({})).unwrap();
+        let with = document(Some(id), 9899, &root, None, json!({}), false).unwrap();
         assert_eq!(with["serverId"], json!(id));
     }
 
@@ -189,10 +222,27 @@ mod tests {
         assert_eq!(resolve_update_feed(Some("nightly"), "0.20.1-alpha-20261129-08f1a3ea"), "alpha");
     }
 
+    #[test]
+    fn document_emits_listening_locked_only_when_host_is_locked() {
+        let root = std::env::temp_dir();
+        let unlocked = document(None, 9899, &root, None, json!({}), false).unwrap();
+        assert!(unlocked.get("listeningLocked").is_none());
+
+        let locked = document(None, 9899, &root, None, json!({}), true).unwrap();
+        assert_eq!(locked["listeningLocked"], json!(true));
+    }
+
     #[tokio::test]
     async fn declared_capabilities_match_contract_and_mounted_routes() {
         let dir = dunce::canonicalize(crate::shared::test_dir("meta-capabilities")).unwrap();
-        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({})).unwrap();
+        let stub_cli = write_stub_cli(&dir);
+        let config_path = dir.join("config.yaml");
+        std::fs::write(
+            &config_path,
+            format!("server:\n  opencodeBinary: {}\n", serde_json::to_string(&stub_cli).unwrap()),
+        )
+        .unwrap();
+        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({}), false).unwrap();
         let caps: Vec<&str> = doc["capabilities"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
 
         // No duplicates, every capability belongs to `CODENOMAD_CAPABILITIES`.
@@ -233,9 +283,8 @@ mod tests {
         })
         .unwrap();
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
-        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
-            dir.join("config.yaml").to_str().unwrap(),
-        ));
+        let settings =
+            crate::settings::Settings::new(crate::settings::document::Location::resolve(config_path.to_str().unwrap()));
         let app = std::sync::Arc::new(crate::App::new(
             auth,
             0,
@@ -244,8 +293,8 @@ mod tests {
             false,
             settings,
             doc.clone(),
-            crate::opencode::Native::connect("opencode").unwrap(),
-            std::path::PathBuf::new(),
+            crate::opencode::Native::connect(&stub_cli).unwrap(),
+            std::path::PathBuf::from(&stub_cli),
             None,
             crate::files::watch::Watches::new(tx),
             None,
@@ -328,6 +377,7 @@ mod tests {
                 "declared capability {capability} has unmounted route {method} {path}"
             );
         }
+        assert!(dir.join("stub-invoked.txt").exists(), "opencode-admin probe must hit the isolated stub CLI");
         // Confirm `POST /api/opencode/update` is also mounted (invalid media type -> 415 without touching npm).
         let update_probe = client
             .post(format!("{base}/api/opencode/update"))
@@ -406,7 +456,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("codenomad-rs-meta-tls-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();
-        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({})).unwrap();
+        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({}), false).unwrap();
         let auth = crate::auth::Auth::new(crate::auth::Settings {
             username: "opencode".into(),
             password: None,
@@ -501,7 +551,7 @@ mod tests {
     #[test]
     fn local_meta_advertises_servers_capabilities_for_local_ui() {
         let root = std::env::temp_dir();
-        let doc = document(Some(Uuid::new_v4()), 9899, &root, None, json!({})).unwrap();
+        let doc = document(Some(Uuid::new_v4()), 9899, &root, None, json!({}), false).unwrap();
         let caps: Vec<&str> = doc["capabilities"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(caps.contains(&"workspace-clone"));
         assert!(caps.contains(&"previews"));
@@ -518,7 +568,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let origin = "https://remote.example".to_owned();
         let devices = crate::auth::devices::open_for_test(&dir, origin.clone(), vec![origin.clone()]);
-        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({})).unwrap();
+        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({}), false).unwrap();
         let auth = crate::auth::Auth::new(crate::auth::Settings {
             username: "opencode".into(),
             password: None,
