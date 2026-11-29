@@ -9,7 +9,7 @@ use crate::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, catalogue, layout::Layout, markdown, timeline::search::Query, transcript,
+    Space, catalogue, layout::Layout, timeline::search::Query, tool_card, transcript,
 };
 use serde_json::Value;
 
@@ -82,14 +82,14 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool, query: Option<Query<'_>>) 
     let wrap = !s.transcript_display.toggled(&format!("{key}-wrap"));
     if let Some(code) = code {
         body = body.child(crate::chat::reading::inner_scroller(
-            markdown::tool_pane(
+            tool_card::tool_pane(
                 window(
                     s,
                     format!("{key}-execute-script"),
                     &[code],
                     limit,
                     |shown, units| {
-                        markdown::search_code(
+                        tool_card::search_code(
                             shown,
                             "javascript",
                             tool.status != "running" && units <= HIGHLIGHT_LIMIT,
@@ -166,14 +166,14 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool, query: Option<Query<'_>>) 
         if expanded && input.is_object() {
             row = row.child(if let Some(input) = rendered_input {
                 crate::chat::reading::inner_scroller(
-                    markdown::tool_pane(
+                    tool_card::tool_pane(
                         window(
                             s,
                             format!("{call}-input"),
                             &[&input],
                             TOOL_LIMIT,
                             |shown, units| {
-                                markdown::search_code(
+                                tool_card::search_code(
                                     shown,
                                     "json",
                                     tool.status != "running" && units <= HIGHLIGHT_LIMIT,

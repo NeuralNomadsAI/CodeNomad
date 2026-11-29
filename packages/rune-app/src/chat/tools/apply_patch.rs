@@ -474,9 +474,9 @@ pub(super) fn view(
                         ),
                     )
                     .child(crate::chat::reading::inner_scroller(
-                        markdown::tool_pane(
+                        rune_theme_codenomad::tool_card::tool_pane(
                             window(s, card_key.clone(), &[patch], remaining, |shown, units| {
-                                markdown::search_code(
+                                rune_theme_codenomad::tool_card::search_code(
                                     shown,
                                     "diff",
                                     units <= TOOL_LIMIT,

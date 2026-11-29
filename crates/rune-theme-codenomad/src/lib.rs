@@ -32,6 +32,7 @@ pub mod status_panel;
 pub mod tabs;
 pub mod timeline;
 mod tokens;
+pub mod tool_card;
 pub mod transcript;
 pub mod usage;
 pub mod window_control;

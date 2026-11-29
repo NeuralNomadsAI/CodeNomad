@@ -3,6 +3,9 @@ use crate::http::{Http, client_id, endpoint};
 use futures_lite::StreamExt;
 use reqwest::Response;
 use serde_json::{Value, json};
+const DEFERRED_MEDIA_HEADER: &str = "x-codenomad-media";
+const DEFERRED_MEDIA_VALUE: &str = "deferred";
+
 #[derive(Clone)]
 pub struct Backend {
     pub client: Http,
@@ -348,6 +351,7 @@ impl Backend {
                     "x-codenomad-user-files",
                     crate::attachments::USER_FILES_REFERENCE,
                 )
+                .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
                 .json(&json!({"sessionID":self.session,"target":target}))
                 .send()
                 .await?
@@ -386,6 +390,7 @@ impl Backend {
                     "x-codenomad-user-files",
                     crate::attachments::USER_FILES_REFERENCE,
                 )
+                .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
                 .json(&json!({"sessionID":self.session,"target":target}))
                 .send()
                 .await?

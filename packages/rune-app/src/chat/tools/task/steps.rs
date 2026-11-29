@@ -309,7 +309,7 @@ pub(super) fn append_steps(
             ^ fnv64(active_locale)
             ^ ((row_count as u64) << 16)
             ^ (start as u64)
-            ^ (u64::from(touch) << 63);
+            ^ (u64::from(super::super::render::reveal_header_actions_global(s, touch)) << 63);
         let anchor_key = step_key.clone();
         let bottom_key = step_key.clone();
         let sel_key = step_key.clone();

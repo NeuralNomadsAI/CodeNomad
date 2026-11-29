@@ -61,11 +61,7 @@ pub(super) fn header_parts(tool: &Tool) -> (String, Option<String>) {
         .trim()
         .strip_prefix("opencode_")
         .unwrap_or(tool.name.trim());
-    let mut tool_type = if name == "websearch" {
-        name.to_owned()
-    } else {
-        label(name)
-    };
+    let mut tool_type = label(name);
     let mut detail = String::new();
     if name == "invalid" && !string(&tool.input, &["tool"]).trim().is_empty() {
         detail.push_str(&label(string(&tool.input, &["tool"])));
@@ -161,7 +157,8 @@ pub(super) fn label(name: &str) -> String {
         "webfetch" => "toolCall.renderer.toolName.fetch",
         "todowrite" => "toolCall.renderer.toolName.plan",
         "apply_patch" => "toolCall.renderer.toolName.applyPatch",
-        _ => {
+        "read" | "write" | "edit" | "patch" | "glob" | "grep" | "list" | "task" | "subagent"
+        | "execute" | "skill" | "question" => {
             let mut chars = normalized.chars();
             return chars
                 .next()
@@ -170,6 +167,7 @@ pub(super) fn label(name: &str) -> String {
                 .chain(chars.take(249))
                 .collect();
         }
+        _ => return normalized.chars().take(250).collect(),
     };
     t(key).into()
 }

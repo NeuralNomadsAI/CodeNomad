@@ -158,19 +158,14 @@ fn raster_type(bytes: &[u8], claimed: &str) -> bool {
         || (matches!(kind, Ico) && claimed.eq_ignore_ascii_case("image/vnd.microsoft.icon"))
 }
 
-pub(super) fn tool_pictures(
-    state: &Value,
+pub(super) fn tool_content_pictures(
+    items: &[Value],
     message: &str,
     part: usize,
     bytes: &mut usize,
 ) -> Vec<Picture> {
-    if state["status"] != "completed" {
-        return Vec::new();
-    }
-    state["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    items
+        .iter()
         .enumerate()
         .filter_map(|(index, item)| {
             let mime = item["mime"].as_str().filter(|mime| is_image(mime))?;
@@ -182,6 +177,49 @@ pub(super) fn tool_pictures(
             Some(Picture {
                 name: item["name"]
                     .as_str()
+                    .or_else(|| item["filename"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 512)
+                    .map(str::to_owned),
+                mime: mime.into(),
+                source,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn tool_pictures(
+    state: &Value,
+    message: &str,
+    part: usize,
+    bytes: &mut usize,
+) -> Vec<Picture> {
+    if state["status"] != "completed" {
+        return Vec::new();
+    }
+    let content_pictures = state["content"]
+        .as_array()
+        .map(|items| tool_content_pictures(items, message, part, bytes))
+        .unwrap_or_default();
+    if !content_pictures.is_empty() {
+        return content_pictures;
+    }
+    state["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let mime = item["mime"].as_str().filter(|mime| is_image(mime))?;
+            let uri = item["uri"].as_str().or_else(|| item["url"].as_str())?;
+            let source = DeferredPicture::parse(uri, message, part, index)
+                .map(PictureSource::Deferred)
+                .unwrap_or_else(|| PictureSource::uri(mime, uri))
+                .fit(bytes);
+            Some(Picture {
+                name: item["name"]
+                    .as_str()
+                    .or_else(|| item["filename"].as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty() && s.len() <= 512)
                     .map(str::to_owned),
@@ -237,4 +275,39 @@ fn all_fitting_tool_images_are_retained() {
             .iter()
             .all(|pic| matches!(pic.source, PictureSource::Http(_)))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn tool_pictures_decodes_screenshot_deferred_and_read_png_and_attachments() {
+    use serde_json::json;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWNQSFjwHx9moL0CAFNzQ+EMxFw9AAAAAElFTkSuQmCC";
+    let digest = "a".repeat(64);
+    let deferred_uri = format!("/api/workspaces/ws_5/session-media/ses_1/msg_1/2/1/{digest}");
+    let screenshot = json!({
+        "status": "completed",
+        "content": [
+            {"type": "text", "text": "Captured the connected CodeNomad build."},
+            {"type": "file", "name": "C:\\Users\\Admin\\shot.png", "mime": "image/png", "uri": deferred_uri}
+        ]
+    });
+    let mut bytes = ROW_IMAGE_BYTES;
+    let pics = tool_pictures(&screenshot, "msg_1", 2, &mut bytes);
+    assert_eq!(pics.len(), 1);
+    assert_eq!(pics[0].name.as_deref(), Some("C:\\Users\\Admin\\shot.png"));
+    assert_eq!(pics[0].mime, "image/png");
+    assert!(matches!(pics[0].source, PictureSource::Deferred(_)));
+
+    let read_png = json!({
+        "status": "completed",
+        "attachments": [
+            {"filename": "assets/preview.png", "mime": "image/png", "url": format!("data:image/png;base64,{png}")}
+        ]
+    });
+    let mut bytes = ROW_IMAGE_BYTES;
+    let attach_pics = tool_pictures(&read_png, "msg_1", 0, &mut bytes);
+    assert_eq!(attach_pics.len(), 1);
+    assert_eq!(attach_pics[0].name.as_deref(), Some("assets/preview.png"));
+    assert_eq!(attach_pics[0].mime, "image/png");
+    assert!(matches!(attach_pics[0].source, PictureSource::Inline(_)));
 }
