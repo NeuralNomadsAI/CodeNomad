@@ -405,7 +405,28 @@ fn format_short_due(epoch_ms: f64, loc: &str) -> String {
             let same_day = codenomad_host_process::local_clock(now_secs)
                 .is_some_and(|(ny, nm, nd, _, _)| ny == y && nm == m && nd == d);
             if same_day {
-                return format!("{h:02}:{min:02}");
+                let mut stamp = if loc == "en" {
+                    format!(
+                        "{}:{min:02} {}",
+                        (h + 11) % 12 + 1,
+                        if h < 12 { "AM" } else { "PM" }
+                    )
+                } else if matches!(loc, "es" | "he" | "ja") {
+                    format!("{h}:{min:02}")
+                } else {
+                    format!("{h:02}:{min:02}")
+                };
+                if loc == "ne" {
+                    stamp = stamp
+                        .chars()
+                        .map(|ch| {
+                            ch.to_digit(10)
+                                .and_then(|d| char::from_u32('०' as u32 + d))
+                                .unwrap_or(ch)
+                        })
+                        .collect();
+                }
+                return stamp;
             }
         }
     }

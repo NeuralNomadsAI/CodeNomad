@@ -239,7 +239,9 @@ impl PluginsPanel {
         self.location_unconfirmed = true;
         self.location_epoch = self.location_epoch.wrapping_add(1);
         self.read = None;
+        self.integrations_read = None;
         self.dirty = true;
+        self.integrations_dirty = true;
         self.revoke_consent();
         if let Some(backend) = &mut self.backend
             && !backend.session.is_empty()
@@ -285,10 +287,6 @@ impl PluginsPanel {
             self.integrations_dirty = true;
             self.revoke_consent();
         }
-    }
-
-    pub(super) fn invalidate_integrations(&mut self) {
-        self.integrations_dirty = true;
     }
 
     pub(super) fn show(&mut self, visible: bool) {
@@ -1305,7 +1303,7 @@ fn integration_matches_control(
 }
 
 fn integration_matches_target(snap: &Snapshot, entry: &IntegrationView, target: &str) -> bool {
-    if snap.configured_sources.iter().any(|source| {
+    snap.configured_sources.iter().any(|source| {
         source.target == target
             && ref_correlates(
                 snap,
@@ -1314,20 +1312,7 @@ fn integration_matches_target(snap: &Snapshot, entry: &IntegrationView, target: 
                 source.entry_index,
                 &entry.configured_sources,
             )
-    }) {
-        return true;
-    }
-    if let Some(runtime_id) = entry.plugin.runtime_id.as_deref() {
-        let matches: Vec<_> = snap
-            .runtime
-            .iter()
-            .filter(|rt| rt.id.as_deref() == Some(runtime_id))
-            .collect();
-        if matches.len() == 1 {
-            return matches!(&matches[0].source, RuntimeSource::Package { target: t, .. } if t == target);
-        }
-    }
-    false
+    })
 }
 
 fn package_targets(snap: &Snapshot) -> Vec<&str> {

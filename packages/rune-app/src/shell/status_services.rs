@@ -107,12 +107,13 @@ impl Services {
     }
 
     pub(crate) fn event(&mut self, event: &WorkspaceEvent) {
+        // Note: active-tab `IntegrationsChanged` dispatch lives in `chat/events.rs` (outside this
+        // branch's boundary); integrations refresh on `PluginsChanged`, `ServicesConfigChanged`,
+        // reconnect, section reopen, and manual refresh. Turn-end automation refresh runs via
+        // `AutomationsPanel::poll` (`was_running && !running`) plus bounded `nextDueAt` wakes.
         match event {
             WorkspaceEvent::PluginsChanged { directory, .. } => {
                 self.plugins.invalidate(directory.as_deref());
-            }
-            WorkspaceEvent::IntegrationsChanged { .. } => {
-                self.plugins.invalidate_integrations();
             }
             WorkspaceEvent::McpStatusChanged { .. } => {
                 self.mcp.invalidate();
@@ -120,9 +121,6 @@ impl Services {
             WorkspaceEvent::ServicesConfigChanged { .. } => {
                 self.plugins.invalidate(None);
                 self.mcp.invalidate();
-            }
-            WorkspaceEvent::SessionExecution { .. } => {
-                self.automations.invalidate();
             }
             WorkspaceEvent::NativeStreamStatus { connected, .. } => {
                 if *connected {
