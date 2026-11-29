@@ -55,32 +55,74 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
     }
     if a.picker {
         let mut list = col().key("model-items").full_width().separate(Space::Xs);
-        let query = a.search.text.to_lowercase();
+        let query = a.search.text.trim().to_lowercase();
+        let disabled = a.model_locked() || s.phase != Phase::Ready;
+        let render_model = |model: &crate::agent_api::Model, key_prefix: &str| {
+            let reference = model.reference.clone();
+            let selected = Some(&model.reference) == a.current.as_ref();
+            git_panel::button(
+                &model.label,
+                if selected {
+                    ButtonLook::Neutral
+                } else {
+                    ButtonLook::Flat
+                },
+                disabled,
+                crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
+                    if let Some(a) = s.agent.as_mut() {
+                        a.choose_model(reference.clone())
+                    }
+                }),
+            )
+            .checked(selected)
+            .key(format!("{key_prefix}{}", model.reference))
+        };
+        if query.is_empty() {
+            let recents: Vec<_> = a
+                .recent_models
+                .iter()
+                .filter_map(|recent| {
+                    a.models
+                        .iter()
+                        .find(|m| &m.reference == recent)
+                        .or_else(|| {
+                            let pair = (
+                                recent.get("providerID")?.as_str()?,
+                                recent.get("id")?.as_str()?,
+                            );
+                            a.models.iter().find(|m| {
+                                m.reference.get("providerID").and_then(|v| v.as_str())
+                                    == Some(pair.0)
+                                    && m.reference.get("id").and_then(|v| v.as_str())
+                                        == Some(pair.1)
+                            })
+                        })
+                })
+                .collect();
+            if !recents.is_empty() {
+                list = list.child(
+                    rune_theme_codenomad::composer::model_section_heading(t(
+                        "promptInput.overlay.history",
+                    ))
+                    .key("model-recents-heading"),
+                );
+                for model in recents {
+                    list = list.child(render_model(model, "model-recent-"));
+                }
+                list = list.child(
+                    rune_theme_codenomad::composer::model_section_heading(t(
+                        "settings.providers.models.title",
+                    ))
+                    .key("model-all-heading"),
+                );
+            }
+        }
         for model in a
             .models
             .iter()
             .filter(|m| m.label.to_lowercase().contains(&query))
         {
-            let reference = model.reference.clone();
-            let selected = Some(&model.reference) == a.current.as_ref();
-            list = list.child(
-                git_panel::button(
-                    &model.label,
-                    if selected {
-                        ButtonLook::Neutral
-                    } else {
-                        ButtonLook::Flat
-                    },
-                    a.model_locked() || s.phase != Phase::Ready,
-                    crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
-                        if let Some(a) = s.agent.as_mut() {
-                            a.choose_model(reference.clone())
-                        }
-                    }),
-                )
-                .checked(selected)
-                .key(format!("model-{}", model.reference)),
-            );
+            list = list.child(render_model(model, "model-"));
         }
         body = body.child(
             layout::hinted_field(&a.search, t("rune.find_model"))

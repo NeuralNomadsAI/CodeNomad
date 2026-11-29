@@ -621,3 +621,250 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
         vec![t("thinkingSelector.variant.default").to_owned()]
     );
 }
+
+#[test]
+fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
+    use codenomad_client::prompt_catalogue::Named;
+
+    fn has_state(node: &Value, expected: &str) -> bool {
+        node["states"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|state| state == expected)
+    }
+
+    let make_agent = || {
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let mut agent = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
+        agent.known = true;
+        agent.online = true;
+        agent.fixture_ready();
+        agent.models = vec![
+            crate::agent_api::Model {
+                reference: json!({"id": "fable-5.2", "providerID": "anthropic"}),
+                label: "anthropic · Fable 5.2".into(),
+                included: false,
+            },
+            crate::agent_api::Model {
+                reference: json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}),
+                label: "anthropic · Fable 5.2 · high".into(),
+                included: false,
+            },
+            crate::agent_api::Model {
+                reference: json!({"id": "sonnet-4", "providerID": "anthropic"}),
+                label: "anthropic · Sonnet 4".into(),
+                included: false,
+            },
+        ];
+        agent.current =
+            Some(json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}));
+        agent.current_agent = Some("build".into());
+        agent.agents = vec![
+            Named {
+                id: "build".into(),
+                name: "Build".into(),
+                description: "Default coding agent".into(),
+                primary: true,
+            },
+            Named {
+                id: "plan".into(),
+                name: "Plan".into(),
+                description: "Planning mode without file writes".into(),
+                primary: true,
+            },
+            Named {
+                id: "explore".into(),
+                name: "Explore".into(),
+                description: "Subagent only".into(),
+                primary: false,
+            },
+        ];
+        agent.record_recent_model(
+            &json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}),
+        );
+        agent.record_recent_model(&json!({"id": "sonnet-4", "providerID": "anthropic"}));
+        agent
+    };
+
+    let (mut rt, _rx) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.can_older = true;
+        s.agent = Some(make_agent());
+    });
+    rt.frame(0.0);
+    rt.frame(0.02);
+
+    // CO3: no stray ↑ ("older") button when there is no history error.
+    assert!(
+        rt.find("older").is_none(),
+        "stray older button must not appear in composer footer during normal paging"
+    );
+
+    // CO3 + CO4: Agent, Model, Thinking exist in Solid order with balanced widths and shortcut tooltips.
+    let agent_rect = rect(&rt, "composer-agent-selector");
+    let model_rect = rect(&rt, "composer-model-selector");
+    let thinking_rect = rect(&rt, "composer-thinking-selector");
+    let footer_rect = rect(&rt, "composer-footer");
+    assert!(agent_rect[0] < model_rect[0] && model_rect[0] < thinking_rect[0]);
+    assert!(agent_rect[2] > 120.0 && model_rect[2] > 160.0 && thinking_rect[2] > 140.0);
+    assert!(thinking_rect[0] + thinking_rect[2] < footer_rect[0] + footer_rect[2]);
+
+    let agent_help = help(&rt, "composer-agent-selector").expect("agent tooltip");
+    let model_help = help(&rt, "composer-model-selector").expect("model tooltip");
+    let thinking_help = help(&rt, "composer-thinking-selector").expect("thinking tooltip");
+    assert!(agent_help.contains("Build"), "agent tooltip: {agent_help}");
+    assert!(
+        agent_help.contains("Shift+A") || agent_help.contains("⇧A"),
+        "agent shortcut tooltip: {agent_help}"
+    );
+    assert!(
+        model_help.contains("Shift+M") || model_help.contains("⇧M"),
+        "model shortcut tooltip: {model_help}"
+    );
+    assert!(
+        thinking_help.contains("Shift+T") || thinking_help.contains("⇧T"),
+        "thinking shortcut tooltip: {thinking_help}"
+    );
+
+    // Clicking Agent opens its menu with only primary agents (not subagent "Explore").
+    fn collect_option_names(tree: &Value, out: &mut Vec<String>) {
+        if tree["role"] == "list-box-option"
+            && let Some(name) = tree["name"].as_str()
+        {
+            out.push(name.to_owned());
+        }
+        if let Some(children) = tree["children"].as_array() {
+            for child in children {
+                collect_option_names(child, out);
+            }
+        }
+    }
+    click(&mut rt, "composer-agent-selector");
+    let open_tree = rt.accessibility_json();
+    assert!(has_state(
+        node(&open_tree, "composer-agent-selector").expect("agent expanded"),
+        "expanded"
+    ));
+    let mut agent_options = Vec::new();
+    collect_option_names(&open_tree, &mut agent_options);
+    assert_eq!(
+        agent_options,
+        vec!["Build".to_owned(), "Plan".to_owned()],
+        "agent menu must list primary agents and exclude subagent Explore"
+    );
+
+    // Outside click on Model dismisses the Agent PopupList; clicking Model again opens it with Recents.
+    click(&mut rt, "composer-model-selector");
+    assert!(!has_state(
+        node(&rt.accessibility_json(), "composer-agent-selector").expect("agent dismissed"),
+        "expanded"
+    ));
+    click(&mut rt, "composer-model-selector");
+    let model_tree = rt.accessibility_json();
+    assert!(has_state(
+        node(&model_tree, "composer-model-selector").expect("model expanded"),
+        "expanded"
+    ));
+    assert!(
+        rt.find("model-recents-heading").is_some(),
+        "model picker must render Recents heading when recent models exist"
+    );
+    assert!(
+        rt.find(r#"model-recent-{"id":"sonnet-4","providerID":"anthropic"}"#)
+            .is_some(),
+        "recent model entry must be rendered under Recents"
+    );
+    // While Model picker is open, clicking Agent closes Model and opens Agent directly (3-way exclusivity).
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.fixture_ready();
+        }
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-agent-selector");
+    let switched_back = rt.accessibility_json();
+    assert!(!has_state(
+        node(&switched_back, "composer-model-selector").expect("model closed by agent"),
+        "expanded"
+    ));
+    assert!(has_state(
+        node(&switched_back, "composer-agent-selector").expect("agent reopened"),
+        "expanded"
+    ));
+
+    // Narrow / mobile viewport (411x914): footer fits cleanly without overflow.
+    let (mut mobile_rt, _mrx) = chat_runtime((411.0, 914.0));
+    mobile_rt.update(|s, _| {
+        s.agent = Some(make_agent());
+    });
+    mobile_rt.frame(0.02);
+    mobile_rt.frame(0.02);
+    let send_rect = rect(&mobile_rt, "send");
+    assert!(
+        send_rect[0] + send_rect[2] <= 411.5,
+        "mobile footer must fit inside 411px: send={send_rect:?}"
+    );
+}
+
+#[test]
+fn co5_resize_handle_drag_and_keyboard_adjust_composer_height() {
+    let (mut rt, _rx) = chat_runtime((960.0, 720.0));
+    rt.frame(0.02);
+    let handle_rect = rect(&rt, "composer-resize-handle");
+    let before = rect(&rt, "composer");
+    assert!(
+        handle_rect[1] + handle_rect[3] <= before[1] + 2.0,
+        "resize handle must sit above composer: handle={handle_rect:?}, composer={before:?}"
+    );
+    assert_eq!(
+        help(&rt, "composer-resize-handle").as_deref(),
+        Some(t("promptInput.resizeHandle.title"))
+    );
+
+    // Drag upward by 90px grows the composer height.
+    let cx = handle_rect[0] + handle_rect[2] * 0.5;
+    let cy = handle_rect[1] + handle_rect[3] * 0.5;
+    rt.pointer_down(cx, cy);
+    rt.frame(0.02);
+    rt.pointer_move(cx, cy - 90.0);
+    rt.frame(0.02);
+    rt.pointer_up(cx, cy - 90.0);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let after = rect(&rt, "composer");
+    assert!(
+        after[3] > before[3] + 40.0,
+        "dragging resize handle up must grow composer height: before={before:?}, after={after:?}"
+    );
+
+    // Home resets custom height ratio back to default.
+    rt.update(|_, tx| tx.focus("composer-resize-handle", true));
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Home);
+    rt.frame(0.02);
+    assert!(rt.state.composer.height_ratio.is_none());
+}
+
+#[test]
+fn co6_co7_tapping_composer_focuses_editor_and_accepts_non_ascii_guillemets() {
+    let (mut rt, _rx) = chat_runtime((960.0, 640.0));
+    // Focus another control first to verify tapping "composer" steals focus cleanly.
+    rt.update(|_, tx| tx.focus("composer-more:trigger", true));
+    rt.frame(0.02);
+    assert!(!rt.state.draft.focused);
+
+    click(&mut rt, "composer");
+    assert!(
+        rt.state.draft.focused,
+        "tapping composer must focus the composer editor"
+    );
+    let sample = "Essai banc réel Rune — réponds seulement « ok ».";
+    for ch in sample.chars() {
+        press_key(&mut rt, Key::Text(ch.to_string()));
+    }
+    assert_eq!(
+        rt.state.draft.text, sample,
+        "non-ASCII characters including guillemets « » must be preserved verbatim"
+    );
+}

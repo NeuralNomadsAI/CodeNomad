@@ -21,6 +21,10 @@ fn state(s: &mut State) -> Option<&mut action_menu::State<State>> {
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if s.composer.agent_picker.is_some() && !super::view::agent_menu_eligible(s) {
+        s.composer.agent_picker = None;
+        changed = true;
+    }
     if s.composer.thinking_picker.is_some() && !super::view::thinking_menu_eligible(s) {
         s.composer.thinking_picker = None;
         changed = true;

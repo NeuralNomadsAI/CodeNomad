@@ -43,9 +43,47 @@ pub mod icons {
     };
 }
 
+pub const PREFIX_HIDE_BREAKPOINT: f32 = 640.0;
 pub const COMPACT_PADDING_BREAKPOINT: f32 = 460.0;
 
-fn bar_height() -> f32 {
+#[derive(Clone, Debug)]
+pub struct WorktreeBarContext {
+    pub prefix: String,
+    pub workspace_label: String,
+    pub is_root: bool,
+    pub show_prefix: bool,
+    pub compact_icon_only: bool,
+}
+
+thread_local! {
+    static WORKTREE_BAR: std::cell::RefCell<Option<(WorktreeBarContext, bool)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn with_worktree_bar(context: WorktreeBarContext, render: impl FnOnce() -> El) -> Option<El> {
+    struct Restore(Option<(WorktreeBarContext, bool)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WORKTREE_BAR.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = WORKTREE_BAR.with(|slot| slot.borrow_mut().replace((context, false)));
+    let _restore = Restore(previous);
+    let el = render();
+    let rendered = WORKTREE_BAR.with(|slot| slot.borrow().as_ref().is_some_and(|(_, used)| *used));
+    rendered.then_some(el)
+}
+
+pub(crate) fn worktree_bar_context() -> Option<WorktreeBarContext> {
+    WORKTREE_BAR.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let (ctx, used) = guard.as_mut()?;
+        *used = true;
+        Some(ctx.clone())
+    })
+}
+
+pub(crate) fn bar_height() -> f32 {
     tokens(layout::dark()).length(Length::Control).px()
 }
 
@@ -76,6 +114,18 @@ pub fn context_divider() -> El {
 
 /// Full-width composer container with a 1 px top border and `--surface-field` background.
 pub fn container(label: &str) -> El {
+    container_with_top(
+        label,
+        horizontal_rule("border-base").key("composer-top-rule"),
+    )
+}
+
+/// Full-width composer container topped by a custom resize handle.
+pub fn container_with_resize(label: &str, handle: El) -> El {
+    container_with_top(label, handle)
+}
+
+fn container_with_top(label: &str, top: El) -> El {
     let t = tokens(layout::dark());
     col()
         .key("session-composer")
@@ -83,7 +133,84 @@ pub fn container(label: &str) -> El {
         .label(label)
         .w_full()
         .fill(t.color("surface-field"))
-        .child(horizontal_rule("border-base").key("composer-top-rule"))
+        .child(top)
+}
+
+/// Pointer drag lifecycle delivered by `resize_handle` without exposing raw Rune drag types.
+#[derive(Clone, Copy, Debug)]
+pub enum ResizeGesture {
+    Down { clicks: u32 },
+    Move { dy: f32 },
+    Up { cancelled: bool },
+}
+
+/// Interactive horizontal resize handle above the composer input (`CO5`).
+pub fn resize_handle<S: 'static>(
+    title: &str,
+    disabled: bool,
+    resizing: bool,
+    on_resize: impl Fn(&mut S, ResizeGesture, &mut f32, &mut Tx) + 'static,
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let grip_color = if resizing {
+        t.color("accent-primary")
+    } else {
+        t.color("border-strong")
+    };
+    let rule_color = if resizing {
+        t.color("accent-primary")
+    } else {
+        t.color("border-base")
+    };
+    let mut handle = col()
+        .key("composer-resize-handle")
+        .role("separator")
+        .label(title)
+        .help(title)
+        .w_full()
+        .h(7.0)
+        .disabled(disabled)
+        .aria_disabled(disabled)
+        .focusable(!disabled)
+        .motion(rune::Spring::NONE)
+        .child(el().w_full().h(1.0).fill(rule_color))
+        .child(
+            row().w_full().grow(1.0).center().child(
+                el().w(if resizing { 48.0 } else { 32.0 })
+                    .h(2.0)
+                    .fill(grip_color)
+                    .opacity(if disabled {
+                        disabled_opacity()
+                    } else if resizing {
+                        1.0
+                    } else {
+                        0.7
+                    })
+                    .a11y_hidden(),
+            ),
+        );
+    if !disabled {
+        handle = handle
+            .cursor(rune::Cursor::ResizeNs)
+            .hover(t.color("surface-interactive-hover"))
+            .on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
+                let gesture = match drag.phase {
+                    rune::Phase::Down => ResizeGesture::Down {
+                        clicks: drag.clicks,
+                    },
+                    rune::Phase::Move => ResizeGesture::Move { dy: drag.dy },
+                    rune::Phase::Up => ResizeGesture::Up {
+                        cancelled: drag.cancelled(),
+                    },
+                };
+                on_resize(s, gesture, &mut drag.data, tx);
+            })
+            .on_key(on_key);
+    }
+    handle.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
 /// Wrapped attachments bar placed above the text input field.
@@ -110,15 +237,19 @@ pub fn attachments_section(bar: El) -> El {
 
 /// Padded writing-area wrapper around the prompt editor matching Solid's input breathing room
 /// and preserving `interruption::session_layout`'s composer chrome reserve.
-pub fn editor_slot(editor: El) -> El {
+pub fn editor_slot_focusable<S: 'static>(
+    editor: El,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let t = tokens(layout::dark());
     col()
         .key("composer-editor-slot")
         .w_full()
         .content_direction()
         .px(t.space(Space::Md).px())
-        .pt(t.space(Space::Md).px())
+        .pt(t.space(Space::Xxs).px())
         .pb(t.space(Space::Lg).px() + t.space(Space::Xxs).px())
+        .on_press_tx(on_press)
         .child(editor)
 }
 
@@ -155,7 +286,7 @@ pub fn footer_bar(context: El, trailing: El) -> El {
         )
 }
 
-/// Left single-row strip holding worktree, model, thinking, and optional inline recovery controls.
+/// Left single-row strip holding worktree, agent, model, thinking, and optional inline recovery controls.
 pub fn context_row() -> El {
     row()
         .grow(1.0)
@@ -166,23 +297,15 @@ pub fn context_row() -> El {
         .clip_soft(0.0)
 }
 
-/// Shrinkable wrapper around the session worktree selector inside the footer strip.
-pub fn context_worktree_slot(worktree: El, compact: bool) -> El {
-    let slot = row().min_w(0.0).shrink().center_y().child(worktree);
-    if compact {
-        slot.max_w(120.0)
-    } else {
-        slot.max_w(200.0)
-    }
-}
-
 /// Configuration for an inline selector trigger inside the composer footer.
 pub struct Selector<'a> {
     pub key: &'static str,
     pub role: &'static str,
     pub aria_label: String,
     pub help: &'a str,
+    pub prefix: &'a str,
     pub value: &'a str,
+    pub show_prefix: bool,
     pub open: bool,
     pub disabled: bool,
     pub weight: f32,
@@ -190,7 +313,7 @@ pub struct Selector<'a> {
 }
 
 /// Compact inline selector cell in the composer footer with custom keyboard handling
-/// (used by the Thinking combobox for arrow navigation, Enter selection, and Escape dismissal).
+/// (used by the Agent and Thinking comboboxes for arrow navigation, Enter selection, and Escape dismissal).
 pub fn selector_trigger_with_keys<S: 'static>(
     props: Selector<'_>,
     press: impl Fn(&mut S, &mut Tx) + 'static,
@@ -224,7 +347,16 @@ pub fn selector_trigger_with_keys<S: 'static>(
         .px(pad_x)
         .separate(Space::Xs)
         .center_y()
-        .motion(rune::Spring::NONE)
+        .motion(rune::Spring::NONE);
+    if props.show_prefix && !props.prefix.is_empty() {
+        trigger = trigger.child(
+            text(props.prefix)
+                .font(style.clone())
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        );
+    }
+    trigger = trigger
         .child(
             text(props.value)
                 .font(style)
@@ -458,6 +590,140 @@ pub fn thinking_menu<S: 'static>(
         )
 }
 
+/// Anchored popup list for the Agent selector with optional descriptions.
+pub fn agent_menu<S: 'static>(
+    anchor: &str,
+    label: &str,
+    active: Option<usize>,
+    items: impl IntoIterator<Item = (String, String, String)>,
+) -> rune_kit::PopupList<S> {
+    rune_kit::PopupList::new("composer-agent-menu", anchor)
+        .label(label)
+        .active(active)
+        .items(items.into_iter().map(|(id, name, desc)| {
+            let item = rune_kit::PopupItem::new(id, name);
+            if desc.is_empty() {
+                item
+            } else {
+                item.description(desc)
+            }
+        }))
+}
+
+/// Compact section heading for model picker groups (Recents / Models).
+pub fn model_section_heading(label: &str) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .w_full()
+        .px(t.space(Space::Xs).px())
+        .pt(t.space(Space::Xs).px())
+        .child(
+            text(label)
+                .font(xs_regular())
+                .color(t.color("text-muted"))
+                .truncate(),
+        )
+}
+
+/// Flat inline worktree trigger matching the composer footer strip (`CO3`/`CO4`).
+pub(crate) fn worktree_bar_trigger<S: 'static>(
+    ctx: &WorktreeBarContext,
+    labels: &[String],
+    current: Option<&str>,
+    unavailable: &str,
+    open: bool,
+    disabled: bool,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
+    overlays: &mut Vec<El>,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let h = bar_height();
+    let display_value = if ctx.is_root && current.is_some() {
+        ctx.workspace_label.as_str()
+    } else {
+        current.unwrap_or(unavailable)
+    };
+    let aria_label = if ctx.prefix.is_empty() {
+        display_value.to_owned()
+    } else {
+        format!("{} {display_value}", ctx.prefix)
+    };
+    let toggle_action: Action<S> = Rc::new(move |s, _| toggle(s));
+    let click = toggle_action.clone();
+    let trigger = if ctx.compact_icon_only {
+        let mut cell = el()
+            .key("session-worktree-trigger")
+            .role("combobox")
+            .label(aria_label.clone())
+            .help(aria_label)
+            .expanded(open)
+            .disabled(disabled)
+            .focusable(!disabled)
+            .w(h)
+            .h(h)
+            .center()
+            .motion(rune::Spring::NONE)
+            .child(
+                rune::icon(&icons::CHEVRON_DOWN, 12.0)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            );
+        if disabled {
+            cell = cell.opacity(disabled_opacity());
+        } else {
+            cell = cell
+                .hover(t.color("surface-interactive-hover"))
+                .on_press_tx(move |s, tx| click(s, tx))
+                .on_key(icon_action_key(toggle_action));
+        }
+        cell.focus_ring(1.0, -1.0, kit.c.border_focus)
+    } else {
+        selector_trigger(
+            Selector {
+                key: "session-worktree-trigger",
+                role: "combobox",
+                aria_label: aria_label.clone(),
+                help: &aria_label,
+                prefix: &ctx.prefix,
+                value: display_value,
+                show_prefix: ctx.show_prefix,
+                open,
+                disabled,
+                weight: 1.1,
+                compact: false,
+            },
+            move |s, tx| click(s, tx),
+        )
+    };
+    if open && !disabled {
+        let active = current.and_then(|cur| labels.iter().position(|entry| entry == cur));
+        let items = labels.iter().map(|raw| {
+            let shown = if ctx.is_root && current == Some(raw.as_str()) {
+                ctx.workspace_label.clone()
+            } else {
+                raw.clone()
+            };
+            rune_kit::PopupItem::new(raw.clone(), shown)
+        });
+        rune_kit::PopupList::new("session-worktree-menu", "session-worktree-trigger")
+            .label(if ctx.prefix.is_empty() {
+                display_value
+            } else {
+                &ctx.prefix
+            })
+            .active(active)
+            .items(items)
+            .on_close(close)
+            .on_choose(move |s, id, tx| choose(s, &id, tx))
+            .build(kit, overlays);
+    }
+    trigger
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,7 +744,9 @@ mod tests {
                 role: "button",
                 aria_label: "Model: Test".into(),
                 help: "Model",
+                prefix: "Model:",
                 value: "Test",
+                show_prefix: true,
                 open: false,
                 disabled: s.disabled,
                 weight: 1.0,

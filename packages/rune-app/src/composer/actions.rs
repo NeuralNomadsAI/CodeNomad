@@ -17,7 +17,12 @@ pub struct Owner {
     pub picker: super::picker::Picker,
     pub menu: rune_theme_codenomad::action_menu::State<State>,
     pub shell_mode: bool,
-    pub(super) thinking_picker: Option<usize>,
+    pub(crate) agent_picker: Option<usize>,
+    pub(crate) thinking_picker: Option<usize>,
+    pub(crate) height_ratio: Option<f32>,
+    pub(super) resizing: bool,
+    pub(super) resize_start_height: f32,
+    pub(super) resize_viewport_height: std::cell::Cell<f32>,
     pub(super) draft_was_empty: std::cell::Cell<bool>,
     sending: Option<PendingSend>,
     pub send_error: bool,
@@ -39,7 +44,12 @@ impl Default for Owner {
             picker: Default::default(),
             menu: Default::default(),
             shell_mode: false,
+            agent_picker: None,
             thinking_picker: None,
+            height_ratio: None,
+            resizing: false,
+            resize_start_height: 0.0,
+            resize_viewport_height: std::cell::Cell::new(640.0),
             draft_was_empty: std::cell::Cell::new(true),
             sending: None,
             send_error: false,
@@ -73,7 +83,13 @@ impl Owner {
     pub(crate) fn editing_locked(&self) -> bool {
         self.sending.as_ref().is_some_and(|send| !send.recallable)
     }
+    pub(crate) fn set_resize_viewport_height(&self, height: f32) {
+        if height.is_finite() && height > 0.0 {
+            self.resize_viewport_height.set(height);
+        }
+    }
     pub(crate) fn exit_shell_mode(&mut self) {
+        self.agent_picker = None;
         self.thinking_picker = None;
         if self.shell_mode {
             self.shell_mode = false;
@@ -82,7 +98,9 @@ impl Owner {
     }
     pub(crate) fn on_tab_stash(&mut self) {
         self.shell_mode = false;
+        self.agent_picker = None;
         self.thinking_picker = None;
+        self.resizing = false;
         if let Some(send) = &mut self.sending {
             send.stashed = true;
         }

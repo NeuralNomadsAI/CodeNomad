@@ -56,6 +56,8 @@ pub(super) fn modal_open(s: &State) -> bool {
 
 fn overlay_open(s: &State) -> bool {
     s.composer.picker.open()
+        || s.composer.agent_picker.is_some()
+        || s.composer.thinking_picker.is_some()
         || s.agent.as_ref().is_some_and(|a| a.picker)
         || crate::git::overlay_open(s)
         || crate::timeline::search::overlay_open(s)
@@ -174,6 +176,9 @@ enum Action {
     SessionNext,
     CloseSession,
     CleanupBlankSessions,
+    OpenAgentSelector,
+    FocusModel,
+    FocusVariant,
     OpenHelp,
     OpenSponsor,
 }
@@ -284,6 +289,17 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if project_open && can_cleanup_blank && matches("cleanup-blank-sessions") {
             return Some(Action::CleanupBlankSessions);
         }
+        if !launcher_replaces_project(s) && !s.screen.is_launcher() && s.agent.is_some() {
+            if matches("open-agent-selector") {
+                return Some(Action::OpenAgentSelector);
+            }
+            if matches("focus-model") {
+                return Some(Action::FocusModel);
+            }
+            if matches("focus-variant") {
+                return Some(Action::FocusVariant);
+            }
+        }
         if matches("open-help") {
             return Some(Action::OpenHelp);
         }
@@ -346,6 +362,15 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Action::CleanupBlankSessions => {
             super::blank_cleanup::open_confirm(s, None, tx);
+        }
+        Action::OpenAgentSelector => {
+            crate::composer::view::open_agent_selector(s, tx);
+        }
+        Action::FocusModel => {
+            crate::composer::view::open_model_selector(s, tx);
+        }
+        Action::FocusVariant => {
+            crate::composer::view::open_thinking_selector(s, tx);
         }
         Action::OpenHelp => open_help_page(s, tx, HelpPage::Home),
         Action::OpenSponsor => open_help_page(s, tx, HelpPage::Sponsor),

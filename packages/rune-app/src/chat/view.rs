@@ -64,7 +64,9 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         .map(|size| size[1]);
     let reference_height =
         crate::platform::reference_viewport_height(visible_viewport, s.draft.focused);
-    let layout = interruption::session_layout(
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
+    let layout = interruption::session_layout_with_height(
         cx,
         false,
         false,
@@ -74,6 +76,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         false,
         None,
         reference_height,
+        s.composer.height_ratio,
     );
     let (more, menu) = composer::menu::view(s);
     let mut overlays = Vec::new();
@@ -103,9 +106,38 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let shell_height = cx.layout_size("application-shell").map(|size| size[1]);
     let editing = s.draft.focused || crate::agent::focused_field_key(s).is_some();
     let reference_height = crate::platform::reference_viewport_height(visible_viewport, editing);
+    s.composer
+        .set_resize_viewport_height(reference_height.or(visible_viewport).unwrap_or(640.0));
     let layout_viewport_height = crate::platform::layout_viewport_height(shell_height);
+    let composer_width = cx
+        .layout_size("session-composer")
+        .or_else(|| cx.layout_size("session-stack"))
+        .map(|size| size[0])
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or_else(|| s.shell.width());
     let mut overlays = Vec::new();
-    let worktree = git::session_worktree(s, &mut overlays);
+    let worktree = git::placement(s).and_then(|slug| {
+        let locale = crate::strings::locale();
+        let prefix = rune_theme_codenomad::catalogue::format(
+            locale,
+            "sessionList.worktree.tooltip",
+            &[("worktree", "")],
+        )
+        .trim()
+        .to_owned();
+        rune_theme_codenomad::composer::with_worktree_bar(
+            rune_theme_codenomad::composer::WorktreeBarContext {
+                prefix,
+                workspace_label: t("sessionList.worktree.workspace").to_owned(),
+                is_root: slug == "root",
+                show_prefix: composer_width
+                    >= rune_theme_codenomad::composer::PREFIX_HIDE_BREAKPOINT,
+                compact_icon_only: composer_width
+                    < rune_theme_codenomad::composer::COMPACT_PADDING_BREAKPOINT,
+            },
+            || git::session_worktree(s, &mut overlays),
+        )
+    });
     overlays.extend(super::media::preview(s));
     super::message_actions::overlays(s, &mut overlays);
     let has_controls = !git::has_preview(s)
@@ -125,7 +157,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     let has_restore_error =
         s.transcript_display.messages.has_error() || s.transcript_display.queue.has_error();
     let timeline_notice = crate::timeline::notice_key(s);
-    let layout = rune_theme_codenomad::interruption::session_layout(
+    let layout = rune_theme_codenomad::interruption::session_layout_with_height(
         cx,
         expanded,
         s.agent.is_some(),
@@ -135,6 +167,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         has_restore_error,
         timeline_notice,
         reference_height,
+        s.composer.height_ratio,
     );
     let (more, menu) = composer::menu::view(s);
     overlays.extend(menu);
@@ -232,7 +265,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             )
             .children(chat::attachments::error(s))
             .child(
-                composer::view::view(s, layout, caret_pins, Some(worktree), more).on_layout_tx(
+                composer::view::view(s, layout, caret_pins, worktree, more).on_layout_tx(
                     move |s: &mut State, _, tx| {
                         if !s.screen.is_launcher() {
                             chat::ToolDiffPreferences::composer_layout(s, scroll_stack, tx);

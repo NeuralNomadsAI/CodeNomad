@@ -14,6 +14,7 @@ fn direct_compaction_waits_for_the_first_root_snapshot() {
             &Snapshot {
                 models: None,
                 current: None,
+                agent: None,
                 directory: None,
                 session_known: true,
                 running: false,
@@ -213,6 +214,7 @@ fn notification_observation_requires_a_root_and_a_new_confirmed_idle() {
     let mut snapshot = Snapshot {
         models: None,
         current: None,
+        agent: None,
         directory: None,
         session_known: true,
         running: false,

@@ -27,6 +27,10 @@ enum PendingJob {
     Read(u64),
     Act(Action, u64),
 }
+enum CatalogJob {
+    Models(String, u64),
+    Agents(String, u64),
+}
 enum Result {
     #[cfg(test)]
     Read(Snapshot, bool, u64),
@@ -34,6 +38,11 @@ enum Result {
     Permissions(Option<Vec<Permission>>, u64),
     Forms(Option<FormsSnapshot>, u64),
     Catalog(Option<Vec<Model>>, String, u64),
+    AgentCatalog(
+        Option<Vec<codenomad_client::prompt_catalogue::Named>>,
+        String,
+        u64,
+    ),
     Act(bool, Snapshot, Option<String>, u64),
     ActPermission(bool, Option<Vec<Permission>>, u64),
     ActForm(
@@ -153,9 +162,10 @@ pub(crate) fn focused_control_key(
         return Some((key.to_string(), None));
     }
     if a.picker
-        && a.models
-            .iter()
-            .any(|model| format!("model-{}", model.reference) == key)
+        && a.models.iter().any(|model| {
+            format!("model-{}", model.reference) == key
+                || format!("model-recent-{}", model.reference) == key
+        })
     {
         return Some((key.to_string(), Some("model-list".into())));
     }
@@ -280,7 +290,7 @@ pub struct Handle {
     jobs: Sender<Job>,
     permissions: Sender<PendingJob>,
     forms: Sender<PendingJob>,
-    catalog: Sender<(String, u64)>,
+    catalog: Sender<CatalogJob>,
     stop: Sender<()>,
     results: Receiver<Result>,
 }
@@ -310,7 +320,10 @@ impl std::fmt::Debug for Handle {
 pub struct Ui {
     handle: Handle,
     pub models: Vec<Model>,
+    pub agents: Vec<codenomad_client::prompt_catalogue::Named>,
     pub current: Option<serde_json::Value>,
+    pub current_agent: Option<String>,
+    pub recent_models: Vec<serde_json::Value>,
     pub usage: Option<crate::content::Usage>,
     pub directory: Option<String>,
     model_generation: u64,
@@ -336,9 +349,11 @@ pub struct Ui {
     pub(crate) attention: crate::shell::notifications::Attention,
     reading: bool,
     catalog_reading: bool,
+    agents_reading: bool,
     catalog_generation: u64,
     catalog_directory: Option<String>,
     models_directory: Option<String>,
+    agents_directory: Option<String>,
     permissions_lane: RequestLane,
     forms_lane: RequestLane,
     pending_deferred_submission: Option<Box<PendingDeferredSubmission>>,
@@ -457,7 +472,7 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
     let (jobs, rx) = bounded(1);
     let (permissions, prx) = bounded(1);
     let (forms, frx) = bounded(1);
-    let (catalog, crx) = bounded::<(String, u64)>(1);
+    let (catalog, crx) = bounded::<CatalogJob>(2);
     let (stop, srx) = bounded(1);
     let (out, results) = bounded(16);
     let connection = Some(backend.client.clone());
@@ -551,15 +566,29 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
     let w = wake.clone();
     let o = out.clone();
     crate::platform::spawn(async move {
-        while let Ok((directory, generation)) = crx.recv().await {
-            let models = b.model_catalog(&directory).await;
-            if o.send(Result::Catalog(models, directory, generation))
-                .await
-                .is_err()
-            {
-                break;
+        while let Ok(job) = crx.recv().await {
+            match job {
+                CatalogJob::Models(directory, generation) => {
+                    let models = b.model_catalog(&directory).await;
+                    if o.send(Result::Catalog(models, directory, generation))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    w();
+                }
+                CatalogJob::Agents(directory, generation) => {
+                    let agents = b.agent_catalog(&directory).await;
+                    if o.send(Result::AgentCatalog(agents, directory, generation))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    w();
+                }
             }
-            w();
         }
     });
     crate::platform::spawn(async move {
@@ -571,6 +600,15 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
                 }
                 Job::Act(action, generation) => match action {
                     Action::Model(reference) => match backend.apply_model(&reference).await {
+                        Ok((snapshot, catalog_dir)) => {
+                            Result::Act(true, snapshot, catalog_dir, generation)
+                        }
+                        Err(_) => {
+                            let (snapshot, catalog_dir) = backend.session_snapshot().await;
+                            Result::Act(false, snapshot, catalog_dir, generation)
+                        }
+                    },
+                    Action::Agent(agent) => match backend.apply_agent(&agent).await {
                         Ok((snapshot, catalog_dir)) => {
                             Result::Act(true, snapshot, catalog_dir, generation)
                         }
@@ -684,11 +722,15 @@ impl Ui {
     pub fn rebind(&mut self, handle: Handle) {
         self.handle = handle;
         self.models.clear();
+        self.agents.clear();
         self.models_directory = None;
+        self.agents_directory = None;
         self.current = None;
+        self.current_agent = None;
         self.directory = None;
         self.reading = false;
         self.catalog_reading = false;
+        self.agents_reading = false;
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
         self.catalog_directory = None;
         self.permissions_lane.reset();
@@ -753,8 +795,36 @@ impl Ui {
         self.forms_lane.error = false;
         self.catalog_error = false;
         self.stop_error = false;
+        self.agents_directory = None;
         self.sync_error();
         self.refresh(true)
+    }
+    pub fn record_recent_model(&mut self, reference: &serde_json::Value) {
+        const MAX_RECENT_MODELS: usize = 8;
+        let Some((provider, id)) = reference
+            .get("providerID")
+            .and_then(|v| v.as_str())
+            .zip(reference.get("id").and_then(|v| v.as_str()))
+        else {
+            return;
+        };
+        if provider.is_empty() || id.is_empty() {
+            return;
+        }
+        if self.recent_models.first().is_some_and(|head| {
+            head.get("providerID").and_then(|v| v.as_str()) == Some(provider)
+                && head.get("id").and_then(|v| v.as_str()) == Some(id)
+        }) {
+            return;
+        }
+        self.recent_models.retain(|existing| {
+            existing.get("providerID").and_then(|v| v.as_str()) != Some(provider)
+                || existing.get("id").and_then(|v| v.as_str()) != Some(id)
+        });
+        self.recent_models.insert(0, reference.clone());
+        if self.recent_models.len() > MAX_RECENT_MODELS {
+            self.recent_models.drain(MAX_RECENT_MODELS..);
+        }
     }
     pub fn choose_model(&mut self, reference: serde_json::Value) {
         if self.model_locked() || !self.models.iter().any(|model| model.reference == reference) {
@@ -762,6 +832,25 @@ impl Ui {
         }
         self.act(Action::Model(reference));
         self.picker = false;
+    }
+    pub fn selectable_agents(&self) -> Vec<&codenomad_client::prompt_catalogue::Named> {
+        let current = self.current_agent.as_deref();
+        self.agents
+            .iter()
+            .filter(|entry| entry.primary || current == Some(entry.id.as_str()))
+            .collect()
+    }
+    pub fn choose_agent(&mut self, id: String) {
+        if self.model_locked() {
+            return;
+        }
+        if !self.selectable_agents().iter().any(|entry| entry.id == id) {
+            return;
+        }
+        if self.current_agent.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.act(Action::Agent(id));
     }
     pub fn select_request(&mut self, id: String) {
         if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
@@ -872,7 +961,10 @@ impl Ui {
         let mut ui = Self {
             handle,
             models: vec![],
+            agents: vec![],
             current: None,
+            current_agent: None,
+            recent_models: vec![],
             usage: None,
             directory: None,
             model_generation: 0,
@@ -898,9 +990,11 @@ impl Ui {
             attention: Default::default(),
             reading: false,
             catalog_reading: false,
+            agents_reading: false,
             catalog_generation: 0,
             catalog_directory: None,
             models_directory: None,
+            agents_directory: None,
             permissions_lane: RequestLane::default(),
             forms_lane: RequestLane::default(),
             pending_deferred_submission: None,
@@ -986,10 +1080,29 @@ impl Ui {
         if self
             .handle
             .catalog
-            .try_send((directory, generation))
+            .try_send(CatalogJob::Models(directory, generation))
             .is_ok()
         {
             self.catalog_reading = true;
+        }
+    }
+    pub fn request_agents(&mut self) {
+        if self.scope_missing || !self.online || self.agents_reading {
+            return;
+        }
+        let Some(directory) = self.catalog_directory.clone() else {
+            return;
+        };
+        if self.agents_directory.as_deref() == Some(directory.as_str()) && !self.agents.is_empty() {
+            return;
+        }
+        if self
+            .handle
+            .catalog
+            .try_send(CatalogJob::Agents(directory, self.catalog_generation))
+            .is_ok()
+        {
+            self.agents_reading = true;
         }
     }
     fn refresh_catalog(&mut self, directory: String) {
@@ -1017,7 +1130,9 @@ impl Ui {
         let dir_changed = self.catalog_directory != catalog_dir;
         if dir_changed {
             self.models.clear();
+            self.agents.clear();
             self.models_directory = None;
+            self.agents_directory = None;
             self.catalog_generation = self.catalog_generation.wrapping_add(1);
             self.catalog_trailing = None;
             self.catalog_directory = catalog_dir.clone();
@@ -1059,7 +1174,7 @@ impl Ui {
     }
     pub fn act(&mut self, action: Action) {
         match action {
-            Action::Model(_) => {
+            Action::Model(_) | Action::Agent(_) => {
                 if self.model_locked() {
                     return;
                 }
@@ -1196,7 +1311,11 @@ impl Ui {
         if generation == self.model_generation {
             self.directory = s.directory;
             if s.session_known {
+                if let Some(ref current) = s.current {
+                    self.record_recent_model(current);
+                }
                 self.current = s.current;
+                self.current_agent = s.agent;
                 self.confirmed_model_generation = generation;
             }
         }
@@ -1449,6 +1568,17 @@ impl Ui {
                             self.models = models;
                             self.models_directory = Some(directory);
                         }
+                    }
+                }
+                Result::AgentCatalog(agents, directory, generation) => {
+                    self.agents_reading = false;
+                    if !self.scope_missing
+                        && generation == self.catalog_generation
+                        && self.catalog_directory.as_deref() == Some(directory.as_str())
+                        && let Some(agents) = agents
+                    {
+                        self.agents = agents;
+                        self.agents_directory = Some(directory);
                     }
                 }
                 Result::Act(ok, s, catalog_dir, generation) => {

@@ -16,6 +16,7 @@ fn notifications_deliver_a_root_question_once_and_wait_for_an_idle_verification(
     let snapshot = || agent_api::Snapshot {
         models: Some(vec![]),
         current: None,
+        agent: None,
         directory: None,
         session_known: true,
         running: false,
@@ -110,6 +111,7 @@ fn terminal_event_fences_only_activity_in_a_pending_control_response() {
     let snapshot = |forms| agent_api::Snapshot {
         models: Some(vec![]),
         current: None,
+        agent: None,
         directory: None,
         session_known: true,
         root_directory: None,
@@ -160,6 +162,7 @@ fn quota_model_waits_for_a_snapshot_requested_after_the_native_change() {
     let snapshot = |model| agent_api::Snapshot {
         models: Some(vec![]),
         current: Some(json!({"providerID":"fixture","id":model})),
+        agent: None,
         directory: Some("/fixture".into()),
         root_directory: None,
         usage: None,
@@ -279,6 +282,7 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
     let session_snap = || agent_api::Snapshot {
         models: None,
         current: None,
+        agent: None,
         directory: Some("/repo".into()),
         session_known: true,
         root_directory: Some("/repo".into()),
@@ -517,6 +521,7 @@ fn lane_errors_are_isolated_across_model_pending_catalog_and_stop() {
     let ok_session = || agent_api::Snapshot {
         models: None,
         current: None,
+        agent: None,
         directory: Some("/repo".into()),
         session_known: true,
         root_directory: Some("/repo".into()),
@@ -1723,7 +1728,9 @@ fn stale_catalog_response_for_previous_directory_or_generation_is_discarded() {
     };
 
     ui.refresh_catalog("/repo-a".into());
-    let (dir_a, gen_a) = catalog_rx.try_recv().unwrap();
+    let super::CatalogJob::Models(dir_a, gen_a) = catalog_rx.try_recv().unwrap() else {
+        panic!("expected models catalog job");
+    };
     assert_eq!(dir_a, "/repo-a");
     // A newer directory refresh starts while /repo-a is still in flight.
     ui.refresh_catalog("/repo-b".into());
@@ -1742,7 +1749,9 @@ fn stale_catalog_response_for_previous_directory_or_generation_is_discarded() {
     assert!(!ui.error);
 
     // The trailing /repo-b read was dispatched with gen_b; its response publishes cleanly.
-    let (dir_b, dispatched_gen) = catalog_rx.try_recv().unwrap();
+    let super::CatalogJob::Models(dir_b, dispatched_gen) = catalog_rx.try_recv().unwrap() else {
+        panic!("expected models catalog job");
+    };
     assert_eq!(dir_b, "/repo-b");
     assert_eq!(dispatched_gen, gen_b);
     out.try_send(super::Result::Catalog(
@@ -1785,6 +1794,7 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
     let snap = |dir: &str| agent_api::Snapshot {
         models: None,
         current: None,
+        agent: None,
         directory: Some(dir.into()),
         root_directory: Some(dir.into()),
         usage: None,
@@ -1803,7 +1813,9 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
     ))
     .unwrap();
     assert!(ui.poll());
-    let (dir_a, gen_a) = catalog_rx.try_recv().unwrap();
+    let super::CatalogJob::Models(dir_a, gen_a) = catalog_rx.try_recv().unwrap() else {
+        panic!("expected models catalog job");
+    };
     assert_eq!(dir_a, "/repo-a");
     assert!(ui.model_locked());
     out.try_send(super::Result::Catalog(
@@ -1828,7 +1840,9 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
     assert!(ui.poll());
     assert!(ui.models.is_empty());
     assert!(ui.model_locked());
-    let (dir_b, gen_b) = catalog_rx.try_recv().unwrap();
+    let super::CatalogJob::Models(dir_b, gen_b) = catalog_rx.try_recv().unwrap() else {
+        panic!("expected models catalog job");
+    };
     assert_eq!(dir_b, "/repo-b");
     // Stale /repo-a catalog cannot overwrite /repo-b.
     out.try_send(super::Result::Catalog(
@@ -1866,7 +1880,9 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
     assert!(ui.poll());
     assert!(ui.models.is_empty());
     assert!(ui.model_locked());
-    let (dir_c, gen_c) = catalog_rx.try_recv().unwrap();
+    let super::CatalogJob::Models(dir_c, gen_c) = catalog_rx.try_recv().unwrap() else {
+        panic!("expected models catalog job");
+    };
     assert_eq!(dir_c, "/repo-c");
     out.try_send(super::Result::Catalog(
         Some(vec![model("model-c")]),
@@ -2161,6 +2177,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
         super::Snapshot {
             models: None,
             current: None,
+            agent: None,
             directory: Some("/repo".into()),
             root_directory: Some("/repo".into()),
             usage: None,
