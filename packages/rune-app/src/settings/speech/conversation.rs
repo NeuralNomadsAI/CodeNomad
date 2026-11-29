@@ -87,12 +87,13 @@ enum EngineReply {
 }
 
 #[derive(Default)]
-pub(super) struct VoiceConversation {
+pub(in crate::settings) struct VoiceConversation {
     pub(super) engine: VoiceConversationEngine,
     engine_loaded: bool,
     engine_read_failed: bool,
     engine_save_failed: bool,
     changing_engine: bool,
+    scope_origin: Option<String>,
     flight: Option<Receiver<EngineReply>>,
     gemini: ProviderDraft,
     openai: ProviderDraft,
@@ -185,6 +186,17 @@ impl VoiceConversation {
         if !active {
             return changed;
         }
+        let origin = current_origin(prefs);
+        if self.scope_origin.as_deref() != origin.as_deref() {
+            self.scope_origin = origin.clone();
+            self.engine = VoiceConversationEngine::Classic;
+            self.engine_loaded = false;
+            self.engine_read_failed = false;
+            self.engine_save_failed = false;
+            self.changing_engine = false;
+            self.flight = None;
+            changed = true;
+        }
         let Some(caps) = caps else {
             return changed;
         };
@@ -192,6 +204,9 @@ impl VoiceConversation {
             !cfg!(target_arch = "wasm32") && caps.desktop_voice_conversation_engine;
         if !desktop_engine {
             if !self.engine_loaded {
+                if let Some(origin) = origin.as_deref() {
+                    self.engine = read_local_conversation_engine(origin);
+                }
                 self.engine_loaded = true;
                 changed = true;
             }
@@ -234,8 +249,17 @@ impl VoiceConversation {
         let desktop_engine = !cfg!(target_arch = "wasm32")
             && caps.is_some_and(|c| c.desktop_voice_conversation_engine);
         if !desktop_engine {
-            self.engine = engine;
-            self.engine_loaded = true;
+            if let Some(origin) = current_origin(prefs) {
+                if write_local_conversation_engine(&origin, engine) {
+                    self.engine = engine;
+                    self.engine_loaded = true;
+                } else {
+                    self.engine_save_failed = true;
+                }
+            } else {
+                self.engine = engine;
+                self.engine_loaded = true;
+            }
             return;
         }
         let Some(backend) = prefs.backend.clone().filter(|_| prefs.can_retry()) else {
@@ -540,5 +564,156 @@ impl VoiceConversation {
         }
 
         chrome::card(card)
+    }
+}
+
+fn current_origin(prefs: &Preferences) -> Option<String> {
+    if let Some(backend) = prefs.backend.as_ref() {
+        let base = backend.base.trim().trim_end_matches('/');
+        if !base.is_empty() {
+            return Some(base.to_owned());
+        }
+    }
+    platform::web_origin().and_then(|origin| {
+        let trimmed = origin.trim().trim_end_matches('/');
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_local_conversation_engine(origin: &str) -> VoiceConversationEngine {
+    let key = format!("codenomad:voice-conversation-engine:{origin}");
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item(&key).ok().flatten())
+        .and_then(|raw| VoiceConversationEngine::parse(Some(&raw)))
+        .unwrap_or(VoiceConversationEngine::Classic)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_local_conversation_engine(origin: &str, engine: VoiceConversationEngine) -> bool {
+    let key = format!("codenomad:voice-conversation-engine:{origin}");
+    web_sys::window()
+        .and_then(|w| w.local_storage().ok().flatten())
+        .is_some_and(|storage| storage.set_item(&key, engine.as_str()).is_ok())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_engine_store_path() -> Option<std::path::PathBuf> {
+    Some(super::device::user_data_base()?.join("voice-conversation-engines.json"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_local_engine_from_file(path: &std::path::Path, origin: &str) -> VoiceConversationEngine {
+    let Ok(bytes) = std::fs::read(path) else {
+        return VoiceConversationEngine::Classic;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return VoiceConversationEngine::Classic;
+    };
+    VoiceConversationEngine::parse(value.get(origin).and_then(serde_json::Value::as_str))
+        .unwrap_or(VoiceConversationEngine::Classic)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_local_engine_to_file(
+    path: &std::path::Path,
+    origin: &str,
+    engine: VoiceConversationEngine,
+) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let mut map = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    map.insert(
+        origin.to_owned(),
+        serde_json::Value::String(engine.as_str().to_owned()),
+    );
+    let Ok(payload) = serde_json::to_vec(&serde_json::Value::Object(map)) else {
+        return false;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp = parent.join(format!(
+        "voice-conversation-engines.{}.{stamp:x}.tmp",
+        std::process::id()
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = opts.open(&tmp)?;
+        file.write_all(&payload)?;
+        file.flush()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_local_conversation_engine(origin: &str) -> VoiceConversationEngine {
+    local_engine_store_path()
+        .map(|path| read_local_engine_from_file(&path, origin))
+        .unwrap_or(VoiceConversationEngine::Classic)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_local_conversation_engine(origin: &str, engine: VoiceConversationEngine) -> bool {
+    local_engine_store_path().is_some_and(|path| write_local_engine_to_file(&path, origin, engine))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_conversation_engine_persists_independently_per_server_origin() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("codenomad-voice-conv-{stamp:x}"));
+        let path = dir.join("voice-conversation-engines.json");
+
+        assert_eq!(
+            read_local_engine_from_file(&path, "https://remote-a.example"),
+            VoiceConversationEngine::Classic
+        );
+        assert!(write_local_engine_to_file(
+            &path,
+            "https://remote-a.example",
+            VoiceConversationEngine::GeminiLive
+        ));
+        assert!(write_local_engine_to_file(
+            &path,
+            "https://remote-b.example",
+            VoiceConversationEngine::OpenAiRealtime
+        ));
+        assert_eq!(
+            read_local_engine_from_file(&path, "https://remote-a.example"),
+            VoiceConversationEngine::GeminiLive
+        );
+        assert_eq!(
+            read_local_engine_from_file(&path, "https://remote-b.example"),
+            VoiceConversationEngine::OpenAiRealtime
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

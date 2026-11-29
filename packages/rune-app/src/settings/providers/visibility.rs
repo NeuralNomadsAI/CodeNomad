@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 enum Reply {
-    Loaded(Option<Value>),
+    Loaded(Result<Value, String>),
     Saved(PatchOutcome),
 }
 
@@ -28,10 +28,13 @@ pub(super) struct Visibility {
     pub(super) search: TextEdit,
     pub(super) info_open: bool,
     loaded: bool,
+    load_failed: bool,
     owner: Option<String>,
+    confirmed_hidden: BTreeMap<String, BTreeSet<String>>,
     hidden: BTreeMap<String, BTreeSet<String>>,
     pending_patch: Option<BTreeMap<String, Vec<String>>>,
     flight: Option<Receiver<Reply>>,
+    saving: bool,
     save_failed: bool,
 }
 
@@ -45,6 +48,9 @@ impl Visibility {
         self.search = TextEdit::default();
         self.info_open = false;
         self.save_failed = false;
+        if self.load_failed {
+            self.load_failed = false;
+        }
     }
 
     pub(super) fn close(&mut self) {
@@ -57,13 +63,17 @@ impl Visibility {
     pub(super) fn suspend(&mut self) {
         self.close();
         self.flight = None;
+        self.saving = false;
         self.pending_patch = None;
         self.loaded = false;
+        self.load_failed = false;
         self.owner = None;
+        self.confirmed_hidden.clear();
+        self.hidden.clear();
     }
 
     fn apply_config(&mut self, doc: &Value) {
-        self.hidden.clear();
+        self.confirmed_hidden.clear();
         if let Some(map) = doc["settings"]["modelVisibility"].as_object() {
             for (pid, entry) in map {
                 let ids: BTreeSet<String> = entry["hiddenModelIds"]
@@ -74,11 +84,28 @@ impl Visibility {
                     .map(str::to_owned)
                     .collect();
                 if !ids.is_empty() {
-                    self.hidden.insert(pid.clone(), ids);
+                    self.confirmed_hidden.insert(pid.clone(), ids);
                 }
             }
         }
+        self.hidden = self.confirmed_hidden.clone();
         self.loaded = true;
+        self.load_failed = false;
+    }
+
+    fn rollback_failed_save(&mut self) {
+        self.saving = false;
+        self.save_failed = true;
+        self.pending_patch = None;
+        self.hidden = self.confirmed_hidden.clone();
+    }
+
+    fn retry_load(&mut self) {
+        self.load_failed = false;
+        self.save_failed = false;
+        self.loaded = false;
+        self.flight = None;
+        self.saving = false;
     }
 
     pub(super) fn poll(&mut self, target: Option<&Target>, wake: Option<&Waker>) -> bool {
@@ -94,40 +121,55 @@ impl Visibility {
         if self.owner.as_deref() != Some(owner) {
             self.owner = Some(owner.to_owned());
             self.loaded = false;
+            self.load_failed = false;
+            self.save_failed = false;
             self.flight = None;
+            self.saving = false;
+            self.pending_patch = None;
+            self.confirmed_hidden.clear();
+            self.hidden.clear();
             changed = true;
         }
         if let Some(rx) = &self.flight {
             match rx.try_recv() {
-                Ok(Reply::Loaded(Some(doc))) => {
+                Ok(Reply::Loaded(Ok(doc))) => {
                     self.flight = None;
                     self.apply_config(&doc);
                     changed = true;
                 }
-                Ok(Reply::Loaded(None)) => {
+                Ok(Reply::Loaded(Err(_))) => {
                     self.flight = None;
-                    self.loaded = true;
+                    self.loaded = false;
+                    self.load_failed = true;
                     changed = true;
                 }
                 Ok(Reply::Saved(PatchOutcome::Applied(doc))) => {
                     self.flight = None;
+                    self.saving = false;
                     self.save_failed = false;
                     self.apply_config(&doc);
                     changed = true;
                 }
                 Ok(Reply::Saved(_)) => {
                     self.flight = None;
-                    self.save_failed = true;
+                    self.rollback_failed_save();
                     changed = true;
                 }
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
+                    if self.saving {
+                        self.rollback_failed_save();
+                    } else if !self.loaded {
+                        self.load_failed = true;
+                    }
                     changed = true;
                 }
                 Err(codenomad_client::TryRecvError::Empty) => {}
             }
         }
         if self.flight.is_none()
+            && self.loaded
+            && !self.load_failed
             && let Some(updates) = self.pending_patch.take()
         {
             let mut visibility_map = Map::new();
@@ -137,6 +179,7 @@ impl Visibility {
             let patch = json!({ "settings": { "modelVisibility": Value::Object(visibility_map) } });
             let (tx, rx) = bounded(1);
             self.flight = Some(rx);
+            self.saving = true;
             let backend = backend.clone();
             let wake = wake.cloned();
             platform::spawn(async move {
@@ -147,14 +190,17 @@ impl Visibility {
                 }
             });
             changed = true;
-        } else if self.flight.is_none() && !self.loaded {
+        } else if self.flight.is_none() && !self.loaded && !self.load_failed {
             let (tx, rx) = bounded(1);
             self.flight = Some(rx);
             let backend = backend.clone();
             let wake = wake.cloned();
             platform::spawn(async move {
-                let doc = Owner::Config.read(&backend).await.ok();
-                let _ = tx.send(Reply::Loaded(doc)).await;
+                let result = Owner::Config
+                    .read(&backend)
+                    .await
+                    .map_err(|err| err.to_string());
+                let _ = tx.send(Reply::Loaded(result)).await;
                 if let Some(wake) = wake {
                     wake();
                 }
@@ -171,6 +217,9 @@ impl Visibility {
     }
 
     fn toggle_model(&mut self, provider_id: &str, model_id: &str) {
+        if !self.loaded || self.load_failed {
+            return;
+        }
         self.save_failed = false;
         let entry = self.hidden.entry(provider_id.to_owned()).or_default();
         if !entry.remove(model_id) {
@@ -183,6 +232,9 @@ impl Visibility {
     }
 
     fn set_all_visible(&mut self, models: &[ProviderModel], visible: bool) {
+        if !self.loaded || self.load_failed {
+            return;
+        }
         self.save_failed = false;
         let mut by_provider: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for model in models {
@@ -219,6 +271,7 @@ impl Visibility {
                 .cmp(&b.name.to_lowercase())
                 .then_with(|| a.id.to_lowercase().cmp(&b.id.to_lowercase()))
         });
+        let interactive = self.loaded && !self.load_failed;
         let total = models.len();
         let visible_count = models
             .iter()
@@ -271,14 +324,14 @@ impl Visibility {
         let all_models_show = models.clone();
         let show_all_btn = chrome::secondary_action(
             t("settings.providers.modelVisibility.actions.showAll"),
-            total == 0,
+            total == 0 || !interactive,
             move |s: &mut S| access(s).visibility.set_all_visible(&all_models_show, true),
         )
         .key("provider-model-visibility-show-all");
         let all_models_hide = models;
         let hide_all_btn = chrome::secondary_action(
             t("settings.providers.modelVisibility.actions.hideAll"),
-            total == 0,
+            total == 0 || !interactive,
             move |s: &mut S| {
                 access(s)
                     .visibility
@@ -298,6 +351,29 @@ impl Visibility {
                 show_all_btn,
                 hide_all_btn,
             ));
+
+        if self.load_failed {
+            section = section.child(
+                layout::action_row()
+                    .child(text(t("rune.connect_error")).role("alert").wrap())
+                    .child(
+                        layout::button(
+                            t("sessionList.loadError.retry"),
+                            false,
+                            move |s: &mut S| {
+                                access(s).visibility.retry_load();
+                            },
+                        )
+                        .key("provider-model-visibility-retry"),
+                    ),
+            );
+        } else if !self.loaded {
+            section = section.child(
+                text(t("rune.loading"))
+                    .text_role(TextRole::Small)
+                    .role("status"),
+            );
+        }
 
         if self.save_failed {
             section = section.child(chrome::palette::save_error(t(
@@ -327,7 +403,7 @@ impl Visibility {
                     &display_name,
                     &model.id,
                     checked,
-                    false,
+                    !interactive,
                     index == 0,
                     move |s: &mut S| access(s).visibility.toggle_model(&pid, &mid),
                 )
@@ -337,5 +413,55 @@ impl Visibility {
         }
 
         section
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visibility_blocks_writes_before_load_and_rolls_back_on_save_failure() {
+        let mut vis = Visibility::default();
+        vis.open("openai".into());
+
+        // Clicking before initial config load completes must NOT queue a destructive patch.
+        vis.toggle_model("openai", "gpt-4o");
+        assert!(vis.pending_patch.is_none());
+        assert!(vis.hidden.is_empty());
+
+        // Load error must NOT mark loaded or permit writes.
+        let (tx, rx) = bounded(1);
+        vis.flight = Some(rx);
+        tx.try_send(Reply::Loaded(Err("offline".into()))).unwrap();
+        let doc = json!({
+            "settings": {
+                "modelVisibility": {
+                    "openai": { "hiddenModelIds": ["gpt-3.5"] }
+                }
+            }
+        });
+        // Simulate receiving error directly through state transitions.
+        vis.flight = None;
+        vis.loaded = false;
+        vis.load_failed = true;
+        vis.toggle_model("openai", "gpt-4o");
+        assert!(vis.pending_patch.is_none());
+
+        // Successful load populates confirmed and optimistic state.
+        vis.apply_config(&doc);
+        assert!(vis.loaded);
+        assert!(!vis.load_failed);
+        assert!(vis.is_hidden("openai", "gpt-3.5"));
+
+        // Optimistic toggle followed by failed save must roll back to confirmed state.
+        vis.toggle_model("openai", "gpt-4o");
+        assert!(vis.is_hidden("openai", "gpt-4o"));
+        assert!(vis.pending_patch.is_some());
+        vis.rollback_failed_save();
+        assert!(vis.save_failed);
+        assert!(vis.pending_patch.is_none());
+        assert!(!vis.is_hidden("openai", "gpt-4o"));
+        assert!(vis.is_hidden("openai", "gpt-3.5"));
     }
 }

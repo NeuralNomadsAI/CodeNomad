@@ -157,7 +157,7 @@ pub(super) fn view<S: 'static>(
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_rfc3339_millis(stamp: &str) -> Option<u64> {
     let s = stamp.trim();
-    if s.len() < 20 {
+    if !s.is_ascii() || s.len() < 20 {
         return None;
     }
     let bytes = s.as_bytes();
@@ -272,4 +272,26 @@ fn expiry_time(stamp: &str) -> String {
         return crate::settings::stats::dates::date_time(millis, crate::strings::locale(), &zone);
     }
     stamp.to_owned()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::parse_rfc3339_millis;
+
+    #[test]
+    fn parse_rfc3339_millis_handles_valid_stamps_and_rejects_non_ascii_without_panicking() {
+        assert_eq!(parse_rfc3339_millis("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339_millis("2026-11-29T12:34:56.789Z"),
+            Some(1_795_955_696_789)
+        );
+        assert_eq!(
+            parse_rfc3339_millis("2026-11-29T13:34:56+01:00"),
+            Some(1_795_955_696_000)
+        );
+        // Multi-byte UTF-8 at byte index 18 or anywhere must return None, never panic.
+        assert_eq!(parse_rfc3339_millis("2026-11-29T12:34:5éZ"), None);
+        assert_eq!(parse_rfc3339_millis("éééééééééééééééééééé"), None);
+        assert_eq!(parse_rfc3339_millis("2026-11-29T12:34:56.1éZ"), None);
+    }
 }

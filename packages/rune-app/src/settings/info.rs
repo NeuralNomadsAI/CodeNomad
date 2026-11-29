@@ -188,9 +188,8 @@ impl Info {
 
         let update = shared.clone();
         let source = shared.clone();
-        #[cfg(not(target_arch = "wasm32"))]
-        let update_action_label = t("settings.info.updates.install");
-        #[cfg(target_arch = "wasm32")]
+        // Keep "Download update" while this action opens the release page in the browser;
+        // upgrade to "Install update" once in-place `platform::updater` installation is wired.
         let update_action_label = t("settings.info.updates.download");
         let update_actions = layout::action_row()
             .children(release.map(|release| {

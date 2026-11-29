@@ -307,10 +307,13 @@ impl SettingsPicker for SettingsSelect {
         let fill_width = self.fill || fill_stacked;
         let font = TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
 
+        let content_key = format!("{}-content", self.key);
         let mut trigger = row()
             .key(trigger_key.clone())
             .role("combobox")
             .label(name.clone())
+            .has_popup(rune::HasPopup::Listbox)
+            .controls(content_key.clone())
             .expanded(open)
             .disabled(self.disabled)
             .focusable(!self.disabled)
@@ -386,14 +389,22 @@ impl SettingsPicker for SettingsSelect {
             if let Some(toggle_key) = self.toggle_key.take() {
                 trigger = toggle_key(trigger, selected_key);
             }
-            if self.step_closed
-                && !open
-                && let Some(step) = self.step_key.take()
-            {
-                trigger = step(trigger, self.options.clone(), self.current.clone());
-            }
         }
-        let trigger = trigger.focus_ring(2.0, 2.0, kit.c.border_focus);
+        let mut root = trigger.focus_ring(2.0, 2.0, kit.c.border_focus);
+        // Rune replaces previous `on_key` handlers on the same element; attach closed-arrow
+        // stepping on a thin parent wrapper so `Alt+Down`/`Enter`/`Space` on `trigger` stay intact.
+        if !self.disabled
+            && self.step_closed
+            && !open
+            && let Some(step) = self.step_key.take()
+        {
+            let wrapper = if fill_width {
+                el().full_width().shrink().min_w(0.0).child(root)
+            } else {
+                el().w(self.width).child(root)
+            };
+            root = step(wrapper, self.options.clone(), self.current.clone());
+        }
 
         if open {
             let count = self.options.len();
@@ -457,7 +468,7 @@ impl SettingsPicker for SettingsSelect {
             }
             let min_menu_w = self.width.max(160.0);
             let mut popover = col()
-                .key(format!("{}-content", self.key))
+                .key(content_key)
                 .role("listbox")
                 .label(name)
                 .focus_group()
@@ -487,6 +498,6 @@ impl SettingsPicker for SettingsSelect {
             ));
         }
 
-        trigger
+        root
     }
 }

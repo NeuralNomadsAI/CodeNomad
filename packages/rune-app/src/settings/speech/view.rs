@@ -1,5 +1,7 @@
 //! View rendering for Preferences → Voice (Dictation, Playback & API credentials, Conversation).
-use super::{CapState, Direction, InfoTip, Picker, Speech, TextField, device::DeviceEngine};
+#[cfg(not(target_arch = "wasm32"))]
+use super::device::DeviceEngine;
+use super::{CapState, Direction, InfoTip, Picker, Speech, TextField};
 use crate::{
     settings::preferences::{Owner, Preferences, behavior::GeneralToggle},
     strings::t,
@@ -436,12 +438,6 @@ impl Speech {
                 _ => None,
             }
         });
-        let can_test_playback = self.loaded_capabilities().is_some_and(|c| {
-            c.available
-                && c.supports_tts
-                && c.tts_configured
-                && speech_playback_support(mode, format, c) == SpeechPlaybackSupport::Available
-        });
 
         let credentials_body = self.view_credentials_body(
             saved,
@@ -469,12 +465,13 @@ impl Speech {
             },
         )
         .key("speech-info-testPlayback");
+        // Disabled until Rune implements an audio playback path; info tip explains the test.
         let test_playback_row = layout::action_row()
             .child(
                 chrome::icon_label_action(
                     "volume",
                     t("settings.speech.testPlayback.action"),
-                    saving || !can_test_playback,
+                    true,
                     move |_: &mut S, _| {},
                 )
                 .key("speech-test-playback"),

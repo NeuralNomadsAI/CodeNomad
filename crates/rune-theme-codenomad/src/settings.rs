@@ -2328,7 +2328,6 @@ fn checkbox_box(checked: bool, disabled: bool) -> El {
     let accent = t.color("accent-primary");
     let mut box_el = el()
         .size(12.0, 12.0)
-        .radius(2.0)
         .center()
         .fill(if checked {
             accent
@@ -2579,23 +2578,23 @@ pub fn setting_switch<S: 'static>(
         t.color("surface-base")
     };
     let mut thumb = el()
-        .size(18.0, 18.0)
-        .radius(9.0)
+        .size(16.0, 16.0)
+        .radius(8.0)
         .fill(thumb_fill)
         .a11y_hidden();
     if !checked {
         thumb = thumb.border(1.0, t.color("border-base"));
     }
     let track = el()
-        .w(34.0)
-        .h(14.0)
-        .radius(7.0)
+        .w(26.0)
+        .h(10.0)
+        .radius(5.0)
         .fill(track_fill)
         .a11y_hidden();
     let thumb_slot = row()
-        .w(38.0)
-        .h(20.0)
-        .px(1.0)
+        .w(40.0)
+        .h(24.0)
+        .px(4.0)
         .center_y()
         .justify_end()
         .a11y_hidden();
@@ -2603,9 +2602,9 @@ pub fn setting_switch<S: 'static>(
         thumb_slot.child(thumb)
     } else {
         row()
-            .w(38.0)
-            .h(20.0)
-            .px(1.0)
+            .w(40.0)
+            .h(24.0)
+            .px(4.0)
             .center_y()
             .justify_start()
             .a11y_hidden()
@@ -2617,14 +2616,14 @@ pub fn setting_switch<S: 'static>(
         .checked(checked)
         .disabled(disabled)
         .focusable(!disabled)
-        .w(38.0)
-        .h(20.0)
+        .w(40.0)
+        .h(24.0)
         .cursor(if disabled {
             rune::Cursor::Default
         } else {
             rune::Cursor::Pointer
         })
-        .child(el().w(38.0).h(20.0).center().a11y_hidden().child(track))
+        .child(el().w(40.0).h(24.0).center().a11y_hidden().child(track))
         .child(thumb_overlay.absolute(0.0, 0.0))
         .motion(rune::Spring::NONE);
     if disabled {
@@ -2881,11 +2880,10 @@ pub fn memory_badge(label: &str, _warning: bool) -> El {
         .py(2.0)
         .radius(t.length(Length::ChipRadius).px())
         .fill(t.color("surface-inset"))
-        .border(1.0, t.color("border-base"))
         .child(
             text(label)
                 .text_role(TextRole::Small)
-                .color(t.color("text-secondary")),
+                .color(t.color("text-primary")),
         )
 }
 
@@ -4110,6 +4108,7 @@ fn stepping_picker_steps_while_closed_and_opens_with_alt_down() {
     });
     rt.frame(0.02);
     assert!(rt.state.open);
+    rt.update(|_, tx| assert_eq!(tx.focused(), Some("option0")));
 }
 
 #[test]
