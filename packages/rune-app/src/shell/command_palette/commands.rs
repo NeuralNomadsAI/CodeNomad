@@ -249,20 +249,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             !workspace_ready || launcher_pending,
         ));
     }
-    if s.screen
-        .launcher()
-        .is_some_and(|l| l.connection.is_some() && !l.authentication_required)
-    {
-        items.push(static_item(
-            "browse-directories",
-            t("directoryBrowser.goTo"),
-            None,
-            t("commands.newInstance.keywords"),
-            Category::Instance,
-            None,
-            !directory_browser::can_open(s),
-        ));
-    }
 
     // Session commands
     if project_open {
@@ -659,9 +645,6 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
                     directory_browser::open(s, None, tx);
                 }
             }
-        }
-        "browse-directories" => {
-            directory_browser::open(s, None, tx);
         }
         "new-session" => launcher::create_blank(s),
         "close-session" => {

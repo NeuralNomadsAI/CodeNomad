@@ -806,6 +806,7 @@ fn focus_ref(
     let _ = bridge.dispatch_tx(
         move |_s, tx| {
             tx.focus(focus_key, ring);
+            tx.request_urgent_frame();
             true
         },
         expires,
@@ -847,6 +848,7 @@ fn send_keys(
             for event in events {
                 tx.send_key(event);
             }
+            tx.request_urgent_frame();
             true
         },
         expires,

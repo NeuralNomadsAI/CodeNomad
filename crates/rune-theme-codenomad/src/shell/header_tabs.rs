@@ -2,7 +2,6 @@
 use super::ServiceDot;
 use crate::{Length, Space, TextRole, layout, tokens};
 use rune::{El, Icon, Tx, el, icon, row, text};
-use std::rc::Rc;
 
 const DIAL_SIZE: f32 = 22.0;
 const DIAL_DIAMETER: f32 = 18.0;
@@ -217,6 +216,16 @@ pub fn panel_tabs<S: 'static>(
     chosen: usize,
     activate: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
+    panel_tabs_in_direction(title, labels, chosen, false, activate)
+}
+
+pub fn panel_tabs_in_direction<S: 'static>(
+    title: &str,
+    labels: &[&str],
+    chosen: usize,
+    rtl: bool,
+    activate: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
     let t = tokens(layout::dark());
     let height = t.metric("tabActive", "height").px();
     let top_w = t.metric("tabActive", "borderTopWidth").px();
@@ -231,6 +240,7 @@ pub fn panel_tabs<S: 'static>(
     let ring_color = t.color("accent-primary");
     let ring_offset_color = t.color("surface-secondary");
     let label_font = t.text(TextRole::Body);
+    let tab_count = labels.len();
     row()
         .role("tablist")
         .label(title)
@@ -249,11 +259,10 @@ pub fn panel_tabs<S: 'static>(
             } else {
                 "tab-inactive-text"
             });
-            let activate = activate.clone();
-            let action = Rc::new(move |s: &mut S, tx: &mut Tx| activate(s, index, tx));
-            let press = action.clone();
-            let space = action.clone();
+            let activate_click = activate.clone();
+            let activate_key = activate.clone();
             let key = format!("right-panel-tab-{index}");
+            let press_key = key.clone();
             // Pass logical [top, end, bottom, start]; Rune's mirror_visual flips left/right in RTL.
             let tab = row()
                 .key(key.clone())
@@ -261,7 +270,7 @@ pub fn panel_tabs<S: 'static>(
                 .label(label)
                 .focusable(true)
                 .focus_selected(active)
-                .position_in_set(index + 1, labels.len())
+                .position_in_set(index + 1, tab_count)
                 .h(height)
                 .px(pad_x)
                 .center()
@@ -280,18 +289,52 @@ pub fn panel_tabs<S: 'static>(
                 .border_layout()
                 .no_focus_ring()
                 .focus_ring_for(key.clone(), ring_width, ring_offset, ring_color)
-                .on_press_tx(move |s, tx| press(s, tx))
+                .on_press_tx(move |s, tx| {
+                    activate_click(s, index, tx);
+                    tx.focus(press_key.clone(), false);
+                })
                 .on_key(move |s, event, tx| {
                     if event.mods != rune::Mods::default() {
                         return false;
                     }
                     match event.key {
                         rune::Key::Enter => {
-                            action(s, tx);
+                            activate_key(s, index, tx);
                             true
                         }
                         rune::Key::Text(ref value) if value == " " => {
-                            space(s, tx);
+                            activate_key(s, index, tx);
+                            true
+                        }
+                        rune::Key::Left if tab_count > 1 => {
+                            let target = if rtl {
+                                (index + 1) % tab_count
+                            } else {
+                                (index + tab_count - 1) % tab_count
+                            };
+                            activate_key(s, target, tx);
+                            tx.focus(format!("right-panel-tab-{target}"), true);
+                            true
+                        }
+                        rune::Key::Right if tab_count > 1 => {
+                            let target = if rtl {
+                                (index + tab_count - 1) % tab_count
+                            } else {
+                                (index + 1) % tab_count
+                            };
+                            activate_key(s, target, tx);
+                            tx.focus(format!("right-panel-tab-{target}"), true);
+                            true
+                        }
+                        rune::Key::Home if tab_count > 0 => {
+                            activate_key(s, 0, tx);
+                            tx.focus("right-panel-tab-0", true);
+                            true
+                        }
+                        rune::Key::End if tab_count > 0 => {
+                            let last = tab_count - 1;
+                            activate_key(s, last, tx);
+                            tx.focus(format!("right-panel-tab-{last}"), true);
                             true
                         }
                         _ => false,

@@ -510,24 +510,26 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             if let Some(cursor) = &page.cursor {
                 let cursor = cursor.clone();
                 frame = frame.child(
-                    layout::button_tx(
-                        t(if model.ranked {
-                            "history.furtherBack"
-                        } else {
-                            "history.more"
-                        }),
-                        pending,
-                        screen::action_tx(&s.input_scope, move |s, tx| {
-                            super::clear_selection(s);
-                            let model = state(s);
-                            model.auto_placed = None;
-                            model.cursor = Some(cursor.clone());
-                            model.run();
-                            tx.scroll_to_y(RESULTS, 0.);
-                            tx.scroll_to_y(BODY, 0.);
-                        }),
-                    )
-                    .key("history-search-more"),
+                    layout::action_row().child(
+                        layout::button_tx(
+                            t(if model.ranked {
+                                "history.furtherBack"
+                            } else {
+                                "history.more"
+                            }),
+                            pending,
+                            screen::action_tx(&s.input_scope, move |s, tx| {
+                                super::clear_selection(s);
+                                let model = state(s);
+                                model.auto_placed = None;
+                                model.cursor = Some(cursor.clone());
+                                model.run();
+                                tx.scroll_to_y(RESULTS, 0.);
+                                tx.scroll_to_y(BODY, 0.);
+                            }),
+                        )
+                        .key("history-search-more"),
+                    ),
                 );
             }
             if page.hits.is_empty() && !pending && !model.error {

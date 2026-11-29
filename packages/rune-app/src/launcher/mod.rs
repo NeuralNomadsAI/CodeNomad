@@ -109,17 +109,11 @@ impl VersionMeta {
         };
         let ui_source = non_empty(&value["ui"]["source"])
             .filter(|source| !source.eq_ignore_ascii_case("missing"));
-        let update = non_empty(&value["update"]["version"])
-            .zip(
-                non_empty(&value["update"]["url"])
-                    .and_then(|url| codenomad_client::settings::info::release_link(&url)),
-            )
-            .map(|(version, url)| UpdateOffer { version, url });
+        // `/api/meta` reports original Tauri CodeNomad GitHub releases (`update`, `latestRelease`);
+        // ignore them in Rune until `platform::updater` (`latest-rune.json`) is wired.
+        let update = None;
         let update_feed = non_empty(&value["updateFeed"]);
-        let update_pending = update_feed
-            .as_deref()
-            .is_some_and(|feed| feed.eq_ignore_ascii_case("preview"))
-            && value.get("update").is_none();
+        let update_pending = false;
         let local = value
             .get("localRequest")
             .and_then(serde_json::Value::as_bool);

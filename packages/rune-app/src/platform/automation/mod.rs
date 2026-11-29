@@ -34,6 +34,8 @@ use std::{
 
 const MAIN_WINDOW_ID: &str = "main";
 const SNAPSHOT_WAIT_TIMEOUT: Duration = Duration::from_millis(600);
+const COVERED_DRAW_RETRY_BUDGET: Duration = Duration::from_millis(1_500);
+const MAX_STALE_FRAME_ATTEMPTS: usize = 3;
 const FRESH_REDRAW_GRACE: Duration = Duration::from_millis(40);
 const UI_DISPATCH_TIMEOUT: Duration = Duration::from_millis(600);
 const LIVE_ACTION_TIMEOUT: Duration = Duration::from_millis(2_500);
@@ -962,19 +964,12 @@ impl AutomationBridge {
             }
         }
         let _demand = DemandGuard::new(self);
+        let has_dispatcher = self.dispatcher().is_some();
         let before_gen = self
             .sync_ui_turn(expires, cancelled)
             .unwrap_or_else(|| self.frame_generation());
-        let wait_limit = expires
-            .min(Instant::now() + SNAPSHOT_WAIT_TIMEOUT)
-            .saturating_duration_since(Instant::now());
-        if !wait_limit.is_zero() {
-            let _ = self.wait_for_frame_change(before_gen, wait_limit, cancelled);
-        }
-        let (tree, stale) = {
-            let guard = lock_recover(&self.frame);
-            (guard.tree.clone(), guard.stale)
-        };
+        let (tree, stale, _retried) =
+            self.wait_for_fresh_frame_with_retry(before_gen, has_dispatcher, expires, cancelled);
         if stale {
             return Err(if cancelled() || Instant::now() >= expires {
                 SnapshotRequestError::Expired
@@ -989,6 +984,51 @@ impl AutomationBridge {
                 SnapshotRequestError::NoFrame
             }
         })
+    }
+
+    fn wait_for_fresh_frame_with_retry(
+        &self,
+        mut before_gen: u64,
+        has_dispatcher: bool,
+        expires: Instant,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> (Option<Arc<CapturedTree>>, bool, bool) {
+        let max_attempts = if has_dispatcher {
+            MAX_STALE_FRAME_ATTEMPTS
+        } else {
+            1
+        };
+        let budget = expires.min(Instant::now() + COVERED_DRAW_RETRY_BUDGET);
+        let mut retried = false;
+        for attempt in 0..max_attempts {
+            if attempt > 0 {
+                if cancelled() || Instant::now() >= budget {
+                    break;
+                }
+                retried = true;
+                before_gen = self
+                    .sync_ui_turn(budget, cancelled)
+                    .unwrap_or_else(|| self.frame_generation());
+            }
+            let wait_limit = budget
+                .min(Instant::now() + SNAPSHOT_WAIT_TIMEOUT)
+                .saturating_duration_since(Instant::now());
+            if !wait_limit.is_zero() {
+                let _ = self.wait_for_frame_change(before_gen, wait_limit, cancelled);
+            }
+            let (tree, stale) = {
+                let guard = lock_recover(&self.frame);
+                (guard.tree.clone(), guard.stale)
+            };
+            if !stale && tree.is_some() {
+                return (tree, false, retried);
+            }
+            if !has_dispatcher || cancelled() || Instant::now() >= budget {
+                return (tree, stale, retried);
+            }
+        }
+        let guard = lock_recover(&self.frame);
+        (guard.tree.clone(), guard.stale, retried)
     }
 
     pub(super) fn lookup_live_ref(
@@ -1222,6 +1262,7 @@ impl AutomationBridge {
 
         // Clone the dispatcher before branching so `self.window` is never held across the UI wait.
         let dispatcher = self.dispatcher();
+        let has_dispatcher = dispatcher.is_some();
         let (context, before_gen) = if let Some(dispatcher) = dispatcher {
             let (tx, rx) = mpsc::sync_channel(1);
             let state = Arc::new(AtomicU8::new(TASK_PENDING));
@@ -1290,21 +1331,29 @@ impl AutomationBridge {
             let guard = lock_recover(&self.frame);
             guard.stale || guard.tree.is_none()
         };
-        let grace = if needs_fresh_draw {
-            SNAPSHOT_WAIT_TIMEOUT
+        let (tree, stale, retried) = if needs_fresh_draw {
+            self.wait_for_fresh_frame_with_retry(before_gen, has_dispatcher, expires, cancelled)
         } else {
-            FRESH_REDRAW_GRACE
-        };
-        let wait_limit = expires
-            .min(Instant::now() + grace)
-            .saturating_duration_since(Instant::now());
-        if !wait_limit.is_zero() {
-            let _ = self.wait_for_frame_change(before_gen, wait_limit, cancelled);
-        }
-
-        let (tree, stale) = {
-            let guard = lock_recover(&self.frame);
-            (guard.tree.clone(), guard.stale)
+            let wait_limit = expires
+                .min(Instant::now() + FRESH_REDRAW_GRACE)
+                .saturating_duration_since(Instant::now());
+            if !wait_limit.is_zero() {
+                let _ = self.wait_for_frame_change(before_gen, wait_limit, cancelled);
+            }
+            let (tree, stale) = {
+                let guard = lock_recover(&self.frame);
+                (guard.tree.clone(), guard.stale)
+            };
+            if stale || tree.is_none() {
+                self.wait_for_fresh_frame_with_retry(
+                    self.frame_generation(),
+                    has_dispatcher,
+                    expires,
+                    cancelled,
+                )
+            } else {
+                (tree, stale, false)
+            }
         };
         if stale {
             return Err(if cancelled() || Instant::now() >= expires {
@@ -1319,6 +1368,12 @@ impl AutomationBridge {
             } else {
                 SnapshotRequestError::NoFrame
             });
+        };
+        let context = if retried {
+            self.read_context(session_id, expires, cancelled)
+                .unwrap_or(context)
+        } else {
+            context
         };
 
         Ok(FreshSnapshot {

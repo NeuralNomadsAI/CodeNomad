@@ -1719,3 +1719,69 @@ fn concurrent_type_actions_serialize_across_two_live_text_inputs() {
         "\"NeverAppears\" did not appear within 250 ms"
     );
 }
+
+#[test]
+fn covered_window_inspect_retries_transparently_until_covered_draw_publishes() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct DelayedCoveredDispatcher {
+        bridge: Arc<AutomationBridge>,
+        dispatches: AtomicUsize,
+        publish_on_dispatch: usize,
+    }
+
+    impl WindowDispatcher for DelayedCoveredDispatcher {
+        fn dispatch(&self, f: UiTask) -> bool {
+            let count = self.dispatches.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut state = crate::init();
+            let mut tx = rune::Tx::default();
+            let _ = f(&mut state, &mut tx);
+            if count >= self.publish_on_dispatch {
+                self.bridge.publish_accessibility_json(&json!({
+                    "role": "window",
+                    "children": [{ "role": "label", "name": "Recovered while covered" }]
+                }));
+            }
+            true
+        }
+    }
+
+    let bridge = Arc::new(AutomationBridge::default());
+    let identity = test_identity();
+    bridge.mark_ready("win-cov-1".into(), "doc-cov-1".into());
+    bridge.publish_accessibility_json(&json!({
+        "role": "window",
+        "children": [{ "role": "label", "name": "Initial frame" }]
+    }));
+    bridge.mark_frame_stale();
+
+    let dispatcher = Arc::new(DelayedCoveredDispatcher {
+        bridge: bridge.clone(),
+        dispatches: AtomicUsize::new(0),
+        publish_on_dispatch: 2,
+    });
+    bridge.set_dispatcher(dispatcher.clone());
+
+    let inspected = bridge.handle_request(
+        "developer.execute",
+        &json!({
+            "runId": "run-test-1",
+            "windowId": "main",
+            "windowInstance": "win-cov-1",
+            "command": { "action": "inspect" }
+        }),
+        &identity,
+        future(),
+        &never_cancelled,
+    );
+    assert!(
+        inspected["snapshot"]
+            .as_str()
+            .is_some_and(|s| s.contains("Recovered while covered")),
+        "first inspect on a covered window must retry transparently and succeed once the covered draw lands: {inspected}"
+    );
+    assert!(
+        dispatcher.dispatches.load(Ordering::SeqCst) >= 2,
+        "inspect must request a retry frame after the first covered draw misses"
+    );
+}

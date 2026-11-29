@@ -1925,12 +1925,7 @@ pub fn remote_header(title: &str, subtitle: &str, scope_badge: El, refresh: El) 
                         .shrink()
                         .min_w(0.0)
                         .separate(Space::Xxs)
-                        .child(
-                            text(title)
-                                .text_role(TextRole::Title)
-                                .role("heading")
-                                .wrap(),
-                        )
+                        .child(card_title(title))
                         .child(
                             text(subtitle)
                                 .text_role(TextRole::Small)
@@ -2025,12 +2020,7 @@ pub fn heading_with_icon(icon_key: &str, title: &str) -> El {
                 .color(t.color("text-muted"))
                 .a11y_hidden(),
         )
-        .child(
-            text(title)
-                .text_role(TextRole::Title)
-                .role("heading")
-                .wrap(),
-        )
+        .child(card_title(title))
 }
 
 pub fn text_link_button<S: 'static>(
@@ -2813,7 +2803,7 @@ pub fn color_scheme(
     col()
         .full_width()
         .separate(Space::Sm)
-        .child(text(title).role("heading").text_role(TextRole::Title))
+        .child(card_title(title))
         .child(
             row()
                 .full_width()
@@ -2876,15 +2866,22 @@ pub fn startup_state_card_with_profiles(
 /// Sober pill chip badge for memory status counts matching Solid `.agent-memory-badge` (`PR20`).
 pub fn memory_badge(label: &str, _warning: bool) -> El {
     let t = tokens(layout::dark());
-    el().px(7.0)
+    let style = rune::TextStyle::new(11.2, t.number("font-weight-medium").px()).lh(14.0);
+    el().px(6.0)
         .py(2.0)
         .radius(t.length(Length::ChipRadius).px())
         .fill(t.color("surface-inset"))
-        .child(
-            text(label)
-                .text_role(TextRole::Small)
-                .color(t.color("text-primary")),
-        )
+        .child(text(label).font(style).color(t.color("text-primary")))
+}
+
+/// Inline Tidy button + info icon group sized to content so it stays on the same toolbar row
+/// as the scope selector and wraps cleanly on narrow widths (`PR20`, matching Solid `.agent-memory-tidy`).
+pub fn memory_tidy_group(button: El, info: El) -> El {
+    row()
+        .center_y()
+        .separate(Space::Sm)
+        .child(button)
+        .child(info)
 }
 
 /// Memory toolbar: scope selector on the left, Tidy button + info icon aligned to the right (`PR20`).
@@ -3358,13 +3355,11 @@ pub fn disclosure_with_badges<S: 'static>(
     if !open {
         arrow = arrow.mirror_in_rtl();
     }
-    let mut trigger_inner = row()
+    let label_group = row()
         .shrink()
         .min_w(0.0)
-        .flex_wrap()
         .center_y()
         .separate(Space::Xs)
-        .a11y_hidden()
         .child(el().size(16.0, 16.0).center().child(arrow))
         .child(
             text(visible_label)
@@ -3373,8 +3368,25 @@ pub fn disclosure_with_badges<S: 'static>(
                 .shrink()
                 .wrap(),
         );
-    for &(badge_label, warning) in badges {
-        trigger_inner = trigger_inner.child(memory_badge(badge_label, warning));
+    let mut trigger_inner = row()
+        .shrink()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .separate(Space::Sm)
+        .a11y_hidden()
+        .child(label_group);
+    if !badges.is_empty() {
+        let mut badge_group = row()
+            .shrink()
+            .min_w(0.0)
+            .flex_wrap()
+            .center_y()
+            .separate(Space::Xs);
+        for &(badge_label, warning) in badges {
+            badge_group = badge_group.child(memory_badge(badge_label, warning));
+        }
+        trigger_inner = trigger_inner.child(badge_group);
     }
     let trigger = row()
         .key("trigger")

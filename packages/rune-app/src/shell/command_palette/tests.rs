@@ -978,4 +978,9 @@ fn instance_commands_expose_solid_descriptions_and_match_by_description() {
             .any(|item| item.id == "new-temporary-instance"),
         "substring filtering must match new-temporary-instance by its Solid description"
     );
+    let all_items = strings::with_locale("en", || commands::collect(&s));
+    assert!(
+        all_items.iter().all(|item| item.id != "browse-directories"),
+        "SH31: browse-directories must not be registered in command palette"
+    );
 }

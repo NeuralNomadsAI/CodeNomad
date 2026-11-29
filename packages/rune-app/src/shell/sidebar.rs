@@ -764,6 +764,7 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
     let mut emitted = HashSet::new();
     let mut rows = Vec::with_capacity(favorites.len() + others.len());
     for row in favorites.into_iter().chain(others) {
+        let root_archived = session_actions::is_archived(s, &row.id);
         push_tree_node(
             s,
             backend,
@@ -772,7 +773,7 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
             row.title.clone(),
             0,
             false,
-            false,
+            root_archived,
             selected_id,
             &filter,
             remote_search,
@@ -1190,7 +1191,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 title,
                 selected,
                 reveal_actions,
-                disabled,
+                navigation_blocked,
                 i + 1 == count,
                 entry.is_subsession,
                 compact_actions,
@@ -1204,6 +1205,10 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     overflow_trigger,
                 },
                 screen::action_tx(&s.input_scope, move |s, tx| {
+                    tx.focus(format!("session-{id}"), tx.focus_visible());
+                    if s.screen.launcher().is_some_and(|l| l.pending) {
+                        return;
+                    }
                     launcher::choose(s, id.clone(), tx)
                 }),
             )
@@ -3261,6 +3266,8 @@ mod visual_parity_tests {
         });
 
         let mut state = ready_project_state();
+        crate::settings::fixture_config(&mut state, &addr, serde_json::json!({}));
+        crate::settings::fixture_state(&mut state, serde_json::json!({}));
         let backend = crate::backend::Backend::unauthenticated(&addr).unwrap();
         {
             let l = state.screen.launcher_mut().unwrap();
@@ -3411,6 +3418,26 @@ mod visual_parity_tests {
                     .as_deref()
                     .is_some_and(|k| k.starts_with("session-favorite-"))),
             "clicking Working session row must NEVER move focus to Remove from favorites"
+        );
+        assert!(
+            !rt.elements().iter().any(|el| el.focused
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("session-actions-"))),
+            "clicking Working session row must NEVER bounce focus onto More actions trigger"
+        );
+        let focused_keys: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|el| el.focused)
+            .map(|el| (el.key, el.role, el.path))
+            .collect();
+        assert!(
+            focused_keys
+                .iter()
+                .any(|(key, _, _)| key.as_deref() == Some("session-rune-android")),
+            "clicking Working session row must keep focus on the clicked session row while switching, got focused={focused_keys:?}"
         );
         // Clicking the non-clearable Working status badge itself also selects the session (matching Solid).
         rt.update(|s, _| {

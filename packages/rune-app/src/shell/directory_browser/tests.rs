@@ -467,7 +467,7 @@ fn confirming_already_open_folder_switches_to_existing_tab() {
 }
 
 #[test]
-fn command_palette_browse_directories_opens_dialog_and_restores_focus() {
+fn directory_browser_is_absent_from_command_palette_and_restores_focus_on_escape() {
     let base = spawn_filesystem_server(|_| {
         fs_reply("/work", Some("/"), Some("/work"), "absolute", json!([]))
     });
@@ -478,9 +478,22 @@ fn command_palette_browse_directories_opens_dialog_and_restores_focus() {
         s.command_palette.query_for_test("Go to a folder");
     });
     settle(&mut rt);
-    click(&mut rt, "command-palette-item-browse-directories");
+    assert!(
+        rt.find("command-palette-item-browse-directories").is_none(),
+        "SH31: Rune-only browse-directories entry must not appear in command palette"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+
+    rt.update(|s, tx| {
+        assert!(open_with_return_focus(
+            s,
+            None,
+            Some("command-palette-toggle".into()),
+            tx
+        ));
+    });
+    settle(&mut rt);
     assert!(is_open(&rt.state));
-    assert!(!shell::command_palette::is_open(&rt.state));
 
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!is_open(&rt.state));

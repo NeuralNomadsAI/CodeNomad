@@ -441,3 +441,55 @@ fn failed_refresh_surfaces_error_alongside_stale_rows_and_offline_clears_loading
         assert!(find_a11y_node(&a11y, "background-shell-row-sh_stale").is_some());
     });
 }
+
+#[test]
+fn st20_multiline_background_shell_command_flattens_to_single_line_row_preserving_tooltip() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_multi".into();
+        backend.session_directory = Some("/repo".into());
+
+        let mut s = crate::init();
+        s.show_chat();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.show(true);
+        let multiline = "pwsh -Command '\nWrite-Host line1\nWrite-Host line2\nWrite-Host line3\n'";
+        s.status_services.background_shells.items =
+            vec![sample_shell("sh_multi", multiline, "running")];
+
+        let mut rt = Runtime::new(s, render_shells, (320.0, 640.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let elements = rt.elements();
+        let btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("background-shell-open-sh_multi"))
+            .expect("background shell button mounted");
+        assert!(
+            btn.rect[3] <= 28.5,
+            "ST20: multi-line shell command row must stay single-line (28px), got {:?}",
+            btn.rect
+        );
+        let prefix = format!("{}/", btn.path);
+        let row_texts: Vec<&str> = elements
+            .iter()
+            .filter(|el| el.path.starts_with(&prefix))
+            .filter_map(|el| el.text.as_deref())
+            .collect();
+        assert!(
+            row_texts
+                .iter()
+                .all(|text| !text.contains('\n') && !text.contains('\r')),
+            "ST20: visible row text must flatten newlines onto 1 line: {row_texts:?}"
+        );
+        assert!(
+            btn.help
+                .as_deref()
+                .is_some_and(|tip| tip.contains("Write-Host line1\nWrite-Host line2")),
+            "ST20: hover tooltip must preserve the full multi-line command: {:?}",
+            btn.help
+        );
+    });
+}

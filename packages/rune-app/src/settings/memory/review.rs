@@ -915,21 +915,18 @@ impl Review {
             .separate(Space::Sm)
             .child(chrome::memory_toolbar(
                 scope_picker,
-                layout::action_row()
-                    .child(
-                        chrome::secondary_action(
-                            tidy_label,
-                            setting_busy || !self.can_tidy(project),
-                            move |s| tidy(s, Action::Tidy),
-                        )
-                        .key("memory-tidy-button"),
+                chrome::memory_tidy_group(
+                    chrome::secondary_action(
+                        tidy_label,
+                        setting_busy || !self.can_tidy(project),
+                        move |s| tidy(s, Action::Tidy),
                     )
-                    .child(
-                        chrome::info_tip(tidy_label, tidy_info, self.tidy_help_open, move |s| {
-                            toggle_tidy_help(s, Action::ToggleTidyHelp)
-                        })
-                        .key("memory-tidy-info"),
-                    ),
+                    .key("memory-tidy-button"),
+                    chrome::info_tip(tidy_label, tidy_info, self.tidy_help_open, move |s| {
+                        toggle_tidy_help(s, Action::ToggleTidyHelp)
+                    })
+                    .key("memory-tidy-info"),
+                ),
             ))
             .children(
                 (self.tidy_state[scope_slot(scope)] == TidyState::Failed)

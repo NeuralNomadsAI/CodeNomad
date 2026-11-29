@@ -240,13 +240,15 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         .map(right_panel_customize::tab_label)
         .collect();
     let tabs_for_click = visible_tabs.clone();
-    let picker = shell::panel_tabs(
+    let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
+    let picker = shell::panel_tabs_in_direction(
         t("instanceShell.rightPanel.tabs.ariaLabel"),
         &tab_labels,
         visible_tabs
             .iter()
             .position(|tab| *tab == active_tab)
             .unwrap_or(0),
+        rtl,
         {
             let owner = s.input_scope.clone();
             move |s: &mut State, index, tx: &mut Tx| {
