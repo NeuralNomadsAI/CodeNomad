@@ -1,6 +1,6 @@
 //! Session sidebar header, row actions, and session rename/delete dialogs aligned with Solid `session-list.tsx`.
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole, attachment, kit,
     layout::{self, Layout, enter_action},
     shell::icons,
     tokens,
@@ -207,8 +207,9 @@ pub fn favorite_indicator(key: &str) -> El {
 /// Muted uppercase small-caps section heading matching `.session-sidebar-title`.
 pub fn title(label: &str) -> El {
     let t = tokens(layout::dark());
-    let base = t.text(TextRole::Small);
-    let font = TextStyle::new(base.size, 600.0).lh(base.line_height);
+    let size = t.number("font-size-sm").px();
+    let line = t.number("line-height-tight").px();
+    let font = TextStyle::new(size, t.number("font-weight-semibold").px()).lh(size * line);
     text(label.to_uppercase())
         .font(font)
         .color(t.color("text-muted").alpha(0.6))
@@ -320,6 +321,7 @@ pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
         )
 }
 
+#[derive(Default)]
 pub struct SessionRowSlots {
     pub depth: usize,
     pub expander: Option<El>,
@@ -327,6 +329,99 @@ pub struct SessionRowSlots {
     pub favorite_pin: Option<El>,
     pub inline_actions: Vec<El>,
     pub overflow_trigger: Option<El>,
+}
+
+pub fn infer_status_tone(label: &str) -> attachment::SessionStatusTone {
+    use crate::catalogue::{SUPPORTED_LOCALES, message, render_locale};
+    use attachment::SessionStatusTone;
+    use std::{collections::HashMap, sync::OnceLock};
+
+    const KEYS: [(&str, SessionStatusTone); 10] = [
+        ("sessionList.status.working", SessionStatusTone::Working),
+        ("instanceTab.status.working", SessionStatusTone::Working),
+        (
+            "sessionList.status.needsPermission",
+            SessionStatusTone::Permission,
+        ),
+        (
+            "sessionList.status.needsInput",
+            SessionStatusTone::Permission,
+        ),
+        (
+            "instanceTab.status.permission",
+            SessionStatusTone::Permission,
+        ),
+        ("sessionList.status.retrying", SessionStatusTone::Retrying),
+        (
+            "sessionList.status.compacting",
+            SessionStatusTone::Compacting,
+        ),
+        (
+            "instanceTab.status.compacting",
+            SessionStatusTone::Compacting,
+        ),
+        ("sessionList.status.idle", SessionStatusTone::Idle),
+        ("instanceTab.status.idle", SessionStatusTone::Idle),
+    ];
+
+    let active_locale = render_locale(|| "en");
+    for (key, tone) in KEYS {
+        if message(active_locale, key) == Some(label) {
+            return tone;
+        }
+    }
+    static ALL_LOCALES: OnceLock<HashMap<&'static str, SessionStatusTone>> = OnceLock::new();
+    let table = ALL_LOCALES.get_or_init(|| {
+        let mut map = HashMap::new();
+        for &locale in SUPPORTED_LOCALES {
+            for (key, tone) in KEYS {
+                if let Some(value) = message(locale, key) {
+                    map.entry(value).or_insert(tone);
+                }
+            }
+        }
+        map
+    });
+    table
+        .get(label)
+        .copied()
+        .unwrap_or(SessionStatusTone::Neutral)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn session_row_with_tone<S: 'static>(
+    row_key: &str,
+    title: &str,
+    selected: bool,
+    reveal_actions: bool,
+    disabled: bool,
+    is_last: bool,
+    is_subsession: bool,
+    comfortable: bool,
+    status_badge: Option<(attachment::SessionStatusTone, &'static str, String)>,
+    inline_actions: Vec<El>,
+    overflow_trigger: Option<El>,
+    select: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    session_row(
+        row_key,
+        title,
+        selected,
+        reveal_actions,
+        disabled,
+        is_last,
+        is_subsession,
+        comfortable,
+        SessionRowSlots {
+            status_pill: status_badge.map(|(tone, status, badge_key)| {
+                (attachment::session_status_badge(tone, status).key(badge_key), status)
+            }),
+            inline_actions,
+            overflow_trigger,
+            ..SessionRowSlots::default()
+        },
+        select,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -407,7 +502,7 @@ pub fn session_row<S: 'static>(
         .child(icon_el)
         .child(
             text(title)
-                .font(t.text(TextRole::Small))
+                .font(t.text(TextRole::UiSmall))
                 .color(ink)
                 .truncate()
                 .min_w(0.0)

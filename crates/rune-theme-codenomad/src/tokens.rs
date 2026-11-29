@@ -43,10 +43,13 @@ pub enum TextRole {
     Button,
     SecondaryButton,
     Small,
+    Caption,
+    UiSmall,
     Label,
     Title,
     Heading,
     Mono,
+    MonoSmall,
 }
 #[derive(Clone, Copy)]
 pub enum MotionRole {
@@ -67,6 +70,14 @@ impl Tokens {
     }
     pub fn color(&self, name: &str) -> Color {
         theme(self.dark).color(name)
+    }
+    /// Active `.icon-toggle` rest fill (`icon-toggle-active-bg`, ~44%) and Rune hover overlay
+    /// composited over it so the effective hovered alpha matches Solid's 56% target.
+    pub(crate) fn icon_toggle_active_fills(&self) -> (Color, Color) {
+        let active_bg = self.color("icon-toggle-active-bg");
+        let hover_overlay =
+            ((0.56 - active_bg.a).max(0.0) / (1.0 - active_bg.a).max(1e-6)).clamp(0.0, 1.0);
+        (active_bg, active_bg.alpha(hover_overlay))
     }
     pub fn number(&self, name: &str) -> Dimension {
         Dimension(
@@ -138,12 +149,19 @@ impl Tokens {
         }
         let size = self
             .number(match role {
-                TextRole::Small => "font-size-xs",
+                TextRole::Small | TextRole::Caption => "font-size-xs",
+                TextRole::UiSmall | TextRole::MonoSmall => "font-size-sm",
                 TextRole::Heading => "font-size-lg",
                 _ => "font-size-base",
             })
             .px();
-        let weight = self.number("font-weight-regular").px();
+        let weight = self
+            .number(if matches!(role, TextRole::Heading) {
+                "font-weight-semibold"
+            } else {
+                "font-weight-regular"
+            })
+            .px();
         let line = self
             .number(if matches!(role, TextRole::Heading) {
                 "line-height-tight"
@@ -152,11 +170,25 @@ impl Tokens {
             })
             .px();
         let style = TextStyle::new(size, weight).lh(size * line);
-        if matches!(role, TextRole::Mono) {
+        if matches!(role, TextRole::Mono | TextRole::MonoSmall) {
             style.mono()
         } else {
             style
         }
+    }
+    pub fn shadows(&self, name: &str) -> Vec<rune::Shadow> {
+        let css = if let Some(palette) = crate::palettes::active(self.dark) {
+            palette.shadow(name)
+        } else if crate::layout::source_palette() {
+            document()["product"][self.mode()]["shadows"][name]
+                .as_str()
+                .unwrap_or_else(|| panic!("No generated product shadow {name}"))
+        } else {
+            document()["shadows"][self.mode()][name]
+                .as_str()
+                .unwrap_or_else(|| panic!("No generated CSS shadow {name}"))
+        };
+        rune_kit::css::box_shadows(css, |color| color)
     }
     pub fn duration_seconds(&self, role: MotionRole) -> f32 {
         let raw = self.metric_string(

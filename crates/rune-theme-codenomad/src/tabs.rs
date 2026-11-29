@@ -128,11 +128,7 @@ fn bar_button_state<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let (fill, hover) = if active {
-        let tint = t
-            .color("accent-primary")
-            .mix(t.color("text-on-accent"), 0.2)
-            .mix(t.color("surface-base"), 0.1);
-        (tint.alpha(0.44), tint.alpha(0.56))
+        t.icon_toggle_active_fills()
     } else {
         (t.color("new-tab-bg"), t.color("new-tab-hover-bg"))
     };

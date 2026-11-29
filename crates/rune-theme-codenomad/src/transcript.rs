@@ -749,7 +749,7 @@ pub fn message_header(
     } else {
         (&timeline_icons::BOT, t.color("message-assistant-border"))
     };
-    let mut speaker_style = t.text(TextRole::Small);
+    let mut speaker_style = t.text(TextRole::UiSmall);
     speaker_style.weight = t.number("font-weight-semibold").px();
     let left = row()
         .grow(1.0)
@@ -779,7 +779,7 @@ pub fn message_header(
 
 pub fn message_card(key: String, is_user: bool, header: El) -> El {
     let t = tokens(dark());
-    col()
+    let card = col()
         .key(key)
         .w_full()
         .fill(t.color(if is_user {
@@ -787,9 +787,13 @@ pub fn message_card(key: String, is_user: bool, header: El) -> El {
         } else {
             "message-assistant-bg"
         }))
-        .padding(t.space(Space::Md).px())
-        .gap(t.space(Space::Sm).px())
-        .child(header)
+        .gap(t.space(Space::Sm).px());
+    let card = if is_user {
+        card.padding(t.space(Space::Md).px())
+    } else {
+        card.py(9.6).pl(10.4).pr(t.space(Space::Md).px())
+    };
+    card.child(header)
 }
 
 pub fn scroll_button<S: 'static>(
@@ -799,34 +803,38 @@ pub fn scroll_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(dark());
+    let dark = dark();
+    let t = tokens(dark);
     let (outline, offset) = focus_outline();
     let glyph = if up { &shell_icons::UP } else { &ARROW_DOWN };
     let action = Rc::new(press);
     let on_press = action.clone();
-    let button = row()
-        .key(key)
-        .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
-        .center()
-        .radius(SCROLL_BUTTON_RADIUS)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .hover(t.color("surface-hover"))
-        .focus_ring(outline, offset, t.color("focus-ring-color"))
-        .role("button")
-        .label(label)
-        .help(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .child(
-            icon(glyph, SCROLL_ICON_SIZE)
-                .color(t.color(if disabled {
-                    "text-muted"
-                } else {
-                    "accent-primary"
-                }))
-                .a11y_hidden(),
-        );
+    let button = crate::kit(dark).elevate(
+        row()
+            .key(key)
+            .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
+            .center()
+            .radius(SCROLL_BUTTON_RADIUS)
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base"))
+            .hover(t.color("surface-hover"))
+            .focus_ring(outline, offset, t.color("focus-ring-color"))
+            .role("button")
+            .label(label)
+            .help(label)
+            .disabled(disabled)
+            .focusable(!disabled)
+            .child(
+                icon(glyph, SCROLL_ICON_SIZE)
+                    .color(t.color(if disabled {
+                        "text-muted"
+                    } else {
+                        "accent-primary"
+                    }))
+                    .a11y_hidden(),
+            ),
+        &t.shadows("scroll-elevation-shadow"),
+    );
     if disabled {
         button
     } else {

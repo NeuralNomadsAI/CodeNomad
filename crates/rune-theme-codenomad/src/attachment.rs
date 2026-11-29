@@ -160,6 +160,74 @@ pub fn chip(name: &str, glyph: Option<&'static Icon>, action: Option<El>) -> El 
         .children(action)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionStatusTone {
+    Working,
+    Permission,
+    Retrying,
+    Compacting,
+    Idle,
+    Neutral,
+}
+
+const SESSION_STATUS_FONT_SIZE: f32 = 10.4;
+const SESSION_STATUS_MIN_HEIGHT: f32 = 22.0;
+const SESSION_STATUS_DOT_SIZE: f32 = 8.0;
+const SESSION_STATUS_DOT_RADIUS: f32 = 4.0;
+const SESSION_STATUS_BORDER_ALPHA: f32 = 0.28;
+
+pub fn session_status_badge(tone: SessionStatusTone, label: &str) -> El {
+    let t = tokens(layout::dark());
+    let (fg_token, bg_token) = match tone {
+        SessionStatusTone::Working => ("session-status-working-fg", "session-status-working-bg"),
+        SessionStatusTone::Permission => (
+            "session-status-permission-fg",
+            "session-status-permission-bg",
+        ),
+        SessionStatusTone::Retrying => ("status-error", "status-error-bg"),
+        SessionStatusTone::Compacting => (
+            "session-status-compacting-fg",
+            "session-status-compacting-bg",
+        ),
+        SessionStatusTone::Idle => ("session-status-idle-fg", "session-status-idle-bg"),
+        SessionStatusTone::Neutral => ("badge-neutral-text", "badge-neutral-bg"),
+    };
+    let fg = t.color(fg_token);
+    let bg = t.color(bg_token);
+    let dot = rune::el()
+        .size(SESSION_STATUS_DOT_SIZE, SESSION_STATUS_DOT_SIZE)
+        .radius(SESSION_STATUS_DOT_RADIUS)
+        .fill(fg)
+        .a11y_hidden();
+    row()
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .min_h(SESSION_STATUS_MIN_HEIGHT)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .gap(t.space(Space::Xs).px())
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(bg)
+        .border(1.0, fg.alpha(SESSION_STATUS_BORDER_ALPHA))
+        .role("status")
+        .label(label)
+        .child(dot)
+        .child(
+            text(label.to_uppercase())
+                .font(
+                    TextStyle::new(
+                        SESSION_STATUS_FONT_SIZE,
+                        t.number("font-weight-medium").px(),
+                    )
+                    .lh(SESSION_STATUS_FONT_SIZE)
+                    .tracking(SESSION_STATUS_FONT_SIZE * 0.05),
+                )
+                .color(fg)
+                .a11y_hidden(),
+        )
+}
+
 pub fn status_badge(label: &str) -> El {
     let t = tokens(layout::dark());
     let size = t.number("font-size-xs").px();
@@ -175,6 +243,6 @@ pub fn status_badge(label: &str) -> El {
         .child(
             text(label)
                 .font(TextStyle::new(size, t.number("font-weight-medium").px()))
-                .color(t.color("text-secondary")),
+                .color(t.color("badge-neutral-text")),
         )
 }

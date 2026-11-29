@@ -422,7 +422,7 @@ pub fn scope_picker(key: &str, options: &[&str], label: String) -> rune_kit::Sel
 }
 
 pub fn build_scope(picker: rune_kit::Select, layer: &mut Vec<El>) -> El {
-    crate::settings::build_picker(picker, layer)
+    crate::settings::build_picker(picker, layer).shrink()
 }
 
 pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S) + 'static) -> El {

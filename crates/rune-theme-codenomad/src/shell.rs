@@ -565,12 +565,9 @@ pub fn toggle<S: 'static>(
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
     let mut kit = kit(layout::dark()).clone();
     if open {
-        let tint = t
-            .color("accent-primary")
-            .mix(t.color("text-on-accent"), 0.2)
-            .mix(t.color("surface-base"), 0.1);
-        kit.c.pressed = tint.alpha(0.44);
-        kit.c.hover = tint.alpha(0.56);
+        let (pressed, hover) = t.icon_toggle_active_fills();
+        kit.c.pressed = pressed;
+        kit.c.hover = hover;
     }
     let activate = Rc::new(activate);
     let press = activate.clone();

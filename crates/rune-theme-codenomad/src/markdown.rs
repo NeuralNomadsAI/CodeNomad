@@ -195,36 +195,105 @@ pub fn prose<S: 'static>(
 }
 
 #[inline(never)]
-fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
-    let t = tokens(dark);
-    let style = Box::new(
-        MarkdownStyle::from_kit(kit)
-            .code_block(t.color("surface-inset"), rune::Color::TRANSPARENT)
-            .code_block_radius(0.0)
-            .code_block_text(t.color("text-primary"))
-            .plain_code_text(t.color("text-primary")),
-    );
-    let style = prose_style_inline(style, dark);
-    prose_style_misc(style, dark, highlight)
+pub(crate) fn codenomad_markdown_style(
+    kit: &rune_kit::Kit,
+    dark: bool,
+    code_block_border: rune::Color,
+    highlight: bool,
+) -> Box<MarkdownStyle> {
+    let style = codenomad_markdown_headings(kit, dark);
+    let style = codenomad_markdown_margins(style);
+    let style = codenomad_markdown_code(style, dark, code_block_border);
+    let style = codenomad_markdown_blocks(style, dark);
+    codenomad_markdown_links(style, dark, highlight)
 }
 
 #[inline(never)]
-fn prose_style_inline(style: Box<MarkdownStyle>, dark: bool) -> Box<MarkdownStyle> {
+fn codenomad_markdown_headings(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownStyle> {
     let t = tokens(dark);
+    let heading = |role: &str| {
+        rune::TextStyle::new(
+            t.metric(role, "fontSize").px(),
+            t.metric(role, "fontWeight").px(),
+        )
+        .lh(t.metric(role, "lineHeight").px())
+    };
+    // Apply levels 1..=4 in ascending order because rune-kit's level 3 also populates level 4+.
     Box::new(
-        (*style)
-            .inline_code_bg(t.color("surface-muted"))
-            .inline_code_text(t.color("text-primary"))
-            .quote(t.color("border-base"), 3.0, 12.0, t.color("text-secondary"))
-            .rule(t.color("border-base")),
+        MarkdownStyle::from_kit(kit)
+            .body_font(t.text(TextRole::Body))
+            .heading_font(1, heading("readerHeading1"))
+            .heading_font(2, heading("readerHeading2"))
+            .heading_font(3, heading("readerHeading3"))
+            .heading_font(4, heading("readerHeading4")),
     )
 }
 
 #[inline(never)]
-fn prose_style_misc(style: Box<MarkdownStyle>, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
+fn codenomad_markdown_margins(style: Box<MarkdownStyle>) -> Box<MarkdownStyle> {
+    Box::new(
+        (*style)
+            .heading_margin(1, 14.4, 8.8)
+            .heading_margin(2, 13.95, 8.53)
+            .heading_margin(3, 13.5, 8.25)
+            .heading_margin(4, 13.05, 7.98)
+            .paragraph_margin(0.0, 16.0)
+            .code_margin(10.0, 10.0),
+    )
+}
+
+#[inline(never)]
+fn codenomad_markdown_code(
+    style: Box<MarkdownStyle>,
+    dark: bool,
+    code_block_border: rune::Color,
+) -> Box<MarkdownStyle> {
+    let t = tokens(dark);
+    let body_size = t.number("font-size-base").px();
+    let inline_code_size = t.number("font-size-sm").px();
+    Box::new(
+        (*style)
+            .code_block(t.color("surface-inset"), code_block_border)
+            .code_block_radius(0.0)
+            .code_block_font(t.text(TextRole::MonoSmall))
+            .code_block_text(t.color("text-primary"))
+            .plain_code_text(t.color("text-primary"))
+            .inline_code_bg(t.color("surface-muted"))
+            .inline_code_text(t.color("text-primary"))
+            .inline_code_font(
+                inline_code_size / body_size,
+                t.number("font-weight-regular").px(),
+            ),
+    )
+}
+
+#[inline(never)]
+fn codenomad_markdown_blocks(style: Box<MarkdownStyle>, dark: bool) -> Box<MarkdownStyle> {
     let t = tokens(dark);
     Box::new(
         (*style)
+            .list(24.0, 4.0)
+            .list_margin(8.0, 8.0)
+            .quote(t.color("border-base"), 3.0, 16.0, t.color("text-secondary"))
+            .quote_margin(0.0, 16.0)
+            .rule(t.color("border-base"))
+            .rule_margin(14.4, 14.4),
+    )
+}
+
+#[inline(never)]
+fn codenomad_markdown_links(
+    style: Box<MarkdownStyle>,
+    dark: bool,
+    highlight: bool,
+) -> Box<MarkdownStyle> {
+    let t = tokens(dark);
+    Box::new(
+        (*style)
+            // Keep strong text semibold (600) until upstream rune-kit exposes
+            // MarkdownStyle::strong_color (https://github.com/anomalyco/rune/issues/2772);
+            // dropping to 400 without accent color makes bold text indistinguishable from body.
+            .strong_weight(t.number("font-weight-semibold").px())
             .link(t.color("accent-primary"))
             .link_hover(t.color("accent-hover"))
             .link_underline(rune::Color::TRANSPARENT)
@@ -249,6 +318,18 @@ fn prose_style_misc(style: Box<MarkdownStyle>, dark: bool, highlight: bool) -> B
             .syntax_highlight(highlight)
             .diagram_max_items(crate::document_reader::MERMAID_MAX_ITEMS),
     )
+}
+
+pub(crate) fn blockquote_frame(
+    dark: bool,
+) -> impl Fn(El, &rune_kit::markdown::QuoteFrame<'_>) -> El + 'static {
+    let fill = tokens(dark).color("surface-muted");
+    move |el, _| el.fill(fill).py(8.0)
+}
+
+#[inline(never)]
+fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
+    codenomad_markdown_style(kit, dark, rune::Color::TRANSPARENT, highlight)
 }
 
 type ProseHighlights = (
@@ -355,6 +436,7 @@ fn prose_markdown_media(
 #[inline(never)]
 fn prose_markdown_frames(
     md: Box<Markdown>,
+    dark: bool,
     wrapped: impl Fn(usize, &str) -> bool + 'static,
     frame: impl Fn(El, &CodeFrame<'_>) -> El + 'static,
     diff_frame: impl Fn(El, &DiffFrame<'_>) -> El + 'static,
@@ -364,6 +446,7 @@ fn prose_markdown_frames(
         .code_wrap(wrapped)
         .code_frame(frame)
         .diff_frame(diff_frame)
+        .quote_frame(blockquote_frame(dark))
         .build(kit)
 }
 
@@ -393,7 +476,7 @@ pub fn prose_with_images<S: 'static>(
     let md = prose_markdown_base(source, style, matches, streaming);
     let md = prose_markdown_links(md, link, secondary, help);
     let md = prose_markdown_media(md, image, image_frame, active_image_key);
-    prose_markdown_frames(md, wrapped, frame, diff_frame, kit)
+    prose_markdown_frames(md, dark, wrapped, frame, diff_frame, kit)
 }
 
 #[cfg(test)]
