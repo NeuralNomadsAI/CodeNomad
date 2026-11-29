@@ -63,6 +63,7 @@ export default function ShellMessageCard(props: {
         instanceId={props.instanceId}
         sessionId={props.sessionId}
         isActive={props.isActive}
+        ignoreToolVisibility={true}
         onContentRendered={props.onContentRendered}
       />
     </Suspense>

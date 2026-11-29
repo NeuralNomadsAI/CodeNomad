@@ -1025,12 +1025,14 @@ export default function MessageBlock(props: MessageBlockProps) {
                     onDisclosureChange={() => setSystemDisclosureRevision(value => value + 1)} />
                 </Match>
                 <Match when={item().type === "shell"}>
-                  <ShellMessageCard part={(item() as ShellDisplayItem).part}
-                    instanceId={props.instanceId}
-                    sessionId={props.sessionId}
-                    messageId={resolvedBlock().messageId}
-                    isActive={props.isActive}
-                    onContentRendered={props.onContentRendered} />
+                  <div class="tool-call-message" data-key={(item() as ShellDisplayItem).key} data-part-id={(item() as ShellDisplayItem).part.id}>
+                    <ShellMessageCard part={(item() as ShellDisplayItem).part}
+                      instanceId={props.instanceId}
+                      sessionId={props.sessionId}
+                      messageId={resolvedBlock().messageId}
+                      isActive={props.isActive}
+                      onContentRendered={props.onContentRendered} />
+                  </div>
                 </Match>
                 <Match when={item().type === "compaction"}>
                   <CompactionCard

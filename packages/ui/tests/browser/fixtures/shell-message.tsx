@@ -1,5 +1,6 @@
 import { render } from "solid-js/web"
 import MessageSection from "../../../src/components/message-section"
+import { transcriptPresetPatch } from "../../../src/components/transcript-visibility"
 import { ConfigProvider } from "../../../src/stores/preferences"
 import { I18nProvider } from "../../../src/lib/i18n"
 import { ThemeProvider } from "../../../src/lib/theme"
@@ -10,6 +11,8 @@ import { setSessions, setActiveSession } from "../../../src/stores/session-state
 import { sseManager } from "../../../src/lib/sse-manager"
 import { loadMessages } from "../../../src/stores/session-api"
 import "../../../src/index.css"
+
+const scenario = new URLSearchParams(location.search).get("scenario")
 
 // Native session messages, exactly as the OpenCode V2 message API returns them.
 // Shell mode runs the command through session.shell; the daemon stores the
@@ -36,7 +39,16 @@ const messages = [
   {
     id: "assistant-answer", type: "assistant", agent: "build", model: { providerID: "fixture", id: "fixture" },
     time: { created: created + 1000, completed: created + 5000 },
-    content: [{ type: "text", text: "The workspace is clean." }],
+    // An agent shell tool call, to contrast with the user-run shell messages
+    // when the agent tool visibility is hidden.
+    content: [
+      { type: "text", text: "The workspace is clean." },
+      {
+        id: "agent-shell-tool", type: "tool", name: "bash", time: { created: created + 2000, completed: created + 2600 },
+        state: { status: "completed", input: { command: "git status --short", description: "check the working tree" }, metadata: {},
+          content: [{ type: "text", text: "nothing to commit, working tree clean" }] },
+      },
+    ],
   },
   { id: "user-prompt", type: "user", time: { created }, text: "Check the workspace." },
 ]
@@ -54,7 +66,9 @@ setSessions(previous => new Map(previous).set(instanceId, new Map([[sessionId, {
   status: "idle", agent: "build", model: { providerId: "fixture", modelId: "fixture" }, time: { created, updated: created + 5000 },
 } as any]])))
 setActiveSession(instanceId, sessionId)
-await applyUiSettings({ toolCallExpansionDefaults: { preset: "custom", thinking: "collapsed", tools: { bash: "expanded", other: "expanded" } } })
+await applyUiSettings(scenario === "hidden-tools"
+  ? transcriptPresetPatch("nothing")
+  : { toolCallExpansionDefaults: { preset: "custom", thinking: "collapsed", tools: { bash: "expanded", other: "expanded" } } })
 await loadMessages(instanceId, sessionId, { force: true })
 render(() => <ConfigProvider><I18nProvider><ThemeProvider>
   <main style={{ display: "flex", height: "600px", width: "1000px" }}>
