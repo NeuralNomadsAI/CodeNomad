@@ -1,9 +1,13 @@
 //! One serialized opening action at a time; HTTP never runs on the UI thread.
+pub(crate) mod clone;
 mod connection;
+pub(crate) mod disconnected;
 mod folders;
 pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod managed_renewal_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod parity_tests;
 pub(crate) mod placement;
 mod projects;
 pub(crate) mod recent;
@@ -98,8 +102,10 @@ pub struct Launcher {
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
     pending_recent_save: Option<Vec<serde_json::Value>>,
     last_patched_recents: Option<Vec<serde_json::Value>>,
-    pub(crate) recent_menu: rune_theme_codenomad::action_menu::State<State>,
+    pub(crate) recent_menu: rune_theme_codenomad::launcher::menu::State<State>,
     pub(crate) open_recent_menu: Option<String>,
+    pub(crate) clone: clone::CloneState,
+    pub(crate) disconnected: disconnected::DisconnectedState,
     pub(crate) catalogue_watch: Option<codenomad_client::stream::CatalogueWatch>,
     pub(crate) catalogue_generation: u64,
     pub(crate) workspace_stream_generation: u64,
@@ -292,6 +298,8 @@ impl Launcher {
             last_patched_recents: None,
             recent_menu: Default::default(),
             open_recent_menu: None,
+            clone: Default::default(),
+            disconnected: Default::default(),
             catalogue_watch: None,
             catalogue_generation: 0,
             workspace_stream_generation: 0,
@@ -580,7 +588,7 @@ fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(crate) fn recent_menu_state(
     s: &mut State,
-) -> Option<&mut rune_theme_codenomad::action_menu::State<State>> {
+) -> Option<&mut rune_theme_codenomad::launcher::menu::State<State>> {
     s.screen.launcher_mut().map(|l| &mut l.recent_menu)
 }
 
@@ -593,7 +601,7 @@ pub(crate) fn recent_menu_open(s: &State) -> bool {
 pub(crate) fn dismiss_recent_menu(s: &mut State, tx: &mut Tx) {
     let open = s.screen.launcher().and_then(|l| l.open_recent_menu.clone());
     if let Some(key) = open {
-        rune_theme_codenomad::action_menu::clear(s, recent_menu_state, &key, tx);
+        rune_theme_codenomad::launcher::menu::clear(s, recent_menu_state, &key, tx);
         if let Some(l) = s.screen.launcher_mut() {
             l.open_recent_menu = None;
         }
@@ -731,7 +739,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if menu_unavailable && recent_menu_open(s) {
         dismiss_recent_menu(s, tx);
     }
-    let menu_changed = rune_theme_codenomad::action_menu::poll(s, recent_menu_state, tx);
+    let menu_changed =
+        rune_theme_codenomad::launcher::menu::poll(s, recent_menu_state, tx) | clone::poll(s, tx);
     let save_outcome = s.screen.launcher_mut().and_then(|l| {
         let (generation, rx) = l.recent_save_job.as_ref()?;
         let outcome = rx.try_recv().ok()?;
@@ -874,6 +883,20 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     temporary_retained,
                 } = event
                 {
+                    let active_non_temp = if !crate::shell::launcher_replaces_project(s) {
+                        s.screen
+                            .launcher()
+                            .and_then(|l| l.project.as_ref())
+                            .filter(|p| p.id == *workspace_id && !p.temporary)
+                            .map(|p| {
+                                (
+                                    p.path.clone(),
+                                    crate::workspace::open_tab_for_folder(s, &p.path),
+                                )
+                            })
+                    } else {
+                        None
+                    };
                     relayed |= crate::workspace::detach_stopped_temporary(
                         s,
                         workspace_id,
@@ -881,6 +904,17 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         *temporary_retained,
                         tx,
                     );
+                    if let Some((folder, tab_key)) = active_non_temp {
+                        disconnected::show(
+                            s,
+                            workspace_id.clone(),
+                            tab_key,
+                            Some(folder),
+                            None,
+                            tx,
+                        );
+                        relayed = true;
+                    }
                 }
             }
             relayed |= crate::workspace::deliver_detached_events(s, &stopped);
@@ -1258,6 +1292,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     verified_listed,
                 );
             }
+            disconnected::clear_for_workspace(s, &project.id);
             if let Some((deleted, temporary_retained)) = stopped_meta {
                 let _ = crate::workspace::detach_stopped_temporary(
                     s,
@@ -1761,6 +1796,8 @@ fn apply_connected(
         l.last_patched_recents = None;
         l.version_meta = None;
         l.meta_flight = None;
+        l.clone.reset_for_connection_change();
+        l.disconnected.clear();
     }
     l.connection_generation = l.connection_generation.wrapping_add(1);
     l.connection = Some(b);

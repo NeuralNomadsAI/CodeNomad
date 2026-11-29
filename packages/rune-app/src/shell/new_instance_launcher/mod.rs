@@ -230,6 +230,25 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             }
         }
     }
+    for (folder, _last_accessed, saved_name) in crate::settings::recent_folders(s) {
+        if folder.trim().is_empty() {
+            continue;
+        }
+        let key = directory_browser::normalize_folder_key(&folder);
+        if seen.insert(key) {
+            let label = saved_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| codenomad_client::server_path_basename(&folder))
+                .to_owned();
+            entries.push(RecentEntry {
+                label,
+                path: folder,
+                open_tab_index: None,
+            });
+        }
+    }
     if let Some(l) = s.screen.launcher() {
         for project in &l.projects {
             if project.temporary || project.path.trim().is_empty() {

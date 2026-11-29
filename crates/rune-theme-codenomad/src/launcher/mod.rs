@@ -1,6 +1,8 @@
 //! Theme primitives for the CodeNomad New tab / Home launcher view.
+pub mod dialogs;
 mod icons;
-pub use icons::{BRAND_LOGO, DISCORD, FOLDER, GITHUB, HEART, LAPTOP, STAR, TRASH};
+pub mod menu;
+pub use icons::{BRAND_LOGO, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, STAR, TRASH};
 
 use crate::{
     Length, Space, TextRole, kit,
@@ -467,6 +469,7 @@ pub fn recent_row<S: 'static>(
     display_path: &str,
     relative_time: Option<&str>,
     open_badge: Option<El>,
+    open_elsewhere: Option<&str>,
     menu_trigger: El,
     a11y_label: &str,
     disabled: bool,
@@ -481,7 +484,7 @@ pub fn recent_row<S: 'static>(
         .lh(small_size * t.number("line-height-normal").px())
         .mono();
 
-    let title_line = row()
+    let mut title_line = row()
         .full_width()
         .center_y()
         .separate(Space::Sm)
@@ -501,10 +504,13 @@ pub fn recent_row<S: 'static>(
                     t.color("text-primary")
                 })
                 .truncate()
-                .grow(1.0)
                 .shrink()
                 .min_w(0.0),
         );
+    if let Some(badge) = open_badge {
+        title_line = title_line.child(badge);
+    }
+    title_line = title_line.child(rune::el().grow(1.0));
 
     let mut meta_content = row()
         .grow(1.0)
@@ -527,7 +533,7 @@ pub fn recent_row<S: 'static>(
             .font(mono_small)
             .color(t.color("text-muted"))
             .literal_direction()
-            .truncate_head()
+            .truncate()
             .grow(1.0)
             .shrink()
             .min_w(0.0),
@@ -557,11 +563,14 @@ pub fn recent_row<S: 'static>(
         .py(pad_y)
         .role("button")
         .label(a11y_label)
-        .help(a11y_label)
+        .help(open_elsewhere.unwrap_or(a11y_label))
         .disabled(disabled)
         .key(primary_key.to_owned())
         .child(title_line)
         .child(path_line);
+    if let Some(elsewhere_label) = open_elsewhere {
+        primary = primary.description(elsewhere_label);
+    }
     if !disabled {
         let action = Rc::new(on_open);
         let on_press = action.clone();
@@ -582,8 +591,15 @@ pub fn recent_row<S: 'static>(
     if !disabled {
         line = line.hover(t.color("menu-item-hover-bg"));
     }
-    if let Some(badge) = open_badge {
-        line = line.child(badge);
+    if open_elsewhere.is_some() {
+        line = line.child(
+            rune::el()
+                .key(format!("{primary_key}-open-elsewhere"))
+                .size(8.0, 8.0)
+                .radius(4.0)
+                .fill(t.color("status-success"))
+                .a11y_hidden(),
+        );
     }
     line.child(menu_trigger)
 }

@@ -9,7 +9,7 @@ use crate::{
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, action_menu, field_kit, git_panel, launcher as theme,
+    Space, field_kit, git_panel, launcher as theme,
     layout::{self, Layout, literal_field},
     shell::icons,
 };
@@ -39,7 +39,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let rename_tab_key = entry.open_tab_key.clone();
     let rename_seed = entry.display_name.clone();
     let rename_return = trigger_key.clone();
-    let mut rename_item = action_menu::Item::new(
+    let mut rename_item = theme::menu::Item::new(
         "rename",
         t("folderSelection.recent.rename"),
         screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
@@ -67,7 +67,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     rename_item.disabled = disabled;
 
     let remove_path = entry.path.clone();
-    let mut remove_item = action_menu::Item::new(
+    let mut remove_item = theme::menu::Item::new(
         "remove",
         t("folderSelection.recent.remove"),
         screen::action_tx(&scope, move |s: &mut State, tx: &mut Tx| {
@@ -77,7 +77,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     remove_item.icon = Some(Rc::new(|| theme::menu_icon(&theme::TRASH)));
     remove_item.disabled = disabled;
 
-    let mut menu = action_menu::Menu::new(
+    let mut menu = theme::menu::Menu::new(
         &key,
         &label,
         vec![Rc::new(rename_item), Rc::new(remove_item)],
@@ -95,7 +95,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
             }
         }
     }));
-    action_menu::view(
+    theme::menu::view(
         &l.recent_menu,
         launcher::recent_menu_state,
         Rc::new(menu),
@@ -241,8 +241,8 @@ pub fn view(s: &State) -> El {
         );
     }
 
-    let top_actions = if temporary::host_supports_temporary(s) {
-        let temp = theme::top_action_button(
+    let temp_action = temporary::host_supports_temporary(s).then(|| {
+        theme::top_action_button(
             "new-temporary-tab",
             &icons::HOURGLASS,
             t("newTab.temporary"),
@@ -255,11 +255,22 @@ pub fn view(s: &State) -> El {
             screen::action_tx(&scope, |s, tx| {
                 temporary::create(s, tx);
             }),
-        );
-        Some(theme::top_actions(Some(temp), None))
-    } else {
-        None
-    };
+        )
+    });
+    let clone_action = launcher::clone::host_supports_clone(s).then(|| {
+        theme::top_action_button(
+            launcher::clone::CLONE_BUTTON_KEY,
+            &theme::GIT_BRANCH,
+            t("folderSelection.clone.button"),
+            t("folderSelection.clone.button").to_owned(),
+            l.pending || waiting,
+            screen::action_tx(&scope, |s, tx| {
+                let _ = launcher::clone::open(s, tx);
+            }),
+        )
+    });
+    let top_actions = (temp_action.is_some() || clone_action.is_some())
+        .then(|| theme::top_actions(temp_action, clone_action));
 
     // Left card: Browse (This computer + direct folder input).
     let browse_count = recent::format_item_count(1);
@@ -371,6 +382,9 @@ pub fn view(s: &State) -> El {
                     }),
                 )
             });
+            let open_elsewhere = entry
+                .open_elsewhere
+                .then(|| t("folderSelection.recent.openElsewhere"));
             let (trigger, _popover) = build_recent_menu(s, entry, l.pending || waiting);
             let open_path = entry.path.clone();
             let open_tab = entry.open_tab_key.clone();
@@ -382,6 +396,7 @@ pub fn view(s: &State) -> El {
                 &entry.display_path,
                 rel.as_deref(),
                 open_badge,
+                open_elsewhere,
                 trigger,
                 &a11y_label,
                 l.pending || waiting,
