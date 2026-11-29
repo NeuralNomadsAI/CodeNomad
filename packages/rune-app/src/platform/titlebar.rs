@@ -1,9 +1,6 @@
+use crate::{State, strings::locale};
 #[cfg(target_os = "windows")]
-use crate::workspace;
-use crate::{
-    State,
-    strings::{locale, t},
-};
+use crate::{strings::t, workspace};
 use rune::{AppSpec, Cx, El, Tx, row};
 use rune_theme_codenomad::shell;
 
@@ -62,7 +59,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let skip_tab = s.shell.has_floating();
     #[cfg(not(target_os = "windows"))]
     let _ = skip_tab;
-    shell::titlebar(cx, t("window.title.main"), rtl, menus(locale, skip_tab))
+    shell::titlebar(
+        cx,
+        crate::platform::desktop_window_title(),
+        rtl,
+        menus(locale, skip_tab),
+    )
 }
 
 pub fn poll(s: &State) -> bool {

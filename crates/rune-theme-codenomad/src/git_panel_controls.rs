@@ -1,3 +1,4 @@
+pub use crate::window_control::CLOSE;
 use crate::{
     Space, field_kit, kit,
     layout::{self, Layout, dark},
@@ -6,7 +7,7 @@ pub use rune::Icon as Glyph;
 use rune::{El, Phase, Tx, edit::TextEdit, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, Select,
-    SelectAppearance, State,
+    SelectAppearance,
 };
 
 pub enum ButtonLook {
@@ -34,6 +35,16 @@ pub fn button<S: 'static>(
     button.build(&kit(dark()))
 }
 
+fn apply_active_toggle(k: &mut rune_kit::Kit, dark: bool) {
+    let t = crate::tokens(dark);
+    let active_bg = t.color("icon-toggle-active-bg");
+    let active_hover = active_bg.alpha(0.15);
+    k.c.bg_button_neutral = active_bg;
+    k.c.hover = active_hover;
+    k.c.pressed = active_hover;
+    k.c.text_base = t.color("text-primary");
+}
+
 pub fn icon_button<S: 'static>(
     glyph: &'static Glyph,
     name: impl Into<String>,
@@ -42,24 +53,138 @@ pub fn icon_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let name = name.into();
+    let dark = dark();
     let button = IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(name.clone())
         .help(name)
-        .state(if disabled {
-            State::Disabled
-        } else if active == Some(true) {
-            State::Pressed
-        } else {
-            State::Rest
-        })
+        .disabled(disabled)
+        .on_press_tx(press);
+    let built = if active == Some(true) && !disabled {
+        let mut k = kit(dark).clone();
+        k.elevation.button_neutral = Vec::new();
+        apply_active_toggle(&mut k, dark);
+        button.variant(IconButtonVariant::Neutral).build(&k)
+    } else {
+        button
+            .variant(IconButtonVariant::GhostMuted)
+            .build(&kit(dark))
+    };
+    match active {
+        Some(active) => built.checked(active),
+        None => built,
+    }
+}
+
+pub fn toolbar_icon_button<S: 'static>(
+    glyph: &'static Glyph,
+    name: impl Into<String>,
+    disabled: bool,
+    active: Option<bool>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let name = name.into();
+    let dark = dark();
+    let mut k = kit(dark).clone();
+    if active == Some(true) && !disabled {
+        apply_active_toggle(&mut k, dark);
+    } else {
+        let t = crate::tokens(dark);
+        k.c.bg_button_neutral = t.color("surface-canvas");
+        k.c.hover = t.color("surface-hover");
+        k.c.pressed = t.color("surface-hover");
+        k.c.text_base = t.color("icon-button-color");
+    }
+    let button = IconButton::new(glyph)
+        .variant(IconButtonVariant::Neutral)
+        .control_size(ControlSize::Small)
+        .label(name.clone())
+        .help(name)
+        .disabled(disabled)
         .on_press_tx(press)
-        .build(&kit(dark()));
+        .build(&k);
     match active {
         Some(active) => button.checked(active),
         None => button,
     }
+}
+
+fn build_bordered_text_button<S: 'static>(
+    label: impl Into<String>,
+    disabled: bool,
+    font: rune::TextStyle,
+    fill: rune::Color,
+    height: f32,
+    padding_x: f32,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = dark();
+    let t = crate::tokens(dark);
+    let mut k = kit(dark).clone();
+    k.ty.ui_medium = font;
+    k.c.bg_button_neutral = fill;
+    k.c.text_base = t.color("text-secondary");
+    k.c.hover = t.color("surface-hover");
+    k.c.pressed = t.color("surface-hover");
+    if let Some(buttons) = &mut k.metrics.button {
+        buttons.small.height = height;
+        buttons.small.padding_x = padding_x;
+    }
+    let action = std::rc::Rc::new(press);
+    let on_press = action.clone();
+    let button = Button::new(label)
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Small)
+        .disabled(disabled)
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .build(&k);
+    if disabled {
+        button
+    } else {
+        button.on_key(layout::enter_action(action))
+    }
+}
+
+/// Compact bordered toolbar button matching Solid `.file-viewer-toolbar-button`
+/// (11 px regular, muted `--text-secondary`, `--surface-canvas`, 1 px `--border-base`).
+pub fn toolbar_button<S: 'static>(
+    label: impl Into<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = crate::tokens(dark());
+    let size = t.number("font-size-xs").px();
+    let font = rune::TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px());
+    build_bordered_text_button(
+        label,
+        disabled,
+        font,
+        t.color("surface-canvas"),
+        t.length(crate::Length::IconButton).px(),
+        t.space(Space::Sm).px(),
+        press,
+    )
+}
+
+/// Compact bordered tertiary button matching Solid `.button-tertiary` in status bars
+/// (12 px regular, muted `--text-secondary`, transparent fill, 1 px `--border-base`).
+pub fn tertiary_button<S: 'static>(
+    label: impl Into<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = crate::tokens(dark());
+    let height = t.length(crate::Length::ControlSmall).px() - t.space(Space::Xs).px();
+    build_bordered_text_button(
+        label,
+        disabled,
+        t.text(crate::TextRole::Label),
+        rune::Color::TRANSPARENT,
+        height,
+        t.space(Space::Sm).px(),
+        press,
+    )
 }
 
 pub fn overflow_trigger(label: &str) -> El {

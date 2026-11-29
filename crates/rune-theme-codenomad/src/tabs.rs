@@ -189,6 +189,8 @@ pub struct ProjectTab<'a> {
     /// Occurrence identity, independently of the folder or displayed title.
     pub id: &'a str,
     pub title: &'a str,
+    pub help: Option<&'a str>,
+    pub blank: bool,
     pub status: Option<Status>,
     pub closable: bool,
     pub temporary: bool,
@@ -259,6 +261,7 @@ fn tab_with_help<S: 'static>(
     let title = tab.title.to_owned();
     let rtl = catalogue::direction(locale) == "rtl";
     let temporary = tab.temporary;
+    let blank = tab.blank;
     let mut select_button = Button::new(tab.title)
         .variant(ButtonVariant::Ghost)
         .label_with(move |_, _| {
@@ -273,22 +276,24 @@ fn tab_with_help<S: 'static>(
             } else {
                 title.truncate()
             };
-            let glyph = if temporary {
-                &crate::shell::icons::HOURGLASS
-            } else {
-                &FOLDER
-            };
-            rune::row()
+            let mut content = rune::row()
                 .w_full()
                 .min_w(0.0)
                 .items_center()
-                .gap(metric("columnGap"))
-                .child(
+                .gap(metric("columnGap"));
+            if !blank {
+                let glyph = if temporary {
+                    &crate::shell::icons::HOURGLASS
+                } else {
+                    &FOLDER
+                };
+                content = content.child(
                     rune::icon(glyph, t.metric("tabGlyph", "width").px())
                         .color(ink)
                         .a11y_hidden(),
-                )
-                .child(title)
+                );
+            }
+            content.child(title)
         })
         .on_press_tx(move |s, tx| {
             action(s, &id, tx);
@@ -310,6 +315,8 @@ fn tab_with_help<S: 'static>(
     if tab.temporary {
         select_button =
             select_button.help(catalogue::message(locale, "instanceTab.temporary.title").unwrap());
+    } else if let Some(help) = tab.help {
+        select_button = select_button.help(help);
     }
     let temporary_aria = tab
         .temporary
@@ -588,7 +595,7 @@ pub fn strip_with_help<S: 'static>(
                 .child(list),
         )
         .child(new)
-        .child(rune::spacer())
+        .child(rune::el().grow(1.0).shrink().min_w(0.0))
         .child(actions_row)
         .locale_direction(locale)
 }
@@ -614,6 +621,8 @@ mod tests {
                 ProjectTab {
                     id: "a",
                     title: "Alpha",
+                    help: None,
+                    blank: false,
                     status: Some(Status::Working),
                     closable: true,
                     temporary: false,
@@ -621,6 +630,8 @@ mod tests {
                 ProjectTab {
                     id: "b",
                     title: "Beta",
+                    help: None,
+                    blank: false,
                     status: Some(Status::Permission),
                     closable: true,
                     temporary: false,
@@ -775,6 +786,8 @@ mod tests {
                     &ProjectTab {
                         id: "a",
                         title: TITLE,
+                        help: Some("/tmp/alpha-synthetic"),
+                        blank: false,
                         status: None,
                         closable: true,
                         temporary: false,
@@ -963,6 +976,8 @@ mod tests {
                         &ProjectTab {
                             id: "temp",
                             title: "Temporaire · 12:30",
+                            help: Some("/tmp/ws"),
+                            blank: false,
                             status: None,
                             closable: true,
                             temporary: true,

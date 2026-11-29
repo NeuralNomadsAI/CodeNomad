@@ -358,7 +358,6 @@ impl Manager {
         self.connect.is_some()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn dismiss_modal(&mut self, tx: &mut Tx) -> bool {
         if self.connect.is_some() {
             self.close_connect_modal(tx);
@@ -1739,10 +1738,7 @@ impl Manager {
         if mgr.expanded {
             if !available {
                 body = body.child(
-                    text(t("settings.providers.empty.noInstance"))
-                        .wrap()
-                        .text_role(rune_theme_codenomad::TextRole::Small)
-                        .role("status"),
+                    chrome::empty_box(t("settings.providers.empty.noInstance")).role("status"),
                 );
             } else {
                 body = body.child(connect_bar(catalog, layers, access));
@@ -1772,9 +1768,7 @@ impl Manager {
                         .collect();
                     if configured.is_empty() {
                         body = body.child(
-                            text(t("settings.providers.empty.noConfiguredProviders"))
-                                .wrap()
-                                .text_role(rune_theme_codenomad::TextRole::Small)
+                            chrome::empty_box(t("settings.providers.empty.noConfiguredProviders"))
                                 .role("status"),
                         );
                     } else {
@@ -1894,7 +1888,7 @@ fn connect_bar<S: 'static>(
     }
 
     row_el = row_el.child(
-        layout::button(
+        chrome::secondary_action(
             t("settings.providers.refresh"),
             mgr.flight.is_some() || mgr.modal_open(),
             move |s: &mut S| access(s).manager.request_refresh(),

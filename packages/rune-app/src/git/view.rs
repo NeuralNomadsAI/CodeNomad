@@ -14,9 +14,9 @@ use crate::{
 use codenomad_client::git::{Repository, Section};
 use rune::{El, Tx, col, el, text};
 use rune_theme_codenomad::{
-    Space, TextRole, catalogue, field_kit, git_panel as theme,
+    Space, TextRole, catalogue, git_panel as theme,
     git_panel::ButtonLook::{Neutral, WithIcon},
-    layout::{self, Layout, dark},
+    layout::{self, Layout},
 };
 
 const MODES: [Mode; 3] = [Mode::Workspace, Mode::Changes, Mode::History];
@@ -47,36 +47,38 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         .child(
             layout::action_row()
                 .child(theme::branch(branch(ui)).key("git-branch"))
-                .child(icon(
-                    "git-refresh",
-                    &theme::REFRESH_CW,
-                    t("instanceShell.rightPanel.actions.refresh"),
-                    ui.loading() || (!ui.online && !can_retry_detached),
-                    None,
-                    run(s, |s, _| {
-                        if s.git.owner.as_ref().is_some_and(|ui| {
-                            !ui.online
-                                && crate::launcher::can_retry_detached_workspace(
-                                    s,
-                                    ui.workspace_id(),
-                                )
-                        }) {
-                            crate::launcher::retry_detached_reconcile(s);
-                            return;
-                        }
-                        if let Some(ui) = &mut s.git.owner {
-                            ui.refresh();
-                        }
-                        if let Some(files) = &mut s.files
-                            && s.git
-                                .owner
-                                .as_ref()
-                                .is_some_and(|g| g.mode == Mode::Workspace)
-                        {
-                            files.refresh(None);
-                        }
-                    }),
-                )),
+                .child(
+                    theme::header_icon_button(
+                        &theme::REFRESH_CW,
+                        t("instanceShell.rightPanel.actions.refresh"),
+                        ui.loading() || (!ui.online && !can_retry_detached),
+                        None,
+                        run(s, |s, _| {
+                            if s.git.owner.as_ref().is_some_and(|ui| {
+                                !ui.online
+                                    && crate::launcher::can_retry_detached_workspace(
+                                        s,
+                                        ui.workspace_id(),
+                                    )
+                            }) {
+                                crate::launcher::retry_detached_reconcile(s);
+                                return;
+                            }
+                            if let Some(ui) = &mut s.git.owner {
+                                ui.refresh();
+                            }
+                            if let Some(files) = &mut s.files
+                                && s.git
+                                    .owner
+                                    .as_ref()
+                                    .is_some_and(|g| g.mode == Mode::Workspace)
+                            {
+                                files.refresh(None);
+                            }
+                        }),
+                    )
+                    .key("git-refresh"),
+                ),
         )
         .child(worktrees::browse(ui, width, &mut overlay));
     let mut tools = theme::tools().key("git-tools").child(selector);
@@ -89,23 +91,37 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         .label(title)
         .child(context)
         .child(tools);
-    let mode_lanes: &[Lane] = match ui.mode {
-        Mode::Workspace => &[Lane::Worktrees],
-        Mode::Changes => &[Lane::Worktrees, Lane::Changes, Lane::Preferences],
-        Mode::History => &[Lane::Worktrees, Lane::History, Lane::Details],
+    let mode_lanes: &[Lane] = if ui.repository() == Repository::Uninitialized {
+        &[Lane::Worktrees]
+    } else {
+        match ui.mode {
+            Mode::Workspace => &[Lane::Worktrees],
+            Mode::Changes => &[Lane::Worktrees, Lane::Changes, Lane::Preferences],
+            Mode::History => &[Lane::Worktrees, Lane::History, Lane::Details],
+        }
     };
     for lane in mode_lanes {
         if let Some(error) = &ui.requests.slot(*lane).error {
-            panel = panel.child(theme::note(error.localized(), "alert"));
+            panel = panel.child(
+                theme::note(error.localized(), "alert")
+                    .key(format!("git-error-{}", lane_key(*lane))),
+            );
         }
     }
     if ui.mode != Mode::Workspace
         && let Some((ok, message)) = &ui.mutation_message
     {
-        panel = panel.child(theme::note(
-            message.localized(),
-            if *ok { "status" } else { "alert" },
-        ));
+        panel = panel.child(
+            theme::note(message.localized(), if *ok { "status" } else { "alert" })
+                .key("git-mutation-message"),
+        );
+    }
+    let workspace_shows_no_session = ui.mode == Mode::Workspace && s.files.is_some();
+    if !workspace_shows_no_session && ui.backend.session.is_empty() {
+        panel = panel.child(
+            theme::note(t("instanceShell.gitChanges.noSessionSelected"), "status")
+                .key("git-no-session"),
+        );
     }
     let body = if ui.mode == Mode::Workspace {
         workspace
@@ -127,14 +143,11 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         }
         col()
             .full_width()
-            .child(theme::note(t("filesPanel.gitInit.notRepository"), "status"))
+            .key("git-init-empty")
+            .child(
+                theme::note(t("filesPanel.gitInit.notRepository"), "status").key("git-init-note"),
+            )
             .child(layout::action_row().pad(Space::Md).child(init))
-    } else if ui.inventory.is_none() || ui.repository() == Repository::NoGit {
-        if ui.loading() {
-            theme::note(t("instanceInfo.loading"), "status")
-        } else {
-            el()
-        }
     } else {
         match ui.mode {
             Mode::Changes => changes_panel::view(s, ui, width, &mut overlay),
@@ -144,6 +157,18 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         }
     };
     theme::dock(theme::with_overlays(panel.child(body), overlay), width)
+}
+
+fn lane_key(lane: Lane) -> &'static str {
+    match lane {
+        Lane::Worktrees => "worktrees",
+        Lane::Changes => "changes",
+        Lane::Preferences => "preferences",
+        Lane::History => "history",
+        Lane::Details => "details",
+        Lane::Preview => "preview",
+        Lane::InitSessions => "init-sessions",
+    }
 }
 
 fn branch(ui: &Ui) -> String {
@@ -215,6 +240,12 @@ pub(super) fn icon(
     press: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     theme::icon_button(glyph, name, disabled, active, press).key(key)
+}
+
+pub(super) fn reveal_row_actions_at_rest(s: &State) -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
+        || s.shell.has_floating()
+        || (s.shell.width() > 0.0 && s.shell.width() < 768.0)
 }
 
 pub(super) fn section_label(section: Section) -> &'static str {

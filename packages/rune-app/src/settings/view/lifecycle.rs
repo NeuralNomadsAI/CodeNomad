@@ -2,30 +2,39 @@ use super::{Section, Window, chrome, layout, t, view};
 use rune::{AppSpec, Cx, El, col, text};
 use rune_theme_codenomad::layout::Layout;
 
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+pub(in crate::settings) fn gallery_spec() -> AppSpec<Window> {
+    let base = spec();
+    AppSpec {
+        init: Window::gallery_init,
+        ..base
+    }
+}
+
 pub(in crate::settings) fn spec() -> AppSpec<Window> {
     AppSpec {
         setup: Some(|s, wake| {
-            let mut prefs = s.shared.borrow_mut();
-            prefs.window_wake = Some(wake);
-            if std::mem::take(&mut prefs.open_providers) {
-                if s.section != Section::Providers && s.general.busy(&prefs) {
-                    s.after_palette_save = Some((
-                        prefs.binding_epoch(),
-                        super::AfterPaletteSave::Section(Section::Providers),
-                    ));
-                } else if s.general.dirty() && s.section != Section::Providers {
-                    s.pending_section = Some(Section::Providers);
-                } else {
-                    s.section = Section::Providers;
-                    s.narrow_view = super::NarrowView::Detail;
-                }
+            let requested = {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.window_wake = Some(wake.clone());
+                std::mem::take(&mut prefs.open_section)
+            };
+            if let Some(requested) = requested {
+                s.apply_requested_section(requested, None);
             }
+            #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+            s.start_gallery_backend(&wake);
+            let mut prefs = s.shared.borrow_mut();
             prefs.memory.show(s.section == Section::General);
             if prefs.backend.is_some() {
                 prefs.refresh();
             }
         }),
         poll: Some(|s, now, tx| {
+            #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+            let gallery_connected = s.poll_gallery_backend();
+            #[cfg(not(all(feature = "test-support", not(target_arch = "wasm32"))))]
+            let gallery_connected = false;
             let locale = s
                 .shared
                 .borrow()
@@ -40,38 +49,10 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     s.request_close(tx);
                     return true;
                 }
+                let requested = std::mem::take(&mut s.shared.borrow_mut().open_section);
+                let jump = requested
+                    .is_some_and(|requested| s.apply_requested_section(requested, Some(tx)));
                 let mut prefs = s.shared.borrow_mut();
-                let jump = std::mem::take(&mut prefs.open_providers);
-                if jump && !s.config_files.busy() && s.confirm_close.is_none() && !s.closing {
-                    if s.section != Section::Providers && s.general.busy(&prefs) {
-                        s.after_palette_save = Some((
-                            prefs.binding_epoch(),
-                            super::AfterPaletteSave::Section(Section::Providers),
-                        ));
-                    } else if s.general.dirty() && s.section != Section::Providers {
-                        s.pending_section = Some(Section::Providers);
-                    } else {
-                        s.section = Section::Providers;
-                        s.narrow_view = super::NarrowView::Detail;
-                        s.general.close();
-                        s.transcript_picker.set(None);
-                        s.advanced_help = None;
-                        s.recording_shortcut = false;
-                        s.shortcut_capture = Default::default();
-                        s.behavior.close();
-                        s.opencode = super::opencode::Status::default();
-                        s.logging.close();
-                        prefs.hide_opencode();
-                        prefs.show_speech(false);
-                        prefs.memory.show(false);
-                        s.memory_help.clear();
-                        s.remote.close();
-                        s.info.close();
-                        s.missions.close();
-                        s.speech.close();
-                        s.integrations.suspend();
-                    }
-                }
                 let environment = s
                     .environment
                     .poll(&mut prefs, s.section == Section::Advanced && !s.closing);
@@ -114,10 +95,6 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                             drop(prefs);
                             if allowed {
                                 s.switch_section(next);
-                                if s.is_narrow() {
-                                    s.narrow_view = super::NarrowView::Detail;
-                                    tx.focus("settings-narrow-back", true);
-                                }
                                 return true;
                             }
                             prefs = s.shared.borrow_mut();
@@ -246,7 +223,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     } else {
                         s.providers.cancel_on_hide()
                     };
-                jump | updated
+                gallery_connected
+                    | jump
+                    | updated
                     | palette_settled
                     | status_changed
                     | remote_changed
@@ -268,6 +247,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             }
             if s.confirm_close.take().is_some() {
                 s.cancel_close_main();
+            } else if s.narrow.close_picker_focus(tx) {
             } else if s.pending_section.take().is_some() || s.general.dismiss_overlay() {
             } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
             } else if s.memory_editor.shown() {
@@ -278,11 +258,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else {
                 let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
                 if !cancelled {
-                    if s.is_narrow() && s.narrow_view == super::NarrowView::Detail {
-                        s.return_to_narrow_list(tx);
-                    } else {
-                        s.request_close(tx);
-                    }
+                    s.request_close(tx);
                 }
             }
             true
@@ -290,11 +266,48 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
         #[cfg(any(test, feature = "test-support"))]
         scenes: &[
             ("settings", |s| s.shared.borrow_mut().fixture()),
+            ("general", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::General;
+            }),
+            ("picker-open", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::General;
+                s.narrow.open_picker_for_gallery();
+            }),
             ("conversation", |s| {
                 s.shared
                     .borrow_mut()
                     .fixture_locale(crate::strings::locale());
                 s.section = Section::Conversation;
+            }),
+            ("hotkeys", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Shortcuts;
+            }),
+            ("notifications", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Notifications;
+            }),
+            ("voice", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Voice;
+            }),
+            ("remote", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Remote;
             }),
             ("opencode", |s| {
                 s.shared
@@ -302,6 +315,36 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     .fixture_locale(crate::strings::locale());
                 s.section = Section::OpenCode;
                 s.opencode.fixture();
+            }),
+            ("providers", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Providers;
+            }),
+            ("missions", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Missions;
+            }),
+            ("stats", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Stats;
+            }),
+            ("advanced", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Advanced;
+            }),
+            ("info", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_locale(crate::strings::locale());
+                s.section = Section::Info;
             }),
         ],
         ..chrome::spec(t("settings.title"), Window::default, view)
