@@ -150,15 +150,23 @@ impl Visibility {
                     self.apply_config(&doc);
                     changed = true;
                 }
-                Ok(Reply::Saved(_)) => {
+                Ok(Reply::Saved(PatchOutcome::Rejected)) => {
                     self.flight = None;
                     self.rollback_failed_save();
+                    changed = true;
+                }
+                Ok(Reply::Saved(PatchOutcome::Uncertain)) => {
+                    self.flight = None;
+                    self.rollback_failed_save();
+                    // Re-read authoritative server state since an uncertain PATCH may have landed.
+                    self.loaded = false;
                     changed = true;
                 }
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
                     if self.saving {
                         self.rollback_failed_save();
+                        self.loaded = false;
                     } else if !self.loaded {
                         self.load_failed = true;
                     }
@@ -431,9 +439,12 @@ mod tests {
         assert!(vis.hidden.is_empty());
 
         // Load error must NOT mark loaded or permit writes.
-        let (tx, rx) = bounded(1);
-        vis.flight = Some(rx);
-        tx.try_send(Reply::Loaded(Err("offline".into()))).unwrap();
+        vis.loaded = false;
+        vis.load_failed = true;
+        vis.toggle_model("openai", "gpt-4o");
+        assert!(vis.pending_patch.is_none());
+
+        // Successful load populates confirmed and optimistic state.
         let doc = json!({
             "settings": {
                 "modelVisibility": {
@@ -441,14 +452,6 @@ mod tests {
                 }
             }
         });
-        // Simulate receiving error directly through state transitions.
-        vis.flight = None;
-        vis.loaded = false;
-        vis.load_failed = true;
-        vis.toggle_model("openai", "gpt-4o");
-        assert!(vis.pending_patch.is_none());
-
-        // Successful load populates confirmed and optimistic state.
         vis.apply_config(&doc);
         assert!(vis.loaded);
         assert!(!vis.load_failed);

@@ -469,7 +469,6 @@ pub(super) struct Speech {
     pub(super) drafts: Drafts,
     pub(super) device: device::DeviceSpeech,
     pub(super) conversation: conversation::VoiceConversation,
-    pub(super) test_notice: Option<&'static str>,
     wake: Option<Waker>,
 }
 

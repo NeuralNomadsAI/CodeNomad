@@ -66,10 +66,13 @@ impl Speech {
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
         }
+        // Rune does not capture microphone audio yet (see composer/speech.rs); never claim
+        // "Ready" while capture is unavailable (matching Solid `apiCaptureAvailable()`).
+        // Upgrade path: return `settings.voice.ready` once Rune exposes microphone capture.
         #[cfg(not(target_arch = "wasm32"))]
         if self.device.engine == DeviceEngine::Hex {
             return if self.device.hex_ready {
-                t("settings.voice.ready")
+                t("settings.voice.unavailable")
             } else {
                 t("settings.speech.device.hexUnavailable")
             };
@@ -81,9 +84,6 @@ impl Speech {
             CapState::Idle | CapState::Loading => t("settings.speech.status.loading"),
             CapState::Unsupported => t("settings.voice.unavailable"),
             CapState::Loaded => match self.loaded_capabilities() {
-                Some(caps) if caps.available && caps.supports_stt && caps.stt_configured => {
-                    t("settings.voice.ready")
-                }
                 Some(caps) if caps.available && caps.supports_stt && !caps.stt_configured => {
                     t("settings.voice.notConfigured")
                 }
@@ -232,10 +232,7 @@ impl Speech {
             }
         };
 
-        let can_test_api_input = self
-            .loaded_capabilities()
-            .is_some_and(|c| c.available && c.supports_stt && c.stt_configured);
-
+        // Disabled until Rune implements microphone capture (see composer/speech.rs).
         let mut actions = layout::action_row()
             .child(
                 chrome::text_link_button(
@@ -261,10 +258,8 @@ impl Speech {
                 chrome::icon_label_action(
                     "mic",
                     t("settings.speech.testInput.action"),
-                    !can_test_api_input,
-                    move |s: &mut S, _| {
-                        access(s).test_notice = Some("voice.microphone.unavailable");
-                    },
+                    true,
+                    move |_: &mut S, _| {},
                 )
                 .key("speech-test-input"),
             );
@@ -298,15 +293,6 @@ impl Speech {
                     .text_role(TextRole::Small)
                     .wrap()
                     .role("alert"),
-            );
-        }
-        if let Some(notice) = self.test_notice {
-            card = card.child(
-                text(t(notice))
-                    .text_role(TextRole::Small)
-                    .wrap()
-                    .role("status")
-                    .key("speech-microphone-status"),
             );
         }
         if toggle_failed {
@@ -891,15 +877,23 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
         });
         assert_eq!(
             crate::strings::with_locale("en", || speech.dictation_status(true)),
-            crate::strings::with_locale("en", || t("settings.voice.ready")),
-            "dictation status must be Ready when STT is available and configured"
+            crate::strings::with_locale("en", || t("settings.voice.unavailable")),
+            "dictation status must stay Unavailable until Rune implements microphone capture"
         );
         let mut hex_speech = Speech::default();
         hex_speech.device.fixture_hex_ready();
         assert_eq!(
             crate::strings::with_locale("en", || hex_speech.dictation_status(true)),
-            crate::strings::with_locale("en", || t("settings.voice.ready")),
-            "dictation status must be Ready when Hex local engine is ready"
+            crate::strings::with_locale("en", || t("settings.voice.unavailable")),
+            "Hex dictation status must stay Unavailable until Rune implements microphone capture"
+        );
+        let mut hex_missing = Speech::default();
+        hex_missing.device.fixture_hex_ready();
+        hex_missing.device.hex_ready = false;
+        assert_eq!(
+            crate::strings::with_locale("en", || hex_missing.dictation_status(true)),
+            crate::strings::with_locale("en", || t("settings.speech.device.hexUnavailable")),
+            "Hex without ready receipt must report Hex unavailable"
         );
         let mut unconfigured = Speech::default();
         unconfigured.cap_state = CapState::Loaded;
@@ -945,7 +939,7 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
         assert!(rt.find("voice-conversation").is_some(), "dark={dark}");
         assert!(
             rt.find("speech-microphone-status").is_none(),
-            "must not show false microphone unavailable warning when ready (dark={dark})"
+            "must not render extra inline microphone warning banner (dark={dark})"
         );
         let tree = rt.accessibility_json().to_string();
         assert!(
@@ -960,7 +954,8 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             !tree.contains("The microphone is unavailable in this window."),
             "dark={dark}"
         );
-        assert!(tree.contains("\"Ready\""), "dark={dark}");
+        assert!(!tree.contains("\"Ready\""), "dark={dark}");
+        assert!(tree.contains("\"Unavailable\""), "dark={dark}");
         assert!(
             !tree.contains("Hex unavailable on this device"),
             "dark={dark}"

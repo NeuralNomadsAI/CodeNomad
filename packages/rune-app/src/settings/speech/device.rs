@@ -278,9 +278,21 @@ impl SelectionLock {
                 "selection lock held",
             ));
         }
+        let Ok(observed) = fs::read(&path) else {
+            return Ok(None);
+        };
         let stale_path = directory.join(format!("{LOCK_FILENAME}.stale-{}", generate_uuid_v4()));
         if fs::rename(&path, &stale_path).is_ok() {
-            let _ = fs::remove_file(&stale_path);
+            if fs::read(&stale_path).ok().as_deref() == Some(observed.as_slice()) {
+                let _ = fs::remove_file(&stale_path);
+            } else {
+                // Another holder replaced the lock between read and rename: restore it.
+                let _ = fs::rename(&stale_path, &path);
+                return Err(std::io::Error::new(
+                    ErrorKind::WouldBlock,
+                    "selection lock replaced",
+                ));
+            }
         }
         Ok(None)
     }

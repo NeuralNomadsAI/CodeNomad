@@ -391,19 +391,28 @@ impl SettingsPicker for SettingsSelect {
             }
         }
         let mut root = trigger.focus_ring(2.0, 2.0, kit.c.border_focus);
-        // Rune replaces previous `on_key` handlers on the same element; attach closed-arrow
-        // stepping on a thin parent wrapper so `Alt+Down`/`Enter`/`Space` on `trigger` stay intact.
-        if !self.disabled
-            && self.step_closed
-            && !open
-            && let Some(step) = self.step_key.take()
-        {
+        // Rune replaces previous `on_key` handlers on the same element; keep a stable parent
+        // wrapper on `step_closed` pickers (both open and closed) so `trigger`'s tree path never
+        // shifts and `Alt+Down`/`Enter`/`Space` on `trigger` stay intact.
+        if self.step_closed {
+            let wrap_key = format!("{}-wrap", self.key);
             let wrapper = if fill_width {
-                el().full_width().shrink().min_w(0.0).child(root)
+                el().key(wrap_key)
+                    .full_width()
+                    .shrink()
+                    .min_w(0.0)
+                    .child(root)
             } else {
-                el().w(self.width).child(root)
+                el().key(wrap_key).w(self.width).child(root)
             };
-            root = step(wrapper, self.options.clone(), self.current.clone());
+            root = if !self.disabled
+                && !open
+                && let Some(step) = self.step_key.take()
+            {
+                step(wrapper, self.options.clone(), self.current.clone())
+            } else {
+                wrapper
+            };
         }
 
         if open {
