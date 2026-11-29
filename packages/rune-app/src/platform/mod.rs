@@ -22,6 +22,7 @@ pub(crate) mod pairing;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod pairing_state;
 pub(crate) mod reads;
+pub(crate) mod speech;
 pub(crate) mod storage;
 pub(crate) mod titlebar;
 pub(crate) mod wake_lock;
@@ -349,7 +350,10 @@ pub fn export_attachment(
 /// Called after Rune releases the event loop; process waits remain outside active UI work.
 pub fn finish() {
     #[cfg(not(target_arch = "wasm32"))]
-    boot::finish();
+    {
+        speech::shutdown();
+        boot::finish();
+    }
 }
 pub fn release_records_on_exit(
     records: Vec<(crate::backend::Backend, String)>,

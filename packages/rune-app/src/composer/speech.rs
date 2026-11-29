@@ -1,15 +1,26 @@
-//! Composer dictation / voice button state driven by real `/api/speech/capabilities` reads
-//! and honest platform audio-capture capability checks (never simulating recording).
-use crate::{State, platform, screen, strings::t};
+//! Composer dictation / voice input driven by `/api/speech/capabilities`,
+//! real microphone capture, and API or local Hex transcription.
+use std::rc::{Rc, Weak};
+
 use codenomad_client::{
     Receiver, Sender, bounded,
     settings::speech::{SpeechCapabilities, SpeechCapabilitiesOutcome, read_speech_capabilities},
+    speech::{SpeechApiError, TranscribeAudioRequest, transcribe_audio},
 };
-use rune::El;
+use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::Item, catalogue, composer as theme_composer, workspace_tree,
 };
-use std::rc::Rc;
+
+use crate::{
+    State,
+    platform::{
+        self,
+        speech::{CaptureError, CaptureEvent, CaptureHandle, RecordedAudio},
+    },
+    screen,
+    strings::t,
+};
 
 enum CapState {
     Idle,
@@ -31,18 +42,67 @@ struct PendingCap {
     replies: Receiver<SpeechCapabilitiesOutcome>,
 }
 
+struct PendingTranscription {
+    scope: Weak<()>,
+    cancel: Sender<()>,
+    replies: Receiver<Result<String, &'static str>>,
+}
+
+enum DictationState {
+    Idle,
+    Recording {
+        scope: Weak<()>,
+        started: bool,
+        use_hex: bool,
+        handle: CaptureHandle,
+    },
+    Transcribing(PendingTranscription),
+}
+
+impl Default for DictationState {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Voice {
     backend_key: Option<(String, String)>,
     state: CapState,
     read: Option<PendingCap>,
+    dictation: DictationState,
+    error_key: Option<&'static str>,
 }
 
 impl Voice {
     pub(crate) fn reset(&mut self) {
+        self.cancel_dictation();
         self.backend_key = None;
         self.state = CapState::Idle;
         self.read = None;
+        self.error_key = None;
+    }
+
+    pub(crate) fn cancel_dictation(&mut self) -> bool {
+        match std::mem::replace(&mut self.dictation, DictationState::Idle) {
+            DictationState::Idle => false,
+            DictationState::Recording { mut handle, .. } => {
+                handle.cancel();
+                true
+            }
+            DictationState::Transcribing(pending) => {
+                pending.cancel.close();
+                true
+            }
+        }
+    }
+
+    pub(crate) fn is_recording(&self) -> bool {
+        matches!(self.dictation, DictationState::Recording { .. })
+    }
+
+    pub(crate) fn is_transcribing(&self) -> bool {
+        matches!(self.dictation, DictationState::Transcribing(_))
     }
 
     #[cfg(test)]
@@ -57,13 +117,236 @@ fn backend_identity(s: &State) -> Option<(String, String)> {
     Some((backend.base.clone(), backend.client_id.clone()))
 }
 
-pub(crate) fn poll(s: &mut State) -> bool {
+pub(crate) fn tts_available(s: &State) -> bool {
+    if !platform::speech::playback_available() {
+        return false;
+    }
+    matches!(
+        &s.composer.voice.state,
+        CapState::Loaded(caps) if caps.available && caps.supports_tts && caps.tts_configured
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn secure_context() -> bool {
+    web_sys::window().is_some_and(|w| w.is_secure_context())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn secure_context() -> bool {
+    true
+}
+
+/// Honest unavailability reason matching `usePromptVoiceInput.ts` order.
+/// Returns `None` when dictation is ready to start (or already active).
+/// When local Hex is selected (or the preference file cannot be read), this NEVER
+/// falls through to the cloud API route.
+pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
+    if s.composer.shell_mode || s.composer_editing_locked() {
+        return Some("voice.command.composerUnavailable");
+    }
+    if s.no_session_composer_active() {
+        return Some("voice.command.noSession");
+    }
+    match platform::speech::dictation_route() {
+        platform::speech::DictationRoute::HexReady => {
+            return if platform::speech::microphone_available() {
+                None
+            } else {
+                Some("voice.command.device")
+            };
+        }
+        platform::speech::DictationRoute::HexNotReady
+        | platform::speech::DictationRoute::PreferenceUnavailable => {
+            return Some("voice.command.setupDictation");
+        }
+        platform::speech::DictationRoute::Api => {}
+    }
+    match &s.composer.voice.state {
+        CapState::Idle | CapState::Loading => Some(if s.composer.picker.backend().is_some() {
+            "voice.command.loading"
+        } else {
+            "voice.command.setupDictation"
+        }),
+        CapState::Error => Some("voice.command.capabilitiesError"),
+        CapState::Unsupported => Some("voice.command.setupDictation"),
+        CapState::Loaded(caps) => {
+            if !caps.available || !caps.stt_configured || !caps.supports_stt {
+                Some("voice.command.setupDictation")
+            } else if !secure_context() {
+                Some("voice.command.secureContext")
+            } else if !platform::speech::microphone_available() {
+                Some("voice.command.device")
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn unavailable_reason_key(s: &State) -> &'static str {
+    unavailable_reason(s).unwrap_or("")
+}
+
+fn insert_transcript(s: &mut State, text: &str, tx: &mut Tx) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || s.composer.shell_mode || s.composer_editing_locked() {
+        return;
+    }
+    super::recall::clear_recalled(s);
+    s.draft.undo_group(|edit| {
+        let (start, end) = edit.range();
+        let prefix_space = start > 0
+            && edit
+                .text
+                .get(..start)
+                .and_then(|s| s.chars().next_back())
+                .is_some_and(|ch| !ch.is_whitespace());
+        let suffix_space = edit
+            .text
+            .get(end..)
+            .and_then(|s| s.chars().next())
+            .is_some_and(|ch| !ch.is_whitespace());
+        let mut insert = String::with_capacity(trimmed.len() + 2);
+        if prefix_space {
+            insert.push(' ');
+        }
+        insert.push_str(trimmed);
+        if suffix_space {
+            insert.push(' ');
+        }
+        edit.insert(&insert);
+    });
+    super::view::changed(s, tx);
+    tx.focus("composer", false);
+}
+
+fn begin_transcription(s: &mut State, scope: Weak<()>, audio: RecordedAudio, use_hex: bool) {
+    let backend = s.composer.picker.backend().cloned();
+    if use_hex && !audio.canonical_wav {
+        s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
+        return;
+    }
+    if !use_hex && backend.is_none() {
+        s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
+        return;
+    }
+    let (cancel, cancelled) = bounded(1);
+    let (done, replies) = bounded(1);
+    s.composer.voice.dictation = DictationState::Transcribing(PendingTranscription {
+        scope,
+        cancel,
+        replies,
+    });
+    let wake = s.wake.clone();
+
+    platform::spawn(async move {
+        let result: Result<String, &'static str> = if use_hex {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                match platform::speech::hex::transcribe_wav(audio.bytes, &cancelled).await {
+                    Ok(text) => Ok(text),
+                    Err(platform::speech::hex::HexError::Cancelled) => return,
+                    Err(_) => Err("promptInput.voiceInput.error.transcribe"),
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                Err("promptInput.voiceInput.error.transcribe")
+            }
+        } else {
+            // Re-verify fresh desktop choice.json right before uploading audio to the cloud API.
+            if !platform::speech::authorize_api_upload() {
+                Err("promptInput.voiceInput.error.transcribe")
+            } else {
+                let backend = backend.expect("checked above");
+                let req = TranscribeAudioRequest {
+                    audio: audio.bytes,
+                    mime_type: audio.mime_type,
+                    filename: Some(audio.filename),
+                    language: None,
+                    prompt: None,
+                };
+                let Some(outcome) =
+                    platform::reads::cancellable(&cancelled, transcribe_audio(&backend, req)).await
+                else {
+                    return;
+                };
+                match outcome {
+                    Ok(resp) => Ok(resp.text),
+                    Err(SpeechApiError::NotConfigured | SpeechApiError::Unsupported) => {
+                        Err("voice.command.setupDictation")
+                    }
+                    Err(_) => Err("promptInput.voiceInput.error.transcribe"),
+                }
+            }
+        };
+        if done.send(result).await.is_ok() {
+            wake();
+        }
+    });
+}
+
+pub(crate) fn toggle(s: &mut State) {
+    if s.composer.voice.is_transcribing() {
+        s.composer.voice.cancel_dictation();
+        return;
+    }
+    if let DictationState::Recording { handle, .. } = &mut s.composer.voice.dictation {
+        handle.finish();
+        return;
+    }
+    if unavailable_reason(s).is_some() {
+        return;
+    }
+    let use_hex = match platform::speech::dictation_route() {
+        platform::speech::DictationRoute::HexReady => true,
+        platform::speech::DictationRoute::Api => false,
+        platform::speech::DictationRoute::HexNotReady
+        | platform::speech::DictationRoute::PreferenceUnavailable => return,
+    };
+    s.composer.voice.error_key = None;
+    // Mirror Legacy `microphoneBlocksPlayback`: stop any active TTS before claiming the mic.
+    crate::chat::speech::stop(s);
+    let (sample_rate, max_pcm_bytes) = if use_hex {
+        (
+            platform::speech::HEX_PCM_RATE,
+            platform::speech::HEX_MAX_PCM_BYTES,
+        )
+    } else {
+        (
+            platform::speech::API_PCM_RATE,
+            platform::speech::API_MAX_PCM_BYTES,
+        )
+    };
+    match platform::speech::start_capture(sample_rate, max_pcm_bytes, s.wake.clone()) {
+        Ok(handle) => {
+            s.composer.voice.dictation = DictationState::Recording {
+                scope: Rc::downgrade(&s.input_scope),
+                started: false,
+                use_hex,
+                handle,
+            };
+        }
+        Err(CaptureError::PermissionDenied) => {
+            s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
+        }
+        Err(_) => {
+            s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
+        }
+    }
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let current = backend_identity(s);
     if s.composer.voice.backend_key != current {
+        let _ = s.composer.voice.cancel_dictation();
         s.composer.voice.backend_key = current.clone();
         s.composer.voice.read = None;
         s.composer.voice.state = CapState::Idle;
+        s.composer.voice.error_key = None;
         changed = true;
     }
 
@@ -116,87 +399,204 @@ pub(crate) fn poll(s: &mut State) -> bool {
         changed = true;
     }
 
+    // Cancel active dictation if composer becomes locked, shell mode activates, or session scope changes.
+    let current_scope = Rc::downgrade(&s.input_scope);
+    let composer_blocked =
+        s.screen.is_launcher() || s.composer.shell_mode || s.composer_editing_locked();
+    if composer_blocked && (s.composer.voice.is_recording() || s.composer.voice.is_transcribing()) {
+        changed |= s.composer.voice.cancel_dictation();
+    }
+
+    let mut finished_capture: Option<(Weak<()>, bool, Result<RecordedAudio, CaptureError>)> = None;
+    let mut recording_closed = false;
+    if let DictationState::Recording {
+        scope,
+        started,
+        use_hex,
+        handle,
+    } = &mut s.composer.voice.dictation
+    {
+        if !scope.ptr_eq(&current_scope) {
+            recording_closed = true;
+        } else {
+            while let Ok(ev) = handle.events.try_recv() {
+                match ev {
+                    CaptureEvent::Started => {
+                        *started = true;
+                        changed = true;
+                    }
+                    CaptureEvent::Finished(res) => {
+                        finished_capture = Some((scope.clone(), *use_hex, res));
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if finished_capture.is_none() && handle.events.is_closed() {
+                recording_closed = true;
+            }
+        }
+    }
+    if recording_closed {
+        changed |= s.composer.voice.cancel_dictation();
+    } else if let Some((scope, use_hex, result)) = finished_capture {
+        s.composer.voice.dictation = DictationState::Idle;
+        match result {
+            Ok(audio) => begin_transcription(s, scope, audio, use_hex),
+            Err(CaptureError::PermissionDenied) => {
+                s.composer.voice.error_key = Some("promptInput.voiceInput.error.permission");
+            }
+            Err(CaptureError::Empty) => {}
+            Err(_) => {
+                s.composer.voice.error_key = Some("promptInput.voiceInput.error.transcribe");
+            }
+        }
+        changed = true;
+    }
+
+    let mut completed_transcription: Option<Result<String, &'static str>> = None;
+    let mut transcription_stale = false;
+    if let DictationState::Transcribing(pending) = &s.composer.voice.dictation {
+        if !pending.scope.ptr_eq(&current_scope) {
+            transcription_stale = true;
+        } else if let Ok(result) = pending.replies.try_recv() {
+            completed_transcription = Some(result);
+        } else if pending.replies.is_closed() {
+            transcription_stale = true;
+        }
+    }
+    if transcription_stale {
+        changed |= s.composer.voice.cancel_dictation();
+    } else if let Some(result) = completed_transcription {
+        s.composer.voice.dictation = DictationState::Idle;
+        match result {
+            Ok(text) => {
+                s.composer.voice.error_key = None;
+                insert_transcript(s, &text, tx);
+            }
+            Err(err_key) => {
+                s.composer.voice.error_key = Some(err_key);
+            }
+        }
+        changed = true;
+    }
+
     changed
-}
-
-#[cfg(target_arch = "wasm32")]
-fn secure_context() -> bool {
-    web_sys::window().is_some_and(|w| w.is_secure_context())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn secure_context() -> bool {
-    true
-}
-
-/// Honest unavailability reason matching `usePromptVoiceInput.ts` order.
-/// Rune does not currently expose native/browser microphone capture, so once STT is configured
-/// on the server this reports `voice.command.device` (or `voice.command.secureContext` on HTTP).
-pub(crate) fn unavailable_reason_key(s: &State) -> &'static str {
-    if s.composer.shell_mode || s.composer_editing_locked() {
-        return "voice.command.composerUnavailable";
-    }
-    if s.no_session_composer_active() {
-        return "voice.command.noSession";
-    }
-    match &s.composer.voice.state {
-        CapState::Idle | CapState::Loading => {
-            if s.composer.picker.backend().is_some() {
-                "voice.command.loading"
-            } else {
-                "voice.command.setupDictation"
-            }
-        }
-        CapState::Error => "voice.command.capabilitiesError",
-        CapState::Unsupported => "voice.command.setupDictation",
-        CapState::Loaded(caps) => {
-            if !caps.available || !caps.stt_configured || !caps.supports_stt {
-                "voice.command.setupDictation"
-            } else if !secure_context() {
-                "voice.command.secureContext"
-            } else {
-                "voice.command.device"
-            }
-        }
-    }
 }
 
 pub(crate) fn button(s: &State) -> El {
     let locale = crate::strings::locale();
+    let recording = s.composer.voice.is_recording();
+    let transcribing = s.composer.voice.is_transcribing();
+    if recording {
+        let label = t("promptInput.voiceInput.stop.title");
+        return theme_composer::voice_button(
+            label,
+            label.to_owned(),
+            false,
+            true,
+            screen::action_tx(&s.input_scope, |s, _| toggle(s)),
+        );
+    }
+    if transcribing {
+        let label = t("promptInput.voiceInput.transcribing.title");
+        return theme_composer::voice_button(
+            label,
+            t("promptInput.voiceInput.cancel").to_owned(),
+            false,
+            true,
+            screen::action_tx(&s.input_scope, |s, _| {
+                s.composer.voice.cancel_dictation();
+            }),
+        );
+    }
+
     let label = t("promptInput.voiceInput.dictate");
-    let reason = t(unavailable_reason_key(s));
-    let help = catalogue::format(
-        locale,
-        "voice.command.unavailable",
-        &[("action", label), ("reason", reason)],
-    );
-    theme_composer::voice_button(label, help, true, false, |_: &mut State, _| {})
+    if let Some(reason_key) = unavailable_reason(s) {
+        let reason = t(reason_key);
+        let help = catalogue::format(
+            locale,
+            "voice.command.unavailable",
+            &[("action", label), ("reason", reason)],
+        );
+        return theme_composer::voice_button(label, help, true, false, |_: &mut State, _| {});
+    }
+
+    let help = s
+        .composer
+        .voice
+        .error_key
+        .map(|k| t(k).to_owned())
+        .unwrap_or_else(|| t("promptInput.voiceInput.start.title").to_owned());
+    theme_composer::voice_button(
+        label,
+        help,
+        false,
+        false,
+        screen::action_tx(&s.input_scope, |s, _| toggle(s)),
+    )
 }
 
 pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
     let locale = crate::strings::locale();
-    let reason_key = unavailable_reason_key(s);
-    let label = catalogue::format(
-        locale,
-        "voice.command.unavailable",
-        &[
-            ("action", t("voice.command.dictation")),
-            ("reason", t(reason_key)),
-        ],
-    );
-    let can_open_setup = reason_key == "voice.command.setupDictation";
+    if s.composer.voice.is_recording() {
+        let mut item = Item::new(
+            "voice",
+            t("promptInput.voiceInput.stop.title"),
+            screen::action_tx(&s.input_scope, |s, _| toggle(s)),
+        );
+        item.icon = Some(Rc::new(|| {
+            workspace_tree::action_glyph(&theme_composer::icons::MIC)
+        }));
+        return Rc::new(item);
+    }
+    if s.composer.voice.is_transcribing() {
+        let mut item = Item::new(
+            "voice",
+            t("promptInput.voiceInput.cancel"),
+            screen::action_tx(&s.input_scope, |s, _| {
+                s.composer.voice.cancel_dictation();
+            }),
+        );
+        item.icon = Some(Rc::new(|| {
+            workspace_tree::action_glyph(&theme_composer::icons::MIC)
+        }));
+        return Rc::new(item);
+    }
+
+    if let Some(reason_key) = unavailable_reason(s) {
+        let label = catalogue::format(
+            locale,
+            "voice.command.unavailable",
+            &[
+                ("action", t("voice.command.dictation")),
+                ("reason", t(reason_key)),
+            ],
+        );
+        let can_open_setup = reason_key == "voice.command.setupDictation";
+        let mut item = Item::new(
+            "voice",
+            &label,
+            screen::action_tx(&s.input_scope, move |s, _| {
+                if can_open_setup {
+                    crate::settings::open_preferences(s);
+                }
+            }),
+        );
+        item.icon = Some(Rc::new(|| {
+            workspace_tree::action_glyph(&theme_composer::icons::MIC)
+        }));
+        item.disabled = !can_open_setup;
+        return Rc::new(item);
+    }
+
     let mut item = Item::new(
         "voice",
-        &label,
-        screen::action_tx(&s.input_scope, move |s, _| {
-            if can_open_setup {
-                crate::settings::open_preferences(s);
-            }
-        }),
+        t("promptInput.voiceInput.dictate"),
+        screen::action_tx(&s.input_scope, |s, _| toggle(s)),
     );
     item.icon = Some(Rc::new(|| {
         workspace_tree::action_glyph(&theme_composer::icons::MIC)
     }));
-    item.disabled = !can_open_setup;
     Rc::new(item)
 }

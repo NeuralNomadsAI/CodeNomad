@@ -1,0 +1,459 @@
+//! Embedded Hex process lifecycle manager (spawn, health check, prewarm, file snapshot guard,
+//! 180 s idle retirement), ported from `packages/tauri-app/src-tauri/src/device_speech_hex_service.rs`.
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read},
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use codenomad_host_process::{
+    OwnedProcess,
+    file_stamp::{FileStamp, check_plain_directory, file_stamp},
+};
+
+use super::{
+    http::{Endpoint, HexError, RejectProxy},
+    manifest::HexInstallation,
+};
+
+const IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub(super) struct Snapshot {
+    directories: Vec<PathBuf>,
+    files: Vec<(PathBuf, FileStamp)>,
+}
+
+impl Snapshot {
+    pub(super) fn read(directories: &[PathBuf], files: &[PathBuf]) -> io::Result<Self> {
+        for dir in directories {
+            check_plain_directory(dir)?;
+        }
+        let stamped = files
+            .iter()
+            .map(|path| Ok((path.clone(), file_stamp(path)?)))
+            .collect::<io::Result<Vec<_>>>()?;
+        Ok(Self {
+            directories: directories.to_vec(),
+            files: stamped,
+        })
+    }
+
+    pub(super) fn unchanged(&self) -> bool {
+        self.directories
+            .iter()
+            .all(|dir| check_plain_directory(dir).is_ok())
+            && self
+                .files
+                .iter()
+                .all(|(path, prev)| file_stamp(path).is_ok_and(|now| now == *prev))
+    }
+}
+
+struct RunningInstance {
+    generation: u64,
+    key: String,
+    process: Option<OwnedProcess>,
+    log: PathBuf,
+    _proxy: RejectProxy,
+    endpoint: Endpoint,
+    idle_until: Instant,
+}
+
+impl RunningInstance {
+    fn expired(&mut self) -> bool {
+        Instant::now() >= self.idle_until
+            || self
+                .process
+                .as_mut()
+                .is_some_and(|p| !matches!(p.try_wait(), Ok(None)))
+    }
+}
+
+impl Drop for RunningInstance {
+    fn drop(&mut self) {
+        if let Some(mut process) = self.process.take() {
+            let _ = process.terminate();
+        }
+        if self
+            .log
+            .parent()
+            .and_then(|p| p.symlink_metadata().ok())
+            .is_some_and(|m| m.file_type().is_dir())
+        {
+            let _ = fs::remove_file(&self.log);
+        }
+    }
+}
+
+struct StartGuard {
+    tx: codenomad_client::Sender<()>,
+}
+
+impl Drop for StartGuard {
+    fn drop(&mut self) {
+        let _ = self.tx.try_send(());
+    }
+}
+
+pub(super) struct HexService {
+    instance: Arc<Mutex<Option<RunningInstance>>>,
+    generation: Arc<AtomicU64>,
+    start_tx: codenomad_client::Sender<()>,
+    start_rx: codenomad_client::Receiver<()>,
+}
+
+impl Default for HexService {
+    fn default() -> Self {
+        let (start_tx, start_rx) = codenomad_client::bounded(1);
+        let _ = start_tx.try_send(());
+        Self {
+            instance: Arc::new(Mutex::new(None)),
+            generation: Arc::new(AtomicU64::new(0)),
+            start_tx,
+            start_rx,
+        }
+    }
+}
+
+impl HexService {
+    pub(super) fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        let dropped = self.instance.lock().unwrap().take();
+        drop(dropped);
+    }
+
+    fn retire_async(stale: Option<RunningInstance>) {
+        if let Some(inst) = stale {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                drop(handle.spawn_blocking(move || drop(inst)));
+            } else {
+                drop(inst);
+            }
+        }
+    }
+
+    fn retire_process_async(process: OwnedProcess) {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            drop(handle.spawn_blocking(move || drop(process)));
+        } else {
+            drop(process);
+        }
+    }
+
+    fn stop_if_generation(&self, expected: u64) {
+        if self.generation.load(Ordering::Acquire) != expected {
+            return;
+        }
+        let dropped = {
+            let mut guard = self.instance.lock().unwrap();
+            if guard
+                .as_ref()
+                .is_some_and(|inst| inst.generation == expected)
+            {
+                self.generation.fetch_add(1, Ordering::AcqRel);
+                guard.take()
+            } else {
+                None
+            }
+        };
+        Self::retire_async(dropped);
+    }
+
+    fn lookup_cached(&self, key: &str) -> Option<(u64, Endpoint)> {
+        let (cached, stale) = {
+            let mut guard = self.instance.lock().unwrap();
+            if guard
+                .as_mut()
+                .is_some_and(|inst| inst.key == key && !inst.expired())
+            {
+                let inst = guard.as_mut().unwrap();
+                inst.idle_until = Instant::now() + IDLE_TIMEOUT;
+                (Some((inst.generation, inst.endpoint.clone())), None)
+            } else {
+                let stale = guard.take();
+                if stale.is_some() {
+                    // Advance generation on retirement so the next spawn never reuses an old ID.
+                    self.generation.fetch_add(1, Ordering::AcqRel);
+                }
+                (None, stale)
+            }
+        };
+        // Always drop `OwnedProcess` off the mutex and off async worker threads.
+        Self::retire_async(stale);
+        cached
+    }
+
+    pub(super) async fn transcribe(
+        &self,
+        installation: HexInstallation,
+        wav: Vec<u8>,
+        cancelled: &codenomad_client::Receiver<()>,
+    ) -> Result<String, HexError> {
+        if !super::super::wav::is_canonical_mono_s16le_wav(&wav) {
+            return Err(HexError::Failed);
+        }
+        let snapshot =
+            Snapshot::read(&installation.directories, &installation.files).map_err(|_| {
+                self.generation.fetch_add(1, Ordering::AcqRel);
+                let stale = self.instance.lock().unwrap().take();
+                Self::retire_async(stale);
+                HexError::Unavailable
+            })?;
+
+        let (generation, endpoint) = if let Some(hit) = self.lookup_cached(&installation.key) {
+            hit
+        } else {
+            // Serialize startup so concurrent dictations never spawn duplicate Hex processes.
+            let Some(Ok(())) =
+                super::super::cancellable_or_shutdown(cancelled, self.start_rx.recv()).await
+            else {
+                return Err(HexError::Cancelled);
+            };
+            let _start_guard = StartGuard {
+                tx: self.start_tx.clone(),
+            };
+            if let Some(hit) = self.lookup_cached(&installation.key) {
+                hit
+            } else {
+                let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+                let install_for_verify = installation.clone();
+                let verified = super::super::cancellable_or_shutdown(
+                    cancelled,
+                    tokio::task::spawn_blocking(move || {
+                        super::manifest::verify_installation_integrity(&install_for_verify)
+                    }),
+                )
+                .await;
+                match verified {
+                    None => return Err(HexError::Cancelled),
+                    Some(Ok(Ok(()))) => {}
+                    Some(_) => {
+                        self.stop_if_generation(generation);
+                        return Err(HexError::Unavailable);
+                    }
+                }
+                let ep = self
+                    .start_and_warm(&installation, generation, &snapshot, cancelled)
+                    .await?;
+                (generation, ep)
+            }
+        };
+
+        if !snapshot.unchanged() || self.generation.load(Ordering::Acquire) != generation {
+            self.stop_if_generation(generation);
+            return Err(HexError::Unavailable);
+        }
+
+        let result = endpoint
+            .transcribe(wav, TRANSCRIBE_TIMEOUT, cancelled)
+            .await;
+        match result {
+            Ok(transcript) => {
+                if let Some(inst) = self.instance.lock().unwrap().as_mut()
+                    && inst.generation == generation
+                {
+                    inst.idle_until = Instant::now() + IDLE_TIMEOUT;
+                }
+                Ok(transcript)
+            }
+            Err(HexError::Cancelled) => Err(HexError::Cancelled),
+            Err(err) => {
+                self.stop_if_generation(generation);
+                Err(err)
+            }
+        }
+    }
+
+    async fn start_and_warm(
+        &self,
+        install: &HexInstallation,
+        generation: u64,
+        snapshot: &Snapshot,
+        cancelled: &codenomad_client::Receiver<()>,
+    ) -> Result<Endpoint, HexError> {
+        let proxy = RejectProxy::start()?;
+        let address = format!("http://{}", proxy.addr);
+        let mut command = Command::new(&install.executable);
+        #[cfg(test)]
+        if let Some(args) = &install.args_override {
+            command.args(args);
+        } else {
+            command.args(["service", "--embedded"]);
+        }
+        #[cfg(not(test))]
+        command.args(["service", "--embedded"]);
+
+        command
+            .current_dir(install.executable.parent().ok_or(HexError::Failed)?)
+            .env_clear()
+            .envs(
+                [
+                    "HOME",
+                    "USERPROFILE",
+                    "SYSTEMROOT",
+                    "WINDIR",
+                    "SystemDrive",
+                    "TEMP",
+                    "TMP",
+                    "TMPDIR",
+                ]
+                .into_iter()
+                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+            )
+            .env("HEX_APPLICATION_SUPPORT_DIR", &install.support)
+            .env("HTTPS_PROXY", &address)
+            .env("HTTP_PROXY", &address)
+            .env("ALL_PROXY", &address)
+            .env("RUST_LOG", "error");
+
+        /// Retires a spawned child off the Tokio worker thread on any early return before handoff.
+        struct ProcessGuard(Option<OwnedProcess>);
+        impl Drop for ProcessGuard {
+            fn drop(&mut self) {
+                if let Some(proc) = self.0.take() {
+                    HexService::retire_process_async(proc);
+                }
+            }
+        }
+
+        let mut process = ProcessGuard(Some(
+            OwnedProcess::spawn(&mut command).map_err(|_| HexError::Failed)?,
+        ));
+        let pid = process.0.as_ref().unwrap().id();
+        let stdout = process
+            .0
+            .as_mut()
+            .unwrap()
+            .take_stdout()
+            .ok_or(HexError::Failed)?;
+        // Drain stderr so the child never blocks on a full pipe.
+        if let Some(mut stderr) = process.0.as_mut().unwrap().take_stderr() {
+            let _ = std::thread::Builder::new()
+                .name("rune-hex-stderr".into())
+                .spawn(move || {
+                    let _ = io::copy(&mut stderr, &mut io::sink());
+                });
+        }
+
+        let (ready_tx, ready_rx) = codenomad_client::bounded(1);
+        let model = install.model.clone();
+        std::thread::Builder::new()
+            .name("rune-hex-stdout".into())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut line = Vec::new();
+                let res = match (&mut reader).take(2049).read_until(b'\n', &mut line) {
+                    Ok(_) if line.last() == Some(&b'\n') => {
+                        Endpoint::from_ready(&line, pid, &model)
+                    }
+                    _ => Err(HexError::Failed),
+                };
+                let _ = ready_tx.try_send(res);
+                let _ = io::copy(&mut reader, &mut io::sink());
+            })
+            .map_err(|_| HexError::Failed)?;
+
+        let endpoint = match super::super::cancellable_or_shutdown(
+            cancelled,
+            tokio::time::timeout(STARTUP_TIMEOUT, ready_rx.recv()),
+        )
+        .await
+        {
+            None => return Err(HexError::Cancelled),
+            Some(Ok(Ok(Ok(ep)))) => ep,
+            Some(_) => return Err(HexError::Failed),
+        };
+
+        if let Err(err) = endpoint
+            .health(&install.version, STARTUP_TIMEOUT, cancelled)
+            .await
+        {
+            return Err(if matches!(err, HexError::Cancelled) {
+                HexError::Cancelled
+            } else {
+                HexError::Failed
+            });
+        }
+        // Prewarm with canonical 1-sample silence so Hex loads the model immediately.
+        if let Err(err) = endpoint
+            .transcribe(
+                super::super::wav::HEX_PREWARM_SILENCE.to_vec(),
+                TRANSCRIBE_TIMEOUT,
+                cancelled,
+            )
+            .await
+        {
+            return Err(if matches!(err, HexError::Cancelled) {
+                HexError::Cancelled
+            } else {
+                HexError::Failed
+            });
+        }
+
+        if super::super::is_shutting_down() {
+            return Err(HexError::Cancelled);
+        }
+        if !snapshot.unchanged() || self.generation.load(Ordering::Acquire) != generation {
+            return Err(HexError::Unavailable);
+        }
+
+        let log = install
+            .support
+            .join("logs")
+            .join(format!("embedded-{pid}.ndjson"));
+        let running = RunningInstance {
+            generation,
+            key: install.key.clone(),
+            process: process.0.take(),
+            log,
+            _proxy: proxy,
+            endpoint: endpoint.clone(),
+            idle_until: Instant::now() + IDLE_TIMEOUT,
+        };
+        let previous = self.instance.lock().unwrap().replace(running);
+        Self::retire_async(previous);
+
+        // Background idle watchdog matching Tauri's 180 s idle retirement.
+        let shared = self.instance.clone();
+        let gen_counter = self.generation.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let retired = {
+                    let mut guard = shared.lock().unwrap();
+                    match guard.as_mut() {
+                        Some(inst) if inst.generation == generation => {
+                            if gen_counter.load(Ordering::Acquire) != generation || inst.expired() {
+                                gen_counter.fetch_add(1, Ordering::AcqRel);
+                                guard.take()
+                            } else {
+                                None
+                            }
+                        }
+                        _ => return,
+                    }
+                };
+                if let Some(inst) = retired {
+                    Self::retire_async(Some(inst));
+                    return;
+                }
+            }
+        });
+
+        Ok(endpoint)
+    }
+}
+
+impl Drop for HexService {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

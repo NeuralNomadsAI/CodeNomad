@@ -22,9 +22,10 @@ pub(crate) struct Actions {
     read: Option<Receiver<codenomad_client::history::Result<Option<String>>>>,
     job: Option<Job>,
     confirmation: Option<(Weak<()>, PrunePreview)>,
-    error: Option<&'static str>,
+    pub(super) error: Option<&'static str>,
     menu: rune_theme_codenomad::action_menu::State<State>,
     open_menu: Option<String>,
+    pub(crate) speech: super::speech::Playback,
 }
 
 struct Job {
@@ -55,6 +56,7 @@ enum Outcome {
 impl Actions {
     pub(super) fn suspend(&mut self) {
         menu::close(self);
+        self.speech.stop();
         if let Some(job) = &mut self.job {
             job.cancel.close();
             job.scope = Weak::new();
@@ -329,7 +331,7 @@ fn start(s: &mut State, intent: Intent) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = menu::poll(s, tx);
+    let mut changed = menu::poll(s, tx) | super::speech::poll(s);
     let owner = &mut s.transcript_display.messages;
     if let Some(job) = &owner.job {
         if let Ok(result) = job.returned.try_recv() {
