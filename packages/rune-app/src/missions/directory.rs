@@ -1,6 +1,6 @@
 use super::{
     detail::{CancelToken, Detail, read_window},
-    observation::Observation,
+    observation::{Observation, RowActivity},
     reader::Reader,
 };
 use crate::platform::{self, reads::Reads};
@@ -9,10 +9,19 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{Cleanup, DirectoryChanged, DirectoryPage, DirectoryRows, Summary, Window},
+    missions::{
+        Cleanup, DirectoryChanged, DirectoryPage, DirectoryRows, RunState, Status, Summary, Window,
+    },
+    runtime::timeout,
 };
 use rune::edit::TextEdit;
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
+const MAX_ROW_ACTIVITY_PROBES: usize = 8;
+const MAX_CONCURRENT_ROW_ACTIVITY_PROBES: usize = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -68,6 +77,15 @@ pub(crate) struct Panel {
     pub(super) observation: Observation,
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
+    pub(super) one_time: super::one_time::OneTimeController,
+    pub(super) expanded_missions: HashSet<String>,
+    pub(super) expanded_tasks: HashSet<String>,
+    row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
+    row_activity_in: Receiver<(String, u64, u64, Result<RowActivity>)>,
+    row_activity_epoch: u64,
+    row_activity_due: Option<f64>,
+    row_activities: HashMap<String, (u64, u64, RowActivity)>,
+    row_activity_flights: HashMap<String, (u64, CancelToken)>,
     reader_suspended: bool,
 }
 
@@ -75,11 +93,12 @@ const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
     pub(crate) fn is_composing(&self) -> bool {
-        self.filter.is_composing() || self.calendars.is_composing()
+        self.filter.is_composing() || self.calendars.is_composing() || self.one_time.is_composing()
     }
 
     pub(crate) fn new(backend: Backend, project: Option<String>, reads: Reads, wake: Wake) -> Self {
         let (out, incoming) = bounded(4);
+        let (row_activity_out, row_activity_in) = bounded(16);
         Self {
             backend,
             project,
@@ -106,6 +125,15 @@ impl Panel {
             observation: Observation::default(),
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
+            one_time: super::one_time::OneTimeController::default(),
+            expanded_missions: HashSet::new(),
+            expanded_tasks: HashSet::new(),
+            row_activity_out,
+            row_activity_in,
+            row_activity_epoch: 1,
+            row_activity_due: None,
+            row_activities: HashMap::new(),
+            row_activity_flights: HashMap::new(),
             reader_suspended: false,
         }
     }
@@ -126,6 +154,9 @@ impl Panel {
             self.control_fields.mark_cancel();
         }
         self.observation.mark_cancel();
+        for (_, cancel) in self.row_activity_flights.values() {
+            cancel.mark_aborted();
+        }
         self.calendars.mark_cancel_reads();
         for lane in &self.lanes {
             if let Some((_, cancel)) = &lane.active {
@@ -151,10 +182,12 @@ impl Panel {
         }
         self.control_fields.cancel();
         self.observation.cancel();
+        self.cancel_row_activities();
         self.detail.cancel();
         self.detail.clear_lookup_cache();
         self.reader.invalidate();
         self.calendars.reset_for_rebind();
+        self.one_time.reset_for_rebind();
         if self.visible || self.reader.is_open() {
             self.refresh();
         }
@@ -236,6 +269,7 @@ impl Panel {
         self.detail.cancel();
         self.reader.suspend();
         self.calendars.cancel();
+        self.one_time.cancel_reads();
         self.cancel_probe();
     }
 
@@ -244,6 +278,12 @@ impl Panel {
             .take_auth_expired()
             .or_else(|| self.detail.take_auth_expired())
             .or_else(|| self.calendars.take_auth_expired())
+            .or_else(|| self.one_time.take_auth_expired())
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_set_visible(&mut self, visible: bool) {
+        self.visible = visible;
     }
 
     #[cfg(test)]
@@ -311,6 +351,12 @@ impl Panel {
         self.visible = show;
         if show {
             self.refresh();
+            self.one_time.resume_reads(
+                &self.backend,
+                &self.reads,
+                &self.wake,
+                self.project.as_deref(),
+            );
         } else {
             self.mark_panel_flights(!self.reader.is_open(), true, false);
             if !self.reader.is_open() {
@@ -319,7 +365,9 @@ impl Panel {
             }
             self.control_fields.cancel();
             self.observation.cancel();
+            self.cancel_row_activities();
             self.calendars.cancel();
+            self.one_time.cancel_reads();
             for lane in &mut self.lanes {
                 if let Some((_, cancel)) = lane.active.take() {
                     cancel.cancel();
@@ -333,6 +381,11 @@ impl Panel {
         if self.visible {
             self.detail.refresh();
             self.observation.refresh();
+            self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
+            self.cancel_row_activities();
+            if !self.summaries.is_empty() {
+                self.row_activity_due = Some(self.now + 0.25);
+            }
             self.calendars
                 .refresh(&self.backend, &self.reads, &self.wake);
             for kind in KINDS {
@@ -365,10 +418,152 @@ impl Panel {
             .confirm_delete(accept, &self.backend, &self.wake);
     }
 
+    pub(super) fn open_create_mission(&mut self) {
+        self.one_time
+            .open_create(&self.backend, &self.reads, &self.wake);
+        (self.wake)();
+    }
+
+    pub(super) fn open_edit_mission(&mut self, id: &str) {
+        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+            return;
+        };
+        let mission_title = title(summary).to_owned();
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| s.header.root.revision)
+            .unwrap_or(summary.revision)
+            .max(1);
+        let snap_root = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| &s.header.root);
+        let template = snap_root
+            .map(|r| r.template())
+            .unwrap_or(codenomad_client::missions::Template::Custom);
+        let task_mode = snap_root
+            .and_then(|r| r.task_mode())
+            .unwrap_or(codenomad_client::missions::TaskMode::Native);
+        let fetch_obj = snap_root
+            .and_then(|r| r.body("objective"))
+            .is_none_or(|b| b.characters > 0);
+        let notes_known_empty =
+            snap_root.is_some_and(|r| r.body("notes").is_none_or(|b| b.characters == 0));
+        let fetch_notes = !notes_known_empty;
+        let notes_allow_not_found = snap_root.is_none();
+        let project = self
+            .project
+            .clone()
+            .or_else(|| snap_root.map(|r| r.project_id().to_owned()))
+            .unwrap_or_default();
+        self.one_time.open_edit(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            &project,
+            id,
+            &mission_title,
+            revision,
+            template,
+            task_mode,
+            fetch_obj,
+            fetch_notes,
+            notes_allow_not_found,
+        );
+        (self.wake)();
+    }
+
+    pub(super) fn reload_edit_mission(&mut self) {
+        let mission_id = match &self.one_time.mode {
+            Some(super::one_time::Mode::Edit(draft)) => draft.mission_id.clone(),
+            _ => return,
+        };
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == mission_id)
+            .map(|s| s.header.root.revision)
+            .or_else(|| {
+                self.summaries
+                    .iter()
+                    .find(|row| row.id == mission_id)
+                    .map(|row| row.revision)
+            });
+        let project = self.project.as_deref().or_else(|| {
+            self.detail
+                .snapshot
+                .as_ref()
+                .filter(|s| s.header.root.id == mission_id)
+                .map(|s| s.header.root.project_id())
+        });
+        self.one_time
+            .retry_edit_bodies(&self.backend, &self.reads, &self.wake, project, revision);
+        (self.wake)();
+    }
+
+    pub(super) fn open_delete_mission(&mut self, id: &str) {
+        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+            return;
+        };
+        let mission_title = title(summary).to_owned();
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| s.header.root.revision)
+            .unwrap_or(summary.revision)
+            .max(1);
+        self.one_time.open_delete(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            id,
+            &mission_title,
+            revision,
+        );
+        (self.wake)();
+    }
+
+    pub(super) fn open_playbook(
+        &mut self,
+        template: codenomad_client::missions::Template,
+        task_mode: codenomad_client::missions::TaskMode,
+        trigger: &str,
+    ) {
+        self.reader.set_return_focus(trigger.to_owned());
+        self.reader.open_playbook(template, task_mode);
+        (self.wake)();
+    }
+
+    pub(super) fn ensure_one_time_catalog(&mut self) {
+        self.one_time
+            .ensure_catalog(&self.backend, &self.reads, &self.wake);
+    }
+
+    pub(super) fn submit_one_time(&mut self) {
+        self.one_time.submit(&self.backend, &self.wake);
+    }
+
+    pub(super) fn reconcile_one_time_creation(&mut self) {
+        self.one_time.reconcile_creation(&self.backend, &self.wake);
+    }
+
+    pub(super) fn retry_cleanup(&mut self, cleanup: &Cleanup) {
+        self.one_time
+            .retry_cleanup(&self.backend, cleanup, &self.wake);
+    }
+
     pub(crate) fn invalidate(&mut self, change: Option<(&str, u64)>, now: f64) {
         if let Some((id, revision)) = change {
             if self.selected.as_deref() == Some(id)
-                || self.reader.target().is_some_and(|t| t.mission_id() == id)
+                || self.reader.target().and_then(|t| t.mission_id()) == Some(id)
             {
                 self.detail.observe(id, revision);
             }
@@ -380,6 +575,7 @@ impl Panel {
             self.mark_panel_flights(true, false, false);
             self.detail.cancel();
             self.observation.cancel();
+            self.cancel_row_activities();
             self.calendars.on_reconnect();
             self.reader.invalidate();
             for lane in &mut self.lanes {
@@ -397,6 +593,14 @@ impl Panel {
     pub(crate) fn refresh_when_due(&mut self, now: f64, tx: &mut rune::Tx) {
         self.now = now;
         self.observation.schedule(now, tx);
+        if let Some(due) = self.row_activity_due {
+            if due > now {
+                tx.wake_at(due);
+            } else {
+                self.row_activity_due = None;
+                self.sync_row_activities();
+            }
+        }
         if let Some(due) = self.refresh_due {
             if due > now {
                 tx.wake_at(due);
@@ -409,8 +613,14 @@ impl Panel {
     }
 
     pub(crate) fn activity_changed(&mut self, now: f64) {
-        if self.visible && self.selected.is_some() {
-            self.observation.invalidate(now);
+        if self.visible {
+            if self.selected.is_some() {
+                self.observation.invalidate(now);
+            }
+            if !self.summaries.is_empty() {
+                self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
+                self.row_activity_due.get_or_insert(now + 1.5);
+            }
             (self.wake)();
         }
     }
@@ -646,6 +856,14 @@ impl Panel {
                     &self.reads,
                     &self.wake,
                 );
+                let coord = snapshot.header.root.coordinator_session_id();
+                if let Some(live) = self.observation.row_activity(coord) {
+                    let entry = (snapshot.header.root.revision, self.row_activity_epoch, live);
+                    if self.row_activities.get(id).map(|(_, _, a)| *a) != Some(live) {
+                        changed = true;
+                    }
+                    self.row_activities.insert(id.clone(), entry);
+                }
             }
         } else if self.reader.is_open()
             && let Some(project) = self
@@ -658,7 +876,11 @@ impl Panel {
                         .map(|s| s.header.root.project_id())
                 })
                 .map(str::to_owned)
-            && let Some(target_id) = self.reader.target().map(|t| t.mission_id().to_owned())
+            && let Some(target_id) = self
+                .reader
+                .target()
+                .and_then(|t| t.mission_id())
+                .map(str::to_owned)
         {
             let revision = self
                 .summaries
@@ -795,6 +1017,54 @@ impl Panel {
                 }
             }
         }
+        let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);
+        changed |= one_time_changed;
+        match one_time_effect {
+            super::one_time::PollEffect::None => {}
+            super::one_time::PollEffect::Created(id) => {
+                self.selected = Some(id.clone());
+                self.expanded_missions.insert(id);
+                self.refresh();
+            }
+            super::one_time::PollEffect::Updated => {
+                self.detail.refresh();
+                self.refresh();
+            }
+            super::one_time::PollEffect::Deleted(id) => {
+                self.summaries.retain(|row| row.id != id);
+                self.expanded_missions.remove(&id);
+                self.row_activities.remove(&id);
+                if self.selected.as_deref() == Some(id.as_str()) {
+                    self.selected = None;
+                    self.detail.clear();
+                    self.observation = Observation::default();
+                    self.reader.follow_selection(None);
+                }
+                self.refresh();
+            }
+            super::one_time::PollEffect::RefreshDirectory => {
+                self.refresh();
+            }
+        }
+        let mut row_activity_settled = false;
+        while let Ok((id, revision, epoch, result)) = self.row_activity_in.try_recv() {
+            if self
+                .row_activity_flights
+                .get(&id)
+                .is_none_or(|(flight_epoch, _)| *flight_epoch != epoch)
+            {
+                continue;
+            }
+            self.row_activity_flights.remove(&id);
+            if let Ok(activity) = result {
+                self.row_activities.insert(id, (revision, epoch, activity));
+                changed = true;
+                row_activity_settled = true;
+            }
+        }
+        if row_activity_settled && self.visible {
+            self.sync_row_activities();
+        }
         changed | self.poll_control_fields()
     }
 
@@ -833,14 +1103,21 @@ impl Panel {
                     return false;
                 }
                 // A page that does not cover the directory cannot prove a selection is gone.
-                if page.window.end == page.window.total
-                    && self
+                if page.window.end == page.window.total {
+                    if self
                         .selected
                         .as_ref()
                         .is_some_and(|id| !self.summaries.iter().any(|row| &row.id == id))
-                {
-                    self.selected = None;
-                    self.reader.follow_selection(None);
+                    {
+                        self.selected = None;
+                        self.reader.follow_selection(None);
+                    }
+                    self.expanded_missions
+                        .retain(|id| self.summaries.iter().any(|row| &row.id == id));
+                }
+                if self.visible && self.row_activity_due.is_none() {
+                    self.row_activity_due = Some(self.now + 0.25);
+                    (self.wake)();
                 }
             }
             (Kind::Cleanups, DirectoryRows::Cleanups(rows)) => {
@@ -868,15 +1145,45 @@ impl Panel {
     pub(super) fn select(&mut self, id: &str) {
         if self.selected.as_deref() != Some(id) && self.summaries.iter().any(|row| row.id == id) {
             self.control_fields.cancel();
+            self.cancel_row_activities();
             self.detail.clear();
             self.observation = Observation::default();
+            self.expanded_tasks.clear();
             self.selected = Some(id.into());
+            self.expanded_missions.insert(id.to_owned());
             self.reader.follow_selection(Some(id));
+            if self.visible {
+                self.row_activity_due = Some(self.now + 0.5);
+            }
+        }
+    }
+
+    pub(super) fn is_mission_expanded(&self, id: &str) -> bool {
+        self.expanded_missions.contains(id)
+    }
+
+    pub(super) fn toggle_mission_expanded(&mut self, id: &str) {
+        if self.expanded_missions.remove(id) {
+            return;
+        }
+        self.expanded_missions.insert(id.to_owned());
+        self.select(id);
+    }
+
+    pub(super) fn toggle_task_expanded(&mut self, task_id: &str) {
+        if !self.expanded_tasks.remove(task_id) {
+            self.expanded_tasks.insert(task_id.to_owned());
         }
     }
 
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
-        if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
+        if key == "mission-toolbar-overview" {
+            self.selected.is_some()
+        } else if key == "mission-detail-playbook" {
+            self.detail.snapshot.is_some()
+        } else if key == "mission-editor-playbook" {
+            self.one_time.is_open()
+        } else if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
             self.shown_rows().any(|row| row.id == mission_id)
         } else if let Some(task_id) = key.strip_prefix("mission-task-eye-") {
             self.detail
@@ -885,6 +1192,134 @@ impl Panel {
                 .is_some_and(|snap| snap.tasks.find_by_id_or_key(task_id, "").is_some())
         } else {
             false
+        }
+    }
+
+    pub(super) fn row_activity(&self, item: &Summary) -> Option<RowActivity> {
+        if self.selected.as_deref() == Some(item.id.as_str())
+            && let Some(live) = self.observation.row_activity(&item.coordinator_session_id)
+        {
+            return Some(live);
+        }
+        self.row_activities
+            .get(&item.id)
+            .map(|(_, _, activity)| *activity)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_row_activity(&mut self, id: &str, revision: u64, activity: RowActivity) {
+        self.row_activities
+            .insert(id.to_owned(), (revision, self.row_activity_epoch, activity));
+    }
+
+    fn cancel_row_activities(&mut self) {
+        self.row_activity_due = None;
+        for (_, (_, cancel)) in self.row_activity_flights.drain() {
+            cancel.cancel();
+        }
+    }
+
+    fn sync_row_activities(&mut self) {
+        if !self.visible {
+            return;
+        }
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let all_active_ids: HashSet<&str> = self
+            .summaries
+            .iter()
+            .filter(|row| {
+                row.status == Status::Active
+                    && !matches!(
+                        row.run_state,
+                        Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
+                    )
+            })
+            .map(|row| row.id.as_str())
+            .collect();
+        self.row_activities
+            .retain(|id, _| all_active_ids.contains(id.as_str()));
+        if self.detail.busy() {
+            self.row_activity_due.get_or_insert(self.now + 0.25);
+            return;
+        }
+        let active: Vec<(String, u64, String)> = self
+            .summaries
+            .iter()
+            .filter(|row| {
+                self.selected.as_deref() != Some(row.id.as_str())
+                    && all_active_ids.contains(row.id.as_str())
+            })
+            .take(MAX_ROW_ACTIVITY_PROBES)
+            .map(|row| {
+                (
+                    row.id.clone(),
+                    row.revision,
+                    row.coordinator_session_id.clone(),
+                )
+            })
+            .collect();
+        let probe_ids: HashSet<&str> = active.iter().map(|(id, _, _)| id.as_str()).collect();
+        let stale_flights: Vec<String> = self
+            .row_activity_flights
+            .keys()
+            .filter(|id| !probe_ids.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in stale_flights {
+            if let Some((_, cancel)) = self.row_activity_flights.remove(&id) {
+                cancel.cancel();
+            }
+        }
+        let epoch = self.row_activity_epoch;
+        for (id, revision, coordinator) in active {
+            if self.row_activity_flights.len() >= MAX_CONCURRENT_ROW_ACTIVITY_PROBES {
+                break;
+            }
+            if self
+                .row_activities
+                .get(&id)
+                .is_some_and(|(rev, cached_epoch, _)| *rev == revision && *cached_epoch == epoch)
+                || self
+                    .row_activity_flights
+                    .get(&id)
+                    .is_some_and(|(flight_epoch, _)| *flight_epoch == epoch)
+            {
+                continue;
+            }
+            let Ok(read) = self.backend.mission_activity(&project, &id, 0, None) else {
+                continue;
+            };
+            let (cancel, signal) = CancelToken::new();
+            if let Some((_, old)) = self
+                .row_activity_flights
+                .insert(id.clone(), (epoch, cancel))
+            {
+                old.cancel();
+            }
+            let reads = self.reads.clone();
+            let out = self.row_activity_out.clone();
+            let wake = self.wake.clone();
+            platform::spawn(async move {
+                let task = async {
+                    let read_fut = async {
+                        read_window(read, &reads, &signal)
+                            .await
+                            .ok_or("cancelled Mission row observation")?
+                    };
+                    let activity = timeout(Duration::from_secs(30), read_fut)
+                        .await
+                        .ok_or("Mission row observation timed out")??;
+                    Ok(RowActivity::from_activity(&activity, &coordinator))
+                };
+                if let Some(result) = signal.run(task).await
+                    && !signal.is_cancelled()
+                    && out.send((id, revision, epoch, result)).await.is_ok()
+                {
+                    wake();
+                }
+            });
         }
     }
 

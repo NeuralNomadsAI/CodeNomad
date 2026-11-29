@@ -207,7 +207,7 @@ pub struct Summary {
     pub task_count: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cleanup {
     #[serde(rename = "missionID")]

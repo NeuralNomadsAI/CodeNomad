@@ -20,6 +20,7 @@ mod kit;
 pub mod launcher;
 pub mod layout;
 pub mod markdown;
+pub mod missions;
 pub mod palettes;
 pub mod provider_usage;
 pub mod settings;

@@ -216,6 +216,11 @@ impl Header {
     pub fn body(&self, field: &str) -> Option<&BodyDescriptor> {
         self.bodies.get(field)
     }
+
+    pub fn profiles(&self) -> Option<super::Profiles> {
+        let raw = self.extra.get("profiles")?;
+        serde_json::from_value(raw.clone()).ok()
+    }
 }
 
 #[derive(Deserialize)]

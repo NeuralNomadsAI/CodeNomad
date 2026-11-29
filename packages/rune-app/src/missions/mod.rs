@@ -8,6 +8,8 @@ mod directory;
 mod lifecycle;
 mod lifecycle_view;
 mod observation;
+mod one_time;
+mod one_time_view;
 mod reader;
 mod task_rows;
 mod view;

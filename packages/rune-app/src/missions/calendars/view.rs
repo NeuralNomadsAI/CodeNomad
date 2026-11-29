@@ -15,13 +15,24 @@ use crate::{
 use codenomad_client::missions::{CalendarLaunch, CalendarView};
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, attachment,
+    Space, TextRole,
     document_reader::editor as modal,
-    file_row_actions::icons as row_icons,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
+    missions::{self as mtheme, ActionTone, StatusTone},
     shell,
 };
+
+fn calendar_status_tone(status: super::summary::DisplayStatus) -> StatusTone {
+    match status {
+        super::summary::DisplayStatus::Paused => StatusTone::Paused,
+        super::summary::DisplayStatus::AwaitingFirstLaunch => StatusTone::Prepared,
+        super::summary::DisplayStatus::InProgress | super::summary::DisplayStatus::Running => {
+            StatusTone::Running
+        }
+        super::summary::DisplayStatus::Waiting => StatusTone::Neutral,
+    }
+}
 
 pub(crate) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>, open_task: Option<OpenTask<S>>) -> El {
     let calendars = &ui.calendars;
@@ -47,7 +58,9 @@ pub(crate) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>, open_task: Option<O
         for item in &calendars.entries {
             let id = item.id.clone();
             let selected = calendars.selected.as_deref() == Some(id.as_str());
-            let status = status_text(display_status(item, &ui.summaries), locale());
+            let cal_status = display_status(item, &ui.summaries);
+            let status = status_text(cal_status, locale());
+            let tone = calendar_status_tone(cal_status);
             let row_owner = owner.clone();
             list = list.child(
                 theme::file_row(selected)
@@ -62,7 +75,7 @@ pub(crate) fn view<S: 'static>(ui: &Panel, owner: Scoped<S>, open_task: Option<O
                         .key(format!("mission-calendar-row-{}", item.id))
                         .description(status.clone()),
                     )
-                    .child(attachment::status_badge(&status)),
+                    .child(mtheme::status_badge(&status, tone)),
             );
         }
         section = section.child(list);
@@ -114,21 +127,36 @@ fn calendar_detail<S: 'static>(
         .as_ref()
         .is_some_and(|ed| ed.calendar_id == calendar.id);
 
-    let mut actions = layout::action_row();
-    let pause_label = t(if calendar.paused {
-        "missionsPanel.action.resume"
+    let mut actions = mtheme::action_bar();
+    let (pause_glyph, pause_label, pause_tone) = if calendar.paused {
+        (
+            &mtheme::PLAY,
+            t("missionsPanel.action.resume"),
+            ActionTone::Primary,
+        )
     } else {
-        "missionsPanel.action.pause"
-    });
+        (
+            &mtheme::PAUSE,
+            t("missionsPanel.action.pause"),
+            ActionTone::Neutral,
+        )
+    };
     let pause_id = calendar.id.clone();
     let pause_owner = owner.clone();
     actions = actions.child(
-        layout::button_tx(pause_label, busy, move |state, tx| {
-            if let Some(panel) = pause_owner.get(state).0 {
-                panel.toggle_calendar_pause(&pause_id);
-                tx.instant();
-            }
-        })
+        mtheme::action_button(
+            pause_glyph,
+            pause_label,
+            pause_tone,
+            busy,
+            false,
+            move |state, tx| {
+                if let Some(panel) = pause_owner.get(state).0 {
+                    panel.toggle_calendar_pause(&pause_id);
+                    tx.instant();
+                }
+            },
+        )
         .key("mission-calendar-toggle-pause"),
     );
 
@@ -175,7 +203,7 @@ fn calendar_detail<S: 'static>(
     let delete_owner = owner.clone();
     actions = actions.child(
         theme::icon_button(
-            &row_icons::TRASH,
+            &mtheme::TRASH,
             t("missions.control.delete"),
             busy,
             None,
@@ -190,7 +218,9 @@ fn calendar_detail<S: 'static>(
     );
 
     let zone = primary_zone(calendar);
-    let status = status_text(display_status(calendar, &ui.summaries), loc);
+    let cal_status = display_status(calendar, &ui.summaries);
+    let status = status_text(cal_status, loc);
+    let status_tone = calendar_status_tone(cal_status);
     let next_due = next_due_millis(calendar)
         .map(|ms| format_epoch_ms(ms, loc, zone))
         .filter(|value| !value.is_empty())
@@ -213,7 +243,7 @@ fn calendar_detail<S: 'static>(
                         .wrap_anywhere()
                         .remaining(),
                 )
-                .child(attachment::status_badge(&status)),
+                .child(mtheme::status_badge(&status, status_tone)),
         )
         .child(text(next_line).text_role(TextRole::Small).wrap_anywhere())
         .child(actions);

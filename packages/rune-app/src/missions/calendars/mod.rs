@@ -3,7 +3,7 @@
 //! pre-first-launch matching (#1803), and repeated-passage history (#1802).
 mod editor;
 mod editor_view;
-mod summary;
+pub(super) mod summary;
 mod view;
 
 use super::detail::CancelToken;

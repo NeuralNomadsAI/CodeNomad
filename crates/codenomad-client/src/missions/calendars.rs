@@ -126,6 +126,8 @@ pub struct CalendarLast {
     #[serde(rename = "coordinatorSessionID", default)]
     pub coordinator_session_id: Option<String>,
     #[serde(default)]
+    pub launches: Option<u64>,
+    #[serde(default)]
     pub history: Vec<CalendarLaunchHistoryEntry>,
     pub at: u64,
 }
@@ -321,6 +323,7 @@ impl CalendarView {
         }
         if let Some(last) = &self.last
             && (last.at > JS_MAX
+                || last.launches.is_some_and(|n| n > JS_MAX)
                 || last.history.len() > CALENDAR_HISTORY_MAX
                 || last.mission_id.as_deref().is_some_and(|id| !panel_id(id))
                 || last
