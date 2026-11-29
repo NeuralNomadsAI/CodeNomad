@@ -1,5 +1,6 @@
 export const settingsMessages = {
   "settings.nav.servers": "Servidores",
+  "settings.opencode.server.title": "Servidor",
   "settings.servers.open": "Abrir",
   "settings.servers.dialog.name": "Nombre",
   "settings.servers.dialog.url": "URL",
