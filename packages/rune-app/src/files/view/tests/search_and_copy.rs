@@ -8,6 +8,15 @@ fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     rt.frame(0.02);
 }
 
+fn primary_mods() -> Mods {
+    Mods {
+        ctrl: !cfg!(target_os = "macos"),
+        cmd: true,
+        logo: cfg!(target_os = "macos"),
+        ..Mods::default()
+    }
+}
+
 #[test]
 fn copy_content_copies_full_text_and_resets_feedback_after_timeout() {
     crate::platform::block_on(async {
@@ -60,15 +69,7 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
         // Markdown opens in rendered preview; Ctrl+F from rendered view switches to source and opens search bar.
         assert!(!rt.state.files.as_ref().unwrap().presentation.source);
         click(&mut rt, "file-rendered-scroll");
-        press(
-            &mut rt,
-            Key::Command('f'),
-            Mods {
-                ctrl: true,
-                cmd: true,
-                ..Mods::default()
-            },
-        );
+        press(&mut rt, Key::Command('f'), primary_mods());
         assert!(rt.state.files.as_ref().unwrap().presentation.source);
         assert!(rt.find("file-search-input").is_some());
 
@@ -123,15 +124,7 @@ fn file_search_ctrl_f_steps_matches_and_closes_on_escape() {
         assert!(!rt.state.files.as_ref().unwrap().presentation.search.open);
 
         // Ctrl+F / Cmd+F reopens the search bar directly via Key::Command('f').
-        press(
-            &mut rt,
-            Key::Command('f'),
-            Mods {
-                ctrl: true,
-                cmd: true,
-                ..Mods::default()
-            },
-        );
+        press(&mut rt, Key::Command('f'), primary_mods());
         assert!(rt.find("file-search-bar").is_some());
         assert!(rt.state.files.as_ref().unwrap().presentation.search.open);
     });

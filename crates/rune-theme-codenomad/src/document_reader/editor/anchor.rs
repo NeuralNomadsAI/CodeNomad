@@ -226,8 +226,8 @@ impl SourceLayout {
     }
 
     /// Compute the `(x, y)` drawing coordinates of `byte_offset` in `text`,
-    /// accounting for top/left padding, wrapped sub-lines when wrap is active,
-    /// and horizontal character advance when unwrapped.
+    /// accounting for top padding, wrapped sub-lines when wrap is active,
+    /// and horizontal character advance from the line start when unwrapped.
     pub fn offset_position(self, text: &str, byte_offset: usize) -> Option<(f32, f32)> {
         let target = byte_offset.min(text.len());
         let mut y = self.padding;

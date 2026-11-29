@@ -248,7 +248,24 @@ pub(crate) fn attach_path_to_composer(
                 crate::composer::draft::Attachment::Path(p) => *p == normalized,
                 _ => false,
             });
-        already || s.composer.draft.attach_for(&s.draft, attachment)
+        if already {
+            true
+        } else {
+            let previous = (s.draft.clone(), s.composer.draft.clone());
+            if s.composer.draft.attach_for(&s.draft, attachment) {
+                if !crate::workspace::attachment_draft_admissible(s) {
+                    s.draft = previous.0;
+                    s.composer.draft = previous.1;
+                    layout::announce_polite(tx, t("promptInput.attachFiles.errorTitle"));
+                    false
+                } else {
+                    true
+                }
+            } else {
+                layout::announce_polite(tx, t("promptInput.attachFiles.errorTitle"));
+                false
+            }
+        }
     };
     let cursor = s.draft.range().0.min(s.draft.text.len());
     let needs_space = s
