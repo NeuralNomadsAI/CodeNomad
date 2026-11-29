@@ -24,11 +24,14 @@ pub(crate) struct SearchHit {
 
 impl SearchHit {
     pub(crate) fn new(hit: &Hit, text: &str, ranked: bool) -> Self {
+        let text = text.trim();
         Self {
             id: NEXT_SEARCH_ID.fetch_add(1, Relaxed),
             message: hit.message.clone(),
             terms: if ranked {
                 terms(text)
+            } else if text.is_empty() {
+                Vec::new()
             } else {
                 vec![text.into()]
             },

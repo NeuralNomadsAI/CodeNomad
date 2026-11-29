@@ -156,8 +156,12 @@ fn search_status_notes_and_error_alerts_use_semantic_roles_and_ink() {
         m.query = TextEdit::new("a");
         m.error = true;
         let (cancel, _cancelled) = bounded(1);
-        let (_out, events) = bounded(1);
-        m.flight = Some((cancel, events));
+        let (_out, complete) = bounded(1);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
         m.results = Some(Ranked::Unsupported);
         s.transcript_display.timeline.jump.filtered = true;
 
@@ -454,4 +458,215 @@ fn pending_debounce_clear_restores_focus_and_empty_hides_on_error() {
     });
     settle(&mut rt);
     assert_eq!(state(&mut rt.state).query.text, "again");
+}
+
+#[test]
+fn result_cards_show_type_label_and_wrap_normalized_excerpts_within_panel_width() {
+    let (mut s, _) = connected_state();
+    let long_multiline = "Line one with\n\nmultiple\tbreaks and enough prose about the terminal session to wrap across several visual lines inside the 608px history search popover without clipping past the right edge of the window.\nTrailing terminal note.";
+    let long_unspaced = format!("https://example.com/{}/terminal", "segment".repeat(25));
+    {
+        let m = state(&mut s);
+        m.open = true;
+        m.text = "terminal".into();
+        m.query = TextEdit::new("terminal");
+        m.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: vec![
+                    hit("here", "m-short", Kind::Text, "Short terminal hit"),
+                    hit("here", "m-long", Kind::Tool, long_multiline),
+                    hit("here", "m-token", Kind::Tool, &long_unspaced),
+                    hit(
+                        "here",
+                        "m-reason",
+                        Kind::Reasoning,
+                        "Thinking about terminal",
+                    ),
+                ],
+                cursor: None,
+                scanned: 10,
+                skipped: 0,
+            },
+        });
+    }
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let panel = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("history-search"))
+        .expect("history-search panel mounted");
+    let panel_right = panel.rect[0] + panel.rect[2];
+
+    for (key, expected_kind, expected_excerpt) in [
+        (
+            "history-hit-here-m-short",
+            crate::strings::t("history.text"),
+            "Short terminal hit",
+        ),
+        (
+            "history-hit-here-m-long",
+            crate::strings::t("history.tool"),
+            "Line one with multiple breaks and enough prose about the terminal session to wrap across several visual lines inside the 608px history search popover without clipping past the right edge of the window. Trailing terminal note.",
+        ),
+        (
+            "history-hit-here-m-token",
+            crate::strings::t("history.tool"),
+            long_unspaced.as_str(),
+        ),
+        (
+            "history-hit-here-m-reason",
+            crate::strings::t("history.reasoning"),
+            "Thinking about terminal",
+        ),
+    ] {
+        let card = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} mounted"));
+        assert!(
+            card.label
+                .as_deref()
+                .is_some_and(|label| label.starts_with(expected_kind)),
+            "{key} accessible label must include its type label: {:?}",
+            card.label
+        );
+        let prefix = format!("{}/", card.path);
+        let texts: Vec<_> = elements
+            .iter()
+            .filter(|el| el.path.starts_with(&prefix) && el.text.is_some())
+            .collect();
+        let kind_el = texts
+            .iter()
+            .find(|el| el.text.as_deref() == Some(expected_kind))
+            .unwrap_or_else(|| {
+                panic!("{key} must display its localized type label {expected_kind}")
+            });
+        let excerpt_el = texts
+            .iter()
+            .find(|el| el.text.as_deref() == Some(expected_excerpt))
+            .unwrap_or_else(|| {
+                panic!("{key} must render normalized excerpt without raw newlines/tabs")
+            });
+        assert!(
+            kind_el.rect[1] < excerpt_el.rect[1],
+            "{key} type label must sit above the excerpt: kind={:?} excerpt={:?}",
+            kind_el.rect,
+            excerpt_el.rect
+        );
+        assert!(
+            excerpt_el.rect[0] + excerpt_el.rect[2] <= panel_right + 1.0,
+            "{key} excerpt must stay within panel width: excerpt={:?} panel={:?}",
+            excerpt_el.rect,
+            panel.rect
+        );
+    }
+
+    let short_card = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("history-hit-here-m-short"))
+        .unwrap();
+    let long_card = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("history-hit-here-m-long"))
+        .unwrap();
+    let token_card = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("history-hit-here-m-token"))
+        .unwrap();
+    assert!(
+        long_card.rect[3] > short_card.rect[3] + 16.0,
+        "long excerpt must wrap onto multiple lines instead of clipping on one line: short={:?} long={:?}",
+        short_card.rect,
+        long_card.rect
+    );
+    assert!(
+        token_card.rect[3] > short_card.rect[3] + 16.0,
+        "long unspaced URL/token must break anywhere inside panel width: short={:?} token={:?}",
+        short_card.rect,
+        token_card.rect
+    );
+}
+
+#[test]
+fn results_list_is_height_bounded_scrollable_and_keeps_more_button_visible() {
+    let (mut s, _) = connected_state();
+    {
+        let m = state(&mut s);
+        m.open = true;
+        m.text = "terminal".into();
+        m.query = TextEdit::new("terminal");
+        m.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: (0..32)
+                    .map(|i| {
+                        hit(
+                            "here",
+                            &format!("m-{i}"),
+                            Kind::Text,
+                            &format!(
+                                "Result {i} discussing the terminal history search panel layout with enough words to wrap onto two lines"
+                            ),
+                        )
+                    })
+                    .collect(),
+                cursor: Some("page-2".into()),
+                scanned: 4752,
+                skipped: 0,
+            },
+        });
+    }
+    let mut rt = Runtime::new(s, view, (1200.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let panel = rt.presented("history-search").unwrap().0;
+    let results = rt.presented("history-search-results").unwrap().0;
+    let more = rt.presented("history-search-more").unwrap().0;
+    let last_hit = rt.presented("history-hit-here-m-31").unwrap().0;
+
+    assert!(
+        results[3] <= 289.0,
+        "results list must cap height around Solid's 18rem (288px): results={results:?}"
+    );
+    assert!(
+        panel[3] < 540.0,
+        "search popover must stay compact instead of stretching to the bottom of an 800px window: panel={panel:?}"
+    );
+    assert!(
+        more[1] >= results[1] + results[3] - 1.0 && more[1] + more[3] <= panel[1] + panel[3] + 1.0,
+        "pagination button must sit visibly below the bounded results list: results={results:?} more={more:?} panel={panel:?}"
+    );
+    assert!(
+        last_hit[1] >= results[1] + results[3],
+        "32nd hit must start below the bounded results viewport before scrolling"
+    );
+
+    // Wheeling inside the bounded results list reveals the 32nd hit.
+    rt.wheel(
+        results[0] + results[2] / 2.0,
+        results[1] + results[3] / 2.0,
+        -4000.0,
+    );
+    settle(&mut rt);
+    let scrolled_last = rt.presented("history-hit-here-m-31").unwrap().0;
+    assert!(
+        scrolled_last[1] >= results[1]
+            && scrolled_last[1] + scrolled_last[3] <= results[1] + results[3] + 1.0,
+        "wheeling the bounded results list must bring the 32nd hit into view: results={results:?} last={scrolled_last:?}"
+    );
+
+    // Clicking the visible pagination button requests the next cursor page.
+    rt.pointer_down(more[0] + more[2] / 2.0, more[1] + more[3] / 2.0);
+    rt.pointer_up(more[0] + more[2] / 2.0, more[1] + more[3] / 2.0);
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).cursor.as_deref(), Some("page-2"));
 }
