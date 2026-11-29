@@ -812,9 +812,22 @@ fn version_meta_hides_missing_ui_source_in_pill() {
         );
         let bundled_ui = super::VersionMeta::from_json(&serde_json::json!({
             "serverVersion": "0.1.0",
-            "ui": { "source": "bundled" }
+            "ui": { "source": "bundled" },
+            "updateFeed": "preview",
+            "update": {
+                "version": "1.2.0-dev-20261129-fe2abf08",
+                "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-20261129-fe2abf08"
+            },
+            "latestRelease": {
+                "version": "1.2.0-dev-20261129-fe2abf08",
+                "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-20261129-fe2abf08"
+            }
         }))
         .expect("bundled UI source stays present");
         assert_eq!(bundled_ui.ui_source.as_deref(), Some("bundled"));
+        assert!(
+            bundled_ui.update.is_none() && !bundled_ui.update_pending,
+            "PR36 launcher must ignore Tauri /api/meta releases until Rune feed is wired"
+        );
     });
 }

@@ -646,6 +646,10 @@ fn results_list_is_height_bounded_scrollable_and_keeps_more_button_visible() {
         "pagination button must sit visibly below the bounded results list: results={results:?} more={more:?} panel={panel:?}"
     );
     assert!(
+        more[2] < results[2] * 0.5 && (more[0] - results[0]).abs() <= 2.0,
+        "pagination button must stay compact and start-aligned instead of stretching full panel width: results={results:?} more={more:?}"
+    );
+    assert!(
         last_hit[1] >= results[1] + results[3],
         "32nd hit must start below the bounded results viewport before scrolling"
     );

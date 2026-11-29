@@ -86,12 +86,27 @@ fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
     assert_eq!(locale_node["role"], "combo-box");
     assert_eq!(locale_node["value"], "Français");
 
-    // PR2: memory scope is a dropdown picker, Tidy has visible info tip, and disclosure
-    // carries sr-only "Entrées" + 3/200 + Nouveau / Modifié / À vérifier badges.
+    // PR2 / PR20: memory scope is a dropdown picker, Tidy + info tip sit inline on the same
+    // row to the right of the scope picker, and disclosure carries sr-only "Entrées" + 3/200 +
+    // Nouveau / Modifié / À vérifier badges.
     let scope_picker = node(&tree, "memory-scope-trigger").expect("memory-scope-trigger");
     assert_eq!(scope_picker["value"], "Projet");
-    assert!(node(&tree, "memory-tidy-button").is_some());
-    assert!(node(&tree, "memory-tidy-info").is_some());
+    let tidy_btn = node(&tree, "memory-tidy-button").expect("memory-tidy-button");
+    let tidy_info = node(&tree, "memory-tidy-info").expect("memory-tidy-info");
+    let scope_b = scope_picker["bounds"].as_array().expect("scope bounds");
+    let tidy_b = tidy_btn["bounds"].as_array().expect("tidy bounds");
+    let info_b = tidy_info["bounds"].as_array().expect("info bounds");
+    let scope_cy = scope_b[1].as_f64().unwrap() + scope_b[3].as_f64().unwrap() * 0.5;
+    let tidy_cy = tidy_b[1].as_f64().unwrap() + tidy_b[3].as_f64().unwrap() * 0.5;
+    let info_cy = info_b[1].as_f64().unwrap() + info_b[3].as_f64().unwrap() * 0.5;
+    assert!(
+        (scope_cy - tidy_cy).abs() <= 4.0 && (tidy_cy - info_cy).abs() <= 4.0,
+        "PR20 memory Tidy button and info icon must stay inline with scope selector: scope={scope_b:?} tidy={tidy_b:?} info={info_b:?}"
+    );
+    assert!(
+        tidy_b[0].as_f64().unwrap() > scope_b[0].as_f64().unwrap() + scope_b[2].as_f64().unwrap(),
+        "PR20 memory Tidy button must sit to the right of scope selector: scope={scope_b:?} tidy={tidy_b:?}"
+    );
     let mem_disclosure = node(&tree, "memory-entries-disclosure")
         .expect("memory-entries-disclosure")
         .to_string();
@@ -212,4 +227,108 @@ fn all_pr1_pr5_i18n_keys_resolve_in_catalog() {
             }
         });
     }
+}
+
+#[test]
+fn pr36_pr37_info_ignores_tauri_meta_releases_and_uses_card_title_scale() {
+    let mut state = Window::default();
+    {
+        let mut prefs = state.shared.borrow_mut();
+        prefs.fixture_locale("fr");
+        prefs.backend =
+            Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    }
+    let meta = serde_json::json!({
+        "serverVersion": "0.1.0",
+        "ui": { "version": "0.1.0", "source": "bundled" },
+        "updateFeed": "preview",
+        "update": {
+            "version": "1.2.0-dev-20261129-fe2abf08",
+            "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-20261129-fe2abf08"
+        },
+        "latestRelease": {
+            "version": "1.2.0-dev-20261129-fe2abf08",
+            "url": "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-20261129-fe2abf08"
+        },
+        "support": {
+            "latestServerVersion": "1.2.0",
+            "latestServerUrl": "https://github.com/NeuralNomadsAI/CodeNomad/releases/latest"
+        }
+    });
+    state.info.fixture_meta(&state.shared.borrow(), meta);
+    let mut rt = Runtime::new(state, view, (1100.0, 960.0), Env::new(true, 1.0));
+    crate::strings::with_locale("fr", || rt.frame(0.0));
+    let (x, y) = rt.find("settings-info").expect("settings-info nav item");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    crate::strings::with_locale("fr", || {
+        for _ in 0..4 {
+            rt.frame(0.02);
+        }
+    });
+    let tree = rt.accessibility_json();
+    let serialized = tree.to_string();
+
+    // PR36: Tauri release metadata in `/api/meta` must never surface as a Rune update offer,
+    // while `uiSource: bundled`, Refresh, and feed picker stay intact.
+    let download_label =
+        crate::strings::with_locale("fr", || crate::strings::t("settings.info.updates.download"));
+    let refresh_label =
+        crate::strings::with_locale("fr", || crate::strings::t("settings.info.updates.refresh"));
+    assert!(
+        !serialized.contains("1.2.0-dev-20261129-fe2abf08"),
+        "PR36 Tauri version from /api/meta must never appear in Rune Info: {serialized}"
+    );
+    assert!(
+        !serialized.contains(download_label),
+        "PR36 Download update button for Tauri release must never appear in Rune Info: {serialized}"
+    );
+    assert!(
+        serialized.contains("bundled"),
+        "PR36 uiSource: bundled must stay displayed: {serialized}"
+    );
+    assert!(
+        serialized.contains(refresh_label),
+        "PR36 Refresh action must remain visible: {serialized}"
+    );
+    assert!(
+        node(&tree, "info-update-feed-trigger").is_some(),
+        "PR36 update feed selector must remain mounted"
+    );
+
+    // PR37: Info card headings must use the card-title scale (`<=` section heading height).
+    let mut headings = Vec::new();
+    fn collect_headings(node: &serde_json::Value, out: &mut Vec<(String, f64)>) {
+        if node["role"] == "heading"
+            && let Some(name) = node["name"].as_str()
+            && let Some(bounds) = node["bounds"].as_array()
+            && let Some(h) = bounds.get(3).and_then(serde_json::Value::as_f64)
+        {
+            out.push((name.to_owned(), h));
+        }
+        if let Some(children) = node["children"].as_array() {
+            for child in children {
+                collect_headings(child, out);
+            }
+        }
+    }
+    collect_headings(&tree, &mut headings);
+    let section_title =
+        crate::strings::with_locale("fr", || crate::strings::t("settings.nav.info"));
+    let about_title =
+        crate::strings::with_locale("fr", || crate::strings::t("settings.section.info.title"));
+    let section_h = headings
+        .iter()
+        .find(|(name, _)| name == section_title)
+        .map(|(_, h)| *h)
+        .unwrap_or_else(|| panic!("missing section heading {section_title:?} in {headings:?}"));
+    let about_h = headings
+        .iter()
+        .find(|(name, _)| name == about_title)
+        .map(|(_, h)| *h)
+        .unwrap_or_else(|| panic!("missing card heading {about_title:?} in {headings:?}"));
+    assert!(
+        about_h <= section_h,
+        "PR37 card heading ({about_title} h={about_h}) must not be larger than section heading ({section_title} h={section_h})"
+    );
 }

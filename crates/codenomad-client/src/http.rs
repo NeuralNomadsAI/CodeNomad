@@ -141,7 +141,7 @@ struct CapabilityState {
     probe_seq: AtomicU64,
     stream_drop_epoch: AtomicU64,
     attested_drop_epoch: AtomicU64,
-    archived_sessions: Mutex<std::collections::HashMap<(String, String), bool>>,
+    archived_sessions: Mutex<std::collections::HashSet<(String, String)>>,
     session_children: Mutex<ChildSessionMap>,
     workspace_names: Mutex<std::collections::HashMap<String, String>>,
     message_timestamps: Mutex<MessageTimestamps>,
@@ -342,7 +342,7 @@ impl Http {
                 probe_seq: AtomicU64::new(0),
                 stream_drop_epoch: AtomicU64::new(0),
                 attested_drop_epoch: AtomicU64::new(0),
-                archived_sessions: Mutex::new(std::collections::HashMap::new()),
+                archived_sessions: Mutex::new(std::collections::HashSet::new()),
                 session_children: Mutex::new(std::collections::HashMap::new()),
                 workspace_names: Mutex::new(std::collections::HashMap::new()),
                 message_timestamps: Mutex::new(MessageTimestamps::default()),
@@ -575,18 +575,23 @@ impl Http {
     }
 
     /// Record authoritative native `time.archived` flags observed while decoding session pages.
+    /// Stores only archived sessions so large workspaces with thousands of unarchived sessions
+    /// never exhaust the cap and drop archived flags on later inventory pages.
     pub(crate) fn record_archived_flags(
         &self,
         project_id: &str,
         entries: impl IntoIterator<Item = (String, bool)>,
     ) {
-        let mut map = self.6.archived_sessions.lock().unwrap();
+        let mut set = self.6.archived_sessions.lock().unwrap();
         for (session_id, archived) in entries {
-            if map.len() >= 4096 && !map.contains_key(&(project_id.to_owned(), session_id.clone()))
-            {
-                break;
+            let key = (project_id.to_owned(), session_id);
+            if archived {
+                if set.len() < 16_384 || set.contains(&key) {
+                    set.insert(key);
+                }
+            } else {
+                set.remove(&key);
             }
-            map.insert((project_id.to_owned(), session_id), archived);
         }
     }
 
@@ -595,14 +600,19 @@ impl Http {
             .archived_sessions
             .lock()
             .unwrap()
-            .get(&(project_id.to_owned(), session_id.to_owned()))
-            .copied()
-            .unwrap_or(false)
+            .contains(&(project_id.to_owned(), session_id.to_owned()))
     }
 
     pub fn set_session_archived_flag(&self, project_id: &str, session_id: &str, archived: bool) {
-        let mut map = self.6.archived_sessions.lock().unwrap();
-        map.insert((project_id.to_owned(), session_id.to_owned()), archived);
+        let mut set = self.6.archived_sessions.lock().unwrap();
+        let key = (project_id.to_owned(), session_id.to_owned());
+        if archived {
+            if set.len() < 16_384 || set.contains(&key) {
+                set.insert(key);
+            }
+        } else {
+            set.remove(&key);
+        }
     }
 
     pub fn remove_session_archived_flag(&self, project_id: &str, session_id: &str) {
@@ -1552,6 +1562,18 @@ fn watched_streams_cannot_evict_and_stale_capability_generation_is_discarded() {
     let _extra = http.track_stream("stream-extra");
     assert_eq!(http.transport_drops_sum(&["stream-healthy".to_owned()]), 0);
     drop((guards, watch_healthy));
+}
+
+#[cfg(test)]
+#[test]
+fn archived_flags_ignore_unarchived_volume_and_preserve_archived_rows() {
+    let http = Http::new().unwrap();
+    let bulk_unarchived = (0..5_000).map(|i| (format!("active-{i}"), false));
+    http.record_archived_flags("ws", bulk_unarchived);
+    http.record_archived_flags("ws", [("archived-late".into(), true)]);
+    assert!(http.is_session_archived("ws", "archived-late"));
+    http.record_archived_flags("ws", [("archived-late".into(), false)]);
+    assert!(!http.is_session_archived("ws", "archived-late"));
 }
 
 #[cfg(test)]

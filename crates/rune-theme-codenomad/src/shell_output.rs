@@ -71,6 +71,19 @@ pub fn background_shells_toolbar<S: 'static>(
     row().full_width().items_center().child(btn)
 }
 
+/// Collapse multi-line or padded commands into one visual line, matching HTML whitespace
+/// collapsing inside Solid `.status-process-label` (`white-space: nowrap; truncate`) (`ST20`).
+fn single_line_command(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    for part in command.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
 /// One Background Shell row matching Solid `.status-process-card` (`background-shell-row.tsx`).
 #[allow(clippy::too_many_arguments)]
 pub fn background_shell_row<S: 'static>(
@@ -129,7 +142,7 @@ pub fn background_shell_row<S: 'static>(
         }
     } else {
         label_row = label_row.child(
-            text(full_command)
+            text(single_line_command(full_command))
                 .font(regular)
                 .color(t.color("text-primary"))
                 .truncate()
@@ -146,7 +159,7 @@ pub fn background_shell_row<S: 'static>(
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .min_h(ROW_HEIGHT)
+        .h(ROW_HEIGHT)
         .items_center()
         .gap(t.space(Space::Sm).px())
         .px(t.space(Space::Sm).px())

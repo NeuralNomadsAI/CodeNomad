@@ -177,6 +177,9 @@ fn add_children(
         if id == root || child["parentID"] != parent || child["projectID"] != project {
             return Err("invalid session family relationship".into());
         }
+        if id.starts_with("ses_cn_schedule_") {
+            continue;
+        }
         if members.contains_key(id) {
             return Err("session family continuity lost".into());
         }
@@ -243,4 +246,39 @@ fn a_large_family_preserves_the_bounded_prefix_as_partial() {
             .sum::<u64>(),
         FAMILY_LIMIT as u64
     );
+}
+
+#[cfg(test)]
+#[test]
+fn family_usage_excludes_reserved_mission_schedule_carriers_and_keeps_family_members() {
+    use serde_json::json;
+    let page = json!({
+        "data": [
+            {
+                "id": "active-child",
+                "parentID": "root",
+                "projectID": "project",
+                "tokens": { "input": 10 }
+            },
+            {
+                "id": "ses_cn_schedule_carrier",
+                "parentID": "root",
+                "projectID": "project",
+                "tokens": { "input": 500 }
+            },
+            {
+                "id": "archived-child",
+                "parentID": "root",
+                "projectID": "project",
+                "time": { "created": 2, "archived": 1700000000 },
+                "tokens": { "input": 25 }
+            }
+        ]
+    });
+    let mut members = Family::new();
+    let mut next = VecDeque::new();
+    assert!(add_children(&page, "root", "project", "root", &mut members, &mut next).unwrap());
+    let mut ids: Vec<&str> = members.keys().map(String::as_str).collect();
+    ids.sort();
+    assert_eq!(ids, ["active-child", "archived-child"]);
 }

@@ -13,7 +13,8 @@ use crate::{
     tokens,
 };
 pub use header_tabs::{
-    ContextMeterDensity, connection_indicator, context_meter, panel_tabs, right_panel_header,
+    ContextMeterDensity, connection_indicator, context_meter, panel_tabs, panel_tabs_in_direction,
+    right_panel_header,
 };
 use rune::{App, AppSpec, Cx, El, Icon, Tx, col, el, row, text};
 use rune_kit::{

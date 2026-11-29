@@ -138,6 +138,14 @@ impl Info {
         self.value.as_ref()
     }
 
+    #[cfg(test)]
+    pub(super) fn fixture_meta(&mut self, prefs: &Preferences, value: Value) {
+        self.owner = prefs.backend.as_ref().map(|b| b.client_id.clone());
+        self.value = Some(value);
+        self.failed = false;
+        self.flight = None;
+    }
+
     pub(super) fn change_feed(&mut self, prefs: &mut Preferences, feed: &'static str) {
         if !self.failed
             && self.flight.is_none()
@@ -162,10 +170,7 @@ impl Info {
         let value = self.current(&prefs).unwrap_or(&Value::Null);
         let feed = FEEDS.iter().position(|feed| value["updateFeed"] == *feed);
         let busy = self.flight.is_some() || prefs.update_feed_pending();
-        let (latest, link) = release_offer(value);
-        let release = (!busy && !self.failed && latest.is_some())
-            .then_some(link)
-            .flatten();
+        let (latest, _link) = release_offer(value);
         let version =
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
         let ui = value_text(&value["ui"]["version"]).filter(|ui| Some(*ui) != version);
@@ -187,42 +192,18 @@ impl Info {
         let about = card("settings.section.info.title").child(chrome::divided_rows(about_rows));
 
         let update = shared.clone();
-        let source = shared.clone();
-        // Keep "Download update" while this action opens the release page in the browser;
-        // upgrade to "Install update" once in-place `platform::updater` installation is wired.
-        let update_action_label = t("settings.info.updates.download");
-        let update_actions = layout::action_row()
-            .children(release.map(|release| {
-                chrome::primary_action_tx(update_action_label, false, move |s: &mut S, tx| {
-                    let Some(info) = access(s) else {
-                        return;
-                    };
-                    let prefs = source.borrow();
-                    if !info.failed
-                        && info.flight.is_none()
-                        && !prefs.update_feed_pending()
-                        && info
-                            .current(&prefs)
-                            .and_then(|m| release_offer(m).1)
-                            .as_ref()
-                            == Some(&release)
-                    {
-                        info.release_open.open(&release, tx, move |s| {
-                            access(s).map(|i| &mut i.release_open)
-                        });
-                    }
-                })
-            }))
-            .child(layout::button(
-                t("settings.info.updates.refresh"),
-                busy || !prefs.can_retry(),
-                move |s: &mut S| {
-                    if let Some(info) = access(s) {
-                        info.refresh = true;
-                        info.release_open.clear();
-                    }
-                },
-            ));
+        // Rune does not surface `/api/meta` Tauri release downloads; once `platform::updater`
+        // (`latest-rune.json`) is wired, mount the Rune update action ahead of Refresh here.
+        let update_actions = layout::action_row().child(layout::button(
+            t("settings.info.updates.refresh"),
+            busy || !prefs.can_retry(),
+            move |s: &mut S| {
+                if let Some(info) = access(s) {
+                    info.refresh = true;
+                    info.release_open.clear();
+                }
+            },
+        ));
         let updates = card("settings.info.updates.title")
             .child(chrome::divided_rows([row(
                 "settings.info.updates.latest",
@@ -350,7 +331,7 @@ fn card(title: &str) -> El {
     col()
         .full_width()
         .separate(Space::Sm)
-        .child(text(t(title)).text_role(TextRole::Title).role("heading"))
+        .child(chrome::card_title(t(title)))
 }
 
 fn row(label: &str, value: Option<&str>) -> El {
@@ -363,50 +344,25 @@ fn value_text(value: &Value) -> Option<&str> {
     })
 }
 
-fn release_offer(meta: &Value) -> (Option<&str>, Option<String>) {
-    use codenomad_client::settings::info::release_link;
-    let support = (meta["updateFeed"] != "preview").then_some(&meta["support"]);
-    let latest = value_text(&meta["update"]["version"])
-        .or_else(|| support.and_then(|s| value_text(&s["latestServerVersion"])));
-    let url = if let Some(url) = value_text(&meta["update"]["url"]) {
-        release_link(url)
-    } else {
-        latest
-            .zip(value_text(&meta["serverVersion"]))
-            .filter(|&(latest, current)| {
-                let numbers = |value: &str| {
-                    value
-                        .trim_start_matches('v')
-                        .split('-')
-                        .next()
-                        .unwrap_or_default()
-                        .split('.')
-                        .take(3)
-                        .map(str::parse::<u64>)
-                        .collect::<Result<Vec<_>, _>>()
-                        .ok()
-                };
-                numbers(latest)
-                    .zip(numbers(current))
-                    .is_none_or(|(latest, current)| latest > current)
-            })
-            .and_then(|_| support.and_then(|s| value_text(&s["latestServerUrl"])))
-            .and_then(release_link)
-    };
-    (latest, url)
+fn release_offer(_meta: &Value) -> (Option<&str>, Option<String>) {
+    // Rune does not publish a dedicated `latest-rune.json` feed yet; `/api/meta` reports
+    // original Tauri CodeNomad GitHub releases (`update`, `support.latestServerVersion`,
+    // `latestRelease`), which must never be shown or offered in Rune `0.1.x`.
+    // Upgrade path: wire `platform::updater` to a published Rune feed and read from it here.
+    (None, None)
 }
 
 #[test]
-fn stable_release_support_is_displayed_even_when_no_update_is_offered() {
-    let url = "https://github.com/NeuralNomadsAI/CodeNomad/releases/latest";
-    let mut meta = serde_json::json!({
-        "updateFeed": "stable", "serverVersion": "2.0.0", "update": null,
-        "support": {"latestServerVersion": "2.1.0", "latestServerUrl": url},
+fn tauri_meta_release_offer_is_ignored_until_rune_feed_is_wired() {
+    let url =
+        "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-20261129-fe2abf08";
+    let meta = serde_json::json!({
+        "updateFeed": "preview",
+        "serverVersion": "0.1.0",
+        "update": { "version": "1.2.0-dev-20261129-fe2abf08", "url": url },
+        "latestRelease": { "version": "1.2.0-dev-20261129-fe2abf08", "url": url },
+        "support": { "latestServerVersion": "1.2.0", "latestServerUrl": url },
     });
-    assert_eq!(release_offer(&meta), (Some("2.1.0"), Some(url.to_owned())));
-    meta["serverVersion"] = "2.1.0".into();
-    assert_eq!(release_offer(&meta), (Some("2.1.0"), None));
-    meta["updateFeed"] = "preview".into();
     assert_eq!(release_offer(&meta), (None, None));
 }
 
@@ -440,11 +396,9 @@ fn connectivity(value: &Value) -> El {
         .full_width()
         .separate(Space::Sm)
         .child(chrome::divided_rows(rows))
-        .child(
-            text(t("remoteAccess.sections.addresses.label"))
-                .text_role(TextRole::Title)
-                .role("heading"),
-        );
+        .child(chrome::card_title(t(
+            "remoteAccess.sections.addresses.label",
+        )));
     if addresses.is_empty() {
         block = block.child(chrome::empty_box(t("remoteAccess.addresses.none")));
     } else {

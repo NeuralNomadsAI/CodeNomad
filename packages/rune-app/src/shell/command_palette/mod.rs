@@ -272,9 +272,7 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
         if !super::shortcuts::open_selector(s, id, tx) {
             restore_focus(target, tx);
         }
-    } else if id == "browse-directories"
-        || (id == "browse-folder" && !crate::platform::folder_picker_available())
-    {
+    } else if id == "browse-folder" && !crate::platform::folder_picker_available() {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         if !super::directory_browser::open_with_return_focus(s, None, return_target, tx) {
             restore_focus(target, tx);

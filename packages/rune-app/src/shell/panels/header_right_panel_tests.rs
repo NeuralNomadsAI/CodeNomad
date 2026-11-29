@@ -387,6 +387,56 @@ fn right_panel_bordered_tabs_distinguish_active_and_inactive_in_light_dark_and_r
             "Space key must activate focused right-panel tab"
         );
 
+        // SH38: ArrowLeft / ArrowRight / Home / End navigate and activate right-panel tabs.
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        assert!(
+            !crate::workspace::files_tab(&rt.state),
+            "SH38: ArrowLeft from Files tab must activate Status tab"
+        );
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("right-panel-tab-0"),
+            "SH38: ArrowLeft must move keyboard focus to Status tab"
+        );
+        rt.key(KeyEvent {
+            key: Key::Right,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        assert!(
+            crate::workspace::files_tab(&rt.state),
+            "SH38: ArrowRight from Status tab must activate Files tab"
+        );
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("right-panel-tab-1"),
+            "SH38: ArrowRight must move keyboard focus to Files tab"
+        );
+        rt.key(KeyEvent {
+            key: Key::Home,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("right-panel-tab-0"),
+            "SH38: Home must focus and activate first right-panel tab"
+        );
+        rt.key(KeyEvent {
+            key: Key::End,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        assert_eq!(
+            rt.presented_focus_key(),
+            Some("right-panel-tab-1"),
+            "SH38: End must focus and activate last right-panel tab"
+        );
+
         (tab0.fill, tab1.fill, active_ink)
     };
 
