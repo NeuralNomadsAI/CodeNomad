@@ -17,10 +17,11 @@ use serde_json::Value;
 use serde_json::json;
 
 use std::sync::{
-    Arc, OnceLock,
+    Arc,
     atomic::{AtomicU64, Ordering},
 };
 
+#[cfg(not(test))]
 const THEME_OVERRIDE_ENV: &str = "RUNE_THEME_OVERRIDE";
 
 pub(super) fn parse_theme_override(raw: &str) -> Option<bool> {
@@ -34,8 +35,9 @@ pub(super) fn parse_theme_override(raw: &str) -> Option<bool> {
     }
 }
 
+#[cfg(not(test))]
 fn env_theme_override() -> Option<bool> {
-    static OVERRIDE: OnceLock<Option<bool>> = OnceLock::new();
+    static OVERRIDE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     *OVERRIDE.get_or_init(|| {
         platform::setting(THEME_OVERRIDE_ENV)
             .as_deref()
@@ -82,6 +84,8 @@ pub(super) struct Preferences {
     native_stream_offline: std::collections::HashSet<String>,
     pending_native_outage: bool,
     direct_access_lock: std::sync::Mutex<Option<(String, codenomad_client::Receiver<()>)>>,
+    #[cfg(test)]
+    theme_override: Option<Option<bool>>,
 }
 
 impl Preferences {
@@ -1602,8 +1606,29 @@ impl Preferences {
         }
     }
 
+    fn active_theme_override(&self) -> Option<bool> {
+        #[cfg(test)]
+        {
+            self.theme_override.flatten()
+        }
+        #[cfg(not(test))]
+        {
+            env_theme_override()
+        }
+    }
+
+    pub(super) fn theme_override_active(&self) -> bool {
+        self.active_theme_override().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_theme_override(&mut self, override_dark: Option<bool>) {
+        self.theme_override = Some(override_dark);
+        self.state.set_appearance_locked(override_dark.is_some());
+    }
+
     pub(super) fn dark(&self, system_dark: bool) -> bool {
-        self.dark_with_override(system_dark, env_theme_override())
+        self.dark_with_override(system_dark, self.active_theme_override())
     }
 
     pub(super) fn dark_with_override(
@@ -1622,7 +1647,11 @@ impl Preferences {
     }
 
     pub fn set_mode(&mut self, mode: &'static str) {
-        if !self.mode_ready() || self.backend.is_none() || self.mode_display() == mode {
+        if self.theme_override_active()
+            || !self.mode_ready()
+            || self.backend.is_none()
+            || self.mode_display() == mode
+        {
             return;
         }
         // The legacy selection still supplies a missing slot. Only update the
@@ -1631,7 +1660,10 @@ impl Preferences {
     }
 
     pub fn mode_ready(&self) -> bool {
-        !self.authentication_required && self.state.snapshot.is_some() && !self.state.read_failed()
+        !self.theme_override_active()
+            && !self.authentication_required
+            && self.state.snapshot.is_some()
+            && !self.state.read_failed()
     }
 
     pub fn mode_display(&self) -> &'static str {

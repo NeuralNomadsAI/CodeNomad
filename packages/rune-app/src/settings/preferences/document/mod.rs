@@ -83,12 +83,41 @@ pub(super) struct Document {
     snapshot_rev: u64,
     #[cfg(test)]
     pre_patch_gate: Option<Receiver<()>>,
+    #[cfg(test)]
+    appearance_locked: bool,
 }
 
 impl Document {
     #[cfg(test)]
     pub(super) fn set_pre_patch_gate(&mut self, gate: Receiver<()>) {
         self.pre_patch_gate = Some(gate);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_appearance_locked(&mut self, locked: bool) {
+        self.appearance_locked = locked;
+        if locked {
+            self.purge_appearance_writes();
+        }
+    }
+
+    pub(super) fn appearance_locked(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.appearance_locked
+        }
+        #[cfg(not(test))]
+        {
+            super::env_theme_override().is_some()
+        }
+    }
+
+    pub(super) fn purge_appearance_writes(&mut self) {
+        self.write.requested.retain(|c, _| !c.is_appearance());
+        self.write.pending.retain(|c| !c.is_appearance());
+        self.write.retry.retain(|c| !c.is_appearance());
+        self.write.uncertain.retain(|c, _| !c.is_appearance());
+        self.write.failed.retain(|c| !c.is_appearance());
     }
 
     pub(super) fn mark_transport_lost(&mut self) {
@@ -185,11 +214,13 @@ impl Document {
     }
 
     pub(super) fn retry(&mut self, accepts: impl Fn(Choice) -> bool) {
+        let appearance_locked = self.appearance_locked();
         let operation = self.flight.as_ref().map(|flight| &flight.operation);
         self.write
             .retry
             .extend(self.write.failed.iter().copied().filter(|choice| {
-            accepts(*choice)
+            !(appearance_locked && choice.is_appearance())
+                && accepts(*choice)
                 && !self.write.pending.contains(choice)
                 && !matches!(operation, Some(Operation::Write(sent)) if sent.contains_key(choice))
                 && !matches!(operation, Some(Operation::Read { retry }) if retry.contains(choice))
@@ -318,6 +349,9 @@ impl Document {
         &mut self,
         mutation: crate::settings::palettes::PaletteMutation,
     ) {
+        if self.appearance_locked() {
+            return;
+        }
         if matches!(
             mutation.op,
             crate::settings::palettes::PaletteOp::SetMode { .. }
@@ -530,6 +564,9 @@ impl Document {
     }
 
     fn stage_value(&mut self, choice: Choice, value: ChoiceValue) {
+        if choice.is_appearance() && self.appearance_locked() {
+            return;
+        }
         if is_transcript(choice) {
             if let ChoiceValue::Text(value) = value {
                 self.stage_transcript_batch([(choice, value)]);

@@ -405,6 +405,9 @@ impl Document {
         if external_write_in_flight {
             return (changed, settled);
         }
+        if self.appearance_locked() {
+            self.purge_appearance_writes();
+        }
         let writes_allowed = !self.read.failed && self.confirmed_epoch == self.transport_epoch;
         let atomic = backend.client.supports_atomic_settings_patches();
         if writes_allowed
@@ -520,7 +523,11 @@ impl Document {
             {
                 patch["settings"]["notificationRouting"] = notification_routing::seed(before);
             }
+            let appearance_locked = self.appearance_locked();
             for (&choice, value) in sent {
+                if appearance_locked && choice.is_appearance() {
+                    continue;
+                }
                 choice.put(
                     &mut patch,
                     value,

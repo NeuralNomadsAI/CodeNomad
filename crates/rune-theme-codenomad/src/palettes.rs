@@ -318,6 +318,55 @@ fn high_contrast_changes_default_surfaces_without_flipping_filled_ink() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn light_builtin_palette_resolves_white_surfaces_and_blue_accent() {
+    fn linear_to_srgb_u8(v: f32) -> u8 {
+        let c = v.clamp(0.0, 1.0);
+        let s = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round() as u8
+    }
+    fn srgb_rgba8(color: rune::Color) -> [u8; 4] {
+        [
+            linear_to_srgb_u8(color.r),
+            linear_to_srgb_u8(color.g),
+            linear_to_srgb_u8(color.b),
+            (color.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
+    }
+    let light = built_in()
+        .iter()
+        .find(|p| !p.dark && p.id == "light")
+        .expect("light built-in palette");
+    with_palette(Some(light), || {
+        let t = crate::tokens(false);
+        assert_eq!(
+            srgb_rgba8(t.color("surface-base")),
+            [0xFF, 0xFF, 0xFF, 0xFF]
+        );
+        assert_eq!(
+            srgb_rgba8(t.color("surface-canvas")),
+            [0xFC, 0xFC, 0xFC, 0xFF]
+        );
+        assert_eq!(
+            srgb_rgba8(t.color("surface-secondary")),
+            [0xF5, 0xF5, 0xF5, 0xFF]
+        );
+        assert_eq!(
+            srgb_rgba8(t.color("accent-primary")),
+            [0x00, 0x66, 0xFF, 0xFF]
+        );
+        assert_eq!(
+            srgb_rgba8(t.color("status-success")),
+            [0x23, 0x7A, 0x43, 0xFF]
+        );
+    });
+}
+
 thread_local! { static ACTIVE: RefCell<Option<ResolvedPalette>> = const { RefCell::new(None) }; }
 
 pub(crate) fn active(dark: bool) -> Option<ResolvedPalette> {

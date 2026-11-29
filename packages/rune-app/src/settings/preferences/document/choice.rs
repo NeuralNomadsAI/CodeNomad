@@ -56,6 +56,10 @@ pub(in crate::settings) fn env_var_is_masked(snapshot: &Value, name: &str) -> bo
 }
 
 impl Choice {
+    pub(in crate::settings::preferences) fn is_appearance(self) -> bool {
+        matches!(self, Self::Mode | Self::Palette(_) | Self::PaletteMutation)
+    }
+
     pub(super) fn put(
         self,
         patch: &mut Value,
