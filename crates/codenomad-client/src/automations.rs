@@ -341,7 +341,12 @@ pub fn parse_automation(value: &Value) -> Option<SessionAutomation> {
     let name = value["name"].as_str()?;
     let status = AutomationStatus::parse(value["status"].as_str()?)?;
     let tz = value["tz"].as_str().unwrap_or_default();
-    let run_count = value["runCount"].as_u64()?;
+    let run_count = value["runCount"].as_u64().or_else(|| {
+        value["runCount"]
+            .as_f64()
+            .filter(|n| n.is_finite() && *n >= 0.0 && *n <= u64::MAX as f64)
+            .map(|n| n.trunc() as u64)
+    })?;
     let created_at = value["createdAt"].as_f64().filter(|n| n.is_finite())?;
     let updated_at = value["updatedAt"].as_f64().filter(|n| n.is_finite())?;
 
@@ -473,5 +478,22 @@ mod tests {
         assert!(included_of("sub-empty"));
         assert!(included_of("sub-zero"));
         assert!(!included_of("paid"));
+    }
+
+    #[test]
+    fn parses_float_run_count_from_json_number() {
+        let float_count = json!({
+            "id": "aut_float_1",
+            "name": "Veille Rune Android",
+            "status": "active",
+            "tz": "Europe/Paris",
+            "runCount": 363.0,
+            "createdAt": 1_700_000_000_000.0,
+            "updatedAt": 1_700_000_001_000.0,
+            "trigger": { "type": "every", "every": "5 minutes" },
+            "action": { "type": "prompt", "prompt": "Ping" }
+        });
+        let parsed = parse_automation(&float_count).expect("float runCount must parse");
+        assert_eq!(parsed.run_count, 363);
     }
 }

@@ -601,9 +601,14 @@ mod tests {
                     "window tooltip must summarize reading: {:?}",
                     window.help
                 );
+                let bar = nodes
+                    .iter()
+                    .find(|n| n.role == "progressbar")
+                    .expect("window meter must render a progressbar");
                 assert!(
-                    nodes.iter().any(|n| n.role == "progressbar"),
-                    "window meter must render a progressbar"
+                    (bar.rect[3] - 8.0).abs() <= 0.5,
+                    "ST16: provider usage bar height must match Solid 8px (`h-2`), got {:?}",
+                    bar.rect
                 );
 
                 let console_info = nodes
@@ -627,6 +632,12 @@ mod tests {
                         .is_some_and(|h| h.contains("OpenCode Console") && h.contains("Pro")),
                     "provider footer must expose full name + plan tooltip: {:?}",
                     provider.help
+                );
+                assert!(
+                    provider.rect[0] > card.rect[0] + card.rect[2] * 0.25,
+                    "ST16: provider footer must align right inside usage card: provider={:?} card={:?}",
+                    provider.rect,
+                    card.rect
                 );
             });
         }

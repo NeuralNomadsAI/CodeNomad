@@ -239,6 +239,7 @@ fn control_row(
         locked,
     );
 
+    let is_integration = integration.is_some();
     let global_sw = (!control.orphan).then(|| {
         scope_switch(
             s,
@@ -249,6 +250,7 @@ fn control_row(
             locked,
             false,
             None,
+            is_integration,
         )
     });
     let project_locked = integration.is_some_and(|e| e.family == IntegrationFamily::Native);
@@ -262,6 +264,7 @@ fn control_row(
             locked,
             project_locked,
             project_locked.then(|| t("integrations.section.scopeGlobalOnly")),
+            is_integration,
         )
     });
 
@@ -405,6 +408,7 @@ fn scope_switch(
     locked: bool,
     scope_locked: bool,
     locked_reason: Option<&str>,
+    is_integration: bool,
 ) -> El {
     let available = snap.scope_available(scope);
     let checked = control.checked(scope);
@@ -415,11 +419,17 @@ fn scope_switch(
         "{name}",
         &format!("{display_name} — {}", t(scope.i18n_key())),
     );
-    let mut sw = status_panel::success_switch(
+    let tone = if is_integration {
+        status_panel::SwitchTone::Accent
+    } else {
+        status_panel::SwitchTone::Success
+    };
+    let mut sw = status_panel::activation_switch(
         &aria,
         checked,
         locked || !available,
         scope_locked,
+        tone,
         screen::action(&s.input_scope, move |s| {
             let wake = s.wake.clone();
             s.status_services.plugins.toggle_activation(

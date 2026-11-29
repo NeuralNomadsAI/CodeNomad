@@ -1548,3 +1548,141 @@ fn cross_client_user_message_with_image_appears_live_before_assistant_reply() {
         let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
     });
 }
+
+#[test]
+fn missed_delivered_event_resyncs_inbox_on_execution_end_and_records_delivered_timestamp() {
+    run(async {
+        let mut initial = FixtureState::new(
+            vec![
+                user_json("u1", "initial"),
+                assistant_json("a1", "working", false),
+            ],
+            vec![inbox_json("q_busy", "steer", "follow-up during turn")],
+        );
+        initial.running = true;
+        let server = LoopbackServer::start(initial);
+        let backend = server.backend();
+        let (out_tx, _out_rx) = bounded(64);
+        let (cmd_tx, cmd_rx) = bounded(16);
+        let (demand_tx, demand_rx) = demand::open();
+        let gen1 = demand_tx.publish(Some(demand::Target::Latest));
+        let (reader_tx, reader_rx) = bounded(128);
+        let reading = ReadingLane {
+            demand: demand_rx,
+            events: reader_tx,
+            connection: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            on_session_deleted: None,
+            revoked: Default::default(),
+        };
+        let wake: crate::Wake = Arc::new(|| {});
+        let task = tokio::spawn(recovery::run_with_reading(
+            backend.clone(),
+            out_tx,
+            cmd_rx,
+            wake,
+            Some(reading),
+        ));
+
+        // Initial authoritative inbox contains q_busy.
+        recv_reader(&reader_rx, |seen_gen, event| {
+            seen_gen == gen1
+                && matches!(
+                    event,
+                    Event::Inbox {
+                        items,
+                        authoritative: true,
+                        ..
+                    } if items.len() == 1 && items[0].id == "q_busy"
+                )
+        })
+        .await;
+
+        // Server delivers q_busy into history and finishes execution WITHOUT sending session.inbox.delivered.
+        {
+            let mut st = server.state.lock().unwrap();
+            st.inbox.clear();
+            st.running = false;
+            st.rows = vec![
+                user_json("u1", "initial"),
+                assistant_json("a1", "working", true),
+                user_json("q_busy", "follow-up during turn"),
+                assistant_json("a2", "replied", true),
+            ];
+            st.emit_native(json!({
+                "type": "session.execution.succeeded",
+                "created": 300,
+                "data": { "sessionID": "ses" }
+            }));
+        }
+
+        // Recovery must resync GET /inbox and publish an authoritative empty inbox + reconciled history.
+        let mut saw_empty_inbox = false;
+        let mut saw_committed_q_busy = false;
+        recv_reader(&reader_rx, |seen_gen, event| {
+            if seen_gen != gen1 {
+                return false;
+            }
+            match event {
+                Event::Inbox {
+                    items,
+                    authoritative: true,
+                    ..
+                } if items.is_empty() => {
+                    saw_empty_inbox = true;
+                }
+                Event::ReaderSync { page, .. }
+                    if page.rows.iter().any(|row| row.id == "q_busy") =>
+                {
+                    saw_committed_q_busy = true;
+                }
+                _ => {}
+            }
+            saw_empty_inbox && saw_committed_q_busy
+        })
+        .await;
+
+        // Verify decode_inbox_id fallbacks (`data.id` / `data.item.id`) and delivered timestamp recording.
+        assert_eq!(
+            inbox::decode_inbox_id(&json!({ "data": { "id": "q_fallback" } })).as_deref(),
+            Some("q_fallback")
+        );
+        assert_eq!(
+            inbox::decode_inbox_id(&json!({ "data": { "item": { "id": "q_nested" } } })).as_deref(),
+            Some("q_nested")
+        );
+        {
+            let mut st = server.state.lock().unwrap();
+            st.emit_native(json!({
+                "type": "session.inbox.enqueued",
+                "created": 1_764_402_111_000u64,
+                "data": {
+                    "sessionID": "ses",
+                    "inboxID": "q_ts",
+                    "item": {
+                        "id": "q_ts",
+                        "type": "user",
+                        "delivery": "queue",
+                        "payload": { "text": "with ts" }
+                    }
+                }
+            }));
+            st.emit_native(json!({
+                "type": "session.inbox.delivered",
+                "created": 1_764_402_222_000u64,
+                "data": { "sessionID": "ses", "inboxID": "q_ts" }
+            }));
+        }
+        recv_reader(&reader_rx, |seen_gen, event| {
+            seen_gen == gen1 && matches!(event, Event::Message(ref row) if row.id == "q_ts")
+        })
+        .await;
+        assert_eq!(
+            backend.message_created("q_ts"),
+            Some(1_764_402_111_000u64),
+            "delivered queued prompt must retain its created timestamp"
+        );
+
+        let _ = cmd_tx.send(Command::Close).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+    });
+}

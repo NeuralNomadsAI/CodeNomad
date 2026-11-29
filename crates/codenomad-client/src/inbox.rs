@@ -433,7 +433,12 @@ pub(crate) fn decode_delivery_changed(native: &Value) -> Option<(String, Deliver
 }
 
 pub(crate) fn decode_inbox_id(native: &Value) -> Option<&str> {
-    native["data"]["inboxID"].as_str().filter(|id| valid_id(id))
+    let data = &native["data"];
+    data["inboxID"]
+        .as_str()
+        .or_else(|| data["id"].as_str())
+        .or_else(|| data["item"]["id"].as_str())
+        .filter(|id| valid_id(id))
 }
 
 impl Backend {

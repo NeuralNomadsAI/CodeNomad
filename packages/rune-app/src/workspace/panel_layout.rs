@@ -54,6 +54,49 @@ fn widths_from_layout_map(layout: &Map<String, Value>) -> [Option<u16>; 2] {
     ]
 }
 
+/// Extract a single layout entry from a layout-only JSON file (`layout.*`), a Solid single-window
+/// envelope (`snapshot.layout.*`), or a Solid v3 multi-window `client-state.json`
+/// (`windows[activeWindowId].snapshot.layout.*`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn extract_layout_value(bytes: &[u8], key: &str) -> Option<Value> {
+    let root = serde_json::from_slice::<Value>(bytes).ok()?;
+    if let Some(layout) = root.get("layout").and_then(Value::as_object)
+        && let Some(value) = layout.get(key)
+    {
+        return Some(value.clone());
+    }
+    if let Some(layout) = root
+        .get("snapshot")
+        .and_then(|snap| snap.get("layout"))
+        .and_then(Value::as_object)
+        && let Some(value) = layout.get(key)
+    {
+        return Some(value.clone());
+    }
+    let windows = root.get("windows").and_then(Value::as_object)?;
+    if let Some(active_id) = root.get("activeWindowId").and_then(Value::as_str)
+        && let Some(value) = windows
+            .get(active_id)
+            .and_then(|win| win.get("snapshot").unwrap_or(win).get("layout"))
+            .and_then(Value::as_object)
+            .and_then(|layout| layout.get(key))
+    {
+        return Some(value.clone());
+    }
+    for win in windows.values() {
+        if let Some(value) = win
+            .get("snapshot")
+            .unwrap_or(win)
+            .get("layout")
+            .and_then(Value::as_object)
+            .and_then(|layout| layout.get(key))
+        {
+            return Some(value.clone());
+        }
+    }
+    None
+}
+
 /// Extract left/right panel widths from either a v1/layout-only JSON file (`layout.*`) or
 /// a Solid v3 `client-state.json` (`windows[activeWindowId].snapshot.layout.*`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -160,6 +203,7 @@ fn default_solid_client_state_paths() -> Vec<PathBuf> {
         let root = PathBuf::from(home).join(".codenomad").join("client-state");
         paths.push(root.join("v3").join("client-state.json"));
         paths.push(root.join("v2").join("client-state.json"));
+        paths.push(root.join("client-state.json"));
     }
     paths
 }
@@ -195,6 +239,146 @@ pub(crate) fn read_solid_panel_widths_in(scopes_root: &Path) -> [Option<u16>; 2]
         }
     }
     [None; 2]
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_layout_value_from_file(path: &Path, key: &str) -> Option<(SystemTime, Value)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_SOLID_CLIENT_STATE_BYTES as u64 {
+        return None;
+    }
+    let bytes = read_bounded(path, MAX_SOLID_CLIENT_STATE_BYTES)?;
+    let value = extract_layout_value(&bytes, key)?;
+    Some((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), value))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_solid_layout_value_in_filtered(
+    scopes_root: &Path,
+    key: &str,
+    prefix: Option<&str>,
+) -> Option<(SystemTime, Value)> {
+    let entries = fs::read_dir(scopes_root).ok()?;
+    let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with("trial-") || name_str.starts_with("compare-") {
+            continue;
+        }
+        if let Some(prefix) = prefix
+            && !name_str.starts_with(prefix)
+        {
+            continue;
+        }
+        let path = entry.path().join("client-state").join("client-state.json");
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && meta.is_file()
+            && meta.len() <= MAX_SOLID_CLIENT_STATE_BYTES as u64
+        {
+            let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            candidates.push((mtime, path));
+        }
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    for (mtime, path) in candidates.into_iter().take(16) {
+        if let Some(bytes) = read_bounded(&path, MAX_SOLID_CLIENT_STATE_BYTES)
+            && let Some(value) = extract_layout_value(&bytes, key)
+        {
+            return Some((mtime, value));
+        }
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_solid_layout_value_from(
+    profile: Option<&str>,
+    scopes_root: Option<&Path>,
+    default_paths: &[PathBuf],
+    key: &str,
+) -> Option<(SystemTime, Value)> {
+    let normalized = profile
+        .map(|raw| raw.trim().to_ascii_lowercase())
+        .filter(|raw| !raw.is_empty());
+    if normalized
+        .as_deref()
+        .is_some_and(|p| p.starts_with("trial-") || p.starts_with("compare-"))
+    {
+        return None;
+    }
+
+    let newest_default = || {
+        let mut best: Option<(SystemTime, Value)> = None;
+        let mut consider = |candidate: (SystemTime, Value)| {
+            if best.as_ref().is_none_or(|(prev, _)| candidate.0 > *prev) {
+                best = Some(candidate);
+            }
+        };
+        if let Some(electron_root) = scopes_root.and_then(Path::parent)
+            && let Some(found) =
+                read_layout_value_from_file(&electron_root.join("client-state.json"), key)
+        {
+            consider(found);
+        }
+        for path in default_paths {
+            if let Some(found) = read_layout_value_from_file(path, key) {
+                consider(found);
+            }
+        }
+        best
+    };
+
+    match normalized.as_deref() {
+        Some("default" | "stable") => {
+            if let Some(found) = newest_default() {
+                return Some(found);
+            }
+            scopes_root.and_then(|root| read_solid_layout_value_in_filtered(root, key, None))
+        }
+        Some(named) => {
+            let prefix = format!("{named}-");
+            if let Some(found) = scopes_root
+                .and_then(|root| read_solid_layout_value_in_filtered(root, key, Some(&prefix)))
+            {
+                return Some(found);
+            }
+            let mut best = newest_default();
+            if let Some(found) =
+                scopes_root.and_then(|root| read_solid_layout_value_in_filtered(root, key, None))
+                && best.as_ref().is_none_or(|(prev, _)| found.0 > *prev)
+            {
+                best = Some(found);
+            }
+            best
+        }
+        None => {
+            let mut best = newest_default();
+            if let Some(found) =
+                scopes_root.and_then(|root| read_solid_layout_value_in_filtered(root, key, None))
+                && best.as_ref().is_none_or(|(prev, _)| found.0 > *prev)
+            {
+                best = Some(found);
+            }
+            best
+        }
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+pub(crate) fn read_solid_layout_value(key: &str) -> Option<(SystemTime, Value)> {
+    if !allow_solid_seed() {
+        return None;
+    }
+    let profile = crate::platform::setting("CODENOMAD_PROFILE");
+    let scopes_root = solid_scopes_root();
+    let default_paths = default_solid_client_state_paths();
+    read_solid_layout_value_from(
+        profile.as_deref(),
+        scopes_root.as_deref(),
+        &default_paths,
+        key,
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -354,6 +538,73 @@ mod tests {
         save_native(&rune_dir, [Some(320), Some(582)]);
         let loaded = load_native(&rune_dir);
         assert_eq!(loaded, [Some(320), Some(582)]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn reads_solid_right_panel_customization_matching_active_profile() {
+        let root = std::env::temp_dir().join(format!(
+            "codenomad-st5-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let scopes_dir = root.join("scopes");
+        let dev_scope = scopes_dir.join("dev-abc123").join("client-state");
+        let trial_scope = scopes_dir.join("trial-xyz").join("client-state");
+        let default_v3 = root.join("default-v3");
+        fs::create_dir_all(&dev_scope).unwrap();
+        fs::create_dir_all(&trial_scope).unwrap();
+        fs::create_dir_all(&default_v3).unwrap();
+
+        let key = "opencode-session-right-panel-customization-v1";
+        let dev_payload = br#"{"version":3,"activeWindowId":"w1","windows":{"w1":{"snapshot":{"layout":{"opencode-session-right-panel-customization-v1":"{\"statusSectionOrder\":[\"permissions\",\"provider-usage\",\"tokens\",\"plugins\",\"background-processes\"],\"hiddenStatusSectionIds\":[\"mcp\"]}"}}}}}"#;
+        let default_payload = br#"{"version":3,"activeWindowId":"w1","windows":{"w1":{"snapshot":{"layout":{"opencode-session-right-panel-customization-v1":"{\"statusSectionOrder\":[\"tokens\",\"permissions\"],\"hiddenStatusSectionIds\":[]}"}}}}}"#;
+        let trial_payload = br#"{"version":3,"activeWindowId":"w1","windows":{"w1":{"snapshot":{"layout":{"opencode-session-right-panel-customization-v1":"{\"statusSectionOrder\":[\"mcp\"],\"hiddenStatusSectionIds\":[\"tokens\"]}"}}}}}"#;
+
+        fs::write(dev_scope.join("client-state.json"), dev_payload).unwrap();
+        fs::write(default_v3.join("client-state.json"), default_payload).unwrap();
+        fs::write(trial_scope.join("client-state.json"), trial_payload).unwrap();
+
+        let defaults = [default_v3.join("client-state.json")];
+        let (_, dev_val) =
+            read_solid_layout_value_from(Some("dev"), Some(&scopes_dir), &defaults, key)
+                .expect("dev profile must resolve matching dev scope");
+        assert!(
+            dev_val
+                .as_str()
+                .unwrap()
+                .contains("\"hiddenStatusSectionIds\":[\"mcp\"]")
+        );
+
+        let (_, default_val) =
+            read_solid_layout_value_from(Some("stable"), Some(&scopes_dir), &defaults, key)
+                .expect("stable profile must prefer default client-state");
+        assert!(
+            default_val
+                .as_str()
+                .unwrap()
+                .contains("\"statusSectionOrder\":[\"tokens\",\"permissions\"]")
+        );
+
+        let single_window = br#"{"version":2,"restoreEnabled":true,"snapshot":{"version":2,"layout":{"opencode-session-right-panel-customization-v1":"{\"statusSectionOrder\":[\"permissions\",\"tokens\"],\"hiddenStatusSectionIds\":[\"mcp\"]}"}}}"#;
+        let extracted = extract_layout_value(single_window, key)
+            .expect("Solid single-window snapshot.layout must parse");
+        assert!(
+            extracted
+                .as_str()
+                .unwrap()
+                .contains("\"hiddenStatusSectionIds\":[\"mcp\"]")
+        );
+
+        assert!(
+            read_solid_layout_value_from(Some("trial-bench"), Some(&scopes_dir), &defaults, key)
+                .is_none(),
+            "trial profiles must not read Solid client-state"
+        );
+
         let _ = fs::remove_dir_all(&root);
     }
 }

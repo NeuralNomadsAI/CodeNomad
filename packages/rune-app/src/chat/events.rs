@@ -568,7 +568,7 @@ fn drain_chat(
                     chat::reader::preserve_anchor_on_displacement(s, &previous_rows, &page.rows);
                 }
                 s.messages = page.rows;
-                s.transcript_display.queue.prune_committed(&s.messages);
+                chat::queue::prune_committed(s);
                 s.history_detached = s.reader.is_some() && page.newer.is_some();
                 crate::timeline::restore_search(s);
                 if s.history_detached {
@@ -737,6 +737,7 @@ fn drain_chat(
                     reader.clear_sync_undo();
                 }
                 s.messages = messages;
+                chat::queue::prune_committed(s);
                 s.transcript_display
                     .reading_mut()
                     .note_content_layout_change();
@@ -754,6 +755,7 @@ fn drain_chat(
                 } else {
                     s.messages.push(m.into());
                 }
+                chat::queue::prune_committed(s);
                 s.transcript_display
                     .reading_mut()
                     .note_content_layout_change();

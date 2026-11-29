@@ -826,53 +826,58 @@ fn header(
 }
 
 fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
-    let used = s
-        .messages
-        .iter()
-        .rev()
-        .filter(|row| row.role == "assistant")
-        .filter_map(|row| row.usage)
-        .map(|u| {
-            u.input
-                .saturating_add(u.cache_read)
-                .saturating_add(u.cache_write)
-                .saturating_add(u.output)
-                .saturating_add(u.reasoning)
-        })
-        .find(|&tokens| tokens > 0)
-        .unwrap_or(0);
-    let avail = s.agent.as_ref().and_then(|agent| {
-        let current = agent.current.as_ref()?;
-        let provider = current["providerID"].as_str();
-        let id = current["id"].as_str();
-        let variant = current["variant"].as_str();
-        let from_catalog = provider.zip(id).and_then(|(provider, id)| {
-            let exact = agent.models.iter().find(|model| {
-                model.reference["providerID"].as_str() == Some(provider)
-                    && model.reference["id"].as_str() == Some(id)
-                    && model.reference["variant"].as_str() == variant
-            });
-            exact
-                .or_else(|| {
-                    agent.models.iter().find(|model| {
-                        model.reference["providerID"].as_str() == Some(provider)
-                            && model.reference["id"].as_str() == Some(id)
-                            && model.reference.get("variant").is_none()
+    let (used, avail) = if s.screen.is_launcher() {
+        (0, None)
+    } else {
+        let used = s
+            .messages
+            .iter()
+            .rev()
+            .filter(|row| row.role == "assistant")
+            .filter_map(|row| row.usage)
+            .map(|u| {
+                u.input
+                    .saturating_add(u.cache_read)
+                    .saturating_add(u.cache_write)
+                    .saturating_add(u.output)
+                    .saturating_add(u.reasoning)
+            })
+            .find(|&tokens| tokens > 0)
+            .unwrap_or(0);
+        let avail = s.agent.as_ref().and_then(|agent| {
+            let current = agent.current.as_ref()?;
+            let provider = current["providerID"].as_str();
+            let id = current["id"].as_str();
+            let variant = current["variant"].as_str();
+            let from_catalog = provider.zip(id).and_then(|(provider, id)| {
+                let exact = agent.models.iter().find(|model| {
+                    model.reference["providerID"].as_str() == Some(provider)
+                        && model.reference["id"].as_str() == Some(id)
+                        && model.reference["variant"].as_str() == variant
+                });
+                exact
+                    .or_else(|| {
+                        agent.models.iter().find(|model| {
+                            model.reference["providerID"].as_str() == Some(provider)
+                                && model.reference["id"].as_str() == Some(id)
+                                && model.reference.get("variant").is_none()
+                        })
                     })
-                })
-                .and_then(|model| model.limit.and_then(|limit| limit.available()))
+                    .and_then(|model| model.limit.and_then(|limit| limit.available()))
+            });
+            from_catalog.or_else(|| {
+                current["limit"]["input"]
+                    .as_u64()
+                    .filter(|limit| *limit > 0)
+                    .or_else(|| {
+                        current["limit"]["context"]
+                            .as_u64()
+                            .filter(|limit| *limit > 0)
+                    })
+            })
         });
-        from_catalog.or_else(|| {
-            current["limit"]["input"]
-                .as_u64()
-                .filter(|limit| *limit > 0)
-                .or_else(|| {
-                    current["limit"]["context"]
-                        .as_u64()
-                        .filter(|limit| *limit > 0)
-                })
-        })
-    });
+        (used, avail)
+    };
     let locale = strings::locale();
     let used_label = strings::t("instanceShell.metrics.usedLabel");
     let avail_label = strings::t("instanceShell.metrics.availableLabel");

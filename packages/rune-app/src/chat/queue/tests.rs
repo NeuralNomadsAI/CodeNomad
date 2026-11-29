@@ -1068,3 +1068,83 @@ fn unconfirmed_queued_prompt_reconciles_on_authoritative_inbox_and_confirmed_can
     assert!(rt.state.draft.text.is_empty());
     assert!(!rt.state.messages.iter().any(|row| row.id == fifth_id));
 }
+
+#[test]
+fn prompt_sent_while_streaming_clears_pending_card_when_committed_message_arrives() {
+    let mut state = crate::init();
+    state.phase = Phase::Streaming;
+    let (cmd_tx, cmd_rx) = crate::bounded(8);
+    let (ev_tx, ev_rx) = crate::bounded(16);
+    state.commands = Some(cmd_tx);
+    state.incoming = Some(ev_rx);
+    state.draft = rune::edit::TextEdit::new("Message envoyé pendant un tour");
+
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("fr", || crate::view(s, cx)),
+        (960.0, 760.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+
+    // 1. Send during busy turn -> confirmed queued item renders as pending prompt card.
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    let crate::transport::Command::Prompt(cmd) = cmd_rx.try_recv().unwrap() else {
+        panic!("expected prompt command");
+    };
+    let prompt_id = cmd.id.expect("prompt id");
+    rt.update(|s, _| {
+        crate::composer::acknowledge(
+            s,
+            &prompt_id,
+            crate::transport::PromptOutcome::Confirmed(prompt_id.clone()),
+        );
+    });
+    ev_tx
+        .try_send(Event::InboxDelta(
+            codenomad_client::inbox::InboxDelta::Upsert(queued(
+                &prompt_id,
+                Delivery::Steer,
+                "Message envoyé pendant un tour",
+            )),
+        ))
+        .unwrap();
+    rt.update(|s, _| {
+        assert!(crate::chat::events::poll_chat(s, 8));
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.transcript_display.queue.items().len(), 1);
+    assert!(
+        rt.find(&format!("queued-remove-{prompt_id}")).is_some(),
+        "pending prompt card must render its Remove button while queued"
+    );
+
+    // 2. Committed user message arrives via Event::Message (even if InboxDelta::Removed was missed).
+    ev_tx
+        .try_send(Event::Message(crate::Message {
+            id: prompt_id.clone(),
+            role: "user".into(),
+            body: "Message envoyé pendant un tour".into(),
+            parts: vec![],
+            usage: None,
+            completed: true,
+        }))
+        .unwrap();
+    rt.update(|s, _| {
+        assert!(crate::chat::events::poll_chat(s, 8));
+    });
+    rt.frame(1.0 / 60.0);
+
+    assert!(
+        rt.state.transcript_display.queue.items().is_empty(),
+        "P0-2: committed Event::Message must purge the matching pending prompt from queue"
+    );
+    assert!(
+        rt.find(&format!("queued-remove-{prompt_id}")).is_none(),
+        "P0-2: pending prompt card actions must disappear once the message is committed"
+    );
+    assert!(
+        rt.state.messages.iter().any(|row| row.id == prompt_id),
+        "P0-2: delivered message must appear in committed transcript rows"
+    );
+}

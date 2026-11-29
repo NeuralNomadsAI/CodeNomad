@@ -871,6 +871,15 @@ pub(crate) async fn run_with_reading(
                                         && reader.resident.len() < history::MAX_ROWS
                                         && reader.known.insert(item.id.clone())
                                     {
+                                        if let Some(created) = item
+                                            .created
+                                            .or_else(|| native["created"].as_u64())
+                                            .filter(|ms| *ms > 0)
+                                        {
+                                            backend.record_message_created_if_absent(
+                                                &item.id, created,
+                                            );
+                                        }
                                         let row = item.into_message();
                                         reader.resident.push(row.clone().into());
                                         if history::check(&reader.resident).is_err() {
@@ -1053,7 +1062,7 @@ pub(crate) async fn run_with_reading(
                 match kind {
                     "session.step.started" => {
                         reader.execution_settlement = 0;
-                        if !reader.inbox.is_empty() {
+                        if !reader.inbox.is_empty() || reader.has_inbox_flight() {
                             reader.schedule_inbox_sync(Duration::from_millis(100));
                         }
                         let mut reconciled = false;
@@ -1143,6 +1152,9 @@ pub(crate) async fn run_with_reading(
                         }
                     }
                     "session.step.ended" => {
+                        if !reader.inbox.is_empty() || reader.has_inbox_flight() {
+                            reader.schedule_inbox_sync(Duration::from_millis(100));
+                        }
                         if let Some(usage) = content::Usage::decode(&native["data"])
                             && let Some(row) = reader
                                 .resident
@@ -1341,6 +1353,9 @@ pub(crate) async fn run_with_reading(
                         reader.terminal = reader.busy;
                         reader.execution_settlement = 3;
                         reader.execution_ended_at = native["created"].as_u64().filter(|&at| at > 0);
+                        if !reader.inbox.is_empty() || reader.has_inbox_flight() {
+                            reader.schedule_inbox_sync(Duration::from_millis(100));
+                        }
                         if reading.is_some() {
                             publish(
                                 &out,

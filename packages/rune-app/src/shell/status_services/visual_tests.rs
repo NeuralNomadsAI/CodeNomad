@@ -294,6 +294,33 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                     sys_row.help
                 );
 
+                // ST19: Plugin switches use compact 32×20 geometry with circular thumb and green
+                // active fill for plain plugins (without dark thumb border).
+                let plugin_sw = find("plugin-switch-acme-plugin-global");
+                assert_eq!(plugin_sw.role, "switch");
+                assert!(
+                    (plugin_sw.rect[2] - 32.0).abs() <= 0.5
+                        && (plugin_sw.rect[3] - 20.0).abs() <= 0.5,
+                    "ST19: compact plugin switch must be 32×20, got {:?}",
+                    plugin_sw.rect
+                );
+                let sw_prefix = format!("{}/", plugin_sw.path);
+                let sw_parts: Vec<_> = nodes
+                    .iter()
+                    .filter(|n| n.path.starts_with(&sw_prefix))
+                    .collect();
+                assert!(
+                    sw_parts.iter().any(|n| (n.rect[2] - 14.0).abs() <= 0.5
+                        && (n.rect[3] - 14.0).abs() <= 0.5
+                        && n.radius >= 6.5
+                        && n.fill.g > n.fill.r),
+                    "ST19: active plain-plugin switch must render green 14px circular thumb: {:?}",
+                    sw_parts
+                        .iter()
+                        .map(|n| (n.rect, n.radius, n.fill))
+                        .collect::<Vec<_>>()
+                );
+
                 // Pending source renders chip-radius status badge.
                 let pending_card = find("plugin-src-@acme/pending@2.0.0");
                 assert!(
