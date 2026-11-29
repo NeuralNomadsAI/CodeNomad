@@ -163,6 +163,167 @@ pub struct SpeechDraft {
     pub tts: SpeechDirectionDraft,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VoiceConversationEngine {
+    #[default]
+    Classic,
+    GeminiLive,
+    OpenAiRealtime,
+}
+
+impl VoiceConversationEngine {
+    pub const ALL: [Self; 3] = [Self::Classic, Self::GeminiLive, Self::OpenAiRealtime];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::GeminiLive => "gemini-live",
+            Self::OpenAiRealtime => "openai-realtime",
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Classic => "settings.voice.conversation.classic",
+            Self::GeminiLive => "settings.voice.conversation.gemini-live",
+            Self::OpenAiRealtime => "settings.voice.conversation.openai-realtime",
+        }
+    }
+
+    pub fn parse(raw: Option<&str>) -> Option<Self> {
+        match raw? {
+            "classic" => Some(Self::Classic),
+            "gemini-live" => Some(Self::GeminiLive),
+            "openai-realtime" => Some(Self::OpenAiRealtime),
+            _ => None,
+        }
+    }
+
+    pub fn provider(self) -> Option<VoiceConversationProvider> {
+        match self {
+            Self::Classic => None,
+            Self::GeminiLive => Some(VoiceConversationProvider::GeminiLive),
+            Self::OpenAiRealtime => Some(VoiceConversationProvider::OpenAiRealtime),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceConversationProvider {
+    GeminiLive,
+    OpenAiRealtime,
+}
+
+impl VoiceConversationProvider {
+    pub fn json_key(self) -> &'static str {
+        match self {
+            Self::GeminiLive => "geminiLive",
+            Self::OpenAiRealtime => "openaiRealtime",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoiceConversationProviderCapabilities {
+    pub configured: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoiceConversationCapabilities {
+    pub gemini_live: VoiceConversationProviderCapabilities,
+    pub openai_realtime: VoiceConversationProviderCapabilities,
+}
+
+impl VoiceConversationCapabilities {
+    pub fn provider(
+        &self,
+        provider: VoiceConversationProvider,
+    ) -> VoiceConversationProviderCapabilities {
+        match provider {
+            VoiceConversationProvider::GeminiLive => self.gemini_live,
+            VoiceConversationProvider::OpenAiRealtime => self.openai_realtime,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceConversationProviderConfig {
+    pub has_api_key: bool,
+    pub model: Option<String>,
+    pub voice: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceConversationConfig {
+    pub gemini_live: VoiceConversationProviderConfig,
+    pub openai_realtime: VoiceConversationProviderConfig,
+}
+
+impl VoiceConversationConfig {
+    pub fn provider(
+        &self,
+        provider: VoiceConversationProvider,
+    ) -> &VoiceConversationProviderConfig {
+        match provider {
+            VoiceConversationProvider::GeminiLive => &self.gemini_live,
+            VoiceConversationProvider::OpenAiRealtime => &self.openai_realtime,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceConversationDraft {
+    /// `None` = untouched, `Some(None)` = clear stored key, `Some(Some(key))` = set key.
+    pub api_key: Option<Option<String>>,
+    pub model: Option<String>,
+    pub voice: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeechPlaybackSupport {
+    Available,
+    ProviderStreamingUnavailable,
+    BrowserStreamingUnavailable,
+    UnsupportedFormat,
+}
+
+pub fn speech_playback_support(
+    mode: SpeechPlaybackMode,
+    format: SpeechTtsFormat,
+    caps: &SpeechCapabilities,
+) -> SpeechPlaybackSupport {
+    let format_code = format.as_str();
+    match mode {
+        SpeechPlaybackMode::Buffered => {
+            if !caps.tts_formats.is_empty()
+                && !caps
+                    .tts_formats
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(format_code))
+            {
+                SpeechPlaybackSupport::UnsupportedFormat
+            } else {
+                SpeechPlaybackSupport::Available
+            }
+        }
+        SpeechPlaybackMode::Streaming => {
+            if !caps.supports_streaming_tts
+                || (!caps.streaming_tts_formats.is_empty()
+                    && !caps
+                        .streaming_tts_formats
+                        .iter()
+                        .any(|f| f.eq_ignore_ascii_case(format_code)))
+            {
+                SpeechPlaybackSupport::ProviderStreamingUnavailable
+            } else if format == SpeechTtsFormat::Wav {
+                SpeechPlaybackSupport::BrowserStreamingUnavailable
+            } else {
+                SpeechPlaybackSupport::Available
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpeechCapabilities {
     pub available: bool,
@@ -183,6 +344,8 @@ pub struct SpeechCapabilities {
     pub tts_configured: bool,
     pub stt_base_url: Option<String>,
     pub tts_base_url: Option<String>,
+    pub voice_conversation: Option<VoiceConversationCapabilities>,
+    pub desktop_voice_conversation_engine: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -458,10 +621,123 @@ pub fn build_speech_patch(
     (!speech.is_empty()).then(|| json!({ "speech": Value::Object(speech) }))
 }
 
+pub fn normalize_voice_conversation_config(server_doc: Option<&Value>) -> VoiceConversationConfig {
+    let Some(vc) = server_doc
+        .and_then(|doc| doc.get("voiceConversation"))
+        .and_then(Value::as_object)
+    else {
+        return VoiceConversationConfig::default();
+    };
+    let parse_provider = |key: &str| -> VoiceConversationProviderConfig {
+        let Some(map) = vc.get(key).and_then(Value::as_object) else {
+            return VoiceConversationProviderConfig::default();
+        };
+        VoiceConversationProviderConfig {
+            has_api_key: has_stored_key(map),
+            model: non_empty_trimmed(map.get("model")),
+            voice: non_empty_trimmed(map.get("voice")),
+        }
+    };
+    VoiceConversationConfig {
+        gemini_live: parse_provider("geminiLive"),
+        openai_realtime: parse_provider("openaiRealtime"),
+    }
+}
+
+pub fn build_voice_conversation_patch(
+    provider: VoiceConversationProvider,
+    saved: &VoiceConversationProviderConfig,
+    draft: &VoiceConversationDraft,
+) -> Option<Value> {
+    let mut entry = Map::new();
+    match &draft.api_key {
+        Some(None) if saved.has_api_key => {
+            entry.insert("apiKey".into(), Value::Null);
+        }
+        Some(Some(raw)) => {
+            let trimmed = js_trim(raw);
+            if !trimmed.is_empty() {
+                entry.insert("apiKey".into(), json!(trimmed));
+            }
+        }
+        _ => {}
+    }
+    if let Some(model) = draft.model.as_deref() {
+        let trimmed = js_trim(model);
+        if trimmed != saved.model.as_deref().unwrap_or("") {
+            entry.insert(
+                "model".into(),
+                if trimmed.is_empty() {
+                    Value::Null
+                } else {
+                    json!(trimmed)
+                },
+            );
+        }
+    }
+    if let Some(voice) = draft.voice.as_deref() {
+        let trimmed = js_trim(voice);
+        if trimmed != saved.voice.as_deref().unwrap_or("") {
+            entry.insert(
+                "voice".into(),
+                if trimmed.is_empty() {
+                    Value::Null
+                } else {
+                    json!(trimmed)
+                },
+            );
+        }
+    }
+    (!entry.is_empty())
+        .then(|| json!({ "voiceConversation": { provider.json_key(): Value::Object(entry) } }))
+}
+
+pub fn voice_conversation_patch_confirmed(patch: &Value, snapshot: &Value) -> bool {
+    let Some(vc) = patch.get("voiceConversation").and_then(Value::as_object) else {
+        return false;
+    };
+    if vc.is_empty() {
+        return false;
+    }
+    let saved = normalize_voice_conversation_config(Some(snapshot));
+    for (key, value) in vc {
+        let provider_saved = match key.as_str() {
+            "geminiLive" => &saved.gemini_live,
+            "openaiRealtime" => &saved.openai_realtime,
+            _ => return false,
+        };
+        let Some(fields) = value.as_object() else {
+            return false;
+        };
+        for (field, expected) in fields {
+            let ok = match field.as_str() {
+                "apiKey" => expected.is_null() && !provider_saved.has_api_key,
+                "model" => {
+                    let want = expected.as_str().map(js_trim).filter(|v| !v.is_empty());
+                    provider_saved.model.as_deref() == want
+                }
+                "voice" => {
+                    let want = expected.as_str().map(js_trim).filter(|v| !v.is_empty());
+                    provider_saved.voice.as_deref() == want
+                }
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Checks whether a fresh authoritative server config snapshot confirms every field in a
-/// previously submitted `speech` patch. Returns `false` if the patch included any non-null
-/// `apiKey` write, because `hasApiKey: true` cannot prove which secret value is stored.
+/// previously submitted `speech` or `voiceConversation` patch. Returns `false` if the patch
+/// included any non-null `apiKey` write, because `hasApiKey: true` cannot prove which secret
+/// value is stored.
 pub fn speech_patch_confirmed(patch: &Value, snapshot: &Value) -> bool {
+    if patch.get("voiceConversation").is_some() && patch.get("speech").is_none() {
+        return voice_conversation_patch_confirmed(patch, snapshot);
+    }
     let Some(speech) = patch.get("speech").and_then(Value::as_object) else {
         return false;
     };
@@ -582,6 +858,29 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .get("ttsConfigured")
         .and_then(Value::as_bool)
         .unwrap_or(configured);
+    let voice_conversation = map
+        .get("voiceConversation")
+        .and_then(Value::as_object)
+        .map(|vc| VoiceConversationCapabilities {
+            gemini_live: VoiceConversationProviderCapabilities {
+                configured: vc
+                    .get("geminiLive")
+                    .and_then(|v| v.get("configured"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+            openai_realtime: VoiceConversationProviderCapabilities {
+                configured: vc
+                    .get("openaiRealtime")
+                    .and_then(|v| v.get("configured"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+        });
+    let desktop_voice_conversation_engine = map
+        .get("desktopVoiceConversationEngine")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Some(SpeechCapabilities {
         available,
         configured,
@@ -613,6 +912,8 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         tts_configured,
         stt_base_url: non_empty_trimmed(map.get("sttBaseUrl")),
         tts_base_url: non_empty_trimmed(map.get("ttsBaseUrl")),
+        voice_conversation,
+        desktop_voice_conversation_engine,
     })
 }
 
@@ -624,6 +925,43 @@ pub fn url_display_host(raw: &str) -> Option<String> {
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
     })
+}
+
+/// Read the persisted desktop voice conversation engine (`GET /api/speech/conversation/engine`).
+pub async fn read_desktop_voice_conversation_engine(
+    backend: &Backend,
+) -> Option<VoiceConversationEngine> {
+    let request = backend
+        .client
+        .get(format!("{}api/speech/conversation/engine", backend.base))
+        .header(reqwest::header::CACHE_CONTROL, "no-store");
+    #[cfg(target_arch = "wasm32")]
+    let request = request.fetch_cache_no_store();
+    let response = request.send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value = read_json(response).await.ok()?;
+    VoiceConversationEngine::parse(value.get("engine").and_then(Value::as_str))
+}
+
+/// Persist the desktop voice conversation engine (`PATCH /api/speech/conversation/engine`).
+pub async fn set_desktop_voice_conversation_engine(
+    backend: &Backend,
+    engine: VoiceConversationEngine,
+) -> Option<VoiceConversationEngine> {
+    let response = backend
+        .client
+        .patch(format!("{}api/speech/conversation/engine", backend.base))
+        .json(&json!({ "engine": engine.as_str() }))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let value = read_json(response).await.ok()?;
+    VoiceConversationEngine::parse(value.get("engine").and_then(Value::as_str))
 }
 
 /// Lazy host read of `GET /api/speech/capabilities`.

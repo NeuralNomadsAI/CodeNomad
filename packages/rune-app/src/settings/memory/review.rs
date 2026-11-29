@@ -913,9 +913,9 @@ impl Review {
         let mut panel = col()
             .full_width()
             .separate(Space::Sm)
-            .child(
+            .child(chrome::memory_toolbar(
+                scope_picker,
                 layout::action_row()
-                    .child(scope_picker)
                     .child(
                         chrome::secondary_action(
                             tidy_label,
@@ -930,7 +930,7 @@ impl Review {
                         })
                         .key("memory-tidy-info"),
                     ),
-            )
+            ))
             .children(
                 (self.tidy_state[scope_slot(scope)] == TidyState::Failed)
                     .then(|| chrome::palette::save_error(t("settings.memory.tidyFailed"))),

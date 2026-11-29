@@ -142,9 +142,14 @@ fn preset_and_manual_rows_share_the_authoritative_ui_queue() {
         .await;
 
         let preset = request(&listener).await;
+        let mut expected_custom = transcript_preset::patch("balanced");
+        expected_custom["toolCallExpansionDefaults"]["preset"] = json!("custom");
+        expected_custom["toolCallExpansionDefaults"]["tools"]["bash"] = json!("hidden");
         saved = transcript_preset::patch("everything");
+        let mut expected_preset = saved.clone();
+        expected_preset["transcriptCustomPreset"] = expected_custom;
         assert_eq!(preset.first, "PATCH /api/storage/config/ui HTTP/1.1");
-        assert_eq!(preset.body, json!({"settings":saved}));
+        assert_eq!(preset.body, json!({"settings":expected_preset}));
         saved["locale"] = json!("en");
         preset.reply(200, json!({"settings":saved})).await;
         wait_until(|| {

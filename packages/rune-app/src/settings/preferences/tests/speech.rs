@@ -315,11 +315,13 @@ fn speech_404_capabilities_degrades_cleanly_while_keeping_config_editing_and_can
                 .is_err()
         );
 
-        // Editing and cancelling restores clean state without any PATCH.
+        // Editing and cancelling via cancel_drafts restores clean state without any PATCH.
         click(&mut rt, "speech-playback-mode-trigger");
         click_option(&mut rt, "Buffered");
         tick(&mut rt);
-        click(&mut rt, "speech-cancel");
+        rt.update(|s, _| {
+            s.cancel_speech_drafts();
+        });
         tick(&mut rt);
         assert!(
             timeout(Duration::from_millis(80), listener.accept())

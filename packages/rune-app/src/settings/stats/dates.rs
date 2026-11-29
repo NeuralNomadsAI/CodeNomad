@@ -63,7 +63,7 @@ pub(super) fn now() -> u64 {
     }
 }
 
-pub(super) fn timezone() -> String {
+pub(in crate::settings) fn timezone() -> String {
     #[cfg(target_arch = "wasm32")]
     let zone = {
         let format =
@@ -77,7 +77,7 @@ pub(super) fn timezone() -> String {
     zone.unwrap_or_else(|| "UTC".to_owned())
 }
 
-pub(super) fn date_time(millis: u64, locale: &str, _zone: &str) -> String {
+pub(in crate::settings) fn date_time(millis: u64, locale: &str, _zone: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     let localized = {
         let date = js_sys::Date::new(&JsValue::from_f64(millis as f64));

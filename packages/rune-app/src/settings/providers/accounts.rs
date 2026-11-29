@@ -7,7 +7,7 @@ use crate::strings::t;
 use codenomad_client::settings::provider_auth::{Connection, ListedProvider};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, field_kit,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -36,16 +36,24 @@ pub(super) fn card<S: 'static>(
     )
     .key(format!("provider-info-{}", provider.id));
 
-    let mut body = col().full_width().separate(Space::Sm).child(
-        layout::action_row()
-            .child(
-                text(&provider.name)
-                    .wrap_anywhere()
-                    .text_role(TextRole::Title)
-                    .role("heading"),
-            )
-            .child(info_btn),
-    );
+    let manage_btn = (!provider.models.is_empty()).then(|| {
+        let prov_id = provider.id.clone();
+        chrome::secondary_action(
+            t("settings.providers.actions.manageModels"),
+            busy,
+            move |s: &mut S| access(s).visibility.open(prov_id.clone()),
+        )
+        .key(format!("provider-manage-models-{}", provider.id))
+    });
+
+    let mut body = col()
+        .full_width()
+        .separate(Space::Sm)
+        .child(chrome::provider_card_header(
+            &provider.name,
+            info_btn,
+            manage_btn,
+        ));
 
     if let Some(err) = mgr.account_errors.get(&provider.id) {
         body = body.child(text(err.as_str()).wrap().role("alert"));
@@ -124,33 +132,26 @@ fn accounts_controls<S: 'static>(
     });
 
     let trigger = chrome::build_stacked_picker(select, layers).help(t("settings.accounts.global"));
-    let mut section = col()
-        .full_width()
-        .separate(Space::Xs)
-        .role("group")
-        .label(t("settings.accounts.title"))
-        .child(chrome::picker_row(
-            t("settings.accounts.current"),
-            None,
-            trigger,
-        ));
-
-    let mut actions = layout::action_row();
-    let mut has_actions = false;
+    let mut icon_actions: Vec<El> = Vec::new();
     if provider.can_connect {
         let prov_id = provider.id.clone();
         let trigger_key = format!("provider-account-add-{}", provider.id);
         let return_key = trigger_key.clone();
-        actions = actions.child(
-            chrome::secondary_action_tx(t("settings.accounts.add"), busy, move |s: &mut S, tx| {
-                access(s)
-                    .manager
-                    .open_connect_modal(prov_id.clone(), Some(return_key.clone()), tx);
-            })
-            .label(t("settings.accounts.add"))
+        icon_actions.push(
+            chrome::tool_icon_button(
+                "plus",
+                t("settings.accounts.add"),
+                busy,
+                move |s: &mut S, tx| {
+                    access(s).manager.open_connect_modal(
+                        prov_id.clone(),
+                        Some(return_key.clone()),
+                        tx,
+                    );
+                },
+            )
             .key(trigger_key),
         );
-        has_actions = true;
     }
 
     match provider.active_connection() {
@@ -161,61 +162,56 @@ fn accounts_controls<S: 'static>(
             let remove_prov = provider.id.clone();
             let remove_cred = id.clone();
             let rename_input_key = format!("provider-account-rename-input-{}", provider.id);
-            actions = actions
-                .child(
-                    chrome::secondary_action_tx(
-                        t("settings.accounts.rename"),
-                        busy,
-                        move |s: &mut S, tx| {
-                            access(s).manager.start_rename(
-                                &rename_prov,
-                                &rename_cred,
-                                &rename_initial,
-                            );
-                            tx.focus_when_shown(rename_input_key.clone(), true);
-                        },
-                    )
-                    .label(t("settings.accounts.rename"))
-                    .key(format!("provider-account-rename-{}", provider.id)),
+            icon_actions.push(
+                chrome::tool_icon_button(
+                    "pencil",
+                    t("settings.accounts.rename"),
+                    busy,
+                    move |s: &mut S, tx| {
+                        access(s)
+                            .manager
+                            .start_rename(&rename_prov, &rename_cred, &rename_initial);
+                        tx.focus_when_shown(rename_input_key.clone(), true);
+                    },
                 )
-                .child(
-                    chrome::secondary_action(
-                        t("settings.accounts.remove"),
-                        busy,
-                        move |s: &mut S| {
-                            access(s)
-                                .manager
-                                .queue_account_action(AccountAction::Remove {
-                                    integration_id: remove_prov.clone(),
-                                    credential_id: remove_cred.clone(),
-                                });
-                        },
-                    )
-                    .label(t("settings.accounts.remove"))
-                    .key(format!("provider-account-remove-{}", provider.id)),
-                );
-            has_actions = true;
+                .key(format!("provider-account-rename-{}", provider.id)),
+            );
+            icon_actions.push(
+                chrome::tool_icon_button(
+                    "trash",
+                    t("settings.accounts.remove"),
+                    busy,
+                    move |s: &mut S, _| {
+                        access(s)
+                            .manager
+                            .queue_account_action(AccountAction::Remove {
+                                integration_id: remove_prov.clone(),
+                                credential_id: remove_cred.clone(),
+                            });
+                    },
+                )
+                .key(format!("provider-account-remove-{}", provider.id)),
+            );
         }
         Some(Connection::Env { .. }) => {
-            let env_key = format!("env:{}", provider.id);
-            let env_key_toggle = env_key.clone();
-            actions = actions.child(
-                chrome::info_tip(
-                    t("settings.providers.source.env"),
-                    t("settings.providers.source.env"),
-                    mgr.open_info_key.as_deref() == Some(env_key.as_str()),
-                    move |s: &mut S| access(s).manager.toggle_info(env_key_toggle.clone()),
-                )
-                .key(format!("provider-account-env-{}", provider.id)),
+            icon_actions.push(
+                chrome::account_env_badge(t("settings.providers.source.env"))
+                    .key(format!("provider-account-env-{}", provider.id)),
             );
-            has_actions = true;
         }
         None => {}
     }
 
-    if has_actions {
-        section = section.child(actions);
-    }
+    let mut section = col()
+        .full_width()
+        .separate(Space::Xs)
+        .role("group")
+        .label(t("settings.accounts.title"))
+        .child(chrome::account_picker_row(
+            t("settings.accounts.current"),
+            trigger,
+            icon_actions,
+        ));
 
     if let Some(Connection::Credential { id, .. }) = provider.active_connection()
         && let Some(draft) = mgr.rename_draft(&provider.id, id)

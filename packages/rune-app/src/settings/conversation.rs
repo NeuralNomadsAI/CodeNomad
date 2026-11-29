@@ -1,6 +1,6 @@
 use super::{
     Preferences,
-    transcript_preset::{PRESETS, Row},
+    transcript_preset::{PRESETS, PRESETS_WITH_CUSTOM, Row},
 };
 use crate::strings::{locale, t};
 use rune::{El, col};
@@ -35,9 +35,16 @@ pub(super) fn content<S: 'static>(
 ) -> El {
     let disabled = !prefs.transcript_ready();
     let preset = prefs.transcript_preset_display();
+    let show_custom = prefs.transcript_custom_available();
+    let has_saved_custom = prefs.transcript_has_saved_custom();
+    let presets: &[&str] = if show_custom {
+        &PRESETS_WITH_CUSTOM
+    } else {
+        &PRESETS
+    };
     let presets_title = t("settings.behavior.expansionPresets.ariaLabel");
-    let labels = PRESETS.map(preset_label);
-    let compact = preset_columns < 4;
+    let labels: Vec<&str> = presets.iter().copied().map(preset_label).collect();
+    let compact = preset_columns < 2;
     let table = chrome::setting_table_frame(
         t("settings.behavior.expansionDefaults.title"),
         chrome::setting_table_header(
@@ -105,12 +112,18 @@ pub(super) fn content<S: 'static>(
         .child(chrome::preset_buttons(
             presets_title,
             &labels,
-            PRESETS.iter().position(|name| *name == preset),
+            presets.iter().position(|name| *name == preset),
             t("permissionApproval.status.active"),
             t("commands.common.disabled"),
             disabled,
-            preset_columns,
-            move |s, index| choose(s, None, PRESETS[index]),
+            preset_columns.min(2),
+            move |s, index| {
+                let chosen = presets[index];
+                if chosen == "custom" && (preset == "custom" || !has_saved_custom) {
+                    return;
+                }
+                choose(s, None, chosen);
+            },
         ))
         .child(table);
     chrome::card(controls)

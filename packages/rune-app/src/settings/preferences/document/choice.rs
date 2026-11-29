@@ -129,7 +129,9 @@ impl Choice {
                 patch["settings"]["newConversationPermissions"] = json!(value)
             }
             Self::TranscriptPreset => {
-                if let Value::Object(fields) = transcript_preset::patch(value) {
+                if let Value::Object(fields) =
+                    transcript_preset::patch_for(value, &snapshot["settings"])
+                {
                     for (key, value) in fields {
                         patch["settings"][key] = value;
                     }

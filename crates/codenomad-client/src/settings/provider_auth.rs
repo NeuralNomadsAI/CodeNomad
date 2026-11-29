@@ -188,11 +188,19 @@ impl AuthMethod {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderModel {
+    pub id: String,
+    pub name: String,
+    pub provider_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListedProvider {
     pub id: String,
     pub name: String,
     pub model_count: usize,
+    pub models: Vec<ProviderModel>,
     pub source: ProviderSource,
     pub can_connect: bool,
     pub methods: Vec<AuthMethod>,
@@ -1386,10 +1394,21 @@ fn parse_catalog(
         .filter_map(|r| r["id"].as_str())
         .collect();
 
-    let mut models_by_provider: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut models_by_provider: BTreeMap<&str, Vec<ProviderModel>> = BTreeMap::new();
     for model in models {
         if let Some(pid) = model["providerID"].as_str() {
-            *models_by_provider.entry(pid).or_insert(0) += 1;
+            let model_id = clean_label(&model["id"]).unwrap_or_default();
+            if !model_id.is_empty() {
+                let model_name = clean_label(&model["name"]).unwrap_or_else(|| model_id.clone());
+                models_by_provider
+                    .entry(pid)
+                    .or_default()
+                    .push(ProviderModel {
+                        id: model_id,
+                        name: model_name,
+                        provider_id: pid.to_owned(),
+                    });
+            }
         }
     }
 
@@ -1402,7 +1421,7 @@ fn parse_catalog(
             continue;
         };
         let name = clean_label(&integration["name"]).unwrap_or_else(|| id.clone());
-        let mut model_count = 0usize;
+        let mut provider_models = Vec::new();
         let mut has_provider_entry = false;
         for provider in providers {
             let Some(pid) = clean_label(&provider["id"]) else {
@@ -1412,9 +1431,12 @@ fn parse_catalog(
             if key == id {
                 has_provider_entry = true;
                 matched_provider_ids.insert(pid.clone());
-                model_count += models_by_provider.get(pid.as_str()).copied().unwrap_or(0);
+                if let Some(items) = models_by_provider.get(pid.as_str()) {
+                    provider_models.extend(items.iter().cloned());
+                }
             }
         }
+        let model_count = provider_models.len();
         let connections = parse_connections(&integration["connections"]);
         let methods = parse_methods(&integration["methods"]);
         let has_cred = connections
@@ -1440,6 +1462,7 @@ fn parse_catalog(
             id,
             name,
             model_count,
+            models: provider_models,
             source,
             can_connect: !methods.is_empty(),
             methods,
@@ -1455,7 +1478,11 @@ fn parse_catalog(
         if matched_provider_ids.contains(&pid) || listed_ids.contains(&pid) {
             continue;
         }
-        let model_count = models_by_provider.get(pid.as_str()).copied().unwrap_or(0);
+        let provider_models = models_by_provider
+            .get(pid.as_str())
+            .cloned()
+            .unwrap_or_default();
+        let model_count = provider_models.len();
         if search.contains(pid.as_str()) && model_count == 0 {
             continue;
         }
@@ -1465,6 +1492,7 @@ fn parse_catalog(
             id: pid,
             name,
             model_count,
+            models: provider_models,
             source: ProviderSource::Custom,
             can_connect: false,
             methods: Vec::new(),
@@ -1473,7 +1501,8 @@ fn parse_catalog(
         });
     }
 
-    for (pid, model_count) in models_by_provider {
+    for (pid, provider_models) in models_by_provider {
+        let model_count = provider_models.len();
         if matched_provider_ids.contains(pid)
             || listed_ids.contains(pid)
             || (search.contains(pid) && model_count == 0)
@@ -1488,6 +1517,7 @@ fn parse_catalog(
             name: id.clone(),
             id,
             model_count,
+            models: provider_models,
             source: ProviderSource::Unknown,
             can_connect: false,
             methods: Vec::new(),

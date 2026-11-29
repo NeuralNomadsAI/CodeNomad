@@ -236,26 +236,23 @@ fn stats_view_renders_model_and_daily_activity_bar_charts_across_themes_and_view
             );
             rt.frame(0.02);
             let elements = rt.elements();
-            let model_bars = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("stats-model-bars"))
-                .expect("model bar chart");
+            assert!(
+                !elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("stats-model-bars")),
+                "By model must render only the table without an extra bar chart (PR32)"
+            );
             let activity_chart = elements
                 .iter()
                 .find(|el| el.key.as_deref() == Some("stats-activity-chart"))
                 .expect("daily activity bar chart");
-            assert!(
-                model_bars.rect[0] + model_bars.rect[2] <= width + 1.0,
-                "model bars overflow at {width}: {:?}",
-                model_bars.rect
-            );
             assert!(
                 activity_chart.rect[0] + activity_chart.rect[2] <= width + 1.0,
                 "activity chart overflow at {width}: {:?}",
                 activity_chart.rect
             );
             let tree = rt.accessibility_json().to_string();
-            assert!(tree.contains("anthropic/claude-opus-4-1 · high · Steps: 180"));
+            assert!(tree.contains("anthropic/claude-opus-4-1 · high"));
             assert!(tree.contains("2026-11-27 · Steps: 145"));
         }
     }

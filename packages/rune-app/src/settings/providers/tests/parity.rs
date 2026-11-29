@@ -149,6 +149,7 @@ fn sample_snapshot() -> CatalogSnapshot {
                 id: "acme".into(),
                 name: "Acme".into(),
                 model_count: 2,
+                models: vec![],
                 source: ProviderSource::Unknown,
                 can_connect: true,
                 methods: vec![
@@ -174,6 +175,7 @@ fn sample_snapshot() -> CatalogSnapshot {
                 id: "openai".into(),
                 name: "OpenAI".into(),
                 model_count: 3,
+                models: vec![],
                 source: ProviderSource::Api,
                 can_connect: true,
                 methods: vec![AuthMethod::Key {
@@ -345,7 +347,7 @@ fn providers_surfaces_corners_secure_forms_and_inset_cards_match_solid_parity() 
         );
 
         let elements = rt.elements();
-        for key in ["providers-search", "provider-account-rename-input-openai"] {
+        for key in ["provider-account-rename-input-openai"] {
             let box_el = elements
                 .iter()
                 .find(|el| el.key.as_deref() == Some(key))

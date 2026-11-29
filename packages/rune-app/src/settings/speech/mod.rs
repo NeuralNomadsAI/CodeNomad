@@ -1,4 +1,6 @@
 //! Preferences → Voice: prompt voice input toggle, playback settings, and API credentials.
+mod conversation;
+mod device;
 mod shared;
 mod view;
 
@@ -11,7 +13,8 @@ use codenomad_client::{
     settings::speech::{
         SpeechCapabilities, SpeechCapabilitiesOutcome, SpeechDirectionDraft, SpeechDraft,
         SpeechKeyWrite, SpeechPlaybackMode, SpeechSettings, SpeechTtsFormat, build_speech_patch,
-        js_trim, normalize_speech_settings, read_speech_capabilities,
+        js_trim, normalize_speech_settings, normalize_voice_conversation_config,
+        read_speech_capabilities,
     },
 };
 use rune::{TextEdit, Waker};
@@ -19,14 +22,17 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Picker {
+    DeviceEngine,
     PlaybackMode,
     TtsFormat,
+    ConversationEngine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InfoTip {
     PromptVoiceInput,
     PlaybackMode,
+    TestPlayback,
     SharedApiKey,
     SharedBaseUrl,
     SttApiKey,
@@ -461,6 +467,8 @@ pub(super) struct Speech {
     pub(super) open_picker: Option<Picker>,
     pub(super) info_open: Option<InfoTip>,
     pub(super) drafts: Drafts,
+    pub(super) device: device::DeviceSpeech,
+    pub(super) conversation: conversation::VoiceConversation,
     wake: Option<Waker>,
 }
 
@@ -566,7 +574,11 @@ impl Speech {
     pub fn poll(&mut self, prefs: &mut Preferences, wake: &Waker, active: bool) -> bool {
         self.wake = Some(wake.clone());
         prefs.show_speech(active);
-        let mut changed = false;
+        let mut changed = if active {
+            self.device.ensure_loaded()
+        } else {
+            false
+        };
 
         let owner = prefs
             .backend
@@ -575,10 +587,12 @@ impl Speech {
             .map(|b| b.client_id.as_str());
         if owner != self.owner.as_deref() {
             let open = self.credentials_open;
+            let device = self.device.clone();
             *self = Self {
                 owner: owner.map(str::to_owned),
                 credentials_open: open,
                 seen_saved_generation: prefs.speech.saved_generation(),
+                device,
                 wake: Some(wake.clone()),
                 ..Self::default()
             };
@@ -589,6 +603,7 @@ impl Speech {
         changed |= writes_changed;
 
         let saved = normalize_speech_settings(prefs.saved(Owner::Server));
+        let vc_saved = normalize_voice_conversation_config(prefs.saved(Owner::Server));
         let saved_gen = prefs.speech.saved_generation();
         if saved_gen != self.seen_saved_generation {
             self.seen_saved_generation = saved_gen;
@@ -599,6 +614,7 @@ impl Speech {
             } else {
                 self.drafts.sync_unedited(&saved, voice.as_deref());
             }
+            self.conversation.sync_config(&vc_saved, true);
             if self.cap_state != CapState::Unsupported {
                 self.cap_reload_epoch = self.cap_reload_epoch.wrapping_add(1);
                 self.cap_seen_key = None;
@@ -607,10 +623,17 @@ impl Speech {
         } else {
             if !prefs.speech.saving() && prefs.speech.failed {
                 self.submitted = None;
+                self.conversation.note_save_failed();
             }
             let voice = self.capabilities_voice().map(str::to_owned);
             self.drafts.sync_unedited(&saved, voice.as_deref());
+            self.conversation.sync_config(&vc_saved, false);
         }
+
+        let caps_snapshot = self.cached_caps.clone();
+        changed |= self
+            .conversation
+            .poll(prefs, caps_snapshot.as_ref(), wake, active);
 
         if !active {
             if self.cap_flight.is_some() {

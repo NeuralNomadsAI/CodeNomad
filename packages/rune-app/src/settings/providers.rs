@@ -5,6 +5,7 @@ mod manager;
 mod modal;
 #[cfg(test)]
 mod tests;
+mod visibility;
 mod websearch;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -447,6 +448,7 @@ impl Target {
 
 pub(super) struct Catalog {
     manager: manager::Manager,
+    visibility: visibility::Visibility,
     websearch: Rc<RefCell<websearch::WebSearch>>,
     images: Rc<RefCell<images::Images>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -457,6 +459,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Self {
             manager: manager::Manager::default(),
+            visibility: visibility::Visibility::default(),
             websearch: Rc::new(RefCell::new(websearch::WebSearch::default())),
             images: Rc::new(RefCell::new(images::Images::default())),
             #[cfg(not(target_arch = "wasm32"))]
@@ -476,6 +479,7 @@ impl Catalog {
         access: fn(&mut S) -> &mut Catalog,
     ) -> bool {
         let mut changed = self.manager.poll(target, now, wake, tx, visible, access);
+        changed |= self.visibility.poll(target, wake);
         changed |= self.websearch.borrow_mut().poll(target, wake);
         #[cfg(not(target_arch = "wasm32"))]
         if self.websearch.borrow_mut().take_wipe_key() {
@@ -491,6 +495,7 @@ impl Catalog {
 
     pub fn suspend(&mut self) {
         self.manager.suspend();
+        self.visibility.suspend();
         let _ = self.websearch.borrow_mut().suspend();
         let _ = self.images.borrow_mut().suspend();
         #[cfg(not(target_arch = "wasm32"))]
@@ -502,6 +507,10 @@ impl Catalog {
 
     pub fn cancel_on_hide(&mut self) -> bool {
         let mut changed = self.manager.cancel_on_hide();
+        if self.visibility.is_open() {
+            self.visibility.close();
+            changed = true;
+        }
         changed |= self.websearch.borrow_mut().suspend();
         changed |= self.images.borrow_mut().suspend();
         #[cfg(not(target_arch = "wasm32"))]
@@ -516,7 +525,14 @@ impl Catalog {
     }
 
     pub fn dismiss_modal(&mut self, tx: &mut rune::Tx) -> bool {
-        self.manager.dismiss_modal(tx)
+        if self.manager.dismiss_modal(tx) {
+            return true;
+        }
+        if self.visibility.is_open() {
+            self.visibility.close();
+            return true;
+        }
+        false
     }
 
     #[cfg(test)]
