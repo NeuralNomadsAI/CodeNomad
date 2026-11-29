@@ -89,7 +89,12 @@ pub async fn settings(
     let Some(value) = value else {
         return Ok(finish(remote, Err(fail(Code::Invalid, "Invalid memory preference")), &principal));
     };
-    let result = service::set_enabled(&app, value, Some(&principal.0)).await.map(|e| json!({"enabled": e}));
+    let task_app = app.clone();
+    let task_cancel = principal.0.clone();
+    let result = tokio::spawn(async move { service::set_enabled(&task_app, value, Some(&task_cancel)).await })
+        .await
+        .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory preference is unavailable")))
+        .map(|e| json!({"enabled": e}));
     Ok(finish(remote, result, &principal))
 }
 

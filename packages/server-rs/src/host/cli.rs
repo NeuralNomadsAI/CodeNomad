@@ -103,7 +103,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     if !remote_control.is_empty() && remote_control.trim().to_lowercase() != "disabled" {
         return Err("CODENOMAD_REMOTE_CONTROL accepts only \"disabled\"".into());
     }
-    let locked = env::var("CODENOMAD_LOCKED_HOST").unwrap_or_default();
+    let locked = match env::var_os("CODENOMAD_LOCKED_HOST") {
+        None => String::new(),
+        Some(raw) => raw.into_string().map_err(|_| "CODENOMAD_LOCKED_HOST must be an address".to_owned())?,
+    };
     let locked_host = parse_locked_host(&locked)?;
     let host_locked = locked_host.is_some();
     let host = match locked_host {

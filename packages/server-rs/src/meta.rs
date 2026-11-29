@@ -299,6 +299,8 @@ mod tests {
             crate::files::watch::Watches::new(tx),
             None,
         ));
+        app.native.pin_binary();
+        assert_eq!(crate::opencode::update::selected_binary(&app).await.0, stub_cli);
         let shutdown = tokio_util::sync::CancellationToken::new();
         let router = Router::new()
             .merge(routes())

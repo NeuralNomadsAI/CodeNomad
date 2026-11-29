@@ -4,7 +4,7 @@
 use super::model::{self, Code, Entry, MemoryError, Result, Scope, check, fail};
 use super::store::{Mutation, Namespace, Store};
 use super::{identity, rules};
-use crate::App;
+use crate::{App, Shared};
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 use tokio_util::sync::CancellationToken;
@@ -201,7 +201,28 @@ async fn namespace(
     Ok(Namespace::Project(project))
 }
 
-pub async fn execute(app: &App, input: &Value, t: Target, cancel: Option<&CancellationToken>) -> Result<Value> {
+async fn revalidate_target(
+    app: &App,
+    op: &Operation,
+    t: &Target,
+    agent: bool,
+    mutation: bool,
+    ns: &Namespace,
+    cancel: Option<&CancellationToken>,
+) -> Result<()> {
+    check(cancel)?;
+    let current = namespace(app, op, t, agent, cancel).await?;
+    check(cancel)?;
+    if &current != ns {
+        return Err(fail(Code::Conflict, "Memory project changed"));
+    }
+    if (agent || mutation) && !enabled(app)? {
+        return Err(fail(Code::Disabled, "Memory is disabled"));
+    }
+    Ok(())
+}
+
+pub async fn execute(app: &Shared, input: &Value, t: Target, cancel: Option<&CancellationToken>) -> Result<Value> {
     check(cancel)?;
     let op = parse_operation(input).ok_or_else(|| fail(Code::Invalid, "Invalid memory operation"))?;
     let session = match &t {
@@ -220,18 +241,6 @@ pub async fn execute(app: &App, input: &Value, t: Target, cancel: Option<&Cancel
         return Err(fail(Code::Disabled, "Memory is disabled"));
     }
     let mutation = matches!(op, Operation::Save { .. } | Operation::Delete { .. });
-    let revalidate = || async {
-        check(cancel)?;
-        let current = namespace(app, &op, &t, agent, cancel).await?;
-        check(cancel)?;
-        if current != ns {
-            return Err(fail(Code::Conflict, "Memory project changed"));
-        }
-        if (agent || mutation) && !enabled(app)? {
-            return Err(fail(Code::Disabled, "Memory is disabled"));
-        }
-        Ok::<(), MemoryError>(())
-    };
     let s = store(app);
     if let Operation::List(_) | Operation::Read(..) = &op {
         // Captured before the read: a concurrent later write stays unread next visit.
@@ -245,7 +254,7 @@ pub async fn execute(app: &App, input: &Value, t: Target, cancel: Option<&Cancel
         } else {
             false
         };
-        revalidate().await?;
+        revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
         if let Operation::List(_) = op {
             if agent {
                 return Ok(json!({"entries": entries.iter().map(|(e, _)| model::header(e)).collect::<Vec<_>>()}));
@@ -262,53 +271,56 @@ pub async fn execute(app: &App, input: &Value, t: Target, cancel: Option<&Cancel
         );
     }
     let scope = op.scope();
+    let decide_app = app.clone();
+    let decide_op = op.clone();
+    let decide_t = t.clone();
+    let decide_ns = ns.clone();
+    let decide_cancel = cancel.cloned();
     let result = s
-        .mutate(&ns, cancel, |entries| {
-            let op = op.clone();
-            let session = session.clone();
-            let revalidate = &revalidate;
-            async move {
-                revalidate().await?;
-                let (id, revision) = match &op {
-                    Operation::Save { id, revision, .. } => (id.clone(), revision.clone()),
-                    Operation::Delete { id, revision, .. } => (Some(id.clone()), Some(revision.clone())),
-                    _ => (None, None),
-                };
-                let existing = id.as_ref().and_then(|id| entries.iter().find(|e| &e.id == id)).cloned();
-                if id.is_some() && existing.as_ref().is_none_or(|e| Some(model::revision(e)) != revision) {
-                    return Err(fail(Code::Conflict, "Memory changed; read it again before retrying"));
+        .mutate(&ns, cancel, move |entries| async move {
+            revalidate_target(&decide_app, &decide_op, &decide_t, agent, mutation, &decide_ns, decide_cancel.as_ref())
+                .await?;
+            let (id, revision) = match &decide_op {
+                Operation::Save { id, revision, .. } => (id.clone(), revision.clone()),
+                Operation::Delete { id, revision, .. } => (Some(id.clone()), Some(revision.clone())),
+                _ => (None, None),
+            };
+            let existing = id.as_ref().and_then(|id| entries.iter().find(|e| &e.id == id)).cloned();
+            if id.is_some() && existing.as_ref().is_none_or(|e| Some(model::revision(e)) != revision) {
+                return Err(fail(Code::Conflict, "Memory changed; read it again before retrying"));
+            }
+            if agent && existing.as_ref().is_some_and(rules::flagged) {
+                return Err(fail(Code::Conflict, "Memory entry requires human review"));
+            }
+            if let Operation::Delete { id, .. } = &decide_op {
+                return Ok(Mutation::Delete(id.clone(), json!({"deleted": true})));
+            }
+            let Operation::Save { content, .. } = &decide_op else { unreachable!() };
+            let provenance =
+                session.clone().or_else(|| existing.as_ref().map(|e| e.session_id.clone())).unwrap_or_default();
+            match rules::decide(scope, &entries, content, &provenance, id.as_deref(), &crate::now()) {
+                Ok(entry) => {
+                    let result =
+                        json!({"id": entry.id, "revision": model::revision(&entry), "flagged": rules::flagged(&entry)});
+                    Ok(Mutation::Save(entry, result))
                 }
-                if agent && existing.as_ref().is_some_and(rules::flagged) {
-                    return Err(fail(Code::Conflict, "Memory entry requires human review"));
-                }
-                if let Operation::Delete { id, .. } = &op {
-                    return Ok(Mutation::Delete(id.clone(), json!({"deleted": true})));
-                }
-                let Operation::Save { content, .. } = &op else { unreachable!() };
-                let provenance = session.clone().or_else(|| existing.as_ref().map(|e| e.session_id.clone())).unwrap_or_default();
-                match rules::decide(scope, &entries, content, &provenance, id.as_deref(), &crate::now()) {
-                    Ok(entry) => {
-                        let result = json!({"id": entry.id, "revision": model::revision(&entry), "flagged": rules::flagged(&entry)});
-                        Ok(Mutation::Save(entry, result))
-                    }
-                    Err(e) if agent && e.code == Code::Full => Err(MemoryError {
-                        code: Code::Full,
-                        message: "Memory is full. Merge or delete entries before retrying.",
-                        titles: Some(rules::for_agent(&entries).into_iter().map(|e| e.title).collect()),
-                    }),
-                    Err(e) => Err(e),
-                }
+                Err(e) if agent && e.code == Code::Full => Err(MemoryError {
+                    code: Code::Full,
+                    message: "Memory is full. Merge or delete entries before retrying.",
+                    titles: Some(rules::for_agent(&entries).into_iter().map(|e| e.title).collect()),
+                }),
+                Err(e) => Err(e),
             }
         })
         .await?;
     invalidate(app);
-    revalidate().await?;
+    revalidate_target(app, &op, &t, agent, mutation, &ns, cancel).await?;
     Ok(result)
 }
 
 /// `executeUI`: list results also carry the authorized cleanup directory.
 pub async fn execute_ui(
-    app: &App,
+    app: &Shared,
     input: &Value,
     context: Option<Value>,
     cancel: Option<&CancellationToken>,
