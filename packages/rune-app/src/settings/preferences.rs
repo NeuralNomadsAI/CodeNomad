@@ -1904,10 +1904,15 @@ impl Preferences {
             .and_then(|config| config.get("settings"))
             .and_then(|settings| settings.get("multiBackend"))
         {
-            None | Some(serde_json::Value::Null) => true,
+            None => true,
             Some(serde_json::Value::Bool(enabled)) => *enabled,
             Some(_) => false,
         }
+    }
+
+    pub(super) fn apply_remote_servers_snapshot(&mut self, value: serde_json::Value) {
+        self.state.snapshot = Some(value);
+        self.invalidate_from_sse(Owner::State);
     }
 
     pub(super) fn remote_servers(

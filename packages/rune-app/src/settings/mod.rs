@@ -4,6 +4,7 @@ mod behavior;
 mod config_files;
 mod contrast;
 mod conversation;
+#[cfg(not(target_arch = "wasm32"))]
 mod data_profiles;
 mod general;
 mod host_support;

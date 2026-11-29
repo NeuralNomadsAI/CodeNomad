@@ -202,7 +202,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         &wake,
                     )
                 });
-                let leave_servers = s.section == Section::Servers && !s.servers_usable(&prefs);
+                let leave_servers = s.section == Section::Servers
+                    && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
                 if leave_servers {
                     s.servers.close();
                     s.section = Section::General;

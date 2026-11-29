@@ -163,6 +163,10 @@ impl HostSupport {
         self.current(prefs) && self.loaded && self.capabilities.servers_usable
     }
 
+    pub fn servers_unsupported(&self, prefs: &Preferences) -> bool {
+        self.current(prefs) && self.loaded && !self.capabilities.servers_usable
+    }
+
     pub fn servers_manageable(&self, prefs: &Preferences) -> bool {
         self.servers_usable(prefs) && self.capabilities.servers_manageable
     }

@@ -5,8 +5,6 @@ use crate::platform::data_profiles::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::strings::{locale, t};
-#[cfg(target_arch = "wasm32")]
-use rune::El;
 #[cfg(not(target_arch = "wasm32"))]
 use rune::{El, TextEdit, col, row, text};
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,8 +65,7 @@ impl DataProfiles {
                             self.feedback = match result {
                                 ChooseOutcome::Updated => None,
                                 ChooseOutcome::Pinned => Some((
-                                    t("settings.appearance.startup.profiles.chooseError.pinned")
-                                        .to_owned(),
+                                    t("settings.appearance.startup.profiles.pinned").to_owned(),
                                     true,
                                 )),
                                 ChooseOutcome::Invalid => Some((
@@ -129,9 +126,10 @@ impl DataProfiles {
         self.busy = true;
         let wake = wake.clone();
         crate::platform::spawn(async move {
-            let listing = tokio::task::spawn_blocking(data_profiles::list)
-                .await
-                .unwrap_or_else(|_| data_profiles::list());
+            let Ok(listing) = tokio::task::spawn_blocking(data_profiles::list).await else {
+                wake();
+                return;
+            };
             let _ = tx.send(FlightOutcome::Listed(listing)).await;
             wake();
         });
@@ -292,6 +290,19 @@ impl DataProfiles {
             let delete_label =
                 t("settings.appearance.startup.profiles.delete").replace("{name}", &other_label);
             let rm_disabled = self.busy || other.status != ProfileStatus::Available;
+            let delete_action = (!other.is_default).then(|| {
+                (
+                    format!("data-profile-delete-{}", other.id),
+                    delete_label,
+                    rm_disabled,
+                    move |s: &mut S| {
+                        let profiles = access(s);
+                        if !profiles.busy {
+                            profiles.confirm_delete = Some(delete_target.clone());
+                        }
+                    },
+                )
+            });
             let row_details = match other.status {
                 ProfileStatus::Available => {
                     format_entry_size(other.size_bytes, other.size_complete)
@@ -315,17 +326,7 @@ impl DataProfiles {
                 is_next,
                 listing.pinned || self.busy,
                 move |s| access(s).start_choose(other_name.clone(), select_wake.clone()),
-                Some((
-                    format!("data-profile-delete-{}", other.id),
-                    delete_label,
-                    rm_disabled,
-                    move |s: &mut S| {
-                        let profiles = access(s);
-                        if !profiles.busy {
-                            profiles.confirm_delete = Some(delete_target.clone());
-                        }
-                    },
-                )),
+                delete_action,
             ));
         }
 
@@ -357,7 +358,7 @@ impl DataProfiles {
                                 },
                             ))
                             .child(chrome::secondary_action(
-                                t("folderSelection.servers.dialog.cancel"),
+                                t("settings.appearance.startup.profiles.cancel"),
                                 false,
                                 move |s: &mut S| access(s).confirm_delete = None,
                             )),
@@ -373,8 +374,8 @@ impl DataProfiles {
                 chrome::text_field(
                     &self.draft,
                     "data-profile-new-input",
-                    t("settings.appearance.startup.profiles.newPlaceholder"),
-                    t("settings.appearance.startup.profiles.newPlaceholder"),
+                    t("settings.appearance.startup.profiles.newName"),
+                    t("settings.appearance.startup.profiles.newName"),
                     true,
                     self.busy || listing.pinned,
                     move |s: &mut S| {
@@ -385,7 +386,7 @@ impl DataProfiles {
                 ),
                 [
                     chrome::secondary_action(
-                        t("folderSelection.servers.dialog.save"),
+                        t("settings.appearance.startup.profiles.create"),
                         self.busy || listing.pinned,
                         move |s: &mut S| {
                             let p = access(s);
@@ -401,7 +402,7 @@ impl DataProfiles {
                         },
                     ),
                     chrome::secondary_action(
-                        t("folderSelection.servers.dialog.cancel"),
+                        t("settings.appearance.startup.profiles.cancel"),
                         false,
                         move |s: &mut S| {
                             let p = access(s);
@@ -426,20 +427,22 @@ impl DataProfiles {
                 .key("data-profile-new-button"),
             );
             if !listing.pinned && next_name != listing.current.name {
+                let next_label = if next_name == "default" {
+                    t("settings.appearance.startup.profiles.default").to_owned()
+                } else {
+                    next_name.to_owned()
+                };
+                let restart_label = t("settings.appearance.startup.profiles.restart")
+                    .replace("{name}", &next_label);
                 actions = actions.child(
-                    chrome::secondary_action(
-                        t("settings.appearance.startup.profiles.restart"),
-                        self.busy,
-                        move |s: &mut S| {
-                            if !data_profiles::relaunch() {
-                                access(s).feedback = Some((
-                                    t("settings.appearance.startup.profiles.restartError")
-                                        .to_owned(),
-                                    true,
-                                ));
-                            }
-                        },
-                    )
+                    chrome::secondary_action(&restart_label, self.busy, move |s: &mut S| {
+                        if !data_profiles::relaunch() {
+                            access(s).feedback = Some((
+                                t("settings.appearance.startup.profiles.restartError").to_owned(),
+                                true,
+                            ));
+                        }
+                    })
                     .key("data-profile-restart-button"),
                 );
             }

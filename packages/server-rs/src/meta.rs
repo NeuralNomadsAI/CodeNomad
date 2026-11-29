@@ -37,11 +37,10 @@ async fn read(State(app): State<Shared>, channel: Option<Extension<tls::Channel>
         caps.push(json!("temporary-workspaces"));
     }
     if channel.is_some() {
-        // SideCar content stays host-only: the direct HTTPS opt-in is not served here.
-        let multi = crate::previews::backend::enabled(&app);
+        // SideCar content and remote-server management stay host-local in server-rs.
         (meta["localRequest"], meta["sidecarsAllowed"]) = (json!(false), json!(false));
         (meta["serversUsable"], meta["serversManageable"], meta["secretEntryAllowed"]) =
-            (json!(multi), json!(false), json!(multi));
+            (json!(false), json!(false), json!(false));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
         }
@@ -232,6 +231,7 @@ mod tests {
             .merge(crate::integrations::routes())
             .merge(crate::sessions::routes(shutdown))
             .merge(crate::events::routes())
+            .merge(crate::previews::routes())
             .merge(crate::sidecars::routes())
             .merge(crate::speech::routes())
             .merge(crate::usage::routes())
@@ -299,6 +299,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(update_probe.status(), reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        // Confirm remote-servers probe and ssh-hosts routes are mounted (guard denies without Origin -> 403, not 418).
+        let remote_probe =
+            client.post(format!("{base}/api/remote-servers/probe")).json(&json!({})).send().await.unwrap();
+        assert_ne!(remote_probe.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        let ssh_probe = client.get(format!("{base}/api/remote-servers/ssh-hosts")).send().await.unwrap();
+        assert_ne!(ssh_probe.status(), reqwest::StatusCode::IM_A_TEAPOT);
 
         // Confirm unported live speech route hits the sentinel fallback (explaining why `speech` is undeclared).
         let live_speech = client.post(format!("{base}/api/speech/conversation/live")).send().await.unwrap();

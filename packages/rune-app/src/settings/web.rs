@@ -151,8 +151,8 @@ impl Panel {
         } else {
             self.catalog.cancel_on_hide()
         };
-        let leave_servers =
-            self.section == Section::Servers && !self.can_open_section(prefs, Section::Servers);
+        let leave_servers = self.section == Section::Servers
+            && (!prefs.multi_backend() || self.scope.servers_unsupported(prefs));
         if leave_servers {
             self.servers.close();
             self.section = Section::General;

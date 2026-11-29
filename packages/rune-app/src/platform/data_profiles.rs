@@ -15,14 +15,13 @@ const MAX_SIZE_DEPTH: usize = 32;
 const DEFAULT_PROFILE_KEY: &str = "stable";
 const DEFAULT_PROFILE_NAME: &str = "default";
 
-const LOCK_FILES: [&str; 6] = [
+const LOCK_FILES: [&str; 4] = [
     "client-state.primary.lock",
     "client-state.registration.lock",
     "lockfile",
     "SingletonLock",
-    "SingletonSocket",
-    "SingletonCookie",
 ];
+const MARKER_PREFIXES: [&str; 2] = [".codenomad.running.", "client-state.running."];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProfileStatus {
@@ -120,7 +119,9 @@ fn current_profile_key() -> (String, bool) {
     if cfg!(debug_assertions) {
         ("dev".to_owned(), true)
     } else {
-        (DEFAULT_PROFILE_KEY.to_owned(), false)
+        // Shortcut: Rune does not yet consume `choices.json` at bootstrap; keep next-launch
+        // switching pinned until startup profile selection and clean exit relaunch are wired.
+        (DEFAULT_PROFILE_KEY.to_owned(), true)
     }
 }
 
@@ -195,6 +196,13 @@ fn system_time_ms(time: SystemTime) -> Option<u64> {
 }
 
 fn measure_dir(root: &Path) -> (u64, bool, Option<u64>, Option<u64>) {
+    measure_dir_excluding(root, None)
+}
+
+fn measure_dir_excluding(
+    root: &Path,
+    skip_top_child: Option<&str>,
+) -> (u64, bool, Option<u64>, Option<u64>) {
     let Ok(meta) = fs::symlink_metadata(root) else {
         return (0, true, None, None);
     };
@@ -226,6 +234,11 @@ fn measure_dir(root: &Path) -> (u64, bool, Option<u64>, Option<u64>) {
                 complete = false;
                 continue;
             };
+            if depth == 0
+                && skip_top_child.is_some_and(|skip| entry.file_name().to_string_lossy() == skip)
+            {
+                continue;
+            }
             let path = entry.path();
             let Ok(m) = fs::symlink_metadata(&path) else {
                 complete = false;
@@ -247,27 +260,99 @@ fn measure_dir(root: &Path) -> (u64, bool, Option<u64>, Option<u64>) {
     (total, complete, created, last_used)
 }
 
+fn combine_status(left: ProfileStatus, right: ProfileStatus) -> ProfileStatus {
+    match (left, right) {
+        (ProfileStatus::InUse, _) | (_, ProfileStatus::InUse) => ProfileStatus::InUse,
+        (ProfileStatus::Unknown, _) | (_, ProfileStatus::Unknown) => ProfileStatus::Unknown,
+        _ => ProfileStatus::Available,
+    }
+}
+
+/// Fail-closed presence check for a lock or owner file: presence counts as `InUse`,
+/// `NotFound` counts as `Available`, and any other I/O error counts as `Unknown`.
+fn probe_lock_presence(path: &Path) -> ProfileStatus {
+    match fs::symlink_metadata(path) {
+        Ok(_) => ProfileStatus::InUse,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => ProfileStatus::Available,
+        Err(_) => ProfileStatus::Unknown,
+    }
+}
+
+/// Fail-closed activity probe covering Electron/Chromium singletons (`lockfile`, `SingletonLock`),
+/// Electron/Tauri running markers & locks, cross-host `election/` files, and nested WebView2
+/// `EBWebView/lockfile` locks (mirroring `dev-docs/DESKTOP_DATA_PROFILES.md`).
 fn dir_in_use(dir: &Path) -> ProfileStatus {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return ProfileStatus::Unknown;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str.starts_with("client-state.running.") {
-            return ProfileStatus::InUse;
-        }
-        if LOCK_FILES.contains(&name_str.as_ref()) {
-            let path = entry.path();
-            if let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) {
-                if file.try_lock().is_err() {
-                    return ProfileStatus::InUse;
-                }
-                let _ = file.unlock();
-            }
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if !meta.is_dir() || linked(&meta) => return ProfileStatus::Unknown,
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return ProfileStatus::Available,
+        Err(_) => return ProfileStatus::Unknown,
+    }
+    let mut status = ProfileStatus::Available;
+    for lock in LOCK_FILES {
+        status = combine_status(status, probe_lock_presence(&dir.join(lock)));
+        if status == ProfileStatus::InUse {
+            return status;
         }
     }
-    ProfileStatus::Available
+    // Nested WebView2 lockfiles (`developer-mode/local/EBWebView/lockfile`, `local/EBWebView/lockfile`, `EBWebView/lockfile`).
+    for nested in [
+        dir.join("developer-mode").join("local"),
+        dir.join("local"),
+        dir.to_path_buf(),
+    ] {
+        status = combine_status(
+            status,
+            probe_lock_presence(&nested.join("EBWebView").join("lockfile")),
+        );
+        if status == ProfileStatus::InUse {
+            return status;
+        }
+    }
+    // Cross-host election locks (`election/primary.owner.json/owner.json`, `election/participant.*.json`).
+    let election = dir.join("election");
+    status = combine_status(
+        status,
+        probe_lock_presence(&election.join("primary.owner.json").join("owner.json")),
+    );
+    match fs::read_dir(&election) {
+        Ok(entries) => {
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    status = combine_status(status, ProfileStatus::Unknown);
+                    continue;
+                };
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("participant.") && name_str.ends_with(".json") {
+                    return ProfileStatus::InUse;
+                }
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => status = combine_status(status, ProfileStatus::Unknown),
+    }
+    // Electron/Tauri running markers in the profile directory.
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return status,
+        Err(_) => return ProfileStatus::Unknown,
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            status = combine_status(status, ProfileStatus::Unknown);
+            continue;
+        };
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if MARKER_PREFIXES
+            .iter()
+            .any(|prefix| name_str.starts_with(prefix))
+        {
+            return ProfileStatus::InUse;
+        }
+    }
+    status
 }
 
 fn scope_key_from_dir_name(name: &str) -> String {
@@ -423,13 +508,17 @@ fn list_in_roots(roots: &Roots, current_key: &str, pinned: bool) -> ProfileListi
         && !others.iter().any(|p| p.is_default)
         && roots.electron_base.join("client-state.json").is_file()
     {
-        let (sz, comp, cr, lu) = measure_dir(&roots.webview_root);
+        let (sz, comp, cr, lu) = measure_dir_excluding(&roots.webview_root, Some("scopes"));
+        let status = combine_status(
+            dir_in_use(&roots.electron_base),
+            dir_in_use(&roots.webview_root),
+        );
         others.push(OtherProfileInfo {
             id: "default".to_owned(),
             name: DEFAULT_PROFILE_NAME.to_owned(),
             scope_dir_name: None,
             is_default: true,
-            status: dir_in_use(&roots.electron_base),
+            status,
             size_bytes: sz,
             size_complete: comp,
             created_at_ms: cr,
@@ -494,36 +583,54 @@ pub(crate) fn choose_next_launch(raw_name: &str) -> ChooseOutcome {
     }
 }
 
+fn non_linked_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !linked(&m))
+}
+
 fn delete_in_roots(roots: &Roots, current_key: &str, id: &str) -> DeleteOutcome {
     let Some(dir_name) = id.strip_prefix("scope:") else {
         return DeleteOutcome::Failed;
     };
     if dir_name.is_empty()
-        || dir_name.contains(['/', '\\'])
+        || dir_name.contains(['/', '\\', ':', '\0'])
+        || dir_name.chars().any(char::is_control)
         || dir_name == "."
         || dir_name == ".."
         || scope_key_from_dir_name(dir_name) == current_key
+        || scope_key_from_dir_name(dir_name) == DEFAULT_PROFILE_KEY
     {
         return DeleteOutcome::Failed;
     }
-    let candidates = [
-        roots.electron_base.join("scopes").join(dir_name),
-        roots.webview_root.join("scopes").join(dir_name),
-    ];
-    let existing: Vec<&PathBuf> = candidates
-        .iter()
-        .filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !linked(&m)))
-        .collect();
+    let mut existing = Vec::new();
+    for base in [&roots.electron_base, &roots.webview_root] {
+        let scopes = base.join("scopes");
+        let candidate = scopes.join(dir_name);
+        if fs::symlink_metadata(&candidate).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        if !non_linked_dir(base) || !non_linked_dir(&scopes) || !non_linked_dir(&candidate) {
+            return DeleteOutcome::Failed;
+        }
+        existing.push((base.clone(), scopes, candidate));
+    }
     if existing.is_empty() {
         return DeleteOutcome::Missing;
     }
-    for path in &existing {
+    for (_, _, path) in &existing {
         if dir_in_use(path) != ProfileStatus::Available {
             return DeleteOutcome::InUse;
         }
     }
-    for path in existing {
-        if fs::remove_dir_all(path).is_err() {
+    for (base, scopes, path) in existing {
+        // Re-verify non-symlink ancestors and idle immediately before each deletion.
+        if !non_linked_dir(&base) || !non_linked_dir(&scopes) || !non_linked_dir(&path) {
+            return DeleteOutcome::Failed;
+        }
+        if dir_in_use(&path) != ProfileStatus::Available {
+            return DeleteOutcome::InUse;
+        }
+        if fs::remove_dir_all(&path).is_err() {
             return DeleteOutcome::Failed;
         }
     }
@@ -539,6 +646,10 @@ pub(crate) fn delete_profile(id: &str) -> DeleteOutcome {
 }
 
 pub(crate) fn relaunch() -> bool {
+    let (_, pinned) = current_profile_key();
+    if pinned {
+        return false;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
@@ -628,6 +739,32 @@ mod tests {
         );
         assert!(!qa_dir.exists());
         assert!(dev_dir.exists());
+
+        // Active Chromium/WebView2/election/running markers must be reported InUse and refused.
+        let live_dir = roots.electron_base.join("scopes/live-0011223344556677");
+        fs::create_dir_all(&live_dir).unwrap();
+        fs::write(live_dir.join("lockfile"), b"").unwrap();
+        assert_eq!(dir_in_use(&live_dir), ProfileStatus::InUse);
+        assert_eq!(
+            delete_in_roots(&roots, "dev", "scope:live-0011223344556677"),
+            DeleteOutcome::InUse
+        );
+        assert!(live_dir.exists());
+
+        let webview_live = roots
+            .webview_root
+            .join("scopes/wv-0011223344556677/local/EBWebView");
+        fs::create_dir_all(&webview_live).unwrap();
+        fs::write(webview_live.join("lockfile"), b"").unwrap();
+        assert_eq!(
+            delete_in_roots(&roots, "dev", "scope:wv-0011223344556677"),
+            DeleteOutcome::InUse
+        );
+
+        assert_eq!(
+            delete_in_roots(&roots, "dev", "scope:C:evil"),
+            DeleteOutcome::Failed
+        );
         let _ = fs::remove_dir_all(root);
     }
 

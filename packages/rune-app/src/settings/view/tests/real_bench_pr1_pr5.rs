@@ -125,3 +125,86 @@ fn pr2_pr3_pr5_general_card_matches_real_bench_contract() {
     assert!(node(&expanded_tree, "data-profile-current").is_some());
     assert!(node(&expanded_tree, "data-profile-default").is_some());
 }
+
+#[test]
+fn all_pr1_pr5_i18n_keys_resolve_in_catalog() {
+    use codenomad_client::settings::servers::ServerError;
+
+    let keys = [
+        // PR1: Servers section & editor
+        "settings.nav.servers",
+        "folderSelection.servers.title",
+        "folderSelection.servers.empty.title",
+        "folderSelection.servers.remove",
+        "folderSelection.remoteProject.edit",
+        "folderSelection.browseMenu.add",
+        "folderSelection.browseMenu.addField",
+        "folderSelection.browseMenu.skipTls",
+        "folderSelection.servers.dialog.urlPlaceholder",
+        "folderSelection.servers.dialog.urlHint",
+        "folderSelection.servers.dialog.namePlaceholder",
+        "folderSelection.servers.dialog.sshHost",
+        "folderSelection.servers.dialog.sshHint",
+        "folderSelection.servers.dialog.cancel",
+        "folderSelection.servers.dialog.save",
+        "settings.servers.addSsh",
+        "settings.servers.open",
+        "settings.servers.dialog.url",
+        "settings.servers.dialog.name",
+        "settings.servers.dialog.skipTls",
+        "settings.providers.actions.close",
+        // PR2: Memory review card
+        "settings.memory.scope",
+        "settings.memory.tidy",
+        "settings.memory.tidyInfo",
+        // PR3: Data profiles fold
+        "settings.appearance.startup.profiles.summary",
+        "settings.appearance.startup.profiles.nextLaunch",
+        "settings.appearance.startup.profiles.default",
+        "settings.appearance.startup.profiles.open",
+        "settings.appearance.startup.profiles.next",
+        "settings.appearance.startup.profiles.new",
+        "settings.appearance.startup.profiles.newName",
+        "settings.appearance.startup.profiles.create",
+        "settings.appearance.startup.profiles.cancel",
+        "settings.appearance.startup.profiles.invalidName",
+        "settings.appearance.startup.profiles.refresh",
+        "settings.appearance.startup.profiles.delete",
+        "settings.appearance.startup.profiles.confirmTitle",
+        "settings.appearance.startup.profiles.confirmAction",
+        "settings.appearance.startup.profiles.restart",
+        "settings.appearance.startup.profiles.pinned",
+        "settings.appearance.startup.profiles.chooseError.invalid",
+        "settings.appearance.startup.profiles.chooseError.busy",
+        "settings.appearance.startup.profiles.chooseError.failed",
+        "settings.appearance.startup.profiles.restartError",
+        "settings.appearance.startup.otherProfiles.sizeAtLeast",
+        "settings.appearance.startup.otherProfiles.status.inUse",
+        "settings.appearance.startup.otherProfiles.status.unknown",
+        "settings.appearance.startup.otherProfiles.result.success.one",
+        "settings.appearance.startup.otherProfiles.deleteError",
+    ];
+    for locale in ["en", "fr"] {
+        crate::strings::with_locale(locale, || {
+            for key in keys {
+                assert!(!crate::strings::t(key).is_empty(), "{locale}:{key}");
+            }
+            for err in [
+                ServerError::Required,
+                ServerError::Credentials,
+                ServerError::Invalid,
+                ServerError::SecretEntryForbidden,
+                ServerError::TlsError,
+                ServerError::Auth,
+                ServerError::PairingExpired,
+                ServerError::PairingRateLimited,
+                ServerError::PairingUnavailable,
+                ServerError::InUse,
+                ServerError::Save,
+                ServerError::Unreachable,
+            ] {
+                assert!(!crate::strings::t(err.error_key()).is_empty());
+            }
+        });
+    }
+}

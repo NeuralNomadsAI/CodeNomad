@@ -1514,6 +1514,12 @@ pub fn build_language_picker<S: 'static>(
 
     let toggle_click = on_toggle.clone();
     let toggle_key = on_toggle;
+    let focus_selected_key = current
+        .and_then(|cur| options.iter().position(|opt| *opt == cur))
+        .or_else(|| (!options.is_empty()).then_some(0))
+        .map(|i| format!("{key}-option-{i}"));
+    let focus_last_key =
+        (!options.is_empty()).then(|| format!("{key}-option-{}", options.len() - 1));
     let mut trigger = row()
         .key(trigger_key.clone())
         .role("combobox")
@@ -1571,15 +1577,43 @@ pub fn build_language_picker<S: 'static>(
                     return false;
                 }
                 match event.key {
-                    rune::Key::Enter | rune::Key::Down | rune::Key::Up => {
+                    rune::Key::Down => {
+                        if !tx.key_repeat() {
+                            if !open {
+                                toggle_key(s);
+                            }
+                            if let Some(target) = &focus_selected_key {
+                                tx.focus(target, true);
+                            }
+                        }
+                        true
+                    }
+                    rune::Key::Up => {
+                        if !tx.key_repeat() {
+                            if !open {
+                                toggle_key(s);
+                            }
+                            if let Some(target) = &focus_last_key {
+                                tx.focus(target, true);
+                            }
+                        }
+                        true
+                    }
+                    rune::Key::Enter => {
                         if !tx.key_repeat() {
                             toggle_key(s);
+                            if !open && let Some(target) = &focus_selected_key {
+                                tx.focus(target, true);
+                            }
                         }
                         true
                     }
                     rune::Key::Text(ref ch) if ch == " " => {
                         if !tx.key_repeat() {
                             toggle_key(s);
+                            if !open && let Some(target) = &focus_selected_key {
+                                tx.focus(target, true);
+                            }
                         }
                         true
                     }
@@ -2912,18 +2946,9 @@ pub fn server_action_icon_button<S: 'static>(
 }
 
 /// Saved remote server row matching Solid `ServersSettingsSection`.
-pub fn server_row(
-    row_key: String,
-    name: &str,
-    base_url: &str,
-    ssh_host: Option<&str>,
-    actions: Vec<El>,
-) -> El {
+pub fn server_row(row_key: String, name: &str, base_url: &str, actions: Vec<El>) -> El {
     let t = tokens(layout::dark());
-    let subtitle = match ssh_host {
-        Some(host) => format!("{base_url} · SSH {host}"),
-        None => base_url.to_owned(),
-    };
+    let subtitle = base_url.to_owned();
     row()
         .key(row_key)
         .full_width()

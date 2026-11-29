@@ -84,6 +84,8 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/backends/{id}/api/meta", get(metadata))
         .route("/api/backends/{id}/api/auth/login", post(connect))
+        .route("/api/remote-servers/probe", post(probe))
+        .route("/api/remote-servers/ssh-hosts", get(ssh_hosts))
         .route("/api/remote-servers/{id}/connect", post(connect))
         .route("/api/remote-servers/{id}/forget", post(forget))
 }
@@ -490,6 +492,139 @@ async fn forget(State(app): State<Shared>, Path(id): Path<String>, request: Requ
         return refused();
     }
     Json(json!({"ok":true})).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProbeRequest {
+    base_url: String,
+    #[serde(default)]
+    skip_tls_verify: bool,
+}
+
+fn is_tls_error(err: &reqwest::Error) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(source) = current {
+        let msg = source.to_string().to_ascii_lowercase();
+        if msg.contains("certificate")
+            || msg.contains("tls")
+            || msg.contains("ssl")
+            || msg.contains("invalidpeer")
+            || msg.contains("unknownissuer")
+        {
+            return true;
+        }
+        current = source.source();
+    }
+    false
+}
+
+async fn probe(State(app): State<Shared>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    let principal = request.extensions().get::<Principal>().unwrap().0.clone();
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), 16 * 1024).await else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "Invalid request" }))).into_response();
+    };
+    let Ok(body) = serde_json::from_slice::<ProbeRequest>(&bytes) else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "Invalid request" }))).into_response();
+    };
+    let Some(origin) = normalize(body.base_url.trim()) else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "invalid" }))).into_response();
+    };
+    let normalized = origin.origin().ascii_serialization();
+    let skip = body.skip_tls_verify;
+    let Ok(client) = super::proxy::pinned_client(&app, &origin, skip, true).await else {
+        return Json(json!({
+            "ok": false,
+            "reachable": false,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "errorCode": "unreachable"
+        }))
+        .into_response();
+    };
+    let Some(url) = origin.join("/api/auth/status").ok() else {
+        return (Status::BAD_REQUEST, Json(json!({ "error": "invalid" }))).into_response();
+    };
+    let fut = client.get(url).header(header::ACCEPT, "application/json").timeout(Duration::from_secs(8)).send();
+    let response = tokio::select! {
+        biased;
+        () = principal.cancelled() => return refused(),
+        res = fut => res,
+    };
+    let response = match response {
+        Ok(resp) => resp,
+        Err(err) => {
+            let code = if !skip && is_tls_error(&err) { "tls_error" } else { "unreachable" };
+            return Json(json!({
+                "ok": false,
+                "reachable": false,
+                "normalizedUrl": normalized,
+                "skipTlsVerify": skip,
+                "requiresAuth": false,
+                "authenticated": false,
+                "errorCode": code
+            }))
+            .into_response();
+        }
+    };
+    if !response.status().is_success() {
+        return Json(json!({
+            "ok": false,
+            "reachable": true,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "error": format!("Remote server returned HTTP {}", response.status().as_u16()),
+            "errorCode": "http_error"
+        }))
+        .into_response();
+    }
+    let Some(payload) = crate::opencode::read_json(response, 16 * 1024).await.ok() else {
+        return Json(json!({
+            "ok": false,
+            "reachable": true,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "errorCode": "incompatible"
+        }))
+        .into_response();
+    };
+    let Some(authenticated) = payload["authenticated"].as_bool() else {
+        return Json(json!({
+            "ok": false,
+            "reachable": true,
+            "normalizedUrl": normalized,
+            "skipTlsVerify": skip,
+            "requiresAuth": false,
+            "authenticated": false,
+            "errorCode": "incompatible"
+        }))
+        .into_response();
+    };
+    Json(json!({
+        "ok": true,
+        "reachable": true,
+        "normalizedUrl": normalized,
+        "skipTlsVerify": skip,
+        "requiresAuth": !authenticated,
+        "authenticated": authenticated
+    }))
+    .into_response()
+}
+
+async fn ssh_hosts(State(app): State<Shared>, request: Request) -> Response {
+    if !guard(&app, &request) {
+        return deny();
+    }
+    Json(json!({ "hosts": [] })).into_response()
 }
 
 #[derive(Deserialize)]
