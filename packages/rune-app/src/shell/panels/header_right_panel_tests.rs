@@ -654,6 +654,105 @@ fn mobile_header_uses_two_rows_and_overflow_menu_opens_filters_and_search() {
 }
 
 #[test]
+fn context_meter_resolves_catalog_model_limit_and_never_falls_back_to_cumulative_session_usage() {
+    // Production /api/session/{id} returns model without limit and cumulative lifetime session tokens.
+    let model = json!({
+        "id": "claude-fable-5-2",
+        "providerID": "claude-agent",
+        "variant": "high"
+    });
+    let mut s = project_state(model);
+    s.messages.clear();
+    if let Some(agent) = s.agent.as_mut() {
+        agent.usage = Some(crate::content::Usage {
+            input: 668_549,
+            output: 1_843_682,
+            reasoning: 775_748,
+            cache_read: 1_390_046_470,
+            cache_write: 30_345_125,
+            cost: 0.0,
+        });
+        agent.models = vec![crate::agent_api::Model {
+            reference: json!({
+                "id": "claude-fable-5-2",
+                "providerID": "claude-agent",
+                "variant": "high"
+            }),
+            label: "claude-agent · Fable 5.2 · high".into(),
+            included: true,
+            limit: Some(crate::agent_api::ModelLimit {
+                input: None,
+                context: Some(1_000_000),
+                output: Some(0),
+            }),
+        }];
+    }
+
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let meter_values = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-meter-values"))
+        .expect("context-meter-values mounted");
+    let prefix = format!("{}/", meter_values.path);
+    let values_text: Vec<&str> = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&prefix))
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        values_text.contains(&"0") && values_text.contains(&"1.0M"),
+        "before history loads, context meter must show 0 used (not cumulative 1.4B) and 1.0M catalog limit: {values_text:?}"
+    );
+
+    // Once history loads, context meter reflects the last non-zero assistant step (ignoring trailing 0-token step).
+    rt.update(|state, _| {
+        state.messages.push(
+            crate::history::decode_message(&json!({
+                "id": "m-prev",
+                "type": "assistant",
+                "time": { "completed": 1 },
+                "tokens": { "input": 100_000, "output": 14_000, "cache": { "read": 350_000, "write": 0 } },
+                "cost": 0.0,
+                "content": [{ "type": "text", "text": "Previous reply" }]
+            }))
+            .unwrap()
+            .into(),
+        );
+        state.messages.push(
+            crate::history::decode_message(&json!({
+                "id": "m-live",
+                "type": "assistant",
+                "tokens": { "input": 0, "output": 0 },
+                "cost": 0.0,
+                "content": []
+            }))
+            .unwrap()
+            .into(),
+        );
+    });
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let meter_values = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-meter-values"))
+        .expect("context-meter-values mounted");
+    let prefix = format!("{}/", meter_values.path);
+    let values_text: Vec<&str> = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&prefix))
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        values_text.contains(&"464K") && values_text.contains(&"1.0M"),
+        "loaded history must display 464K used and 1.0M available: {values_text:?}"
+    );
+}
+
+#[test]
 fn resizing_between_desktop_and_mobile_reanchors_filters_and_drops_overflow_modal() {
     let model = json!({
         "id": "model-a",
@@ -847,5 +946,30 @@ fn mobile_overflow_menu_keyboard_opens_and_focuses_first_and_last_items() {
             .iter()
             .any(|el| el.key.as_deref() == Some("session-header-actions-menu") && el.focused),
         "closing Command palette opened from mobile overflow menu must return focus to session-header-actions-menu"
+    );
+}
+
+#[test]
+fn parked_reader_failure_with_online_stream_leaves_connecting_phase() {
+    use crate::transport::Event;
+    let model = json!({ "id": "m", "providerID": "p" });
+    let mut s = project_state(model);
+    let (reader, lane) = crate::chat::reader::Reader::fixture_open();
+    s.reader = Some(reader);
+    s.phase = Phase::Loading;
+    s.stream_offline = true;
+    s.conversation_stream_connected = true;
+    if let Some(agent) = s.agent.as_mut() {
+        agent.online = true;
+        agent.known = true;
+        agent.running = false;
+    }
+    lane.events.try_send((0, 0, Event::Failed)).unwrap();
+    assert!(crate::chat::events::poll_chat(&mut s, 16));
+    assert!(s.history_error);
+    assert!(!s.stream_offline);
+    assert!(
+        s.phase == Phase::Ready,
+        "parked reader failure while SSE stream and agent are online must not stay stuck on Connecting"
     );
 }

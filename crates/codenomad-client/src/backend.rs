@@ -491,20 +491,26 @@ impl Backend {
         Ok(())
     }
     pub async fn restore(&self, first: Option<&str>) -> Result<Page> {
-        let target = first
-            .map(|id| json!({"kind":"around","messageID":id}))
-            .unwrap_or(json!({"kind":"latest"}));
-        let mut result = self.page(target).await?;
-        if let Some(first) = first {
-            let index = result
-                .rows
-                .iter()
-                .position(|row| row.id == first)
-                .ok_or("resident anchor missing")?;
-            let has_older = index > 0 || result.older.is_some();
-            result.rows.drain(..index);
-            result.older = has_older.then(|| json!({"kind":"before","messageID":first}));
-        }
+        let mut result = if let Some(first) = first {
+            match self.page(json!({"kind":"around","messageID":first})).await {
+                Ok(mut page) => {
+                    if let Some(index) = page.rows.iter().position(|row| row.id == first) {
+                        let has_older = index > 0 || page.older.is_some();
+                        page.rows.drain(..index);
+                        page.older = has_older.then(|| json!({"kind":"before","messageID":first}));
+                        page
+                    } else {
+                        self.page(json!({"kind":"latest"})).await?
+                    }
+                }
+                Err(error) if error.is::<history::AnchorMissing>() => {
+                    self.page(json!({"kind":"latest"})).await?
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            self.page(json!({"kind":"latest"})).await?
+        };
         let mut cursors = std::collections::HashSet::new();
         for _ in 0..16 {
             let Some(target) = result.newer.clone() else {

@@ -133,6 +133,7 @@ struct FixtureState {
     older_cursor: Option<Value>,
     newer_cursor: Option<Value>,
     hold_inbox: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
+    blocked_window_count: usize,
 }
 
 impl FixtureState {
@@ -153,6 +154,7 @@ impl FixtureState {
             older_cursor: None,
             newer_cursor: None,
             hold_inbox: None,
+            blocked_window_count: 0,
         }
     }
 
@@ -303,28 +305,39 @@ fn serve_socket(
         let mut st = state.lock().unwrap();
         if method == "POST" && path == "/api/workspaces/ws/session-history/window" {
             st.page_calls += 1;
-            let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-            let target = &body["target"];
-            let (older, newer) = if target["kind"] == "before" {
+            if st.blocked_window_count > 0 {
+                st.blocked_window_count -= 1;
                 (
-                    None,
-                    Some(
-                        json!({"kind":"after","messageID":st.rows.last().and_then(|r| r["id"].as_str()).unwrap_or("m1")}),
-                    ),
+                    200,
+                    json!({
+                        "status": "blocked",
+                        "reason": "unavailable",
+                    }),
                 )
             } else {
-                (st.older_cursor.clone(), st.newer_cursor.clone())
-            };
-            (
-                200,
-                json!({
-                    "status": "window",
-                    "messages": st.rows,
-                    "older": older,
-                    "newer": newer,
-                    "latest": newer.is_none(),
-                }),
-            )
+                let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
+                let target = &body["target"];
+                let (older, newer) = if target["kind"] == "before" {
+                    (
+                        None,
+                        Some(
+                            json!({"kind":"after","messageID":st.rows.last().and_then(|r| r["id"].as_str()).unwrap_or("m1")}),
+                        ),
+                    )
+                } else {
+                    (st.older_cursor.clone(), st.newer_cursor.clone())
+                };
+                (
+                    200,
+                    json!({
+                        "status": "window",
+                        "messages": st.rows,
+                        "older": older,
+                        "newer": newer,
+                        "latest": newer.is_none(),
+                    }),
+                )
+            }
         } else if method == "GET" && path == "/workspaces/ws/instance/api/session/ses" {
             let (busy, idle) = if st.running { (20, 10) } else { (10, 20) };
             (
@@ -1343,5 +1356,195 @@ fn unrelated_sse_text_burst_does_not_starve_completed_inbox_read() {
         assert!(hist_server.state.lock().unwrap().inbox_calls > calls_before);
         let _ = cmd_tx.send(Command::Close).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), h_task).await;
+    });
+}
+
+#[test]
+fn transient_blocked_window_retries_and_loads_history_without_parking() {
+    run(async {
+        let mut initial = FixtureState::new(
+            vec![
+                user_json("u1", "hello"),
+                assistant_json("a1", "world", true),
+            ],
+            vec![],
+        );
+        initial.running = false;
+        initial.blocked_window_count = 2;
+        let server = LoopbackServer::start(initial);
+        let backend = server.backend();
+        let (out_tx, _out_rx) = bounded(64);
+        let (cmd_tx, cmd_rx) = bounded(16);
+        let (demand_tx, demand_rx) = demand::open();
+        let gen1 = demand_tx.publish(Some(demand::Target::Latest));
+        let (reader_tx, reader_rx) = bounded(64);
+        let reading = ReadingLane {
+            demand: demand_rx,
+            events: reader_tx,
+            connection: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            on_session_deleted: None,
+            revoked: Default::default(),
+        };
+        let wake: crate::Wake = Arc::new(|| {});
+        let task = tokio::spawn(recovery::run_with_reading(
+            backend,
+            out_tx,
+            cmd_rx,
+            wake,
+            Some(reading),
+        ));
+
+        let mut loaded_ids = Vec::new();
+        recv_reader(&reader_rx, |seen_gen, event| {
+            assert!(
+                !matches!(event, Event::Failed),
+                "transient blocked window must retry before emitting Event::Failed"
+            );
+            if seen_gen == gen1
+                && let Event::ReaderSync { page, .. } = event
+            {
+                loaded_ids = page.rows.iter().map(|r| r.id.clone()).collect();
+                return true;
+            }
+            false
+        })
+        .await;
+        assert_eq!(loaded_ids, vec!["u1", "a1"]);
+        assert!(server.state.lock().unwrap().page_calls >= 3);
+
+        let _ = cmd_tx.send(Command::Close).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+    });
+}
+
+#[test]
+fn cross_client_user_message_with_image_appears_live_before_assistant_reply() {
+    run(async {
+        // Minimal valid 1x1 PNG (base64).
+        const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let mut initial = FixtureState::new(
+            vec![
+                user_json("u1", "initial"),
+                assistant_json("a1", "done", true),
+            ],
+            vec![],
+        );
+        initial.running = false;
+        let server = LoopbackServer::start(initial);
+        let backend = server.backend();
+        let (out_tx, _out_rx) = bounded(64);
+        let (cmd_tx, cmd_rx) = bounded(16);
+        let (demand_tx, demand_rx) = demand::open();
+        let gen1 = demand_tx.publish(Some(demand::Target::Latest));
+        let (reader_tx, reader_rx) = bounded(128);
+        let reading = ReadingLane {
+            demand: demand_rx,
+            events: reader_tx,
+            connection: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            on_session_deleted: None,
+            revoked: Default::default(),
+        };
+        let wake: crate::Wake = Arc::new(|| {});
+        let task = tokio::spawn(recovery::run_with_reading(
+            backend,
+            out_tx,
+            cmd_rx,
+            wake,
+            Some(reading),
+        ));
+
+        recv_reader(&reader_rx, |seen_gen, event| {
+            seen_gen == gen1 && matches!(event, Event::ReaderSync { .. })
+        })
+        .await;
+
+        // Second client (e.g. Legacy) sends a user prompt with an inline PNG attachment;
+        // OpenCode emits enqueued -> delivered -> step.started -> text.started/delta.
+        {
+            let mut st = server.state.lock().unwrap();
+            st.running = true;
+            st.emit_native(json!({
+                "type": "session.inbox.enqueued",
+                "created": 200,
+                "data": {
+                    "sessionID": "ses",
+                    "inboxID": "u_other",
+                    "item": {
+                        "id": "u_other",
+                        "type": "user",
+                        "delivery": "steer",
+                        "payload": {
+                            "text": "Screenshot from legacy",
+                            "files": [{
+                                "name": "shot.png",
+                                "mime": "image/png",
+                                "source": { "type": "inline", "data": PNG_1X1 }
+                            }]
+                        }
+                    }
+                }
+            }));
+            st.emit_native(json!({
+                "type": "session.inbox.delivered",
+                "created": 201,
+                "data": { "sessionID": "ses", "inboxID": "u_other" }
+            }));
+            st.emit_native(json!({
+                "type": "session.step.started",
+                "created": 202,
+                "data": { "sessionID": "ses", "assistantMessageID": "a2" }
+            }));
+            st.emit_native(json!({
+                "type": "session.text.started",
+                "created": 203,
+                "data": { "sessionID": "ses", "assistantMessageID": "a2", "ordinal": 0 }
+            }));
+            st.emit_native(json!({
+                "type": "session.text.delta",
+                "created": 204,
+                "data": { "sessionID": "ses", "assistantMessageID": "a2", "ordinal": 0, "delta": "Looking at shot.png" }
+            }));
+        }
+
+        let mut observed_messages: Vec<(String, String)> = Vec::new();
+        let mut saw_user_attachment = false;
+        recv_reader(&reader_rx, |seen_gen, event| {
+            if seen_gen != gen1 {
+                return false;
+            }
+            if let Event::Message(row) = event {
+                if row.id == "u_other" {
+                    assert_eq!(row.body, "Screenshot from legacy");
+                    saw_user_attachment = row.parts.iter().any(|part| {
+                        matches!(
+                            part,
+                            crate::content::Part::File(file)
+                                if file.name.as_deref() == Some("shot.png")
+                                    && file.mime == "image/png"
+                                    && matches!(file.picture, Some(crate::content::PictureSource::Inline(_)))
+                        )
+                    });
+                }
+                observed_messages.push((row.id, row.role));
+            }
+            observed_messages.iter().any(|(id, _)| id == "a2")
+        })
+        .await;
+
+        assert_eq!(
+            observed_messages,
+            vec![
+                ("u_other".into(), "user".into()),
+                ("a2".into(), "assistant".into()),
+            ],
+            "cross-client user message must appear live in exact order BEFORE assistant reply"
+        );
+        assert!(
+            saw_user_attachment,
+            "cross-client user message must carry its inline image attachment live"
+        );
+
+        let _ = cmd_tx.send(Command::Close).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
     });
 }

@@ -479,19 +479,83 @@ impl Backend {
         }
         Ok(matches)
     }
+    async fn primary_agent_model(
+        &self,
+        project: &Project,
+        directory: Option<&str>,
+    ) -> Option<Value> {
+        let mut request = self
+            .client
+            .get(format!(
+                "{}workspaces/{}/instance/api/agent",
+                self.base, project.id
+            ))
+            .timeout(std::time::Duration::from_secs(1));
+        if let Some(dir) = directory.filter(|d| !crate::server_path::same(&project.path, d)) {
+            request = request.query(&[("directory", dir)]);
+        }
+        let response = request.send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let body = crate::backend::read_json_limited(response, 512 * 1024)
+            .await
+            .ok()?;
+        let agents = body.get("data").unwrap_or(&body).as_array()?;
+        let primary = agents.iter().find(|agent| {
+            agent["mode"].as_str() != Some("subagent")
+                && !agent["hidden"].as_bool().unwrap_or(false)
+        })?;
+        model_reference(&primary["model"])
+    }
+    pub async fn default_model(&self, project: &Project, directory: Option<&str>) -> Option<Value> {
+        if let Some(model) = self.primary_agent_model(project, directory).await {
+            return Some(model);
+        }
+        let mut request = self
+            .client
+            .get(format!(
+                "{}workspaces/{}/instance/api/model/default",
+                self.base, project.id
+            ))
+            .timeout(std::time::Duration::from_secs(1));
+        if let Some(dir) = directory.filter(|d| !crate::server_path::same(&project.path, d)) {
+            request = request.query(&[("directory", dir)]);
+        }
+        let response = request.send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let body = crate::backend::read_json_limited(response, 256 * 1024)
+            .await
+            .ok()?;
+        model_reference(body.get("data").unwrap_or(&body))
+    }
     pub async fn create_session(&self, project: &Project, title: &str) -> Result<Session> {
+        self.create_session_with_model(project, title, None).await
+    }
+    pub async fn create_session_with_model(
+        &self,
+        project: &Project,
+        title: &str,
+        model: Option<&Value>,
+    ) -> Result<Session> {
         if title.trim().is_empty() || title.len() > 512 {
             return Err("session title required".into());
         }
-        let response = self
-            .client
-            .post(format!(
-                "{}workspaces/{}/instance/api/session",
-                self.base, project.id
-            ))
-            .json(&json!({"title":title.trim(),"location":{"directory":project.path}}))
-            .send()
-            .await?;
+        let url = format!(
+            "{}workspaces/{}/instance/api/session",
+            self.base, project.id
+        );
+        let mut body = json!({"title":title.trim(),"location":{"directory":project.path}});
+        if let Some(model) = model {
+            body["model"] = model.clone();
+        }
+        let mut response = self.client.post(&url).json(&body).send().await?;
+        if model.is_some() && response.status() == reqwest::StatusCode::BAD_REQUEST {
+            body.as_object_mut().map(|map| map.remove("model"));
+            response = self.client.post(&url).json(&body).send().await?;
+        }
         if matches!(
             response.status(),
             reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::FORBIDDEN
@@ -506,23 +570,41 @@ impl Backend {
         project: &Project,
         directory: &str,
     ) -> Result<Session> {
+        self.create_untitled_session_with_model(project, directory, None)
+            .await
+    }
+    pub async fn create_untitled_session_with_model(
+        &self,
+        project: &Project,
+        directory: &str,
+        model: Option<&Value>,
+    ) -> Result<Session> {
         let same_root = crate::server_path::same(&project.path, directory);
         let location = if same_root {
             project.path.as_str()
         } else {
             directory
         };
-        let mut request = self.client.post(format!(
+        let url = format!(
             "{}workspaces/{}/instance/api/session",
             self.base, project.id
-        ));
-        if !same_root {
-            request = request.query(&[("directory", location)]);
+        );
+        let mut body = json!({"location":{"directory":location}});
+        if let Some(model) = model {
+            body["model"] = model.clone();
         }
-        let response = request
-            .json(&json!({"location":{"directory":location}}))
-            .send()
-            .await?;
+        let build = |body: &Value| {
+            let mut request = self.client.post(&url);
+            if !same_root {
+                request = request.query(&[("directory", location)]);
+            }
+            request.json(body)
+        };
+        let mut response = build(&body).send().await?;
+        if model.is_some() && response.status() == reqwest::StatusCode::BAD_REQUEST {
+            body.as_object_mut().map(|map| map.remove("model"));
+            response = build(&body).send().await?;
+        }
         if matches!(
             response.status(),
             reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::FORBIDDEN
@@ -532,6 +614,15 @@ impl Backend {
         let data = read_json(response.error_for_status()?).await?;
         session_at(&data["data"], location)
     }
+}
+fn model_reference(data: &Value) -> Option<Value> {
+    let id = data["id"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 512)?;
+    let provider = data["providerID"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 256)?;
+    Some(json!({"providerID": provider, "id": id}))
 }
 fn server_id(data: &Value) -> Result<String> {
     let id = data["serverId"].as_str().ok_or("invalid server identity")?;

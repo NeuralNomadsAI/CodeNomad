@@ -434,7 +434,7 @@ impl Reader {
     }
 
     pub(crate) fn independent_status(&self) -> bool {
-        self.hidden || self.gap || self.resume_pending
+        self.hidden || self.gap || self.resume_pending || self.parked
     }
 
     pub(crate) fn can_retry(&self) -> bool {

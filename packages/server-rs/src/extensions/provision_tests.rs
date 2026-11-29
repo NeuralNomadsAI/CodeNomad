@@ -196,3 +196,26 @@ fn packaged_plugins_beside_the_binary_come_first() {
     fs::create_dir_all(dir.join("dist").join("plugins")).unwrap();
     assert_eq!(plugin_folder(&dir), dir.join("dist").join("plugins"));
 }
+
+#[test]
+fn missions_provisions_without_optional_provider_and_parses_runtime_only_artifacts() {
+    let dir = scratch();
+    let p = paths(&dir);
+    let installed = install("missions", A, None, &p, "").unwrap();
+    assert!(installed.provider.is_none());
+    let shim = fs::read_to_string(&installed.entry).unwrap();
+    assert!(!shim.contains(".provider.mjs"), "{shim}");
+    assert!(parse_entry("missions", &shim).unwrap().is_some());
+
+    let folder = p.data.join("missions");
+    let runtime_only = json!({"runtime":{"file":folder.join(format!("{}.mjs", artifact::sha256_hex(A))),"sha256":artifact::sha256_hex(A)}});
+    let runtime_shim = format!(
+        "{}import {{ desktopPlugin }} from {}\nexport default desktopPlugin({}, {runtime_only})\n",
+        marker("missions"),
+        json!(reqwest::Url::from_file_path(folder.join(format!("{}.mjs", artifact::sha256_hex(A)))).unwrap().as_str()),
+        json!(folder.join("presence"))
+    );
+    assert!(parse_entry("missions", &runtime_shim).unwrap().is_some());
+    dispose(&[installed]);
+    fs::remove_dir_all(dir).unwrap();
+}

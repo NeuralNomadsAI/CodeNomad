@@ -245,7 +245,11 @@ pub fn create_blank(s: &mut State) {
             }
         };
         let linked = !codenomad_client::same_server_path(&p.path, &directory);
-        let session = match b.create_untitled_session(&p, &directory).await {
+        let default_model = b.default_model(&p, Some(&directory)).await;
+        let session = match b
+            .create_untitled_session_with_model(&p, &directory, default_model.as_ref())
+            .await
+        {
             Ok(session) => session,
             Err(error) if error.is::<codenomad_client::catalog::CreateRejected>() => {
                 return Ok(Reply::CreateRejected);
@@ -289,7 +293,11 @@ pub fn create(s: &mut State, _: &mut Tx) {
     };
     // A create request is never automatically retried. Refresh reconciles a lost response.
     l.job("rune.create_error", async move {
-        let session = match b.create_session(&p, &title).await {
+        let default_model = b.default_model(&p, None).await;
+        let session = match b
+            .create_session_with_model(&p, &title, default_model.as_ref())
+            .await
+        {
             Ok(session) => session,
             Err(error) if error.is::<codenomad_client::catalog::CreateRejected>() => {
                 return Ok(Reply::CreateRejected);

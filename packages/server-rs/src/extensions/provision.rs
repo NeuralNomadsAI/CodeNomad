@@ -142,10 +142,14 @@ fn parse_entry(feature: &str, source: &str) -> Result<Option<Storage>, String> {
             k.sort();
             k
         });
-        if feature != "missions" || roles.as_deref() != Some(&["provider".to_owned(), "runtime".to_owned()][..]) {
-            return invalid("Missions artifacts");
-        }
-        for (role, suffix) in [("provider", ".provider.mjs"), ("runtime", ".mjs")] {
+        let expected: &[(&str, &str)] = match roles.as_deref() {
+            Some([r]) if feature == "missions" && r == "runtime" => &[("runtime", ".mjs")],
+            Some([p, r]) if feature == "missions" && p == "provider" && r == "runtime" => {
+                &[("provider", ".provider.mjs"), ("runtime", ".mjs")]
+            }
+            _ => return invalid("Missions artifacts"),
+        };
+        for &(role, suffix) in expected {
             let a = &artifacts[role];
             let ok = a.as_object().is_some_and(|o| o.len() == 2)
                 && a["sha256"].as_str().is_some_and(|h| {
@@ -403,7 +407,16 @@ pub fn payloads(feature: &str) -> io::Result<(Vec<u8>, Option<Vec<u8>>)> {
         artifact::read_bounded(&dir.join(name), MAX_BUNDLE)?
             .ok_or_else(|| io::Error::other(format!("Bundled plugin payload missing: {feature}/{name}")))
     };
-    Ok((read("plugin.mjs")?, if feature == "missions" { Some(read("provider.mjs")?) } else { None }))
+    let provider = if feature == "missions" {
+        match fs::symlink_metadata(dir.join("provider.mjs")) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+            Ok(_) => Some(read("provider.mjs")?),
+        }
+    } else {
+        None
+    };
+    Ok((read("plugin.mjs")?, provider))
 }
 
 /// `resolveDesktopPluginPaths` on the current connection: `config.get` only.
