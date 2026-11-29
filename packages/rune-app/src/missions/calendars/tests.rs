@@ -285,11 +285,12 @@ fn editor_validates_launch_when_opaque_replacement_and_coordinator_goal() {
 #[test]
 fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     let mut panel = test_panel("http://127.0.0.1:1/");
-    panel.summaries.push(summary(
-        "msn_prep",
-        Status::Active,
-        Some(RunState::Prepared),
-    ));
+    let mut prep_summary = summary("msn_prep", Status::Active, Some(RunState::Prepared));
+    prep_summary.title = Some("Morning check".into());
+    let mut hist_summary = summary("msn_run_20", Status::Active, Some(RunState::Running));
+    hist_summary.title = Some("Nightly sweep".into());
+    panel.summaries.push(prep_summary);
+    panel.summaries.push(hist_summary);
     let history: Vec<Value> = (1..=20)
         .map(|i| {
             json!({
@@ -343,19 +344,25 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     rt.frame(0.0);
 
     let tree = rt.accessibility_json();
-    let prep_row = find_node(&tree, "mission-calendar-row-cal_prep").expect("prep calendar row");
+    assert!(
+        find_node(&tree, "mission-calendars-section").is_none(),
+        "MI12: calendars live inside the unified mission list, never in a bottom section"
+    );
+    let prep_row = find_node(&tree, "mission-row-msn_prep").expect("prep mission row");
     assert_eq!(prep_row["name"], "Morning check");
-    assert_eq!(
-        prep_row["description"],
-        "Prepared · Waiting for scheduled run"
+    assert!(
+        prep_row["description"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("Waiting for scheduled run")),
+        "unexpected prep row description: {prep_row}"
     );
 
-    // Select the second calendar with 20 history entries and inspect its detail.
-    let (x, y) = rt.find("mission-calendar-row-cal_hist").unwrap();
+    // Select the second programmed mission with 20 history entries and inspect its expanded detail.
+    let (x, y) = rt.find("mission-row-msn_run_20").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
-    assert_eq!(rt.state.0.calendars.selected.as_deref(), Some("cal_hist"));
+    assert_eq!(rt.state.0.selected.as_deref(), Some("msn_run_20"));
 
     let tree = rt.accessibility_json();
     let detail_json = find_node(&tree, "mission-calendar-detail")
@@ -399,20 +406,12 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         "history-19 should render oldest entry {oldest}, got {last_history}"
     );
 
-    // Open inline editor and verify controls + add criterion.
-    let detail_elements = rt.elements();
-    for key in ["mission-calendar-edit", "mission-calendar-delete"] {
-        let btn = detail_elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("missing {key}"));
-        assert!(
-            btn.rect[2] <= 36.0 && btn.rect[3] <= 36.0,
-            "{key} must be a compact icon button: {:?}",
-            btn.rect
-        );
-    }
-    let (ex, ey) = rt.find("mission-calendar-edit").unwrap();
+    // Open inline editor via Barre 2 `…` -> Edit and verify controls + criterion remove button.
+    let (mx, my) = rt.find("mission-toolbar-more").unwrap();
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    rt.frame(0.02);
+    let (ex, ey) = rt.find("mission-menu-edit").unwrap();
     rt.pointer_down(ex, ey);
     rt.pointer_up(ex, ey);
     rt.frame(0.02);
@@ -890,29 +889,35 @@ fn passive_refresh_does_not_flicker_loading_and_recovers_after_transient_first_e
         "empty passive read must not flicker a loading section"
     );
 
-    // With an existing snapshot, passive refresh keeps the snapshot without injecting a loading banner.
+    // With an existing snapshot, passive refresh keeps the expanded programming detail visible
+    // without injecting a Loading banner or a standalone bottom calendars section.
     rt.update(|s, tx| {
+        let mut keep_summary = summary("msn_keep", Status::Completed, None);
+        keep_summary.title = Some("Keep visible".into());
+        s.0.summaries.push(keep_summary);
         s.0.calendars
             .fixture_set_entries(vec![decode_calendar(calendar_json(
                 "cal_keep",
                 "Keep visible",
                 false,
-                None,
+                Some("msn_keep"),
                 None,
                 None,
             ))]);
+        s.0.select("msn_keep");
         let (cancel2, _rx2) = CancelToken::new();
         s.0.calendars.active_read = Some((2, cancel2));
         tx.instant();
     });
     rt.frame(0.02);
     let tree = rt.accessibility_json();
-    let section = find_node(&tree, "mission-calendars-section")
-        .expect("section stays visible")
+    assert!(find_node(&tree, "mission-calendars-section").is_none());
+    let detail = find_node(&tree, "mission-calendar-detail")
+        .expect("expanded programming detail stays visible")
         .to_string();
-    assert!(section.contains("Keep visible"));
+    assert!(detail.contains("Keep visible"));
     assert!(
-        !section.contains("Loading"),
+        !detail.contains("Loading"),
         "passive refresh must not flicker a Loading note over the snapshot"
     );
 
