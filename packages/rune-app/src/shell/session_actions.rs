@@ -14,7 +14,7 @@ use crate::{
     workspace,
 };
 use codenomad_client::{
-    Receiver, TryRecvError, bounded,
+    Receiver, Sender, TryRecvError, bounded,
     session_actions::{SessionFavoritesSnapshot, is_unauthorized},
 };
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
@@ -31,8 +31,10 @@ const MAX_AUTO_BYTES: usize = 16 * 1024 * 1024;
 type AutoPageFlight = (
     String,
     u64,
+    u64,
     String,
     Backend,
+    Sender<()>,
     Receiver<Result<Sessions, bool>>,
 );
 
@@ -95,6 +97,7 @@ pub(crate) struct Host {
     expanded: HashSet<String>,
     last_active_session: Option<String>,
     auto_page: Option<AutoPageFlight>,
+    auto_page_epoch: u64,
     auto_page_seen_cursors: HashSet<u64>,
     auto_page_count: usize,
     auto_page_halted: bool,
@@ -122,6 +125,7 @@ impl Host {
         self.expanded.clear();
         self.last_active_session = None;
         self.auto_page = None;
+        self.auto_page_epoch = 0;
         self.auto_page_seen_cursors.clear();
         self.auto_page_count = 0;
         self.auto_page_halted = false;
@@ -660,6 +664,10 @@ fn apply_deleted_session(
     return_focus: Option<String>,
     tx: &mut Tx,
 ) {
+    let active = workspace::active_session(s) == Some(session_id);
+    // Compute displayed order before mutating favorite/expansion state so delete fallback picks
+    // the visual neighbor rather than re-sorting the deleted favorite among non-favorites.
+    let visible = super::sidebar::visible_session_ids(s);
     s.session_actions.favorites.remove(session_id);
     s.session_actions.expanded.remove(session_id);
     if let Some((backend, project, _)) = active_scope(s) {
@@ -668,8 +676,6 @@ fn apply_deleted_session(
             .remove_session_archived_flag(&project.id, session_id);
         backend.client.remove_session_node(&project.id, session_id);
     }
-    let active = workspace::active_session(s) == Some(session_id);
-    let visible = super::sidebar::visible_session_ids(s);
     let mut fallback = None;
     let mut focus_fallback = None;
     if let Some(l) = s.screen.launcher_mut() {
@@ -688,11 +694,16 @@ fn apply_deleted_session(
         l.sessions.retain(|r| r.id != session_id);
         l.linked.rows.retain(|r| r.id != session_id);
         l.search_results.rows.retain(|r| r.id != session_id);
-        let first_remaining = l
-            .sessions
-            .first()
-            .or_else(|| l.linked.rows.first())
-            .map(|r| r.id.clone());
+        let first_remaining = visible
+            .iter()
+            .find(|id| id.as_str() != session_id)
+            .cloned()
+            .or_else(|| {
+                l.sessions
+                    .first()
+                    .or_else(|| l.linked.rows.first())
+                    .map(|r| r.id.clone())
+            });
         if active && fallback.is_none() {
             fallback = first_remaining.clone();
         }
@@ -975,66 +986,107 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         );
     }
     // SH9: non-blocking background pagination (never sets `l.pending` or locks the sidebar).
+    let current_epoch = s.screen.launcher().map_or(0, |l| l.listing_epoch);
+    if s.session_actions.auto_page_epoch != current_epoch {
+        s.session_actions.auto_page_epoch = current_epoch;
+        s.session_actions.auto_page = None;
+        s.session_actions.auto_page_halted = false;
+        s.session_actions.auto_page_seen_cursors.clear();
+        s.session_actions.auto_page_count = 0;
+    }
+
     let page_outcome = s
         .session_actions
         .auto_page
         .as_ref()
-        .map(|(_, _, _, _, rx)| rx.try_recv());
+        .map(|(_, _, _, _, _, _, rx)| rx.try_recv());
     if let Some(outcome) = page_outcome {
         match outcome {
-            Ok(Ok(page)) => {
-                if let Some((pid, gen_id, cursor, _, _)) = s.session_actions.auto_page.take() {
+            Ok(Ok(mut page)) => {
+                if let Some((pid, gen_id, epoch, cursor, _, _, _)) =
+                    s.session_actions.auto_page.take()
+                {
                     let scope_matches =
                         active_scope(s).is_some_and(|(_, p, g)| p.id == pid && g == gen_id);
+                    let selected = workspace::active_session(s).map(str::to_owned);
+                    let mut note_present = None;
                     if scope_matches
                         && let Some(l) = s.screen.launcher_mut()
+                        && l.listing_epoch == epoch
                         && l.next.as_deref() == Some(cursor.as_str())
                     {
                         let mut existing: HashSet<String> =
                             l.sessions.iter().map(|r| r.id.clone()).collect();
                         let mut bytes: usize =
                             l.sessions.iter().map(|r| r.id.len() + r.title.len()).sum();
+                        let mut hit_byte_cap = false;
+                        let mut bounded_rows = Vec::with_capacity(page.rows.len());
                         for row in page.rows {
                             let row_bytes = row.id.len() + row.title.len();
                             if bytes.saturating_add(row_bytes) > MAX_AUTO_BYTES {
-                                s.session_actions.auto_page_halted = true;
+                                hit_byte_cap = true;
                                 break;
                             }
                             if existing.insert(row.id.clone()) {
                                 bytes = bytes.saturating_add(row_bytes);
-                                l.sessions.push(row);
                             }
+                            bounded_rows.push(row);
+                        }
+                        page.rows = bounded_rows;
+                        if hit_byte_cap {
+                            page.next = None;
+                        }
+                        let listed_ids =
+                            l.apply_background_page(&cursor, page, selected.as_deref());
+                        if !l.authentication_required && !listed_ids.is_empty() {
+                            note_present = Some(listed_ids);
                         }
                         s.session_actions.auto_page_count += 1;
-                        if let Some(next) = page.next {
-                            let fp = cursor_fingerprint(&next);
-                            if s.session_actions.auto_page_seen_cursors.contains(&fp)
+                        if let Some(next) = l.next.as_deref() {
+                            let fp = cursor_fingerprint(next);
+                            if hit_byte_cap
+                                || s.session_actions.auto_page_seen_cursors.contains(&fp)
                                 || s.session_actions.auto_page_count >= MAX_AUTO_PAGES
                                 || bytes >= MAX_AUTO_BYTES
                             {
                                 l.next = None;
                                 s.session_actions.auto_page_halted = true;
-                            } else {
-                                l.next = Some(next);
                             }
+                        } else if hit_byte_cap {
+                            s.session_actions.auto_page_halted = true;
                         } else {
-                            l.next = None;
                             s.session_actions.auto_page_seen_cursors.clear();
                             s.session_actions.auto_page_count = 0;
                         }
                         changed = true;
                     }
+                    if let Some(ids) = note_present {
+                        workspace::note_restored_draft_sessions_present(s, &ids);
+                    }
                 }
             }
             Ok(Err(true)) => {
-                let backend = s.session_actions.auto_page.take().map(|(_, _, _, b, _)| b);
+                let backend = s
+                    .session_actions
+                    .auto_page
+                    .take()
+                    .map(|(_, _, _, _, b, _, _)| b);
                 s.session_actions.auto_page_halted = true;
                 unauthorized_backend = unauthorized_backend.or(backend);
                 changed = true;
             }
             Ok(Err(false)) | Err(TryRecvError::Closed) => {
-                // Keep all already-loaded rows usable; stop background paging on error.
-                s.session_actions.auto_page = None;
+                // Keep all already-loaded rows usable, surface list error + Retry, and halt auto-paging.
+                if let Some((pid, gen_id, epoch, _, _, _, _)) = s.session_actions.auto_page.take() {
+                    let scope_matches =
+                        active_scope(s).is_some_and(|(_, p, g)| p.id == pid && g == gen_id);
+                    if scope_matches
+                        && let Some(l) = s.screen.launcher_mut()
+                        && l.listing_epoch == epoch
+                    {
+                        l.error = Some("rune.list_error");
+                    }
+                }
                 s.session_actions.auto_page_halted = true;
                 changed = true;
             }
@@ -1054,7 +1106,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && !s.session_actions.auto_page_halted
         && workspace::input_ready(s)
         && let Some((backend, project, generation)) = active_scope(s)
-        && let Some((cursor, bytes)) = s.screen.launcher().and_then(|l| {
+        && let Some((cursor, bytes, epoch)) = s.screen.launcher().and_then(|l| {
             (!l.pending
                 && !l.authentication_required
                 && l.error.is_none()
@@ -1064,7 +1116,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .then(|| {
                 let cursor = l.next.clone()?;
                 let bytes: usize = l.sessions.iter().map(|r| r.id.len() + r.title.len()).sum();
-                Some((cursor, bytes))
+                Some((cursor, bytes, l.listing_epoch))
             })
             .flatten()
         })
@@ -1080,19 +1132,32 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.session_actions.auto_page_halted = true;
         } else {
             let (done_tx, done_rx) = bounded(1);
+            let (cancel_tx, cancel_rx) = bounded(1);
             let req_backend = backend.clone();
             let req_project = project.clone();
             let req_cursor = cursor.clone();
+            let reads = s.reads.clone();
             let wake = s.wake.clone();
             platform::spawn(async move {
-                let result = req_backend
-                    .sessions(&req_project, Some(&req_cursor))
-                    .await
-                    .map_err(|err| is_unauthorized(err.as_ref()));
-                let _ = done_tx.send(result).await;
-                wake();
+                let work = async {
+                    let _permit = reads.background(&cancel_rx).await?;
+                    Some(
+                        req_backend
+                            .sessions(&req_project, Some(&req_cursor))
+                            .await
+                            .map_err(|err| is_unauthorized(err.as_ref())),
+                    )
+                };
+                if let Some(Some(result)) =
+                    codenomad_client::runtime::until_closed(&done_tx, work).await
+                {
+                    let _ = done_tx.send(result).await;
+                    wake();
+                }
             });
-            s.session_actions.auto_page = Some((project.id, generation, cursor, backend, done_rx));
+            s.session_actions.auto_page = Some((
+                project.id, generation, epoch, cursor, backend, cancel_tx, done_rx,
+            ));
             changed = true;
         }
     }

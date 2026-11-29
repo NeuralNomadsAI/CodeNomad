@@ -2530,18 +2530,21 @@ mod visual_parity_tests {
                 },
             );
             workspace::new_tab(s, tx);
-            workspace::opened(
-                s,
-                &crate::catalog::Project {
-                    id: "temp-proj".into(),
-                    path: "/tmp/codenomad-temp-2026-11-28".into(),
-                    temporary: true,
-                },
-            );
+            let temp_proj = crate::catalog::Project {
+                id: "temp-proj".into(),
+                path: "/tmp/codenomad-temp-2026-11-28".into(),
+                temporary: true,
+            };
+            workspace::opened(s, &temp_proj);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.project = Some(temp_proj);
+            }
         });
         settle(&mut rt);
 
-        // SH10: on Windows native desktop, exact 5 Solid menus without redundant app-title text.
+        // SH10: on Windows native desktop, exact 5 Solid menus without redundant app-title text,
+        // and Edit menu preserves composer focus, enables Cut/Copy/Paste/Select All, and never
+        // mutates composer draft when another input outside the composer is focused.
         if cfg!(target_os = "windows") {
             assert!(
                 rt.find("app-title").is_none(),
@@ -2559,6 +2562,76 @@ mod visual_parity_tests {
                     "SH10 Windows menu bar must expose {key}"
                 );
             }
+
+            // Switch to chat view so the composer is mounted, focus it, select "hello", and
+            // click Edit: preserve_focus_on_press keeps focus in the composer so Cut/Copy/Paste/
+            // Select All are enabled and Cut removes "hello".
+            rt.update(|s, _| s.show_chat());
+            settle(&mut rt);
+            assert!(
+                rt.find("composer").is_some(),
+                "SH10 test requires composer to be mounted"
+            );
+            rt.update(|s, tx| {
+                s.draft = rune::edit::TextEdit::new("hello world");
+                s.draft.set_selection(0, 5);
+                tx.focus("composer", false);
+            });
+            settle(&mut rt);
+            click(&mut rt, "window.menu.edit");
+            let edit_menu = rt.popup_menu().expect("SH10 Edit popup menu must open");
+            assert_eq!(
+                edit_menu.find("cut").map(|item| item.is_enabled()),
+                Some(true),
+                "SH10 Edit Cut must be enabled when composer text is selected"
+            );
+            assert_eq!(
+                edit_menu.find("copy").map(|item| item.is_enabled()),
+                Some(true),
+                "SH10 Edit Copy must be enabled when composer text is selected"
+            );
+            assert_eq!(
+                edit_menu.find("paste").map(|item| item.is_enabled()),
+                Some(true),
+                "SH10 Edit Paste must be enabled when composer is focused"
+            );
+            assert_eq!(
+                edit_menu.find("select-all").map(|item| item.is_enabled()),
+                Some(true),
+                "SH10 Edit Select All must be enabled when composer has text"
+            );
+            rt.resolve_popup(Some("cut")).unwrap();
+            settle(&mut rt);
+            assert_eq!(
+                rt.state.draft.text, " world",
+                "SH10 Edit Cut must remove selected composer text via TextEdit"
+            );
+
+            // Opening Edit while a non-composer input (sidebar search, whose inner kit field is
+            // also keyed "input") is focused must keep composer Edit actions disabled and never
+            // mutate `s.draft`.
+            click(&mut rt, "session-search-toggle");
+            settle(&mut rt);
+            rt.update(|s, tx| {
+                s.draft.set_selection(0, s.draft.text.len());
+                tx.focus("session-search", false);
+            });
+            settle(&mut rt);
+            click(&mut rt, "window.menu.edit");
+            let other_menu = rt.popup_menu().expect("SH10 Edit popup menu must open");
+            for id in ["cut", "copy", "paste", "select-all"] {
+                assert_eq!(
+                    other_menu.find(id).map(|item| item.is_enabled()),
+                    Some(false),
+                    "SH10 Edit {id} must stay disabled outside composer focus"
+                );
+            }
+            rt.resolve_popup(None).unwrap();
+            settle(&mut rt);
+            assert_eq!(
+                rt.state.draft.text, " world",
+                "SH10 Edit menu outside composer must not mutate composer draft"
+            );
         }
 
         // SH11: temporary workspace tab displays Temporary label (with hourglass icon in theme).
@@ -2567,5 +2640,201 @@ mod visual_parity_tests {
             tree.contains("Temporary"),
             "SH11 temporary workspace tab must display localized Temporary label: {tree}"
         );
+    }
+
+    #[test]
+    fn shell_real_bench_sh9_page_error_retry_and_refresh_reset() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let fail_page2 = Arc::new(AtomicBool::new(true));
+        let fail_page2_srv = fail_page2.clone();
+        let page2_hits = Arc::new(AtomicUsize::new(0));
+        let page2_hits_srv = page2_hits.clone();
+
+        let worker = thread::spawn(move || {
+            while !stop_srv.load(Ordering::Relaxed) {
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let req_line = head.lines().next().unwrap_or("");
+                let (status, payload) = if req_line.contains("/session-favorites") {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&serde_json::json!({
+                            "source": "srv",
+                            "revision": 1,
+                            "records": {}
+                        }))
+                        .unwrap(),
+                    )
+                } else if req_line.contains("/worktrees") {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&serde_json::json!({ "worktrees": [] })).unwrap(),
+                    )
+                } else if req_line.contains("cursor=page2") {
+                    page2_hits_srv.fetch_add(1, Ordering::Relaxed);
+                    if fail_page2_srv.load(Ordering::Relaxed) {
+                        ("500 Internal Server Error", b"{}".to_vec())
+                    } else {
+                        (
+                            "200 OK",
+                            serde_json::to_vec(&serde_json::json!({
+                                "data": [
+                                    {
+                                        "id": "root-2",
+                                        "title": "Recovered Page 2",
+                                        "parentID": null,
+                                        "location": { "directory": "/repo" },
+                                        "time": { "created": 100, "updated": 100 }
+                                    }
+                                ],
+                                "cursor": { "next": null }
+                            }))
+                            .unwrap(),
+                        )
+                    }
+                } else {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&serde_json::json!({
+                            "data": [
+                                {
+                                    "id": "root-1",
+                                    "title": "Page 1 Root",
+                                    "parentID": null,
+                                    "location": { "directory": "/repo" },
+                                    "time": { "created": 300, "updated": 300 }
+                                }
+                            ],
+                            "cursor": { "next": "page2" }
+                        }))
+                        .unwrap(),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&payload);
+            }
+        });
+
+        let mut s = ready_project_state();
+        let backend = crate::backend::Backend::unauthenticated(&addr).unwrap();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend);
+            l.sessions.clear();
+        }
+        let full_english =
+            |s: &State, cx: &mut Cx<State>| strings::with_locale("en", || crate::view(s, cx));
+        let mut rt = Runtime::new(s, full_english, (1280.0, 800.0), Env::new(false, 1.0));
+        rt.update(|s, _| crate::launcher::list(s, false));
+
+        // 1. Page 2 fails with 500: page 1 stays intact, error + Retry appear, no spin loop.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt.update(|s, tx| {
+                let _ = crate::launcher::poll(s, tx);
+                let _ = crate::shell::session_actions::poll(s, tx);
+            });
+            settle(&mut rt);
+            if rt
+                .state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.error.is_some())
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            rt.find("session-row-root-1").is_some(),
+            "SH9 page 2 error must preserve already-loaded page 1 rows"
+        );
+        assert_eq!(
+            rt.state.screen.launcher().and_then(|l| l.error),
+            Some("rune.list_error"),
+            "SH9 page 2 error must expose rune.list_error"
+        );
+        assert!(
+            rt.find("refresh-sessions").is_some(),
+            "SH9 page 2 error must expose Retry button"
+        );
+        assert_eq!(page2_hits.load(Ordering::Relaxed), 1);
+
+        // 2. Recover page 2 and click Retry: listing_epoch resets halt/seen_cursors and loads page 2.
+        fail_page2.store(false, Ordering::Relaxed);
+        click(&mut rt, "refresh-sessions");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt.update(|s, tx| {
+                let _ = crate::launcher::poll(s, tx);
+                let _ = crate::shell::session_actions::poll(s, tx);
+            });
+            settle(&mut rt);
+            if rt.find("session-row-root-2").is_some()
+                && !crate::shell::session_actions::is_auto_paging(&rt.state)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            rt.find("session-row-root-1").is_some() && rt.find("session-row-root-2").is_some(),
+            "SH9 Retry after page 2 error must recover both pages"
+        );
+        assert_eq!(rt.state.screen.launcher().and_then(|l| l.error), None);
+        assert_eq!(page2_hits.load(Ordering::Relaxed), 2);
+
+        // 3. Explicit page-1 refresh after paging must reset seen_cursors and load page 2 again.
+        rt.update(|s, _| crate::launcher::list(s, false));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt.update(|s, tx| {
+                let _ = crate::launcher::poll(s, tx);
+                let _ = crate::shell::session_actions::poll(s, tx);
+            });
+            settle(&mut rt);
+            if page2_hits.load(Ordering::Relaxed) >= 3
+                && rt.find("session-row-root-2").is_some()
+                && !crate::shell::session_actions::is_auto_paging(&rt.state)
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            rt.find("session-row-root-1").is_some() && rt.find("session-row-root-2").is_some(),
+            "SH9 refresh must not falsely trigger cursor cycle guard on page 2"
+        );
+        assert_eq!(page2_hits.load(Ordering::Relaxed), 3);
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = worker.join();
     }
 }

@@ -121,9 +121,9 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                             ("close", "window.menu.native.closeWindow", true, false),
                         ],
                         Menu::Edit => {
-                            let composer_focused = !s.screen.is_launcher()
-                                && !s.composer.editing_locked()
-                                && tx.focused() == Some("input");
+                            let composer_focused = s.composer_active()
+                                && !s.composer_editing_locked()
+                                && tx.focus_within("composer");
                             let has_selection = composer_focused && !s.draft.selected().is_empty();
                             let has_text = composer_focused && !s.draft.text.is_empty();
                             vec![
@@ -190,51 +190,10 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                             Some("open-folder") if s.current_scope(&scope) => {
                                 crate::launcher::browse(s, tx);
                             }
-                            Some("copy")
-                                if s.current_scope(&scope) && tx.focused() == Some("input") =>
+                            Some(action @ ("copy" | "cut" | "paste" | "select-all"))
+                                if s.current_scope(&scope) && tx.focus_within("composer") =>
                             {
-                                let selected = s.draft.selected();
-                                if !selected.is_empty() {
-                                    tx.copy(selected.to_owned());
-                                }
-                            }
-                            Some("cut")
-                                if s.current_scope(&scope)
-                                    && !s.composer.editing_locked()
-                                    && tx.focused() == Some("input") =>
-                            {
-                                let selected = s.draft.selected();
-                                if !selected.is_empty() {
-                                    tx.copy(selected.to_owned());
-                                    s.draft.insert("");
-                                    tx.instant();
-                                }
-                            }
-                            Some("paste")
-                                if s.current_scope(&scope)
-                                    && !s.composer.editing_locked()
-                                    && tx.focused() == Some("input") =>
-                            {
-                                let paste_scope = scope.clone();
-                                tx.read_clipboard(move |s: &mut State, content, tx| {
-                                    if !s.current_scope(&paste_scope)
-                                        || s.screen.is_launcher()
-                                        || s.composer.editing_locked()
-                                        || tx.focused() != Some("input")
-                                    {
-                                        return;
-                                    }
-                                    if !content.text().is_empty() {
-                                        s.draft.paste(content.text());
-                                        tx.instant();
-                                    }
-                                });
-                            }
-                            Some("select-all")
-                                if s.current_scope(&scope) && tx.focused() == Some("input") =>
-                            {
-                                let len = s.draft.text.len();
-                                s.draft.set_selection(0, len);
+                                crate::composer::clipboard::apply_edit_action(s, action, tx);
                                 tx.instant();
                             }
                             Some("palette") if s.current_scope(&scope) => {

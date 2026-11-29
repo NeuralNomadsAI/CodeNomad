@@ -21,6 +21,7 @@ impl Launcher {
         self.listed_sessions = page.rows.iter().map(|row| row.id.clone()).collect();
         self.next = None;
         self.consumed_cursors.clear();
+        self.listing_epoch = self.listing_epoch.wrapping_add(1);
         // The first folder page cannot decide which linked sessions disappeared.
         self.apply_passive_listing(page, selected, false, false, false);
     }
@@ -90,6 +91,7 @@ impl Launcher {
             self.listed_sessions = listed;
             self.next = page.next;
             self.consumed_cursors.clear();
+            self.listing_epoch = self.listing_epoch.wrapping_add(1);
         }
         if complete && includes_linked {
             self.linked.replace_with_authoritative();
@@ -115,6 +117,7 @@ impl Launcher {
             );
         } else {
             self.consumed_cursors.clear();
+            self.listing_epoch = self.listing_epoch.wrapping_add(1);
             if self.creation_uncertain_linked.is_none() {
                 self.creation_uncertain = false;
             }
@@ -130,6 +133,21 @@ impl Launcher {
         }
         self.visits.observe_listing(&self.listed_sessions);
         self.next = page.next;
+    }
+
+    pub(crate) fn apply_background_page(
+        &mut self,
+        cursor: &str,
+        page: Sessions,
+        selected: Option<&str>,
+    ) -> HashSet<String> {
+        let listed_ids: HashSet<String> = page.rows.iter().map(|row| row.id.clone()).collect();
+        self.consume_cursor(cursor);
+        self.apply_listing(page, true, selected);
+        if self.next.is_none() {
+            self.check_omitted_visits();
+        }
+        listed_ids
     }
 
     pub(super) fn listed_visits_not_seen(&self) -> Vec<String> {

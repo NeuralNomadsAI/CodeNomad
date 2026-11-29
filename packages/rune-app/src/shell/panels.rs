@@ -637,6 +637,8 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
         show_center_title.then(|| shell::panel_title(title).key("chat-title").role("heading"));
     let status_pill = header_status_pill(s);
     let retry = connection_retry(s);
+    let compact_actions =
+        row_budget > 0.0 && (row_budget < 220.0 || (retry.is_some() && row_budget < 270.0));
     let mut actions = Vec::with_capacity(10);
     if let Some(meter) = meter {
         actions.push(meter);
@@ -663,7 +665,9 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
     if let Some(search) = crate::timeline::search::trigger(s) {
         actions.push(search);
     }
-    if let Some(filters) = crate::settings::transcript_filters::header_trigger(s, touch) {
+    if !compact_actions
+        && let Some(filters) = crate::settings::transcript_filters::header_trigger(s, touch)
+    {
         actions.push(filters);
     }
     actions.push(crate::files::view::toggle(s));

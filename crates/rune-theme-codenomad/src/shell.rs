@@ -202,6 +202,7 @@ pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx)
         .control_size(ControlSize::Small)
         .on_press_tx(move |s, tx| press(s, tx))
         .build(&kit(layout::dark()))
+        .preserve_focus_on_press(true)
         .on_key(enter_action(activate))
 }
 
