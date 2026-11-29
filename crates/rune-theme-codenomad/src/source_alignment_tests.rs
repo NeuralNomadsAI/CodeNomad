@@ -58,8 +58,37 @@ fn unified_markdown_style_matches_solid_values() {
             "markdown code blocks must stay square: {debug}"
         );
         assert!(
-            debug.contains("strong_weight: 600.0"),
-            "strong_weight must stay 600.0 until upstream rune-kit exposes strong_color: {debug}"
+            debug.contains("strong_weight: 400.0"),
+            "strong_weight must match Solid --font-weight-regular (400): {debug}"
+        );
+        assert!(
+            debug.contains(&format!(
+                "strong_color: Some({:?})",
+                t.color("message-assistant-border")
+            )),
+            "strong_color must match Solid --message-assistant-border: {debug}"
+        );
+        assert!(
+            debug.contains(&format!(
+                "heading_color: Some({:?})",
+                t.color("text-primary")
+            )),
+            "heading_color must match Solid --text-primary: {debug}"
+        );
+        let user_debug = markdown::with_prose_accent(markdown::ProseAccent::User, || {
+            format!("{:?}", markdown::prose_style(&k, dark, true))
+        });
+        assert!(
+            user_debug.contains("strong_weight: 400.0")
+                && user_debug.contains(&format!(
+                    "strong_color: Some({:?})",
+                    t.color("message-user-border")
+                ))
+                && user_debug.contains(&format!(
+                    "heading_color: Some({:?})",
+                    t.color("message-user-border")
+                )),
+            "user prose must use --message-user-border for strong_color and heading_color: {user_debug}"
         );
         assert!(
             debug.contains("paragraph_margin: [0.0, 16.0]"),
@@ -105,12 +134,15 @@ fn unified_markdown_style_matches_solid_values() {
         );
 
         let quote_fill = t.color("surface-muted");
+        let primary_ink = t.color("text-primary");
+        let user_ink = t.color("message-user-border");
+        const HEADINGS_MD: &str = "# H1\n\n## H2\n\n### H3\n\n#### H4\n\n##### H5\n\n###### H6";
         let mut prose_rt = Runtime::new(
             (),
             |_, cx| {
                 layout::render(cx, |_| {
                     markdown::prose::<()>(
-                        "> Quoted line\n\n```rust\nlet x = 1;\n```",
+                        &format!("{HEADINGS_MD}\n\n> Quoted line\n\n```rust\nlet x = 1;\n```"),
                         false,
                         false,
                         true,
@@ -125,14 +157,65 @@ fn unified_markdown_style_matches_solid_values() {
                     .w(480.0)
                 })
             },
-            (520.0, 320.0),
+            (520.0, 640.0),
             Env::new(dark, 1.0),
         );
         prose_rt.frame(0.0);
+        let prose_els = prose_rt.elements();
         assert!(
-            prose_rt.elements().iter().any(|n| n.fill == quote_fill),
+            prose_els.iter().any(|n| n.fill == quote_fill),
             "prose blockquote must paint surface-muted fill"
         );
+        for heading in ["H1", "H2", "H3", "H4", "H5", "H6"] {
+            let node = prose_els
+                .iter()
+                .find(|n| n.role == "heading" && n.text.as_deref() == Some(heading))
+                .unwrap_or_else(|| panic!("missing assistant heading '{heading}'"));
+            assert_eq!(
+                node.text_color,
+                Some(primary_ink),
+                "assistant heading '{heading}' must use text-primary"
+            );
+        }
+
+        let mut user_rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    markdown::with_prose_accent(markdown::ProseAccent::User, || {
+                        markdown::prose::<()>(
+                            &format!("{HEADINGS_MD}\n\nPlain **Lead**"),
+                            false,
+                            false,
+                            true,
+                            None,
+                            |_, _, _| {},
+                            |_, _, _, _| {},
+                            |_| None,
+                            |_, _| false,
+                            |body, _| body,
+                            |body, _| body,
+                        )
+                    })
+                    .w(480.0)
+                })
+            },
+            (520.0, 480.0),
+            Env::new(dark, 1.0),
+        );
+        user_rt.frame(0.0);
+        let user_els = user_rt.elements();
+        for heading in ["H1", "H2", "H3", "H4", "H5", "H6"] {
+            let node = user_els
+                .iter()
+                .find(|n| n.role == "heading" && n.text.as_deref() == Some(heading))
+                .unwrap_or_else(|| panic!("missing user heading '{heading}'"));
+            assert_eq!(
+                node.text_color,
+                Some(user_ink),
+                "user heading '{heading}' must use message-user-border"
+            );
+        }
 
         let mut reader_rt = Runtime::new(
             (),
@@ -141,7 +224,7 @@ fn unified_markdown_style_matches_solid_values() {
                     let is_dark = layout::dark();
                     document_reader::markdown::<()>(
                         is_dark,
-                        "> Reader quote\n\n```rust\nlet x = 1;\n```",
+                        &format!("{HEADINGS_MD}\n\n> Reader quote\n\n```rust\nlet x = 1;\n```"),
                         "Diagram",
                         |_, _, _| {},
                         |_, _| false,
@@ -158,19 +241,31 @@ fn unified_markdown_style_matches_solid_values() {
                     .w(480.0)
                 })
             },
-            (520.0, 320.0),
+            (520.0, 640.0),
             Env::new(dark, 1.0),
         );
         reader_rt.frame(0.0);
+        let reader_els = reader_rt.elements();
         assert!(
-            reader_rt.elements().iter().any(|n| n.fill == quote_fill),
+            reader_els.iter().any(|n| n.fill == quote_fill),
             "document_reader blockquote must paint surface-muted fill"
         );
         let inset_fill = t.color("surface-inset");
         assert!(
-            reader_rt.elements().iter().any(|n| n.fill == inset_fill),
+            reader_els.iter().any(|n| n.fill == inset_fill),
             "document_reader code block must paint surface-inset fill"
         );
+        for heading in ["H1", "H2", "H3", "H4", "H5", "H6"] {
+            let node = reader_els
+                .iter()
+                .find(|n| n.role == "heading" && n.text.as_deref() == Some(heading))
+                .unwrap_or_else(|| panic!("missing document_reader heading '{heading}'"));
+            assert_eq!(
+                node.text_color,
+                Some(primary_ink),
+                "document_reader heading '{heading}' must use text-primary"
+            );
+        }
     }
 }
 

@@ -311,7 +311,7 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
         "close-session": [{"key": "Dead"}],
         "close-instance": [{"key": utf16_41}],
         "instance-prev": [{"key": "F8"}, {"key": "f8"}, {"key": "A+B"}],
-        "instance-next": [{"key": "BrowserBack"}],
+        "instance-next": [{"key": "BrowserFavorites"}],
         "session-prev": [{"key": utf16_40}],
         "new-instance": [],
     }));

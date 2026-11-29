@@ -225,7 +225,8 @@ fn codenomad_markdown_headings(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownS
             .heading_font(1, heading("readerHeading1"))
             .heading_font(2, heading("readerHeading2"))
             .heading_font(3, heading("readerHeading3"))
-            .heading_font(4, heading("readerHeading4")),
+            .heading_font(4, heading("readerHeading4"))
+            .heading_color(t.color("text-primary")),
     )
 }
 
@@ -292,10 +293,8 @@ fn codenomad_markdown_links(
     let t = tokens(dark);
     Box::new(
         (*style)
-            // Keep strong text semibold (600) until upstream rune-kit exposes
-            // MarkdownStyle::strong_color (https://github.com/anomalyco/rune/issues/2772);
-            // dropping to 400 without accent color makes bold text indistinguishable from body.
-            .strong_weight(t.number("font-weight-semibold").px())
+            .strong_weight(t.number("font-weight-regular").px())
+            .strong_color(t.color("message-assistant-border"))
             .link(t.color("accent-primary"))
             .link_hover(t.color("accent-hover"))
             .link_underline(rune::Color::TRANSPARENT)
@@ -333,8 +332,15 @@ pub(crate) fn blockquote_frame(
 }
 
 #[inline(never)]
-fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
-    codenomad_markdown_style(kit, dark, rune::Color::TRANSPARENT, highlight)
+pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
+    let style = codenomad_markdown_style(kit, dark, rune::Color::TRANSPARENT, highlight);
+    match PROSE_ACCENT.with(std::cell::Cell::get) {
+        ProseAccent::Assistant => style,
+        ProseAccent::User => {
+            let user = tokens(dark).color("message-user-border");
+            Box::new((*style).strong_color(user).heading_color(user))
+        }
+    }
 }
 
 type ProseHighlights = (
@@ -354,8 +360,8 @@ thread_local! {
         const { std::cell::Cell::new(ProseAccent::Assistant) };
 }
 
-/// Scope the `--markdown-accent` token (`message-assistant-border` vs `message-user-border`)
-/// used for Markdown `**strong**` spans during prose construction.
+/// Scope the `--markdown-accent` and `--markdown-heading-color` tokens used for Markdown
+/// `**strong**` spans and headings during prose construction.
 pub fn with_prose_accent<T>(accent: ProseAccent, f: impl FnOnce() -> T) -> T {
     PROSE_ACCENT.with(|slot| {
         let prev = slot.replace(accent);
@@ -370,51 +376,6 @@ pub fn with_prose_accent<T>(accent: ProseAccent, f: impl FnOnce() -> T) -> T {
     })
 }
 
-fn prose_accent_token() -> &'static str {
-    match PROSE_ACCENT.with(std::cell::Cell::get) {
-        ProseAccent::Assistant => "message-assistant-border",
-        ProseAccent::User => "message-user-border",
-    }
-}
-
-fn strong_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
-    if !source.contains('*') && !source.contains('_') {
-        return Vec::new();
-    }
-    let options =
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    let mut ranges = Vec::new();
-    let mut strong_depth = 0usize;
-    let mut link_depth = 0usize;
-    let mut code_block_depth = 0usize;
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Strong) => strong_depth += 1,
-            Event::End(pulldown_cmark::TagEnd::Strong) => {
-                strong_depth = strong_depth.saturating_sub(1);
-            }
-            Event::Start(Tag::Link { .. }) => link_depth += 1,
-            Event::End(pulldown_cmark::TagEnd::Link) => {
-                link_depth = link_depth.saturating_sub(1);
-            }
-            Event::Start(Tag::CodeBlock(_)) => code_block_depth += 1,
-            Event::End(pulldown_cmark::TagEnd::CodeBlock) => {
-                code_block_depth = code_block_depth.saturating_sub(1);
-            }
-            Event::Text(_)
-                if strong_depth > 0
-                    && link_depth == 0
-                    && code_block_depth == 0
-                    && !range.is_empty() =>
-            {
-                ranges.push(range);
-            }
-            _ => {}
-        }
-    }
-    ranges
-}
-
 #[inline(never)]
 fn prose_highlights(
     source: &str,
@@ -422,20 +383,11 @@ fn prose_highlights(
     query: Option<crate::timeline::search::Query<'_>>,
     image_search_text: &dyn Fn(&str) -> ImageSearch,
 ) -> ProseHighlights {
+    let Some(q) = query else {
+        return (Vec::new(), None);
+    };
     let t = tokens(dark);
     let mut matches = Vec::new();
-    let strong = strong_ranges(source);
-    if !strong.is_empty() {
-        matches.push((
-            strong,
-            rune_kit::markdown::Highlight::new()
-                .bg(rune::Color::TRANSPARENT)
-                .fg(t.color(prose_accent_token())),
-        ));
-    }
-    let Some(q) = query else {
-        return (matches, None);
-    };
     let (ranges, first_image, _) = prose_ranges_with_images(source, q, 512, image_search_text);
     let active_image = if q.active
         && first_image.is_some()
@@ -1365,34 +1317,62 @@ pub(crate) fn code_body(body: El, wrap: bool) -> El {
 
 #[cfg(test)]
 #[test]
-fn strong_ranges_match_accent_spans_and_skip_links_and_code() {
+fn prose_accent_scopes_markdown_style_colors_without_synthetic_highlights() {
     let source = "Plain **Lead** and [**Linked**](https://example.test) and `**code**`.\n\n```\n**fence**\n```";
-    let slices: Vec<&str> = strong_ranges(source)
-        .into_iter()
-        .map(|r| &source[r])
-        .collect();
-    assert_eq!(slices, vec!["Lead"]);
-    let t = tokens(true);
-    let (assistant, _) = prose_highlights(source, true, None, &|_| ImageSearch::Inline);
-    assert_eq!(assistant.len(), 1);
-    assert_eq!(assistant[0].0.len(), 1);
-    assert_eq!(
-        assistant[0].1,
-        rune_kit::markdown::Highlight::new()
-            .bg(rune::Color::TRANSPARENT)
-            .fg(t.color("message-assistant-border"))
-    );
-    let (user, _) = with_prose_accent(ProseAccent::User, || {
-        prose_highlights(source, true, None, &|_| ImageSearch::Inline)
-    });
-    assert_eq!(user.len(), 1);
-    assert_eq!(
-        user[0].1,
-        rune_kit::markdown::Highlight::new()
-            .bg(rune::Color::TRANSPARENT)
-            .fg(t.color("message-user-border"))
-    );
-    assert_eq!(prose_accent_token(), "message-assistant-border");
+    for dark in [false, true] {
+        let k = kit(dark);
+        let t = tokens(dark);
+        let assistant_style = format!("{:?}", prose_style(&k, dark, true));
+        assert!(
+            assistant_style.contains("strong_weight: 400.0"),
+            "assistant strong_weight must match Solid font-weight-regular: {assistant_style}"
+        );
+        assert!(
+            assistant_style.contains(&format!(
+                "strong_color: Some({:?})",
+                t.color("message-assistant-border")
+            )),
+            "assistant strong_color must match message-assistant-border: {assistant_style}"
+        );
+        assert!(
+            assistant_style.contains(&format!(
+                "heading_color: Some({:?})",
+                t.color("text-primary")
+            )),
+            "assistant heading_color must match text-primary: {assistant_style}"
+        );
+
+        let user_style = with_prose_accent(ProseAccent::User, || {
+            format!("{:?}", prose_style(&k, dark, true))
+        });
+        assert!(
+            user_style.contains("strong_weight: 400.0"),
+            "user strong_weight must match Solid font-weight-regular: {user_style}"
+        );
+        assert!(
+            user_style.contains(&format!(
+                "strong_color: Some({:?})",
+                t.color("message-user-border")
+            )),
+            "user strong_color must match message-user-border: {user_style}"
+        );
+        assert!(
+            user_style.contains(&format!(
+                "heading_color: Some({:?})",
+                t.color("message-user-border")
+            )),
+            "user heading_color must match message-user-border: {user_style}"
+        );
+
+        assert_eq!(
+            PROSE_ACCENT.with(std::cell::Cell::get),
+            ProseAccent::Assistant
+        );
+        let (highlights, active_image) =
+            prose_highlights(source, dark, None, &|_| ImageSearch::Inline);
+        assert!(highlights.is_empty());
+        assert_eq!(active_image, None);
+    }
 }
 
 #[cfg(test)]
