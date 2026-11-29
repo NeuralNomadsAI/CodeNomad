@@ -1,6 +1,6 @@
 use super::graph::{
-    MAX_INLINE_DEPENDENCIES, RailLayout, build_rail_layout, classify_node_state, omitted_text,
-    task_actor_activity,
+    GraphNodeState, MAX_INLINE_DEPENDENCIES, RailLayout, build_rail_layout, classify_row_state,
+    omitted_text,
 };
 #[cfg(test)]
 use super::observation::Observation;
@@ -9,14 +9,14 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::MapHeader;
 use codenomad_client::{
     history::valid_id,
-    missions::{ActorState, ReportOutcome, Task, TaskStatus},
+    missions::{ActorState, ReportOutcome, Task},
 };
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
     TextRole, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
-    missions::{self as mtheme, Glyph, StatusTone},
+    missions::{self as mtheme, StatusTone},
 };
 use std::{
     borrow::Cow,
@@ -54,51 +54,6 @@ pub(super) fn task_conversation(
 
 pub(super) type TaskOpen<S> = Rc<dyn Fn(&mut S, String, String, &mut Tx)>;
 pub(super) type ToggleExpand<S> = Rc<dyn Fn(&mut S, String, &mut Tx)>;
-
-pub(super) fn task_status_meta(status: TaskStatus) -> (&'static str, &'static Glyph, StatusTone) {
-    match status {
-        TaskStatus::Blocked => (
-            t("missions.control.task.status.blocked"),
-            &mtheme::LOCK,
-            StatusTone::Neutral,
-        ),
-        TaskStatus::Ready => (
-            t("missions.control.task.status.ready"),
-            &mtheme::CIRCLE_DOT,
-            StatusTone::Prepared,
-        ),
-        TaskStatus::Dispatching => (
-            t("missions.control.task.status.dispatching"),
-            &mtheme::PLAY,
-            StatusTone::Running,
-        ),
-        TaskStatus::Queued => (
-            t("missions.control.task.status.queued"),
-            &mtheme::PLAY,
-            StatusTone::Running,
-        ),
-        TaskStatus::Completed => (
-            t("missions.control.task.status.completed"),
-            &mtheme::CHECK_CIRCLE,
-            StatusTone::Completed,
-        ),
-        TaskStatus::NeedsInput => (
-            t("missions.control.task.status.needs-input"),
-            &mtheme::ALERT_CIRCLE,
-            StatusTone::Blocked,
-        ),
-        TaskStatus::Failed => (
-            t("missions.control.task.status.failed"),
-            &mtheme::X_CIRCLE,
-            StatusTone::Failed,
-        ),
-        TaskStatus::Withdrawn => (
-            t("missions.control.task.status.superseded"),
-            &mtheme::SLASH_CIRCLE,
-            StatusTone::Stopped,
-        ),
-    }
-}
 
 pub(super) fn role_label(role: &str) -> Cow<'static, str> {
     if role.is_empty() {
@@ -237,7 +192,7 @@ impl TaskRows {
         actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
     ) -> El {
         let language = locale();
-        let rtl = language == "he";
+        let rtl = catalogue::direction(language) == "rtl";
         // Keep ordinary task pages (<= 60 rows) in a direct flow column so intrinsic
         // row heights never collide with sibling mission rows inside the shared panel
         // scroller; keep virtual_rows for oversized plans (e.g. 2,400 tasks).
@@ -318,10 +273,20 @@ impl TaskRows {
         rtl: bool,
     ) -> El {
         let title = title(task);
-        let observed = actor_states.and_then(|(coordinator, map)| {
-            task_actor_activity(task, coordinator, Some(map.as_ref()))
-        });
-        let (state, glyph, tone) = classify_node_state(task, observed).meta();
+        let coordinator = actor_states.map_or("", |(coordinator, _)| coordinator.as_str());
+        let activities = actor_states.map(|(_, map)| map.as_ref());
+        let conversation = action
+            .as_ref()
+            .map(|(session_id, _)| session_id.as_str())
+            .or_else(|| {
+                task.report()
+                    .map(|report| report.session_id.as_str())
+                    .filter(|id| *id != coordinator && valid_id(id))
+            });
+        // Rune's missions panel does not yet receive workspace question sets from shell/agent;
+        // pass `asked = false` until mission question routing is wired into `Panel`.
+        let node_state = classify_row_state(task, coordinator, activities, conversation, false);
+        let meta = node_state.meta();
         let active = on_open.is_some() && open_task_id == Some(task.id.as_str());
         let role = role_label(task.role());
         let role_opt = (!role.is_empty()).then_some(role.as_ref());
@@ -387,38 +352,43 @@ impl TaskRows {
             );
         }
         let lang = locale();
-        let blocked_by = (!task.blocked_by.is_empty()).then(|| {
-            let mut shown = Vec::new();
-            let mut seen = HashSet::new();
-            let mut extra = 0usize;
-            for key in &task.blocked_by {
-                if !seen.insert(key.as_str()) {
-                    continue;
-                }
-                if shown.len() < MAX_INLINE_DEPENDENCIES {
+        let blocked_by = (!task.blocked_by.is_empty())
+            .then(|| {
+                let mut shown = Vec::new();
+                let mut seen = HashSet::new();
+                let mut extra = 0usize;
+                for key in &task.blocked_by {
+                    if !seen.insert(key.as_str()) {
+                        continue;
+                    }
                     let name = self.title(key);
-                    shown.push(if name.is_empty() { key.as_str() } else { name });
-                } else {
-                    extra += 1;
+                    if name.is_empty() {
+                        continue;
+                    }
+                    if shown.len() < MAX_INLINE_DEPENDENCIES {
+                        shown.push(name);
+                    } else {
+                        extra += 1;
+                    }
                 }
-            }
-            let mut summary = catalogue::format(
-                lang,
-                "missions.control.task.blockedBy",
-                &[("tasks", shown.join(", ").as_str())],
-            );
-            if extra > 0
-                && let Some(more) = omitted_text(lang, extra, 0)
-            {
-                summary.push_str(" · ");
-                summary.push_str(&more);
-            }
-            summary
-        });
+                if shown.is_empty() {
+                    return None;
+                }
+                let mut joined = shown.join(", ");
+                if extra > 0 {
+                    joined.push_str(&format!(" +{extra}"));
+                }
+                Some(catalogue::format(
+                    lang,
+                    "missions.control.task.blockedBy",
+                    &[("tasks", joined.as_str())],
+                ))
+            })
+            .flatten();
         let (omitted_deps, omitted_dependents) = self.rail.omitted_counts(index);
         let description = match omitted_text(lang, omitted_deps, omitted_dependents) {
-            Some(note) => format!("{state} · {note}"),
-            None => state.to_owned(),
+            Some(note) => format!("{} · {note}", meta.label),
+            None => meta.label.to_owned(),
         };
         let rail = self.rail.row(index).map(|row_rail| {
             mtheme::task_rail_gutter(format!("mission-task-rail-{}", task.id), row_rail, rtl)
@@ -452,11 +422,12 @@ impl TaskRows {
         });
         mtheme::task_card(
             active,
-            task.status == TaskStatus::Withdrawn || task.replaced_by_task_key().is_some(),
-            glyph,
-            tone,
+            node_state == GraphNodeState::Retired,
+            meta.glyph,
+            meta.mark_tone,
+            meta.badge_tone,
             title,
-            state,
+            meta.label,
             &description,
             role_opt,
             None,

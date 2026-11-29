@@ -4,7 +4,7 @@ use crate::{
     layout::{Layout, dark},
     tokens,
 };
-use rune::{Color, El, col, el};
+use rune::{El, col, el};
 
 /// Base gutter width (`MISSION_GRAPH_WIDTH` in `mission-graph.tsx`).
 pub const MISSION_GRAPH_WIDTH: f32 = 30.0;
@@ -24,8 +24,7 @@ pub const ROW_ANCHOR_Y: f32 = 17.0;
 const STROKE_WIDTH: f32 = 1.0;
 const DASH_LEN: f32 = 2.0;
 const DASH_STRIDE: f32 = 4.0;
-const NORMAL_OPACITY: f32 = 0.35;
-const CYCLE_OPACITY: f32 = 0.65;
+const STROKE_OPACITY: f32 = 0.35;
 
 /// Vertical extent of a dependency rail lane within one task row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,7 +42,6 @@ pub enum RailVertical {
 pub struct RailLane {
     pub x: f32,
     pub span: RailVertical,
-    pub cycle: bool,
 }
 
 /// Precomputed left dependency rail geometry for a single task row.
@@ -51,11 +49,11 @@ pub struct RailLane {
 pub struct RowRail {
     pub width: f32,
     pub lanes: Vec<RailLane>,
-    /// Leftmost lane `x` connecting horizontally into this row's status glyph, plus cycle flag.
-    pub horizontal_from: Option<(f32, bool)>,
-    /// Dashed upward stub for dependencies outside the loaded window.
+    /// Leftmost lane `x` connecting horizontally into this row's status glyph.
+    pub horizontal_from: Option<f32>,
+    /// Dashed upward stub for dependencies outside the loaded window or lane cap.
     pub omitted_up: bool,
-    /// Dashed downward stub for dependents outside the loaded window.
+    /// Dashed downward stub for dependents outside the loaded window or lane cap.
     pub omitted_down: bool,
 }
 
@@ -68,9 +66,7 @@ pub fn mirror_x(width: f32, x: f32, seg_w: f32, rtl: bool) -> f32 {
 /// `mission-graph.css` (`stroke: var(--text-muted); stroke-width: 1; opacity: 0.35`,
 /// dashed `2 2` omitted stubs, and RTL horizontal mirroring).
 pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
-    let t = tokens(dark());
-    let normal_color = t.color("text-muted");
-    let cycle_color = t.color("status-warning");
+    let color = tokens(dark()).color("text-muted");
     let width = rail.width.max(MISSION_GRAPH_WIDTH);
 
     let mut gutter = col()
@@ -81,7 +77,6 @@ pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
         .a11y_hidden();
 
     for lane in &rail.lanes {
-        let (color, alpha) = segment_paint(lane.cycle, normal_color, cycle_color);
         let lx = mirror_x(width, lane.x, STROKE_WIDTH, rtl);
         let seg = match lane.span {
             RailVertical::Through => el()
@@ -89,25 +84,29 @@ pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
                 .w(STROKE_WIDTH)
                 .full_height()
                 .fill(color)
-                .opacity(alpha),
+                .opacity(STROKE_OPACITY),
             RailVertical::TopToAnchor => el()
                 .absolute(lx, 0.0)
                 .w(STROKE_WIDTH)
                 .h(ROW_ANCHOR_Y + STROKE_WIDTH)
                 .fill(color)
-                .opacity(alpha),
+                .opacity(STROKE_OPACITY),
             RailVertical::AnchorToBottom => col()
                 .absolute(lx, 0.0)
                 .w(STROKE_WIDTH)
                 .full_height()
                 .child(el().w(STROKE_WIDTH).h(ROW_ANCHOR_Y))
-                .child(el().w(STROKE_WIDTH).remaining().fill(color).opacity(alpha)),
+                .child(
+                    el().w(STROKE_WIDTH)
+                        .remaining()
+                        .fill(color)
+                        .opacity(STROKE_OPACITY),
+                ),
         };
         gutter = gutter.child(seg);
     }
 
-    if let Some((arm_x, cycle)) = rail.horizontal_from {
-        let (color, alpha) = segment_paint(cycle, normal_color, cycle_color);
+    if let Some(arm_x) = rail.horizontal_from {
         let arm_w = (width - arm_x).max(0.0);
         if arm_w > 0.0 {
             let hx = mirror_x(width, arm_x, arm_w, rtl);
@@ -116,54 +115,62 @@ pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
                     .w(arm_w)
                     .h(STROKE_WIDTH)
                     .fill(color)
-                    .opacity(alpha),
+                    .opacity(STROKE_OPACITY),
             );
         }
     }
 
     if rail.omitted_up || rail.omitted_down {
-        // Horizontal dashed stub from STUB_LANE to the status anchor (`M x y H STUB_LANE`).
-        let mut cursor = STUB_LANE;
-        while cursor < width {
-            let seg_w = DASH_LEN.min(width - cursor);
-            let dx = mirror_x(width, cursor, seg_w, rtl);
-            gutter = gutter.child(
-                el().absolute(dx, ROW_ANCHOR_Y)
-                    .w(seg_w)
-                    .h(STROKE_WIDTH)
-                    .fill(normal_color)
-                    .opacity(NORMAL_OPACITY),
-            );
-            cursor += DASH_STRIDE;
+        // Horizontal dashed stub starting from the status anchor (or solid arm start so
+        // dashed and solid strokes never stack opacity) out to STUB_LANE (`M x y H STUB_LANE`).
+        let solid_start = rail.horizontal_from.unwrap_or(width).min(width);
+        let mut cursor = solid_start;
+        while cursor > STUB_LANE {
+            let start = (cursor - DASH_LEN).max(STUB_LANE);
+            let seg_w = cursor - start;
+            if seg_w > 0.0 {
+                let dx = mirror_x(width, start, seg_w, rtl);
+                gutter = gutter.child(
+                    el().absolute(dx, ROW_ANCHOR_Y)
+                        .w(seg_w)
+                        .h(STROKE_WIDTH)
+                        .fill(color)
+                        .opacity(STROKE_OPACITY),
+                );
+            }
+            if cursor <= DASH_STRIDE {
+                break;
+            }
+            cursor -= DASH_STRIDE;
         }
         let sx = mirror_x(width, STUB_LANE, STROKE_WIDTH, rtl);
         if rail.omitted_up {
-            // Vertical dashed rise (`V y - STUB`).
+            // Symmetric vertical dashed rise (`V y - STUB`), 2px gap above ROW_ANCHOR_Y.
             let mut offset = DASH_LEN;
-            while offset <= STUB_LEN {
-                let seg_h = DASH_LEN.min(offset);
-                let top = (ROW_ANCHOR_Y - offset).max(0.0);
+            while offset < STUB_LEN {
+                let seg_h = DASH_LEN.min(STUB_LEN - offset);
+                let top = (ROW_ANCHOR_Y - offset - seg_h).max(0.0);
                 gutter = gutter.child(
                     el().absolute(sx, top)
                         .w(STROKE_WIDTH)
                         .h(seg_h)
-                        .fill(normal_color)
-                        .opacity(NORMAL_OPACITY),
+                        .fill(color)
+                        .opacity(STROKE_OPACITY),
                 );
                 offset += DASH_STRIDE;
             }
         }
         if rail.omitted_down {
-            // Vertical dashed fall (`V y + STUB`).
+            // Symmetric vertical dashed fall (`V y + STUB`), 2px gap below ROW_ANCHOR_Y + 1px bar.
             let mut offset = DASH_LEN;
-            while offset <= STUB_LEN {
-                let seg_h = DASH_LEN.min(STUB_LEN - offset + DASH_LEN);
+            while offset < STUB_LEN {
+                let seg_h = DASH_LEN.min(STUB_LEN - offset);
                 gutter = gutter.child(
-                    el().absolute(sx, ROW_ANCHOR_Y + offset)
+                    el().absolute(sx, ROW_ANCHOR_Y + STROKE_WIDTH + offset)
                         .w(STROKE_WIDTH)
                         .h(seg_h)
-                        .fill(normal_color)
-                        .opacity(NORMAL_OPACITY),
+                        .fill(color)
+                        .opacity(STROKE_OPACITY),
                 );
                 offset += DASH_STRIDE;
             }
@@ -171,12 +178,4 @@ pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
     }
 
     gutter
-}
-
-fn segment_paint(cycle: bool, normal: Color, warning: Color) -> (Color, f32) {
-    if cycle {
-        (warning, CYCLE_OPACITY)
-    } else {
-        (normal, NORMAL_OPACITY)
-    }
 }

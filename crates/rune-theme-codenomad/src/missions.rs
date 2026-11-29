@@ -19,8 +19,8 @@ pub use graph::{
     RowRail, STUB_LANE, STUB_LEN, mirror_x, task_rail_gutter,
 };
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE, CIRCLE_DOT, CLOCK,
-    COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE,
+    ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE, CIRCLE_DOT, CIRCLE_SLASH,
+    CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE,
     PAUSE_CIRCLE, PLAY, SLASH_CIRCLE, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use rune::Icon as Glyph;
@@ -717,6 +717,7 @@ pub fn task_card(
     active: bool,
     retired: bool,
     status_glyph: &'static Icon,
+    mark_tone: StatusTone,
     status_tone: StatusTone,
     title: &str,
     status_label: &str,
@@ -750,7 +751,7 @@ pub fn task_card(
         .min_h(30.0)
         .center_y()
         .gap(t.space(Space::Xs).px())
-        .child(status_icon(status_glyph, status_tone))
+        .child(status_icon(status_glyph, mark_tone))
         .child(
             text(title)
                 .font(title_style)
@@ -774,7 +775,7 @@ pub fn task_card(
     let has_rail = rail.is_some();
     let mut card = col().min_w(0.0).py(2.0).separate(Space::Xxs).child(header);
     card = if has_rail {
-        card.remaining().pl(2.0).pr(t.space(Space::Xs).px())
+        card.remaining().pr(t.space(Space::Xs).px())
     } else {
         card.full_width().px(t.space(Space::Xs).px())
     };

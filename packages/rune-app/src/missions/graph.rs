@@ -1,7 +1,5 @@
-//! Pure topological task dependency graph (`mission-task-order.ts` / `mission-graph.tsx` parity)
-//! and cached per-row left dependency rail layout for `TaskRows`.
-#[cfg(test)]
-use super::task_rows::TaskRows;
+//! Cached per-row left dependency rail (`mission-graph.tsx` / `mission-graph.css` parity)
+//! and task row state classification (`mission-task-tree.tsx` / `mission-task-tree.css`).
 use crate::strings::t;
 use codenomad_client::missions::{ActorState, Task, TaskStatus};
 use rune_theme_codenomad::{
@@ -16,10 +14,8 @@ use std::{
     rc::Rc,
 };
 
-/// Upper bound on tasks laid out in a single topological graph pass.
-#[cfg(test)]
-pub(super) const MAX_GRAPH_TASKS: usize = 512;
 /// Upper bound on parallel left-rail lanes so narrow viewports keep task title room.
+/// Edges beyond this cap render as dashed stubs at both endpoints instead of sharing a lane.
 pub(super) const MAX_RAIL_LANES: usize = 12;
 /// Maximum inline dependency titles listed per task row before summarizing the remainder.
 pub(super) const MAX_INLINE_DEPENDENCIES: usize = 3;
@@ -38,63 +34,77 @@ pub(super) enum GraphNodeState {
     Retired,
 }
 
-impl GraphNodeState {
-    pub(super) fn meta(self) -> (&'static str, &'static Glyph, StatusTone) {
-        match self {
-            Self::Done => (
-                t("missionsPanel.task.done"),
-                &mtheme::CHECK,
-                StatusTone::Completed,
-            ),
-            Self::Active => (
-                t("missionsPanel.task.active"),
-                &mtheme::CIRCLE_DOT,
-                StatusTone::Running,
-            ),
-            Self::Input => (
-                t("missionsPanel.task.input"),
-                &mtheme::MESSAGE_CIRCLE_QUESTION,
-                StatusTone::Blocked,
-            ),
-            Self::Assigned => (
-                t("missionsPanel.task.assigned"),
-                &mtheme::CIRCLE,
-                StatusTone::Paused,
-            ),
-            Self::Ready => (
-                t("missionsPanel.task.ready"),
-                &mtheme::CIRCLE,
-                StatusTone::Prepared,
-            ),
-            Self::Waiting => (
-                t("missionsPanel.task.waiting"),
-                &mtheme::CLOCK,
-                StatusTone::Neutral,
-            ),
-            Self::Blocked => (
-                t("missionsPanel.task.blocked"),
-                &mtheme::ALERT_TRIANGLE,
-                StatusTone::Blocked,
-            ),
-            Self::Failed => (
-                t("missionsPanel.task.failed"),
-                &mtheme::X_CIRCLE,
-                StatusTone::Failed,
-            ),
-            Self::Retired => (
-                t("missionsPanel.task.retired"),
-                &mtheme::SLASH_CIRCLE,
-                StatusTone::Idle,
-            ),
-        }
-    }
+/// Visual metadata for a classified task state:
+/// - `mark_tone` mirrors `mission-task-tree.css:23-33` (`--accent-primary` for assigned/ready/waiting,
+///   `--session-status-working-fg` for active, `--session-status-permission-fg` for input,
+///   `--text-muted` for done/blocked/failed/retired).
+/// - `badge_tone` drives semantic status pills in both task rows and the Mission Reader header.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TaskStateMeta {
+    pub label: &'static str,
+    pub glyph: &'static Glyph,
+    pub mark_tone: StatusTone,
+    pub badge_tone: StatusTone,
+}
 
-    #[cfg(test)]
-    pub(super) fn is_frontier(self) -> bool {
-        matches!(
-            self,
-            Self::Active | Self::Input | Self::Assigned | Self::Ready
-        )
+impl GraphNodeState {
+    pub(super) fn meta(self) -> TaskStateMeta {
+        match self {
+            Self::Done => TaskStateMeta {
+                label: t("missionsPanel.task.done"),
+                glyph: &mtheme::CHECK,
+                mark_tone: StatusTone::Idle,
+                badge_tone: StatusTone::Completed,
+            },
+            Self::Active => TaskStateMeta {
+                label: t("missionsPanel.task.active"),
+                glyph: &mtheme::CIRCLE_DOT,
+                mark_tone: StatusTone::Running,
+                badge_tone: StatusTone::Running,
+            },
+            Self::Input => TaskStateMeta {
+                label: t("missionsPanel.task.input"),
+                glyph: &mtheme::MESSAGE_CIRCLE_QUESTION,
+                mark_tone: StatusTone::Blocked,
+                badge_tone: StatusTone::Blocked,
+            },
+            Self::Assigned => TaskStateMeta {
+                label: t("missionsPanel.task.assigned"),
+                glyph: &mtheme::CIRCLE,
+                mark_tone: StatusTone::Prepared,
+                badge_tone: StatusTone::Prepared,
+            },
+            Self::Ready => TaskStateMeta {
+                label: t("missionsPanel.task.ready"),
+                glyph: &mtheme::CIRCLE,
+                mark_tone: StatusTone::Prepared,
+                badge_tone: StatusTone::Prepared,
+            },
+            Self::Waiting => TaskStateMeta {
+                label: t("missionsPanel.task.waiting"),
+                glyph: &mtheme::CLOCK,
+                mark_tone: StatusTone::Prepared,
+                badge_tone: StatusTone::Neutral,
+            },
+            Self::Blocked => TaskStateMeta {
+                label: t("missionsPanel.task.blocked"),
+                glyph: &mtheme::ALERT_TRIANGLE,
+                mark_tone: StatusTone::Idle,
+                badge_tone: StatusTone::Blocked,
+            },
+            Self::Failed => TaskStateMeta {
+                label: t("missionsPanel.task.failed"),
+                glyph: &mtheme::X_CIRCLE,
+                mark_tone: StatusTone::Idle,
+                badge_tone: StatusTone::Failed,
+            },
+            Self::Retired => TaskStateMeta {
+                label: t("missionsPanel.task.retired"),
+                glyph: &mtheme::CIRCLE_SLASH,
+                mark_tone: StatusTone::Idle,
+                badge_tone: StatusTone::Idle,
+            },
+        }
     }
 }
 
@@ -136,67 +146,33 @@ pub(super) fn classify_node_state(
     GraphNodeState::Ready
 }
 
-/// Resolve the observed native activity for a task's own non-coordinator actor.
-pub(super) fn task_actor_activity(
+/// Mirror `missionTaskRowState` in `packages/ui/src/components/mission-task-tree.tsx`:
+/// an open question (`asked`) takes precedence, followed by the declared non-coordinator actor's
+/// observed activity, falling back to the task's owned conversation activity.
+pub(super) fn classify_row_state(
     task: &Task,
     coordinator_session_id: &str,
     activities: Option<&HashMap<String, ActorState>>,
-) -> Option<ActorState> {
-    let session_id = task
+    conversation: Option<&str>,
+    asked: bool,
+) -> GraphNodeState {
+    if asked {
+        return GraphNodeState::Input;
+    }
+    let actor = task
         .actor_session_id()
-        .filter(|id| *id != coordinator_session_id)?;
-    activities?
-        .get(session_id)
-        .copied()
-        .filter(|state| *state != ActorState::Unknown)
-}
-
-/// Directed dependency edge (`from_key` blocks `to_key`) inside the loaded task window.
-#[cfg(test)]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct GraphEdge {
-    pub from_key: String,
-    pub to_key: String,
-    pub from_stage: usize,
-    pub to_stage: usize,
-}
-
-/// One node in a topological stage of a Mission's task graph.
-#[cfg(test)]
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
-pub(super) struct GraphNode {
-    pub task_id: String,
-    pub task_key: String,
-    pub stage: usize,
-    pub state: GraphNodeState,
-    pub frontier: bool,
-    pub in_cycle: bool,
-    pub blocked_by_keys: Vec<String>,
-    pub unblocks_keys: Vec<String>,
-    pub omitted_dependencies: usize,
-    pub omitted_dependents: usize,
-}
-
-/// One topological layer (round) of independent tasks.
-#[cfg(test)]
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
-pub(super) struct GraphStage {
-    pub index: usize,
-    pub is_cycle_fallback: bool,
-    pub nodes: Vec<GraphNode>,
-}
-
-/// Pure, bounded topological graph built from a Mission's loaded `TaskRows`.
-#[cfg(test)]
-#[derive(Clone, Debug, Default)]
-pub(super) struct TaskGraph {
-    pub stages: Vec<GraphStage>,
-    pub edges: Vec<GraphEdge>,
-    pub ordered_keys: Vec<String>,
-    pub has_cycles: bool,
-    pub truncated: bool,
+        .filter(|id| *id != coordinator_session_id);
+    let observed = actor
+        .and_then(|id| activities?.get(id).copied())
+        .filter(|state| *state != ActorState::Unknown);
+    let activity = observed.or_else(|| {
+        let fallback = conversation.filter(|id| *id != coordinator_session_id)?;
+        activities?
+            .get(fallback)
+            .copied()
+            .filter(|state| *state != ActorState::Unknown)
+    });
+    classify_node_state(task, activity)
 }
 
 /// Cached per-row left dependency rail matching `packages/ui/src/components/mission-graph.tsx`.
@@ -207,8 +183,6 @@ pub(super) struct RailLayout {
     pub lane_count: usize,
     #[cfg(test)]
     pub width: f32,
-    #[cfg(test)]
-    pub has_cycles: bool,
     rows: Vec<RowRail>,
     omitted: Vec<(usize, usize)>,
 }
@@ -251,9 +225,10 @@ pub(super) fn omitted_text(
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// Iterative Tarjan SCC in O(V + E): marks only true cycle members (SCC size > 1) and self-loops,
-/// never innocent downstream acyclic tasks.
-fn cycle_members(out_deps: &[Vec<usize>], self_loop: &[bool]) -> Vec<bool> {
+/// Iterative Tarjan SCC in O(V + E): marks only genuine cycle members (SCC size > 1) and
+/// self-loops, never innocent downstream acyclic tasks.
+#[cfg(test)]
+pub(super) fn cycle_members(out_deps: &[Vec<usize>], self_loop: &[bool]) -> Vec<bool> {
     let n = out_deps.len();
     let mut index = vec![usize::MAX; n];
     let mut lowlink = vec![0usize; n];
@@ -315,7 +290,9 @@ fn cycle_members(out_deps: &[Vec<usize>], self_loop: &[bool]) -> Vec<bool> {
     in_cycle
 }
 
-/// Build the cached `mission-graph.tsx` left dependency rail layout in O(V + E) for all loaded rows.
+/// Build the cached `mission-graph.tsx` left dependency rail layout in O(n * lanes) for all
+/// loaded rows. Spans never overlap on the same lane; edges exceeding `MAX_RAIL_LANES` degrade
+/// to dashed omitted stubs at both endpoints rather than connecting unrelated intermediate rows.
 pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>) -> RailLayout {
     let n = rows.len();
     if n == 0 {
@@ -325,7 +302,6 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
     let mut out_deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut self_loop = vec![false; n];
     let mut omitted_deps = vec![0usize; n];
-    let mut edge_count = 0usize;
 
     for (to_idx, task) in rows.iter().enumerate() {
         let mut seen = HashSet::new();
@@ -339,7 +315,6 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
                 }
                 Some(from_idx) => {
                     out_deps[from_idx].push(to_idx);
-                    edge_count += 1;
                 }
                 None => {
                     omitted_deps[to_idx] += 1;
@@ -349,17 +324,16 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
     }
 
     let mut omitted = Vec::with_capacity(n);
-    let mut any_omitted = false;
     for i in 0..n {
         let shown_dependents = out_deps[i].len() + usize::from(self_loop[i]);
         let missing_dependents = (rows[i].dependents() as usize).saturating_sub(shown_dependents);
-        if omitted_deps[i] > 0 || missing_dependents > 0 {
-            any_omitted = true;
-        }
         omitted.push((omitted_deps[i], missing_dependents));
     }
 
-    let linked = edge_count > 0 || any_omitted;
+    // Exact parity with `mission-task-tree.tsx:115`: any blockedBy or dependents shows the rail.
+    let linked = rows
+        .iter()
+        .any(|task| !task.blocked_by.is_empty() || task.dependents() > 0);
     if !linked {
         return RailLayout {
             linked: false,
@@ -368,18 +342,18 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
         };
     }
 
-    let in_cycle = cycle_members(&out_deps, &self_loop);
-    #[cfg(test)]
-    let has_cycles = in_cycle.iter().any(|&flag| flag);
-
-    // Greedy lane allocation mirroring `mission-graph.tsx:80-96`:
-    // A lane ending at `source_row` is immediately reusable so chains stay on one straight rail.
+    // Greedy lane packing mirroring `mission-graph.tsx:80-96`:
+    // A lane ending at or before `span_start` is immediately reusable so chains stay straight.
+    // When all `MAX_RAIL_LANES` are occupied, never merge unrelated edges onto an active lane:
+    // emit dashed stubs at both ends instead.
     let mut lane_ends: Vec<usize> = Vec::new();
     let mut source_lane: Vec<Option<usize>> = vec![None; n];
-    let mut spans: Vec<(usize, usize, usize, bool)> = Vec::new();
+    let mut spans: Vec<(usize, usize, usize)> = Vec::new();
+    let mut overflow_up = vec![false; n];
+    let mut overflow_down = vec![false; n];
 
     for from_idx in 0..n {
-        if out_deps[from_idx].is_empty() {
+        if out_deps[from_idx].is_empty() && !self_loop[from_idx] {
             continue;
         }
         let min_target = out_deps[from_idx].iter().copied().min().unwrap_or(from_idx);
@@ -388,24 +362,34 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
         let span_end = from_idx.max(max_target);
         let lane = if let Some(free) = lane_ends.iter().position(|&end| end <= span_start) {
             lane_ends[free] = span_end;
-            free
+            Some(free)
         } else if lane_ends.len() < MAX_RAIL_LANES {
             let next = lane_ends.len();
             lane_ends.push(span_end);
-            next
+            Some(next)
         } else {
-            let reuse = lane_ends
-                .iter()
-                .enumerate()
-                .min_by_key(|&(_, end)| *end)
-                .map_or(0, |(idx, _)| idx);
-            lane_ends[reuse] = lane_ends[reuse].max(span_end);
-            reuse
+            None
         };
-        source_lane[from_idx] = Some(lane);
-        let cycle_edge =
-            in_cycle[from_idx] && out_deps[from_idx].iter().any(|&target| in_cycle[target]);
-        spans.push((span_start, span_end, lane, cycle_edge));
+        if let Some(lane) = lane {
+            source_lane[from_idx] = Some(lane);
+            if span_start < span_end {
+                spans.push((span_start, span_end, lane));
+            }
+        } else {
+            if self_loop[from_idx] {
+                overflow_up[from_idx] = true;
+                overflow_down[from_idx] = true;
+            }
+            for &to_idx in &out_deps[from_idx] {
+                if to_idx > from_idx {
+                    overflow_down[from_idx] = true;
+                    overflow_up[to_idx] = true;
+                } else {
+                    overflow_up[from_idx] = true;
+                    overflow_down[to_idx] = true;
+                }
+            }
+        }
     }
 
     let lane_count = lane_ends.len();
@@ -417,10 +401,10 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
     };
 
     // Per-row lane state and horizontal arm assembly.
-    let mut row_lanes: Vec<Vec<Option<(RailVertical, bool)>>> = vec![vec![None; lane_count]; n];
-    let mut row_arm: Vec<Option<(f32, bool)>> = vec![None; n];
+    let mut row_lanes: Vec<Vec<Option<RailVertical>>> = vec![vec![None; lane_count]; n];
+    let mut row_arm: Vec<Option<f32>> = vec![None; n];
 
-    for (span_start, span_end, lane, cycle) in spans {
+    for (span_start, span_end, lane) in spans {
         for (row_idx, slots) in row_lanes
             .iter_mut()
             .enumerate()
@@ -435,10 +419,8 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
                 RailVertical::Through
             };
             slots[lane] = Some(match slots[lane] {
-                None => (kind, cycle),
-                Some((prev_kind, prev_cycle)) => {
-                    (merge_vertical(prev_kind, kind), prev_cycle || cycle)
-                }
+                None => kind,
+                Some(prev_kind) => merge_vertical(prev_kind, kind),
             });
         }
     }
@@ -448,14 +430,9 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
             continue;
         };
         let lx = lane_x(lane);
-        let src_cycle = in_cycle[from_idx];
-        record_arm(
-            &mut row_arm[from_idx],
-            lx,
-            src_cycle && out_deps[from_idx].iter().any(|&t| in_cycle[t]),
-        );
+        record_arm(&mut row_arm[from_idx], lx);
         for &to_idx in &out_deps[from_idx] {
-            record_arm(&mut row_arm[to_idx], lx, src_cycle && in_cycle[to_idx]);
+            record_arm(&mut row_arm[to_idx], lx);
         }
     }
 
@@ -465,11 +442,10 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
             .iter()
             .enumerate()
             .filter_map(|(lane, slot)| {
-                let (span, cycle) = (*slot)?;
+                let span = (*slot)?;
                 Some(RailLane {
                     x: lane_x(lane),
                     span,
-                    cycle,
                 })
             })
             .collect();
@@ -478,8 +454,8 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
             width,
             lanes,
             horizontal_from: row_arm[i],
-            omitted_up: omitted_up > 0,
-            omitted_down: omitted_down > 0,
+            omitted_up: omitted_up > 0 || overflow_up[i],
+            omitted_down: omitted_down > 0 || overflow_down[i],
         });
     }
 
@@ -489,8 +465,6 @@ pub(super) fn build_rail_layout(rows: &[Rc<Task>], keys: &HashMap<String, usize>
         lane_count,
         #[cfg(test)]
         width,
-        #[cfg(test)]
-        has_cycles,
         rows: per_row,
         omitted,
     }
@@ -504,213 +478,13 @@ fn merge_vertical(a: RailVertical, b: RailVertical) -> RailVertical {
     if a == b { a } else { RailVertical::Through }
 }
 
-fn record_arm(slot: &mut Option<(f32, bool)>, x: f32, cycle: bool) {
+fn record_arm(slot: &mut Option<f32>, x: f32) {
     match slot {
-        None => *slot = Some((x, cycle)),
-        Some((prev_x, prev_cycle)) => {
+        None => *slot = Some(x),
+        Some(prev_x) => {
             if x < *prev_x {
                 *prev_x = x;
             }
-            *prev_cycle = *prev_cycle || cycle;
         }
     }
-}
-
-/// Build a bounded multi-level topological DAG from `TaskRows`.
-///
-/// Mirrors `missionTaskOrder` (`packages/server/src/missions/mission-task-order.ts`):
-/// - Deduplicates tasks by `key` and edges by `(from, to)`.
-/// - Assigns stages via bounded round-by-round Kahn layering, sorting each stage deterministically
-///   by `(task.order, task.key)`.
-/// - Uses iterative Tarjan SCC so only genuine cycle members and self-loops are marked `in_cycle`.
-/// - Terminates defensively on cycles or self-loops by placing unlayered tasks in a final stage.
-#[cfg(test)]
-pub(super) fn build_graph(
-    tasks: &TaskRows,
-    coordinator_session_id: &str,
-    activities: Option<&HashMap<String, ActorState>>,
-) -> TaskGraph {
-    let mut source: Vec<&Task> = Vec::new();
-    let mut index_by_key: HashMap<&str, usize> = HashMap::new();
-    let mut truncated = false;
-
-    for task in tasks.iter() {
-        if index_by_key.contains_key(task.key.as_str()) {
-            continue;
-        }
-        if source.len() >= MAX_GRAPH_TASKS {
-            truncated = true;
-            break;
-        }
-        let idx = source.len();
-        index_by_key.insert(task.key.as_str(), idx);
-        source.push(task);
-    }
-
-    let n = source.len();
-    if n == 0 {
-        return TaskGraph::default();
-    }
-
-    let mut in_deps: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut out_deps: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut in_degree: Vec<usize> = vec![0; n];
-    let mut omitted_dependencies: Vec<usize> = vec![0; n];
-    let mut self_loop: Vec<bool> = vec![false; n];
-
-    for (idx, task) in source.iter().enumerate() {
-        let mut seen_dep: HashSet<&str> = HashSet::new();
-        for dep_key in &task.blocked_by {
-            if !seen_dep.insert(dep_key.as_str()) {
-                continue;
-            }
-            match index_by_key.get(dep_key.as_str()).copied() {
-                Some(dep_idx) if dep_idx == idx => {
-                    self_loop[idx] = true;
-                }
-                Some(dep_idx) => {
-                    in_deps[idx].push(dep_idx);
-                    out_deps[dep_idx].push(idx);
-                    in_degree[idx] += 1;
-                }
-                None => {
-                    omitted_dependencies[idx] += 1;
-                }
-            }
-        }
-    }
-
-    let in_cycle = cycle_members(&out_deps, &self_loop);
-    let has_cycles = in_cycle.iter().any(|&flag| flag);
-
-    // Round-by-round Kahn layering (bounded to at most `n` rounds).
-    let mut remaining = in_degree.clone();
-    let mut layer_of: Vec<Option<usize>> = vec![None; n];
-    let mut current: Vec<usize> = (0..n)
-        .filter(|&i| remaining[i] == 0 && !self_loop[i])
-        .collect();
-    sort_indices(&mut current, &source);
-
-    let mut next_layer = 0usize;
-    while !current.is_empty() && next_layer < n {
-        let mut upcoming: Vec<usize> = Vec::new();
-        for &idx in &current {
-            layer_of[idx] = Some(next_layer);
-        }
-        for &idx in &current {
-            for &dep_idx in &out_deps[idx] {
-                if layer_of[dep_idx].is_some() || self_loop[dep_idx] {
-                    continue;
-                }
-                remaining[dep_idx] = remaining[dep_idx].saturating_sub(1);
-                if remaining[dep_idx] == 0 {
-                    upcoming.push(dep_idx);
-                }
-            }
-        }
-        sort_indices(&mut upcoming, &source);
-        current = upcoming;
-        next_layer += 1;
-    }
-
-    // Defensive fallback stage for cyclic or cycle-blocked tasks.
-    let mut fallback: Vec<usize> = (0..n).filter(|&i| layer_of[i].is_none()).collect();
-    sort_indices(&mut fallback, &source);
-    let cycle_stage = (!fallback.is_empty()).then_some(next_layer);
-    if let Some(stage_idx) = cycle_stage {
-        for &idx in &fallback {
-            layer_of[idx] = Some(stage_idx);
-        }
-    }
-
-    let stage_count = cycle_stage.map_or(next_layer, |idx| idx + 1);
-    let mut stage_buckets: Vec<Vec<usize>> = vec![Vec::new(); stage_count];
-    for (idx, layer) in layer_of.iter().enumerate() {
-        let stage = layer.unwrap_or(stage_count.saturating_sub(1));
-        stage_buckets[stage].push(idx);
-    }
-    for bucket in &mut stage_buckets {
-        sort_indices(bucket, &source);
-    }
-
-    let mut ordered_keys = Vec::with_capacity(n);
-    let mut stages = Vec::with_capacity(stage_count);
-
-    for (stage_index, bucket) in stage_buckets.into_iter().enumerate() {
-        if bucket.is_empty() {
-            continue;
-        }
-        let mut nodes = Vec::with_capacity(bucket.len());
-        for idx in bucket {
-            let task = source[idx];
-            let activity = task_actor_activity(task, coordinator_session_id, activities);
-            let state = classify_node_state(task, activity);
-            let mut dep_indices = in_deps[idx].clone();
-            sort_indices(&mut dep_indices, &source);
-            let mut out_indices = out_deps[idx].clone();
-            sort_indices(&mut out_indices, &source);
-
-            let shown_dependents = out_indices.len() + usize::from(self_loop[idx]);
-            let omitted_dependents = (task.dependents() as usize).saturating_sub(shown_dependents);
-
-            ordered_keys.push(task.key.clone());
-            nodes.push(GraphNode {
-                task_id: task.id.clone(),
-                task_key: task.key.clone(),
-                stage: stage_index,
-                state,
-                frontier: state.is_frontier(),
-                in_cycle: in_cycle[idx],
-                blocked_by_keys: dep_indices
-                    .into_iter()
-                    .map(|i| source[i].key.clone())
-                    .collect(),
-                unblocks_keys: out_indices
-                    .into_iter()
-                    .map(|i| source[i].key.clone())
-                    .collect(),
-                omitted_dependencies: omitted_dependencies[idx],
-                omitted_dependents,
-            });
-        }
-        stages.push(GraphStage {
-            index: stage_index,
-            is_cycle_fallback: cycle_stage == Some(stage_index),
-            nodes,
-        });
-    }
-
-    let mut edges = Vec::new();
-    for from_idx in 0..n {
-        let from_stage = layer_of[from_idx].unwrap_or(0);
-        let mut targets = out_deps[from_idx].clone();
-        sort_indices(&mut targets, &source);
-        for to_idx in targets {
-            let to_stage = layer_of[to_idx].unwrap_or(0);
-            edges.push(GraphEdge {
-                from_key: source[from_idx].key.clone(),
-                to_key: source[to_idx].key.clone(),
-                from_stage,
-                to_stage,
-            });
-        }
-    }
-
-    TaskGraph {
-        stages,
-        edges,
-        ordered_keys,
-        has_cycles,
-        truncated,
-    }
-}
-
-#[cfg(test)]
-fn sort_indices(indices: &mut [usize], source: &[&Task]) {
-    indices.sort_unstable_by(|&a, &b| {
-        source[a]
-            .order
-            .cmp(&source[b].order)
-            .then_with(|| source[a].key.cmp(&source[b].key))
-    });
 }

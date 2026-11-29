@@ -121,6 +121,12 @@ pub static CIRCLE: Icon = Icon {
     body: r#"<circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+pub static CIRCLE_SLASH: Icon = Icon {
+    name: "lucide-circle-slash",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="9" x2="15" y1="15" y2="9"/></g>"#,
+};
+
 pub static CLOCK: Icon = Icon {
     name: "lucide-clock",
     view: 24.0,

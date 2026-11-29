@@ -104,6 +104,14 @@ impl Observation {
         self.rebuild_current_actors();
     }
 
+    #[cfg(test)]
+    pub(super) fn fixture_page(&mut self, page: Activity) {
+        self.current_end = Some(page.window.end);
+        self.revision = Some(page.revision);
+        self.pages.push(page);
+        self.rebuild_current_actors();
+    }
+
     pub fn includes_actor(&self, session_id: &str) -> bool {
         self.current_actors.contains(session_id)
     }
