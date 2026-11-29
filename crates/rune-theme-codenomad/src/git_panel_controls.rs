@@ -406,6 +406,20 @@ pub fn session_worktree_picker<S: 'static>(
     choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> El {
+    if let Some(ctx) = crate::composer::worktree_bar_context() {
+        return crate::composer::worktree_bar_trigger(
+            &ctx,
+            labels,
+            current,
+            unavailable,
+            open,
+            disabled,
+            toggle,
+            close,
+            choose,
+            overlays,
+        );
+    }
     Select::new("session-worktree", labels)
         .label(name)
         .placeholder(unavailable)

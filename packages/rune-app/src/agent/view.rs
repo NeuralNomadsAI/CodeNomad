@@ -1,12 +1,218 @@
-use crate::{Phase, State, components::button, strings::t};
-use rune::{Cx, El, col, text};
+use crate::{
+    Phase, State,
+    components::button,
+    strings::{locale, t},
+};
+use rune::{Cx, El, Key, KeyEvent, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit, form_controls,
+    Space, TextRole, catalogue, field_kit, form_controls,
     git_panel::{self, ButtonLook},
     interruption,
     layout::{self, Layout, textarea},
     shell,
 };
+
+fn any_agent_composing(s: &State) -> bool {
+    s.draft.is_composing()
+        || s.agent.as_ref().is_some_and(|a| {
+            a.search.is_composing()
+                || a.reasons.values().any(rune::edit::TextEdit::is_composing)
+                || a.drafts
+                    .values()
+                    .any(|d| d.edit.is_composing() || d.custom.is_composing())
+        })
+}
+
+fn in_text_field(s: &State, tx: &Tx) -> bool {
+    let focused = tx.focused();
+    if matches!(focused, Some("input" | "file-editor")) || super::focused_field_key(s).is_some() {
+        return true;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if focused
+        .and_then(|key| key.strip_prefix("input-"))
+        .is_some_and(|epoch| epoch.parse().ok() == Some(s.web_composer_input_epoch))
+    {
+        return true;
+    }
+    false
+}
+
+fn step_pending_request(s: &mut State, forward: bool) -> bool {
+    let Some(a) = s.agent.as_mut() else {
+        return false;
+    };
+    let ids = a.ids();
+    if ids.len() <= 1 {
+        return false;
+    }
+    let current = ids.iter().position(|id| *id == a.selected).unwrap_or(0);
+    let next = if forward {
+        (current + 1).min(ids.len() - 1)
+    } else {
+        current.saturating_sub(1)
+    };
+    if next != current {
+        a.select_request(ids[next].clone());
+    }
+    true
+}
+
+fn handle_dock_preview_key(
+    s: &mut State,
+    scope: &std::rc::Rc<()>,
+    rtl: bool,
+    event: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    if tx.key_repeat()
+        || !s.current_scope(scope)
+        || s.screen.is_launcher()
+        || any_agent_composing(s)
+    {
+        return false;
+    }
+    let Some(a) = s.agent.as_ref() else {
+        return false;
+    };
+    if a.picker {
+        return false;
+    }
+    let selected_permission = a
+        .permissions
+        .iter()
+        .find(|p| p.id == a.selected)
+        .map(|p| (p.id.clone(), p.supported));
+    let selected_form = a.forms.iter().find(|f| f.id == a.selected).map(|f| {
+        (
+            f.id.clone(),
+            crate::agent_forms::answer(f, &a.drafts).is_ok(),
+        )
+    });
+    if selected_permission.is_none() && selected_form.is_none() {
+        return false;
+    }
+
+    let primary_mod = event.mods.ctrl || event.mods.cmd;
+    if primary_mod
+        && !event.mods.alt
+        && !event.mods.shift
+        && !event.mods.logo
+        && event.key == Key::Enter
+    {
+        if let Some((id, supported)) = selected_permission {
+            if !a.permissions_locked() && supported {
+                if let Some(a) = s.agent.as_mut() {
+                    a.reply_permission(id, "once");
+                }
+                return true;
+            }
+            return false;
+        }
+        if let Some((id, valid)) = selected_form {
+            if !a.forms_locked() && valid {
+                if let Some(a) = s.agent.as_mut() {
+                    a.answer_form(&id);
+                }
+                return true;
+            }
+            return false;
+        }
+    }
+
+    if event.mods.alt
+        && !primary_mod
+        && !event.mods.shift
+        && !event.mods.logo
+        && matches!(event.key, Key::Left | Key::Right)
+    {
+        let forward = if rtl {
+            event.key == Key::Left
+        } else {
+            event.key == Key::Right
+        };
+        return step_pending_request(s, forward);
+    }
+
+    false
+}
+
+fn handle_dock_key(s: &mut State, scope: &std::rc::Rc<()>, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if tx.key_repeat()
+        || !s.current_scope(scope)
+        || s.screen.is_launcher()
+        || any_agent_composing(s)
+    {
+        return false;
+    }
+    let Some(a) = s.agent.as_ref() else {
+        return false;
+    };
+    if a.picker {
+        return false;
+    }
+    let selected_permission = a
+        .permissions
+        .iter()
+        .find(|p| p.id == a.selected)
+        .map(|p| (p.id.clone(), p.supported));
+    let selected_form = a
+        .forms
+        .iter()
+        .find(|f| f.id == a.selected)
+        .map(|f| f.id.clone());
+    if selected_permission.is_none() && selected_form.is_none() {
+        return false;
+    }
+
+    let primary_mod = event.mods.ctrl || event.mods.cmd;
+    if in_text_field(s, tx) || primary_mod || event.mods.alt || event.mods.logo {
+        return false;
+    }
+
+    if !event.mods.shift {
+        match &event.key {
+            Key::Text(ch) if ch == "[" => return step_pending_request(s, false),
+            Key::Text(ch) if ch == "]" => return step_pending_request(s, true),
+            _ => {}
+        }
+    }
+
+    if let Some((id, supported)) = selected_permission {
+        if a.permissions_locked() {
+            return false;
+        }
+        let decision = match &event.key {
+            Key::Text(ch) if !event.mods.shift && (ch == "y" || ch == "a") && supported => {
+                Some("once")
+            }
+            Key::Text(ch) if event.mods.shift && ch == "A" && supported => Some("always"),
+            Key::Text(ch) if !event.mods.shift && (ch == "n" || ch == "d") => Some("reject"),
+            Key::Escape if !event.mods.shift => Some("reject"),
+            _ => None,
+        };
+        if let Some(decision) = decision {
+            if let Some(a) = s.agent.as_mut() {
+                a.reply_permission(id, decision);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    if let Some(id) = selected_form
+        && !a.forms_locked()
+        && !event.mods.shift
+        && event.key == Key::Escape
+    {
+        if let Some(a) = s.agent.as_mut() {
+            a.cancel_form(id);
+        }
+        return true;
+    }
+
+    false
+}
 
 pub(crate) fn offline_status(a: &super::Ui) -> Option<El> {
     (!a.online && a.known).then(|| {
@@ -17,15 +223,13 @@ pub(crate) fn offline_status(a: &super::Ui) -> Option<El> {
 }
 pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> El {
     let Some(a) = &s.agent else { return rune::el() };
-    let scope = s.input_scope.clone();
-    let label = a
-        .models
-        .iter()
-        .find(|m| Some(&m.reference) == a.current.as_ref())
-        .map(|m| m.label.as_str())
-        .unwrap_or(t("rune.model"));
     let ids = a.ids();
     let pending = !ids.is_empty();
+    if !a.picker && !pending && !a.error {
+        a.panel_mounted.set(false);
+        return rune::el();
+    }
+    let scope = s.input_scope.clone();
     let mut body = interruption::panel(
         cx,
         a.picker,
@@ -33,79 +237,98 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
         ids.len() > 1,
         a.error,
         layout_viewport_height,
-    )
-    .child(
-        rune_theme_codenomad::layout::action_row()
-            .key("agent-actions")
-            .separate(Space::Sm)
-            .child(
-                button(
-                    "model-picker",
-                    label,
+    );
+    if a.error {
+        body = body.child(
+            rune_theme_codenomad::layout::action_row()
+                .key("agent-error-row")
+                .separate(Space::Sm)
+                .child(form_controls::field_error(
+                    "agent-error",
+                    t("rune.control_error"),
+                ))
+                .child(button(
+                    "controls-refresh",
+                    t("rune.refresh_controls"),
                     a.busy,
                     crate::screen::action(&scope, |s: &mut State| {
                         if let Some(a) = s.agent.as_mut() {
-                            a.toggle_picker()
+                            a.refresh_controls()
                         }
                     }),
-                )
-                .expanded(a.picker),
-            )
-            .child(button(
-                "controls-refresh",
-                t("rune.refresh_controls"),
-                a.busy,
-                crate::screen::action(&scope, |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut() {
-                        a.refresh_controls()
-                    }
-                }),
-            ))
-            .child(button(
-                "stop-response",
-                t("rune.stop"),
-                a.stopping || !(a.running || s.phase == Phase::Streaming),
-                crate::screen::action(&scope, |s: &mut State| {
-                    if let Some(a) = s.agent.as_mut() {
-                        a.stop()
-                    }
-                }),
-            )),
-    );
-    if a.error {
-        body = body.child(form_controls::field_error(
-            "agent-error",
-            t("rune.control_error"),
-        ));
+                )),
+        );
     }
     if a.picker {
         let mut list = col().key("model-items").full_width().separate(Space::Xs);
-        let query = a.search.text.to_lowercase();
+        let query = a.search.text.trim().to_lowercase();
+        let disabled = a.model_locked() || s.phase != Phase::Ready;
+        let render_model = |model: &crate::agent_api::Model, key_prefix: &str| {
+            let reference = model.reference.clone();
+            let selected = Some(&model.reference) == a.current.as_ref();
+            git_panel::button(
+                &model.label,
+                if selected {
+                    ButtonLook::Neutral
+                } else {
+                    ButtonLook::Flat
+                },
+                disabled,
+                crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
+                    if let Some(a) = s.agent.as_mut() {
+                        a.choose_model(reference.clone())
+                    }
+                }),
+            )
+            .checked(selected)
+            .key(format!("{key_prefix}{}", model.reference))
+        };
+        if query.is_empty() {
+            let recents: Vec<_> = a
+                .recent_models
+                .iter()
+                .filter_map(|recent| {
+                    a.models
+                        .iter()
+                        .find(|m| &m.reference == recent)
+                        .or_else(|| {
+                            let pair = (
+                                recent.get("providerID")?.as_str()?,
+                                recent.get("id")?.as_str()?,
+                            );
+                            a.models.iter().find(|m| {
+                                m.reference.get("providerID").and_then(|v| v.as_str())
+                                    == Some(pair.0)
+                                    && m.reference.get("id").and_then(|v| v.as_str())
+                                        == Some(pair.1)
+                            })
+                        })
+                })
+                .collect();
+            if !recents.is_empty() {
+                list = list.child(
+                    rune_theme_codenomad::composer::model_section_heading(t(
+                        "promptInput.overlay.history",
+                    ))
+                    .key("model-recents-heading"),
+                );
+                for model in recents {
+                    list = list.child(render_model(model, "model-recent-"));
+                }
+                list = list.child(
+                    rune_theme_codenomad::composer::model_section_heading(t(
+                        "settings.providers.models.title",
+                    ))
+                    .key("model-all-heading"),
+                );
+            }
+        }
         for model in a
             .models
             .iter()
             .filter(|m| m.label.to_lowercase().contains(&query))
         {
-            let reference = model.reference.clone();
-            let selected = Some(&model.reference) == a.current.as_ref();
-            list = list.child(
-                git_panel::button(
-                    &model.label,
-                    if selected {
-                        ButtonLook::Neutral
-                    } else {
-                        ButtonLook::Flat
-                    },
-                    a.model_locked() || s.phase != Phase::Ready,
-                    crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
-                        if let Some(a) = s.agent.as_mut() {
-                            a.choose_model(reference.clone())
-                        }
-                    }),
-                )
-                .checked(selected)
-                .key(format!("model-{}", model.reference)),
-            );
+            list = list.child(render_model(model, "model-"));
         }
         body = body.child(
             layout::hinted_field(&a.search, t("rune.find_model"))
@@ -267,5 +490,31 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
             ))
             .child(footer.key("pending-actions"));
     }
-    body
+    let preview_scope = scope.clone();
+    let key_scope = scope.clone();
+    let rtl = catalogue::direction(locale()) == "rtl";
+    interruption::panel_host(
+        body.on_key_preview(move |s: &mut State, event, tx| {
+            handle_dock_preview_key(s, &preview_scope, rtl, event, tx)
+        })
+        .on_key(move |s: &mut State, event, tx| handle_dock_key(s, &key_scope, event, tx))
+        .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
+            let Some(a) = s.agent.as_ref() else {
+                tx.live_only();
+                return;
+            };
+            if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+                tx.live_only();
+                return;
+            }
+            let was_mounted = a.panel_mounted.replace(true);
+            if !was_mounted && !s.screen.is_launcher() && s.draft.focused {
+                s.revision += 1;
+                tx.instant();
+                tx.scroll_into_view("composer");
+                return;
+            }
+            tx.live_only();
+        }),
+    )
 }

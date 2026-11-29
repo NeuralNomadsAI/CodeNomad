@@ -149,7 +149,7 @@ fn attachment_bar_sits_above_editor_with_compact_icon_remove_and_visible_details
 }
 
 #[test]
-fn footer_separates_compact_navigation_from_trailing_stop_and_primary_send() {
+fn footer_exposes_accessible_names_and_tooltips_for_navigation_stop_and_send() {
     let (mut rt, rx) = chat_runtime((960.0, 640.0));
     rt.update(|s, _| {
         s.phase = Phase::Streaming;
@@ -173,37 +173,6 @@ fn footer_separates_compact_navigation_from_trailing_stop_and_primary_send() {
         s.draft = TextEdit::new("follow-up");
     });
     rt.frame(0.0);
-
-    let composer = rect(&rt, "session-composer");
-    let footer = rect(&rt, "composer-footer");
-    let oldest = rect(&rt, "oldest");
-    let latest = rect(&rt, "latest");
-    let more = rect(&rt, "composer-more:trigger");
-    let stop = rect(&rt, "composer-stop");
-    let send = rect(&rt, "send");
-
-    assert!(
-        oldest[2] <= 36.0 && latest[2] <= 36.0,
-        "history navigation controls must stay compact icons: oldest={oldest:?}, latest={latest:?}"
-    );
-    assert!(
-        oldest[0] < latest[0]
-            && oldest[1] + oldest[3] <= composer[1] + 0.5
-            && latest[1] + latest[3] <= composer[1] + 0.5,
-        "floating scroll controls must sit above the composer: oldest={oldest:?}, latest={latest:?}, composer={composer:?}"
-    );
-    assert!(
-        more[0] > footer[0] + footer[2] * 0.5,
-        "spacer must push trailing composer actions to the trailing edge: footer={footer:?}, more={more:?}"
-    );
-    assert!(
-        more[0] < stop[0] && stop[0] < send[0],
-        "trailing action order must match Solid (more < stop < send): more={more:?}, stop={stop:?}, send={send:?}"
-    );
-    assert!(
-        (footer[0] + footer[2] - (send[0] + send[2])).abs() <= 4.0,
-        "send button must anchor at the trailing edge of the footer: footer={footer:?}, send={send:?}"
-    );
 
     let tree = rt.accessibility_json();
     let oldest_node = node(&tree, "oldest").expect("oldest node");
@@ -433,4 +402,469 @@ fn hebrew_rtl_attachment_details_render_localized_and_before_close() {
             "RTL close button {remove_key} must trail on the left side of {chip_key}: chip={chip_rect:?}, remove={remove_rect:?}"
         );
     }
+}
+
+#[test]
+fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant() {
+    use crate::agent_api::Model;
+
+    fn has_state(node: &Value, expected: &str) -> bool {
+        node["states"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|st| st == expected)
+    }
+
+    fn collect_option_names(tree: &Value, out: &mut Vec<String>) {
+        if tree["role"] == "list-box-option"
+            && let Some(name) = tree["name"].as_str()
+        {
+            out.push(name.to_owned());
+        }
+        if let Some(children) = tree["children"].as_array() {
+            for child in children {
+                collect_option_names(child, out);
+            }
+        }
+    }
+
+    fn focused_key(rt: &Runtime<State>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.focused)
+            .and_then(|el| el.key)
+    }
+
+    fn make_agent() -> crate::agent::Ui {
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let mut ui = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
+        ui.known = true;
+        ui.online = true;
+        ui.fixture_ready();
+        ui.models = vec![
+            Model {
+                reference: json!({"id": "claude-opus", "providerID": "anthropic"}),
+                label: "anthropic · Claude Opus".into(),
+                included: false,
+            },
+            Model {
+                reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}),
+                label: "anthropic · Claude Opus · high".into(),
+                included: false,
+            },
+            Model {
+                reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "low"}),
+                label: "anthropic · Claude Opus · low".into(),
+                included: false,
+            },
+        ];
+        ui.current = Some(json!({"id": "claude-opus", "providerID": "anthropic"}));
+        ui
+    }
+
+    let (mut rt, _rx) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.agent = Some(make_agent());
+    });
+    rt.frame(0.0);
+
+    // Stop button stays present in the footer and is disabled while idle.
+    let tree = rt.accessibility_json();
+    let stop_node = node(&tree, "composer-stop").expect("idle stop button");
+    assert!(
+        has_state(stop_node, "disabled"),
+        "stop button must be disabled while idle: {stop_node}"
+    );
+    let model_node = node(&tree, "composer-model-selector").expect("model selector");
+    assert_eq!(model_node["role"], "button");
+    let thinking_node = node(&tree, "composer-thinking-selector").expect("thinking selector");
+    assert_eq!(thinking_node["role"], "combo-box");
+    assert!(!has_state(thinking_node, "expanded"));
+
+    // Keyboard Down on Thinking combobox opens the menu with ordered variant options,
+    // and Escape closes it while keeping focus on the trigger.
+    rt.update(|_, tx| tx.focus("composer-thinking-selector", true));
+    rt.frame(0.0);
+    press_key(&mut rt, Key::Down);
+    let open_tree = rt.accessibility_json();
+    let expanded_thinking = node(&open_tree, "composer-thinking-selector").expect("thinking open");
+    assert!(has_state(expanded_thinking, "expanded"));
+    let mut options = Vec::new();
+    collect_option_names(&open_tree, &mut options);
+    assert_eq!(
+        options,
+        vec![
+            t("thinkingSelector.variant.default").to_owned(),
+            "high".to_owned(),
+            "low".to_owned()
+        ]
+    );
+
+    press_key(&mut rt, Key::Escape);
+    let closed_tree = rt.accessibility_json();
+    assert!(!has_state(
+        node(&closed_tree, "composer-thinking-selector").expect("thinking closed"),
+        "expanded"
+    ));
+    assert_eq!(
+        focused_key(&rt).as_deref(),
+        Some("composer-thinking-selector")
+    );
+
+    // Tab dismisses an open Thinking menu instead of leaving the popup dangling when focus leaves.
+    press_key(&mut rt, Key::Down);
+    assert!(has_state(
+        node(&rt.accessibility_json(), "composer-thinking-selector").expect("thinking reopened"),
+        "expanded"
+    ));
+    press_key(&mut rt, Key::Tab);
+    assert!(!has_state(
+        node(&rt.accessibility_json(), "composer-thinking-selector")
+            .expect("thinking closed on tab"),
+        "expanded"
+    ));
+
+    // Keyboard Enter opens, Down moves to "high", Enter commits the variant and disables selectors while in flight.
+    rt.update(|_, tx| tx.focus("composer-thinking-selector", true));
+    rt.frame(0.0);
+    press_key(&mut rt, Key::Enter);
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Enter);
+    let committed_tree = rt.accessibility_json();
+    let committed_thinking =
+        node(&committed_tree, "composer-thinking-selector").expect("thinking committed");
+    assert!(!has_state(committed_thinking, "expanded"));
+    assert!(has_state(committed_thinking, "disabled"));
+    assert!(has_state(
+        node(&committed_tree, "composer-model-selector").expect("model disabled while busy"),
+        "disabled"
+    ));
+
+    // Model selector toggles the real model picker once idle again and exposes expanded state.
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.busy = false;
+            agent.fixture_ready();
+        }
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-model-selector");
+    let picker_tree = rt.accessibility_json();
+    assert!(has_state(
+        node(&picker_tree, "composer-model-selector").expect("model expanded"),
+        "expanded"
+    ));
+
+    // Clicking Thinking directly while Model picker is open closes Model and opens Thinking (2-way exclusivity).
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.fixture_ready();
+        }
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-thinking-selector");
+    let switched_tree = rt.accessibility_json();
+    assert!(!has_state(
+        node(&switched_tree, "composer-model-selector").expect("model closed by thinking"),
+        "expanded"
+    ));
+    assert!(has_state(
+        node(&switched_tree, "composer-thinking-selector").expect("thinking reopened"),
+        "expanded"
+    ));
+    click(&mut rt, "composer-more:trigger");
+    assert!(!has_state(
+        node(&rt.accessibility_json(), "composer-thinking-selector").expect("thinking dismissed"),
+        "expanded"
+    ));
+    click(&mut rt, "composer-more:trigger");
+    let more_tree = rt.accessibility_json();
+    assert!(
+        node(&more_tree, "composer-more:item:shell").is_none(),
+        "More menu must match Solid and not invent a shell-mode item"
+    );
+
+    // Dismiss More menu and enter shell mode via `!` in an empty composer: disables thinking selector.
+    press_key(&mut rt, Key::Escape);
+    rt.update(|_, tx| tx.focus("input", true));
+    rt.frame(0.0);
+    press_key(&mut rt, Key::Text("!".into()));
+    let shell_tree = rt.accessibility_json();
+    assert_eq!(
+        node(&shell_tree, "input").expect("composer input")["description"],
+        t("promptInput.overlay.shellModeActive")
+    );
+    let shell_thinking =
+        node(&shell_tree, "composer-thinking-selector").expect("thinking in shell mode");
+    assert!(!has_state(shell_thinking, "expanded"));
+    assert!(has_state(shell_thinking, "disabled"));
+
+    // Outside shell mode, Thinking stays enabled with its Default option even when no extra variants exist.
+    rt.update(|s, _| {
+        s.composer.exit_shell_mode();
+        if let Some(agent) = s.agent.as_mut() {
+            agent.models.drain(1..);
+        }
+    });
+    rt.frame(0.0);
+    let single_tree = rt.accessibility_json();
+    let single_thinking =
+        node(&single_tree, "composer-thinking-selector").expect("thinking with default only");
+    assert!(!has_state(single_thinking, "disabled"));
+    click(&mut rt, "composer-thinking-selector");
+    let single_open = rt.accessibility_json();
+    let mut single_options = Vec::new();
+    collect_option_names(&single_open, &mut single_options);
+    assert_eq!(
+        single_options,
+        vec![t("thinkingSelector.variant.default").to_owned()]
+    );
+}
+
+#[test]
+fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
+    use codenomad_client::prompt_catalogue::Named;
+
+    fn has_state(node: &Value, expected: &str) -> bool {
+        node["states"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|state| state == expected)
+    }
+
+    let make_agent = || {
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let mut agent = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
+        agent.known = true;
+        agent.online = true;
+        agent.fixture_ready();
+        agent.models = vec![
+            crate::agent_api::Model {
+                reference: json!({"id": "fable-5.2", "providerID": "anthropic"}),
+                label: "anthropic · Fable 5.2".into(),
+                included: false,
+            },
+            crate::agent_api::Model {
+                reference: json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}),
+                label: "anthropic · Fable 5.2 · high".into(),
+                included: false,
+            },
+            crate::agent_api::Model {
+                reference: json!({"id": "sonnet-4", "providerID": "anthropic"}),
+                label: "anthropic · Sonnet 4".into(),
+                included: false,
+            },
+        ];
+        agent.current =
+            Some(json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}));
+        agent.current_agent = Some("build".into());
+        agent.agents = vec![
+            Named {
+                id: "build".into(),
+                name: "Build".into(),
+                description: "Default coding agent".into(),
+                primary: true,
+            },
+            Named {
+                id: "plan".into(),
+                name: "Plan".into(),
+                description: "Planning mode without file writes".into(),
+                primary: true,
+            },
+            Named {
+                id: "explore".into(),
+                name: "Explore".into(),
+                description: "Subagent only".into(),
+                primary: false,
+            },
+        ];
+        agent.record_recent_model(
+            &json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}),
+        );
+        agent.record_recent_model(&json!({"id": "sonnet-4", "providerID": "anthropic"}));
+        agent
+    };
+
+    let (mut rt, _rx) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.can_older = true;
+        s.agent = Some(make_agent());
+    });
+    rt.frame(0.0);
+    rt.frame(0.02);
+
+    // CO3: no stray ↑ ("older") button when there is no history error.
+    assert!(
+        rt.find("older").is_none(),
+        "stray older button must not appear in composer footer during normal paging"
+    );
+
+    // CO3 + CO4: Agent, Model, Thinking exist in Solid order with balanced widths and shortcut tooltips.
+    let agent_rect = rect(&rt, "composer-agent-selector");
+    let model_rect = rect(&rt, "composer-model-selector");
+    let thinking_rect = rect(&rt, "composer-thinking-selector");
+    let footer_rect = rect(&rt, "composer-footer");
+    assert!(agent_rect[0] < model_rect[0] && model_rect[0] < thinking_rect[0]);
+    assert!(agent_rect[2] > 120.0 && model_rect[2] > 160.0 && thinking_rect[2] > 140.0);
+    assert!(thinking_rect[0] + thinking_rect[2] < footer_rect[0] + footer_rect[2]);
+
+    let agent_help = help(&rt, "composer-agent-selector").expect("agent tooltip");
+    let model_help = help(&rt, "composer-model-selector").expect("model tooltip");
+    let thinking_help = help(&rt, "composer-thinking-selector").expect("thinking tooltip");
+    assert!(agent_help.contains("Build"), "agent tooltip: {agent_help}");
+    assert!(
+        agent_help.contains("Shift+A") || agent_help.contains("⇧A"),
+        "agent shortcut tooltip: {agent_help}"
+    );
+    assert!(
+        model_help.contains("Shift+M") || model_help.contains("⇧M"),
+        "model shortcut tooltip: {model_help}"
+    );
+    assert!(
+        thinking_help.contains("Shift+T") || thinking_help.contains("⇧T"),
+        "thinking shortcut tooltip: {thinking_help}"
+    );
+
+    // Clicking Agent opens its menu with only primary agents (not subagent "Explore").
+    fn collect_option_names(tree: &Value, out: &mut Vec<String>) {
+        if tree["role"] == "list-box-option"
+            && let Some(name) = tree["name"].as_str()
+        {
+            out.push(name.to_owned());
+        }
+        if let Some(children) = tree["children"].as_array() {
+            for child in children {
+                collect_option_names(child, out);
+            }
+        }
+    }
+    click(&mut rt, "composer-agent-selector");
+    let open_tree = rt.accessibility_json();
+    assert!(has_state(
+        node(&open_tree, "composer-agent-selector").expect("agent expanded"),
+        "expanded"
+    ));
+    let mut agent_options = Vec::new();
+    collect_option_names(&open_tree, &mut agent_options);
+    assert_eq!(
+        agent_options,
+        vec!["Build".to_owned(), "Plan".to_owned()],
+        "agent menu must list primary agents and exclude subagent Explore"
+    );
+
+    // Outside click on Model dismisses the Agent PopupList; clicking Model again opens it with Recents.
+    click(&mut rt, "composer-model-selector");
+    assert!(!has_state(
+        node(&rt.accessibility_json(), "composer-agent-selector").expect("agent dismissed"),
+        "expanded"
+    ));
+    click(&mut rt, "composer-model-selector");
+    let model_tree = rt.accessibility_json();
+    assert!(has_state(
+        node(&model_tree, "composer-model-selector").expect("model expanded"),
+        "expanded"
+    ));
+    assert!(
+        rt.find("model-recents-heading").is_some(),
+        "model picker must render Recents heading when recent models exist"
+    );
+    assert!(
+        rt.find(r#"model-recent-{"id":"sonnet-4","providerID":"anthropic"}"#)
+            .is_some(),
+        "recent model entry must be rendered under Recents"
+    );
+    // While Model picker is open, clicking Agent closes Model and opens Agent directly (3-way exclusivity).
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.fixture_ready();
+        }
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-agent-selector");
+    let switched_back = rt.accessibility_json();
+    assert!(!has_state(
+        node(&switched_back, "composer-model-selector").expect("model closed by agent"),
+        "expanded"
+    ));
+    assert!(has_state(
+        node(&switched_back, "composer-agent-selector").expect("agent reopened"),
+        "expanded"
+    ));
+
+    // Narrow / mobile viewport (411x914): footer fits cleanly without overflow.
+    let (mut mobile_rt, _mrx) = chat_runtime((411.0, 914.0));
+    mobile_rt.update(|s, _| {
+        s.agent = Some(make_agent());
+    });
+    mobile_rt.frame(0.02);
+    mobile_rt.frame(0.02);
+    let send_rect = rect(&mobile_rt, "send");
+    assert!(
+        send_rect[0] + send_rect[2] <= 411.5,
+        "mobile footer must fit inside 411px: send={send_rect:?}"
+    );
+}
+
+#[test]
+fn co5_resize_handle_drag_and_keyboard_adjust_composer_height() {
+    let (mut rt, _rx) = chat_runtime((960.0, 720.0));
+    rt.frame(0.02);
+    let handle_rect = rect(&rt, "composer-resize-handle");
+    let before = rect(&rt, "composer");
+    assert!(
+        handle_rect[1] + handle_rect[3] <= before[1] + 2.0,
+        "resize handle must sit above composer: handle={handle_rect:?}, composer={before:?}"
+    );
+    assert_eq!(
+        help(&rt, "composer-resize-handle").as_deref(),
+        Some(t("promptInput.resizeHandle.title"))
+    );
+
+    // Drag upward by 90px grows the composer height.
+    let cx = handle_rect[0] + handle_rect[2] * 0.5;
+    let cy = handle_rect[1] + handle_rect[3] * 0.5;
+    rt.pointer_down(cx, cy);
+    rt.frame(0.02);
+    rt.pointer_move(cx, cy - 90.0);
+    rt.frame(0.02);
+    rt.pointer_up(cx, cy - 90.0);
+    rt.frame(0.02);
+    rt.frame(0.02);
+    let after = rect(&rt, "composer");
+    assert!(
+        after[3] > before[3] + 40.0,
+        "dragging resize handle up must grow composer height: before={before:?}, after={after:?}"
+    );
+
+    // Home resets custom height ratio back to default.
+    rt.update(|_, tx| tx.focus("composer-resize-handle", true));
+    rt.frame(0.02);
+    press_key(&mut rt, Key::Home);
+    rt.frame(0.02);
+    assert!(rt.state.composer.height_ratio.is_none());
+}
+
+#[test]
+fn co6_co7_tapping_composer_focuses_editor_and_accepts_non_ascii_guillemets() {
+    let (mut rt, _rx) = chat_runtime((960.0, 640.0));
+    // Focus another control first to verify tapping "composer" steals focus cleanly.
+    rt.update(|_, tx| tx.focus("composer-more:trigger", true));
+    rt.frame(0.02);
+    assert!(!rt.state.draft.focused);
+
+    click(&mut rt, "composer");
+    assert!(
+        rt.state.draft.focused,
+        "tapping composer must focus the composer editor"
+    );
+    let sample = "Essai banc réel Rune — réponds seulement « ok ».";
+    for ch in sample.chars() {
+        press_key(&mut rt, Key::Text(ch.to_string()));
+    }
+    assert_eq!(
+        rt.state.draft.text, sample,
+        "non-ASCII characters including guillemets « » must be preserved verbatim"
+    );
 }

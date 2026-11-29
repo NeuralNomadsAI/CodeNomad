@@ -39,6 +39,63 @@ pub struct PrunePreview {
     tools: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PrunePartIdentity {
+    Tool {
+        id: String,
+    },
+    Reasoning {
+        text: String,
+        truncated_units: Option<usize>,
+        created: Option<u64>,
+        completed: Option<u64>,
+    },
+}
+
+impl PrunePartIdentity {
+    fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Tool { .. } => "tool",
+            Self::Reasoning { .. } => "reasoning",
+        }
+    }
+
+    fn matches_native_part(&self, part: &Value) -> bool {
+        match self {
+            Self::Tool { id } => {
+                part["type"].as_str() == Some("tool") && part["id"].as_str() == Some(id.as_str())
+            }
+            Self::Reasoning {
+                text,
+                truncated_units,
+                created,
+                completed,
+            } => {
+                if part["type"].as_str() != Some("reasoning") {
+                    return false;
+                }
+                let server_text = part["text"].as_str().unwrap_or("");
+                let text_matches = match truncated_units {
+                    None => server_text == text.as_str(),
+                    Some(total_units) => {
+                        server_text.starts_with(text.as_str())
+                            && server_text.encode_utf16().count() == *total_units
+                    }
+                };
+                text_matches
+                    && part["time"]["created"].as_u64() == *created
+                    && part["time"]["completed"].as_u64() == *completed
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrunePartTarget {
+    pub message_id: String,
+    pub identity: PrunePartIdentity,
+}
+
 impl PrunePreview {
     pub fn counts(&self) -> (usize, usize) {
         (self.tools, self.indexes.len() - self.tools)
@@ -283,6 +340,155 @@ impl Backend {
             || revision(&reply).is_none()
         {
             return Err("pruning not confirmed".into());
+        }
+        Ok(())
+    }
+
+    pub async fn prune_selected_parts(
+        &self,
+        targets: &[PrunePartTarget],
+        cancel: &Receiver<()>,
+    ) -> Result<()> {
+        let session_url = self.action_session()?;
+        if targets.is_empty() {
+            return Err("invalid prune selection".into());
+        }
+        let mut ordered_messages: Vec<String> = Vec::new();
+        let mut by_message: std::collections::HashMap<String, Vec<PrunePartIdentity>> =
+            std::collections::HashMap::new();
+        for target in targets {
+            if !valid_id(&target.message_id) {
+                return Err("invalid message action target".into());
+            }
+            if let PrunePartIdentity::Tool { id } = &target.identity
+                && id.is_empty()
+            {
+                return Err("invalid message action target".into());
+            }
+            let entry = by_message
+                .entry(target.message_id.clone())
+                .or_insert_with(|| {
+                    ordered_messages.push(target.message_id.clone());
+                    Vec::new()
+                });
+            if !entry.contains(&target.identity) {
+                entry.push(target.identity.clone());
+            }
+        }
+        let preview_url = format!(
+            "{}api/workspaces/{}/session-pruning/preview",
+            self.base, self.workspace
+        );
+        for message_id in ordered_messages {
+            if cancel.is_closed() {
+                return Err("pruning cancelled".into());
+            }
+            let wanted = by_message.remove(&message_id).unwrap_or_default();
+            // Capture the authoritative CAS revision before reading the native message:
+            // if the message mutates between preview and read (or before prune), the
+            // server CAS check on `rev` rejects the write fail-closed.
+            let response = self
+                .client
+                .post(&preview_url)
+                .timeout(DEADLINE)
+                .json(&json!({"sessionID": self.session, "messageID": message_id}))
+                .send()
+                .await?;
+            let reply = read_json_limited(prune_response(response)?, LIST_LIMIT).await?;
+            if reply["status"] != "preview" || reply["liveMutation"] != true {
+                return Err("pruning unavailable".into());
+            }
+            let rev = revision(&reply).ok_or("invalid prune revision")?;
+            let mut available = std::collections::HashMap::new();
+            for part in reply["parts"]
+                .as_array()
+                .filter(|parts| !parts.is_empty() && parts.len() <= 100_001)
+                .ok_or("invalid prune parts")?
+            {
+                let index = part["index"]
+                    .as_u64()
+                    .filter(|index| *index <= 100_000)
+                    .ok_or("invalid prune index")?;
+                let kind = part["type"]
+                    .as_str()
+                    .filter(|kind| matches!(*kind, "tool" | "reasoning"))
+                    .ok_or("invalid prune selection")?;
+                if available.insert(index, kind).is_some() {
+                    return Err("invalid prune selection".into());
+                }
+            }
+            if cancel.is_closed() {
+                return Err("pruning cancelled".into());
+            }
+            let message_response = self
+                .client
+                .get(format!("{session_url}/message/{message_id}"))
+                .timeout(DEADLINE)
+                .send()
+                .await?;
+            let message_record =
+                read_json_limited(message_response.error_for_status()?, LIST_LIMIT).await?;
+            let message = message_record.get("data").unwrap_or(&message_record);
+            if message["type"].as_str() != Some("assistant")
+                || message["time"]["completed"].is_null()
+            {
+                return Err("pruning selection changed".into());
+            }
+            let content = message["content"]
+                .as_array()
+                .filter(|parts| parts.len() <= 100_001)
+                .ok_or("invalid message content")?;
+            let mut observed = std::collections::HashMap::new();
+            for (index, part) in content.iter().enumerate() {
+                if let Some(kind) = part["type"]
+                    .as_str()
+                    .filter(|kind| matches!(*kind, "tool" | "reasoning"))
+                {
+                    observed.insert(index as u64, kind);
+                }
+            }
+            if observed != available {
+                return Err("pruning selection changed".into());
+            }
+            let mut indexes = Vec::with_capacity(wanted.len());
+            let mut seen_indexes = HashSet::with_capacity(wanted.len());
+            let mut tools = 0usize;
+            for identity in &wanted {
+                let mut found: Option<u64> = None;
+                for (index, part) in content.iter().enumerate() {
+                    if identity.matches_native_part(part) {
+                        if found.is_some() {
+                            return Err("pruning selection changed".into());
+                        }
+                        found = Some(index as u64);
+                    }
+                }
+                let Some(index) = found else {
+                    return Err("pruning selection changed".into());
+                };
+                if available.get(&index).copied() != Some(identity.kind_str())
+                    || !seen_indexes.insert(index)
+                {
+                    return Err("pruning selection changed".into());
+                }
+                indexes.push(index);
+                tools += usize::from(identity.kind_str() == "tool");
+            }
+            indexes.sort_unstable();
+            if cancel.is_closed() {
+                return Err("pruning cancelled".into());
+            }
+            self.prune_message(PrunePreview {
+                connection: self.client.clone(),
+                workspace: self.workspace.clone(),
+                session: self.session.clone(),
+                directory: self.session_directory.clone(),
+                message: message_id,
+                revision: rev.into(),
+                indexes,
+                tools,
+            })
+            .await?;
         }
         Ok(())
     }

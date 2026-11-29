@@ -55,7 +55,7 @@ pub fn run() {
         .expect("configured existing model in native catalogue")
         .label
         .clone();
-    tap(&mut rt, "model-picker");
+    tap(&mut rt, "composer-model-selector");
     wait(&mut rt, "fresh native catalogue", |s| {
         s.agent.as_ref().unwrap().idle()
     });
@@ -80,7 +80,7 @@ pub fn run() {
                 .is_some_and(|m| m.role == "assistant" && m.body.len() > 400)
     });
     let partial = rt.state.messages.last().unwrap().body.len();
-    tap(&mut rt, "stop-response");
+    tap(&mut rt, "composer-stop");
     wait(&mut rt, "real interruption settled", |s| {
         s.phase == Phase::Ready && s.agent.as_ref().is_some_and(|a| a.idle())
     });

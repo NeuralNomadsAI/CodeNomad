@@ -3,8 +3,9 @@ use crate::{State, platform, screen, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
+    composer as theme_composer,
     file_row_actions::icons as file_icons,
-    git_panel::{self, overflow_trigger},
+    git_panel,
     shell::icons as shell_icons,
     workspace_tree::{self, icons as tree_icons},
 };
@@ -19,7 +20,16 @@ fn state(s: &mut State) -> Option<&mut action_menu::State<State>> {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    action_menu::poll(s, state, tx) | crate::chat::reading::poll_jump(s, tx)
+    let mut changed = false;
+    if s.composer.agent_picker.is_some() && !super::view::agent_menu_eligible(s) {
+        s.composer.agent_picker = None;
+        changed = true;
+    }
+    if s.composer.thinking_picker.is_some() && !super::view::thinking_menu_eligible(s) {
+        s.composer.thinking_picker = None;
+        changed = true;
+    }
+    changed | action_menu::poll(s, state, tx) | crate::chat::reading::poll_jump(s, tx)
 }
 
 fn can_queue(s: &State) -> bool {
@@ -180,7 +190,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         &s.composer.menu,
         state,
         Rc::new(Menu::new(KEY, label, items)),
-        overflow_trigger(label),
+        theme_composer::more_trigger(label),
         s.shell.width(),
     )
 }

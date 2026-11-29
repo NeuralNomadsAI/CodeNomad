@@ -1,7 +1,7 @@
 use crate::{Phase, State, backend::Backend, platform};
 use codenomad_client::{
     Receiver, Sender, bounded,
-    message_actions::{PrunePreview, PruneUnavailable},
+    message_actions::{PrunePartTarget, PrunePreview, PruneUnavailable},
 };
 use rune::Tx;
 use std::rc::{Rc, Weak};
@@ -9,6 +9,9 @@ use std::rc::{Rc, Weak};
 mod menu;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+pub(in crate::chat) use codenomad_client::message_actions::{
+    PrunePartIdentity as PartIdentity, PrunePartTarget as PartTarget,
+};
 pub(super) use menu::{actions, overlays, restore};
 
 #[derive(Default)]
@@ -38,6 +41,7 @@ enum Intent {
     Fork(String),
     PreviewPrune(String),
     Prune(PrunePreview),
+    PruneParts(Vec<PrunePartTarget>),
 }
 
 enum Outcome {
@@ -150,6 +154,85 @@ impl Actions {
     }
 }
 
+pub(in crate::chat) fn has_backend(s: &State) -> bool {
+    s.transcript_display.messages.backend.is_some()
+}
+
+pub(in crate::chat) fn can_delete_parts(s: &State) -> bool {
+    has_backend(s) && available(s)
+}
+
+pub(in crate::chat) fn tool_target(message_id: &str, tool_id: &str) -> PartTarget {
+    PartTarget {
+        message_id: message_id.to_owned(),
+        identity: PartIdentity::Tool {
+            id: tool_id.to_owned(),
+        },
+    }
+}
+
+pub(in crate::chat) fn reasoning_target(
+    message_id: &str,
+    part: &crate::content::Reasoning,
+) -> PartTarget {
+    PartTarget {
+        message_id: message_id.to_owned(),
+        identity: PartIdentity::Reasoning {
+            text: part.text.clone(),
+            truncated_units: (part.retained_units < part.units).then_some(part.units),
+            created: part.created,
+            completed: part.completed,
+        },
+    }
+}
+
+fn local_identity_unique(s: &State, target: &PartTarget) -> bool {
+    let Some(row) = s.messages.iter().find(|row| row.id == target.message_id) else {
+        return false;
+    };
+    if !row.completed {
+        return false;
+    }
+    let matches = row
+        .parts
+        .iter()
+        .filter(|part| match (&target.identity, part) {
+            (PartIdentity::Tool { id }, crate::content::Part::Tool(tool)) => tool.id == *id,
+            (
+                PartIdentity::Reasoning {
+                    text,
+                    truncated_units,
+                    created,
+                    completed,
+                },
+                crate::content::Part::Reasoning(reasoning),
+            ) => {
+                reasoning.text == *text
+                    && (reasoning.retained_units < reasoning.units).then_some(reasoning.units)
+                        == *truncated_units
+                    && reasoning.created == *created
+                    && reasoning.completed == *completed
+            }
+            _ => false,
+        })
+        .count();
+    matches == 1
+}
+
+pub(in crate::chat) fn delete_parts(s: &mut State, targets: Vec<PrunePartTarget>) {
+    if targets.is_empty() {
+        return;
+    }
+    if targets
+        .iter()
+        .any(|target| !local_identity_unique(s, target))
+    {
+        s.transcript_display.messages.error = Some("messagePart.actions.deleteFailedMessage");
+        return;
+    }
+    start(s, Intent::PruneParts(targets));
+}
+
 fn available(s: &State) -> bool {
     s.phase == Phase::Ready
         && !s.screen.is_launcher()
@@ -191,6 +274,7 @@ fn start(s: &mut State, intent: Intent) {
             "messageItem.actions.deleteTechnicalParts.failedMessage",
             true,
         ),
+        Intent::PruneParts(_) => ("messagePart.actions.deleteFailedMessage", true),
         _ => return,
     };
     let (cancel, cancelled) = bounded(1);
@@ -226,6 +310,10 @@ fn start(s: &mut State, intent: Intent) {
                 }
                 Intent::Prune(preview) => {
                     backend.prune_message(preview).await?;
+                    Outcome::Pruned
+                }
+                Intent::PruneParts(targets) => {
+                    backend.prune_selected_parts(&targets, &cancelled).await?;
                     Outcome::Pruned
                 }
             })

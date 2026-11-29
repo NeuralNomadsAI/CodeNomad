@@ -216,6 +216,7 @@ fn push_scanned_directory(scanned: &mut Vec<String>, directory: &str) {
 pub struct Snapshot {
     pub models: Option<Vec<Model>>,
     pub current: Option<Value>,
+    pub agent: Option<String>,
     pub directory: Option<String>,
     pub session_known: bool,
     pub usage: Option<crate::content::Usage>,
@@ -240,6 +241,7 @@ fn root_directory(session: &Value, id: &str) -> Option<String> {
 }
 pub enum Action {
     Model(Value),
+    Agent(String),
     Permission(String, String, String),
     Answer(String, Value, Vec<Value>, FormOwner),
     Cancel(String, FormOwner),
@@ -438,6 +440,14 @@ impl Backend {
             Err(_) => None,
         }
     }
+    pub async fn agent_catalog(
+        &self,
+        directory: &str,
+    ) -> Option<Vec<crate::prompt_catalogue::Named>> {
+        self.prompt_catalogue(directory, crate::prompt_catalogue::Catalogue::Agents)
+            .await
+            .ok()
+    }
     fn decode_session_snapshot(
         &self,
         session: &Result<Value>,
@@ -450,6 +460,13 @@ impl Backend {
             .ok()
             .map(|v| v["data"]["model"].clone())
             .filter(|v| !v.is_null());
+        let agent = session
+            .as_ref()
+            .ok()
+            .and_then(|v| v["data"]["agent"].as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && value.len() <= 256)
+            .map(str::to_owned);
         let raw_directory = session
             .as_ref()
             .ok()
@@ -462,6 +479,7 @@ impl Backend {
         let snapshot = Snapshot {
             models,
             current,
+            agent,
             directory: raw_directory
                 .as_deref()
                 .filter(|directory| crate::absolute_server_path(directory))
@@ -914,10 +932,51 @@ impl Backend {
         self.action_model_within(reference, CONTROL_READ_BUDGET)
             .await
     }
+    async fn action_agent_within(
+        &self,
+        agent: &str,
+        budget: Duration,
+    ) -> Result<(Snapshot, Option<String>)> {
+        if agent.trim().is_empty() || agent.len() > 256 {
+            return Err("invalid agent selection".into());
+        }
+        let path = format!("session/{}", self.session);
+        let session = self
+            .control_get_within(&path, budget)
+            .await
+            .map_err(|_| "agent catalogue changed")?;
+        let directory = session["data"]["location"]["directory"]
+            .as_str()
+            .ok_or("agent catalogue changed")?;
+        let is_child = !session["data"]["parentID"].is_null();
+        let current_agent = session["data"]["agent"].as_str();
+        let rows = self
+            .agent_catalog(directory)
+            .await
+            .ok_or("agent catalogue changed")?;
+        let allowed = rows.iter().any(|entry| {
+            entry.id == agent
+                && (is_child || entry.primary || current_agent == Some(entry.id.as_str()))
+        });
+        if !allowed {
+            return Err("agent catalogue changed".into());
+        }
+        self.control_post(&format!("{path}/agent"), json!({"agent": agent}))
+            .await?;
+        let fresh = self.control_get(&path).await?;
+        if fresh["data"]["agent"].as_str() != Some(agent) {
+            return Err("agent change is unconfirmed".into());
+        }
+        Ok(self.decode_session_snapshot(&Ok(fresh), None, None, None))
+    }
+    pub async fn apply_agent(&self, agent: &str) -> Result<(Snapshot, Option<String>)> {
+        self.action_agent_within(agent, CONTROL_READ_BUDGET).await
+    }
     pub async fn agent_action(&self, action: &Action) -> Result<()> {
         let path = format!("session/{}", self.session);
         match action {
             Action::Model(reference) => self.apply_model(reference).await.map(|_| ()),
+            Action::Agent(agent) => self.apply_agent(agent).await.map(|_| ()),
             Action::Permission(id, decision, message) => {
                 let pending = self
                     .control_get_permissions_within(
@@ -1580,6 +1639,45 @@ mod tests {
                 .all(|line| !line.contains("/permission") && !line.contains("/form")),
             "Action::Model must not read unrelated permission or form endpoints: {requests:?}"
         );
+    }
+
+    #[test]
+    fn apply_agent_switches_and_confirms_session_agent() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let current_agent = std::sync::Arc::new(std::sync::Mutex::new(String::from("build")));
+        let seen_ref = seen.clone();
+        let agent_ref = current_agent.clone();
+        let server = TestServer::spawn(move |line, _| {
+            seen_ref.lock().unwrap().push(line.clone());
+            if line.contains("/api/agent") {
+                r#"{"location":{"directory":"/repo"},"data":[{"name":"build","mode":"primary","description":"Default coding agent"},{"name":"plan","mode":"primary","description":"Planning agent"},{"name":"explore","mode":"subagent","description":"Subagent only"}]}"#.to_string()
+            } else if line.starts_with("POST ") && line.contains("/session/ses_a/agent ") {
+                *agent_ref.lock().unwrap() = "plan".into();
+                r#"{"ok":true}"#.to_string()
+            } else {
+                let agent = agent_ref.lock().unwrap().clone();
+                format!(
+                    r#"{{"data":{{"id":"ses_a","location":{{"directory":"/repo"}},"agent":"{agent}","model":{{"id":"m1","providerID":"p1"}},"time":{{"busy":0,"idle":1}}}}}}"#
+                )
+            }
+        });
+        let backend = test_backend(server.addr, "ses_a");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (snap, _) = rt.block_on(backend.apply_agent("plan")).unwrap();
+        assert_eq!(snap.agent.as_deref(), Some("plan"));
+        assert!(rt.block_on(backend.apply_agent("explore")).is_err());
+        drop(server);
+        assert_eq!(*current_agent.lock().unwrap(), "plan");
+        let requests = seen.lock().unwrap().clone();
+        assert!(requests[0].starts_with("GET ") && requests[0].contains("/session/ses_a HTTP"));
+        assert!(requests[1].starts_with("GET ") && requests[1].contains("/api/agent?"));
+        assert!(
+            requests[2].starts_with("POST ") && requests[2].contains("/session/ses_a/agent HTTP")
+        );
+        assert!(requests[3].starts_with("GET ") && requests[3].contains("/session/ses_a HTTP"));
     }
 
     #[test]

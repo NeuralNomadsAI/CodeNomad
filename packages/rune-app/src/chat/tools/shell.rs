@@ -56,3 +56,67 @@ pub(super) fn output(tool: &Tool) -> [&str; 4] {
         output,
     ]
 }
+
+#[cfg(test)]
+#[test]
+fn running_bash_persists_ansi_state_across_incremental_progress_updates() {
+    use crate::content::apply_tool_event;
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    s.phase = crate::Phase::Streaming;
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({"toolCallExpansionDefaults":{"tools":{"bash":"expanded"}}}),
+    );
+    apply_tool_event(
+        &mut s.messages,
+        Some("m1"),
+        "session.tool.input.started",
+        &json!({"id":"b1","name":"bash"}),
+        Some(10),
+    );
+    apply_tool_event(
+        &mut s.messages,
+        Some("m1"),
+        "session.tool.called",
+        &json!({"id":"b1","input":{"command":"cargo test"}}),
+        Some(11),
+    );
+    apply_tool_event(
+        &mut s.messages,
+        Some("m1"),
+        "session.tool.progress",
+        &json!({"id":"b1","metadata":{"output":"\u{1b}[32mPASS \u{1b}[31"}}),
+        Some(12),
+    );
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (1000.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.02);
+    let tree1 = rt.accessibility_json().to_string();
+    assert!(tree1.contains("$ cargo test"));
+    assert!(tree1.contains("PASS"));
+    assert!(
+        !tree1.contains("[31"),
+        "incomplete trailing SGR must stay buffered while streaming"
+    );
+
+    // Append second chunk finishing the SGR escape and adding styled text.
+    apply_tool_event(
+        &mut rt.state.messages,
+        Some("m1"),
+        "session.tool.progress",
+        &json!({"id":"b1","metadata":{"output":"\u{1b}[32mPASS \u{1b}[31mWARN\u{1b}[0m ok"}}),
+        Some(13),
+    );
+    rt.frame(0.02);
+    let tree2 = rt.accessibility_json().to_string();
+    assert!(tree2.contains("PASS WARN ok"));
+    assert!(!tree2.contains("[31m"));
+}

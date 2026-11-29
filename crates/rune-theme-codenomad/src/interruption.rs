@@ -9,8 +9,19 @@ use rune::{Cx, El, ScrollSpec};
 const DEFAULT_COMPOSER_MIN: f32 = 104.0;
 const MIN_COMPOSER_HEIGHT: f32 = 44.0;
 const MIN_COMPOSER_HEIGHT_RATIO: f32 = 0.08;
+const MAX_COMPOSER_HEIGHT_RATIO: f32 = 0.60;
 const MAX_COMPOSER_HEIGHT: f32 = 320.0;
 const TRANSCRIPT_RESERVE: f32 = 64.0;
+
+pub fn clamp_composer_height(height: f32, viewport: f32) -> (f32, f32) {
+    let min_h = composer_minimum_for_viewport(viewport);
+    let max_h = finite_positive(viewport)
+        .map_or(MAX_COMPOSER_HEIGHT, |h| {
+            (h * MAX_COMPOSER_HEIGHT_RATIO).floor()
+        })
+        .max(min_h);
+    (height.clamp(min_h, max_h), max_h)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SessionLayout {
@@ -61,6 +72,7 @@ fn scrolled_history_min(stack_h: f32, touch_handle: f32) -> f32 {
     (stack_h - touch_handle).clamp(0.0, TRANSCRIPT_RESERVE)
 }
 
+#[cfg(test)]
 fn non_expanded_layout(
     stack_h: f32,
     top_chrome: f32,
@@ -68,11 +80,48 @@ fn non_expanded_layout(
     field_space: f32,
     touch_handle: f32,
 ) -> SessionLayout {
+    non_expanded_layout_with_height(
+        stack_h,
+        top_chrome,
+        viewport_h,
+        field_space,
+        touch_handle,
+        None,
+    )
+}
+
+fn non_expanded_layout_with_height(
+    stack_h: f32,
+    top_chrome: f32,
+    viewport_h: f32,
+    field_space: f32,
+    touch_handle: f32,
+    custom_height_ratio: Option<f32>,
+) -> SessionLayout {
     let avail = (stack_h - top_chrome).max(0.0);
     let reserve = TRANSCRIPT_RESERVE.min(avail);
     let scroll_stack = field_space < MIN_COMPOSER_HEIGHT;
-    let composer_max = (field_space - reserve).clamp(MIN_COMPOSER_HEIGHT, MAX_COMPOSER_HEIGHT);
     let default_min = composer_minimum_for_viewport(viewport_h);
+    let (composer_min, composer_max) = if let Some(ratio) =
+        custom_height_ratio.filter(|r| r.is_finite() && *r > 0.0)
+    {
+        let ratio_max = finite_positive(viewport_h)
+            .map_or(MAX_COMPOSER_HEIGHT, |h| {
+                (h * MAX_COMPOSER_HEIGHT_RATIO).floor()
+            })
+            .max(MIN_COMPOSER_HEIGHT);
+        let max_allowed = (field_space - reserve)
+            .min(ratio_max)
+            .max(MIN_COMPOSER_HEIGHT);
+        let min_allowed = default_min.min(max_allowed);
+        let target = finite_positive(viewport_h)
+            .map_or(DEFAULT_COMPOSER_MIN, |h| (h * ratio).round())
+            .clamp(min_allowed, max_allowed);
+        (target, target)
+    } else {
+        let composer_max = (field_space - reserve).clamp(MIN_COMPOSER_HEIGHT, MAX_COMPOSER_HEIGHT);
+        (default_min.min(composer_max), composer_max)
+    };
     SessionLayout {
         scroll_stack,
         history_min: if scroll_stack {
@@ -80,7 +129,7 @@ fn non_expanded_layout(
         } else {
             (field_space - composer_max).clamp(0.0, reserve)
         },
-        composer_min: default_min.min(composer_max),
+        composer_min,
         composer_max,
     }
 }
@@ -95,6 +144,33 @@ pub fn session_layout<S>(
     has_restore_error: bool,
     timeline_notice: Option<&str>,
     reference_height: Option<f32>,
+) -> SessionLayout {
+    session_layout_with_height(
+        cx,
+        expanded,
+        has_agent,
+        has_attachment_error,
+        has_controls,
+        has_restore,
+        has_restore_error,
+        timeline_notice,
+        reference_height,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn session_layout_with_height<S>(
+    cx: &Cx<S>,
+    expanded: bool,
+    has_agent: bool,
+    has_attachment_error: bool,
+    has_controls: bool,
+    has_restore: bool,
+    has_restore_error: bool,
+    timeline_notice: Option<&str>,
+    reference_height: Option<f32>,
+    custom_height_ratio: Option<f32>,
 ) -> SessionLayout {
     let t = tokens(layout::dark());
     let control = t.metric("button", "minHeight").px();
@@ -139,12 +215,22 @@ pub fn session_layout<S>(
         };
     }
     let Some(stack_h) = stack_h else {
+        if let Some(ratio) = custom_height_ratio.filter(|r| r.is_finite() && *r > 0.0)
+            && let Some(ref_h) = reference_height.and_then(finite_positive)
+        {
+            let (target, _) = clamp_composer_height((ref_h * ratio).round(), ref_h);
+            return SessionLayout {
+                composer_min: target,
+                composer_max: target,
+                ..SessionLayout::default()
+            };
+        }
         return SessionLayout::default();
     };
     let gap = t.space(Space::Sm).px();
     let pad = t.space(Space::Md).px();
     let agent_h = if has_agent {
-        measured(cx, "agent-panel", control + gap * 2.0)
+        measured(cx, "agent-panel", 0.0)
     } else {
         0.0
     };
@@ -167,7 +253,14 @@ pub fn session_layout<S>(
         .and_then(finite_positive)
         .or(viewport_h)
         .unwrap_or(stack_h);
-    non_expanded_layout(stack_h, top_chrome, reference_h, field_space, control)
+    non_expanded_layout_with_height(
+        stack_h,
+        top_chrome,
+        reference_h,
+        field_space,
+        control,
+        custom_height_ratio,
+    )
 }
 
 pub fn session_surface(layout: SessionLayout) -> El {
@@ -230,9 +323,8 @@ pub fn panel<S>(
     if !picker && !pending {
         return root;
     }
-    let header = measured(cx, "agent-actions", control);
     let error = if has_error {
-        measured(cx, "agent-error", t.text(TextRole::Body).line_px())
+        measured(cx, "agent-error-row", control)
     } else {
         0.0
     };
@@ -252,12 +344,10 @@ pub fn panel<S>(
         0.0
     };
     let regions = usize::from(picker) + usize::from(pending);
-    let sections = 1
-        + usize::from(has_error)
+    let sections = usize::from(has_error)
         + usize::from(pending) * (2 + usize::from(multiple_pending))
         + usize::from(picker) * 2;
-    let minimum = header
-        + error
+    let minimum = error
         + navigation
         + footer
         + search
@@ -284,6 +374,11 @@ pub fn panel<S>(
         minimum + (natural_fields + natural_models - input_minimum() * regions as f32).max(0.0);
     root = root.h(desired.min(bound));
     root
+}
+
+/// Full-width host wrapping an active interruption/picker panel so both mount and layout hooks run.
+pub fn panel_host(panel: El) -> El {
+    rune::el().key("agent-panel-host").w_full().child(panel)
 }
 
 fn dock_bound(session: f32, window: f32, minimum: f32) -> f32 {

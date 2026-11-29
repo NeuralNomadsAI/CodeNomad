@@ -309,7 +309,7 @@ fn global_form_uses_project_request_eyebrow_and_model_picker_highlights_active_m
         "Project request"
     );
     assert!(has_state(
-        find_node(&tree, "model-picker").unwrap(),
+        find_node(&tree, "composer-model-selector").unwrap(),
         "expanded"
     ));
 

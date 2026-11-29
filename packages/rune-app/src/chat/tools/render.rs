@@ -7,7 +7,7 @@ use super::{
 use crate::chat::{
     actions::Display,
     document::{self, HIGHLIGHT_LIMIT, TOOL_LIMIT, window},
-    media, search_hit, tool_diff, tool_patch,
+    media, message_actions, search_hit, tool_diff, tool_patch,
 };
 use crate::{
     State, screen,
@@ -50,11 +50,18 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
     });
     let live_tick = (tool.status == "running" && tool.started.is_some() && tool.ended.is_none())
         .then(|| (display.tool_clock.epoch(), display.tool_clock.generation()));
+    let message_completed = s
+        .messages
+        .iter()
+        .any(|row| row.id == message && row.completed);
     let stamp = (
         Arc::as_ptr(tool) as usize,
         std::rc::Rc::as_ptr(&s.input_scope) as usize,
         locale(),
         live_tick,
+        message_completed,
+        message_actions::has_backend(s),
+        message_actions::can_delete_parts(s),
         display.search_revealed(&key),
         display
             .search_highlight
@@ -447,6 +454,25 @@ fn render_body(
                 .expanded(show),
             );
         }
+    }
+    if !nested
+        && tool.part_index.is_some()
+        && message_actions::has_backend(s)
+        && s.messages
+            .iter()
+            .any(|row| row.id == message && row.completed)
+    {
+        let target = message_actions::tool_target(message, &tool.id);
+        header_actions.push(
+            transcript::delete_button(
+                t("messagePart.actions.delete"),
+                !message_actions::can_delete_parts(s),
+                screen::action(&s.input_scope, move |s| {
+                    message_actions::delete_parts(s, vec![target.clone()]);
+                }),
+            )
+            .key(format!("delete-{key}")),
+        );
     }
     let header = transcript::tool_header(
         format!("toggle-{key}"),

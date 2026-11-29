@@ -228,6 +228,24 @@ fn prose_style_misc(style: Box<MarkdownStyle>, dark: bool, highlight: bool) -> B
             .link(t.color("accent-primary"))
             .link_hover(t.color("accent-hover"))
             .link_underline(rune::Color::TRANSPARENT)
+            .task_checkbox(
+                14.0,
+                0.0,
+                8.0,
+                None,
+                t.color("accent-primary"),
+                t.color("text-inverted"),
+                t.color("surface-field"),
+                t.color("border-strong"),
+            )
+            .table_column_align(true)
+            .table_outline(None)
+            .table_rules(t.color("border-base"))
+            .table_column_rules(Some(t.color("border-base")))
+            .table_header_fill(t.color("surface-secondary"))
+            .table_header_rule(t.color("border-strong"))
+            .table_header_text(t.color("text-primary"))
+            .table_tabular_figures(true)
             .syntax_highlight(highlight)
             .diagram_max_items(crate::document_reader::MERMAID_MAX_ITEMS),
     )
@@ -803,8 +821,10 @@ fn literal_breaks_with_images<'a>(
     truncated: bool,
     fallback_label: &dyn Fn(&str, bool) -> Option<String>,
 ) -> Cow<'a, str> {
-    if !source.contains(['<', '\n']) && !source.contains("![") {
-        return Cow::Borrowed(source);
+    let math_rewritten = crate::markdown_math::rewrite(source);
+    let source_ref: &str = &math_rewritten;
+    if !source_ref.contains(['<', '\n']) && !source_ref.contains("![") {
+        return math_rewritten;
     }
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
@@ -817,7 +837,7 @@ fn literal_breaks_with_images<'a>(
     let mut stripped_fallback = String::new();
     let mut stripped_alt = String::new();
     let mut result = String::new();
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(source_ref, options).into_offset_iter() {
         if stripped_image_depth > 0 {
             match event {
                 Event::Start(Tag::Image { .. }) => stripped_image_depth += 1,
@@ -888,14 +908,14 @@ fn literal_breaks_with_images<'a>(
                 if kept_image_depth > 0 {
                     // Flatten every image nested inside a kept image's alt text (regardless of its
                     // destination) so discovery, search and rendering share the same lifted blocks.
-                    result.push_str(&source[last..range.start]);
+                    result.push_str(&source_ref[last..range.start]);
                     stripped_image_depth = 1;
                     stripped_alt.clear();
                     stripped_fallback.clear();
                     continue;
                 }
                 if let Some(fallback) = fallback_label(dest_url, non_liftable_depth == 0) {
-                    result.push_str(&source[last..range.start]);
+                    result.push_str(&source_ref[last..range.start]);
                     stripped_image_depth = 1;
                     stripped_alt.clear();
                     stripped_fallback = fallback;
@@ -909,20 +929,20 @@ fn literal_breaks_with_images<'a>(
                 continue;
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-                let line_start = source[..range.start].rfind('\n').map_or(0, |i| i + 1);
-                let block = &source[range.clone()];
+                let line_start = source_ref[..range.start].rfind('\n').map_or(0, |i| i + 1);
+                let block = &source_ref[range.clone()];
                 let truncated_end =
-                    truncated && range.end == source.len() && !block.ends_with('\n');
+                    truncated && range.end == source_ref.len() && !block.ends_with('\n');
                 if let Some((word, replacement)) = diagram_fence(
                     info,
-                    &source[line_start..range.start],
+                    &source_ref[line_start..range.start],
                     block,
                     in_list_item > 0,
                     quote_depth,
                     truncated_end,
                 ) {
                     let start = range.start + word.start;
-                    result.push_str(&source[last..start]);
+                    result.push_str(&source_ref[last..start]);
                     result.push_str(replacement);
                     last = range.start + word.end;
                     continue;
@@ -932,11 +952,11 @@ fn literal_breaks_with_images<'a>(
         }
         match event {
             Event::SoftBreak => {
-                result.push_str(&source[last..range.start]);
+                result.push_str(&source_ref[last..range.start]);
                 result.push_str("  \n");
             }
             Event::Html(raw) | Event::InlineHtml(raw) => {
-                result.push_str(&source[last..range.start]);
+                result.push_str(&source_ref[last..range.start]);
                 push_escaped_markdown(&mut result, &raw);
             }
             _ => continue,
@@ -944,9 +964,9 @@ fn literal_breaks_with_images<'a>(
         last = range.end;
     }
     if last == 0 {
-        return Cow::Borrowed(source);
+        return math_rewritten;
     }
-    result.push_str(&source[last..]);
+    result.push_str(&source_ref[last..]);
     Cow::Owned(result)
 }
 
@@ -1499,5 +1519,108 @@ fn hold_frame_invalidates_when_palette_or_contrast_changes_at_same_luminance() {
         builds.get(),
         5,
         "editing custom palette colors must rebuild"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn prose_renders_task_checkboxes_aligned_tables_and_currency_safe_math() {
+    let source = concat!(
+        "- [x] Done task\n",
+        "- [ ] Open task\n\n",
+        "| Left | Center | Right |\n",
+        "|:-----|:------:|------:|\n",
+        "| L | C | R |\n\n",
+        "Formula $x^2 + \\alpha = \\beta$ costs $10.00 (range $0.60 to $12.50, 0,04 $US).\n\n",
+        "$$\\sum_{i=1}^n i = \\frac{n(n+1)}{2}$$"
+    );
+    let mut rt = rune::Runtime::new(
+        source,
+        |source, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                prose(
+                    source,
+                    false,
+                    false,
+                    true,
+                    None,
+                    |_: &mut &str, _, _| {},
+                    |_: &mut &str, _, _, _| {},
+                    |_| None,
+                    |_, _| true,
+                    |card, _| card,
+                    |card, _| card,
+                )
+            })
+        },
+        (720.0, 500.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+
+    let checkboxes: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|el| el.role == "checkbox")
+        .collect();
+    assert_eq!(checkboxes.len(), 2, "must render both GFM task checkboxes");
+
+    let a11y_json = rt.accessibility_json();
+    let a11y = a11y_json.to_string();
+    fn collect_checkboxes<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+        if v.get("role").and_then(|r| r.as_str()) == Some("check-box") {
+            out.push(v);
+        }
+        if let Some(children) = v.get("children").and_then(|c| c.as_array()) {
+            for child in children {
+                collect_checkboxes(child, out);
+            }
+        }
+    }
+    let mut cb_nodes = Vec::new();
+    collect_checkboxes(&a11y_json, &mut cb_nodes);
+    assert_eq!(
+        cb_nodes.len(),
+        2,
+        "must expose two checkbox a11y nodes: {a11y}"
+    );
+    let is_checked = |node: &serde_json::Value| {
+        node.get("toggled")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("true"))
+            || node
+                .get("states")
+                .and_then(|s| s.as_array())
+                .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("checked")))
+    };
+    assert!(
+        is_checked(cb_nodes[0]) && !is_checked(cb_nodes[1]),
+        "first task must be checked and second unchecked: {cb_nodes:?}"
+    );
+    let plain_a11y = a11y.replace(['\u{2066}', '\u{2069}'], "");
+    assert!(
+        plain_a11y.contains("x² + α = β"),
+        "inline math must render Unicode math"
+    );
+    assert!(
+        plain_a11y.contains("$10.00")
+            && plain_a11y.contains("$0.60 to $12.50")
+            && plain_a11y.contains("0,04 $US"),
+        "monetary dollar amounts must remain untouched: {plain_a11y}"
+    );
+    assert!(
+        plain_a11y.contains("∑ᵢ₌₁ⁿ i = n(n+1)/2"),
+        "display math block must render cleanly"
+    );
+
+    let parsed = parse(&literal_breaks(source));
+    let table = parsed.iter().find_map(|b| match b {
+        Block::Table(t) => Some(t),
+        _ => None,
+    });
+    assert_eq!(
+        table.map(|t| t.align.as_slice()),
+        Some([rune::Align::Start, rune::Align::Center, rune::Align::End].as_slice()),
+        "table column alignments must preserve Left/Center/Right"
     );
 }
