@@ -1,10 +1,4 @@
 #![forbid(unsafe_code)]
-// A shipped build is a window program: started from its shortcut, Windows opens no console for it.
-// `test-support` builds stay console programs, for the probes and captures that print.
-#![cfg_attr(
-    all(target_os = "windows", not(feature = "test-support")),
-    windows_subsystem = "windows"
-)]
 mod agent;
 pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};

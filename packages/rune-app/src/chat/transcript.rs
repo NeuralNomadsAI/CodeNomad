@@ -193,6 +193,7 @@ fn assistant_agent_meta_formats_agent_model_and_variant() {
         reference: serde_json::json!({"providerID": "claude-agent", "id": "fable-5-2"}),
         label: "claude-agent · Fable 5.2".into(),
         included: true,
+        limit: None,
     }];
     let meta = codenomad_client::http::MessageAgentMeta {
         agent: Some("build".into()),

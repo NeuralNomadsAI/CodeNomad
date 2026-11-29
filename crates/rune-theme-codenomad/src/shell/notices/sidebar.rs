@@ -414,7 +414,10 @@ pub fn session_row_with_tone<S: 'static>(
         comfortable,
         SessionRowSlots {
             status_pill: status_badge.map(|(tone, status, badge_key)| {
-                (attachment::session_status_badge(tone, status).key(badge_key), status)
+                (
+                    attachment::session_status_badge(tone, status).key(badge_key),
+                    status,
+                )
             }),
             inline_actions,
             overflow_trigger,

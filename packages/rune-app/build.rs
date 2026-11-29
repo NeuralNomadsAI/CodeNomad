@@ -4,6 +4,24 @@ fn main() {
     if arch.as_deref() == Ok("wasm32") {
         println!("cargo::rustc-link-arg=-zstack-size=2097152");
     }
+    // A shipped Windows build is a window program (PE subsystem 2): started from its shortcut,
+    // Windows opens no console for it. `test-support` builds stay console programs for probes
+    // and captures that print. Configured via linker flags here to satisfy `rune-style-policy`
+    // (which forbids `#![cfg_attr(...)]` in `packages/rune-app/src`).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var_os("CARGO_FEATURE_TEST_SUPPORT").is_none()
+    {
+        match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => {
+                println!("cargo::rustc-link-arg-bin=codenomad-rune=/SUBSYSTEM:WINDOWS");
+                println!("cargo::rustc-link-arg-bin=codenomad-rune=/ENTRY:mainCRTStartup");
+            }
+            Ok("gnu") => {
+                println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,--subsystem,windows");
+            }
+            _ => {}
+        }
+    }
     // The executable's icon (Explorer, the Start menu shortcut, Apps & features, and each window
     // through `rune::set_app_icon_resource(1)`) and its version, which Tauri's bundle used to embed.
     #[cfg(windows)]

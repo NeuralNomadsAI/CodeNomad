@@ -144,6 +144,14 @@ fn duration_font() -> TextStyle {
     TextStyle::new(TIMESTAMP_FONT_SIZE, weight).lh(lh)
 }
 
+fn header_mono() -> TextStyle {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px().max(13.0);
+    let weight = t.number("font-weight-regular").px();
+    let lh = (size * t.number("line-height-tight").px()).ceil();
+    TextStyle::new(size, weight).lh(lh).mono()
+}
+
 fn header_label_font() -> TextStyle {
     let t = tokens(dark());
     let size = t.number("font-size-xs").px();

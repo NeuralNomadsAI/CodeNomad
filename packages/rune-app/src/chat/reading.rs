@@ -53,15 +53,29 @@ impl ScrollObserved {
                 && ((self.offset - prev.offset) - (self.max - prev.max)).abs() <= 0.5)
     }
 
-    fn user_scrolled_from(self, observed_offset: f32, observed_at_bottom: bool) -> bool {
+    fn user_scrolled_from(self, observed: ObservedAnchor) -> bool {
         if self.seq == 0 {
             return false;
         }
-        if observed_at_bottom && self.at_bottom() {
+        if observed.at_bottom && self.at_bottom() {
             return false;
         }
-        (self.offset - observed_offset.min(self.max)).abs() > 0.5
+        if self.manual_seq == observed.manual_seq
+            && (self.max - observed.max).abs() > 0.5
+            && ((self.offset - observed.offset) - (self.max - observed.max)).abs() <= 0.5
+        {
+            return false;
+        }
+        (self.offset - observed.offset.min(self.max)).abs() > 0.5
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ObservedAnchor {
+    offset: f32,
+    max: f32,
+    at_bottom: bool,
+    manual_seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,7 +87,7 @@ struct ResizeAnchor {
     rescued: bool,
     clamped: bool,
     settling: bool,
-    observed: Option<(f32, bool)>,
+    observed: Option<ObservedAnchor>,
     settle_seq: Option<u64>,
 }
 
@@ -955,8 +969,12 @@ impl Reading {
             rescued: keep_rescued,
             clamped: false,
             settling: false,
-            observed: (!keep_rescued && cur.seq > 0)
-                .then_some((cur.offset, self.at_bottom || cur.at_bottom())),
+            observed: (!keep_rescued && cur.seq > 0).then_some(ObservedAnchor {
+                offset: cur.offset,
+                max: cur.max,
+                at_bottom: self.at_bottom || cur.at_bottom(),
+                manual_seq: cur.manual_seq,
+            }),
             settle_seq: None,
         });
     }
@@ -993,8 +1011,8 @@ impl Reading {
     ) -> Option<(String, f32)> {
         let cur = self.scroll_state.get();
         if let Some(anchor) = &self.resize_anchor
-            && let Some((obs_offset, obs_at_bottom)) = anchor.observed
-            && cur.user_scrolled_from(obs_offset, obs_at_bottom)
+            && let Some(observed) = anchor.observed
+            && cur.user_scrolled_from(observed)
         {
             self.resize_anchor = None;
         }
@@ -2917,9 +2935,7 @@ pub(crate) fn preserve_on_resize(
                     .resize_anchor
                     .as_ref()
                     .and_then(|anchor| anchor.observed)
-                    .is_some_and(|(obs_offset, obs_at_bottom)| {
-                        cur.user_scrolled_from(obs_offset, obs_at_bottom)
-                    });
+                    .is_some_and(|observed| cur.user_scrolled_from(observed));
                 if user_scrolled {
                     reading.resize_anchor = None;
                     reading.frame_restore = None;
@@ -3426,5 +3442,63 @@ mod tests {
         // Ctrl + Shift stays vertical on every platform.
         assert_eq!(effective_wheel_delta_for(&ctrl_shift, false), (0.0, 240.0));
         assert_eq!(effective_wheel_delta_for(&ctrl_shift, true), (0.0, 240.0));
+    }
+
+    #[test]
+    fn virtualizer_reflow_offset_shift_preserves_resize_anchor() {
+        let mut reading = Reading::default();
+        reading.on_at_bottom(false, false, false);
+        reading.scroll_state.set(ScrollObserved {
+            offset: 1404.0,
+            max: 3000.0,
+            seq: 8,
+            manual_seq: 2,
+            ..ScrollObserved::default()
+        });
+        reading.record_for_revision(
+            6,
+            "connected-long",
+            149.5,
+            [0.0, -347.7, 320.0, 521.2],
+            |_, _| false,
+        );
+        reading.arm_resize_anchor(7, "connected-long".into(), -497.2, true);
+        // Virtualizer shifts offset and max equally (+78px) on remount without user scrolling:
+        // resize_anchor must survive and clamp connected-long near 24px visible.
+        reading.scroll_state.set(ScrollObserved {
+            offset: 1482.0,
+            max: 3078.0,
+            seq: 9,
+            manual_seq: 2,
+            ..ScrollObserved::default()
+        });
+        let clamped = reading.record_for_revision(
+            7,
+            "connected-long",
+            135.0,
+            [340.0, -440.2, 504.0, 287.2],
+            |_, _| false,
+        );
+        assert_eq!(clamped, Some(("connected-long".into(), -(287.2 - 24.0))));
+        // A real user scroll (manual_seq increments) still clears the resize anchor.
+        reading.arm_resize_anchor(8, "connected-long".into(), -263.2, false);
+        reading.scroll_state.set(ScrollObserved {
+            offset: 1560.0,
+            max: 3156.0,
+            seq: 10,
+            manual_seq: 3,
+            ..ScrollObserved::default()
+        });
+        assert_eq!(
+            reading.record_for_revision(
+                8,
+                "connected-long",
+                135.0,
+                [340.0, -200.0, 504.0, 287.2],
+                |_, _| false,
+            ),
+            None
+        );
+        assert!(reading.resize_anchor.is_none());
     }
 }
