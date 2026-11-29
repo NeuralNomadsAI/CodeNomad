@@ -442,20 +442,32 @@ pub fn run() {
     });
     canonical(&rt, 400, 206);
     max_jump = max_jump.max(check_anchor(&rt, &reading));
-    let final_snapshot = rt.state.messages.clone();
-    control("remove-anchor");
-    wait(&mut rt, "missing anchor fails closed", |s| {
-        s.phase == Phase::Failed
-    });
     assert_eq!(
-        rt.state.messages, final_snapshot,
-        "missing anchors keep the last display and disable sending"
+        control("stats")["latestReads"],
+        3,
+        "ordinary recovery never falls back to a latest read"
     );
+    control("remove-anchor");
+    wait(&mut rt, "missing anchor falls back to latest window", |s| {
+        s.phase == Phase::Ready
+            && s.messages.len() == 200
+            && s.messages
+                .first()
+                .is_some_and(|row| row.id == "message-00406")
+    });
+    let expected = control("expected");
+    let expected_rows = expected.as_array().unwrap();
+    let tail = &expected_rows[expected_rows.len() - 200..];
+    assert_eq!(rt.state.messages.len(), tail.len());
+    for (row, expected) in rt.state.messages.iter().zip(tail.iter()) {
+        assert_eq!(row.id, expected["id"]);
+        assert_eq!(row.body, expected["body"]);
+    }
     let stats = control("stats");
     assert_eq!(stats["prompts"], 1, "reconnect never resends a prompt");
     assert_eq!(
-        stats["latestReads"], 3,
-        "recovery never falls back to a mass latest read"
+        stats["latestReads"], 4,
+        "missing anchor recovers with one bounded latest window read"
     );
     println!(
         "{}",

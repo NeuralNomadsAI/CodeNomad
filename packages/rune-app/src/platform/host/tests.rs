@@ -884,7 +884,7 @@ fn desktop_launch_isolated_install_dir_round_trip() {
                      printf 'Local Connection URL : http://127.0.0.1:{port}\\n'\n\
                      while IFS= read -r line; do\n\
                        if [ \"$line\" = \"codenomad:shutdown\" ]; then\n\
-                         printf 'CODENOMAD_SHUTDOWN_COMPLETE:true\\n'\n\
+                         printf 'CODENOMAD_SHUTDOWN_STATUS:complete\\n'\n\
                          exit 0\n\
                        fi\n\
                      done\n\

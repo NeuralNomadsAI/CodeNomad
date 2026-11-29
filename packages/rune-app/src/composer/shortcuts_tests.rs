@@ -513,14 +513,14 @@ fn composer_shortcut_guards_preserve_picker_ime_device_busy_repeat_and_shell_mod
     rt.frame(0.0);
 
     // 1. Open slash picker blocks remapped send, alternate-send and newline.
-    send_key(&mut rt, Key::Text("/he".into()), Mods::default());
+    send_key(&mut rt, Key::Text("/hel".into()), Mods::default());
     assert!(rt.state.composer.picker.open());
     send_key(&mut rt, Key::Function(9), Mods::default());
     send_key(&mut rt, Key::Function(10), Mods::default());
     send_key(&mut rt, Key::Function(8), Mods::default());
     send_key(&mut rt, Key::Function(7), Mods::default());
     assert!(rx.try_recv().is_err());
-    assert_eq!(rt.state.draft.text, "/he");
+    assert_eq!(rt.state.draft.text, "/hel");
     // Enter still chooses the picker entry.
     send_key(&mut rt, Key::Enter, Mods::default());
     assert!(!rt.state.composer.picker.open());

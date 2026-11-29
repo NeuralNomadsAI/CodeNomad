@@ -867,20 +867,18 @@ fn palette_matches_solid_instance_order_omits_shortcut_pills_and_uses_solid_geom
         !instance_ids.contains(&"recent-tabs") && !instance_ids.contains(&"rename-instance"),
         "removed non-Solid commands must not appear: {instance_ids:?}"
     );
-    let expected_prefix = [
-        "new-instance",
-        "new-temporary-instance",
-        "close-instance",
-        "open-workspace-folder",
-        "open-workspace-terminal",
-        "open-workspace-editor-vscode",
-        "open-workspace-editor-cursor",
-        "open-workspace-editor-zed",
-        "open-workspace-editor-vscodium",
-        "next-instance",
-        "previous-instance",
-        "switch-to-info",
-    ];
+    let mut expected_prefix = vec!["new-instance", "new-temporary-instance", "close-instance"];
+    if crate::shell::workspace_open::available() {
+        expected_prefix.extend([
+            "open-workspace-folder",
+            "open-workspace-terminal",
+            "open-workspace-editor-vscode",
+            "open-workspace-editor-cursor",
+            "open-workspace-editor-zed",
+            "open-workspace-editor-vscodium",
+        ]);
+    }
+    expected_prefix.extend(["next-instance", "previous-instance", "switch-to-info"]);
     let matched_prefix: Vec<&str> = instance_ids
         .iter()
         .copied()

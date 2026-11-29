@@ -2380,12 +2380,13 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
             limit: None,
         })
         .collect();
-    // Select a model label long enough to wrap `agent-actions` at 220px and unwrap at 600px
-    // regardless of the host OS locale (e.g., English "Model"+"Refresh"+"Stop" fits in 204px).
+    // Select a model label long enough to wrap `agent-actions` at narrow width and unwrap at 600px
+    // regardless of the host OS locale (e.g., English "Control failed · refresh"+"Refresh" fits in 204px).
     ui.current = Some(serde_json::json!("m-0"));
-    // Mount the control-error row above model-search so it wraps at 220px and unwraps at 600px.
+    // Mount the control-error row above model-search so it wraps at 160px and unwraps at 600px
+    // across all locales (including English, which fits on one line at 220px).
     ui.error = true;
-    let mut rt = Runtime::new(s, view, (220.0, 220.0), Env::new(false, 1.0));
+    let mut rt = Runtime::new(s, view, (160.0, 220.0), Env::new(false, 1.0));
     settle(&mut rt);
     let error_narrow = element_rect(&rt, "agent-error-row");
     reveal(&mut rt, "model-search");

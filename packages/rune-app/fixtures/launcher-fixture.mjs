@@ -329,13 +329,13 @@ const upstream=createServer(async(req,res)=>{
     if(gitPanel&&url.pathname==='/api/project')return json([{id:'fixture_project'}])
     if(gitPanel&&/^\/api\/experimental\/session\/[^/]+\/terminal$/.test(url.pathname))return json({data:[]})
     if(gitPanel&&['/api/pty','/api/shell'].includes(url.pathname))return json({data:[]})
-    if(gitPanel&&url.pathname==='/api/session/active'){
-      if(placementAmbiguous&&moves.length>=3&&!failedPlacementActivity){
+    if(url.pathname==='/api/session/active'){
+      if(gitPanel&&placementAmbiguous&&moves.length>=2&&!failedPlacementActivity){
         failedPlacementActivity=true
         res.statusCode=503
         return json({error:'Synthetic activity outage'})
       }
-      return json({data:placementBusy&&activePlacementChecks++===0?{ses_child:{}}:{}})
+      return json({data:gitPanel&&placementBusy&&activePlacementChecks++===0?{ses_child:{}}:{}})
     }
     if(gitCount&&url.pathname==='/api/worktree')return json(Array.from({length:gitCount},(_,i)=>({directory:i?path.join(profile,`absent-checkout-${i}`):project})))
     if(url.pathname==='/api/session'&&req.method==='GET') {
@@ -347,6 +347,10 @@ const upstream=createServer(async(req,res)=>{
         if(order==='asc')assert.equal(url.searchParams.get('limit'),'100')
         else assert.equal(order,'desc')
         return json({data:[...records.values()],cursor:{}})
+      }
+      const parentID=url.searchParams.get('parentID')
+      if(!cursor&&parentID&&parentID!=='null'){
+        return json({data:[...records.values()].filter(row=>row.parentID===parentID),cursor:{}})
       }
       const directory=cursor?JSON.parse(Buffer.from(cursor,'base64url')).directory:url.searchParams.get('directory')
       assert(directory===project||linked&&directory===linked||gitPanel&&directory===review,'An ordinary page uses its own checkout')
@@ -394,10 +398,26 @@ const upstream=createServer(async(req,res)=>{
           return json({data:record})
         }
         assert.equal(directory,review)
-        const previous=record.location
-        record.location={directory:review}
-        const event={id:randomUUID(),type:'session.moved',created:Date.now(),location:previous,data:{sessionID:id,location:record.location}}
-        for(const stream of streams)stream.write(`data: ${JSON.stringify(event)}\n\n`)
+        // OpenCode 2.4.2+ cascades Session.move to same-location descendants unless simulating partial failure.
+        const fromDir=record.location.directory
+        const targets=[record]
+        if(!placementAmbiguous){
+          const seen=new Set([id])
+          for(let grew=true;grew;){
+            grew=false
+            for(const row of records.values()){
+              if(!seen.has(row.id)&&row.location.directory===fromDir&&row.parentID&&seen.has(row.parentID)){
+                seen.add(row.id);targets.push(row);grew=true
+              }
+            }
+          }
+        }
+        for(const target of targets){
+          const previous=target.location
+          target.location={directory:review}
+          const event={id:randomUUID(),type:'session.moved',created:Date.now(),location:previous,data:{sessionID:target.id,location:target.location}}
+          for(const stream of streams)stream.write(`data: ${JSON.stringify(event)}\n\n`)
+        }
         return json({data:record})
       }
       if(action==='environment'){res.statusCode=204;res.end();return}
@@ -574,7 +594,7 @@ try{
     assert.equal(await git('status','--porcelain'),'')
     if(placeWorktree){
       assert(!requests.some(route=>route.endsWith('/prompt')), 'No native prompt request during placement qualification')
-      assert.deepEqual(moves,placementAmbiguous?['ses_existing','ses_child','ses_existing']:['ses_existing','ses_child'])
+      assert.deepEqual(moves,placementAmbiguous?['ses_existing','ses_existing']:['ses_existing'])
       assert.equal(records.get('ses_another').location.directory,project)
       assert.equal(records.get('ses_child').location.directory,placementAmbiguous?project:review)
       assert(clientLog.includes(`{"type":"worktree-placement-proof","draftRetained":true,"unconfirmed":${placementAmbiguous}}`))

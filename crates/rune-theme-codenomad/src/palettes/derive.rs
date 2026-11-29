@@ -284,10 +284,7 @@ fn mix_srgb(first: [u8; 3], second: [u8; 3], first_weight: f64) -> [u8; 3] {
     ]
 }
 
-fn rgb_to_oklab(rgb: [u8; 3]) -> [f64; 3] {
-    let r = srgb_to_linear(rgb[0]);
-    let g = srgb_to_linear(rgb[1]);
-    let b = srgb_to_linear(rgb[2]);
+fn linear_rgb_to_oklab(r: f64, g: f64, b: f64) -> [f64; 3] {
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
     let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
@@ -298,7 +295,7 @@ fn rgb_to_oklab(rgb: [u8; 3]) -> [f64; 3] {
     ]
 }
 
-fn oklab_to_rgb(lab: [f64; 3]) -> [u8; 3] {
+fn oklab_to_linear_rgb(lab: [f64; 3]) -> [f64; 3] {
     let [cap_l, a, b] = lab;
     let l_ = cap_l + 0.3963377774 * a + 0.2158037573 * b;
     let m_ = cap_l - 0.1055613458 * a - 0.0638541728 * b;
@@ -306,9 +303,23 @@ fn oklab_to_rgb(lab: [f64; 3]) -> [u8; 3] {
     let l = l_ * l_ * l_;
     let m = m_ * m_ * m_;
     let s = s_ * s_ * s_;
-    let r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-    let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-    let b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    ]
+}
+
+fn rgb_to_oklab(rgb: [u8; 3]) -> [f64; 3] {
+    linear_rgb_to_oklab(
+        srgb_to_linear(rgb[0]),
+        srgb_to_linear(rgb[1]),
+        srgb_to_linear(rgb[2]),
+    )
+}
+
+fn oklab_to_rgb(lab: [f64; 3]) -> [u8; 3] {
+    let [r, g, b] = oklab_to_linear_rgb(lab);
     [linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b)]
 }
 
@@ -321,6 +332,47 @@ fn mix_oklab(first: [u8; 3], first_weight: f64, second: [u8; 3]) -> [u8; 3] {
         a[1] * first_weight + b[1] * w2,
         a[2] * first_weight + b[2] * w2,
     ])
+}
+
+/// Mix two linear-RGB `rune::Color` values in OKLab with premultiplied alpha,
+/// matching CSS `color-mix(in oklab, ...)`.
+pub(crate) fn mix_oklab_color(
+    first: rune::Color,
+    first_weight: f32,
+    second: rune::Color,
+) -> rune::Color {
+    let w1 = f64::from(first_weight.clamp(0.0, 1.0));
+    let w2 = 1.0 - w1;
+    let a1 = f64::from(first.a.clamp(0.0, 1.0));
+    let a2 = f64::from(second.a.clamp(0.0, 1.0));
+    let alpha = (a1 * w1 + a2 * w2).clamp(0.0, 1.0);
+    if alpha <= 1e-6 {
+        return rune::Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+    }
+    let p1 = (a1 * w1) / alpha;
+    let p2 = (a2 * w2) / alpha;
+    let a = linear_rgb_to_oklab(f64::from(first.r), f64::from(first.g), f64::from(first.b));
+    let b = linear_rgb_to_oklab(
+        f64::from(second.r),
+        f64::from(second.g),
+        f64::from(second.b),
+    );
+    let [r, g, b] = oklab_to_linear_rgb([
+        a[0] * p1 + b[0] * p2,
+        a[1] * p1 + b[1] * p2,
+        a[2] * p1 + b[2] * p2,
+    ]);
+    rune::Color {
+        r: r.clamp(0.0, 1.0) as f32,
+        g: g.clamp(0.0, 1.0) as f32,
+        b: b.clamp(0.0, 1.0) as f32,
+        a: alpha as f32,
+    }
 }
 
 /// Applies `HIGH_CONTRAST_CURVE` (`contrast = 1.3`, `pivotShift = 0.3`) to every input color.

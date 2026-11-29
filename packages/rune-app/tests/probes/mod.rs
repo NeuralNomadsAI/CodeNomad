@@ -24,8 +24,11 @@ mod titlebar_locale;
 mod window_restore;
 mod workspaces;
 
-fn fragment_path(message: &str, ordinal: usize) -> String {
-    format!("/history/rows/{message}/fragment-{message}:{ordinal}/")
+fn in_fragment(path: &str, message: &str, ordinal: usize) -> bool {
+    let row = format!("/history/rows/{message}/");
+    let fragment = format!("/fragment-{message}:{ordinal}/");
+    path.find(&row)
+        .is_some_and(|start| path[start + row.len() - 1..].contains(&fragment))
 }
 
 fn rendered_text(text: &str) -> String {

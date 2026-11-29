@@ -116,25 +116,25 @@ fn named(name: &str) -> Named {
 #[test]
 fn refreshing_the_catalogue_keeps_the_active_command_by_identity() {
     let mut rt = runtime();
-    rt.state.composer.picker.commands.items = ["review", "release"]
+    rt.state.composer.picker.commands.items = ["zreview", "zrelease"]
         .into_iter()
         .map(|name| Item::Command(named(name)))
         .collect();
-    rt.paste("/re");
+    rt.paste("/zre");
     rt.frame(0.0);
     press(&mut rt, Key::Down, Mods::default());
     let (cancel, _cancelled) = bounded(1);
     let (out, replies) = bounded(1);
     rt.update(|s, _| {
         let picker = &mut s.composer.picker;
-        assert_eq!(picker.entries[picker.selected].label(), "release");
+        assert_eq!(picker.entries[picker.selected].label(), "zrelease");
         picker.commands.read = Some(Read {
             _cancel: cancel,
             replies,
         });
         out.try_send(Reply {
             directory: "/project".into(),
-            items: ["release", "review"]
+            items: ["zrelease", "zreview"]
                 .into_iter()
                 .map(|name| Item::Command(named(name)))
                 .collect(),
@@ -144,11 +144,11 @@ fn refreshing_the_catalogue_keeps_the_active_command_by_identity() {
         .unwrap();
         assert!(picker.poll(&s.reads, &s.wake));
         assert_eq!(picker.selected, 0);
-        assert_eq!(picker.entries[picker.selected].label(), "release");
+        assert_eq!(picker.entries[picker.selected].label(), "zrelease");
     });
     rt.frame(0.0);
     press(&mut rt, Key::Enter, Mods::default());
-    assert_eq!(rt.state.draft.text, "/release ");
+    assert_eq!(rt.state.draft.text, "/zrelease ");
 }
 
 #[test]

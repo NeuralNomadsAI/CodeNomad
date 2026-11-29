@@ -43,6 +43,8 @@ pub struct SettingsSelect {
     options: Vec<(String, bool)>,
     current: Option<String>,
     width: f32,
+    height: f32,
+    centered: bool,
     fill: bool,
     open: bool,
     disabled: bool,
@@ -64,6 +66,8 @@ impl SettingsSelect {
             options: options.iter().map(|&o| (o.to_owned(), false)).collect(),
             current: None,
             width: 196.0,
+            height: 34.0,
+            centered: true,
             fill: false,
             open: false,
             disabled: false,
@@ -99,6 +103,16 @@ impl SettingsSelect {
 
     pub fn current(mut self, current: Option<&str>) -> Self {
         self.current = current.map(str::to_owned);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn align_start(mut self) -> Self {
+        self.centered = false;
         self
     }
 
@@ -317,8 +331,9 @@ impl SettingsPicker for SettingsSelect {
             .expanded(open)
             .disabled(self.disabled)
             .focusable(!self.disabled)
-            .h(34.0)
-            .px(10.0)
+            .h(self.height)
+            .pl(if self.centered { 10.0 } else { 8.0 })
+            .pr(10.0)
             .gap(6.0)
             .center_y()
             .fill(t.color("surface-control"))
@@ -332,33 +347,40 @@ impl SettingsPicker for SettingsSelect {
         if let Some(val) = &self.current {
             trigger = trigger.a11y_value(val.clone());
         }
-        trigger = trigger
-            .child(el().w(12.0).a11y_hidden())
-            .child(
+        let value_label = text(display)
+            .font(font)
+            .color(t.color(if muted { "text-muted" } else { "text-primary" }))
+            .truncate();
+        if self.centered {
+            trigger = trigger.child(el().w(12.0).a11y_hidden()).child(
                 el().grow(1.0)
                     .shrink()
                     .min_w(0.0)
                     .center()
                     .a11y_hidden()
-                    .child(
-                        text(display)
-                            .font(font)
-                            .color(t.color(if muted { "text-muted" } else { "text-primary" }))
-                            .truncate(),
-                    ),
-            )
-            .child(
-                rune::icon(
-                    if open {
-                        &super::icons::CHEVRON_UP
-                    } else {
-                        &crate::git_panel::CHEVRON_DOWN
-                    },
-                    12.0,
-                )
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
+                    .child(value_label),
             );
+        } else {
+            trigger = trigger.child(
+                el().grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .a11y_hidden()
+                    .child(value_label),
+            );
+        }
+        trigger = trigger.child(
+            rune::icon(
+                if open {
+                    &super::icons::CHEVRON_UP
+                } else {
+                    &crate::git_panel::CHEVRON_DOWN
+                },
+                12.0,
+            )
+            .color(t.color("text-muted"))
+            .a11y_hidden(),
+        );
 
         let enabled_keys: Vec<String> = self
             .options
