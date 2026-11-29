@@ -51,6 +51,13 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         prefs.require_authentication();
         let renewing = s.screen.launcher_mut().is_some_and(|launcher| {
             launcher.authentication_required = true;
+            #[cfg(not(target_arch = "wasm32"))]
+            if launcher.is_paired_session() {
+                let store_dir = launcher.pairing_store_dir();
+                let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                launcher.saved_pairing_origin = None;
+                launcher.error = Some("remoteBrowse.pairingExpired");
+            }
             launcher.start_managed_renewal(expired)
         });
         drop(prefs);

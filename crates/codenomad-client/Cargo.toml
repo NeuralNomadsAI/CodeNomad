@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+default = []
+test-support = []
+
 [dependencies]
 base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }

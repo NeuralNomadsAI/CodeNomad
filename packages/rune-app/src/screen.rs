@@ -149,7 +149,10 @@ impl State {
                 if let Some(l) = self.screen.launcher_mut()
                     && (matches!(target, Editor::Title | Editor::Search)
                         || l.project.is_none()
-                        || matches!(target, Editor::Password) && l.authentication_required)
+                        || matches!(target, Editor::Password) && l.authentication_required
+                        || matches!(target, Editor::Address)
+                            && l.authentication_required
+                            && l.is_paired_session())
                 {
                     Some(match target {
                         Editor::Address => &mut l.address,

@@ -26,7 +26,7 @@ required-features = ["android"]
 [features]
 default = []
 android = []
-test-support = ["rune-theme-codenomad/test-support"]
+test-support = ["rune-theme-codenomad/test-support", "codenomad-client/test-support"]
 
 [dependencies]
 base64 = "0.22"

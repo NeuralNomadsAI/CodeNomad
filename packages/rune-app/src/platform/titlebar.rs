@@ -19,7 +19,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         locale(),
     );
     #[cfg(not(target_arch = "wasm32"))]
-    let app = crate::platform::automation::attach(app);
+    let app = crate::platform::automation::attach(app).on_open_url(crate::launcher::open_url);
     #[cfg(target_os = "windows")]
     let app = {
         let delivery = crate::shell::notifications::native_delivery();

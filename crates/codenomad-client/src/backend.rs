@@ -194,6 +194,12 @@ pub(crate) async fn classify_http_error(response: reqwest::Response) -> crate::p
     crate::prompt::PromptError::Unconfirmed
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AuthStatus {
+    pub authenticated: bool,
+    pub pairing_required: bool,
+}
+
 impl Backend {
     pub async fn connect(address: &str, password: &str) -> Result<Self> {
         Self::connect_with_bootstrap(address, password, None).await
@@ -218,7 +224,7 @@ impl Backend {
     ) -> Result<Self> {
         Ok(Self {
             client: Http::with_session_cookie(address, cookie_name, session_id)?,
-            base: endpoint(address)?,
+            base: crate::http::loopback_endpoint(address)?,
             workspace: String::new(),
             session: String::new(),
             session_directory: None,
@@ -227,9 +233,117 @@ impl Backend {
         })
     }
 
+    /// Establish a Remote Control connection seeded with a persisted paired-device cookie.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn connect_with_device_cookie(address: &str, token: &str) -> Result<Self> {
+        Ok(Self {
+            client: Http::with_device_cookie(address, token)?,
+            base: crate::http::https_endpoint(address)?,
+            workspace: String::new(),
+            session: String::new(),
+            session_directory: None,
+            client_id: client_id()?,
+            fresh_mode: false,
+        })
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
+    pub fn connect_with_device_cookie_for_loopback_test(
+        loopback_base: &str,
+        origin: &str,
+        token: &str,
+    ) -> Result<Self> {
+        Ok(Self {
+            client: Http::with_device_cookie_for_loopback_test(loopback_base, origin, token)?,
+            base: crate::http::loopback_endpoint(loopback_base)?,
+            workspace: String::new(),
+            session: String::new(),
+            session_directory: None,
+            client_id: client_id()?,
+            fresh_mode: false,
+        })
+    }
+
+    /// Exchange a single-use HTTPS Remote Control pairing link for a paired device session.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn pair(
+        link: &crate::pairing::PairingLink,
+    ) -> std::result::Result<crate::pairing::PairedConnection, crate::pairing::PairingError> {
+        if !link.base.starts_with("https://") {
+            return Err(crate::pairing::PairingError::InsecureTransport);
+        }
+        Self::pair_at(&link.origin, &link.base, link.code(), false).await
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
+    pub async fn pair_loopback(
+        link: &crate::pairing::PairingLink,
+        loopback_base: &str,
+    ) -> std::result::Result<crate::pairing::PairedConnection, crate::pairing::PairingError> {
+        let base = crate::http::loopback_endpoint(loopback_base)
+            .map_err(|_| crate::pairing::PairingError::Unreachable)?;
+        Self::pair_at(&link.origin, &base, link.code(), true).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn pair_at(
+        origin: &str,
+        base: &str,
+        code: &str,
+        loopback_test: bool,
+    ) -> std::result::Result<crate::pairing::PairedConnection, crate::pairing::PairingError> {
+        use crate::pairing::{PAIR_EXCHANGE_PATH, PairedConnection, PairingError};
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| PairingError::Unreachable)?;
+        let url = format!("{}{}", base.trim_end_matches('/'), PAIR_EXCHANGE_PATH);
+        let response = client
+            .post(url)
+            .timeout(crate::http::REQUEST_TIMEOUT)
+            .header(reqwest::header::ORIGIN, origin)
+            .header(
+                reqwest::header::USER_AGENT,
+                crate::pairing::native_user_agent(),
+            )
+            .json(&json!({ "code": code }))
+            .send()
+            .await
+            .map_err(|_| PairingError::Unreachable)?;
+        match response.status() {
+            reqwest::StatusCode::OK => {}
+            reqwest::StatusCode::TOO_MANY_REQUESTS => return Err(PairingError::RateLimited),
+            reqwest::StatusCode::BAD_REQUEST
+            | reqwest::StatusCode::UNAUTHORIZED
+            | reqwest::StatusCode::GONE => return Err(PairingError::InvalidOrExpired),
+            reqwest::StatusCode::FORBIDDEN
+            | reqwest::StatusCode::NOT_FOUND
+            | reqwest::StatusCode::METHOD_NOT_ALLOWED => return Err(PairingError::Unavailable),
+            _ => return Err(PairingError::Unreachable),
+        }
+        let token = crate::pairing::extract_device_cookie(response.headers())
+            .ok_or(PairingError::InvalidResponse)?;
+        let backend = if loopback_test {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                Self::connect_with_device_cookie_for_loopback_test(base, origin, &token)
+                    .map_err(|_| PairingError::InvalidResponse)?
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            {
+                return Err(PairingError::InsecureTransport);
+            }
+        } else {
+            Self::connect_with_device_cookie(base, &token)
+                .map_err(|_| PairingError::InvalidResponse)?
+        };
+        Ok(PairedConnection::new(backend, origin.to_owned(), token))
+    }
+
     pub fn unauthenticated(address: &str) -> Result<Self> {
         Ok(Self {
-            client: Http::new()?,
+            client: Http::for_endpoint(address)?,
             base: endpoint(address)?,
             workspace: String::new(),
             session: String::new(),
@@ -264,7 +378,7 @@ impl Backend {
             .error_for_status()?;
         Ok(())
     }
-    pub async fn authentication_status(&self) -> Result<bool> {
+    pub async fn auth_status_details(&self) -> Result<AuthStatus> {
         let request = self
             .client
             .get(format!("{}api/auth/status", self.base))
@@ -272,9 +386,18 @@ impl Backend {
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_cache_no_store();
         let response = request.send().await?.error_for_status()?;
-        read_json_limited(response, 4096).await?["authenticated"]
+        let body = read_json_limited(response, 4096).await?;
+        let authenticated = body["authenticated"]
             .as_bool()
-            .ok_or_else(|| "Invalid authentication status".into())
+            .ok_or("Invalid authentication status")?;
+        let pairing_required = body["pairingRequired"].as_bool().unwrap_or(false);
+        Ok(AuthStatus {
+            authenticated,
+            pairing_required,
+        })
+    }
+    pub async fn authentication_status(&self) -> Result<bool> {
+        Ok(self.auth_status_details().await?.authenticated)
     }
     pub fn record_message_created(&self, message_id: &str, created_ms: u64) {
         self.client
