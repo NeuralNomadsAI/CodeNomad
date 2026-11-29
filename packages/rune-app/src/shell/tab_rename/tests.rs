@@ -286,32 +286,14 @@ fn shortcut_respects_overrides_disable_blank_tab_and_command_palette_entry() {
     send_key(&mut rt, Key::Function(2), Mods::default());
     assert!(!is_open(&rt.state));
 
-    // Command palette rename-instance opened from header toggle returns focus to that toggle.
+    // Command palette omits rename-instance matching Solid (SH31), and Escape returns focus to trigger.
     settings::fixture_shortcuts(&rt.state, json!({}));
     click(&mut rt, "command-palette-toggle");
     assert!(command_palette::is_open(&rt.state));
-    click(&mut rt, "command-palette-item-rename-instance");
-    assert!(!command_palette::is_open(&rt.state));
-    assert!(is_open(&rt.state));
-    assert!(focused_path_contains(&rt, INPUT_KEY));
+    assert!(rt.find("command-palette-item-rename-instance").is_none());
     send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!command_palette::is_open(&rt.state));
     assert_eq!(focused_key(&rt).as_deref(), Some("command-palette-toggle"));
-
-    // Keyboard activation from a focused tab also returns focus to that tab on Escape.
-    rt.update(|_, tx| tx.focus("t-tab-0", true));
-    settle(&mut rt);
-    send_key(&mut rt, Key::Command('p'), primary_mods(true));
-    assert!(command_palette::is_open(&rt.state));
-    rt.update(|s, _| {
-        s.command_palette.query_for_test("rename");
-    });
-    settle(&mut rt);
-    send_key(&mut rt, Key::Enter, Mods::default());
-    assert!(!command_palette::is_open(&rt.state));
-    assert!(is_open(&rt.state));
-    assert!(focused_path_contains(&rt, INPUT_KEY));
-    send_key(&mut rt, Key::Escape, Mods::default());
-    assert_eq!(focused_key(&rt).as_deref(), Some("t-tab-0"));
 
     // On a blank tab, trigger is hidden and F2 does nothing.
     rt.update(|s, tx| workspace::new_tab(s, tx));

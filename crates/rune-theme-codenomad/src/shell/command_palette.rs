@@ -1,5 +1,5 @@
 use crate::{
-    Length, Space, TextRole, field_kit, kit,
+    Space, TextRole, field_kit, kit,
     layout::{self, Layout},
     tokens,
 };
@@ -11,6 +11,23 @@ pub const LIST: &str = "command-palette-list";
 
 const MODAL_MAX_WIDTH: f32 = 672.0;
 const SEARCH_ICON_SIZE: f32 = 20.0;
+const TOOLBAR_HEIGHT: f32 = 57.0;
+
+fn modal_vertical_bounds(viewport_height: f32, inset: f32) -> (f32, f32) {
+    let vh = if viewport_height > 0.0 {
+        viewport_height
+    } else {
+        900.0
+    };
+    let visible_height = (vh - inset * 2.0).max(0.0);
+    let modal_max_height = (vh * 0.60).min(visible_height);
+    let max_top = (vh - inset - modal_max_height).max(inset);
+    let top = (vh * 0.20).clamp(inset, max_top);
+    let list_max_height = (modal_max_height - TOOLBAR_HEIGHT)
+        .min((vh - top - inset - TOOLBAR_HEIGHT).max(0.0))
+        .max(0.0);
+    (top, list_max_height)
+}
 
 /// Borderless input kit for the command-palette search row, matching Solid `.modal-search-input`.
 pub fn search_field_kit(dark: bool) -> rune_kit::Kit {
@@ -49,12 +66,14 @@ pub fn trigger<S: 'static>(
         .key(TRIGGER)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn modal<S: 'static>(
     title: &str,
     search_field: El,
     close_control: El,
     list: El,
     viewport: (f32, f32),
+    return_focus: &str,
     on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -63,10 +82,9 @@ pub fn modal<S: 'static>(
     let k = kit(dark);
     let inset = t.space(Space::Lg).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
     let width = (vw - inset * 2.0).clamp(0.0, MODAL_MAX_WIDTH);
     let left = ((vw - width) / 2.0).max(inset);
-    let top = (vh * 0.12).clamp(inset, 96.0);
+    let (top, _) = modal_vertical_bounds(viewport.1, inset);
     let toolbar = row()
         .full_width()
         .center_y()
@@ -95,21 +113,14 @@ pub fn modal<S: 'static>(
     k.elevate(surface, &k.elevation.overlay)
         .pin(Some(left), Some(top), None, None)
         .on_key(on_key)
+        .focus_return(return_focus)
         .modal_tx(true, close)
         .raise()
 }
 
 pub fn list(title: &str, viewport_height: f32, rows: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
-    let inset = t.space(Space::Md).px();
-    let vh = if viewport_height > 0.0 {
-        viewport_height
-    } else {
-        900.0
-    };
-    let top = (vh * 0.12).clamp(inset, 96.0);
-    let available = (vh - top - 88.0).max(0.0);
-    let max_height = available.min((vh * 0.6).min(420.0));
+    let (_, max_height) = modal_vertical_bounds(viewport_height, t.space(Space::Lg).px());
     col()
         .key(LIST)
         .role("listbox")
@@ -188,22 +199,15 @@ pub fn command_row<S: 'static>(
                 .a11y_hidden(),
         );
     }
-    let badge = shortcut.filter(|s| !s.is_empty()).map(|binding| {
-        text(binding)
-            .text_role(TextRole::Small)
-            .color(t.color("text-muted"))
-            .fill(t.color("surface-inset"))
-            .radius(t.length(Length::ChipRadius).px())
-            .px(t.space(Space::Sm).px())
-            .py(t.space(Space::Xs).px() * 0.5)
-            .border(1.0, t.color("border-base"))
-            .border_layout()
-            .a11y_hidden()
-    });
+    let help = match shortcut.filter(|s| !s.is_empty()) {
+        Some(binding) => format!("{label} ({binding})"),
+        None => label.to_owned(),
+    };
     let mut item = row()
         .key(key)
         .role("option")
         .label(accessible)
+        .help(help)
         .full_width()
         .center_y()
         .px(t.space(Space::Md).px())
@@ -215,8 +219,7 @@ pub fn command_row<S: 'static>(
         } else {
             Color::TRANSPARENT
         })
-        .child(details)
-        .children(badge);
+        .child(details);
     if disabled {
         item = item.opacity(0.5).disabled(true);
     } else {

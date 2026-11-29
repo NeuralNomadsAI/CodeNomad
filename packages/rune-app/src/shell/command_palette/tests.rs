@@ -687,47 +687,43 @@ fn keyboard_navigation_scrolls_list_updates_active_descendant_and_rename_falls_b
     send_key(&mut rt, Key::Escape, Mods::default());
     assert!(!is_open(&rt.state));
 
-    // 2. Opening rename-instance from the palette with no prior focus falls back to theme::TRIGGER
+    // 2. Executing a command from the palette with no prior focus falls back to theme::TRIGGER
     //    both via Enter (execute_selected) and via row click (execute_by_id).
     let mut rt_enter = runtime(workspace_state(2));
     assert_eq!(focused_key(&rt_enter), None);
     send_key(&mut rt_enter, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt_enter.state));
-    rt_enter.paste("rename instance");
+    rt_enter.paste("next tab");
     settle(&mut rt_enter);
     send_key(&mut rt_enter, Key::Enter, Mods::default());
     assert!(!is_open(&rt_enter.state));
-    assert!(crate::shell::tab_rename::is_open(&rt_enter.state));
-    send_key(&mut rt_enter, Key::Escape, Mods::default());
-    assert!(!crate::shell::tab_rename::is_open(&rt_enter.state));
+    assert_eq!(rt_enter.state.workspace.as_ref().unwrap().active_index(), 1);
     assert_eq!(
         focused_key(&rt_enter).as_deref(),
         Some(theme::TRIGGER),
-        "rename-instance executed by Enter without prior focus must restore focus to theme::TRIGGER"
+        "command executed by Enter without prior focus must restore focus to theme::TRIGGER"
     );
 
     let mut rt_click = runtime(workspace_state(2));
     assert_eq!(focused_key(&rt_click), None);
     send_key(&mut rt_click, Key::Command('p'), primary_mods(true));
     assert!(is_open(&rt_click.state));
-    rt_click.paste("rename instance");
+    rt_click.paste("next tab");
     settle(&mut rt_click);
-    click(&mut rt_click, &item_key("rename-instance"));
+    click(&mut rt_click, &item_key("next-instance"));
     assert!(!is_open(&rt_click.state));
-    assert!(crate::shell::tab_rename::is_open(&rt_click.state));
-    send_key(&mut rt_click, Key::Escape, Mods::default());
-    assert!(!crate::shell::tab_rename::is_open(&rt_click.state));
+    assert_eq!(rt_click.state.workspace.as_ref().unwrap().active_index(), 1);
     assert_eq!(
         focused_key(&rt_click).as_deref(),
         Some(theme::TRIGGER),
-        "rename-instance executed by click without prior focus must restore focus to theme::TRIGGER"
+        "command executed by click without prior focus must restore focus to theme::TRIGGER"
     );
 }
 
 #[test]
 fn stationary_pointer_over_scrolling_list_does_not_override_keyboard_selection() {
     let mut rt = runtime(workspace_state(2));
-    rt.set_viewport((1400.0, 260.0), 1.0);
+    rt.set_viewport((1400.0, 460.0), 1.0);
     settle(&mut rt);
 
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
@@ -838,12 +834,117 @@ fn search_field_uses_search_input_mode_and_disables_autofill() {
         .expect("palette search field");
     assert_eq!(input.role, "textbox");
 
-    send_key(&mut rt, Key::Text("rename".into()), Mods::default());
-    assert_eq!(rt.state.command_palette.query.text, "rename");
+    send_key(&mut rt, Key::Text("next tab".into()), Mods::default());
+    assert_eq!(rt.state.command_palette.query.text, "next tab");
     assert_eq!(
         search_active_descendant(&rt).as_deref(),
-        Some(item_key("rename-instance").as_str())
+        Some(item_key("next-instance").as_str())
     );
+}
+
+#[test]
+fn palette_matches_solid_instance_order_omits_shortcut_pills_and_uses_solid_geometry() {
+    let mut rt = Runtime::new(
+        workspace_state(2),
+        english,
+        (1400.0, 1400.0),
+        Env::new(false, 1.0),
+    );
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    settle(&mut rt);
+
+    // SH31: exact Solid Instance command list and order (no recent-tabs, no rename-instance,
+    // next/previous after editors, switch-to-info present).
+    let instance_ids: Vec<&'static str> = strings::with_locale("en", || {
+        commands::collect(&rt.state)
+            .into_iter()
+            .filter(|item| item.category == commands::Category::Instance)
+            .map(|item| item.id)
+            .collect()
+    });
+    assert!(
+        !instance_ids.contains(&"recent-tabs") && !instance_ids.contains(&"rename-instance"),
+        "removed non-Solid commands must not appear: {instance_ids:?}"
+    );
+    let expected_prefix = [
+        "new-instance",
+        "new-temporary-instance",
+        "close-instance",
+        "open-workspace-folder",
+        "open-workspace-terminal",
+        "open-workspace-editor-vscode",
+        "open-workspace-editor-cursor",
+        "open-workspace-editor-zed",
+        "open-workspace-editor-vscodium",
+        "next-instance",
+        "previous-instance",
+        "switch-to-info",
+    ];
+    let matched_prefix: Vec<&str> = instance_ids
+        .iter()
+        .copied()
+        .filter(|id| expected_prefix.contains(id))
+        .collect();
+    assert_eq!(
+        matched_prefix, expected_prefix,
+        "Instance commands must follow exact Solid order: {instance_ids:?}"
+    );
+
+    // SH39: focusing the header trigger and pressing Enter opens palette; Escape returns focus.
+    rt.update(|_, tx| tx.focus(theme::TRIGGER, true));
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(is_open(&rt.state));
+    assert!(focused_path_contains(&rt, FIELD));
+
+    // SH30: no rendered shortcut pill badges beside command rows, while tooltip keeps shortcut.
+    let elements = rt.elements();
+    let new_inst_row = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some(item_key("new-instance").as_str()))
+        .expect("new-instance row");
+    assert!(
+        new_inst_row
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains('(')),
+        "command row tooltip should still include shortcut hint: {:?}",
+        new_inst_row.help
+    );
+    let new_inst_prefix = format!("{}/", new_inst_row.path);
+    let child_texts: Vec<&str> = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&new_inst_prefix))
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        !child_texts
+            .iter()
+            .any(|text| text.contains("Ctrl+") || text.contains("Cmd+") || text.contains('⌘')),
+        "SH30: command row must not render a visible shortcut pill: {child_texts:?}"
+    );
+
+    // SH32: at 1400px tall viewport, top ~ 20vh (280px) and modal height generous (~60vh / > 700px).
+    let modal = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("command-palette"))
+        .expect("command-palette modal");
+    assert!(
+        (modal.rect[1] - 280.0).abs() <= 4.0,
+        "SH32: palette top should sit near 20vh (280px), got {:?}",
+        modal.rect
+    );
+    assert!(
+        modal.rect[3] >= 700.0 && modal.rect[3] <= 860.0,
+        "SH32: palette height at 1400px viewport should be ~60vh (~830px), got {:?}",
+        modal.rect
+    );
+
+    // SH39: Escape restores focus back to the trigger button.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!is_open(&rt.state));
+    assert_eq!(focused_key(&rt).as_deref(), Some(theme::TRIGGER));
 }
 
 #[test]

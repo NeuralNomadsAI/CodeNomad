@@ -1,0 +1,336 @@
+//! Inline server-add field in the Home Browse card footer, matching Solid `ServerAddField`.
+use crate::{
+    State, platform, screen,
+    strings::{locale, t},
+};
+use codenomad_client::{
+    Receiver, TryRecvError, bounded,
+    settings::servers::{
+        self, CodeNomadLink, RemoteServerProfile, ServerError, carries_credentials, classify_link,
+        link_default_name, new_server_id,
+    },
+};
+use rune::{El, TextEdit, Tx};
+use rune_theme_codenomad::{catalogue, launcher as theme, layout};
+
+pub(crate) const INPUT_KEY: &str = "launcher-server-add-input";
+pub(crate) const SUBMIT_KEY: &str = "launcher-server-add-submit";
+pub(crate) const SKIP_TLS_KEY: &str = "launcher-server-add-skip-tls";
+
+enum FlightOutcome {
+    Saved,
+    Failed {
+        error: ServerError,
+        tls_url: Option<String>,
+        server_name: Option<String>,
+    },
+}
+
+#[derive(Default)]
+pub(crate) struct ServerAddState {
+    pub input: TextEdit,
+    error: Option<&'static str>,
+    error_server: Option<String>,
+    tls_failed_for: Option<String>,
+    skip_tls: bool,
+    busy: bool,
+    flight: Option<(u64, Receiver<FlightOutcome>)>,
+}
+
+impl ServerAddState {
+    #[cfg(test)]
+    pub(crate) fn is_busy_for_test(&self) -> bool {
+        self.busy || self.flight.is_some()
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.input = TextEdit::default();
+        self.error = None;
+        self.error_server = None;
+        self.tls_failed_for = None;
+        self.skip_tls = false;
+        self.busy = false;
+        self.flight = None;
+    }
+
+    fn on_input_changed(&mut self, secret_entry_allowed: bool) {
+        self.error = None;
+        self.error_server = None;
+        let classified = classify_link(self.input.text.trim());
+        if matches!(classified, Some(CodeNomadLink::Pairing { .. })) && !secret_entry_allowed {
+            self.input = TextEdit::default();
+            self.error = Some(ServerError::SecretEntryForbidden.error_key());
+            self.tls_failed_for = None;
+            self.skip_tls = false;
+            return;
+        }
+        let current_base = classified.map(|link| match link {
+            CodeNomadLink::Address { base_url } | CodeNomadLink::Pairing { base_url, .. } => {
+                base_url
+            }
+        });
+        if current_base.as_deref() != self.tls_failed_for.as_deref() {
+            self.tls_failed_for = None;
+            self.skip_tls = false;
+        }
+    }
+}
+
+fn secret_entry_allowed(l: &super::Launcher) -> bool {
+    l.version_meta
+        .as_ref()
+        .map_or_else(|| l.local_connection(), |meta| meta.allows_secret_entry())
+}
+
+pub(crate) fn poll(s: &mut State) -> bool {
+    let outcome = {
+        let Some(l) = s.screen.launcher_mut() else {
+            return false;
+        };
+        let Some((generation, rx)) = &l.server_add.flight else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                let same_gen = *generation == l.connection_generation;
+                l.server_add.flight = None;
+                l.server_add.busy = false;
+                if !same_gen {
+                    return true;
+                }
+                outcome
+            }
+            Err(TryRecvError::Closed) => {
+                l.server_add.flight = None;
+                l.server_add.busy = false;
+                return true;
+            }
+            Err(TryRecvError::Empty) => return false,
+        }
+    };
+    match outcome {
+        FlightOutcome::Saved => {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.server_add.reset();
+            }
+            crate::settings::invalidate_state_snapshot(s);
+        }
+        FlightOutcome::Failed {
+            error,
+            tls_url,
+            server_name,
+        } => {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.server_add.error = Some(error.error_key());
+                l.server_add.error_server = server_name;
+                l.server_add.tls_failed_for = tls_url;
+                if l.server_add.tls_failed_for.is_none() {
+                    l.server_add.skip_tls = false;
+                }
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn submit(s: &mut State, _tx: &mut Tx) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    if l.server_add.busy || l.pending {
+        return;
+    }
+    let value = l.server_add.input.text.trim().to_owned();
+    if value.is_empty() {
+        return;
+    }
+    l.server_add.error = None;
+    l.server_add.error_server = None;
+    if carries_credentials(&value) {
+        l.server_add.input = TextEdit::default();
+        l.server_add.error = Some(ServerError::Credentials.error_key());
+        return;
+    }
+    let Some(link) = classify_link(&value) else {
+        l.server_add.error = Some(ServerError::Invalid.error_key());
+        return;
+    };
+    if matches!(link, CodeNomadLink::Pairing { .. }) && !secret_entry_allowed(l) {
+        l.server_add.input = TextEdit::default();
+        l.server_add.error = Some(ServerError::SecretEntryForbidden.error_key());
+        return;
+    }
+    let Some(backend) = l.connection.clone() else {
+        l.server_add.error = Some(ServerError::Unreachable.error_key());
+        return;
+    };
+    let (base_url, pairing_entry) = match link {
+        CodeNomadLink::Address { base_url } => (base_url, None),
+        CodeNomadLink::Pairing {
+            base_url,
+            entry_url,
+        } => (base_url, Some(entry_url)),
+    };
+    let skip_tls_verify = pairing_entry.is_none()
+        && l.server_add.tls_failed_for.as_deref() == Some(base_url.as_str())
+        && l.server_add.skip_tls;
+    if pairing_entry.is_some() {
+        l.server_add.input = TextEdit::default();
+    }
+    let Some(id) = new_server_id() else {
+        l.server_add.error = Some(ServerError::Save.error_key());
+        return;
+    };
+    let default_name = link_default_name(&base_url);
+    let generation = l.connection_generation;
+    let wake = l.wake.clone();
+    let (out, rx) = bounded(1);
+    l.server_add.flight = Some((generation, rx));
+    l.server_add.busy = true;
+    platform::spawn(async move {
+        let outcome = async {
+            let normalized = match servers::probe(&backend, &base_url, skip_tls_verify).await {
+                Ok(url) => url,
+                Err(error) => {
+                    return FlightOutcome::Failed {
+                        error,
+                        tls_url: (error == ServerError::TlsError && pairing_entry.is_none())
+                            .then_some(base_url.clone()),
+                        server_name: pairing_entry.as_ref().map(|_| default_name.clone()),
+                    };
+                }
+            };
+            let mut saved_id = id.clone();
+            if let Err(error) = servers::mutate_profiles(&backend, |profiles| {
+                let current = profiles
+                    .iter()
+                    .find(|profile| profile.base_url == normalized && profile.ssh.is_none())
+                    .cloned();
+                if current
+                    .as_ref()
+                    .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
+                {
+                    return Err(ServerError::Save);
+                }
+                let target_id = current
+                    .as_ref()
+                    .map(|profile| profile.id.clone())
+                    .unwrap_or_else(|| id.clone());
+                saved_id = target_id.clone();
+                let final_name = current
+                    .as_ref()
+                    .map(|profile| profile.name.clone())
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| default_name.clone());
+                let extra = current
+                    .as_ref()
+                    .map(|profile| profile.extra.clone())
+                    .unwrap_or_default();
+                let profile = RemoteServerProfile {
+                    id: target_id,
+                    name: final_name,
+                    base_url: normalized.clone(),
+                    skip_tls_verify,
+                    ssh: None,
+                    extra,
+                };
+                if let Some(slot) = profiles.iter_mut().find(|item| item.id == profile.id) {
+                    *slot = profile;
+                } else {
+                    profiles.push(profile);
+                }
+                Ok(())
+            })
+            .await
+            {
+                return FlightOutcome::Failed {
+                    error,
+                    tls_url: None,
+                    server_name: None,
+                };
+            }
+            if let Some(entry_url) = pairing_entry.as_deref()
+                && let Err(error) = servers::connect(&backend, &saved_id, Some(entry_url)).await
+            {
+                return FlightOutcome::Failed {
+                    error,
+                    tls_url: None,
+                    server_name: Some(link_default_name(&normalized)),
+                };
+            }
+            FlightOutcome::Saved
+        }
+        .await;
+        let _ = out.send(outcome).await;
+        wake();
+    });
+}
+
+pub(crate) fn view(s: &State, disabled: bool) -> El {
+    let Some(l) = s.screen.launcher() else {
+        return rune::el();
+    };
+    let state = &l.server_add;
+    let scope = s.input_scope.clone();
+    let field_disabled = disabled || state.busy;
+    let placeholder = t("folderSelection.browseMenu.addField");
+    let input = theme::hinted_literal_field(&state.input, placeholder)
+        .disabled(field_disabled)
+        .label(placeholder)
+        .input_mode(rune::InputMode::Url)
+        .autofill(rune::Autofill::Off)
+        .on_edit({
+            let scope = scope.clone();
+            move |s: &mut State| {
+                if s.current_scope(&scope)
+                    && let Some(l) = s.screen.launcher_mut()
+                {
+                    &mut l.server_add.input
+                } else {
+                    &mut s.rejected_edit
+                }
+            }
+        })
+        .on_change(screen::action_tx(&scope, |s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                let allowed = secret_entry_allowed(l);
+                l.server_add.on_input_changed(allowed);
+            }
+        }))
+        .on_submit(screen::action_tx(&scope, submit))
+        .build(&theme::server_add_input_kit(layout::dark()))
+        .key(INPUT_KEY);
+
+    let error_msg = state.error.map(|key| {
+        let name = state.error_server.as_deref().unwrap_or_default();
+        let translated = catalogue::format(locale(), key, &[("name", name)]);
+        if !name.is_empty() && key != "remoteBrowse.pairAgain" {
+            format!("{name} · {translated}")
+        } else {
+            translated
+        }
+    });
+    let skip_tls_el = state.tls_failed_for.is_some().then(|| {
+        theme::server_add_skip_tls(
+            SKIP_TLS_KEY,
+            t("folderSelection.browseMenu.skipTls"),
+            state.skip_tls,
+            field_disabled,
+            screen::action_tx(&scope, |s, _| {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.server_add.skip_tls = !l.server_add.skip_tls;
+                }
+            }),
+        )
+    });
+    let submit_disabled = field_disabled || state.input.text.trim().is_empty();
+    theme::server_add_field(
+        input,
+        SUBMIT_KEY,
+        t("folderSelection.browseMenu.add"),
+        submit_disabled,
+        screen::action_tx(&scope, submit),
+        error_msg.as_deref(),
+        skip_tls_el,
+    )
+}

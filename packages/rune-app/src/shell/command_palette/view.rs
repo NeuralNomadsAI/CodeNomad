@@ -147,6 +147,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         close_control,
         list,
         palette.viewport,
+        super::return_focus_target(s),
         move |s: &mut State, event, tx| {
             s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))
         },

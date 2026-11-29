@@ -294,19 +294,17 @@ fn browse_action_hands_off_to_directory_browser_and_temporary_button_respects_ca
 }
 
 #[test]
-fn command_palette_recent_tabs_opens_new_instance_launcher() {
+fn command_palette_omits_recent_tabs_matching_solid() {
     let mut rt = workspace_runtime(false);
     rt.update(|s, tx| {
         tx.focus("command-palette-toggle", true);
         shell::command_palette::open(s, tx);
     });
     settle(&mut rt);
-    click(&mut rt, "command-palette-item-recent-tabs");
-    assert!(is_open(&rt.state));
-    assert!(!shell::command_palette::is_open(&rt.state));
+    assert!(rt.find("command-palette-item-recent-tabs").is_none());
 
     send_key(&mut rt, Key::Escape, Mods::default());
-    assert!(!is_open(&rt.state));
+    assert!(!shell::command_palette::is_open(&rt.state));
     let focused = rt
         .elements()
         .into_iter()

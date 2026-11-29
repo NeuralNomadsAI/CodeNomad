@@ -213,6 +213,7 @@ pub fn view(s: &State) -> El {
     let waiting = !workspace::input_ready(s);
     let busy = l.pending || l.managed_renewal.is_some();
     let stacked = theme::is_stacked(s.shell.width());
+    let corner_actions = theme::uses_corner_actions(s.shell.width());
     let hero = hero_section(s);
 
     let status = if busy || l.error.is_some() {
@@ -228,11 +229,35 @@ pub fn view(s: &State) -> El {
         None
     };
 
-    let version_footer = l
-        .version_meta
-        .as_ref()
-        .and_then(recent::format_version_pill)
-        .map(|label| theme::version_pill(&label));
+    let version_footer = l.version_meta.as_ref().and_then(|meta| {
+        let label = recent::format_version_pill(meta);
+        let release = meta.update.as_ref().map(|offer| {
+            let url = offer.url.clone();
+            let tooltip = rune_theme_codenomad::catalogue::format(
+                locale(),
+                "releases.devUpdateAvailable.message",
+                &[("version", offer.version.as_str())],
+            );
+            let on_open = screen::action_tx(&scope, move |_, tx| {
+                let _ = tx.open_url_then(&url, |_: &mut State, _, _| {});
+            });
+            (tooltip, on_open)
+        });
+        if label.is_none() && release.is_none() {
+            return None;
+        }
+        Some(match release {
+            Some((tooltip, on_open)) => theme::version_pill(
+                label.as_deref(),
+                Some(theme::VersionReleaseLink {
+                    label: t("releases.devUpdateAvailable.action"),
+                    tooltip: &tooltip,
+                    on_open: Box::new(on_open),
+                }),
+            ),
+            None => theme::version_pill::<State>(label.as_deref(), None),
+        })
+    });
 
     if l.connection.is_none() || l.authentication_required {
         let card = theme::card(
@@ -247,6 +272,7 @@ pub fn view(s: &State) -> El {
         );
         return theme::shell(
             stacked,
+            false,
             None,
             hero,
             theme::single_column(card),
@@ -286,7 +312,7 @@ pub fn view(s: &State) -> El {
     let top_actions = (temp_action.is_some() || clone_action.is_some())
         .then(|| theme::top_actions(temp_action, clone_action));
 
-    // Left card: Browse (This computer + direct folder input).
+    // Left card: Browse (This computer + bottom server-add field matching Solid BrowseMenu).
     let browse_count = recent::format_item_count(1);
     let browse_help = crate::platform::folder_picker_available().then(|| {
         settings::with_shortcut_label(
@@ -295,39 +321,26 @@ pub fn view(s: &State) -> El {
             "browse-folder",
         )
     });
-    let folder_input = theme::hinted_literal_field(&l.folder, t("instanceInfo.labels.folder"))
-        .disabled(waiting)
-        .label(t("instanceInfo.labels.folder"))
-        .on_edit(screen::edit(&scope, screen::Editor::Folder))
-        .on_submit(screen::action_tx(&scope, launcher::open))
-        .build(&field_kit(layout::dark()))
-        .key("folder-path");
-    let open_btn = button_tx(
-        "open-folder",
-        t("directoryBrowser.openCurrent"),
-        l.pending || waiting || l.folder.text.trim().is_empty(),
-        screen::action_tx(&scope, launcher::open),
-    );
     let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
-    let mut direct_block = col()
-        .full_width()
-        .separate(Space::Sm)
-        .child(theme::inline_row(folder_input, open_btn));
+    let mut browse_body = col().full_width().child(theme::browse_row(
+        "browse",
+        &theme::LAPTOP,
+        t("folderSelection.browseMenu.thisComputer"),
+        None,
+        browse_help,
+        l.pending || waiting,
+        screen::action_tx(&scope, launcher::browse),
+    ));
     if !folder_rows.is_empty() {
-        direct_block = direct_block.children(folder_rows);
+        browse_body = browse_body.child(theme::section_padding(
+            col().full_width().separate(Space::Sm).children(folder_rows),
+        ));
     }
-    let browse_body = col()
-        .full_width()
-        .child(theme::browse_row(
-            "browse",
-            &theme::LAPTOP,
-            t("folderSelection.browseMenu.thisComputer"),
-            None,
-            browse_help,
-            l.pending || waiting,
-            screen::action_tx(&scope, launcher::browse),
-        ))
-        .child(theme::section_padding(direct_block));
+    let browse_footer = l
+        .version_meta
+        .as_ref()
+        .is_none_or(launcher::VersionMeta::allows_server_add)
+        .then(|| launcher::server_add::view(s, l.pending || waiting));
 
     let browse_card = theme::card(
         "launcher-browse-card",
@@ -336,7 +349,7 @@ pub fn view(s: &State) -> El {
         Some(browse_count),
         None,
         browse_body,
-        None,
+        browse_footer,
         !stacked,
     );
 
@@ -441,6 +454,7 @@ pub fn view(s: &State) -> El {
 
     theme::shell(
         stacked,
+        corner_actions,
         top_actions,
         hero,
         theme::columns(stacked, browse_card, recent_card),
