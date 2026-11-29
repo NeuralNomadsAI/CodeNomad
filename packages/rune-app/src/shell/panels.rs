@@ -35,6 +35,7 @@ pub struct Panels {
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
     pub(crate) worktree_dialogs: Box<super::worktree_dialogs::Host>,
+    pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
     #[cfg(target_arch = "wasm32")]
     orientation_watch: Option<super::web_orientation::Watch>,
     #[cfg(target_arch = "wasm32")]
@@ -67,6 +68,7 @@ impl Default for Panels {
             directory_browser: Box::default(),
             new_instance_launcher: Box::default(),
             worktree_dialogs: Box::default(),
+            tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::default(),
             #[cfg(target_arch = "wasm32")]
             orientation_watch: None,
             #[cfg(target_arch = "wasm32")]
@@ -200,6 +202,7 @@ impl Panels {
         tx: &mut Tx,
     ) -> (bool, Option<usize>) {
         let _ = wake;
+        let tab_scroll_changed = self.tab_strip.poll_scroll(tx);
         #[cfg(target_arch = "wasm32")]
         {
             if !self.orientation_watch_attempted {
@@ -239,7 +242,7 @@ impl Panels {
             );
             return (true, dismissed);
         }
-        (false, None)
+        (tab_scroll_changed, None)
     }
 
     #[cfg(test)]

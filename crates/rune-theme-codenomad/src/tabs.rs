@@ -1,4 +1,8 @@
 //! Project occurrence tabs; interaction comes from rune-kit, visuals from CodeNomad tokens.
+#[cfg(test)]
+mod reorder_tests;
+pub mod scroll;
+
 use crate::{
     Length, catalogue, kit,
     layout::{self, Layout},
@@ -6,7 +10,7 @@ use crate::{
 };
 use rune::{Color, El, Icon, Tx};
 use rune_kit::{Button, ButtonVariant};
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 // Lucide Plus, as used by Solid instance-tabs.tsx.
 static PLUS: Icon = Icon {
@@ -211,6 +215,21 @@ fn focus_layers(element: El, key: &str, metric: &str) -> El {
             t.color(&format!("{metric}-ring")),
         ))
 }
+struct TabDragWiring<S> {
+    tab_rect: layout::DrawnRect,
+    close_rect: layout::DrawnRect,
+    dragging: bool,
+    on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>>,
+}
+
+pub struct StripInteraction<'a, S> {
+    pub state: &'a scroll::TabStripState,
+    pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
+    pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub can_reorder: bool,
+    pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
+}
+
 pub fn tab<S: 'static>(
     locale: &str,
     tab: &ProjectTab<'_>,
@@ -221,7 +240,7 @@ pub fn tab<S: 'static>(
 ) -> El {
     let close_help = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
     tab_with_help(
-        locale, tab, selected, first, close_help, false, on_select, on_close,
+        locale, tab, selected, first, close_help, false, None, on_select, on_close,
     )
 }
 
@@ -233,6 +252,7 @@ fn tab_with_help<S: 'static>(
     first: bool,
     close_help: &str,
     skip_tab: bool,
+    drag: Option<TabDragWiring<S>>,
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
 ) -> El {
@@ -340,6 +360,11 @@ fn tab_with_help<S: 'static>(
         }
         (None, None) => {}
     }
+    if let Some(wiring) = drag.as_ref()
+        && let Some(on_drag) = wiring.on_drag.clone()
+    {
+        select_button = select_button.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
+    }
     let border = metric("borderTopWidth");
     let end = metric("borderRightWidth");
     let start = if first {
@@ -430,32 +455,43 @@ fn tab_with_help<S: 'static>(
         let label = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
         let id = tab.id.to_owned();
         let close_key = format!("c-{}", tab.id);
-        slot = slot.child(focus_layers(
-            Button::new(label)
-                .variant(ButtonVariant::Ghost)
-                .label_with(move |_, _| {
-                    rune::icon(&crate::window_control::CLOSE, glyph)
-                        .color(ink)
-                        .group_color(t.color("tab-close-hover-fg"))
-                        .a11y_hidden()
-                })
-                .on_press_tx(move |s, tx| close(s, &id, tx))
-                .build(&theme)
-                .key(close_key.clone())
-                .label(label)
-                .help(close_help)
-                .size(glyph + padding * 2.0, glyph + padding * 2.0)
-                .padding(padding)
-                .radius(metric("borderRadius"))
-                .hover_group()
-                .hover(t.color("tab-close-hover-bg"))
-                .no_focus_ring()
-                .tab_index(if skip_tab { -1 } else { 0 }),
-            &close_key,
-            "tabCloseFocus",
-        ));
+        let mut close_button = Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .label_with(move |_, _| {
+                rune::icon(&crate::window_control::CLOSE, glyph)
+                    .color(ink)
+                    .group_color(t.color("tab-close-hover-fg"))
+                    .a11y_hidden()
+            })
+            .on_press_tx(move |s, tx| close(s, &id, tx))
+            .build(&theme)
+            .key(close_key.clone())
+            .label(label)
+            .help(close_help)
+            .size(glyph + padding * 2.0, glyph + padding * 2.0)
+            .padding(padding)
+            .radius(metric("borderRadius"))
+            .hover_group()
+            .hover(t.color("tab-close-hover-bg"))
+            .no_focus_ring()
+            .tab_index(if skip_tab { -1 } else { 0 });
+        if let Some(wiring) = drag.as_ref() {
+            close_button = close_button.drawn_rect_into(&wiring.close_rect);
+        }
+        slot = slot.child(focus_layers(close_button, &close_key, "tabCloseFocus"));
     }
-    focus_layers(slot.locale_direction(locale), &key, "tabFocus").locale_direction(locale)
+    if let Some(wiring) = drag {
+        slot = slot.drawn_rect_into(&wiring.tab_rect);
+        if wiring.dragging {
+            slot = slot.opacity(0.72);
+        }
+        if let Some(on_drag) = wiring.on_drag {
+            slot = slot.on_drag(move |s: &mut S, d, tx| on_drag(s, d, tx));
+        }
+    }
+    focus_layers(slot.locale_direction(locale), &key, "tabFocus")
+        .key(format!("tab-slot-{}", tab.id))
+        .locale_direction(locale)
 }
 pub fn strip<S: 'static>(
     touch: bool,
@@ -497,6 +533,68 @@ pub fn strip_with_help<S: 'static>(
     on_new: impl Fn(&mut S, &mut Tx) + 'static,
     actions: impl IntoIterator<Item = El>,
 ) -> El {
+    strip_inner(
+        touch,
+        locale,
+        tabs,
+        active,
+        new_help,
+        active_close_help,
+        skip_tab,
+        None,
+        on_select,
+        on_close,
+        on_new,
+        actions,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn strip_interactive<S: 'static>(
+    touch: bool,
+    locale: &str,
+    tabs: &[ProjectTab<'_>],
+    active: Option<&str>,
+    new_help: &str,
+    active_close_help: &str,
+    skip_tab: bool,
+    interaction: StripInteraction<'_, S>,
+    on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
+    on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
+    on_new: impl Fn(&mut S, &mut Tx) + 'static,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
+    strip_inner(
+        touch,
+        locale,
+        tabs,
+        active,
+        new_help,
+        active_close_help,
+        skip_tab,
+        Some(interaction),
+        on_select,
+        on_close,
+        on_new,
+        actions,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn strip_inner<S: 'static>(
+    touch: bool,
+    locale: &str,
+    tabs: &[ProjectTab<'_>],
+    active: Option<&str>,
+    new_help: &str,
+    active_close_help: &str,
+    skip_tab: bool,
+    interaction: Option<StripInteraction<'_, S>>,
+    on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
+    on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
+    on_new: impl Fn(&mut S, &mut Tx) + 'static,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let word = |key| catalogue::message(locale, key).expect("generated tab catalogue key");
@@ -514,14 +612,65 @@ pub fn strip_with_help<S: 'static>(
     )
     .key("project-tabs-new")
     .tab_index(if skip_tab { -1 } else { 0 });
-    let select = Rc::new(on_select);
+    let raw_select = Rc::new(on_select);
+    let select: Rc<dyn Fn(&mut S, &str, &mut Tx)> = if let Some(ref ix) = interaction {
+        let state_mut = ix.state_mut;
+        let inner = raw_select.clone();
+        Rc::new(move |s: &mut S, id: &str, tx: &mut Tx| {
+            if (state_mut)(s).take_suppressed_press(id) {
+                return;
+            }
+            inner(s, id, tx);
+        })
+    } else {
+        raw_select
+    };
     let close = Rc::new(on_close);
     let close_label = word("instanceTab.actions.close.ariaLabel");
     let height = t.metric("tabActive", "height").px().max(new_size);
-    let items = tabs.iter().enumerate().map(|(i, descriptor)| {
+    let rtl = catalogue::direction(locale) == "rtl";
+    let ids: Vec<_> = tabs.iter().map(|tab| tab.id.to_owned()).collect();
+    let id_refs: Vec<&str> = tabs.iter().map(|tab| tab.id).collect();
+    if let Some(ref ix) = interaction {
+        ix.state.retain_tabs(&id_refs);
+    }
+    let drag_preview = interaction.as_ref().and_then(|ix| ix.state.drag_preview());
+    let drop_slot = drag_preview.as_ref().and_then(|p| p.drop_slot);
+    let mut items = Vec::with_capacity(tabs.len() + usize::from(drop_slot.is_some()));
+    for (i, descriptor) in tabs.iter().enumerate() {
+        if drop_slot == Some(i) {
+            items.push(scroll::drop_indicator(height));
+        }
         let (select, close) = (select.clone(), close.clone());
         let selected = active == Some(descriptor.id);
-        tab_with_help(
+        let drag_wiring = interaction.as_ref().map(|ix| {
+            let tab_rect = ix.state.tab_rect(descriptor.id);
+            let close_rect = ix.state.close_rect(descriptor.id);
+            let dragging = drag_preview
+                .as_ref()
+                .is_some_and(|p| p.tab_id == descriptor.id);
+            let on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>> =
+                (ix.can_reorder && tabs.len() > 1).then(|| {
+                    let state_mut = ix.state_mut;
+                    let on_move = ix.on_move.clone();
+                    let tab_id = descriptor.id.to_owned();
+                    let tab_ids = ids.clone();
+                    Rc::new(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
+                        if let Some((from, target, after)) =
+                            (state_mut)(s).handle_tab_drag(&tab_id, &tab_ids, rtl, drag, tx)
+                        {
+                            on_move(s, &from, &target, after, tx);
+                        }
+                    }) as Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>
+                });
+            TabDragWiring {
+                tab_rect,
+                close_rect,
+                dragging,
+                on_drag,
+            }
+        });
+        items.push(tab_with_help(
             locale,
             descriptor,
             selected,
@@ -532,17 +681,24 @@ pub fn strip_with_help<S: 'static>(
                 close_label
             },
             skip_tab,
+            drag_wiring,
             move |s, id, tx| select(s, id, tx),
             move |s, id, tx| close(s, id, tx),
-        )
-    });
-    let ids: Vec<_> = tabs.iter().map(|tab| tab.id.to_owned()).collect();
+        ));
+    }
+    if drop_slot == Some(tabs.len()) {
+        items.push(scroll::drop_indicator(height));
+    }
     let active_index = tabs
         .iter()
         .position(|tab| Some(tab.id) == active)
         .unwrap_or(0);
-    let rtl = catalogue::direction(locale) == "rtl";
-    let list = rune::row()
+    let key_reorder = interaction
+        .as_ref()
+        .filter(|ix| ix.can_reorder)
+        .map(|ix| (ix.state_mut, ix.on_move.clone()));
+    let key_cancel = interaction.as_ref().map(|ix| ix.state_mut);
+    let mut list = rune::row()
         .key("project-tabs-list")
         .role("tablist")
         .label(word("instanceShell.rightPanel.customize.tabs"))
@@ -550,7 +706,52 @@ pub fn strip_with_help<S: 'static>(
         .items_center()
         .children(items)
         .on_key(move |s, event, tx| {
-            if ids.is_empty() || event.mods != rune::Mods::default() {
+            if ids.is_empty() {
+                return false;
+            }
+            if event.key == rune::Key::Escape
+                && event.mods == rune::Mods::default()
+                && let Some(state_mut) = key_cancel
+                && (state_mut)(s).cancel_drag()
+            {
+                return true;
+            }
+            if event.mods.alt
+                && event.mods.shift
+                && !event.mods.ctrl
+                && !event.mods.cmd
+                && !event.mods.logo
+                && ids.len() > 1
+                && matches!(event.key, rune::Key::Left | rune::Key::Right)
+                && let Some((_, ref on_move)) = key_reorder
+            {
+                let current_idx = tx
+                    .focused()
+                    .and_then(|key| key.strip_prefix("t-"))
+                    .and_then(|id| ids.iter().position(|entry| entry == id))
+                    .unwrap_or(active_index);
+                let move_forward = (event.key == rune::Key::Right) != rtl;
+                let moved = if move_forward && current_idx + 1 < ids.len() {
+                    let from = ids[current_idx].clone();
+                    let target = ids[current_idx + 1].clone();
+                    on_move(s, &from, &target, true, tx);
+                    Some(from)
+                } else if !move_forward && current_idx > 0 {
+                    let from = ids[current_idx].clone();
+                    let target = ids[current_idx - 1].clone();
+                    on_move(s, &from, &target, false, tx);
+                    Some(from)
+                } else {
+                    None
+                };
+                if let Some(moved_id) = moved {
+                    let key = format!("t-{moved_id}");
+                    tx.focus(key.clone(), true);
+                    tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
+                }
+                return true;
+            }
+            if event.mods != rune::Mods::default() {
                 return false;
             }
             let index = match event.key {
@@ -565,7 +766,7 @@ pub fn strip_with_help<S: 'static>(
             select(s, &ids[index], tx);
             let key = format!("t-{}", ids[index]);
             tx.focus(key.clone(), true);
-            tx.scroll_into_view_in("project-tabs-scroll", key);
+            tx.scroll_into_view_in(scroll::SCROLL_KEY, key);
             true
         });
     let actions: Vec<El> = actions.into_iter().collect();
@@ -590,23 +791,93 @@ pub fn strip_with_help<S: 'static>(
                     .children(actions),
             )
     };
-    rune::row()
+    let scroll_btn_width = scroll::scroll_button_width(touch);
+    let (prev_btn, next_btn, scroller) = if let Some(ix) = interaction {
+        let state_mut = ix.state_mut;
+        let (can_start, can_end) = ix.state.scroll_visibility();
+        ix.state.note_rendered_scroll((can_start, can_end));
+        let active_owned = active.map(str::to_owned);
+        list = list.drawn_rect_into(ix.state.content_rect()).on_layout_tx(
+            move |s: &mut S, rect, tx| {
+                if !(state_mut)(s).note_content_layout(rect, scroll_btn_width, tx) {
+                    tx.live_only();
+                }
+            },
+        );
+        let scroller = rune::row()
+            .key(scroll::SCROLL_KEY)
+            .shrink()
+            .min_w(0.0)
+            .h(height)
+            .scroll_x()
+            .drawn_rect_into(ix.state.viewport_rect())
+            .on_scroll_offset(scroll::observe_scroll(
+                ix.state.live_scroll_handle(),
+                (can_start, can_end),
+                ix.wake,
+            ))
+            .on_layout_tx(move |s: &mut S, rect, tx| {
+                if !(state_mut)(s).note_viewport_layout(rect, scroll_btn_width, tx) {
+                    tx.live_only();
+                }
+            })
+            .on_wheel(move |s: &mut S, ev, tx| {
+                (state_mut)(s).handle_wheel(scroll_btn_width, ev, tx)
+            })
+            .child(list);
+        let active_prev = active_owned.clone();
+        let prev_btn = can_start.then(|| {
+            scroll::scroll_button(
+                false,
+                rtl,
+                touch,
+                height,
+                locale,
+                skip_tab,
+                move |s: &mut S, tx: &mut Tx| {
+                    (state_mut)(s).step_scroll(false, scroll_btn_width, active_prev.as_deref(), tx);
+                },
+            )
+        });
+        let next_btn = can_end.then(|| {
+            scroll::scroll_button(
+                true,
+                rtl,
+                touch,
+                height,
+                locale,
+                skip_tab,
+                move |s: &mut S, tx: &mut Tx| {
+                    (state_mut)(s).step_scroll(true, scroll_btn_width, active_owned.as_deref(), tx);
+                },
+            )
+        });
+        (prev_btn, next_btn, scroller)
+    } else {
+        let scroller = rune::row()
+            .key(scroll::SCROLL_KEY)
+            .shrink()
+            .min_w(0.0)
+            .h(height)
+            .scroll_x()
+            .child(list);
+        (None, None, scroller)
+    };
+    let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
         .h(height)
         .min_w(0.0)
         .items_center()
-        .fill(t.color("surface-secondary"))
-        .child(
-            rune::row()
-                .key("project-tabs-scroll")
-                .shrink()
-                .min_w(0.0)
-                .h(height)
-                .scroll_x()
-                .child(list),
-        )
-        .child(new)
+        .fill(t.color("surface-secondary"));
+    if let Some(prev) = prev_btn {
+        bar = bar.child(prev);
+    }
+    bar = bar.child(scroller);
+    if let Some(next) = next_btn {
+        bar = bar.child(next);
+    }
+    bar.child(new)
         .child(rune::el().grow(1.0).shrink().min_w(0.0))
         .child(actions_row)
         .locale_direction(locale)

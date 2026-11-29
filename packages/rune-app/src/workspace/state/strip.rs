@@ -129,7 +129,16 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         "close-instance",
         close_shadowed,
     );
-    rune_theme_codenomad::tabs::strip_with_help(
+    let interaction = rune_theme_codenomad::tabs::StripInteraction {
+        state: &s.shell.tab_strip,
+        state_mut: |s: &mut State| &mut s.shell.tab_strip,
+        wake: Some(s.wake.clone()),
+        can_reorder: !touch && !busy(s) && ui.entries.len() > 1,
+        on_move: std::rc::Rc::new(|s: &mut State, tab_id, target_id, after, tx| {
+            super::tabs::move_tab(s, tab_id, target_id, after, tx);
+        }),
+    };
+    rune_theme_codenomad::tabs::strip_interactive(
         touch,
         strings::locale(),
         &tabs,
@@ -137,6 +146,7 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         &new_help,
         &active_close_help,
         skip_tab,
+        interaction,
         select,
         close,
         new_tab,

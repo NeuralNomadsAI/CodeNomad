@@ -225,11 +225,20 @@ pub(super) fn select_destination(s: &mut State, id: &str, tx: &mut Tx) {
         return;
     }
     stash(s);
-    if let Some(ui) = &mut s.workspace {
+    let active_key = if let Some(ui) = &mut s.workspace {
         ui.active = index;
         ui.changed();
-    }
+        ui.entries.get(ui.active).map(|e| e.key.clone())
+    } else {
+        None
+    };
     activate(s, tx);
+    if let Some(key) = active_key {
+        tx.scroll_into_view_in(
+            rune_theme_codenomad::tabs::scroll::SCROLL_KEY,
+            format!("t-{key}"),
+        );
+    }
     super::history_budget::enforce(s);
     capture(s);
 }
@@ -245,16 +254,76 @@ pub fn new_tab(s: &mut State, tx: &mut Tx) {
     }
     s.notifications.supersede_navigation();
     stash(s);
-    if let Some(ui) = &mut s.workspace {
-        ui.entries
-            .push(entry(format!("tab-{}", ui.next_key), Tab::Blank));
+    let created_key = if let Some(ui) = &mut s.workspace {
+        let key = format!("tab-{}", ui.next_key);
+        ui.entries.push(entry(key.clone(), Tab::Blank));
         ui.next_key += 1;
         ui.active = ui.entries.len() - 1;
         ui.changed();
-    }
+        Some(key)
+    } else {
+        None
+    };
     activate(s, tx);
+    if let Some(key) = created_key {
+        tx.scroll_into_view_in(
+            rune_theme_codenomad::tabs::scroll::SCROLL_KEY,
+            format!("t-{key}"),
+        );
+    }
     super::history_budget::enforce(s);
     capture(s);
+}
+
+/// Reorders a tab before or after another tab, preserving the active tab identity and persisting order.
+pub(super) fn move_tab(
+    s: &mut State,
+    tab_id: &str,
+    target_tab_id: &str,
+    after: bool,
+    tx: &mut Tx,
+) -> bool {
+    if busy(s) || tab_id == target_tab_id {
+        return false;
+    }
+    let Some(ui) = &mut s.workspace else {
+        return false;
+    };
+    let Some(from_index) = ui.entries.iter().position(|e| e.key == tab_id) else {
+        return false;
+    };
+    if !ui.entries.iter().any(|e| e.key == target_tab_id) {
+        return false;
+    }
+    let active_key = ui
+        .entries
+        .get(ui.active)
+        .map(|e| e.key.clone())
+        .unwrap_or_default();
+    let moved = ui.entries.remove(from_index);
+    let Some(target_index) = ui.entries.iter().position(|e| e.key == target_tab_id) else {
+        ui.entries.insert(from_index, moved);
+        return false;
+    };
+    let insert_at = if after {
+        target_index + 1
+    } else {
+        target_index
+    };
+    if insert_at == from_index {
+        ui.entries.insert(from_index, moved);
+        return false;
+    }
+    ui.entries.insert(insert_at, moved);
+    if let Some(active_index) = ui.entries.iter().position(|e| e.key == active_key) {
+        ui.active = active_index;
+    }
+    ui.changed();
+    tx.scroll_into_view_in(
+        rune_theme_codenomad::tabs::scroll::SCROLL_KEY,
+        format!("t-{tab_id}"),
+    );
+    true
 }
 pub fn can_close_active(s: &State) -> bool {
     s.workspace
