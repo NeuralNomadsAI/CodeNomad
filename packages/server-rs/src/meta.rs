@@ -77,6 +77,7 @@ pub fn document(
         "opencode-admin",
         "settings-atomic-patches",
         "conversation-permissions",
+        "speech",
     ];
     if config::serve() || bench::missions_run() {
         capabilities.push("missions");
@@ -184,12 +185,18 @@ mod tests {
         }
 
         // Required ported route families are declared; unported/refused families stay undeclared.
-        for required in
-            ["workspace-clone", "background-shells", "previews", "integrations", "history-search", "opencode-admin"]
-        {
+        for required in [
+            "workspace-clone",
+            "background-shells",
+            "previews",
+            "integrations",
+            "history-search",
+            "opencode-admin",
+            "speech",
+        ] {
             assert!(unique.contains(required), "missing capability {required} in {caps:?}");
         }
-        for undeclared in ["speech", "force-worktree-delete", "session-goals"] {
+        for undeclared in ["force-worktree-delete", "session-goals"] {
             assert!(!unique.contains(undeclared), "unported/refused capability {undeclared} must remain undeclared");
         }
 
@@ -286,6 +293,7 @@ mod tests {
                 reqwest::Method::GET,
                 "/api/workspaces/missing/sessions/ses_1/permission-mode",
             ),
+            ("speech", reqwest::Method::GET, "/api/speech/capabilities"),
         ];
         let probed: HashSet<&str> = probes.iter().map(|(cap, _, _)| *cap).collect();
         for cap in &unique {
@@ -362,10 +370,9 @@ mod tests {
             .unwrap();
         assert_eq!(save_ok.status(), reqwest::StatusCode::OK);
 
-        // Confirm unported routes hit the sentinel fallback and force-worktree-delete is refused,
-        // matching why `speech`, `session-goals`, and `force-worktree-delete` stay undeclared.
-        let live_speech = client.post(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
-        assert_eq!(live_speech.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        // Confirm mounted speech live route responds (not 418) and unported/refused routes stay undeclared.
+        let live_speech = client.get(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
+        assert_eq!(live_speech.status(), reqwest::StatusCode::NOT_FOUND);
         let goals = client.get(format!("{base}/api/workspaces/missing/sessions/ses_1/goal")).send().await.unwrap();
         assert_eq!(goals.status(), reqwest::StatusCode::IM_A_TEAPOT);
         let force_delete =

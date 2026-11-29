@@ -1086,6 +1086,15 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    if event.mods == rune::Mods::default()
+        && event.key == Key::Escape
+        && (s.composer.voice.is_recording() || s.composer.voice.is_transcribing())
+    {
+        if !tx.key_repeat() {
+            s.composer.voice.cancel_dictation();
+        }
+        return true;
+    }
     if event.mods == rune::Mods::default() && event.key == Key::Escape && s.composer.aside.open {
         if !tx.key_repeat() {
             super::btw::close(s, tx);

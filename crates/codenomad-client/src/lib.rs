@@ -42,6 +42,7 @@ mod server_path;
 pub mod session_actions;
 pub mod session_cleanup;
 pub mod settings;
+pub mod speech;
 pub use server_path::absolute as absolute_server_path;
 pub use server_path::basename as server_path_basename;
 pub use server_path::file_uri as server_file_uri;

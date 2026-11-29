@@ -54,6 +54,8 @@ zip = { version = "9.7", default-features = false, features = ["deflate-flate2-z
 chrono-tz = { version = "0.10", features = ["case-insensitive"] }
 # Remote Control blind TLS tunnel (`Tunnel::ready()` in v0.7.0, #82).
 opentunnel = "0.7.0"
+# Live voice WebSocket gateway (`/api/speech/conversation/live`, already in lock via opentunnel).
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 
 [profile.release]
 # File and line in release panic backtraces (MSVC: in the PDB staged beside the binary).

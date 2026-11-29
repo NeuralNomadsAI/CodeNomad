@@ -60,6 +60,16 @@ static LAYERS: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></g>"#,
 };
+static VOLUME_2: Icon = Icon {
+    name: "lucide-volume-2",
+    view: 24.0,
+    body: r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 9a5 5 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static STOP_SQUARE: Icon = Icon {
+    name: "lucide-square-stop",
+    view: 24.0,
+    body: r#"<rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor" stroke="none"/>"#,
+};
 static SPLIT: Icon = Icon {
     name: "lucide-split",
     view: 24.0,
@@ -340,6 +350,24 @@ pub fn prune_action<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     bare_action(&ERASER, label, description, disabled, press)
+}
+
+/// Borderless message header TTS read-aloud toggle matching Solid `SpeechActionButton`.
+pub fn speak_action<S: 'static>(
+    label: &str,
+    loading: bool,
+    playing: bool,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let glyph = if loading {
+        &LOADER
+    } else if playing {
+        &STOP_SQUARE
+    } else {
+        &VOLUME_2
+    };
+    icon_toggle(glyph, label, playing, disabled, press)
 }
 
 pub fn icon_action<S: 'static>(

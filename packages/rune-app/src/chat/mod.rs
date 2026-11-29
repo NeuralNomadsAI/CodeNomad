@@ -25,6 +25,7 @@ pub(crate) use reader::{resume, suspend};
 pub(crate) mod reasoning;
 #[cfg(test)]
 mod rtl_tests;
+pub(crate) mod speech;
 #[cfg(test)]
 mod tests;
 mod tool_diff;

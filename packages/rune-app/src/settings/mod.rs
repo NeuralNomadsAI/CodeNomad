@@ -44,6 +44,16 @@ pub(crate) fn keep_unseen_subagent_idle_status(s: &crate::State) -> bool {
         .keep_unseen_subagent_idle_status()
 }
 
+pub(crate) fn speech_tts_format(
+    s: &crate::State,
+) -> codenomad_client::settings::speech::SpeechTtsFormat {
+    let prefs = s.settings.shared.borrow();
+    codenomad_client::settings::speech::normalize_speech_settings(
+        prefs.saved(codenomad_client::settings::Owner::Server),
+    )
+    .tts_format
+}
+
 pub(crate) fn recent_folders(s: &crate::State) -> Vec<(String, Option<u64>, Option<String>)> {
     s.settings.shared.borrow().recent_folders()
 }

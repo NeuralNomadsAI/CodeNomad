@@ -1,5 +1,8 @@
 //! `/api/speech/*` routes matching `packages/server/src/server/routes/speech.ts`.
 mod config;
+pub mod live;
+#[cfg(test)]
+mod live_tests;
 mod provider;
 #[cfg(test)]
 mod tests;
@@ -43,6 +46,7 @@ pub fn routes() -> Router<Shared> {
             get(get_engine).patch(patch_engine).layer(DefaultBodyLimit::disable()),
         )
         .route("/api/speech/conversation/consent", put(put_consent).layer(DefaultBodyLimit::disable()))
+        .route(live::contract::LIVE_VOICE_PATH, get(live::upgrade))
         .route("/api/speech/transcribe", post(transcribe).layer(DefaultBodyLimit::disable()))
         .route("/api/speech/synthesize/stream", post(synthesize_stream).layer(DefaultBodyLimit::disable()))
 }

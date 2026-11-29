@@ -308,6 +308,9 @@ fn btw_parser_and_end_to_end_generation_markdown_copy_escape_and_fencing() {
 
 #[test]
 fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capabilities() {
+    // Keep microphone availability hermetically unavailable across both sections so
+    // parallel dictation tests cannot flip `unavailable_reason` mid-assertion.
+    let _mic_guard = crate::platform::speech::capture::mock_capture(false, None);
     for size in [(1600.0, 900.0), (1280.0, 800.0), (411.0, 914.0)] {
         let (mut rt, _rx) = bound_runtime("http://127.0.0.1:9/", size);
         rt.update(|s, _| {
@@ -388,7 +391,7 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
         );
     }
 
-    // Real HTTP capabilities read transitions to honest device-unavailable state (no fake recording).
+    // Real HTTP capabilities read transitions to honest device-unavailable state when no mic exists.
     let mock = spawn_mock(4, |req, _| {
         if req.contains("/api/speech/capabilities") {
             return (
@@ -649,4 +652,104 @@ fn btw_pending_keeps_draft_on_second_question_and_voice_menu_enables_setup_only(
     thread::sleep(Duration::from_millis(50));
     rt.frame(0.02);
     assert!(rt.state.composer.aside.answer.is_empty());
+}
+
+#[test]
+fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_tts_toggles() {
+    use crate::platform::speech::{
+        capture::{RecordedAudio, mock_capture},
+        playback::mock_playback,
+    };
+
+    let wav = crate::platform::speech::wav::encode_mono_s16le_wav(&[0u8; 64]).unwrap();
+    let _mic_guard = mock_capture(
+        true,
+        Some(Ok(RecordedAudio {
+            bytes: wav.clone(),
+            mime_type: "audio/wav".into(),
+            filename: "prompt-input.wav".into(),
+            canonical_wav: true,
+        })),
+    );
+    let _playback_guard = mock_playback(true);
+
+    let tts_hits = Arc::new(Mutex::new(0usize));
+    let tts_hits_c = Arc::clone(&tts_hits);
+    let mock = spawn_mock(8, move |req, _| {
+        if req.contains("/api/speech/capabilities") {
+            return (
+                200,
+                json!({
+                    "available": true,
+                    "configured": true,
+                    "provider": "openai-compatible",
+                    "supportsStt": true,
+                    "supportsTts": true,
+                    "sttConfigured": true,
+                    "ttsConfigured": true,
+                    "supportsStreamingTts": true,
+                    "separateProviders": false
+                })
+                .to_string(),
+            );
+        }
+        if req.contains("/api/speech/transcribe") {
+            return (
+                200,
+                json!({ "text": "hello from voice", "durationMs": 250 }).to_string(),
+            );
+        }
+        if req.contains("/api/speech/synthesize/stream") {
+            *tts_hits_c.lock().unwrap() += 1;
+            return (200, "RIFFfakewavpayload".into());
+        }
+        (404, "{}".into())
+    });
+
+    let (mut rt, _rx) = bound_runtime(&mock.base, (1280.0, 800.0));
+    rt.update(|s, _| {
+        s.draft = TextEdit::new("Existing");
+        s.draft.set_selection(8, 8);
+        s.messages.push(crate::history::Row::from(crate::Message {
+            id: "msg_a1".into(),
+            role: "assistant".into(),
+            completed: true,
+            body: "Read this answer aloud.".into(),
+            usage: None,
+            parts: Vec::new(),
+        }));
+    });
+    wait_until(&mut rt, |s| speech::unavailable_reason(s).is_none());
+    rt.frame(0.02);
+
+    // 1. Voice button is enabled; first click starts recording, second click stops & transcribes.
+    let tree = rt.accessibility_json();
+    let voice_node = node(&tree, "composer-voice").expect("voice node");
+    assert!(!has_state(voice_node, "disabled"));
+
+    click(&mut rt, "composer-voice");
+    assert!(rt.state.composer.voice.is_recording());
+    click(&mut rt, "composer-voice");
+    wait_until(&mut rt, |s| s.draft.text == "Existing hello from voice");
+    assert!(!rt.state.composer.voice.is_recording());
+    assert!(!rt.state.composer.voice.is_transcribing());
+
+    // 2. Completed assistant message exposes Speak button, fetches synthesize/stream, and toggles stop.
+    rt.frame(0.02);
+    assert!(rt.find("speak-message-msg_a1").is_some());
+    click(&mut rt, "speak-message-msg_a1");
+    wait_until(&mut rt, |s| {
+        s.transcript_display.messages.speech.state_for("msg_a1")
+            == crate::chat::speech::MessagePlaybackState::Playing
+    });
+    assert_eq!(*tts_hits.lock().unwrap(), 1);
+    click(&mut rt, "speak-message-msg_a1");
+    assert_eq!(
+        rt.state
+            .transcript_display
+            .messages
+            .speech
+            .state_for("msg_a1"),
+        crate::chat::speech::MessagePlaybackState::Idle
+    );
 }

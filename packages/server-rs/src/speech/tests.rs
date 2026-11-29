@@ -177,9 +177,12 @@ async fn capabilities_and_direction_resolution_match_ts_contracts() {
     assert_eq!(caps["sttBaseUrl"], "https://api.groq.com/openai/v1");
     assert_eq!(caps["sttModel"], "whisper-large-v3");
     assert_eq!(caps["ttsModel"], "shared-tts");
-    assert!(
-        caps.get("voiceConversation").is_none(),
-        "voiceConversation must stay omitted while /api/speech/conversation/live is not served"
+    assert_eq!(
+        caps["voiceConversation"],
+        json!({
+            "geminiLive": { "configured": true },
+            "openaiRealtime": { "configured": false },
+        })
     );
 
     // 2b. Process OPENAI_API_KEY applies without YAML baseUrl, or when YAML baseUrl matches OpenAI's

@@ -206,6 +206,9 @@ impl Auth {
     pub fn cookie_name(&self) -> &str {
         &self.settings.cookie
     }
+    pub fn default_username(&self) -> &str {
+        &self.settings.username
+    }
 
     pub(crate) fn human(&self, principal: &Principal) -> bool {
         !self.settings.skip && principal.live().is_ok()
@@ -553,6 +556,9 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
             next.run(req).await
         }
     };
+    if response.status() == Status::SWITCHING_PROTOCOLS {
+        return Ok(response);
+    }
     Ok(remote::cors(response, origin))
 }
 

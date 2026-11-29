@@ -56,6 +56,7 @@ fn copy(s: &State, id: &str) -> impl Fn(&mut State, &mut Tx) + 'static {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionKind {
     Copy,
+    Speak { loading: bool, playing: bool },
     Fork,
     Revert,
     Prune,
@@ -86,6 +87,37 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             description: None,
             disabled: false,
             press: Rc::new(copy(s, id)),
+        });
+    }
+    if !user
+        && message.completed
+        && !raw(message).trim().is_empty()
+        && crate::composer::speech::tts_available(s)
+    {
+        let playback_state = owner.speech.state_for(id);
+        let loading = playback_state == crate::chat::speech::MessagePlaybackState::Loading;
+        let playing = playback_state == crate::chat::speech::MessagePlaybackState::Playing;
+        let label = t(if loading {
+            "messageItem.actions.generatingSpeech"
+        } else if playing {
+            "messageItem.actions.stopSpeech"
+        } else {
+            "messageItem.actions.speak"
+        });
+        let id_owned = id.clone();
+        actions.push(ActionEntry {
+            kind: ActionKind::Speak { loading, playing },
+            menu_key: "speak",
+            inline_key: format!("speak-message-{id}"),
+            label,
+            description: None,
+            disabled: !loading && !playing && s.composer.voice.is_recording(),
+            press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
+                if let Some(row) = lookup(s, &id_owned) {
+                    let text = raw(row);
+                    crate::chat::speech::toggle(s, id_owned.clone(), text);
+                }
+            })),
         });
     }
     if eligible && owner.backend.is_some() {
@@ -159,6 +191,13 @@ fn inline_button(entry: ActionEntry) -> El {
     let press = entry.press;
     let button = match entry.kind {
         ActionKind::Copy => transcript::copy_action(entry.label, move |s, tx| press(s, tx)),
+        ActionKind::Speak { loading, playing } => transcript::speak_action(
+            entry.label,
+            loading,
+            playing,
+            entry.disabled,
+            move |s, tx| press(s, tx),
+        ),
         ActionKind::Fork => {
             transcript::fork_action(entry.label, entry.disabled, move |s, tx| press(s, tx))
         }
