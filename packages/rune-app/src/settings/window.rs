@@ -58,6 +58,13 @@ pub(crate) fn open_remote(s: &mut State) {
     web::open_remote(s);
 }
 
+pub(crate) fn open_sidecars(s: &mut State) {
+    #[cfg(not(target_arch = "wasm32"))]
+    open_window(s, Some(Section::SideCars));
+    #[cfg(target_arch = "wasm32")]
+    web::open_sidecars(s);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
     let host = &s.settings;

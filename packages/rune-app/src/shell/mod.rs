@@ -9,7 +9,10 @@ mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
 mod shortcuts;
-pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_help_home, open_sponsor_page};
+pub(crate) use shortcuts::{
+    any_overlay_or_modal_open, global_blocked as shortcut_blocked, open_help_home,
+    open_sponsor_page,
+};
 mod sidebar;
 pub(crate) mod status_automations;
 pub(crate) mod status_background_shells;
@@ -162,6 +165,9 @@ fn body(
     cx: &mut Cx<State>,
     conversation: impl FnOnce(&State, &mut Cx<State>) -> El,
 ) -> El {
+    if crate::preview::is_active_sidecar(s) {
+        return crate::preview::view::view(s);
+    }
     if launcher_replaces_project(s) {
         return launcher_view::view(s);
     }
@@ -193,7 +199,9 @@ pub(crate) fn right_panel_visible(s: &State) -> bool {
 }
 
 pub fn reader(s: &State, history: impl FnOnce() -> El) -> El {
-    if crate::git::has_preview(s) {
+    if crate::preview::has_active_preview(s) {
+        crate::preview::view::view(s)
+    } else if crate::git::has_preview(s) {
         crate::git::reader(s)
     } else if crate::files::has_preview(s) {
         crate::files::view::in_shell(s)

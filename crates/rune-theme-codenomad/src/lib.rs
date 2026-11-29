@@ -39,6 +39,7 @@ mod tokens;
 pub mod tool_card;
 pub mod transcript;
 pub mod usage;
+pub mod web_preview;
 pub mod window_control;
 pub mod workspace_tree;
 pub use kit::{KitRef, field_kit, kit};

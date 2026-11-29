@@ -16,6 +16,7 @@ pub(super) enum Section {
     Providers,
     Missions,
     Stats,
+    SideCars,
     ConfigFiles,
     Advanced,
     Info,
@@ -29,7 +30,7 @@ impl Default for Section {
 
 impl Section {
     /// Exact section order matching Solid `SettingsScreen` (D1/PR1).
-    pub(super) const ORDER: [Self; 14] = [
+    pub(super) const ORDER: [Self; 15] = [
         Self::General,
         Self::Conversation,
         Self::Shortcuts,
@@ -41,6 +42,7 @@ impl Section {
         Self::Providers,
         Self::Missions,
         Self::Stats,
+        Self::SideCars,
         Self::ConfigFiles,
         Self::Advanced,
         Self::Info,
@@ -59,6 +61,7 @@ impl Section {
             Self::Providers => "settings-providers",
             Self::Missions => "settings-missions",
             Self::Stats => "settings-stats",
+            Self::SideCars => "settings-sidecars",
             Self::ConfigFiles => "settings-config-files",
             Self::Advanced => "settings-advanced",
             Self::Info => "settings-info",
@@ -78,6 +81,7 @@ impl Section {
             Self::Providers => "providers",
             Self::Missions => "missions",
             Self::Stats => "stats",
+            Self::SideCars => "sidecars",
             Self::ConfigFiles => "config-files",
             Self::Advanced => "advanced",
             Self::Info => "info",
@@ -97,6 +101,7 @@ impl Section {
             "settings-providers" => Self::Providers,
             "settings-missions" => Self::Missions,
             "settings-stats" => Self::Stats,
+            "settings-sidecars" => Self::SideCars,
             "settings-config-files" => Self::ConfigFiles,
             "settings-advanced" => Self::Advanced,
             "settings-info" => Self::Info,
@@ -117,6 +122,7 @@ impl Section {
             Self::Providers => "settings.nav.providers",
             Self::Missions => "settings.nav.missions",
             Self::Stats => "settings.usage.title",
+            Self::SideCars => "settings.nav.sidecars",
             Self::ConfigFiles => "settings.nav.configFiles",
             Self::Advanced => "settings.nav.advanced",
             Self::Info => "settings.nav.info",
@@ -238,6 +244,7 @@ mod tests {
                 Section::Providers,
                 Section::Missions,
                 Section::Stats,
+                Section::SideCars,
                 Section::ConfigFiles,
                 Section::Advanced,
                 Section::Info,

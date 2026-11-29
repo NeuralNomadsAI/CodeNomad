@@ -817,6 +817,9 @@ fn header(
     {
         actions.push(filters);
     }
+    if let Some(preview_btn) = crate::preview::view::header_toggle(s) {
+        actions.push(preview_btn);
+    }
     actions.push(crate::files::view::toggle(s));
     actions.push(shell::connection_indicator(
         connection_dot(s),

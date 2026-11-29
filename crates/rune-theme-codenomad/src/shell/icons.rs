@@ -67,7 +67,13 @@ pub static HOURGLASS: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></g>"#,
 };
-// Lucide MonitorUp, matching Solid app-actions.tsx remote connect control.
+// Lucide Globe, matching Solid web preview & SideCar controls.
+pub static GLOBE: Icon = Icon {
+    name: "lucide-globe",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></g>"#,
+};
+// Lucide Remote, matching Solid app-actions.tsx remote connect control.
 pub static REMOTE: Icon = Icon {
     name: "lucide-monitor-up",
     view: 24.0,

@@ -220,6 +220,10 @@ impl Inbox {
         self.opened
     }
 
+    pub(super) fn has_visible_bubbles(&self) -> bool {
+        !self.bubbles.is_empty() && !self.opened
+    }
+
     pub(super) fn forget_tab(&mut self, tab: &str) {
         let keep = |record: &Record| {
             record

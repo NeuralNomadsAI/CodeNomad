@@ -128,6 +128,29 @@ pub(super) async fn dispatch_marked(
             .await?;
         return Ok(());
     }
+    if value["type"] == "sidecar.updated"
+        && let Some(sidecar) = crate::sidecars::parse_sidecar(&value["sidecar"])
+    {
+        out.send(Input::Workspace(
+            epoch,
+            WorkspaceEvent::SidecarUpdated(sidecar),
+        ))
+        .await?;
+        return Ok(());
+    }
+    if value["type"] == "sidecar.removed"
+        && let Some(id) = value["sidecarId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        out.send(Input::Workspace(
+            epoch,
+            WorkspaceEvent::SidecarRemoved { id: id.to_owned() },
+        ))
+        .await?;
+        return Ok(());
+    }
     if value["type"] == "instance.event"
         && !super::session_moved_away(b, &value["event"])
         && let Some(id) = crate::settings::provider_change(&value)

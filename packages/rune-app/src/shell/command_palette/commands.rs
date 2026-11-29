@@ -546,6 +546,31 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         Some("open-sponsor"),
         false,
     ));
+    if crate::preview::active_session_id(s).is_some() {
+        let showing = crate::preview::is_showing_for_active_session(s);
+        items.push(static_item(
+            "open-web-preview",
+            t(if showing {
+                "sessionPreview.chat.button"
+            } else {
+                "sessionPreview.open.button"
+            }),
+            Some(t("sessionPreview.title")),
+            "web,preview,browser,url",
+            Category::Session,
+            None,
+            false,
+        ));
+    }
+    items.push(static_item(
+        "open-sidecars",
+        t("settings.nav.sidecars"),
+        Some(t("sidecars.settings.listTitle")),
+        "sidecars,preview,proxy,port",
+        Category::System,
+        None,
+        false,
+    ));
     items.push(static_item(
         "open-about",
         t("commands.openAbout.label"),
@@ -619,6 +644,12 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         }
         "open-workspace-editor-vscodium" => {
             workspace_open::open(s, WorkspaceTarget::Editor(Editor::VsCodium));
+        }
+        "open-web-preview" => {
+            crate::preview::toggle_active_session(s, tx);
+        }
+        "open-sidecars" => {
+            settings::open_sidecars(s);
         }
         "browse-folder" => {
             if workspace::input_ready(s) && s.screen.launcher().is_some_and(|l| !l.pending) {

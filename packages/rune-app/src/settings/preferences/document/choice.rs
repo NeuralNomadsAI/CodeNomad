@@ -17,6 +17,7 @@ pub(in crate::settings::preferences) enum Choice {
     TranscriptPreset,
     TranscriptRow(Row),
     LogLevel,
+    SidecarsOverDirectHttps,
     OpenCodeBinary,
     OpenCodeBinaries,
     UpdateFeed,
@@ -113,6 +114,9 @@ impl Choice {
             Self::Locale => patch["settings"]["locale"] = json!(value),
             Self::Contrast => patch["settings"]["highContrast"] = json!(value),
             Self::LogLevel => patch["logLevel"] = json!(value),
+            Self::SidecarsOverDirectHttps => {
+                patch["sidecarsOverDirectHttps"] = json!(value == "true")
+            }
             Self::UpdateFeed => patch["updateFeed"] = json!(value),
             Self::Advanced(choice) => patch["settings"][choice.key()] = json!(value == "true"),
             Self::NotificationRoute(category, destination) => {
@@ -235,6 +239,12 @@ impl Choice {
             Self::Locale => snapshot["settings"]["locale"] == value,
             Self::Contrast => snapshot["settings"]["highContrast"] == value,
             Self::LogLevel => snapshot["logLevel"] == value,
+            Self::SidecarsOverDirectHttps => {
+                snapshot["sidecarsOverDirectHttps"]
+                    .as_bool()
+                    .unwrap_or(false)
+                    == (value == "true")
+            }
             Self::UpdateFeed => snapshot["updateFeed"] == value,
             Self::Advanced(choice) => snapshot["settings"][choice.key()] == (value == "true"),
             Self::NotificationRoute(category, destination) => {

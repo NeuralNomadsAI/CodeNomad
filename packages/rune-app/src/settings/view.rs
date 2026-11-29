@@ -62,6 +62,7 @@ pub(super) struct Window {
     missions: super::missions::Missions,
     speech: super::speech::Speech,
     servers: super::servers::Servers,
+    sidecars: super::sidecars::SideCarsSection,
     data_profiles: super::data_profiles::DataProfiles,
     stats: super::stats::Dashboard,
     remote: remote::Remote,
@@ -344,6 +345,10 @@ impl Window {
         if self.section != Section::Servers {
             self.servers.close();
         }
+        prefs.show_sidecars(self.section == Section::SideCars);
+        if self.section != Section::SideCars {
+            self.sidecars.close();
+        }
         if self.section != Section::Remote {
             self.remote.close();
         }
@@ -403,6 +408,7 @@ impl Window {
         self.speech.close();
         self.providers.suspend();
         self.servers.close();
+        self.sidecars.close();
         if self.config_files.dirty() {
             self.confirm_close = Some(CloseConfirm::ConfigFiles);
         } else if self.general.dirty() {
@@ -482,6 +488,7 @@ impl Window {
         self.speech.close();
         self.providers.suspend();
         self.servers.close();
+        self.sidecars.close();
         {
             let mut prefs = self.shared.borrow_mut();
             prefs.set_palette_preview(None);
@@ -489,6 +496,7 @@ impl Window {
             prefs.hide_opencode();
             prefs.show_environment(false);
             prefs.show_speech(false);
+            prefs.show_sidecars(false);
             prefs.memory.show(false);
             prefs.provider_target = None;
             prefs.open_section = None;
@@ -707,6 +715,14 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             (s.section == Section::Stats && !s.closing && s.confirm_close.is_none())
                                 .then_some(&mut s.stats)
                         }),
+                    ),
+                    Section::SideCars => (
+                        "sidecars",
+                        s.sidecars.view(
+                            &s.shared,
+                            s.host_support.is_local(&prefs),
+                            |s: &mut Window| &mut s.sidecars,
+                        ),
                     ),
                     Section::Remote => (
                         "remote",

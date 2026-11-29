@@ -717,6 +717,7 @@ fn detach_entry(
         stash(s);
     }
     crate::composer::recall::forget_tab(s, id);
+    crate::preview::on_tab_closed(s, id);
     let Some(ui) = &mut s.workspace else {
         return;
     };

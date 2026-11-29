@@ -2,7 +2,7 @@ use crate::{State, screen, settings, strings::t};
 use rune::El;
 use rune_theme_codenomad::shell::{
     self,
-    icons::{COMMAND, PENCIL, SEARCH},
+    icons::{COMMAND, GLOBE, PENCIL, SEARCH},
     transcript_filters::LIST_FILTER,
 };
 
@@ -11,6 +11,7 @@ pub(crate) const TRIGGER: &str = "session-header-actions-menu";
 const ITEM_COMMAND_PALETTE: &str = "header-menu-command-palette";
 const ITEM_HISTORY_SEARCH: &str = "header-menu-history-search";
 const ITEM_TRANSCRIPT_FILTERS: &str = "header-menu-transcript-filters";
+const ITEM_WEB_PREVIEW: &str = "header-menu-web-preview";
 const ITEM_RENAME_TAB: &str = "header-menu-rename-tab";
 
 pub(super) fn close(s: &mut State) {
@@ -25,6 +26,8 @@ fn open(s: &mut State) {
 fn last_item_key(s: &State) -> &'static str {
     if crate::shell::tab_rename::can_rename_active(s) {
         ITEM_RENAME_TAB
+    } else if crate::preview::active_session_id(s).is_some() {
+        ITEM_WEB_PREVIEW
     } else if settings::transcript_filters::available(s) {
         ITEM_TRANSCRIPT_FILTERS
     } else if crate::timeline::search::available(s) {
@@ -117,6 +120,24 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
                 if tx.by_keys() || tx.press_point().is_none() {
                     tx.focus_when_shown("filters-preset-trigger", true);
                 }
+            }),
+        ));
+    }
+
+    if crate::preview::active_session_id(s).is_some() {
+        let active = crate::preview::is_showing_for_active_session(s);
+        items.push(shell::header_overflow_item(
+            ITEM_WEB_PREVIEW,
+            &GLOBE,
+            t(if active {
+                "sessionPreview.chat.button"
+            } else {
+                "sessionPreview.open.button"
+            }),
+            active,
+            screen::action_tx(&scope, |s, tx| {
+                close(s);
+                crate::preview::toggle_active_session(s, tx);
             }),
         ));
     }

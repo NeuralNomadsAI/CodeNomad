@@ -122,6 +122,7 @@ pub(super) fn drain_window_deleted_sessions_closing_with_uuid(
     let mut recovered = false;
     let mut deferred = false;
     for (scope, id) in incoming {
+        crate::preview::on_session_deleted(s, &id);
         let event_closing_tab = closing_tab.filter(|&idx| {
             s.workspace
                 .as_ref()
@@ -1642,6 +1643,7 @@ pub fn note_session_deleted(s: &mut State) {
     let Some(id) = super::active_session(s).map(str::to_owned) else {
         return;
     };
+    crate::preview::on_session_deleted(s, &id);
     if s.screen.is_launcher() {
         recover_missing_session_draft(s, &id);
         return;

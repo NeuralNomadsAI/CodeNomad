@@ -3806,6 +3806,7 @@ fn section_icon(key: &str) -> &'static rune::Icon {
         "settings-providers" => &icons::PLUG_ZAP,
         "settings-missions" => &icons::FLAG,
         "settings-stats" => &icons::BAR_CHART_3,
+        "settings-sidecars" => &icons::GLOBE,
         "settings-integrations" => &icons::PUZZLE,
         "settings-config-files" => &icons::FILE_COG,
         "settings-advanced" => &crate::shell::icons::SETTINGS,
