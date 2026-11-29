@@ -240,7 +240,8 @@ Settings → Info's Support CodeNomad card opens the same `sponsor` page.
 new-window policy handles `window.open` and reports asynchronous opener failures
 through a visible host error) or a separate browser tab. Tauri remote windows
 have no generic opener/native capability: their owned new-window/navigation policy
-hands only credential-free HTTPS URLs under `https://neuralnomadsai.github.io/CodeNomad/`
+hands only credential-free HTTPS URLs under `https://codenomad.neuralnomadsai.org/`
+(and `https://neuralnomadsai.github.io/CodeNomad/` for older remote servers)
 on port 443 to the system browser, denying other external targets and native guests.
 New-window callbacks recheck the registered window generation before opening.
 Help never
@@ -258,7 +259,7 @@ labelled Clear button retains its 44px touch target.
 ## Publish on GitHub Pages
 
 Pages is enabled with **GitHub Actions** as the source at
-**https://neuralnomadsai.github.io/CodeNomad/**.
+**https://codenomad.neuralnomadsai.org/**.
 
 `.github/workflows/help-pages.yml` runs on `dev` pushes, manual runs, pull requests
 and every completed **Release Binaries** run (`release.yml`, pushes to `main`), so a

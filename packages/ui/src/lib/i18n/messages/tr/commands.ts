@@ -1,5 +1,5 @@
 export const commandMessages = {
-  "commands.openHelp.failed": "Yardım tarayıcıda açılamadı. https://neuralnomadsai.github.io/CodeNomad/ adresini elle açın.",
+  "commands.openHelp.failed": "Yardım tarayıcıda açılamadı. https://codenomad.neuralnomadsai.org/ adresini elle açın.",
   "commands.openSponsor.failed": "CodeNomad'i destekleyin sayfası tarayıcıda açılamadı. {url} adresini elle açın.",
   "commandPalette.title": "Komut Paleti",
   "commandPalette.description": "Komutları ara ve çalıştır",
