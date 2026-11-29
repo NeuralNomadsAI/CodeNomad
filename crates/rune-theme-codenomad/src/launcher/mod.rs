@@ -3,8 +3,8 @@ pub mod dialogs;
 mod icons;
 pub mod menu;
 pub use icons::{
-    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, PLUS, STAR,
-    TRASH,
+    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, PLUS,
+    SCAN_QR_CODE, STAR, TRASH,
 };
 
 use crate::{
@@ -925,6 +925,67 @@ pub fn status_text(message: &str) -> El {
         .color(t.color("text-muted"))
         .role("status")
         .wrap()
+}
+
+pub struct ConnectAddressAction<'a, S> {
+    pub key: &'a str,
+    pub glyph: &'static Icon,
+    pub label: &'a str,
+    pub disabled: bool,
+    pub on_press: Box<dyn Fn(&mut S, &mut Tx) + 'static>,
+}
+
+/// Renders the connect-form address field with an optional compact trailing icon action
+/// (used on Android for the QR pairing scanner).
+pub fn connect_address_row<S: 'static>(
+    input: El,
+    action: Option<ConnectAddressAction<'_, S>>,
+) -> El {
+    let Some(action) = action else {
+        return input;
+    };
+    let t = tokens(dark());
+    let btn_size = t.length(Length::Control).px();
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+    let mut btn = row()
+        .key(action.key.to_owned())
+        .role("button")
+        .label(action.label)
+        .help(action.label)
+        .disabled(action.disabled)
+        .focusable(!action.disabled)
+        .size(btn_size, btn_size)
+        .center()
+        .radius(0.0)
+        .fill(t.color("surface-control"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+        .child(
+            icon(action.glyph, LINK_ICON_SIZE)
+                .color(t.color(if action.disabled {
+                    "text-muted"
+                } else {
+                    "text-primary"
+                }))
+                .a11y_hidden(),
+        );
+    if !action.disabled {
+        let press = Rc::new(action.on_press);
+        let on_press = press.clone();
+        btn = btn
+            .hover(t.color("surface-interactive-hover"))
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(layout::enter_action(press));
+    }
+    row()
+        .full_width()
+        .center_y()
+        .separate(Space::Sm)
+        .min_w(0.0)
+        .child(rune::el().grow(1.0).shrink().min_w(0.0).child(input))
+        .child(btn)
 }
 
 pub fn subtle_button<S: 'static>(

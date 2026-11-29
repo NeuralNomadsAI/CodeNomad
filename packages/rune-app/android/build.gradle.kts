@@ -26,3 +26,7 @@ android {
         jniLibs.directories.add(appLibraries)
     }
 }
+
+dependencies {
+    implementation("com.google.zxing:core:3.5.3")
+}
