@@ -12,8 +12,6 @@ import {
 import InstanceTab from "./instance-tab"
 import TabScroll from "./tab-scroll"
 import AppActions from "./app-actions"
-import { hasNativeTitlebar } from "./native-titlebar"
-import { BrandLogo } from "./brand-logo"
 import ProjectRenameDialog from "./project-rename-dialog"
 import { renameProject } from "../stores/project-names"
 import { Plus, Server } from "lucide-solid"
@@ -239,9 +237,6 @@ const InstanceTabs: Component<InstanceTabsProps> = (props) => {
     <>
       <div class="tab-bar tab-bar-instance">
         <div class="tab-container">
-          <Show when={!hasNativeTitlebar}>
-            <BrandLogo alt={t("folderSelection.logoAlt")} class="native-titlebar-logo tab-bar-logo" />
-          </Show>
           <TabScroll>
               <div class="tab-strip-tabs" role="tablist" ref={tabList}>
                 <Show

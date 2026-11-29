@@ -1,4 +1,4 @@
-export const HELP_BASE_URL = "https://neuralnomadsai.github.io/CodeNomad/"
+export const HELP_BASE_URL = "https://codenomad.neuralnomadsai.org/"
 
 const locales = new Set(["en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr"])
 

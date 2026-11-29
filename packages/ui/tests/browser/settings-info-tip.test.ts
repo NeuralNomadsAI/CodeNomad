@@ -49,7 +49,7 @@ async function setup(page: Page, host = "web", context = "remote") {
 async function opened(page: Page) {
   return page.evaluate(() => (window as any).opened.map((entry: any[]) => entry[0] === "open_external_url" ? entry[1].url : entry[0]))
 }
-const base = "https://neuralnomadsai.github.io/CodeNomad/"
+const base = "https://codenomad.neuralnomadsai.org/"
 
 for (const [host, context] of [["web", "remote"], ["electron", "local"], ["tauri", "local"], ["tauri", "preferences"], ["tauri", "remote"]]) {
   test(`${host}/${context}: hover, focus and link activation keep labels, disclosures and renderer intact`, async () => {

@@ -1,6 +1,7 @@
 export const settingsMessages = {
   "settings.configFiles.syntaxLine": "{line} 行目に構文エラーがあります",
   "settings.nav.servers": "サーバー",
+  "settings.opencode.server.title": "サーバー",
   "settings.servers.open": "開く",
   "settings.servers.dialog.name": "名前",
   "settings.servers.dialog.url": "URL",

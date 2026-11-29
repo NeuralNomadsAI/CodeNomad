@@ -1,6 +1,7 @@
 export const settingsMessages = {
   "settings.configFiles.syntaxLine": "Синтаксическая ошибка в строке {line}",
   "settings.nav.servers": "Серверы",
+  "settings.opencode.server.title": "Сервер",
   "settings.servers.open": "Открыть",
   "settings.servers.dialog.name": "Имя",
   "settings.servers.dialog.url": "URL",

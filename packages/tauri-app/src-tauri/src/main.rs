@@ -95,9 +95,9 @@ const ZOOM_STEP: f64 = 0.1;
 const REMOTE_PROXY_CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 const RELEASES_URL: &str = "https://github.com/NeuralNomadsAI/CodeNomad/releases/latest";
 const RELEASES_LIST_URL: &str = "https://github.com/NeuralNomadsAI/CodeNomad/releases";
-const HELP_URL: &str = "https://neuralnomadsai.github.io/CodeNomad/";
+const HELP_URL: &str = "https://codenomad.neuralnomadsai.org/";
 /// English page opened when no renderer can choose the UI locale (`helpUrl("en", "sponsor")`).
-const SPONSOR_URL: &str = "https://neuralnomadsai.github.io/CodeNomad/en/sponsor.html";
+const SPONSOR_URL: &str = "https://codenomad.neuralnomadsai.org/en/sponsor.html";
 const REMOTE_WINDOW_CONTEXT_SCRIPT: &str =
     "window.__CODENOMAD_RUNTIME_HOST__ = 'tauri'; window.__CODENOMAD_WINDOW_CONTEXT__ = 'remote'; window.__CODENOMAD_REMOTE_DICTATION__ = true;";
 
@@ -983,13 +983,17 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 // hand the public help site to the system browser; never create a native guest.
 fn open_remote_external_url(url: &Url, open: impl FnOnce(&Url)) -> bool {
     if url.scheme() != "https"
-        || url.host_str() != Some("neuralnomadsai.github.io")
         || url.port_or_known_default() != Some(443)
         || !url.username().is_empty()
         || url.password().is_some()
-        || !url.path().starts_with("/CodeNomad/")
         || url.path().contains('%')
     {
+        return false;
+    }
+    let allowed = url.host_str() == Some("codenomad.neuralnomadsai.org")
+        || (url.host_str() == Some("neuralnomadsai.github.io")
+            && url.path().starts_with("/CodeNomad/"));
+    if !allowed {
         return false;
     }
     open(url);
@@ -1241,7 +1245,7 @@ fn open_remote_window_locked(
                 if let Err(error) = external_open::open_url(&external_app, url.as_str()) {
                     eprintln!("[tauri] failed to open help: {error}");
                     tauri_plugin_dialog::DialogExt::dialog(&external_app)
-                        .message("Could not open help in your browser. Visit https://neuralnomadsai.github.io/CodeNomad/ manually.")
+                        .message(format!("Could not open help in your browser. Visit {HELP_URL} manually."))
                         .title("CodeNomad Help")
                         .show(|_| {});
                 }
@@ -2473,7 +2477,7 @@ fn main() {
                             eprintln!("[tauri] failed to open CodeNomad help: {err}");
                             rfd::MessageDialog::new()
                                 .set_title("CodeNomad Help")
-                                .set_description("Could not open help in your browser. Visit https://neuralnomadsai.github.io/CodeNomad/ manually.")
+                                .set_description(format!("Could not open help in your browser. Visit {HELP_URL} manually."))
                                 .set_level(rfd::MessageLevel::Error)
                                 .show();
                         }
@@ -3020,19 +3024,29 @@ mod menu_tests {
     #[test]
     fn remote_help_policy_opens_only_allowlisted_https_in_system_browser() {
         let mut opened = Vec::new();
-        for value in [HELP_URL, SPONSOR_URL, "https://neuralnomadsai.github.io/CodeNomad/fr/history.html#delete"] {
+        for value in [
+            HELP_URL,
+            SPONSOR_URL,
+            "https://codenomad.neuralnomadsai.org/fr/history.html#delete",
+            "https://neuralnomadsai.github.io/CodeNomad/fr/history.html#delete",
+        ] {
             let url = Url::parse(value).unwrap();
             assert!(open_remote_external_url(&url, |url| opened.push(url.to_string())));
         }
-        assert_eq!(opened.len(), 3);
+        assert_eq!(opened.len(), 4);
         for value in [
+            "http://codenomad.neuralnomadsai.org/en/",
             "http://neuralnomadsai.github.io/CodeNomad/en/",
             "https://example.com/CodeNomad/",
+            "https://codenomad.neuralnomadsai.org.evil.example/",
             "https://neuralnomadsai.github.io.evil.example/CodeNomad/",
             "https://neuralnomadsai.github.io/other/",
             "https://neuralnomadsai.github.io/CodeNomad/../other/",
+            "https://codenomad.neuralnomadsai.org/%2f..%2fother/",
             "https://neuralnomadsai.github.io/CodeNomad/%2f..%2fother/",
+            "https://codenomad.neuralnomadsai.org:444/",
             "https://neuralnomadsai.github.io:444/CodeNomad/",
+            "https://user@codenomad.neuralnomadsai.org/",
             "https://user@neuralnomadsai.github.io/CodeNomad/",
             "mailto:help@example.com", "file:///CodeNomad/", "javascript:alert(1)",
         ] {

@@ -82,7 +82,7 @@ Entwürfe sind clientseitiger Arbeitszustand, keine gemeinsamen nativen Nachrich
 
 1. Geben Sie `/` ein, wählen Sie einen gefundenen benutzerdefinierten Befehl und geben Sie dessen Argumente an.
 2. Für einen direkten Shell-Befehl geben Sie am Anfang eines leeren Eingabefelds `!` ein, um den **Shell-Modus** zu aktivieren.
-3. Senden Sie den Befehl. Verlassen Sie den Shell-Modus ohne Ausführung mit Escape oder mit Backspace im leeren Feld.
+3. Senden Sie den Befehl. Der Befehl und seine Ausgabe erscheinen wie ein Shell-Aufruf des Agents im Gespräch. Verlassen Sie den Shell-Modus ohne Ausführung mit Escape oder mit Backspace im leeren Feld.
 
 Nur bekannte Slash-Befehlsnamen nehmen den Weg für benutzerdefinierte Befehle; unbekanntes `/text` ist ein normaler Prompt. Datei-/Bildanhänge werden auf diesem Weg nicht gesendet und bleiben für einen späteren Prompt erhalten; eingefügter Text in Argumenten wird in diese aufgelöst.
 

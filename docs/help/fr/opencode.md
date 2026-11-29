@@ -41,10 +41,12 @@ La désactivation retire seulement cette tâche, ce LaunchAgent ou ce service ; 
 
 ## Mettre à jour, redémarrer ou recharger {#maintenance}
 
-1. Dans **Paramètres → OpenCode**, choisissez **Vérifier l’état et les mises à jour**.
+1. Dans **Paramètres → OpenCode**, choisissez **Serveur** lorsque des serveurs distants sont configurés (**Cet ordinateur** par défaut), puis choisissez **Vérifier l’état et les mises à jour**.
 2. Pour remplacer les fichiers CLI installés, choisissez **Mettre à jour vers OpenCode {version}** si proposé. Attendez la fin.
 3. Vérifiez l’état du service actif. Utilisez **Redémarrer le service partagé** seulement pour activer volontairement l’installation sélectionnée pour tous les clients connectés.
 4. Pour redémarrer le processus sans rien installer, développez **Dépannage** et choisissez **Redémarrer le service OpenCode**, puis confirmez.
+
+Pour un serveur distant, **Paramètres → OpenCode** gère son moteur OpenCode, les mises à jour, le service partagé et **Lancer au démarrage** ; la sélection de l’exécutable, le niveau de journalisation et les journaux restent sur cet hôte.
 
 | Action | Portée et effet |
 | --- | --- |

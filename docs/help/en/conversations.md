@@ -82,7 +82,7 @@ Drafts are client-side working state, not shared native messages. Startup restor
 
 1. Type `/` and select a discovered custom command, then supply its arguments.
 2. For a direct shell command, type `!` at the start of an empty composer to enter **Shell mode**.
-3. Send the command. To leave Shell mode without running it, use Escape, or Backspace in an empty field.
+3. Send the command. The command and its output appear in the conversation like an agent shell call. To leave Shell mode without running it, use Escape, or Backspace in an empty field.
 
 Only known slash-command names take the custom-command route; unknown `/text` is an ordinary prompt. File/image attachments are not sent through that command route and remain available for a later prompt; pasted text used in arguments is resolved into the arguments.
 

@@ -30,7 +30,7 @@ app.whenReady().then(() => {
       const { openExternalWithFeedback } = require(path.join(path.dirname(process.env.CODENOMAD_TEST_MENU_MODULE), "open-external.cjs"))
       let reject, attempts = 0
       shell.openExternal = () => { attempts++; return new Promise((_, fail) => { reject = fail }) }
-      const opening = openExternalWithFeedback("https://neuralnomadsai.github.io/CodeNomad/fr/")
+      const opening = openExternalWithFeedback("https://codenomad.neuralnomadsai.org/fr/")
       const before = failures.length
       reject(new Error("asynchronous opener rejection"))
       await opening

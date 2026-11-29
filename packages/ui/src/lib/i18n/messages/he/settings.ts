@@ -1,6 +1,7 @@
 export const settingsMessages = {
   "settings.configFiles.syntaxLine": "שגיאת תחביר בשורה {line}",
   "settings.nav.servers": "שרתים",
+  "settings.opencode.server.title": "שרת",
   "settings.servers.open": "פתיחה",
   "settings.servers.dialog.name": "שם",
   "settings.servers.dialog.url": "כתובת URL",

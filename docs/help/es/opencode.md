@@ -41,10 +41,12 @@ Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode 
 
 ## Actualizar, reiniciar o recargar {#maintenance}
 
-1. En **Configuración → OpenCode**, elige **Comprobar estado y actualizaciones**.
+1. En **Configuración → OpenCode**, elige **Servidor** cuando haya servidores remotos configurados (**Este equipo** de forma predeterminada) y después elige **Comprobar estado y actualizaciones**.
 2. Para reemplazar los archivos de la CLI instalada, elige **Actualizar a OpenCode {version}** cuando se ofrezca. Espera a que termine.
 3. Revisa el estado del servicio en ejecución. Usa **Reiniciar servicio compartido** solo cuando quieras activar la instalación seleccionada para todos los clientes conectados.
 4. Para reiniciar el proceso sin instalar nada, expande **Solución de problemas**, elige **Reiniciar servicio OpenCode** y confirma.
+
+Para un servidor remoto, **Configuración → OpenCode** gestiona su entorno OpenCode, las actualizaciones, el servicio compartido e **Iniciar al arrancar**; la selección del ejecutable, el nivel de registro y los registros permanecen en ese host.
 
 | Acción | Ámbito y efecto |
 | --- | --- |
