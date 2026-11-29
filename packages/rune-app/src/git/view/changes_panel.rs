@@ -163,22 +163,21 @@ fn commit_box(s: &State, ui: &Ui) -> El {
             group = group.child(theme::bulk_action_row(stage_btn, discard_btn));
         }
     }
-    let commit_ref = ui
-        .tree()
-        .and_then(|tree| tree.head.as_deref())
-        .map(str::trim)
-        .filter(|head| !head.is_empty())
-        .map(|head| head.chars().take(7).collect::<String>())
-        .unwrap_or_else(|| "HEAD".to_owned());
-    let amend_label = format!(
-        "{} · {}",
-        t("missions.models.replace"),
-        catalogue::format(
-            locale(),
-            "instanceServiceStatus.plugins.sources.commit",
-            &[("commit", commit_ref.as_str())],
-        )
-    );
+    let amend_label = match ui.head_commit_id() {
+        Some(head) => {
+            let short: String = head.chars().take(7).collect();
+            format!(
+                "{} · {}",
+                t("missions.models.replace"),
+                catalogue::format(
+                    locale(),
+                    "instanceServiceStatus.plugins.sources.commit",
+                    &[("commit", short.as_str())],
+                )
+            )
+        }
+        None => t("missions.models.replace").to_owned(),
+    };
     let amend_disabled = !ui.can_change_index() || (!ui.changes.amend && !ui.has_head_commit());
     group = group.child(
         theme::amend_toggle(

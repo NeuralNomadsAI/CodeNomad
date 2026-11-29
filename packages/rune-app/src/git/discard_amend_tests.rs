@@ -4,7 +4,7 @@ use codenomad_client::git::{Change, Commit, Details, Section, Status};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::git_panel as theme;
 
-fn modified(path: &str, staged: bool, unstaged: bool) -> Status {
+pub(super) fn modified(path: &str, staged: bool, unstaged: bool) -> Status {
     let delta = Change {
         kind: "modified".into(),
         additions: 3,
@@ -47,7 +47,25 @@ fn renamed(old_path: &str, new_path: &str) -> Status {
     }
 }
 
-fn render_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> rune::El {
+fn added_staged(path: &str, also_unstaged: bool) -> Status {
+    Status {
+        path: path.into(),
+        original_path: None,
+        whitespace_only: false,
+        staged: Some(Change {
+            kind: "added".into(),
+            additions: 4,
+            deletions: 0,
+        }),
+        unstaged: also_unstaged.then(|| Change {
+            kind: "modified".into(),
+            additions: 1,
+            deletions: 0,
+        }),
+    }
+}
+
+pub(super) fn render_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> rune::El {
     crate::strings::with_locale("en", || {
         crate::settings::render(s, cx, |_| panel(s, 420.0, rune::el()))
     })
@@ -59,7 +77,7 @@ fn render_compact_panel(s: &crate::State, cx: &mut rune::Cx<crate::State>) -> ru
     })
 }
 
-fn settle(rt: &mut Runtime<crate::State>) {
+pub(super) fn settle(rt: &mut Runtime<crate::State>) {
     for _ in 0..4 {
         rt.update(|s, tx| {
             super::menu::poll(s, tx);
@@ -68,7 +86,7 @@ fn settle(rt: &mut Runtime<crate::State>) {
     }
 }
 
-fn click(rt: &mut Runtime<crate::State>, key: &str) {
+pub(super) fn click(rt: &mut Runtime<crate::State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing key {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -85,7 +103,10 @@ fn press_key(rt: &mut Runtime<crate::State>, key: Key) {
     settle(rt);
 }
 
-fn find_node<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+pub(super) fn find_node<'a>(
+    node: &'a serde_json::Value,
+    key: &str,
+) -> Option<&'a serde_json::Value> {
     if node.get("key").and_then(|v| v.as_str()) == Some(key) {
         return Some(node);
     }
@@ -110,13 +131,13 @@ fn collect_text(node: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
-fn has_state(node: &serde_json::Value, flag: &str) -> bool {
+pub(super) fn has_state(node: &serde_json::Value, flag: &str) -> bool {
     node.get("states")
         .and_then(|v| v.as_array())
         .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(flag)))
 }
 
-fn make_state(
+pub(super) fn make_state(
     backend: Backend,
     wake: Wake,
     head: Option<String>,
@@ -164,7 +185,7 @@ fn make_state(
     state
 }
 
-fn dummy_backend() -> Backend {
+pub(super) fn dummy_backend() -> Backend {
     Backend {
         base: "http://127.0.0.1:1/".into(),
         workspace: "workspace".into(),
@@ -288,6 +309,8 @@ fn staged_discard_with_unstaged_edits_untracked_and_rename_disclose_exact_scope(
         vec![
             modified("src/both.rs", true, true),
             untracked("src/new_file.rs"),
+            added_staged("src/added_staged.rs", false),
+            added_staged("src/added_and_edited.rs", true),
             renamed("src/old.rs", "src/new.rs"),
         ],
         vec![],
@@ -295,7 +318,7 @@ fn staged_discard_with_unstaged_edits_untracked_and_rename_disclose_exact_scope(
     let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
     settle(&mut rt);
 
-    // B1: Discarding a staged file that also has unstaged edits explicitly discloses BOTH sections.
+    // Discarding a staged file that also has unstaged edits explicitly discloses BOTH sections.
     click(&mut rt, "git-row-staged:discard:src/both.rs");
     let tree = rt.accessibility_json();
     let dialog = find_node(&tree, theme::DISCARD_DIALOG).expect("discard dialog");
@@ -325,7 +348,33 @@ fn staged_discard_with_unstaged_edits_untracked_and_rename_disclose_exact_scope(
     );
     click(&mut rt, theme::DISCARD_CANCEL);
 
-    // Rename row shows 1 file count in the dialog while keeping both [old, new] wire paths.
+    // Staged added file (absent from HEAD -> server git rm -f) explicitly labels deletion.
+    click(&mut rt, "git-row-staged:discard:src/added_staged.rs");
+    let tree = rt.accessibility_json();
+    let dialog = find_node(&tree, theme::DISCARD_DIALOG).expect("staged added discard dialog");
+    let mut texts = Vec::new();
+    collect_text(dialog, &mut texts);
+    let joined = texts.join(" | ");
+    assert!(
+        joined.contains("src/added_staged.rs · Delete"),
+        "staged added file must explicitly indicate deletion, got: {joined}"
+    );
+    click(&mut rt, theme::DISCARD_CANCEL);
+
+    // Staged added file that also has unstaged edits shows BOTH combined scope and Delete tag.
+    click(&mut rt, "git-row-staged:discard:src/added_and_edited.rs");
+    let tree = rt.accessibility_json();
+    let dialog = find_node(&tree, theme::DISCARD_DIALOG).expect("staged added+edited dialog");
+    let mut texts = Vec::new();
+    collect_text(dialog, &mut texts);
+    let joined = texts.join(" | ");
+    assert!(
+        joined.contains("src/added_and_edited.rs · Staged Changes + Changes · Delete"),
+        "staged added+edited file must disclose both dual scope and deletion, got: {joined}"
+    );
+    click(&mut rt, theme::DISCARD_CANCEL);
+
+    // Rename row shows 1 changed file, keeps [old, new] wire paths, and labels ONLY new path for deletion.
     click(&mut rt, "git-row-staged:discard:src/new.rs");
     let pending = rt
         .state
@@ -349,6 +398,10 @@ fn staged_discard_with_unstaged_edits_untracked_and_rename_disclose_exact_scope(
     assert!(
         joined.contains("1 changed file") && !joined.contains("2 changed files"),
         "rename dialog must display 1 changed file (not 2), got: {joined}"
+    );
+    assert!(
+        joined.contains("src/new.rs · Delete") && !joined.contains("src/old.rs · Delete"),
+        "staged rename must label only the new path for deletion, got: {joined}"
     );
 }
 
@@ -387,7 +440,7 @@ fn discard_modal_dismisses_on_lifecycle_transitions_and_stale_status() {
     let mut rt = make_rt();
     click(&mut rt, "git-row-unstaged:discard:src/lib.rs");
     assert!(overlay_open(&rt.state));
-    rt.update(|s, tx| dismiss_panel_overlays(s, tx));
+    rt.update(dismiss_panel_overlays);
     settle(&mut rt);
     assert!(
         rt.state
@@ -464,6 +517,55 @@ fn discard_modal_dismisses_on_lifecycle_transitions_and_stale_status() {
             .pending_discard
             .is_none(),
         "modal must close automatically when targeted row disappears"
+    );
+
+    // Adding an unstaged edit to a staged file while the modal is open escalates scope -> dismisses modal.
+    let staged_only = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some("a".repeat(40)),
+        vec![modified("src/lib.rs", true, false)],
+        vec![],
+    );
+    let mut rt = Runtime::new(
+        staged_only,
+        render_panel,
+        (420.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    settle(&mut rt);
+    click(&mut rt, "git-row-staged:discard:src/lib.rs");
+    assert!(
+        rt.state
+            .git
+            .owner
+            .as_ref()
+            .unwrap()
+            .pending_discard
+            .as_ref()
+            .is_some_and(|pending| pending.also_unstaged.is_empty())
+    );
+    rt.update(|s, _| {
+        let ui = s.git.owner.as_mut().unwrap();
+        ui.accept(
+            Lane::Changes,
+            Value::Changes(
+                vec![modified("src/lib.rs", true, true)],
+                None,
+                ui.index_revision,
+            ),
+        );
+    });
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .git
+            .owner
+            .as_ref()
+            .unwrap()
+            .pending_discard
+            .is_none(),
+        "modal must close when status refresh adds unstaged edits to a staged discard target"
     );
 }
 
@@ -762,277 +864,4 @@ fn compact_overflow_menu_exposes_discard_and_opens_cancel_focused_dialog() {
     assert!(find_node(&tree, theme::DISCARD_DIALOG).is_some());
     let cancel = find_node(&tree, theme::DISCARD_CANCEL).expect("discard cancel button");
     assert!(has_state(cancel, "focused"));
-}
-
-#[test]
-fn amend_toggle_prefills_latest_commit_clears_untouched_on_uncheck_and_disables_on_unborn_repo() {
-    let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".to_owned();
-    let state = make_state(
-        dummy_backend(),
-        std::sync::Arc::new(|| {}),
-        Some(head.clone()),
-        vec![modified("src/lib.rs", false, true)],
-        vec![Commit {
-            id: head,
-            subject: "feat: initial commit".into(),
-            author: "Dev".into(),
-            date: "2026-11-29T00:00:00Z".into(),
-            refs: "HEAD -> main".into(),
-        }],
-    );
-    let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
-    settle(&mut rt);
-
-    // Without staged files and amend OFF, commit is disabled.
-    assert!(!rt.state.git.owner.as_ref().unwrap().can_commit());
-
-    // Toggling Amend ON pre-fills the last commit subject and enables commit without staged files.
-    click(&mut rt, "git-commit-amend");
-    let owner = rt.state.git.owner.as_ref().unwrap();
-    assert!(owner.changes.amend);
-    assert_eq!(owner.changes.draft.text, "feat: initial commit");
-    assert!(owner.can_commit());
-    let tree = rt.accessibility_json();
-    let checkbox = find_node(&tree, "git-commit-amend").expect("amend checkbox");
-    assert_eq!(checkbox["role"], "check-box");
-    assert!(has_state(checkbox, "checked"));
-    let submit = find_node(&tree, "git-commit").expect("commit button");
-    assert!(!has_state(submit, "disabled"));
-
-    // Turning Amend OFF clears the untouched auto-prefilled draft so it never leaks to normal commits.
-    click(&mut rt, "git-commit-amend");
-    assert!(
-        rt.state
-            .git
-            .owner
-            .as_ref()
-            .unwrap()
-            .changes
-            .draft
-            .text
-            .is_empty()
-    );
-
-    // Typing a custom message and toggling Amend ON/OFF preserves the custom draft.
-    rt.update(|s, _| {
-        s.git.owner.as_mut().unwrap().changes.draft = TextEdit::new("fix: keep my draft");
-    });
-    settle(&mut rt);
-    click(&mut rt, "git-commit-amend");
-    assert_eq!(
-        rt.state.git.owner.as_ref().unwrap().changes.draft.text,
-        "fix: keep my draft"
-    );
-    click(&mut rt, "git-commit-amend");
-    assert_eq!(
-        rt.state.git.owner.as_ref().unwrap().changes.draft.text,
-        "fix: keep my draft"
-    );
-
-    // Unborn repository (head: None, no commits): amend checkbox is disabled and cannot activate.
-    let unborn = make_state(
-        dummy_backend(),
-        std::sync::Arc::new(|| {}),
-        None,
-        vec![modified("src/lib.rs", false, true)],
-        vec![],
-    );
-    let mut rt = Runtime::new(unborn, render_panel, (420.0, 640.0), Env::new(true, 1.0));
-    settle(&mut rt);
-    let tree = rt.accessibility_json();
-    let checkbox = find_node(&tree, "git-commit-amend").expect("amend checkbox");
-    assert!(has_state(checkbox, "disabled"));
-    assert!(!rt.state.git.owner.as_ref().unwrap().can_amend());
-}
-
-#[test]
-fn amend_rejects_stale_history_and_loads_full_multiline_commit_body_from_details() {
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let (wake_tx, wake_rx) = codenomad_client::bounded(4);
-        let wake: Wake = std::sync::Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let old_head = "1".repeat(40);
-        let live_head = "2".repeat(40);
-        // Simulate stale history.page pointing at old_head while tree.head is already live_head.
-        let state = make_state(
-            http.backend.clone(),
-            wake,
-            Some(live_head.clone()),
-            vec![modified("src/lib.rs", true, false)],
-            vec![],
-        );
-        let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
-        rt.update(|s, _| {
-            let ui = s.git.owner.as_mut().unwrap();
-            ui.history.page = Some(Page {
-                head: Some(old_head.clone()),
-                commits: vec![Commit {
-                    id: old_head,
-                    subject: "stale previous commit".into(),
-                    author: "Dev".into(),
-                    date: "2026-11-28T00:00:00Z".into(),
-                    refs: "".into(),
-                }],
-                has_more: false,
-            });
-            ui.requests.slot_mut(Lane::History).dirty = true;
-        });
-        settle(&mut rt);
-
-        // Toggling Amend ON must NOT prefill from stale history; it must request Details for live_head.
-        click(&mut rt, "git-commit-amend");
-        assert!(
-            rt.state
-                .git
-                .owner
-                .as_ref()
-                .unwrap()
-                .changes
-                .draft
-                .text
-                .is_empty(),
-            "stale history page must never prefill Amend draft"
-        );
-
-        let req = http.accept().await;
-        assert!(
-            req.header.starts_with("GET ")
-                && req.header.contains(&format!("/git-history/{live_head}")),
-            "expected GET git-history details for live HEAD, got {}",
-            req.header
-        );
-        let full_message = "feat: live commit subject\n\nDetailed commit body paragraph.";
-        req.reply(
-            200,
-            serde_json::json!({
-                "id": live_head,
-                "message": full_message,
-                "files": []
-            }),
-        )
-        .await;
-        wait(wake_rx.recv()).await.unwrap();
-
-        rt.update(|s, _| {
-            let owner = s.git.owner.as_mut().unwrap();
-            assert!(owner.poll_results());
-            assert_eq!(owner.changes.draft.text, full_message);
-        });
-
-        // Also verify upgrading an untouched subject-only prefill to full multi-line body when Details arrives.
-        rt.update(|s, _| {
-            let owner = s.git.owner.as_mut().unwrap();
-            owner.changes.draft = TextEdit::new("feat: live commit subject");
-            owner.changes.amend_prefilled = Some("feat: live commit subject".into());
-            owner.accept(
-                Lane::Details,
-                Value::Details(Details {
-                    id: live_head.clone(),
-                    message: full_message.into(),
-                    files: vec![],
-                }),
-            );
-            assert_eq!(owner.changes.draft.text, full_message);
-        });
-    });
-}
-
-#[test]
-fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
-    crate::platform::block_on(async {
-        let http = Http::new().await;
-        let (wake_tx, wake_rx) = codenomad_client::bounded(4);
-        let wake: Wake = std::sync::Arc::new(move || {
-            let _ = wake_tx.try_send(());
-        });
-        let head = "a".repeat(40);
-        let state = make_state(
-            http.backend.clone(),
-            wake,
-            Some(head.clone()),
-            vec![],
-            vec![Commit {
-                id: head.clone(),
-                subject: "old subject".into(),
-                author: "Dev".into(),
-                date: "2026-11-29T00:00:00Z".into(),
-                refs: "HEAD -> main".into(),
-            }],
-        );
-        let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
-        rt.update(|s, _| {
-            let ui = s.git.owner.as_mut().unwrap();
-            ui.history.details = Some(Details {
-                id: head.clone(),
-                message: "old subject".into(),
-                files: vec![],
-            });
-        });
-        settle(&mut rt);
-
-        click(&mut rt, "git-commit-amend");
-        rt.update(|s, _| {
-            s.git.owner.as_mut().unwrap().changes.draft = TextEdit::new("reworded commit");
-        });
-        settle(&mut rt);
-        click(&mut rt, "git-commit");
-
-        // 404 fail-closed: hits /git-commit-amend (never /git-commit), preserves draft & amend state.
-        let req = http.accept().await;
-        assert!(
-            req.header.starts_with("POST ") && req.header.contains("/git-commit-amend HTTP/"),
-            "expected POST git-commit-amend, got {}",
-            req.header
-        );
-        assert_eq!(req.body, serde_json::json!({"message": "reworded commit"}));
-        req.reply(404, serde_json::json!({"error": "Not Found"}))
-            .await;
-        wait(wake_rx.recv()).await.unwrap();
-        rt.update(|s, _| {
-            let owner = s.git.owner.as_mut().unwrap();
-            assert!(owner.poll_results());
-            assert_eq!(
-                owner.mutation_message,
-                Some((false, GitMessage::Key("integrations.line.unsupported")))
-            );
-            assert!(owner.changes.amend);
-            assert_eq!(owner.changes.draft.text, "reworded commit");
-            owner.requests.slot_mut(Lane::Changes).dirty = false;
-            owner.accept(
-                Lane::Changes,
-                Value::Changes(vec![], None, owner.index_revision),
-            );
-        });
-        settle(&mut rt);
-
-        // 200 OK: resets amend flag, clears draft, marks Worktrees + Changes + History dirty.
-        click(&mut rt, "git-commit");
-        let req = http.accept().await;
-        assert!(req.header.contains("/git-commit-amend HTTP/"));
-        req.reply(
-            200,
-            serde_json::json!({"ok": true, "commitSha": "b".repeat(40)}),
-        )
-        .await;
-        wait(wake_rx.recv()).await.unwrap();
-        rt.update(|s, _| {
-            let owner = s.git.owner.as_mut().unwrap();
-            assert!(owner.poll_results());
-            assert!(!owner.changes.amend);
-            assert!(owner.changes.draft.text.is_empty());
-            assert_eq!(
-                owner.mutation_message,
-                Some((
-                    true,
-                    GitMessage::Key("instanceShell.gitChanges.commit.success")
-                ))
-            );
-            assert!(owner.take_files_invalidation());
-            assert!(owner.requests.slot(Lane::Worktrees).dirty);
-            assert!(owner.requests.slot(Lane::Changes).dirty);
-            assert!(owner.requests.slot(Lane::History).dirty);
-        });
-    });
 }

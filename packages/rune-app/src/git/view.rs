@@ -185,12 +185,14 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             .paths
             .iter()
             .map(|path| {
-                if pending.also_unstaged.contains(path) {
-                    format!("{path} · {both_sections}")
-                } else if pending.untracked.contains(path) {
-                    format!("{path} · {delete_tag}")
-                } else {
-                    path.clone()
+                match (
+                    pending.also_unstaged.contains(path),
+                    pending.deleted.contains(path),
+                ) {
+                    (true, true) => format!("{path} · {both_sections} · {delete_tag}"),
+                    (true, false) => format!("{path} · {both_sections}"),
+                    (false, true) => format!("{path} · {delete_tag}"),
+                    (false, false) => path.clone(),
                 }
             })
             .collect();
@@ -219,6 +221,7 @@ fn lane_key(lane: Lane) -> &'static str {
         Lane::Preferences => "preferences",
         Lane::History => "history",
         Lane::Details => "details",
+        Lane::AmendDetails => "amend-details",
         Lane::Preview => "preview",
         Lane::InitSessions => "init-sessions",
     }

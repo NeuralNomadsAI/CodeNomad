@@ -81,14 +81,19 @@ impl Ui {
         }
     }
 
-    pub(super) fn details_matches_head(&self) -> bool {
+    pub(super) fn amend_details_matches_head(&self) -> bool {
         let Some(head) = self.head_commit_id() else {
             return false;
         };
-        self.history
-            .details
+        self.changes
+            .amend_head_message
             .as_ref()
-            .is_some_and(|details| details.id == head && !details.message.trim().is_empty())
+            .is_some_and(|(id, message)| id == head && !message.trim().is_empty())
+            || self
+                .history
+                .details
+                .as_ref()
+                .is_some_and(|details| details.id == head && !details.message.trim().is_empty())
     }
 
     pub(super) fn amend_draft_can_prefill(&self) -> bool {
@@ -100,6 +105,12 @@ impl Ui {
 
     pub(super) fn latest_commit_message(&self) -> Option<&str> {
         let head = self.head_commit_id()?;
+        if let Some((id, message)) = &self.changes.amend_head_message
+            && id == head
+            && !message.trim().is_empty()
+        {
+            return Some(message.trim());
+        }
         if let Some(details) = &self.history.details
             && details.id == head
             && !details.message.trim().is_empty()
@@ -148,12 +159,8 @@ impl Ui {
         self.mutation_message = None;
         if self.changes.draft.text.trim().is_empty() {
             self.prefill_amend_draft();
-            if !self.details_matches_head() {
-                if self.head_commit_id().is_some() {
-                    self.dirty(&[Lane::Details]);
-                } else {
-                    self.dirty(&[Lane::History]);
-                }
+            if !self.amend_details_matches_head() {
+                self.dirty(&[Lane::AmendDetails]);
                 self.demand();
             }
         }
@@ -184,22 +191,24 @@ impl Ui {
         }
     }
 
-    pub(super) fn request_discard(&mut self, id: &Id, focus: Option<&str>) {
-        if !self.can_change_index() {
-            return;
-        }
-        let target_rows = self.changes.target_rows(id);
-        let paths = self.changes.paths(id);
-        if target_rows.is_empty() || paths.is_empty() {
-            return;
-        }
-        let row_ids: Vec<Id> = target_rows.iter().map(|row| row.id.clone()).collect();
-        let untracked: HashSet<String> = target_rows
+    fn discard_warnings(
+        &self,
+        section: Section,
+        target_rows: &[&super::changes::Row],
+        paths: &[String],
+    ) -> (HashSet<String>, HashSet<String>) {
+        let deleted: HashSet<String> = target_rows
             .iter()
-            .filter(|row| row.id.section == Section::Unstaged && row.change.kind == "untracked")
+            .filter(|row| match row.id.section {
+                Section::Unstaged => row.change.kind == "untracked",
+                Section::Staged => matches!(
+                    row.change.kind.as_str(),
+                    "added" | "renamed" | "copied" | "untracked"
+                ),
+            })
             .map(|row| row.id.path.clone())
             .collect();
-        let also_unstaged: HashSet<String> = if id.section == Section::Staged {
+        let also_unstaged: HashSet<String> = if section == Section::Staged {
             let unstaged: HashSet<&str> = self
                 .changes
                 .section(Section::Unstaged)
@@ -213,16 +222,62 @@ impl Ui {
         } else {
             HashSet::new()
         };
+        (also_unstaged, deleted)
+    }
+
+    pub(super) fn request_discard(&mut self, id: &Id, focus: Option<&str>) {
+        if !self.can_change_index() {
+            return;
+        }
+        let target_rows = self.changes.target_rows(id);
+        let paths = self.changes.paths(id);
+        if target_rows.is_empty() || paths.is_empty() {
+            return;
+        }
+        let row_ids: Vec<Id> = target_rows.iter().map(|row| row.id.clone()).collect();
+        let (also_unstaged, deleted) = self.discard_warnings(id.section, &target_rows, &paths);
         self.pending_discard = Some(PendingDiscard {
             epoch: self.tree_epoch,
             section: id.section,
             row_ids,
             paths,
             also_unstaged,
-            untracked,
+            deleted,
             selection_revision: self.changes.selection_revision,
             focus_order: self.changes.focus_order(focus),
         });
+    }
+
+    pub(super) fn pending_discard_matches_current(&self) -> bool {
+        let Some(pending) = &self.pending_discard else {
+            return false;
+        };
+        if pending.paths.is_empty() || pending.row_ids.is_empty() {
+            return false;
+        }
+        let mut current_rows = Vec::with_capacity(pending.row_ids.len());
+        let mut current_paths = Vec::with_capacity(pending.paths.len());
+        let mut seen = HashSet::new();
+        for id in &pending.row_ids {
+            let Some(row) = self.changes.find(id) else {
+                return false;
+            };
+            if let Some(old) = &row.original_path
+                && row.change.kind == "renamed"
+                && seen.insert(old.as_str())
+            {
+                current_paths.push(old.clone());
+            }
+            if seen.insert(row.id.path.as_str()) {
+                current_paths.push(row.id.path.clone());
+            }
+            current_rows.push(row);
+        }
+        let (also_unstaged, deleted) =
+            self.discard_warnings(pending.section, &current_rows, &current_paths);
+        current_paths == pending.paths
+            && also_unstaged == pending.also_unstaged
+            && deleted == pending.deleted
     }
 
     pub(super) fn pending_discard_valid(&self) -> bool {
@@ -231,12 +286,7 @@ impl Ui {
         };
         pending.epoch == self.tree_epoch
             && self.can_change_index()
-            && !pending.paths.is_empty()
-            && !pending.row_ids.is_empty()
-            && pending
-                .row_ids
-                .iter()
-                .all(|id| self.changes.find(id).is_some())
+            && self.pending_discard_matches_current()
     }
 
     pub(super) fn cancel_discard(&mut self) {

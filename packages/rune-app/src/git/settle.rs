@@ -92,12 +92,7 @@ impl Ui {
                     });
                 }
                 self.changes.replace(statuses, self.hide_whitespace);
-                if self.pending_discard.as_ref().is_some_and(|pending| {
-                    !pending
-                        .row_ids
-                        .iter()
-                        .all(|id| self.changes.find(id).is_some())
-                }) {
+                if self.pending_discard.is_some() && !self.pending_discard_matches_current() {
                     self.pending_discard = None;
                 }
                 if index_revision == self.index_revision {
@@ -150,6 +145,12 @@ impl Ui {
             Value::Details(details) => {
                 self.history.details = Some(details);
                 self.prefill_amend_draft();
+            }
+            Value::AmendDetails(details) => {
+                if self.head_commit_id() == Some(details.id.as_str()) {
+                    self.changes.amend_head_message = Some((details.id, details.message));
+                    self.prefill_amend_draft();
+                }
             }
             Value::Preview(content) => {
                 if let Some(target) = &self.preview
@@ -211,6 +212,8 @@ impl Ui {
                     self.changes.draft = TextEdit::new("");
                 }
                 self.changes.amend_prefilled = None;
+                self.changes.amend_head_message = None;
+                *self.requests.slot_mut(Lane::AmendDetails) = Default::default();
                 Some((
                     true,
                     GitMessage::Key("instanceShell.gitChanges.commit.success"),
@@ -222,6 +225,8 @@ impl Ui {
                 }
                 self.changes.amend = false;
                 self.changes.amend_prefilled = None;
+                self.changes.amend_head_message = None;
+                *self.requests.slot_mut(Lane::AmendDetails) = Default::default();
                 Some((
                     true,
                     GitMessage::Key("instanceShell.gitChanges.commit.success"),

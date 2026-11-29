@@ -41,6 +41,7 @@ pub(super) struct Changes {
     pub draft: TextEdit,
     pub amend: bool,
     pub amend_prefilled: Option<String>,
+    pub amend_head_message: Option<(String, String)>,
 }
 
 impl Default for Changes {
@@ -59,6 +60,7 @@ impl Default for Changes {
             draft: TextEdit::new(""),
             amend: false,
             amend_prefilled: None,
+            amend_head_message: None,
         }
     }
 }

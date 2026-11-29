@@ -164,7 +164,7 @@ struct PendingDiscard {
     row_ids: Vec<Id>,
     paths: Vec<String>,
     also_unstaged: HashSet<String>,
-    untracked: HashSet<String>,
+    deleted: HashSet<String>,
     selection_revision: u64,
     focus_order: Option<(Vec<Id>, usize)>,
 }
@@ -496,7 +496,12 @@ impl Ui {
         self.pending_row_focus = None;
         self.pending_discard = None;
         self.close_preview();
-        for lane in [Lane::Changes, Lane::History, Lane::Details] {
+        for lane in [
+            Lane::Changes,
+            Lane::History,
+            Lane::Details,
+            Lane::AmendDetails,
+        ] {
             *self.requests.slot_mut(lane) = Default::default();
         }
     }
@@ -709,6 +714,8 @@ impl Ui {
         }
     }
 }
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod amend_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod discard_amend_tests;
 mod settle;

@@ -930,7 +930,7 @@ pub fn amend_toggle<S: 'static>(
     } else if checked {
         (t.color("accent-primary"), t.color("accent-primary"))
     } else {
-        (t.color("surface-field"), t.color("border-base"))
+        (t.color("surface-control"), t.color("border-base"))
     };
     let indicator = rune::el()
         .size(14.0, 14.0)
@@ -1019,21 +1019,13 @@ pub fn discard_confirmation<S: 'static>(
     let border = t.metric("gitContext", "borderBottomWidth").px();
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
-    let cancel_key = on_cancel.clone();
     let esc_cancel = on_cancel.clone();
     let dismiss_cancel = on_cancel;
     let on_confirm = Rc::new(on_confirm);
     let confirm_press = on_confirm.clone();
-    let cancel_btn = {
-        let btn = crate::layout::button_tx(cancel_label, busy, move |s, tx| cancel_press(s, tx))
-            .key(DISCARD_CANCEL)
-            .autofocus();
-        if busy {
-            btn
-        } else {
-            btn.on_key(crate::layout::enter_action(cancel_key))
-        }
-    };
+    let cancel_btn = crate::layout::button_tx(cancel_label, busy, move |s, tx| cancel_press(s, tx))
+        .key(DISCARD_CANCEL)
+        .autofocus();
     let disable_confirm = busy || confirm_disabled;
     let confirm_btn = {
         let btn = rune_kit::Button::new(confirm_label)
