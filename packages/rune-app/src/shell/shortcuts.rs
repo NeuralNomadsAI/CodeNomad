@@ -67,8 +67,13 @@ fn overlay_open(s: &State) -> bool {
         || (!s.screen.is_launcher() && s.transcript_display.messages.menu_open())
 }
 
+pub(crate) fn any_overlay_or_modal_open(s: &State) -> bool {
+    modal_open(s) || overlay_open(s)
+}
+
 fn any_editor_composing(s: &State) -> bool {
     s.draft.is_composing()
+        || crate::preview::is_composing(s)
         || super::directory_browser::is_composing(s)
         || super::new_instance_launcher::is_composing(s)
         || super::session_actions::is_composing(s)

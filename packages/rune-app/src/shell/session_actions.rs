@@ -664,6 +664,7 @@ fn apply_deleted_session(
     return_focus: Option<String>,
     tx: &mut Tx,
 ) {
+    crate::preview::on_session_deleted(s, session_id);
     let active = workspace::active_session(s) == Some(session_id);
     // Compute displayed order before mutating favorite/expansion state so delete fallback picks
     // the visual neighbor rather than re-sorting the deleted favorite among non-favorites.

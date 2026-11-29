@@ -147,6 +147,10 @@ impl HostSupport {
         self.current(prefs) && self.failed
     }
 
+    pub fn is_local(&self, prefs: &Preferences) -> bool {
+        self.current(prefs) && self.loaded && self.capabilities.local
+    }
+
     pub fn config_files(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.loaded && self.capabilities.config_files
     }

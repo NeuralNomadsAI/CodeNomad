@@ -148,6 +148,8 @@ struct CapabilityState {
     message_meta: Mutex<MessageMetaTable>,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
+    #[cfg(not(target_arch = "wasm32"))]
+    cookies: Arc<dyn reqwest::cookie::CookieStore>,
 }
 
 struct GuardState {
@@ -320,6 +322,7 @@ impl Http {
     fn from_parts(
         client: Client,
         #[cfg(not(target_arch = "wasm32"))] prompt: PromptTransport,
+        #[cfg(not(target_arch = "wasm32"))] cookies: Arc<dyn reqwest::cookie::CookieStore>,
     ) -> Self {
         Self(
             client,
@@ -344,6 +347,8 @@ impl Http {
                 message_meta: Mutex::new(MessageMetaTable::default()),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
+                #[cfg(not(target_arch = "wasm32"))]
+                cookies,
             }),
             Arc::default(),
         )
@@ -402,9 +407,12 @@ impl Http {
                 .redirect(reqwest::redirect::Policy::none())
                 .cookie_provider(jar.clone())
                 .build()?;
-            let prompt =
-                Self::build_prompt_transport(jar, PROMPT_CONNECT_TIMEOUT, PROMPT_IDLE_TIMEOUT)?;
-            Ok(Self::from_parts(client, prompt))
+            let prompt = Self::build_prompt_transport(
+                jar.clone(),
+                PROMPT_CONNECT_TIMEOUT,
+                PROMPT_IDLE_TIMEOUT,
+            )?;
+            Ok(Self::from_parts(client, prompt, jar))
         }
         #[cfg(target_arch = "wasm32")]
         Ok(Self::from_parts(Client::new()))
@@ -420,8 +428,8 @@ impl Http {
             .redirect(reqwest::redirect::Policy::none())
             .cookie_provider(jar.clone())
             .build()?;
-        let prompt = Self::build_prompt_transport(jar, connect_timeout, idle_timeout)?;
-        Ok(Self::from_parts(client, prompt))
+        let prompt = Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout)?;
+        Ok(Self::from_parts(client, prompt, jar))
     }
     /// Pre-seed a loopback session cookie issued over the owned child host's stdio channel.
     #[cfg(not(target_arch = "wasm32"))]
@@ -446,8 +454,31 @@ impl Http {
             .cookie_provider(jar.clone())
             .build()?;
         let prompt =
-            Self::build_prompt_transport(jar, PROMPT_CONNECT_TIMEOUT, PROMPT_IDLE_TIMEOUT)?;
-        Ok(Self::from_parts(client, prompt))
+            Self::build_prompt_transport(jar.clone(), PROMPT_CONNECT_TIMEOUT, PROMPT_IDLE_TIMEOUT)?;
+        Ok(Self::from_parts(client, prompt, jar))
+    }
+
+    /// Return the session cookies stored for `url`'s origin so native child views (e.g. SideCars)
+    /// can authenticate against the exact owning CodeNomad server without leaking to other origins.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn cookies_for(&self, url: &str) -> Vec<(String, String)> {
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return Vec::new();
+        };
+        let Some(header) = self.6.cookies.cookies(&parsed) else {
+            return Vec::new();
+        };
+        let Ok(raw) = header.to_str() else {
+            return Vec::new();
+        };
+        raw.split(';')
+            .filter_map(|pair| {
+                let (name, value) = pair.trim().split_once('=')?;
+                let name = name.trim();
+                let value = value.trim();
+                (!name.is_empty()).then(|| (name.to_owned(), value.to_owned()))
+            })
+            .collect()
     }
     pub fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.1, &other.1)
@@ -1228,6 +1259,17 @@ fn session_cookie_helper_validates_tokens_and_formats_uuid_v4() {
             "renewed_cookie_value_1234567890123456789012",
         )
         .unwrap();
+        assert_eq!(
+            http.cookies_for(&format!("http://127.0.0.1:{port}/sidecars/docs/")),
+            vec![(
+                "codenomad_session_42".to_owned(),
+                "renewed_cookie_value_1234567890123456789012".to_owned()
+            )]
+        );
+        assert!(
+            http.cookies_for(&format!("http://127.0.0.1:{other_port}/sidecars/docs/"))
+                .is_empty()
+        );
         let res = http
             .get(format!("http://127.0.0.1:{port}/api/meta"))
             .send()

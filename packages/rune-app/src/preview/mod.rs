@@ -1,0 +1,929 @@
+//! Session Web Preview and integrated SideCar host using Tauri's native child-webview technique.
+#[cfg(target_os = "windows")]
+mod native;
+pub(crate) mod owners;
+pub(crate) mod state;
+#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
+mod stub;
+#[cfg(test)]
+mod tests;
+pub(crate) mod view;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(target_os = "windows")]
+use codenomad_windows_webview::{ViewKind, WebViewEvent};
+#[cfg(target_os = "windows")]
+use native::{PlatformHost, event_init_error_key};
+#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
+use stub::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
+#[cfg(target_arch = "wasm32")]
+use web::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
+
+use crate::{
+    State, backend::Backend, components::window_close_button::WindowCloseState, platform, strings,
+    workspace,
+};
+use codenomad_client::{
+    Receiver, bounded,
+    previews::{self, DEFAULT_PREVIEW_URL, PreviewError, PreviewSession},
+    sidecars::SideCar,
+};
+use owners::{BrowserPreviewOwners, PreviewOwner};
+use rune::{Tx, WindowHandle, edit::TextEdit};
+pub(crate) use state::{SessionPreview, SideCarPreview};
+use std::collections::{HashMap, HashSet};
+
+const MAIN_WINDOW_ID: &str = "main";
+
+struct ProxyFlight {
+    request_id: u64,
+    backend: Backend,
+    rx: Receiver<Result<PreviewSession, PreviewError>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Host {
+    pub(crate) owners: BrowserPreviewOwners,
+    pub(crate) window: Option<WindowHandle>,
+    pub(crate) sessions: HashMap<String, SessionPreview>,
+    /// Tabs currently displaying the web preview surface for their session: `(tab_key, session_id)`.
+    pub(crate) shown: HashSet<(String, String)>,
+    pub(crate) active_sidecar: Option<SideCarPreview>,
+    pub(crate) viewport_bounds: Option<[f32; 4]>,
+    pub(crate) close_button: WindowCloseState,
+    proxy_seq: u64,
+    proxy_flights: HashMap<String, ProxyFlight>,
+    draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
+    platform: PlatformHost,
+    #[cfg(test)]
+    pub(crate) last_visible_for_test: bool,
+}
+
+impl Host {
+    pub(crate) fn is_native_active(&self) -> bool {
+        self.platform.is_native_active()
+    }
+
+    pub(crate) fn unavailable_key(&self) -> Option<&'static str> {
+        self.platform.unavailable_key()
+    }
+}
+
+pub(crate) fn attach_window(s: &mut State, window: WindowHandle) {
+    s.preview.window = Some(window);
+    sync(s);
+}
+
+pub(crate) fn active_tab_key(s: &State) -> String {
+    s.workspace
+        .as_ref()
+        .map(|ui| ui.active_key().to_owned())
+        .unwrap_or_else(|| "direct".to_owned())
+}
+
+pub(crate) fn active_session_id(s: &State) -> Option<String> {
+    workspace::active_session(s).map(str::to_owned).or_else(|| {
+        (!s.screen.is_launcher() && s.workspace.is_none()).then(|| "direct-session".to_owned())
+    })
+}
+
+pub(crate) fn active_backend(s: &State) -> Option<Backend> {
+    s.screen
+        .launcher()
+        .and_then(|l| l.connection.clone())
+        .or_else(|| crate::settings::bound_backend(s))
+}
+
+fn needs_backend_proxy(backend: &Backend) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = backend;
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        !codenomad_client::http::is_loopback_http_url(&backend.base)
+    }
+}
+
+pub(crate) fn is_active_sidecar(s: &State) -> bool {
+    s.preview.active_sidecar.is_some()
+}
+
+pub(crate) fn is_showing_for_active_session(s: &State) -> bool {
+    let Some(session_id) = active_session_id(s) else {
+        return false;
+    };
+    let tab_key = active_tab_key(s);
+    s.preview.shown.contains(&(tab_key, session_id))
+}
+
+pub(crate) fn has_active_preview(s: &State) -> bool {
+    is_active_sidecar(s) || is_showing_for_active_session(s)
+}
+
+pub(crate) fn is_composing(s: &State) -> bool {
+    if let Some(sidecar) = &s.preview.active_sidecar {
+        return sidecar.path_edit.is_composing();
+    }
+    if let Some(session_id) = active_session_id(s)
+        && is_showing_for_active_session(s)
+        && let Some(preview) = s.preview.sessions.get(&session_id)
+    {
+        return preview.address.is_composing();
+    }
+    false
+}
+
+pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
+    let session_id = active_session_id(s)?;
+    let tab_key = active_tab_key(s);
+    let owner = s.preview.owners.get(&session_id)?;
+    if owner.window != MAIN_WINDOW_ID || owner.instance_id != tab_key {
+        Some(owner.clone())
+    } else {
+        None
+    }
+}
+
+/// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.
+pub(crate) fn is_occluded(s: &State) -> bool {
+    crate::shell::any_overlay_or_modal_open(s)
+        || s.shell.has_floating()
+        || s.shell.header_menu_open
+        || crate::shell::notifications::has_visible_bubbles(s)
+        || crate::settings::transcript_filters::is_open(s)
+        || window_minimized(s)
+}
+
+fn window_minimized(s: &State) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(window) = &s.preview.window
+        && let Some(placement) = window.placement()
+    {
+        return placement.minimized;
+    }
+    let _ = s;
+    false
+}
+
+pub(crate) fn toggle_active_session(s: &mut State, tx: &mut Tx) {
+    if s.preview.active_sidecar.is_some() {
+        close_active(s, tx);
+        return;
+    }
+    let Some(session_id) = active_session_id(s) else {
+        return;
+    };
+    let tab_key = active_tab_key(s);
+    if s.preview
+        .shown
+        .contains(&(tab_key.clone(), session_id.clone()))
+    {
+        close_active(s, tx);
+        return;
+    }
+    open_session_preview(s, &session_id, &tab_key, None, None, tx);
+}
+
+pub(crate) fn open_session_preview(
+    s: &mut State,
+    session_id: &str,
+    tab_key: &str,
+    url: Option<&str>,
+    transfer_revision: Option<u64>,
+    tx: &mut Tx,
+) {
+    if s.preview.active_sidecar.take().is_some() {
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+    }
+    let (owner, _previous) =
+        s.preview
+            .owners
+            .request(session_id, MAIN_WINDOW_ID, tab_key, transfer_revision);
+    s.preview
+        .owners
+        .used(session_id.to_owned(), MAIN_WINDOW_ID, tab_key.to_owned());
+    s.preview
+        .shown
+        .insert((tab_key.to_owned(), session_id.to_owned()));
+
+    if owner.window == MAIN_WINDOW_ID && owner.instance_id == tab_key {
+        let desired_url = match url {
+            Some(raw) => match previews::normalize_url(raw) {
+                Ok(normalized) => normalized,
+                Err(key) => {
+                    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+                    let entry = s
+                        .preview
+                        .sessions
+                        .entry(session_id.to_owned())
+                        .or_insert_with(|| {
+                            SessionPreview::new(DEFAULT_PREVIEW_URL.to_owned(), is_remote)
+                        });
+                    entry.error = Some(strings::t(key).to_owned());
+                    sync(s);
+                    tx.instant();
+                    return;
+                }
+            },
+            None => s
+                .preview
+                .sessions
+                .get(session_id)
+                .map(|p| p.target_url.clone())
+                .unwrap_or_else(|| DEFAULT_PREVIEW_URL.to_owned()),
+        };
+        let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+        let entry = s
+            .preview
+            .sessions
+            .entry(session_id.to_owned())
+            .or_insert_with(|| SessionPreview::new(desired_url.clone(), is_remote));
+        entry.error = None;
+        let url_changed = url.is_some() || entry.target_url != desired_url;
+        let mode_changed = entry.restricted != is_remote;
+        entry.restricted = is_remote;
+        if url_changed {
+            entry.target_url = desired_url.clone();
+            entry.address = TextEdit::new(&desired_url);
+            entry.history.visit(desired_url.clone());
+        }
+        if is_remote {
+            if url_changed || mode_changed || !entry.can_navigate_resolved() {
+                if let Some((token, backend)) = take_entry_proxy_token(entry) {
+                    cleanup_proxy_token(backend, token);
+                }
+                entry.resolved_url.clear();
+                start_proxy_preview(s, session_id, &desired_url);
+            }
+        } else {
+            if let Some((token, backend)) = take_entry_proxy_token(entry) {
+                cleanup_proxy_token(backend, token);
+            }
+            entry.resolved_url = desired_url.clone();
+            if s.preview.platform.active_key()
+                == Some(&(ViewKind::WebPreview, session_id.to_owned()))
+                && let Err(key) = s.preview.platform.navigate(&desired_url)
+                && let Some(entry) = s.preview.sessions.get_mut(session_id)
+            {
+                entry.error = Some(strings::t(key).to_owned());
+            }
+        }
+    }
+    sync(s);
+    tx.instant();
+}
+
+pub(crate) fn transfer_active_ownership(s: &mut State, revision: u64, tx: &mut Tx) {
+    let Some(session_id) = active_session_id(s) else {
+        return;
+    };
+    let tab_key = active_tab_key(s);
+    open_session_preview(s, &session_id, &tab_key, None, Some(revision), tx);
+}
+
+pub(crate) fn focus_active_owner(s: &mut State, tx: &mut Tx) {
+    let Some(owner) = conflict_for_active(s) else {
+        return;
+    };
+    if owner.window == MAIN_WINDOW_ID {
+        workspace::select(s, &owner.instance_id, tx);
+        sync(s);
+    }
+}
+
+pub(crate) fn open_sidecar(s: &mut State, sidecar: SideCar, tx: &mut Tx) {
+    let Some(backend) = active_backend(s) else {
+        return;
+    };
+    let preview = SideCarPreview::new(sidecar, backend);
+    let url = preview.current_url.clone();
+    let key = preview.platform_key();
+    s.preview.viewport_bounds = None;
+    s.preview.active_sidecar = Some(preview);
+    if s.preview.platform.active_key() == Some(&(ViewKind::SideCar, key))
+        && let Err(key) = s.preview.platform.navigate(&url)
+        && let Some(active) = &mut s.preview.active_sidecar
+    {
+        active.error = Some(strings::t(key).to_owned());
+    }
+    sync(s);
+    tx.instant();
+}
+
+pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
+    if s.preview.active_sidecar.take().is_some() {
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+        sync(s);
+        tx.instant();
+        return;
+    }
+    if let Some(session_id) = active_session_id(s) {
+        let tab_key = active_tab_key(s);
+        s.preview
+            .shown
+            .remove(&(tab_key.clone(), session_id.clone()));
+        let released =
+            s.preview
+                .owners
+                .release_session_owner(&session_id, MAIN_WINDOW_ID, &tab_key);
+        if released {
+            cancel_session_proxy_flight(s, &session_id);
+            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+                entry.loading = false;
+                if let Some((token, backend)) = take_entry_proxy_token(entry) {
+                    cleanup_proxy_token(backend, token);
+                }
+                if entry.restricted {
+                    entry.resolved_url.clear();
+                }
+            }
+            if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.clone()))
+            {
+                s.preview.platform.close();
+            }
+        }
+        s.preview.viewport_bounds = None;
+        sync(s);
+        tx.instant();
+    }
+}
+
+pub(crate) fn submit_address(s: &mut State, tx: &mut Tx) {
+    if let Some(sidecar) = &mut s.preview.active_sidecar {
+        let next_url = sidecar.resolve_relative_path(&sidecar.path_edit.text);
+        sidecar.current_url = next_url.clone();
+        sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&next_url));
+        sidecar.history.visit(next_url.clone());
+        sidecar.error = None;
+        if let Err(key) = s.preview.platform.navigate(&next_url) {
+            sidecar.error = Some(strings::t(key).to_owned());
+        }
+        sync(s);
+        tx.instant();
+        return;
+    }
+    let Some(session_id) = active_session_id(s) else {
+        return;
+    };
+    let raw = s
+        .preview
+        .sessions
+        .get(&session_id)
+        .map(|p| p.address.text.clone())
+        .unwrap_or_default();
+    let normalized = match previews::normalize_url(&raw) {
+        Ok(url) => url,
+        Err(key) => {
+            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+                entry.error = Some(strings::t(key).to_owned());
+            }
+            tx.instant();
+            return;
+        }
+    };
+    let tab_key = active_tab_key(s);
+    open_session_preview(s, &session_id, &tab_key, Some(&normalized), None, tx);
+}
+
+pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
+    if let Some(sidecar) = &mut s.preview.active_sidecar {
+        if s.preview.platform.is_native_active() && sidecar.native_can_back {
+            s.preview.platform.go_back();
+        } else if let Some(prev) = sidecar.history.back().map(str::to_owned) {
+            sidecar.current_url = prev.clone();
+            sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&prev));
+            let _ = s.preview.platform.navigate(&prev);
+        }
+        tx.instant();
+        return;
+    }
+    let Some(session_id) = active_session_id(s) else {
+        return;
+    };
+    let native = s.preview.platform.is_native_active();
+    let target = {
+        let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+            return;
+        };
+        if native && entry.native_can_back {
+            s.preview.platform.go_back();
+            tx.instant();
+            return;
+        }
+        entry.history.back().map(str::to_owned)
+    };
+    if let Some(url) = target {
+        navigate_session_history_url(s, &session_id, &url, tx);
+    }
+}
+
+pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
+    if let Some(sidecar) = &mut s.preview.active_sidecar {
+        if s.preview.platform.is_native_active() && sidecar.native_can_forward {
+            s.preview.platform.go_forward();
+        } else if let Some(next) = sidecar.history.forward().map(str::to_owned) {
+            sidecar.current_url = next.clone();
+            sidecar.path_edit = TextEdit::new(sidecar.display_path_from_url(&next));
+            let _ = s.preview.platform.navigate(&next);
+        }
+        tx.instant();
+        return;
+    }
+    let Some(session_id) = active_session_id(s) else {
+        return;
+    };
+    let native = s.preview.platform.is_native_active();
+    let target = {
+        let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
+            return;
+        };
+        if native && entry.native_can_forward {
+            s.preview.platform.go_forward();
+            tx.instant();
+            return;
+        }
+        entry.history.forward().map(str::to_owned)
+    };
+    if let Some(url) = target {
+        navigate_session_history_url(s, &session_id, &url, tx);
+    }
+}
+
+fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: &mut Tx) {
+    let is_remote = active_backend(s).as_ref().is_some_and(needs_backend_proxy);
+    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+        entry.target_url = url.to_owned();
+        entry.address = TextEdit::new(url);
+        entry.error = None;
+        entry.restricted = is_remote;
+        if is_remote {
+            if let Some((token, backend)) = take_entry_proxy_token(entry) {
+                cleanup_proxy_token(backend, token);
+            }
+            entry.resolved_url.clear();
+        } else {
+            entry.resolved_url = url.to_owned();
+            if s.preview.platform.active_key()
+                == Some(&(ViewKind::WebPreview, session_id.to_owned()))
+            {
+                let _ = s.preview.platform.navigate(url);
+            }
+        }
+    }
+    if is_remote {
+        start_proxy_preview(s, session_id, url);
+    }
+    sync(s);
+    tx.instant();
+}
+
+pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
+    if s.preview.platform.is_native_active() {
+        s.preview.platform.reload();
+    } else if let Some(sidecar) = &s.preview.active_sidecar {
+        let url = sidecar.current_url.clone();
+        let _ = s.preview.platform.navigate(&url);
+    } else if let Some(session_id) = active_session_id(s) {
+        let retry_target = s.preview.sessions.get(&session_id).and_then(|entry| {
+            if entry.restricted && !entry.can_navigate_resolved() {
+                Some(entry.target_url.clone())
+            } else {
+                None
+            }
+        });
+        if let Some(target) = retry_target {
+            if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+                entry.error = None;
+            }
+            start_proxy_preview(s, &session_id, &target);
+            sync(s);
+        } else if let Some(entry) = s.preview.sessions.get(&session_id)
+            && entry.can_navigate_resolved()
+        {
+            let url = entry.resolved_url.clone();
+            let _ = s.preview.platform.navigate(&url);
+        }
+    }
+    tx.instant();
+}
+
+pub(crate) fn open_external(s: &mut State, tx: &mut Tx) {
+    let url = if let Some(sidecar) = &s.preview.active_sidecar {
+        Some(sidecar.current_url.clone())
+    } else if let Some(session_id) = active_session_id(s) {
+        s.preview
+            .sessions
+            .get(&session_id)
+            .map(|p| p.target_url.clone())
+    } else {
+        None
+    };
+    if let Some(url) = url
+        && previews::is_allowed_url(&url)
+    {
+        let _ = tx.open_url(&url);
+    }
+}
+
+pub(crate) fn measure_viewport(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
+    let changed = s.preview.viewport_bounds != Some(rect);
+    if changed {
+        s.preview.viewport_bounds = Some(rect);
+    }
+    sync(s);
+    if !changed {
+        tx.live_only();
+    }
+}
+
+fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(String, Backend)> {
+    let token = entry.proxy_token.take();
+    let backend = entry.proxy_backend.take();
+    token.zip(backend)
+}
+
+fn cancel_session_proxy_flight(s: &mut State, session_id: &str) {
+    if let Some(flight) = s.preview.proxy_flights.remove(session_id) {
+        s.preview
+            .draining_proxy_flights
+            .push((flight.backend, flight.rx));
+    }
+}
+
+pub(crate) fn on_tab_closed(s: &mut State, tab_key: &str) {
+    let released = s.preview.owners.release(MAIN_WINDOW_ID, Some(tab_key));
+    s.preview.shown.retain(|(tab, _)| tab != tab_key);
+    let mut should_close_platform = false;
+    for (session_id, _, _) in released {
+        cancel_session_proxy_flight(s, &session_id);
+        if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
+            entry.loading = false;
+            if let Some((token, backend)) = take_entry_proxy_token(entry) {
+                cleanup_proxy_token(backend, token);
+            }
+            if entry.restricted {
+                entry.resolved_url.clear();
+            }
+        }
+        if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id)) {
+            should_close_platform = true;
+        }
+    }
+    if should_close_platform {
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+    }
+    sync(s);
+}
+
+pub(crate) fn on_session_deleted(s: &mut State, session_id: &str) {
+    s.preview.owners.release_session(session_id);
+    s.preview.shown.retain(|(_, sid)| sid != session_id);
+    cancel_session_proxy_flight(s, session_id);
+    if let Some(mut removed) = s.preview.sessions.remove(session_id)
+        && let Some((token, backend)) = take_entry_proxy_token(&mut removed)
+    {
+        cleanup_proxy_token(backend, token);
+    }
+    if s.preview.platform.active_key() == Some(&(ViewKind::WebPreview, session_id.to_owned())) {
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+    }
+    sync(s);
+}
+
+pub(crate) fn on_sidecar_updated(s: &mut State, updated: &SideCar) {
+    if let Some(active) = &mut s.preview.active_sidecar
+        && active.sidecar.id == updated.id
+    {
+        active.sidecar = updated.clone();
+    }
+}
+
+pub(crate) fn on_sidecar_removed(s: &mut State, id: &str) {
+    if s.preview
+        .active_sidecar
+        .as_ref()
+        .is_some_and(|active| active.sidecar.id == id)
+    {
+        s.preview.active_sidecar = None;
+        s.preview.viewport_bounds = None;
+        s.preview.platform.close();
+    }
+}
+
+pub(crate) fn close_all(s: &mut State) {
+    s.preview.platform.close();
+    s.preview.viewport_bounds = None;
+    s.preview.owners.release(MAIN_WINDOW_ID, None);
+    s.preview.shown.clear();
+    s.preview.active_sidecar = None;
+    for (_, flight) in s.preview.proxy_flights.drain() {
+        s.preview
+            .draining_proxy_flights
+            .push((flight.backend, flight.rx));
+    }
+    let tokens: Vec<(String, Backend)> = s
+        .preview
+        .sessions
+        .values_mut()
+        .filter_map(take_entry_proxy_token)
+        .collect();
+    for (token, backend) in tokens {
+        cleanup_proxy_token(backend, token);
+    }
+}
+
+fn start_proxy_preview(s: &mut State, session_id: &str, url: &str) {
+    let Some(backend) = active_backend(s) else {
+        if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+            entry.loading = false;
+            entry.resolved_url.clear();
+            entry.error = Some(strings::t("rune.connect_error").to_owned());
+        }
+        return;
+    };
+    cancel_session_proxy_flight(s, session_id);
+    s.preview.proxy_seq += 1;
+    let request_id = s.preview.proxy_seq;
+    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+        entry.loading = true;
+        entry.proxy_request_id = request_id;
+        entry.resolved_url.clear();
+    }
+    let (out, rx) = bounded(1);
+    let sid = session_id.to_owned();
+    let target = url.to_owned();
+    let wake = s.wake.clone();
+    let flight_backend = backend.clone();
+    s.preview.proxy_flights.insert(
+        sid.clone(),
+        ProxyFlight {
+            request_id,
+            backend: flight_backend,
+            rx,
+        },
+    );
+    platform::spawn(async move {
+        let result = previews::create(&backend, &sid, &target).await;
+        let _ = out.send(result).await;
+        wake();
+    });
+}
+
+fn cleanup_proxy_token(backend: Backend, token: String) {
+    platform::spawn(async move {
+        let _ = previews::delete(&backend, &token).await;
+    });
+}
+
+/// Synchronize the native child WebView2 (or WASM iframe) with current ownership, bounds, and occlusion.
+pub(crate) fn sync(s: &mut State) {
+    let occluded = is_occluded(s);
+    let desired = if let Some(sidecar) = &s.preview.active_sidecar {
+        Some((
+            ViewKind::SideCar,
+            sidecar.platform_key(),
+            sidecar.current_url.clone(),
+            false,
+            Some((sidecar.backend.clone(), sidecar.sidecar.proxy_base_path())),
+        ))
+    } else if !crate::shell::launcher_replaces_project(s)
+        && is_showing_for_active_session(s)
+        && conflict_for_active(s).is_none()
+        && let Some(session_id) = active_session_id(s)
+        && let Some(entry) = s.preview.sessions.get(&session_id)
+    {
+        if !entry.can_navigate_resolved() {
+            None
+        } else {
+            Some((
+                ViewKind::WebPreview,
+                session_id,
+                entry.resolved_url.clone(),
+                entry.restricted,
+                None,
+            ))
+        }
+    } else {
+        None
+    };
+
+    let Some((kind, id, url, restricted, sidecar_auth)) = desired else {
+        s.preview.platform.hide();
+        #[cfg(test)]
+        {
+            s.preview.last_visible_for_test = false;
+        }
+        return;
+    };
+
+    if !occluded {
+        let auth_ref = sidecar_auth
+            .as_ref()
+            .map(|(backend, prefix)| (backend, prefix.as_str()));
+        s.preview.platform.ensure(
+            s.preview.window.as_ref(),
+            (kind, id),
+            &url,
+            restricted,
+            auth_ref,
+            s.wake.clone(),
+        );
+    }
+
+    let visible = !occluded && s.preview.viewport_bounds.is_some();
+    s.preview.platform.sync_geometry(
+        s.preview.window.as_ref(),
+        s.preview.viewport_bounds,
+        visible,
+    );
+    #[cfg(test)]
+    {
+        s.preview.last_visible_for_test = visible;
+    }
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let mut changed = false;
+
+    // 1a. Drain cancelled/obsolete proxy flights so newly issued server tokens are always deleted.
+    s.preview
+        .draining_proxy_flights
+        .retain(|(backend, rx)| match rx.try_recv() {
+            Ok(Ok(created)) => {
+                cleanup_proxy_token(backend.clone(), created.token);
+                false
+            }
+            Ok(Err(_)) | Err(codenomad_client::TryRecvError::Closed) => false,
+            Err(codenomad_client::TryRecvError::Empty) => true,
+        });
+
+    // 1b. Drain active per-session backend proxy preview creations (remote & wasm32).
+    let flight_keys: Vec<String> = s.preview.proxy_flights.keys().cloned().collect();
+    for session_id in flight_keys {
+        let outcome = s
+            .preview
+            .proxy_flights
+            .get(&session_id)
+            .map(|flight| flight.rx.try_recv());
+        match outcome {
+            Some(Ok(Ok(created))) => {
+                let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
+                let resolved = created.resolved_proxy_url(&flight.backend.base);
+                let accepted = if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                    && entry.proxy_request_id == flight.request_id
+                {
+                    entry.loading = false;
+                    entry.error = None;
+                    entry.resolved_url = resolved.clone();
+                    if let Some((old_token, old_backend)) = take_entry_proxy_token(entry) {
+                        cleanup_proxy_token(old_backend, old_token);
+                    }
+                    entry.proxy_token = Some(created.token.clone());
+                    entry.proxy_backend = Some(flight.backend.clone());
+                    true
+                } else {
+                    false
+                };
+                if !accepted {
+                    cleanup_proxy_token(flight.backend, created.token);
+                } else if s.preview.platform.active_key()
+                    == Some(&(ViewKind::WebPreview, session_id.clone()))
+                {
+                    let _ = s.preview.platform.navigate(&resolved);
+                }
+                changed = true;
+            }
+            Some(Ok(Err(err))) => {
+                let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
+                if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                    && entry.proxy_request_id == flight.request_id
+                {
+                    entry.loading = false;
+                    entry.resolved_url.clear();
+                    entry.error = Some(strings::t(err.i18n_key()).to_owned());
+                }
+                changed = true;
+            }
+            Some(Err(codenomad_client::TryRecvError::Closed)) => {
+                let flight = s.preview.proxy_flights.remove(&session_id).unwrap();
+                if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                    && entry.proxy_request_id == flight.request_id
+                {
+                    entry.loading = false;
+                    entry.resolved_url.clear();
+                    entry.error = Some(strings::t("rune.connect_error").to_owned());
+                }
+                changed = true;
+            }
+            Some(Err(codenomad_client::TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    // 2. Drain native WebView2 events routed strictly to the platform's active key.
+    let active_platform_key = s.preview.platform.active_key().cloned();
+    let events = s.preview.platform.poll_events();
+    for event in events {
+        changed = true;
+        match event {
+            WebViewEvent::Ready => {}
+            WebViewEvent::InitFailed(err) => {
+                let msg = strings::t(event_init_error_key(err)).to_owned();
+                match active_platform_key.as_ref() {
+                    Some((ViewKind::SideCar, key)) => {
+                        if let Some(sidecar) = &mut s.preview.active_sidecar
+                            && sidecar.platform_key() == *key
+                        {
+                            sidecar.error = Some(msg);
+                        }
+                    }
+                    Some((ViewKind::WebPreview, session_id)) => {
+                        if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                            entry.error = Some(msg);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            WebViewEvent::NavigationStarting(url) | WebViewEvent::SourceChanged(url) => {
+                match active_platform_key.as_ref() {
+                    Some((ViewKind::SideCar, key)) => {
+                        if let Some(sidecar) = &mut s.preview.active_sidecar
+                            && sidecar.platform_key() == *key
+                        {
+                            sidecar.current_url = url.clone();
+                            if !sidecar.path_edit.focused {
+                                sidecar.path_edit =
+                                    TextEdit::new(sidecar.display_path_from_url(&url));
+                            }
+                            sidecar.history.visit(url);
+                        }
+                    }
+                    Some((ViewKind::WebPreview, session_id)) => {
+                        if let Some(entry) = s.preview.sessions.get_mut(session_id)
+                            && !entry.restricted
+                            && previews::is_allowed_url(&url)
+                        {
+                            entry.target_url = url.clone();
+                            entry.resolved_url = url.clone();
+                            if !entry.address.focused {
+                                entry.address = TextEdit::new(&url);
+                            }
+                            entry.history.visit(url);
+                        }
+                    }
+                    None => {}
+                }
+            }
+            WebViewEvent::NavigationCompleted {
+                can_go_back,
+                can_go_forward,
+                ..
+            }
+            | WebViewEvent::HistoryChanged {
+                can_go_back,
+                can_go_forward,
+            } => match active_platform_key.as_ref() {
+                Some((ViewKind::SideCar, key)) => {
+                    if let Some(sidecar) = &mut s.preview.active_sidecar
+                        && sidecar.platform_key() == *key
+                    {
+                        sidecar.native_can_back = can_go_back;
+                        sidecar.native_can_forward = can_go_forward;
+                    }
+                }
+                Some((ViewKind::WebPreview, session_id)) => {
+                    if let Some(entry) = s.preview.sessions.get_mut(session_id) {
+                        entry.native_can_back = can_go_back;
+                        entry.native_can_forward = can_go_forward;
+                    }
+                }
+                None => {}
+            },
+            WebViewEvent::NewWindowRequested(url) => {
+                let restricted = match active_platform_key.as_ref() {
+                    Some((ViewKind::WebPreview, session_id)) => s
+                        .preview
+                        .sessions
+                        .get(session_id)
+                        .is_none_or(|entry| entry.restricted),
+                    Some((ViewKind::SideCar, _)) => false,
+                    None => true,
+                };
+                if !restricted && previews::is_allowed_url(&url) {
+                    let _ = tx.open_url(&url);
+                }
+            }
+        }
+    }
+
+    // 3. Always re-sync bounds and occlusion so modals/menus hide the child HWND immediately.
+    sync(s);
+    changed
+}

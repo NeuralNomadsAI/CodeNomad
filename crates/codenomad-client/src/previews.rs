@@ -1,0 +1,399 @@
+//! Web preview client API (`/api/previews`), URL validation, and navigation history journal.
+use crate::{
+    backend::{Backend, read_json},
+    history::Result,
+};
+use serde_json::json;
+
+pub const DEFAULT_PREVIEW_URL: &str = "http://localhost:3000";
+const MAX_URL_LEN: usize = 2_048;
+const MAX_HISTORY_ENTRIES: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSession {
+    pub token: String,
+    pub session_id: String,
+    pub target_url: String,
+    pub proxy_url: String,
+    pub created_at: String,
+}
+
+impl PreviewSession {
+    pub fn resolved_proxy_url(&self, backend_base: &str) -> String {
+        if self.proxy_url.starts_with("http://") || self.proxy_url.starts_with("https://") {
+            return self.proxy_url.clone();
+        }
+        let base = backend_base.trim_end_matches('/');
+        if self.proxy_url.starts_with('/') {
+            format!("{base}{}", self.proxy_url)
+        } else {
+            format!("{base}/{}", self.proxy_url)
+        }
+    }
+}
+
+fn is_ipv4_loopback(host: &str) -> bool {
+    let mut parts = host.split('.');
+    let mut count = 0usize;
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if first != "127" {
+        return false;
+    }
+    count += 1;
+    for part in parts {
+        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if part.parse::<u8>().is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    count == 4
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    lower == "localhost"
+        || lower == "0.0.0.0"
+        || lower == "[::1]"
+        || lower == "::1"
+        || is_ipv4_loopback(&lower)
+}
+
+fn has_explicit_scheme(raw: &str) -> bool {
+    let Some(colon) = raw.find(':') else {
+        return false;
+    };
+    let scheme = &raw[..colon];
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+        && raw[colon + 1..].starts_with("//")
+}
+
+fn has_any_scheme_prefix(raw: &str) -> bool {
+    let Some(colon) = raw.find(':') else {
+        return false;
+    };
+    let scheme = &raw[..colon];
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+    {
+        return false;
+    }
+    // Distinguish `localhost:3000` (port after host) from `javascript:alert(1)` / `file:///x`.
+    let after = &raw[colon + 1..];
+    let port_end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let maybe_port = &after[..port_end];
+    !(after.starts_with(|c: char| c.is_ascii_digit())
+        && !maybe_port.is_empty()
+        && maybe_port.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Normalize a user-entered preview URL matching `normalizeBrowserPreviewUrl` and `server-rs::previews::target`.
+pub fn normalize_url(raw: &str) -> std::result::Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_URL_LEN {
+        return Err("sessionPreview.open.invalidUrl");
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let explicit_http = lower.starts_with("http://") || lower.starts_with("https://");
+    if !explicit_http && (has_explicit_scheme(trimmed) || has_any_scheme_prefix(trimmed)) {
+        return Err("sessionPreview.open.invalidUrl");
+    }
+    let candidate = if explicit_http {
+        trimmed.to_owned()
+    } else {
+        let probe = reqwest::Url::parse(&format!("http://{trimmed}"))
+            .map_err(|_| "sessionPreview.open.invalidUrl")?;
+        let loopback = probe.host_str().is_some_and(is_loopback_host);
+        format!("{}://{trimmed}", if loopback { "http" } else { "https" })
+    };
+    let parsed = reqwest::Url::parse(&candidate).map_err(|_| "sessionPreview.open.invalidUrl")?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("sessionPreview.open.invalidUrl");
+    }
+    if parsed.host_str().is_none() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("sessionPreview.open.invalidUrl");
+    }
+    Ok(parsed.to_string())
+}
+
+pub fn is_allowed_url(raw: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(raw) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+}
+
+/// Typed error for preview proxy operations so callers map cleanly to i18n keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreviewError {
+    InvalidUrl,
+    RequestFailed(Option<u16>),
+    InvalidResponse,
+}
+
+impl PreviewError {
+    pub fn i18n_key(&self) -> &'static str {
+        match self {
+            Self::InvalidUrl => "sessionPreview.open.invalidUrl",
+            Self::RequestFailed(_) | Self::InvalidResponse => "rune.connect_error",
+        }
+    }
+}
+
+impl std::fmt::Display for PreviewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidUrl => f.write_str("invalid preview URL"),
+            Self::RequestFailed(Some(code)) => write!(f, "preview request failed ({code})"),
+            Self::RequestFailed(None) => f.write_str("preview request failed"),
+            Self::InvalidResponse => f.write_str("invalid preview response"),
+        }
+    }
+}
+
+impl std::error::Error for PreviewError {}
+
+pub async fn create(
+    backend: &Backend,
+    session_id: &str,
+    url: &str,
+) -> std::result::Result<PreviewSession, PreviewError> {
+    let normalized = normalize_url(url).map_err(|_| PreviewError::InvalidUrl)?;
+    let response = backend
+        .client
+        .post(format!("{}api/previews", backend.base))
+        .json(&json!({
+            "sessionId": session_id.trim(),
+            "url": normalized,
+        }))
+        .send()
+        .await
+        .map_err(|_| PreviewError::RequestFailed(None))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(PreviewError::RequestFailed(Some(status.as_u16())));
+    }
+    let value = read_json(response)
+        .await
+        .map_err(|_| PreviewError::InvalidResponse)?;
+    let token = value["token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(PreviewError::InvalidResponse)?;
+    let target_url = value["targetUrl"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(PreviewError::InvalidResponse)?;
+    let proxy_url = value["proxyUrl"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(PreviewError::InvalidResponse)?;
+    Ok(PreviewSession {
+        token: token.to_owned(),
+        session_id: value["sessionId"].as_str().unwrap_or(session_id).to_owned(),
+        target_url: target_url.to_owned(),
+        proxy_url: proxy_url.to_owned(),
+        created_at: value["createdAt"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
+pub async fn delete(backend: &Backend, token: &str) -> Result<()> {
+    let encoded = crate::sidecars::encode_component(token);
+    let response = backend
+        .client
+        .delete(format!("{}api/previews/{encoded}", backend.base))
+        .send()
+        .await?;
+    if !response.status().is_success() && response.status() != reqwest::StatusCode::NOT_FOUND {
+        return Err(PreviewError::RequestFailed(Some(response.status().as_u16())).into());
+    }
+    Ok(())
+}
+
+/// Bounded linear navigation journal matching `packages/ui/src/lib/browser-history.ts`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BrowserHistory {
+    urls: Vec<String>,
+    index: usize,
+}
+
+impl BrowserHistory {
+    pub fn new(initial: impl Into<String>) -> Self {
+        Self {
+            urls: vec![initial.into()],
+            index: 0,
+        }
+    }
+
+    pub fn current(&self) -> Option<&str> {
+        self.urls.get(self.index).map(String::as_str)
+    }
+
+    pub fn can_back(&self) -> bool {
+        self.index > 0 && !self.urls.is_empty()
+    }
+
+    pub fn can_forward(&self) -> bool {
+        !self.urls.is_empty() && self.index + 1 < self.urls.len()
+    }
+
+    pub fn visit(&mut self, url: impl Into<String>) {
+        let url = url.into();
+        if self.current() == Some(url.as_str()) {
+            return;
+        }
+        if !self.urls.is_empty() {
+            self.urls.truncate(self.index + 1);
+        }
+        self.urls.push(url);
+        if self.urls.len() > MAX_HISTORY_ENTRIES {
+            let overflow = self.urls.len() - MAX_HISTORY_ENTRIES;
+            self.urls.drain(..overflow);
+        }
+        self.index = self.urls.len().saturating_sub(1);
+    }
+
+    pub fn back(&mut self) -> Option<&str> {
+        if !self.can_back() {
+            return None;
+        }
+        self.index -= 1;
+        self.current()
+    }
+
+    pub fn forward(&mut self) -> Option<&str> {
+        if !self.can_forward() {
+            return None;
+        }
+        self.index += 1;
+        self.current()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_normalization_rejects_credentials_and_non_http_schemes() {
+        assert_eq!(
+            normalize_url("localhost:3000/app?q=1").unwrap(),
+            "http://localhost:3000/app?q=1"
+        );
+        assert_eq!(
+            normalize_url("127.0.0.1:8080").unwrap(),
+            "http://127.0.0.1:8080/"
+        );
+        assert_eq!(
+            normalize_url("staging.example.com/demo").unwrap(),
+            "https://staging.example.com/demo"
+        );
+        assert_eq!(
+            normalize_url("http://example.com").unwrap(),
+            "http://example.com/"
+        );
+        for invalid in [
+            "",
+            "   ",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "data:text/html,<h1>x</h1>",
+            "ftp://example.com",
+            "https://user:pass@example.com/",
+            "http://user@localhost:3000/",
+        ] {
+            assert!(
+                normalize_url(invalid).is_err(),
+                "must reject invalid url: {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn history_journal_navigates_and_truncates_forward_branch() {
+        let mut history = BrowserHistory::new("http://localhost:3000/");
+        assert!(!history.can_back());
+        assert!(!history.can_forward());
+
+        history.visit("http://localhost:3000/a");
+        history.visit("http://localhost:3000/b");
+        assert!(history.can_back());
+        assert!(!history.can_forward());
+        assert_eq!(history.back(), Some("http://localhost:3000/a"));
+        assert!(history.can_forward());
+        assert_eq!(history.forward(), Some("http://localhost:3000/b"));
+        assert_eq!(history.back(), Some("http://localhost:3000/a"));
+
+        history.visit("http://localhost:3000/c");
+        assert!(!history.can_forward());
+        assert_eq!(history.current(), Some("http://localhost:3000/c"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn create_and_delete_preview_round_trip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut s1, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let n = s1.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.starts_with("POST /api/previews "));
+                let body = r#"{"token":"tok-1","sessionId":"ses-1","targetUrl":"http://localhost:3000/","proxyUrl":"/previews/tok-1/","createdAt":"t"}"#;
+                s1.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+
+                let (mut s2, _) = listener.accept().await.unwrap();
+                let n = s2.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.starts_with("DELETE /api/previews/tok-1 "));
+                s2.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            });
+
+            let backend =
+                Backend::unauthenticated(&format!("http://127.0.0.1:{}/", addr.port())).unwrap();
+            let created = create(&backend, "ses-1", "localhost:3000").await.unwrap();
+            assert_eq!(created.token, "tok-1");
+            assert_eq!(
+                created.resolved_proxy_url(&backend.base),
+                format!("http://127.0.0.1:{}/previews/tok-1/", addr.port())
+            );
+            delete(&backend, &created.token).await.unwrap();
+            server.await.unwrap();
+        });
+    }
+}

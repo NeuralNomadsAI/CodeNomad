@@ -18,6 +18,7 @@ mod launcher;
 mod missions;
 pub(crate) use launcher::view as launcher_view;
 mod platform;
+mod preview;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 #[path = "../tests/probes/mod.rs"]
 mod probes;
@@ -83,6 +84,7 @@ struct State {
     status_permissions: Box<shell::status_permissions::Permissions>,
     status_services: Box<shell::status_services::Services>,
     status_usage: Box<shell::status_usage::Panel>,
+    preview: Box<preview::Host>,
     chat_title: String,
     messages: Vec<history::Row>,
     draft: TextEdit,
@@ -178,6 +180,7 @@ fn init() -> State {
         messages: vec![],
         draft: TextEdit::new(""),
         composer: Default::default(),
+        preview: Default::default(),
         pending_auto_session: None,
         prompt_history: Default::default(),
         command_receipts: Default::default(),
@@ -393,6 +396,11 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= workspace::poll_file_drafts(s, now, tx);
     changed |= shell::notifications::poll(s, tx);
     changed |= shell::notifications::poll_app_notices(s, now, tx);
+    if let Some(sidecar) = settings::take_pending_sidecar_open(s) {
+        preview::open_sidecar(s, sidecar, tx);
+        changed = true;
+    }
+    changed |= preview::poll(s, tx);
     platform::wake_lock::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
     platform::launch::sync(s);
@@ -501,6 +509,7 @@ fn run_app() {
             #[cfg(not(target_arch = "wasm32"))]
             platform::launch::release(s);
             platform::wake_lock::release(s);
+            preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);
         },

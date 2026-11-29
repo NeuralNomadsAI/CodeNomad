@@ -385,6 +385,28 @@ fn drain_chat(
             }) => {
                 s.temporary.queue_temporary_folders(folders);
             }
+            Event::Workspace(codenomad_client::transport::WorkspaceEvent::SidecarUpdated(
+                sidecar,
+            )) => {
+                let owner = crate::preview::active_backend(s).map(|b| b.client_id);
+                crate::preview::on_sidecar_updated(s, &sidecar);
+                settings::apply_sidecar_event(
+                    s,
+                    owner.as_deref(),
+                    codenomad_client::transport::WorkspaceEvent::SidecarUpdated(sidecar),
+                );
+            }
+            Event::Workspace(codenomad_client::transport::WorkspaceEvent::SidecarRemoved {
+                id,
+            }) => {
+                let owner = crate::preview::active_backend(s).map(|b| b.client_id);
+                crate::preview::on_sidecar_removed(s, &id);
+                settings::apply_sidecar_event(
+                    s,
+                    owner.as_deref(),
+                    codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id },
+                );
+            }
             Event::Workspace(event) => {
                 if let codenomad_client::transport::WorkspaceEvent::Stopped {
                     workspace_id,

@@ -29,6 +29,46 @@ impl Preferences {
         self.opencode_install.cancel_check();
     }
 
+    pub(in crate::settings) fn show_sidecars(&mut self, shown: bool) {
+        if self.show_sidecars != shown {
+            self.show_sidecars = shown;
+            if shown {
+                self.server.invalidate();
+            }
+        }
+    }
+
+    pub(in crate::settings) fn sidecars_over_direct_https(&self) -> bool {
+        if let Some(requested) = self.server.requested(Choice::SidecarsOverDirectHttps) {
+            return requested == "true";
+        }
+        self.server
+            .snapshot
+            .as_ref()
+            .and_then(|doc| doc["sidecarsOverDirectHttps"].as_bool())
+            .unwrap_or(false)
+    }
+
+    pub(in crate::settings) fn sidecars_over_direct_https_pending(&self) -> bool {
+        self.server
+            .requested(Choice::SidecarsOverDirectHttps)
+            .is_some()
+            && !self.server.choice_failed(Choice::SidecarsOverDirectHttps)
+    }
+
+    pub(in crate::settings) fn set_sidecars_over_direct_https(&mut self, enabled: bool) {
+        if !self.can_retry() || self.sidecars_over_direct_https_pending() {
+            return;
+        }
+        if !self.server.transport_revalidated() && !self.server.refreshing() {
+            self.server.invalidate();
+        }
+        self.server.stage(
+            Choice::SidecarsOverDirectHttps,
+            if enabled { "true" } else { "false" },
+        );
+    }
+
     pub(in crate::settings) fn log_level(&self) -> Option<usize> {
         let document = self.server.snapshot.as_ref()?;
         Some(

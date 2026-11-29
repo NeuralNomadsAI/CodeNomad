@@ -97,6 +97,10 @@ pub enum WorkspaceEvent {
     TemporaryChanged {
         folders: Vec<String>,
     },
+    SidecarUpdated(crate::sidecars::SideCar),
+    SidecarRemoved {
+        id: String,
+    },
     Stopped {
         workspace_id: String,
         deleted: bool,

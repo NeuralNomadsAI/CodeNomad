@@ -213,6 +213,10 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     &mut prefs,
                     s.section == Section::Servers && s.confirm_close.is_none() && !s.closing,
                 ) | leave_servers;
+                let sidecars_changed = s.sidecars.poll(
+                    &mut prefs,
+                    s.section == Section::SideCars && s.confirm_close.is_none() && !s.closing,
+                );
                 drop(prefs);
                 let providers_changed =
                     if s.section == Section::Providers && s.confirm_close.is_none() && !s.closing {
@@ -241,6 +245,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     | speech_changed
                     | data_profiles_changed
                     | servers_changed
+                    | sidecars_changed
                     | providers_changed
                     | editor_changed
                     | environment

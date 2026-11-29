@@ -268,6 +268,7 @@ pub struct PreferencesWatch {
     dirty: Arc<AtomicU8>,
     connected: Arc<std::sync::atomic::AtomicBool>,
     missions: Arc<Mutex<Vec<crate::transport::WorkspaceEvent>>>,
+    sidecars: Arc<Mutex<Vec<crate::transport::WorkspaceEvent>>>,
     client_id: String,
     project: Option<String>,
 }
@@ -285,6 +286,8 @@ impl PreferencesWatch {
         let connected_state = connected.clone();
         let missions = Arc::new(Mutex::new(Vec::new()));
         let mission_notices = missions.clone();
+        let sidecars = Arc::new(Mutex::new(Vec::new()));
+        let sidecar_notices = sidecars.clone();
         let project = project.map(str::to_owned);
         backend.workspace = project.clone().unwrap_or_default();
         backend.session.clear();
@@ -356,9 +359,9 @@ impl PreferencesWatch {
                                     Input::Opened(e) => {
                                         opened = true;
                                         connected_state.store(true, SeqCst);
-                                        if e > 1 { 11 | 16 | 32 } else { 11 | 32 }
+                                        if e > 1 { 11 | 16 | 32 | 128 } else { 11 | 32 }
                                     }
-                                    Input::Hint(_, _, _) => 11 | 16 | 32,
+                                    Input::Hint(_, _, _) => 11 | 16 | 32 | 128,
                                     Input::Preferences(Owner::Config) => 1,
                                     Input::Preferences(Owner::State) => 2,
                                     Input::Preferences(Owner::Server) => 32,
@@ -366,6 +369,23 @@ impl PreferencesWatch {
                                         _,
                                         crate::transport::WorkspaceEvent::MemoryChanged,
                                     ) => 8,
+                                    Input::Workspace(
+                                        _,
+                                        event @ (crate::transport::WorkspaceEvent::SidecarUpdated(_)
+                                        | crate::transport::WorkspaceEvent::SidecarRemoved { .. }),
+                                    ) => {
+                                        let mut batch = sidecar_notices.lock().unwrap();
+                                        let overflow = if batch.len() == 128 {
+                                            batch.clear();
+                                            true
+                                        } else {
+                                            false
+                                        };
+                                        batch.push(event);
+                                        drop(batch);
+                                        wake();
+                                        if overflow { 128 } else { 0 }
+                                    }
                                     Input::Workspace(
                                         _,
                                         event @ (crate::transport::WorkspaceEvent::MissionChanged { .. }
@@ -448,6 +468,7 @@ impl PreferencesWatch {
                 dirty,
                 connected,
                 missions,
+                sidecars,
                 client_id,
                 project,
             },
@@ -481,6 +502,14 @@ impl PreferencesWatch {
         (
             reconnect,
             std::mem::take(&mut *self.missions.lock().unwrap()),
+        )
+    }
+
+    pub fn take_sidecars(&self) -> (bool, Vec<crate::transport::WorkspaceEvent>) {
+        let reconnect = self.dirty.fetch_and(!128, SeqCst) & 128 != 0;
+        (
+            reconnect,
+            std::mem::take(&mut *self.sidecars.lock().unwrap()),
         )
     }
 

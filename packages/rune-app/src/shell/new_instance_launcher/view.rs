@@ -137,6 +137,15 @@ pub(crate) fn append_overlay(s: &State, layer: &mut Vec<El>) {
             }),
         ));
     }
+    actions = actions.child(button_tx(
+        "new-instance-launcher-sidecars",
+        t("folderSelection.newSidecar"),
+        false,
+        screen::action_tx(&scope, |s, _| {
+            s.shell.new_instance_launcher.dismiss();
+            crate::settings::open_sidecars(s);
+        }),
+    ));
 
     let key_scope = scope.clone();
     let body = col()

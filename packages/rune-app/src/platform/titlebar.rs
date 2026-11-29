@@ -34,14 +34,22 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             let window = window.clone();
             handle.update(move |s, _| {
                 s.notifications.window = Some(window.clone());
+                crate::preview::attach_window(s, window.clone());
                 crate::platform::launch::attach(s, window);
             });
         })
     };
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
-    let app = app.on_ready(|_| {
-        crate::platform::automation::on_ready();
-    });
+    let app = {
+        let handle = app.handle();
+        app.on_ready(move |window| {
+            crate::platform::automation::on_ready();
+            let window = window.clone();
+            handle.update(move |s, _| {
+                crate::preview::attach_window(s, window);
+            });
+        })
+    };
     #[cfg(target_arch = "wasm32")]
     let app = {
         let handle = app.handle();

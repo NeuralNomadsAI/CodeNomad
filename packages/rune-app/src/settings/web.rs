@@ -40,6 +40,7 @@ pub(super) struct Panel {
     missions: super::missions::Missions,
     speech: super::speech::Speech,
     servers: super::servers::Servers,
+    sidecars: super::sidecars::SideCarsSection,
     scope: super::host_support::HostSupport,
     config_files: super::config_files::Editor,
     environment: super::advanced::environment::Editor,
@@ -163,7 +164,11 @@ impl Panel {
             prefs,
             self.shown && paired && self.section == Section::Servers,
         ) | leave_servers;
-        stats_changed | providers_changed | servers_changed | leave
+        let sidecars_changed = self.sidecars.poll(
+            prefs,
+            self.shown && paired && self.section == Section::SideCars,
+        );
+        stats_changed | providers_changed | servers_changed | sidecars_changed | leave
     }
 
     pub fn shown(&self) -> bool {
@@ -406,6 +411,10 @@ pub(super) fn open_remote(s: &mut State) {
     open_section(s, Section::Remote);
 }
 
+pub(super) fn open_sidecars(s: &mut State) {
+    open_section(s, Section::SideCars);
+}
+
 fn open_section(s: &mut State, requested: Section) {
     let panel = &mut s.settings.web;
     panel.deferred_open = None;
@@ -500,6 +509,8 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.behavior.close();
     panel.catalog.suspend();
     panel.servers.close();
+    panel.sidecars.close();
+    prefs.show_sidecars(false);
     panel.stats.suspend();
     prefs.hide_opencode();
     prefs.show_environment(false);
@@ -712,6 +723,11 @@ pub(super) fn view(
             let panel = &mut s.settings.web;
             (panel.shown && panel.section == Section::Stats).then_some(&mut panel.stats)
         }),
+        Section::SideCars => panel
+            .sidecars
+            .view(&s.settings.shared, local, |s: &mut State| {
+                &mut s.settings.web.sidecars
+            }),
         Section::Missions => panel.missions.view(
             &s.settings.shared,
             panel.shown && panel.section == Section::Missions,
@@ -1227,6 +1243,10 @@ fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Sectio
     }
     if panel.section != Section::Servers {
         panel.servers.close();
+    }
+    prefs.show_sidecars(panel.section == Section::SideCars);
+    if panel.section != Section::SideCars {
+        panel.sidecars.close();
     }
     if panel.section != Section::Remote {
         panel.remote.close();

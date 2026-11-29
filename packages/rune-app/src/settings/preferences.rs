@@ -30,6 +30,7 @@ pub(super) struct Preferences {
     pub(super) memory: super::memory::Setting,
     pub(super) missions: super::missions::Shared,
     pub(super) speech: super::speech::Shared,
+    pub(crate) sidecars: super::sidecars::SharedSideCars,
     pub(super) startup: super::startup_state::StartupState,
     pub(super) opencode_install: super::opencode::install::Install,
     pub(super) notification_update: Option<String>,
@@ -43,6 +44,7 @@ pub(super) struct Preferences {
     show_server: bool,
     show_environment: bool,
     show_speech: bool,
+    show_sidecars: bool,
     pub(super) window_wake: Option<rune::Waker>,
     pub(super) main_wake: Option<rune::Waker>,
     pub(super) revision: u64,
@@ -62,7 +64,11 @@ pub(super) struct Preferences {
 
 impl Preferences {
     fn server_active(&self) -> bool {
-        self.show_server || self.show_environment || self.show_speech || self.server.unsettled()
+        self.show_server
+            || self.show_environment
+            || self.show_speech
+            || self.show_sidecars
+            || self.server.unsettled()
     }
 
     pub(super) fn set_native_stream_online(&mut self, workspace: &str, connected: bool) {
@@ -1250,6 +1256,23 @@ impl Preferences {
             if stream.take_memory_changed() {
                 self.memory.invalidate();
             }
+            let (sidecars_reconnect, sidecar_events) = stream.take_sidecars();
+            let mut sidecars_changed = false;
+            for event in sidecar_events {
+                sidecars_changed |= self.sidecars.apply_event(event);
+            }
+            if sidecars_reconnect
+                && (self.show_sidecars || self.sidecars.loaded() || self.sidecars.loading())
+            {
+                let backend = self.backend.clone();
+                let wake = self.window_wake.clone().or_else(|| self.main_wake.clone());
+                sidecars_changed |=
+                    self.sidecars
+                        .ensure_loaded(backend.as_ref(), wake.as_ref(), true);
+            }
+            if sidecars_changed {
+                self.revision += 1;
+            }
         }
         if disconnected {
             for wake in [&self.main_wake, &self.window_wake].into_iter().flatten() {
@@ -1266,6 +1289,12 @@ impl Preferences {
 
     fn poll_documents_inner(&mut self, revalidate_idle: bool) -> (bool, bool, bool) {
         let install = self.opencode_install.poll();
+        let sidecar_owner = self.backend.as_ref().map(|b| b.client_id.as_str());
+        let sidecars_polled = self.sidecars.poll(sidecar_owner);
+        if sidecars_polled {
+            self.revision += 1;
+        }
+        let install = install | sidecars_polled;
         let memory_verified = !self.authentication_required
             && !self.transport_lost
             && self

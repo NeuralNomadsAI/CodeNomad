@@ -22,6 +22,7 @@ mod providers;
 mod remote;
 mod responsive;
 mod servers;
+pub(crate) mod sidecars;
 mod speech;
 pub(crate) mod startup_state;
 mod stats;
@@ -109,8 +110,34 @@ pub(crate) use window::gallery;
 // Consumed by shell/workspace status strip in the companion shell branch.
 pub(crate) use window::open_remote;
 pub(crate) use window::{
-    close, close_request, direct_entry, entries, open_preferences, open_providers,
+    close, close_request, direct_entry, entries, open_preferences, open_providers, open_sidecars,
 };
+
+pub(crate) fn take_pending_sidecar_open(
+    s: &mut State,
+) -> Option<codenomad_client::sidecars::SideCar> {
+    s.settings.shared.borrow_mut().sidecars.take_pending_open()
+}
+
+pub(crate) fn apply_sidecar_event(
+    s: &mut State,
+    source_owner: Option<&str>,
+    event: codenomad_client::transport::WorkspaceEvent,
+) -> bool {
+    let mut prefs = s.settings.shared.borrow_mut();
+    let prefs_owner = prefs.backend.as_ref().map(|b| b.client_id.as_str());
+    if source_owner.is_some() && prefs_owner != source_owner {
+        return false;
+    }
+    let changed = prefs.sidecars.apply_event(event);
+    if changed {
+        prefs.revision += 1;
+        if let Some(wake) = &prefs.window_wake {
+            wake();
+        }
+    }
+    changed
+}
 #[cfg(not(target_arch = "wasm32"))]
 use window::{launch_preferences, settle_close, warn_save_failed};
 
