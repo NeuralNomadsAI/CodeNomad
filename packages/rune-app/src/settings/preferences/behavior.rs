@@ -166,6 +166,11 @@ impl Preferences {
         }
     }
 
+    pub(in crate::settings) fn show_prompt_voice_input(&self) -> bool {
+        self.general_toggle(GeneralToggle::PromptVoiceInput)
+            .unwrap_or_else(|| GeneralToggle::PromptVoiceInput.default_value())
+    }
+
     pub(in crate::settings) fn auto_cleanup_blank_sessions(&self) -> bool {
         self.advanced_toggle(Toggle::EmptySessions) == Some(true)
     }

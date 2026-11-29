@@ -722,6 +722,20 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     wait_until(&mut rt, |s| speech::unavailable_reason(s).is_none());
     rt.frame(0.02);
 
+    // 0. Respects `showPromptVoiceInput`: hidden at rest when disabled, even when dictation is ready.
+    rt.update(|s, _| {
+        crate::settings::fixture_settings(s, json!({ "showPromptVoiceInput": false }));
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.find("composer-voice").is_none(),
+        "voice button must stay hidden at rest when showPromptVoiceInput is false"
+    );
+    rt.update(|s, _| {
+        crate::settings::fixture_settings(s, json!({ "showPromptVoiceInput": true }));
+    });
+    rt.frame(0.02);
+
     // 1. Voice button is enabled; first click starts recording, second click stops & transcribes.
     let tree = rt.accessibility_json();
     let voice_node = node(&tree, "composer-voice").expect("voice node");
@@ -729,10 +743,24 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
 
     click(&mut rt, "composer-voice");
     assert!(rt.state.composer.voice.is_recording());
+    // While recording (`!idle`), the Stop mic control remains mounted even if showPromptVoiceInput turns off.
+    rt.update(|s, _| {
+        crate::settings::fixture_settings(s, json!({ "showPromptVoiceInput": false }));
+    });
+    rt.frame(0.02);
+    assert!(
+        rt.find("composer-voice").is_some(),
+        "voice button must remain mounted while recording even when showPromptVoiceInput is false"
+    );
     click(&mut rt, "composer-voice");
     wait_until(&mut rt, |s| s.draft.text == "Existing hello from voice");
     assert!(!rt.state.composer.voice.is_recording());
     assert!(!rt.state.composer.voice.is_transcribing());
+    rt.frame(0.02);
+    assert!(
+        rt.find("composer-voice").is_none(),
+        "voice button hides again once idle while showPromptVoiceInput is false"
+    );
 
     // 2. Completed assistant message exposes Speak button, fetches synthesize/stream, and toggles stop.
     rt.frame(0.02);

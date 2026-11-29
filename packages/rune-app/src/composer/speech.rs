@@ -123,9 +123,10 @@ impl Voice {
     }
 }
 
-/// Show the footer microphone control only when dictation is ready/configured or
-/// already recording/transcribing, never cluttering the bar with a disabled mic
-/// while unconfigured or unavailable (setup/status lives in the `…` overflow menu).
+/// Match Legacy `prompt-input.tsx`: show the footer microphone control when dictation is
+/// actively recording or transcribing (`!idle`), or at rest only when `showPromptVoiceInput`
+/// is enabled (default `true`) AND dictation is actually available/configured (never showing
+/// a disabled mic when unconfigured/unavailable; setup/status lives in the `…` overflow menu).
 pub(crate) fn show_footer_button(s: &State) -> bool {
     if s.composer.voice.is_recording() || s.composer.voice.is_transcribing() {
         return true;
@@ -134,7 +135,7 @@ pub(crate) fn show_footer_button(s: &State) -> bool {
     if s.composer.voice.footer_active {
         return true;
     }
-    unavailable_reason(s).is_none()
+    crate::settings::show_prompt_voice_input(s) && unavailable_reason(s).is_none()
 }
 
 fn backend_identity(s: &State) -> Option<(String, String)> {

@@ -45,6 +45,10 @@ pub(crate) fn keep_unseen_subagent_idle_status(s: &crate::State) -> bool {
         .keep_unseen_subagent_idle_status()
 }
 
+pub(crate) fn show_prompt_voice_input(s: &crate::State) -> bool {
+    s.settings.shared.borrow().show_prompt_voice_input()
+}
+
 pub(crate) fn speech_tts_format(
     s: &crate::State,
 ) -> codenomad_client::settings::speech::SpeechTtsFormat {

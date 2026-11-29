@@ -477,7 +477,8 @@ impl Http {
             .redirect(reqwest::redirect::Policy::none())
             .cookie_provider(jar.clone())
             .build()?;
-        let prompt = Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout, None)?;
+        let prompt =
+            Self::build_prompt_transport(jar.clone(), connect_timeout, idle_timeout, None)?;
         Ok(Self::from_parts(client, prompt, jar))
     }
     /// Pre-seed a loopback session cookie issued over the owned child host's stdio channel.
