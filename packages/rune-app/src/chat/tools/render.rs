@@ -20,7 +20,7 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     markdown,
     timeline::search::Query,
-    transcript,
+    tool_card, transcript,
 };
 use std::sync::Arc;
 
@@ -59,10 +59,13 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
         std::rc::Rc::as_ptr(&s.input_scope) as usize,
         locale(),
         live_tick,
-        message_completed,
-        message_actions::has_backend(s),
-        message_actions::can_delete_parts(s),
-        display.search_revealed(&key),
+        [
+            message_completed,
+            message_actions::has_backend(s),
+            message_actions::can_delete_parts(s),
+            reveal_header_actions(s),
+            display.search_revealed(&key),
+        ],
         display
             .search_highlight
             .as_ref()
@@ -76,6 +79,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
         [
             "",
             "-tool_input",
+            "-tool_input_vis",
             "-tool_output",
             "-tool_output_section",
             "-wrap",
@@ -97,6 +101,13 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
 
 fn is_patch(tool: &Tool) -> bool {
     matches!(tool.name.as_str(), "apply_patch" | "patch")
+}
+
+fn reveal_header_actions(s: &State) -> bool {
+    s.shell.touch()
+        || cfg!(any(target_os = "android", target_os = "ios"))
+        || s.shell.has_floating()
+        || (s.shell.width() > 0.0 && s.shell.width() < 768.0)
 }
 
 fn tool_query<'a>(s: &'a State, message: &str, tool: &Tool) -> Option<Query<'a>> {
@@ -296,17 +307,26 @@ fn render_body(
         super::duration::view(s, key, timing, status_badge)
     };
     let input_key = format!("{key}-tool_input");
+    let input_vis_key = format!("{key}-tool_input_vis");
     let has_input = has_tool_input(tool);
+    let input_mode = settings::transcript_mode(s, TranscriptRow::Inputs);
+    let default_input_visible = input_mode != "hidden";
+    let input_vis_toggled = s.transcript_display.toggled(&input_vis_key);
     let mut input_data = None;
     let mut input_matched = false;
-    let mut input_visible = false;
+    let mut input_section_visible = false;
+    let mut input_body_expanded = false;
     if expanded && has_input {
-        let input_mode = settings::transcript_mode(s, TranscriptRow::Inputs);
-        let show = s
+        let body_open = s
             .transcript_display
             .expanded(&input_key, input_mode == "expanded");
+        let vis = if default_input_visible {
+            !input_vis_toggled
+        } else {
+            input_vis_toggled || body_open
+        };
         let allow_search_reveal = input_mode != "hidden";
-        let resolved = (show || (active && allow_search_reveal))
+        let resolved = ((vis && body_open) || (active && allow_search_reveal))
             .then(|| {
                 if let Some(raw) = tool.input.as_str() {
                     return Some((std::borrow::Cow::Borrowed(raw), false));
@@ -328,7 +348,8 @@ fn render_body(
                 || (active && allow_search_reveal && query.is_some_and(|q| q.matches(&text)));
             input_data = Some(text);
         }
-        input_visible = show || input_matched;
+        input_section_visible = vis || input_matched;
+        input_body_expanded = (vis && body_open) || input_matched;
     }
     let mut header_actions = Vec::new();
     if is_task
@@ -391,8 +412,9 @@ fn render_body(
             tool.name.to_ascii_lowercase().as_str(),
             "bash" | "shell" | "task" | "subagent"
         );
+    let mut pinned_actions = Vec::new();
     if backgroundable {
-        header_actions.push(
+        pinned_actions.push(
             transcript::background_button(
                 t("promptInput.background.title"),
                 screen::action(&s.input_scope, |s| {
@@ -401,9 +423,6 @@ fn render_body(
             )
             .key(format!("background-{key}")),
         );
-    }
-    if shared_wrap {
-        header_actions.push(wrap_control(s, &wrap_key, wrap));
     }
     if has_output
         || report_truncated
@@ -422,12 +441,21 @@ fn render_body(
         if !expanded {
             let open_card = key.to_owned();
             let open_input = input_key.clone();
+            let open_vis = input_vis_key.clone();
+            let flip_vis = if default_input_visible {
+                input_vis_toggled
+            } else {
+                !input_vis_toggled
+            };
             header_actions.push(
                 transcript::arguments_button(
                     t("toolCall.header.showInputTitle"),
                     None,
                     screen::action(&s.input_scope, move |s| {
                         Display::set_expanded(s, &open_card, true);
+                        if flip_vis {
+                            Display::toggle(s, &open_vis);
+                        }
                         Display::set_expanded(s, &open_input, true);
                     }),
                 )
@@ -438,7 +466,9 @@ fn render_body(
             && !(pending && tool.input.as_str().is_none_or(str::is_empty))
         {
             let toggle_input = input_key.clone();
-            let show = input_visible;
+            let toggle_vis = input_vis_key.clone();
+            let show = input_section_visible && input_body_expanded;
+            let section_vis = input_section_visible;
             header_actions.push(
                 transcript::arguments_button(
                     t(if show {
@@ -446,9 +476,17 @@ fn render_body(
                     } else {
                         "toolCall.header.showInputTitle"
                     }),
-                    Some(show),
+                    None,
                     screen::action(&s.input_scope, move |s| {
-                        Display::set_expanded(s, &toggle_input, !show)
+                        if show {
+                            Display::toggle(s, &toggle_vis);
+                            Display::set_expanded(s, &toggle_input, false);
+                        } else {
+                            if !section_vis {
+                                Display::toggle(s, &toggle_vis);
+                            }
+                            Display::set_expanded(s, &toggle_input, true);
+                        }
                     }),
                 )
                 .key(format!("toggle-{input_key}"))
@@ -475,13 +513,16 @@ fn render_body(
             .key(format!("delete-{key}")),
         );
     }
-    let header = transcript::tool_header(
+    let header = tool_card::tool_header(
         format!("toggle-{key}"),
+        format!("actions-{key}"),
         &tool_type,
         tool_detail.as_deref(),
         expanded,
         status_el,
+        pinned_actions,
         header_actions,
+        reveal_header_actions(s),
         screen::action(&s.input_scope, move |s| {
             Display::set_expanded(s, &toggle, !expanded);
             if is_task && expanded {
@@ -492,23 +533,27 @@ fn render_body(
     );
     let diagnostics = || diagnostics::view(s, key, tool);
     if !expanded {
-        return transcript::tool_card(header, None, diagnostics());
+        return tool_card::card(header, None, diagnostics());
     }
     let failure = render_error(s, message, key, tool, ancestors, query);
     if tool.name == "question"
         && let Some(questions) = question::view(s, key, tool)
     {
-        let body = col()
-            .full_width()
-            .separate(Space::Sm)
-            .child(questions)
-            .children(media::tool(s, key, &tool.pictures));
-        return transcript::tool_card(header, Some(body), diagnostics());
+        let body = tool_card::padded_block(
+            col()
+                .full_width()
+                .separate(Space::Sm)
+                .child(questions)
+                .children(media::tool(s, key, &tool.pictures)),
+        );
+        return tool_card::card(header, Some(body), diagnostics());
     }
     if pending && tool.name != "todowrite" && tool.input.as_str().is_none_or(str::is_empty) {
-        return transcript::tool_card(
+        return tool_card::card(
             header,
-            Some(text(t("toolCall.pending.waitingToRun"))),
+            Some(tool_card::padded_block(text(t(
+                "toolCall.pending.waitingToRun",
+            )))),
             diagnostics(),
         );
     }
@@ -517,17 +562,20 @@ fn render_body(
         if failure.is_none() && pictures.is_empty() {
             return transcript::tool_card_framed(header, Some(todo::view(tool)), diagnostics());
         }
-        let body = col()
-            .full_width()
-            .separate(Space::Sm)
-            .children(failure)
-            .child(todo::view(tool))
-            .children(pictures);
-        return transcript::tool_card(header, Some(body), diagnostics());
+        let body = tool_card::padded_block(
+            col()
+                .full_width()
+                .separate(Space::Sm)
+                .children(failure)
+                .child(todo::view(tool))
+                .children(pictures),
+        );
+        return tool_card::card(header, Some(body), diagnostics());
     }
-    let mut block = col().full_width().separate(Space::Sm);
+    let mut block = col().full_width();
     let mut has_body_content = false;
-    let mut rendered_framed_body = false;
+    let mut pre_diff: Option<El> = None;
+    let mut diff_section: Option<El> = None;
     let task_body = (is_task && !probe)
         .then(|| {
             task::body(
@@ -591,35 +639,69 @@ fn render_body(
     let execute_details = (tool.name == "execute")
         .then(|| execute::view(s, key, tool, query))
         .flatten();
-    if input_visible {
-        has_body_content = true;
-        block = block.child(transcript::io_section_label(
-            t("toolCall.io.input"),
-            false,
-            Some(copy(s, message, key, &tool.id, Section::Input, ancestors)),
-        ));
-        if let Some(input) = input_data {
-            let limit = if input_matched {
-                document::search_limit(query)
-            } else {
-                TOOL_LIMIT
-            };
-            block = block.child(crate::chat::reading::inner_scroller(
-                markdown::tool_pane(
-                    window(s, input_key, &[&input], limit, |shown, units| {
-                        markdown::search_code(shown, "json", units <= HIGHLIGHT_LIMIT, true, query)
-                    }),
-                    false,
-                ),
-                false,
-            ));
+    if input_section_visible {
+        let input_lang = if tool.input.is_string() {
+            "text"
         } else {
-            block = block.child(text(t("toolCall.output.tooLarge")).key(input_key));
+            "json"
+        };
+        let toggle_body = input_key.clone();
+        let next_expanded = !input_body_expanded;
+        push_section(
+            &mut block,
+            &mut has_body_content,
+            tool_card::io_section_header(
+                format!("toggle-{key}-tool_input_section"),
+                t("toolCall.io.input"),
+                Some(input_lang),
+                input_body_expanded,
+                Some(copy(s, message, key, &tool.id, Section::Input, ancestors)),
+                screen::action(&s.input_scope, move |s| {
+                    Display::set_expanded(s, &toggle_body, next_expanded);
+                }),
+            ),
+        );
+        if input_body_expanded {
+            if let Some(input) = input_data {
+                let limit = if input_matched {
+                    document::search_limit(query)
+                } else {
+                    TOOL_LIMIT
+                };
+                push_section(
+                    &mut block,
+                    &mut has_body_content,
+                    crate::chat::reading::inner_scroller(
+                        tool_card::tool_pane(
+                            window(s, input_key, &[&input], limit, |shown, units| {
+                                tool_card::search_code(
+                                    shown,
+                                    input_lang,
+                                    units <= HIGHLIGHT_LIMIT,
+                                    true,
+                                    query,
+                                )
+                            }),
+                            false,
+                        ),
+                        false,
+                    ),
+                );
+            } else {
+                push_section(
+                    &mut block,
+                    &mut has_body_content,
+                    tool_card::padded_block(text(t("toolCall.output.tooLarge")).key(input_key)),
+                );
+            }
         }
     }
     if let Some(details) = task_body.or(execute_details) {
-        has_body_content = true;
-        block = block.child(details);
+        push_section(
+            &mut block,
+            &mut has_body_content,
+            tool_card::padded_block(details),
+        );
     }
     let lang = if tool.name == "read" {
         markdown::language_for_path(path(tool))
@@ -637,27 +719,35 @@ fn render_body(
     let has_collapsible_output =
         has_apply_patch_body || skill || ((has_output || is_tool_truncated) && !specialized_task);
     let output_section_key = format!("{key}-tool_output_section");
-    let output_expanded = if input_visible && has_collapsible_output && !active {
-        has_body_content = true;
-        let expanded = s.transcript_display.expanded(&output_section_key, true);
-        let toggle = output_section_key.clone();
-        block = block.child(transcript::io_section_header(
-            format!("toggle-{key}-tool_output"),
-            t("toolCall.io.output"),
-            expanded,
-            None,
-            screen::action(&s.input_scope, move |s| {
-                Display::set_expanded(s, &toggle, !expanded);
-            }),
-        ));
-        expanded
-    } else {
-        true
-    };
+    let output_expanded =
+        if !shared_wrap && input_section_visible && has_collapsible_output && !active {
+            let expanded = s.transcript_display.expanded(&output_section_key, true);
+            let toggle = output_section_key.clone();
+            push_section(
+                &mut block,
+                &mut has_body_content,
+                tool_card::io_section_header(
+                    format!("toggle-{key}-tool_output"),
+                    t("toolCall.io.output"),
+                    None,
+                    expanded,
+                    None,
+                    screen::action(&s.input_scope, move |s| {
+                        Display::set_expanded(s, &toggle, !expanded);
+                    }),
+                ),
+            );
+            expanded
+        } else {
+            true
+        };
     if output_expanded {
         if let Some(patch) = apply_patch_body {
-            has_body_content = true;
-            block = block.child(patch);
+            push_section(
+                &mut block,
+                &mut has_body_content,
+                tool_card::padded_block(patch),
+            );
         }
         if patch_native_fallback || !has_apply_patch_body {
             if !patch_native_fallback
@@ -665,13 +755,16 @@ fn render_body(
                 && is_patch(tool)
                 && let Some(patch) = tool_patch::view(s, tool, key, query)
             {
-                has_body_content = true;
-                block = block.child(patch);
+                push_section(
+                    &mut block,
+                    &mut has_body_content,
+                    tool_card::padded_block(patch),
+                );
             }
             if skill {
-                has_body_content = true;
                 let output_key = format!("{key}-tool_output");
                 if probe {
+                    has_body_content = true;
                     if let Some(q) = query
                         && let Some(claimed) = q.claimed
                         && !claimed.get()
@@ -688,25 +781,29 @@ fn render_body(
                     }
                 } else {
                     let clip_key = format!("{output_key}-pane");
-                    block = block.child(crate::chat::reading::inner_scroller(
-                        document::clipped_tool_pane(s, &clip_key, false, || {
-                            document::prose_search(
-                                s,
-                                message,
-                                key,
-                                output_key,
-                                parts[0],
-                                owner_conversation,
-                                query,
-                            )
-                        }),
-                        false,
-                    ));
+                    push_section(
+                        &mut block,
+                        &mut has_body_content,
+                        tool_card::padded_block(crate::chat::reading::inner_scroller(
+                            document::clipped_tool_pane(s, &clip_key, false, || {
+                                document::prose_search(
+                                    s,
+                                    message,
+                                    key,
+                                    output_key,
+                                    parts[0],
+                                    owner_conversation,
+                                    query,
+                                )
+                            }),
+                            false,
+                        )),
+                    );
                 }
             } else if tool.name == "apply_patch" && has_output && !is_tool_truncated {
-                has_body_content = true;
                 let output_key = format!("{key}-tool_output");
                 if probe {
+                    has_body_content = true;
                     if let Some(q) = query
                         && let Some(claimed) = q.claimed
                         && !claimed.get()
@@ -724,22 +821,26 @@ fn render_body(
                     }
                 } else {
                     let clip_key = format!("{output_key}-pane");
-                    block = block.child(crate::chat::reading::inner_scroller(
-                        document::clipped_tool_pane(s, &clip_key, false, || {
-                            document::prose_pane_search(
-                                s,
-                                message,
-                                key,
-                                output_key,
-                                parts[0],
-                                tool.status == "running",
-                                TOOL_LIMIT,
-                                owner_conversation,
-                                query,
-                            )
-                        }),
-                        false,
-                    ));
+                    push_section(
+                        &mut block,
+                        &mut has_body_content,
+                        tool_card::padded_block(crate::chat::reading::inner_scroller(
+                            document::clipped_tool_pane(s, &clip_key, false, || {
+                                document::prose_pane_search(
+                                    s,
+                                    message,
+                                    key,
+                                    output_key,
+                                    parts[0],
+                                    tool.status == "running",
+                                    TOOL_LIMIT,
+                                    owner_conversation,
+                                    query,
+                                )
+                            }),
+                            false,
+                        )),
+                    );
                 }
             } else if (has_output || is_tool_truncated) && !specialized_task {
                 let structured_out = if expanded_tool_output.is_some() {
@@ -748,8 +849,11 @@ fn render_body(
                     structured.map(|value| super::format::format_unknown(value, Some(TOOL_LIMIT)))
                 };
                 if matches!(structured_out, Some(super::format::Formatted::TooLarge)) {
-                    has_body_content = true;
-                    block = block.child(text(t("toolCall.output.tooLarge")));
+                    push_section(
+                        &mut block,
+                        &mut has_body_content,
+                        tool_card::padded_block(text(t("toolCall.output.tooLarge"))),
+                    );
                 } else if !matches!(structured_out, Some(super::format::Formatted::Empty)) {
                     let (formatted, formatted_lang) =
                         if let Some(super::format::Formatted::Text(text, lang)) = structured_out {
@@ -780,7 +884,6 @@ fn render_body(
                     };
                     let output_key = format!("{key}-tool_output");
                     if has_output || expanded_tool_output.is_some() {
-                        has_body_content = true;
                         let terminal =
                             shell::matches(tool) && parts.iter().any(|text| ansi::present(text));
                         let highlight = tool.status != "running"
@@ -792,7 +895,7 @@ fn render_body(
                                     .is_none());
                         let fallback = || {
                             let pane = crate::chat::reading::inner_scroller(
-                                markdown::tool_pane(
+                                tool_card::tool_pane(
                                     window(
                                         s,
                                         output_key.clone(),
@@ -808,7 +911,7 @@ fn render_body(
                                             } else if terminal {
                                                 ansi::search_code(shown, wrap, query)
                                             } else {
-                                                markdown::search_code(
+                                                tool_card::search_code(
                                                     shown,
                                                     lang,
                                                     highlight && units <= HIGHLIGHT_LIMIT,
@@ -822,35 +925,58 @@ fn render_body(
                                 ),
                                 !wrap,
                             );
-                            if !shared_wrap {
+                            if rich_diff {
                                 transcript::code_block_frame(
                                     Some(lang),
                                     vec![wrap_control(s, &wrap_key, wrap)],
                                     pane,
                                 )
+                            } else if !shared_wrap {
+                                tool_card::code_section(
+                                    Some(lang),
+                                    vec![wrap_control(s, &wrap_key, wrap)],
+                                    pane,
+                                )
                             } else {
-                                pane
+                                tool_card::output_shell(rail_wrap_control(s, &wrap_key, wrap), pane)
                             }
                         };
-                        rendered_framed_body = !has_result_list && (rich_diff || !shared_wrap);
-                        block = block.child(if let Some(results) = result_list {
-                            results
+                        if let Some(results) = result_list {
+                            push_section(
+                                &mut block,
+                                &mut has_body_content,
+                                tool_card::padded_block(results),
+                            );
                         } else if rich_diff {
-                            tool_diff::body(s, message, key, tool, parts[0], path(tool), fallback)
+                            if has_body_content {
+                                pre_diff = Some(std::mem::replace(&mut block, col().full_width()));
+                                has_body_content = false;
+                            }
+                            diff_section = Some(tool_diff::body(
+                                s,
+                                message,
+                                key,
+                                tool,
+                                parts[0],
+                                path(tool),
+                                fallback,
+                            ));
                         } else {
-                            fallback()
-                        });
+                            push_section(&mut block, &mut has_body_content, fallback());
+                        }
                     }
                     if let Some(expand_key) = tool_expand_key {
-                        has_body_content = true;
                         let copy_target = super::children::CopyKey::ToolSection(expand_key.clone());
+                        let mut footer = col().full_width().separate(Space::Xs);
+                        let mut has_footer = false;
                         if expanded_tool_output.is_none() {
+                            has_footer = true;
                             let failed = s
                                 .transcript_display
                                 .children
                                 .expand_tool_failed(&expand_key);
                             let reveal_key = output_key;
-                            block = block.child(
+                            footer = footer.child(
                                 layout::action_row()
                                     .child(text(t("toolCall.output.tooLarge")).role("status"))
                                     .child(
@@ -869,67 +995,87 @@ fn render_body(
                                     ),
                             );
                             if failed {
-                                block = block
+                                footer = footer
                                     .child(text(t("sessionList.loadError.retry")).role("status"));
                             }
                         }
                         if s.transcript_display.children.copy_failed(&copy_target) {
-                            block = block
+                            has_footer = true;
+                            footer = footer
                                 .child(text(t("messageSection.quote.copyFailed")).role("status"));
                         } else if s.transcript_display.children.copy_copied(&copy_target) {
-                            block = block
+                            has_footer = true;
+                            footer = footer
                                 .child(text(t("markdown.codeBlock.copy.copied")).role("status"));
                         } else if s.transcript_display.children.copy_ready(&copy_target) {
-                            block = block
+                            has_footer = true;
+                            footer = footer
                                 .child(text(t("toolCall.io.copyOutputAriaLabel")).role("status"));
+                        }
+                        if has_footer {
+                            push_section(
+                                &mut block,
+                                &mut has_body_content,
+                                tool_card::padded_block(footer),
+                            );
                         }
                     }
                 }
             }
         }
     }
-    let has_failure = failure.is_some();
     if let Some(err) = failure {
-        has_body_content = true;
-        block = block.child(err);
+        push_section(
+            &mut block,
+            &mut has_body_content,
+            tool_card::padded_block(err),
+        );
     }
-    let mut has_notice = false;
     if tool.name == "execute"
         && let Some(notice) = execute::notice(tool)
     {
-        has_body_content = true;
-        has_notice = true;
-        block = block.child(notice);
+        push_section(
+            &mut block,
+            &mut has_body_content,
+            tool_card::padded_block(notice),
+        );
     }
-    let mut has_pictures = false;
-    for picture in media::tool(s, key, &tool.pictures) {
-        has_pictures = true;
-        has_body_content = true;
-        block = block.child(picture);
+    let pictures: Vec<_> = media::tool(s, key, &tool.pictures).collect();
+    if !pictures.is_empty() {
+        push_section(
+            &mut block,
+            &mut has_body_content,
+            tool_card::padded_block(col().full_width().separate(Space::Sm).children(pictures)),
+        );
     }
-    let standalone_framed = has_body_content
-        && rendered_framed_body
-        && !input_visible
-        && !has_failure
-        && !has_notice
-        && !has_pictures
-        && !has_apply_patch_body
-        && !is_patch(tool)
-        && !is_task
-        && !skill
-        && tool.name != "execute"
-        && !is_tool_truncated
-        && !has_result_list;
-    let card = if standalone_framed {
-        transcript::tool_card_framed(header, Some(block), diagnostics())
+    let card = if let Some(diff_el) = diff_section {
+        let mut framed = col().full_width();
+        if let Some(pre) = pre_diff {
+            framed = framed.child(tool_card::io_section_box(pre, true, false));
+        }
+        framed = framed.child(diff_el);
+        if has_body_content {
+            framed = framed.child(tool_card::io_section_box(block, false, true));
+        }
+        transcript::tool_card_framed(header, Some(framed), diagnostics())
     } else {
-        transcript::tool_card(header, has_body_content.then_some(block), diagnostics())
+        tool_card::card(header, has_body_content.then_some(block), diagnostics())
     };
     if !probe && can_watch_child {
         task::observe(s, key, task::parent_child(message), tool, card)
     } else {
         card
     }
+}
+
+fn push_section(block: &mut El, has_body_content: &mut bool, el: El) {
+    let section = if *has_body_content {
+        tool_card::io_divider(el)
+    } else {
+        el
+    };
+    *has_body_content = true;
+    *block = std::mem::replace(block, col()).child(section);
 }
 
 fn wrap_control(s: &State, key: &str, wrap: bool) -> El {
@@ -942,6 +1088,23 @@ fn wrap_control(s: &State, key: &str, wrap: bool) -> El {
         }),
         wrap,
         false,
+        screen::action(&s.input_scope, {
+            let key = key.clone();
+            move |s| Display::toggle(s, &key)
+        }),
+    )
+    .key(key)
+}
+
+fn rail_wrap_control(s: &State, key: &str, wrap: bool) -> El {
+    let key = key.to_owned();
+    tool_card::rail_wrap_button(
+        t(if wrap {
+            "toolCall.diff.disableWordWrap"
+        } else {
+            "toolCall.diff.enableWordWrap"
+        }),
+        wrap,
         screen::action(&s.input_scope, {
             let key = key.clone();
             move |s| Display::toggle(s, &key)
@@ -992,3 +1155,5 @@ fn render_error(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tr20_tr24_tests;

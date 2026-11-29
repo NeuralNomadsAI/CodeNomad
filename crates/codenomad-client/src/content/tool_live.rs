@@ -228,6 +228,20 @@ pub(crate) fn apply_at(row: &mut Message, kind: &str, data: &Value, at: Option<u
                     if fits {
                         tool.output = out;
                     }
+                    let mut media_budget = LIVE_BYTES;
+                    let live_pictures = super::media::tool_content_pictures(
+                        items,
+                        &row.id,
+                        tool.part_index.unwrap_or(0),
+                        &mut media_budget,
+                    );
+                    if !live_pictures.is_empty()
+                        && live_pictures
+                            .iter()
+                            .all(|picture| picture.source != super::PictureSource::Unavailable)
+                    {
+                        tool.pictures = live_pictures;
+                    }
                 }
             } else {
                 tool.status = "error".into();
@@ -246,11 +260,17 @@ pub(crate) fn apply_at(row: &mut Message, kind: &str, data: &Value, at: Option<u
                 }
             }
             measure(&mut tool);
-            if tool.bytes.saturating_add(tool.output_bytes) > LIVE_BYTES {
+            if tool
+                .bytes
+                .saturating_add(tool.output_bytes)
+                .saturating_add(tool.media_bytes())
+                > LIVE_BYTES
+            {
                 // Keep settled status and frozen timer even when payload awaits HTTP.
                 tool.output.clear();
                 tool.error.clear();
                 tool.metadata = Value::Null;
+                tool.pictures.clear();
                 measure(&mut tool);
             }
             let tool = Arc::new(tool);

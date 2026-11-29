@@ -85,6 +85,10 @@ impl Panels {
         self.width
     }
 
+    pub(crate) fn touch(&self) -> bool {
+        self.touch
+    }
+
     pub fn restore_widths(&mut self, widths: [Option<u16>; 2]) -> bool {
         let mut changed = false;
         for (i, width) in widths.into_iter().enumerate() {

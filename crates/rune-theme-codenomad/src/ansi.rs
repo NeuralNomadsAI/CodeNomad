@@ -231,7 +231,11 @@ fn color(mode: u16, mut values: impl Iterator<Item = u16>) -> Option<Color> {
 }
 
 pub fn code(source: &str, wrap: bool) -> El {
-    search_code(source, wrap, None)
+    let (text, spans, strikes, overlines) = styled(parse(source));
+    let body = rune::rich(&text, spans)
+        .strikes(strikes)
+        .overlines(overlines);
+    super::markdown::code_body(body, wrap)
 }
 
 pub fn search_code(
@@ -247,7 +251,7 @@ fn render(log: Log, wrap: bool, query: Option<crate::timeline::search::Query<'_>
     let body = rune::rich(&text, spans)
         .strikes(strikes)
         .overlines(overlines);
-    super::markdown::code_body(crate::timeline::search::ink(body, &text, query), wrap)
+    super::tool_card::code_body(crate::timeline::search::ink(body, &text, query), wrap)
 }
 
 type Strike = (usize, usize, Option<Color>);
