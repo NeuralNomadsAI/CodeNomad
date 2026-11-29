@@ -1,12 +1,17 @@
+mod history;
 pub mod sidebar;
 pub mod worktrees;
+pub use history::{
+    DateGroup, Filter, HistoryAction, HistoryChrome, HistoryItem, Variant, actions_toolbar,
+    empty_state, filter_bar, group_section, history, history_item, is_mobile_viewport,
+};
 
 use crate::{
     Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
-use rune::{Align, El, ScrollSpec, Side, Tx, col, row, text};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, row, text};
 
 pub const ANCHOR: &str = "notification-history-toggle";
 
@@ -41,6 +46,7 @@ fn bell_button<S: 'static>(
     compact: bool,
     invoke: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    let t = tokens(layout::dark());
     let name = unread
         .as_ref()
         .map_or_else(|| label.into(), |(_, count)| format!("{label} · {count}"));
@@ -59,10 +65,20 @@ fn bell_button<S: 'static>(
     .expanded(open)
     .tab_index(if skip_tab { -1 } else { 0 })
     .key(ANCHOR);
+    // Rune resolves `.pin(left, top, right, bottom)` logically inside RTL subtrees, so pinning
+    // `right = 2` matches CSS `inset-inline-end: 2px` in both LTR and RTL.
     row()
         .center_y()
         .child(button)
-        .children(unread.map(|(count, _)| text(count).text_role(TextRole::Small).a11y_hidden()))
+        .children(unread.map(|(count, _)| {
+            text(count)
+                .key("notification-bell-badge")
+                .font(TextStyle::new(9.0, 700.0).lh(9.0))
+                .color(t.color("accent-primary"))
+                .pin(None, Some(2.0), Some(2.0), None)
+                .inert()
+                .a11y_hidden()
+        }))
 }
 
 pub fn title(title: &str) -> El {
@@ -108,47 +124,4 @@ pub fn bubbles(cards: impl IntoIterator<Item = El>, viewport: f32) -> El {
             .separate(Space::Sm)
             .children(cards),
     )
-}
-
-pub fn history<S: 'static>(
-    label: &str,
-    close_control: El,
-    toolbar: El,
-    records: impl IntoIterator<Item = El>,
-    viewport: (f32, f32),
-    close: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
-    let t = tokens(layout::dark());
-    let inset = t.space(Space::Sm).px();
-    col()
-        .key("notification-history")
-        .role("dialog")
-        .label(label)
-        .fill(t.color("surface-overlay"))
-        .pad(Space::Sm)
-        .separate(Space::Sm)
-        .w((viewport.0 - inset * 2.0).max(0.0).min(380.0))
-        .child(
-            row()
-                .full_width()
-                .center_y()
-                .justify_between()
-                .child(text(label).text_role(TextRole::Button).role("heading"))
-                .child(close_control),
-        )
-        .child(toolbar)
-        .child(
-            col()
-                .key("notification-history-list")
-                .full_width()
-                .separate(Space::Sm)
-                .max_h((viewport.1 - 128.0).max(0.0).min(480.0))
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .children(records),
-        )
-        .anchored_fit(ANCHOR, Side::Bottom, Align::End, inset)
-        .modal_tx(true, close)
-        .raise()
 }
