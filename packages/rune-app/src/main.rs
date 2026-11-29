@@ -461,10 +461,18 @@ fn main() {
         settings::gallery();
         return;
     }
+    platform::automation::init_startup_handoff();
     if !platform::launch::enter() {
         return;
     }
+    rune_theme_codenomad::automation::register_fast_exit(on_fast_exit);
     run_app();
+    platform::automation::finish_pending_relaunch();
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn on_fast_exit() {
+    platform::finish();
+    platform::automation::finish_pending_relaunch();
 }
 #[cfg(target_arch = "wasm32")]
 fn main() {

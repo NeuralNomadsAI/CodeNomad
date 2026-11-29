@@ -461,6 +461,7 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
                         | "CODENOMAD_PROFILE_CONFIG_IDENTITY"
                         | "CODENOMAD_NATIVE_PARENT"
                         | "CODENOMAD_NATIVE_BROWSER_AUTOMATION"
+                        | "CODENOMAD_AUTOMATION_RELAUNCH"
                         | "CODENOMAD_SERVER_PASSWORD"
                         | "CODENOMAD_SKIP_AUTH"
                         | "CODENOMAD_AUTH_COOKIE_NAME"

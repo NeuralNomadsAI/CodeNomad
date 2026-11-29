@@ -678,15 +678,17 @@ fn dispatch_developer(
             let is_cancelled = || {
                 shutdown.load(Ordering::SeqCst) || authority.load(Ordering::SeqCst) != generation
             };
-            let result = crate::platform::automation::handle_native_request(
+            let response = match crate::platform::automation::handle_native_request(
                 &method,
                 &params,
                 &identity,
                 expires,
                 &is_cancelled,
-            );
+            ) {
+                Ok(result) => protocol::native_ok(&worker_id, result),
+                Err(message) => protocol::native_error(&worker_id, &message),
+            };
             if !is_cancelled() {
-                let response = protocol::native_ok(&worker_id, result);
                 let _ = worker_replies.try_send(Control::Native {
                     response,
                     expires,

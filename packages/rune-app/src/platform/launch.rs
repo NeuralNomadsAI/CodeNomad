@@ -329,7 +329,9 @@ pub(crate) fn should_focus_existing(s: &State) -> bool {
 pub(crate) fn enter() -> bool {
     #[cfg(target_os = "windows")]
     {
-        if cfg!(any(test, feature = "test-support")) {
+        if cfg!(any(test, feature = "test-support"))
+            || crate::platform::automation::has_valid_relaunch_handoff()
+        {
             return true;
         }
         let Some(scope_id) = current_scope_id(false) else {

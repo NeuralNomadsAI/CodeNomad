@@ -11,6 +11,8 @@ pub(super) const OPENCODE_SERVICE_START: &str = "opencode.service.start";
 pub(super) const DEVELOPER_TARGETS: &str = "developer.targets";
 pub(super) const DEVELOPER_STATUS: &str = "developer.status";
 pub(super) const DEVELOPER_EXECUTE: &str = "developer.execute";
+pub(super) const DEVELOPER_RESTART_SCOPE: &str = "developer.restartScope";
+pub(super) const DEVELOPER_RECONNECT: &str = "developer.reconnect";
 pub(super) enum Line {
     Token(String),
     Ready(String),
@@ -130,7 +132,11 @@ pub(super) fn classify(line: &str) -> Line {
         }
         if matches!(
             method,
-            DEVELOPER_TARGETS | DEVELOPER_STATUS | DEVELOPER_EXECUTE
+            DEVELOPER_TARGETS
+                | DEVELOPER_STATUS
+                | DEVELOPER_EXECUTE
+                | DEVELOPER_RESTART_SCOPE
+                | DEVELOPER_RECONNECT
         ) && now < deadline
         {
             return Line::NativeDeveloper {

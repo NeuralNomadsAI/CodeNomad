@@ -1,9 +1,9 @@
 //! Action execution for `developer.execute` on a live Rune desktop window.
 use super::{
     AutomationBridge, HostIdentity, PointerAction, SnapshotRequestError, WindowContext, keys,
-    snapshot::{DEFAULT_SNAPSHOT_BUDGET, RefTarget, SnapshotOptions, render_snapshot},
+    snapshot::{DEFAULT_SNAPSHOT_BUDGET, RefTarget, SnapshotOptions, normalize, render_snapshot},
 };
-use rune::KeyEvent;
+use rune::{Key, KeyEvent, Mods};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -54,7 +54,7 @@ pub(super) fn execute(
         "hover" => run_pointer_hover(bridge, command, expires, cancelled),
         "drag" => run_pointer_drag(bridge, command, expires, cancelled),
         "select" => run_select(bridge, command, expires, cancelled),
-        "screenshot" => run_screenshot(bridge),
+        "screenshot" => run_screenshot(bridge, expires, cancelled),
         _ => action_error("Unsupported native automation action"),
     }
 }
@@ -123,7 +123,7 @@ fn run_inspect(
             },
             "snapshot": rendered.text,
             "collapsed": rendered.collapsed,
-            "diagnostics": [],
+            "diagnostics": bridge.diagnostics_logs(),
             "context": captured.context.to_json(false),
             "document": captured.document_id,
         }),
@@ -329,17 +329,52 @@ fn run_scroll(
         .and_then(Value::as_f64)
         .unwrap_or(600.0)
         .clamp(1.0, 20_000.0) as f32;
+    // Rune wheel deltas are positive when moving content right/down (opposite of scroll offset).
+    let (dx, dy) = match direction {
+        "up" => (0.0, amount),
+        "down" => (0.0, -amount),
+        "left" => (amount, 0.0),
+        "right" => (-amount, 0.0),
+        _ => return action_error("scroll direction must be up, down, left or right"),
+    };
 
     let _demand = bridge.hold_inspect_demand();
-    let scroller = if let Some(ref_id) = command
+    let target = if let Some(ref_id) = command
         .get("ref")
         .and_then(Value::as_str)
         .filter(|r| !r.is_empty())
     {
-        let target = match require_ref(bridge, ref_id, expires, cancelled) {
-            Ok(target) => target,
+        match require_ref(bridge, ref_id, expires, cancelled) {
+            Ok(target) => Some(target),
             Err(err) => return err,
-        };
+        }
+    } else {
+        None
+    };
+
+    let fallback_point = if target.is_none() {
+        match bridge.first_scrollable_center(expires, cancelled) {
+            Ok(center) => center,
+            Err(err) => return err,
+        }
+    } else {
+        None
+    };
+
+    match bridge.live_driver().inject_wheel(
+        target.as_ref(),
+        fallback_point,
+        dx,
+        dy,
+        expires,
+        cancelled,
+    ) {
+        Ok(true) => return json!({}),
+        Ok(false) => {}
+        Err(message) => return action_error(&message),
+    }
+
+    let scroller = if let Some(target) = target {
         if let (Some(key), Some(scroll)) = (target.key.clone(), target.scroll) {
             Some((key, scroll, target.key_ambiguous))
         } else {
@@ -353,13 +388,11 @@ fn run_scroll(
     };
 
     let Some((key, [x, y, max_y], ambiguous)) = scroller else {
-        return action_error(
-            "Rune live wheel injection is not yet exposed by the window runtime; no keyed scroll container found for target",
-        );
+        return action_error("No scrollable container found for target");
     };
     if ambiguous {
         return action_error(&format!(
-            "Target scroll container shares Rune key {} with another element in the page and cannot be scrolled unambiguously; Rune live wheel injection is not yet exposed by the window runtime",
+            "Target scroll container shares Rune key {} with another element in the page and cannot be scrolled unambiguously",
             Value::from(key.as_str())
         ));
     }
@@ -368,11 +401,9 @@ fn run_scroll(
         "up" => (x, (y - amount).max(0.0)),
         "down" => (x, (y + amount).min(max_y.max(y))),
         "left" => ((x - amount).max(0.0), y),
-        "right" => (x + amount, y),
-        _ => return action_error("scroll direction must be up, down, left or right"),
+        _ => (x + amount, y),
     };
 
-    let _demand = bridge.hold_inspect_demand();
     let gen_at_apply = match bridge.dispatch_tx(
         move |_s, tx| {
             tx.scroll_to_instant(key, nx, ny);
@@ -406,15 +437,20 @@ fn run_pointer_click(
     else {
         return action_error("click requires ref: a ref from the latest inspection");
     };
+    let _demand = bridge.hold_inspect_demand();
     let target = match require_ref(bridge, ref_id, expires, cancelled) {
         Ok(target) => target,
         Err(err) => return err,
     };
     let right_button = command.get("button").and_then(Value::as_str) == Some("right");
-    match bridge.live_driver().inject_pointer(&PointerAction::Click {
-        target,
-        right_button,
-    }) {
+    match bridge.live_driver().inject_pointer(
+        &PointerAction::Click {
+            target,
+            right_button,
+        },
+        expires,
+        cancelled,
+    ) {
         Ok(()) => json!({}),
         Err(message) => action_error(&message),
     }
@@ -433,13 +469,14 @@ fn run_pointer_hover(
     else {
         return action_error("hover requires ref: a ref from the latest inspection");
     };
+    let _demand = bridge.hold_inspect_demand();
     let target = match require_ref(bridge, ref_id, expires, cancelled) {
         Ok(target) => target,
         Err(err) => return err,
     };
     match bridge
         .live_driver()
-        .inject_pointer(&PointerAction::Hover { target })
+        .inject_pointer(&PointerAction::Hover { target }, expires, cancelled)
     {
         Ok(()) => json!({}),
         Err(message) => action_error(&message),
@@ -466,6 +503,7 @@ fn run_pointer_drag(
     else {
         return action_error("drag requires to: a ref from the latest inspection");
     };
+    let _demand = bridge.hold_inspect_demand();
     let from = match require_ref(bridge, ref_id, expires, cancelled) {
         Ok(target) => target,
         Err(err) => return err,
@@ -476,7 +514,7 @@ fn run_pointer_drag(
     };
     match bridge
         .live_driver()
-        .inject_pointer(&PointerAction::Drag { from, to })
+        .inject_pointer(&PointerAction::Drag { from, to }, expires, cancelled)
     {
         Ok(()) => json!({}),
         Err(message) => action_error(&message),
@@ -496,10 +534,6 @@ fn run_select(
     else {
         return action_error("select requires ref: a ref from the latest inspection");
     };
-    let target = match require_ref(bridge, ref_id, expires, cancelled) {
-        Ok(target) => target,
-        Err(err) => return err,
-    };
     let values = command
         .get("values")
         .and_then(Value::as_array)
@@ -511,18 +545,199 @@ fn run_select(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    match bridge.live_driver().inject_pointer(&PointerAction::Select {
-        target,
-        values: values.clone(),
-    }) {
-        Ok(()) => json!({ "selected": values }),
-        Err(message) => action_error(&message),
+    if values.is_empty() {
+        return action_error(
+            "select requires ref and values: the option labels or values to choose",
+        );
     }
+
+    let _demand = bridge.hold_inspect_demand();
+    let target = match require_ref(bridge, ref_id, expires, cancelled) {
+        Ok(target) => target,
+        Err(err) => return err,
+    };
+    if target.disabled {
+        return action_error(&format!("{ref_id} is disabled"));
+    }
+    if target.role == "option" {
+        return action_error(&format!(
+            "{ref_id} is an option; click it directly or call select on its combobox/listbox"
+        ));
+    }
+    if !matches!(target.role.as_str(), "combobox" | "listbox") {
+        return action_error(&format!(
+            "{ref_id} is not a select or combobox; click it to open its menu, then click the option"
+        ));
+    }
+
+    let driver = bridge.live_driver();
+    let mut opened_by_us = false;
+    if target.role == "combobox" && target.expanded != Some(true) {
+        if let Err(message) = driver.inject_pointer(
+            &PointerAction::Click {
+                target: target.clone(),
+                right_button: false,
+            },
+            expires,
+            cancelled,
+        ) {
+            return action_error(&message);
+        }
+        opened_by_us = true;
+        match driver.resolve_popup(&values, false, expires, cancelled) {
+            Ok(Some(selected)) => return json!({ "selected": selected }),
+            Ok(None) => {}
+            Err(message) => return action_error(&message),
+        }
+    }
+
+    let dismiss_if_opened = |opened: bool| {
+        if opened {
+            let _ = send_keys(
+                bridge,
+                vec![KeyEvent {
+                    key: Key::Escape,
+                    mods: Mods::default(),
+                }],
+                expires,
+                cancelled,
+            );
+        }
+    };
+
+    let tree = match bridge.ensure_fresh_tree(expires, cancelled) {
+        Ok(tree) => tree,
+        Err(err) => {
+            dismiss_if_opened(opened_by_us);
+            return snapshot_error(err);
+        }
+    };
+    let Some(listbox) = tree.find_select_listbox(&target) else {
+        dismiss_if_opened(opened_by_us);
+        return action_error(&format!(
+            "{ref_id} did not open a selectable list of options"
+        ));
+    };
+
+    let is_multiselect = listbox
+        .states
+        .iter()
+        .any(|state| state == "multiselectable");
+    if values.len() > 1 && !is_multiselect {
+        dismiss_if_opened(opened_by_us);
+        return action_error("Select does not support choosing multiple options");
+    }
+
+    let mut options = Vec::new();
+    listbox.collect_options(&mut options);
+    if options.is_empty() {
+        dismiss_if_opened(opened_by_us);
+        return action_error(&format!("{ref_id} has no selectable options"));
+    }
+
+    let mut planned = Vec::with_capacity(values.len());
+    for wanted in &values {
+        let matched = find_matching_option(&options, wanted);
+        let Some(option) = matched else {
+            dismiss_if_opened(opened_by_us);
+            return action_error(&format!(
+                "No option matching {} in {ref_id}",
+                Value::from(wanted.as_str())
+            ));
+        };
+        if option.disabled {
+            dismiss_if_opened(opened_by_us);
+            return action_error(&format!(
+                "Option {} is disabled",
+                Value::from(option.name.as_str())
+            ));
+        }
+        planned.push(option.clone());
+    }
+
+    let mut chosen = Vec::with_capacity(planned.len());
+    for mut option in planned {
+        // Scroll option into view inside a long listbox if it has a unique key and sits outside
+        // the listbox bounds.
+        if let (Some(opt_key), Some(opt_bounds), Some(list_bounds)) = (
+            option.key.clone().filter(|_| !option.key_ambiguous),
+            option.bounds,
+            listbox.bounds,
+        ) {
+            let outside_list = opt_bounds[1] < list_bounds[1]
+                || opt_bounds[1] + opt_bounds[3] > list_bounds[1] + list_bounds[3];
+            if outside_list {
+                if let Ok(gen_at_apply) = bridge.dispatch_tx(
+                    move |_s, tx| {
+                        tx.scroll_into_view(opt_key);
+                        true
+                    },
+                    expires,
+                    cancelled,
+                ) {
+                    let settle_deadline = (Instant::now() + FOCUS_SETTLE_TIMEOUT).min(expires);
+                    let _ = bridge.wait_for_frame_change(
+                        gen_at_apply,
+                        settle_deadline.saturating_duration_since(Instant::now()),
+                        cancelled,
+                    );
+                }
+                if let Ok(refreshed) = bridge.ensure_fresh_tree(expires, cancelled)
+                    && let Some(fresh_opt) =
+                        refreshed.resolve_ref_target(&option.ref_id, &option.identity)
+                {
+                    option = fresh_opt;
+                }
+            }
+        }
+        let label = if !option.name.is_empty() {
+            option.name.clone()
+        } else {
+            option.value.clone()
+        };
+        if let Err(message) = driver.inject_pointer(
+            &PointerAction::Click {
+                target: option,
+                right_button: false,
+            },
+            expires,
+            cancelled,
+        ) {
+            dismiss_if_opened(opened_by_us);
+            return action_error(&message);
+        }
+        chosen.push(label);
+    }
+
+    json!({ "selected": chosen })
 }
 
-fn run_screenshot(bridge: &AutomationBridge) -> Value {
-    match bridge.live_driver().capture_png() {
+fn find_matching_option<'a>(options: &'a [RefTarget], wanted: &str) -> Option<&'a RefTarget> {
+    if let Some(exact) = options
+        .iter()
+        .find(|opt| opt.name == wanted || (!opt.value.is_empty() && opt.value == wanted))
+    {
+        return Some(exact);
+    }
+    let needle = normalize(wanted);
+    options.iter().find(|opt| {
+        normalize(&opt.name) == needle || (!opt.value.is_empty() && normalize(&opt.value) == needle)
+    })
+}
+
+fn run_screenshot(
+    bridge: &AutomationBridge,
+    expires: Instant,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Value {
+    match bridge.live_driver().capture_png(expires, cancelled) {
         Ok(png) => {
+            if png.len() > rune_theme_codenomad::automation::SCREENSHOT_BYTES {
+                return action_error(&format!(
+                    "Screenshot exceeds {} byte limit",
+                    rune_theme_codenomad::automation::SCREENSHOT_BYTES
+                ));
+            }
             use base64::Engine as _;
             let encoded = base64::engine::general_purpose::STANDARD.encode(png);
             json!({
@@ -552,23 +767,39 @@ fn focus_ref(
     expires: Instant,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), Value> {
-    let Some(key) = target.key.clone() else {
-        return Err(action_error(
-            "Target element has no Rune key and cannot be focused programmatically; Rune live pointer injection is not yet exposed by the window runtime",
-        ));
-    };
-    if target.key_ambiguous {
-        return Err(action_error(&format!(
-            "Target element shares Rune key {} with another element in the page and cannot be focused unambiguously; Rune live pointer injection is not yet exposed by the window runtime",
-            Value::from(key.as_str())
-        )));
-    }
     if !target.focusable {
         return Err(action_error("Target element is not focusable"));
     }
     if target.disabled {
         return Err(action_error("Target element is disabled"));
     }
+
+    let Some(key) = target.key.clone().filter(|_| !target.key_ambiguous) else {
+        // Element is unkeyed or shares a duplicate key: focus via a real left-click at its
+        // visible unoccluded centre through the live Rune driver.
+        return bridge
+            .live_driver()
+            .inject_pointer(
+                &PointerAction::Click {
+                    target: target.clone(),
+                    right_button: false,
+                },
+                expires,
+                cancelled,
+            )
+            .map_err(|message| {
+                if let Some(ref dup_key) = target.key
+                    && target.key_ambiguous
+                {
+                    action_error(&format!(
+                        "Target element shares Rune key {} with another element in the page and could not be focused via live pointer ({message})",
+                        Value::from(dup_key.as_str())
+                    ))
+                } else {
+                    action_error(&message)
+                }
+            });
+    };
 
     let _demand = bridge.hold_inspect_demand();
     let focus_key = key.clone();

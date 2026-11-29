@@ -5,6 +5,10 @@ pub mod action_menu;
 pub mod action_menu_scene;
 pub mod ansi;
 pub mod attachment;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod automation;
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+pub mod automation_scene;
 pub mod catalogue;
 pub mod clipboard;
 pub mod composer;
