@@ -554,8 +554,7 @@ async fn read_state(State(app): State<Shared>, Query(query): Query<Vec<(String, 
     Ok(Json(remote_project_history::OrderedStateOwner(&doc, &order)).into_response())
 }
 async fn patch_state(State(app): State<Shared>, request: axum::extract::Request) -> Result<Response, Error> {
-    let allow_profiles = crate::previews::backend::enabled(&app)
-        && crate::auth::tls::https_only(&request).is_none()
+    let allow_profiles = crate::auth::tls::https_only(&request).is_none()
         && request.extensions().get::<crate::auth::Principal>().is_some_and(|p| !p.0.is_cancelled());
     let (head, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 1024 * 1024)

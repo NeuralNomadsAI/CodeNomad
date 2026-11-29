@@ -598,7 +598,7 @@ async fn probe(State(app): State<Shared>, request: Request) -> Response {
             "skipTlsVerify": skip,
             "requiresAuth": false,
             "authenticated": false,
-            "errorCode": "incompatible"
+            "errorCode": "invalid_server"
         }))
         .into_response();
     };
@@ -610,7 +610,7 @@ async fn probe(State(app): State<Shared>, request: Request) -> Response {
             "skipTlsVerify": skip,
             "requiresAuth": false,
             "authenticated": false,
-            "errorCode": "incompatible"
+            "errorCode": "invalid_server"
         }))
         .into_response();
     };

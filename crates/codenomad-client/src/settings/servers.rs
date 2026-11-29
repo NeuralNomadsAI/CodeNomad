@@ -80,6 +80,7 @@ impl ServerError {
             Some("pairing_rate_limited") => Self::PairingRateLimited,
             Some("pairing_unavailable") => Self::PairingUnavailable,
             Some("in_use") => Self::InUse,
+            Some("invalid_server") => Self::Unreachable,
             _ => Self::Unreachable,
         }
     }
@@ -495,9 +496,9 @@ mod tests {
                     "name": "Studio",
                     "baseUrl": "https://studio.local:9899",
                     "skipTlsVerify": true,
-                    "createdAt": 1000,
-                    "updatedAt": 2000,
-                    "lastConnectedAt": 3000
+                    "createdAt": "2026-11-29T01:00:00.000Z",
+                    "updatedAt": "2026-11-29T02:00:00.000Z",
+                    "lastConnectedAt": "2026-11-29T03:00:00.000Z"
                 },
                 { "id": "", "name": "Bad", "baseUrl": "https://bad.local" },
                 { "id": "srv-2", "name": "SSH", "baseUrl": "http://127.0.0.1:9899", "ssh": { "host": "studio" } }
@@ -507,8 +508,14 @@ mod tests {
         assert_eq!(profiles.len(), 2);
         assert_eq!(profiles[0].id, "srv-1");
         assert!(profiles[0].skip_tls_verify);
-        assert_eq!(profiles[0].extra.get("createdAt"), Some(&json!(1000)));
-        assert_eq!(profiles[0].extra.get("lastConnectedAt"), Some(&json!(3000)));
+        assert_eq!(
+            profiles[0].extra.get("createdAt"),
+            Some(&json!("2026-11-29T01:00:00.000Z"))
+        );
+        assert_eq!(
+            profiles[0].extra.get("lastConnectedAt"),
+            Some(&json!("2026-11-29T03:00:00.000Z"))
+        );
         assert_eq!(profiles[1].ssh.as_ref().unwrap().host, "studio");
     }
 }

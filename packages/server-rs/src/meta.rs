@@ -334,6 +334,24 @@ mod tests {
             .unwrap();
         assert_eq!(forget_ok.status(), reqwest::StatusCode::OK);
 
+        // Confirm local remoteServers state patch works on default config (matching meta.serversManageable == true).
+        let save_ok = client
+            .patch(format!("{base}/api/storage/state/ui"))
+            .json(&json!({
+                "remoteServers": [{
+                    "id": "srv_local_test",
+                    "name": "Local Test",
+                    "baseUrl": base,
+                    "skipTlsVerify": false,
+                    "createdAt": "2026-11-29T00:00:00.000Z",
+                    "updatedAt": "2026-11-29T00:00:00.000Z"
+                }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_ok.status(), reqwest::StatusCode::OK);
+
         // Confirm unported live speech route hits the sentinel fallback (explaining why `speech` is undeclared).
         let live_speech = client.post(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
         assert_eq!(live_speech.status(), reqwest::StatusCode::IM_A_TEAPOT);
@@ -387,6 +405,7 @@ mod tests {
         };
         let router = Router::new()
             .merge(routes())
+            .merge(crate::settings::routes())
             .merge(crate::previews::routes())
             .layer(axum::Extension(channel))
             .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
@@ -418,6 +437,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ssh_resp.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let save_tls_denied = client
+            .patch(format!("{base}/api/storage/state/ui"))
+            .json(&json!({ "remoteServers": [] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_tls_denied.status(), reqwest::StatusCode::NOT_IMPLEMENTED);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

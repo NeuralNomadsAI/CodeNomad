@@ -329,10 +329,11 @@ impl Servers {
                         .map(|s| s.id.clone())
                         .unwrap_or_else(|| id.clone());
                     saved_id = target_id.clone();
-                    let extra = current
+                    let mut extra = current
                         .as_ref()
                         .map(|s| s.extra.clone())
                         .unwrap_or(existing_extra);
+                    stamp_profile_timestamps(&mut extra, &current_iso_timestamp());
                     let final_name = current
                         .as_ref()
                         .map(|s| s.name.clone())
@@ -568,10 +569,11 @@ impl Servers {
                         .map(|s| s.id.clone())
                         .unwrap_or_else(|| id.clone());
                     saved_id = target_id.clone();
-                    let extra = current
+                    let mut extra = current
                         .as_ref()
                         .map(|s| s.extra.clone())
                         .unwrap_or(existing_extra);
+                    stamp_profile_timestamps(&mut extra, &current_iso_timestamp());
                     let profile = RemoteServerProfile {
                         id: target_id,
                         name,
@@ -1088,17 +1090,66 @@ fn current_epoch_ms() -> u64 {
     }
 }
 
+fn epoch_ms_to_iso8601(ms: u64) -> String {
+    let secs = ms / 1000;
+    let millis = ms % 1000;
+    let days = (secs / 86_400) as i64;
+    let sod = secs % 86_400;
+    let hour = sod / 3600;
+    let minute = (sod % 3600) / 60;
+    let second = sod % 60;
+    // Howard Hinnant's civil-from-days algorithm (UTC proleptic Gregorian).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+fn current_iso_timestamp() -> String {
+    epoch_ms_to_iso8601(current_epoch_ms())
+}
+
+fn stamp_profile_timestamps(extra: &mut serde_json::Map<String, serde_json::Value>, now_iso: &str) {
+    if !extra.get("createdAt").is_some_and(|v| v.is_string()) {
+        extra.insert("createdAt".to_owned(), serde_json::json!(now_iso));
+    }
+    extra.insert("updatedAt".to_owned(), serde_json::json!(now_iso));
+}
+
 async fn mark_last_connected(
     backend: &crate::backend::Backend,
     id: &str,
 ) -> Result<serde_json::Value, ServerError> {
-    let now = current_epoch_ms();
+    let now_iso = current_iso_timestamp();
     servers::mutate_profiles(backend, |profiles| {
         if let Some(slot) = profiles.iter_mut().find(|s| s.id == id) {
             slot.extra
-                .insert("lastConnectedAt".to_owned(), serde_json::json!(now));
+                .insert("lastConnectedAt".to_owned(), serde_json::json!(now_iso));
+            slot.extra
+                .insert("updatedAt".to_owned(), serde_json::json!(now_iso));
         }
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::epoch_ms_to_iso8601;
+
+    #[test]
+    fn formats_iso8601_utc_timestamps() {
+        assert_eq!(epoch_ms_to_iso8601(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            epoch_ms_to_iso8601(1_795_917_600_123),
+            "2026-11-29T02:00:00.123Z"
+        );
+    }
 }

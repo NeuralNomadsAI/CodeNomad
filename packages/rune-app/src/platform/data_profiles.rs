@@ -125,10 +125,14 @@ fn current_profile_key() -> (String, bool) {
     }
 }
 
+const TAURI_IDENTIFIER: &str = "ai.neuralnomads.codenomad.client";
+const TAURI_SCOPE_PREFIX: &str = "ai.neuralnomads.codenomad.client.scope.s";
+
 #[derive(Clone, Debug)]
 struct Roots {
     electron_base: PathBuf,
     webview_root: PathBuf,
+    tauri_data_parent: PathBuf,
 }
 
 fn desktop_roots() -> Option<Roots> {
@@ -142,6 +146,7 @@ fn desktop_roots() -> Option<Roots> {
         Some(Roots {
             electron_base: appdata.join("CodeNomad"),
             webview_root: local.join("ai.neuralnomads.codenomad.client-v2"),
+            tauri_data_parent: appdata,
         })
     }
     #[cfg(target_os = "macos")]
@@ -154,6 +159,7 @@ fn desktop_roots() -> Option<Roots> {
         Some(Roots {
             electron_base: app_support.join("CodeNomad"),
             webview_root: app_support.join("ai.neuralnomads.codenomad.client-v2"),
+            tauri_data_parent: app_support,
         })
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -173,6 +179,7 @@ fn desktop_roots() -> Option<Roots> {
         Some(Roots {
             electron_base: config_dir.join("CodeNomad"),
             webview_root: data_dir.join("ai.neuralnomads.codenomad.client-v2"),
+            tauri_data_parent: data_dir,
         })
     }
 }
@@ -309,28 +316,35 @@ fn dir_in_use(dir: &Path) -> ProfileStatus {
             return status;
         }
     }
-    // Cross-host election locks (`election/primary.owner.json/owner.json`, `election/participant.*.json`).
-    let election = dir.join("election");
-    status = combine_status(
-        status,
-        probe_lock_presence(&election.join("primary.owner.json").join("owner.json")),
-    );
-    match fs::read_dir(&election) {
-        Ok(entries) => {
-            for entry in entries {
-                let Ok(entry) = entry else {
-                    status = combine_status(status, ProfileStatus::Unknown);
-                    continue;
-                };
-                let name = entry.file_name();
-                let name_str = name.to_string_lossy();
-                if name_str.starts_with("participant.") && name_str.ends_with(".json") {
-                    return ProfileStatus::InUse;
+    // Cross-host election locks (`client-state/election/` and `election/`).
+    for election in [
+        dir.join("client-state").join("election"),
+        dir.join("election"),
+    ] {
+        status = combine_status(
+            status,
+            probe_lock_presence(&election.join("primary.owner.json").join("owner.json")),
+        );
+        if status == ProfileStatus::InUse {
+            return status;
+        }
+        match fs::read_dir(&election) {
+            Ok(entries) => {
+                for entry in entries {
+                    let Ok(entry) = entry else {
+                        status = combine_status(status, ProfileStatus::Unknown);
+                        continue;
+                    };
+                    let name = entry.file_name();
+                    let name_str = name.to_string_lossy();
+                    if name_str.starts_with("participant.") && name_str.ends_with(".json") {
+                        return ProfileStatus::InUse;
+                    }
                 }
             }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => status = combine_status(status, ProfileStatus::Unknown),
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => status = combine_status(status, ProfileStatus::Unknown),
     }
     // Electron/Tauri running markers in the profile directory.
     let entries = match fs::read_dir(dir) {
@@ -356,8 +370,8 @@ fn dir_in_use(dir: &Path) -> ProfileStatus {
 }
 
 /// Parse a canonical `scopes/<key>-<16 hex>` directory name per `DESKTOP_DATA_PROFILES.md`.
-/// Unrecognized directories (e.g. `scopes/backup`) return `None` so they are never listed or deleted.
-fn parse_scope_dir_name(name: &str) -> Option<&str> {
+/// Returns `(key, suffix_hex)`. Unrecognized directories (e.g. `scopes/backup`) return `None`.
+fn parse_scope_dir_parts(name: &str) -> Option<(&str, &str)> {
     if name.len() <= 17
         || name.starts_with('.')
         || name.contains(['/', '\\', ':', '\0'])
@@ -374,7 +388,20 @@ fn parse_scope_dir_name(name: &str) -> Option<&str> {
     if key.is_empty() || key == "." || key == ".." {
         return None;
     }
-    Some(key)
+    Some((key, &name[split + 1..]))
+}
+
+fn parse_scope_dir_name(name: &str) -> Option<&str> {
+    parse_scope_dir_parts(name).map(|(key, _)| key)
+}
+
+fn tauri_scope_lock_dir(roots: &Roots, dir_name: &str) -> Option<PathBuf> {
+    let (_, suffix) = parse_scope_dir_parts(dir_name)?;
+    Some(
+        roots
+            .tauri_data_parent
+            .join(format!("{TAURI_SCOPE_PREFIX}{suffix}")),
+    )
 }
 
 fn scope_key_from_dir_name(name: &str) -> String {
@@ -494,6 +521,11 @@ fn list_in_roots(roots: &Roots, current_key: &str, pinned: bool) -> ProfileListi
                 _ => {}
             }
         }
+        // Also probe the Tauri per-scope data directory (`ai.neuralnomads.codenomad.client.scope.s<hash>`)
+        // so an open macOS/Linux Tauri WebKit profile is never reported Available (B1).
+        if let Some(tauri_dir) = tauri_scope_lock_dir(roots, &dir_name) {
+            status = combine_status(status, dir_in_use(&tauri_dir));
+        }
         if key == current_key {
             current_size = current_size.saturating_add(size_bytes);
             current_complete &= size_complete;
@@ -525,8 +557,11 @@ fn list_in_roots(roots: &Roots, current_key: &str, pinned: bool) -> ProfileListi
     {
         let (sz, comp, cr, lu) = measure_dir_excluding(&roots.webview_root, Some("scopes"));
         let status = combine_status(
-            dir_in_use(&roots.electron_base),
-            dir_in_use(&roots.webview_root),
+            combine_status(
+                dir_in_use(&roots.electron_base),
+                dir_in_use(&roots.webview_root),
+            ),
+            dir_in_use(&roots.tauri_data_parent.join(TAURI_IDENTIFIER)),
         );
         others.push(OtherProfileInfo {
             id: "default".to_owned(),
@@ -628,6 +663,12 @@ fn delete_in_roots(roots: &Roots, current_key: &str, id: &str) -> DeleteOutcome 
     if existing.is_empty() {
         return DeleteOutcome::Missing;
     }
+    let tauri_lock = tauri_scope_lock_dir(roots, dir_name);
+    if let Some(tauri_dir) = &tauri_lock
+        && dir_in_use(tauri_dir) != ProfileStatus::Available
+    {
+        return DeleteOutcome::InUse;
+    }
     for (_, _, path) in &existing {
         if dir_in_use(path) != ProfileStatus::Available {
             return DeleteOutcome::InUse;
@@ -638,7 +679,11 @@ fn delete_in_roots(roots: &Roots, current_key: &str, id: &str) -> DeleteOutcome 
         if !non_linked_dir(&base) || !non_linked_dir(&scopes) || !non_linked_dir(&path) {
             return DeleteOutcome::Failed;
         }
-        if dir_in_use(&path) != ProfileStatus::Available {
+        if dir_in_use(&path) != ProfileStatus::Available
+            || tauri_lock
+                .as_ref()
+                .is_some_and(|dir| dir_in_use(dir) != ProfileStatus::Available)
+        {
             return DeleteOutcome::InUse;
         }
         if fs::remove_dir_all(&path).is_err() {
@@ -725,6 +770,7 @@ mod tests {
         let roots = Roots {
             electron_base: root.join("electron"),
             webview_root: root.join("webview"),
+            tauri_data_parent: root.join("tauri-data"),
         };
         let dev_dir = roots.electron_base.join("scopes/dev-0123456789abcdef");
         let qa_dir = roots.electron_base.join("scopes/qa-1122334455667788");
@@ -771,6 +817,43 @@ mod tests {
             delete_in_roots(&roots, "dev", "scope:wv-0011223344556677"),
             DeleteOutcome::InUse
         );
+
+        // Electron `client-state/election` participant marker must block deletion (B1).
+        let election_dir = roots
+            .electron_base
+            .join("scopes/el-1234567890abcdef/client-state/election");
+        fs::create_dir_all(&election_dir).unwrap();
+        fs::write(election_dir.join("participant.1.json"), b"{}").unwrap();
+        assert_eq!(
+            delete_in_roots(&roots, "dev", "scope:el-1234567890abcdef"),
+            DeleteOutcome::InUse
+        );
+
+        // Tauri per-scope lock directory (`ai.neuralnomads.codenomad.client.scope.s<hash>`)
+        // must mark the profile InUse and refuse deletion even when Electron/WebView dirs are clean (B1).
+        let tauri_scope_electron = roots.electron_base.join("scopes/mac-aabbccddeeff0011");
+        let tauri_lock_dir = roots
+            .tauri_data_parent
+            .join("ai.neuralnomads.codenomad.client.scope.saabbccddeeff0011");
+        fs::create_dir_all(&tauri_scope_electron).unwrap();
+        fs::create_dir_all(&tauri_lock_dir).unwrap();
+        fs::write(
+            tauri_lock_dir.join("client-state.running.99.host.lock"),
+            b"",
+        )
+        .unwrap();
+        let listed_tauri = list_in_roots(&roots, "dev", true);
+        let mac_entry = listed_tauri
+            .profiles
+            .iter()
+            .find(|p| p.id == "scope:mac-aabbccddeeff0011")
+            .expect("mac scope listed");
+        assert_eq!(mac_entry.status, ProfileStatus::InUse);
+        assert_eq!(
+            delete_in_roots(&roots, "dev", "scope:mac-aabbccddeeff0011"),
+            DeleteOutcome::InUse
+        );
+        assert!(tauri_scope_electron.exists());
 
         // Unrecognized directories inside scopes/ must be ignored on list and refused on delete (M4).
         let backup_dir = roots.electron_base.join("scopes/backup");
