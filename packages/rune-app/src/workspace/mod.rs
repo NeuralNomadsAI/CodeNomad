@@ -5,6 +5,7 @@ pub(crate) mod memory_budget;
 mod memory_budget_tests;
 pub(crate) mod opening;
 pub(crate) mod outlines;
+pub(crate) mod panel_layout;
 mod persistence;
 mod save_snapshot;
 mod snapshot_budget;
@@ -76,7 +77,7 @@ const MAX_DRAFT: usize = 32 * 1024;
 const MAX_STRINGS: usize = 96 * 1024;
 pub(super) const MAX_PROJECT_NAME: usize = 4096;
 pub(crate) const MAX_PANEL_WIDTH: u16 = 16_384;
-const PANEL_WIDTH_KEYS: [&str; 2] = [
+pub(crate) const PANEL_WIDTH_KEYS: [&str; 2] = [
     "opencode-session-sidebar-width-v8",
     "opencode-session-right-drawer-width-v1",
 ];

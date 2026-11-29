@@ -110,6 +110,21 @@ impl Backend {
         Ok(())
     }
 
+    pub async fn compact_session(&self) -> Result<()> {
+        let response = self
+            .client
+            .post(format!("{}/compact", self.action_session()?))
+            .timeout(DEADLINE)
+            .json(&json!({}))
+            .send()
+            .await?
+            .error_for_status()?;
+        if !response.status().is_success() {
+            return Err("unexpected compact receipt".into());
+        }
+        Ok(())
+    }
+
     pub async fn fork_after_message(&self, message: &str, cancel: &Receiver<()>) -> Result<String> {
         if !valid_id(message) {
             return Err("invalid message action target".into());

@@ -19,10 +19,14 @@ pub fn toggle_file_wrap(s: &mut State) {
 }
 
 pub fn panel_width(s: &mut State, index: usize, width: u16) {
+    #[cfg(target_arch = "wasm32")]
+    super::super::panel_layout::save_browser(index, width);
     if let Some(ui) = &mut s.workspace
         && ui.panel_widths[index] != Some(width)
     {
         ui.panel_widths[index] = Some(width);
+        ui.persistence
+            .save_panel_widths(ui.panel_widths, s.wake.clone());
         ui.changed();
     }
 }

@@ -1,6 +1,7 @@
 use super::{
-    CLOSE_KEY, FIELD, blocked_by_higher_modal, close, commands::Category, execute_by_id,
-    handle_key, is_open, item_key, resolved_selection, toggle, visible_commands,
+    CLOSE_KEY, FIELD, actions, blocked_by_higher_modal, close, commands::Category, execute_by_id,
+    handle_key, item_key, palette_open, prune_confirm_open, resolved_selection, toggle,
+    visible_commands,
 };
 use crate::{
     State,
@@ -20,14 +21,20 @@ pub(crate) fn trigger(s: &State, touch: bool) -> El {
     theme::trigger(
         label,
         help,
-        is_open(s),
+        palette_open(s),
         touch,
         screen::action_tx(&s.input_scope, toggle),
     )
 }
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
-    if !is_open(s) || blocked_by_higher_modal(s) {
+    if blocked_by_higher_modal(s) {
+        return None;
+    }
+    if prune_confirm_open(s) {
+        return actions::prune_confirm_overlay(s);
+    }
+    if !palette_open(s) {
         return None;
     }
     let palette = &s.command_palette;

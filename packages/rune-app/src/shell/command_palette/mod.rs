@@ -1,4 +1,7 @@
+mod actions;
 mod commands;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod p0_tests;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -7,6 +10,7 @@ use crate::{State, components::window_close_button::WindowCloseState, settings};
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::shell::command_palette as theme;
 
+pub(crate) use actions::{run_compact, run_redo, run_remove_technical_parts, run_undo};
 pub(crate) use view::{overlay, trigger};
 
 const FIELD: &str = "command-palette-query";
@@ -28,6 +32,7 @@ pub(crate) struct Palette {
     return_focus: Option<String>,
     viewport: (f32, f32),
     close_control: WindowCloseState,
+    actions: actions::Host,
 }
 
 impl Palette {
@@ -40,6 +45,7 @@ impl Palette {
         self.last_pointer_pos = None;
         self.return_focus = None;
         self.close_control = WindowCloseState::default();
+        self.actions.dismiss_confirm();
     }
 
     #[cfg(test)]
@@ -49,7 +55,7 @@ impl Palette {
     }
 }
 
-pub(crate) fn is_open(s: &State) -> bool {
+pub(super) fn palette_open(s: &State) -> bool {
     s.command_palette.open
         && s.command_palette
             .scope
@@ -57,8 +63,24 @@ pub(crate) fn is_open(s: &State) -> bool {
             .is_some_and(|scope| s.current_scope(scope))
 }
 
+pub(super) fn prune_confirm_open(s: &State) -> bool {
+    s.command_palette
+        .actions
+        .prune_confirm
+        .as_ref()
+        .is_some_and(|c| s.current_scope(&c.scope))
+}
+
+pub(crate) fn is_open(s: &State) -> bool {
+    palette_open(s) || prune_confirm_open(s)
+}
+
 pub(crate) fn is_composing(s: &State) -> bool {
-    is_open(s) && s.command_palette.query.is_composing()
+    palette_open(s) && s.command_palette.query.is_composing()
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    actions::poll(s, tx)
 }
 
 pub(crate) fn measure(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut Tx) -> bool {
@@ -124,7 +146,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
-    if !is_open(s) {
+    if !palette_open(s) {
         return;
     }
     let target = take_closed_state(s);
@@ -133,7 +155,7 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
-    if is_open(s) {
+    if palette_open(s) {
         close(s, tx);
     } else {
         open(s, tx);
@@ -214,62 +236,7 @@ fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
     }
 }
 
-pub(super) fn execute_by_id(s: &mut State, id: &'static str, tx: &mut Tx) -> bool {
-    let items = visible_commands(s);
-    let Some(item) = items.into_iter().find(|item| item.id == id) else {
-        return false;
-    };
-    if item.disabled {
-        return false;
-    }
-    let target = take_closed_state(s);
-    if item.id == "rename-instance" {
-        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::tab_rename::open_active_with_return_focus(s, return_target, tx) {
-            restore_focus(target, tx);
-        }
-    } else if item.id == "cleanup-blank-sessions" {
-        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::blank_cleanup::open_confirm(s, return_target, tx) {
-            restore_focus(target, tx);
-        }
-    } else if item.id == "browse-directories"
-        || (item.id == "browse-folder" && !crate::platform::folder_picker_available())
-    {
-        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::directory_browser::open_with_return_focus(s, None, return_target, tx) {
-            restore_focus(target, tx);
-        }
-    } else if item.id == "recent-tabs" {
-        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::new_instance_launcher::open_with_return_focus(s, return_target, tx) {
-            restore_focus(target, tx);
-        }
-    } else if item.id == "close-instance" {
-        let return_target = target.clone();
-        restore_focus(target, tx);
-        super::temporary::set_pending_return_focus(s, return_target);
-        commands::execute(s, item.id, tx);
-        super::temporary::clear_pending_return_focus(s);
-    } else {
-        restore_focus(target, tx);
-        commands::execute(s, item.id, tx);
-    }
-    tx.instant();
-    true
-}
-
-fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
-    let items = visible_commands(s);
-    let Some(index) = resolved_selection(&items, s.command_palette.selected_id) else {
-        return false;
-    };
-    let item = &items[index];
-    if item.disabled {
-        return false;
-    }
-    let id = item.id;
-    let target = take_closed_state(s);
+fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &mut Tx) {
     if id == "rename-instance" {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         if !super::tab_rename::open_active_with_return_focus(s, return_target, tx) {
@@ -278,6 +245,29 @@ fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
     } else if id == "cleanup-blank-sessions" {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         if !super::blank_cleanup::open_confirm(s, return_target, tx) {
+            restore_focus(target, tx);
+        }
+    } else if id == "create-worktree" {
+        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
+        if !super::worktree_dialogs::open_create(s, return_target, tx) {
+            restore_focus(target, tx);
+        }
+    } else if id == "delete-worktree" {
+        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
+        if !super::worktree_dialogs::open_delete(s, None, return_target, tx) {
+            restore_focus(target, tx);
+        }
+    } else if id == "remove-session-tools-and-reasoning" {
+        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
+        actions::run_remove_technical_parts(s, return_target, tx);
+        if !s.command_palette.actions.busy() && !prune_confirm_open(s) {
+            restore_focus(target, tx);
+        }
+    } else if matches!(
+        id,
+        "open-agent-selector" | "open-model-selector" | "open-variant-selector"
+    ) {
+        if !super::shortcuts::open_model_or_agent_selector(s, tx) {
             restore_focus(target, tx);
         }
     } else if id == "browse-directories"
@@ -303,6 +293,33 @@ fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
         commands::execute(s, id, tx);
     }
     tx.instant();
+}
+
+pub(super) fn execute_by_id(s: &mut State, id: &'static str, tx: &mut Tx) -> bool {
+    let items = visible_commands(s);
+    let Some(item) = items.into_iter().find(|item| item.id == id) else {
+        return false;
+    };
+    if item.disabled {
+        return false;
+    }
+    let target = take_closed_state(s);
+    dispatch_item(s, item.id, target, tx);
+    true
+}
+
+fn execute_selected(s: &mut State, tx: &mut Tx) -> bool {
+    let items = visible_commands(s);
+    let Some(index) = resolved_selection(&items, s.command_palette.selected_id) else {
+        return false;
+    };
+    let item = &items[index];
+    if item.disabled {
+        return false;
+    }
+    let id = item.id;
+    let target = take_closed_state(s);
+    dispatch_item(s, id, target, tx);
     true
 }
 
@@ -316,6 +333,15 @@ fn is_plain_text_key(event: &KeyEvent) -> bool {
 
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !is_open(s) || is_composing(s) || blocked_by_higher_modal(s) {
+        return false;
+    }
+    if prune_confirm_open(s) {
+        if event.key == Key::Escape && event.mods == Mods::default() {
+            if !tx.key_repeat() {
+                actions::cancel_prune(s, tx);
+            }
+            return true;
+        }
         return false;
     }
     if event.key == Key::Escape && event.mods == Mods::default() {

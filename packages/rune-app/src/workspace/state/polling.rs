@@ -12,7 +12,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     ui.clock = now;
     let loading = ui.persistence.loading;
-    if let Some((saved, drafts)) = ui.persistence.poll_load() {
+    let mut changed = false;
+    if let Some((saved, restored_widths, drafts)) = ui.persistence.poll_load() {
         ui.persistence.file_draft_read_error = match drafts {
             Ok(Some(bytes)) => !s.documents.hydrate_file_drafts(&bytes),
             Ok(None) => false,
@@ -22,9 +23,11 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             .block_file_draft_updates(ui.persistence.file_draft_read_error);
         if let Some(saved) = saved {
             ui.hydrate(saved);
-            s.shell.restore_widths(ui.panel_widths);
             s.shell.file_wrap = ui.file_wrap.unwrap_or(false);
         }
+        let widths = super::super::panel_layout::merge_widths(ui.panel_widths, restored_widths);
+        ui.panel_widths = widths;
+        changed |= s.shell.restore_widths(widths);
     }
     #[cfg(not(target_arch = "wasm32"))]
     let booting = s
@@ -43,11 +46,18 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if became_ready && !booting {
         ui.ready = true;
         #[cfg(target_arch = "wasm32")]
-        if let Some(wrap) = platform::storage::browser_file_wrap() {
-            s.shell.file_wrap = wrap;
+        {
+            if let Some(wrap) = platform::storage::browser_file_wrap() {
+                s.shell.file_wrap = wrap;
+            }
+            let browser_widths = super::super::panel_layout::load_browser();
+            let widths = super::super::panel_layout::merge_widths(ui.panel_widths, browser_widths);
+            ui.panel_widths = widths;
+            changed |= s.shell.restore_widths(widths);
         }
     }
-    let mut changed = ui.persistence.poll_file_draft_retry(&s.documents);
+    ui.persistence.poll_panel_widths(s.wake.clone());
+    changed |= ui.persistence.poll_file_draft_retry(&s.documents);
     #[cfg(target_arch = "wasm32")]
     platform::pairing::set_defer_checks(s, true);
     let (cached_changed, deleted_by_tab) = poll_cached(s, &mut ui, Some(now), tx);

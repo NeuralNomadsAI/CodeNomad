@@ -1,10 +1,11 @@
+use super::actions;
 use crate::{
     State, launcher,
     platform::workspace_open::{Editor, WorkspaceTarget},
     settings,
     shell::{
         directory_browser, launcher_replaces_project, new_instance_launcher, notifications,
-        shortcuts, sidebar, tab_rename, temporary, workspace_open,
+        shortcuts, sidebar, tab_rename, temporary, workspace_open, worktree_dialogs,
     },
     strings::{locale, t},
     workspace,
@@ -17,14 +18,16 @@ use std::borrow::Cow;
 pub(super) enum Category {
     Instance,
     Session,
+    AgentModel,
     InputFocus,
     System,
 }
 
 impl Category {
-    pub(super) const ORDER: [Self; 4] = [
+    pub(super) const ORDER: [Self; 5] = [
         Self::Instance,
         Self::Session,
+        Self::AgentModel,
         Self::InputFocus,
         Self::System,
     ];
@@ -33,6 +36,7 @@ impl Category {
         t(match self {
             Self::Instance => "commandPalette.category.instance",
             Self::Session => "commandPalette.category.session",
+            Self::AgentModel => "commandPalette.category.agentModel",
             Self::InputFocus => "commandPalette.category.inputFocus",
             Self::System => "commandPalette.category.system",
         })
@@ -349,6 +353,118 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
+    if session_open {
+        let has_user_messages = s.messages.iter().any(|m| m.role == "user");
+        items.push(static_item(
+            "user-message-prev",
+            t("commands.previousUserMessage.label"),
+            None,
+            t("commands.previousUserMessage.keywords"),
+            Category::Session,
+            Some("user-message-prev"),
+            !has_user_messages,
+        ));
+        items.push(static_item(
+            "user-message-next",
+            t("commands.nextUserMessage.label"),
+            None,
+            t("commands.nextUserMessage.keywords"),
+            Category::Session,
+            Some("user-message-next"),
+            !has_user_messages,
+        ));
+        items.push(CommandItem {
+            id: "compact",
+            label: Cow::Borrowed(t("commands.compactSession.label")),
+            description: Some(Cow::Borrowed(t("commands.compactSession.description"))),
+            keywords: Cow::Owned(format!(
+                "/compact,{}",
+                t("commands.compactSession.keywords")
+            )),
+            category: Category::Session,
+            shortcut_id: Some("compact"),
+            disabled: !actions::can_compact(s),
+        });
+        items.push(static_item(
+            "remove-session-tools-and-reasoning",
+            t("commands.removeSessionTechnicalParts.label"),
+            Some(t("commands.removeSessionTechnicalParts.description")),
+            t("commands.removeSessionTechnicalParts.keywords"),
+            Category::Session,
+            Some("remove-session-tools-and-reasoning"),
+            !actions::can_prune(s),
+        ));
+        items.push(CommandItem {
+            id: "undo",
+            label: Cow::Borrowed(t("commands.undoLastMessage.label")),
+            description: Some(Cow::Borrowed(t("commands.undoLastMessage.description"))),
+            keywords: Cow::Owned(format!("/undo,{}", t("commands.undoLastMessage.keywords"))),
+            category: Category::Session,
+            shortcut_id: Some("undo"),
+            disabled: !actions::can_undo(s),
+        });
+        items.push(CommandItem {
+            id: "redo",
+            label: Cow::Borrowed(t("commands.redoLastMessage.label")),
+            description: Some(Cow::Borrowed(t("commands.redoLastMessage.description"))),
+            keywords: Cow::Owned(format!("/redo,{}", t("commands.redoLastMessage.keywords"))),
+            category: Category::Session,
+            shortcut_id: Some("redo"),
+            disabled: !actions::can_redo(s),
+        });
+    }
+    if project_open {
+        items.push(static_item(
+            "create-worktree",
+            t("instanceShell.worktree.create.fromCurrentBranch"),
+            Some(t("instanceShell.worktree.create.description")),
+            "worktree, branch, create, new",
+            Category::Session,
+            None,
+            !worktree_dialogs::can_create(s),
+        ));
+        items.push(static_item(
+            "delete-worktree",
+            t("instanceShell.worktree.delete.action"),
+            Some(t("instanceShell.worktree.delete.description")),
+            "worktree, branch, delete, remove",
+            Category::Session,
+            None,
+            !worktree_dialogs::can_delete(s),
+        ));
+    }
+
+    // Agent & Model commands
+    if session_open {
+        let can_open_selector = s.agent.as_ref().is_some_and(|a| !a.busy);
+        items.push(static_item(
+            "open-agent-selector",
+            t("commands.openAgentSelector.label"),
+            None,
+            t("commands.openAgentSelector.keywords"),
+            Category::AgentModel,
+            Some("open-agent-selector"),
+            !can_open_selector,
+        ));
+        items.push(static_item(
+            "open-model-selector",
+            t("commands.openModelSelector.label"),
+            None,
+            t("commands.openModelSelector.keywords"),
+            Category::AgentModel,
+            Some("focus-model"),
+            !can_open_selector,
+        ));
+        items.push(static_item(
+            "open-variant-selector",
+            t("commands.selectModelVariant.label"),
+            Some(t("commands.selectModelVariant.description")),
+            t("commands.selectModelVariant.keywords"),
+            Category::AgentModel,
+            Some("focus-variant"),
+            !can_open_selector,
+        ));
+    }
 
     // Input & Focus commands
     if session_open {
@@ -404,6 +520,33 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
+    items.push(static_item(
+        "open-help",
+        t("commands.openHelp.label"),
+        Some(t("commands.openHelp.description")),
+        t("commands.openHelp.keywords"),
+        Category::System,
+        Some("open-help"),
+        false,
+    ));
+    items.push(static_item(
+        "open-sponsor",
+        t("commands.openSponsor.label"),
+        Some(t("commands.openSponsor.description")),
+        t("commands.openSponsor.keywords"),
+        Category::System,
+        Some("open-sponsor"),
+        false,
+    ));
+    items.push(static_item(
+        "open-about",
+        t("commands.openAbout.label"),
+        Some(t("commands.openAbout.description")),
+        t("commands.openAbout.keywords"),
+        Category::System,
+        Some("open-about"),
+        false,
+    ));
     if crate::platform::titlebar::available() {
         items.push(static_item(
             "toggle-fullscreen",
@@ -507,11 +650,35 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "next-session" => shortcuts::select_relative_session(s, true, tx),
         "previous-session" => shortcuts::select_relative_session(s, false, tx),
         "session-search" => crate::timeline::search::open(s, tx),
+        "user-message-prev" => {
+            crate::chat::reading::jump_user(s, true, tx);
+        }
+        "user-message-next" => {
+            crate::chat::reading::jump_user(s, false, tx);
+        }
+        "compact" => actions::run_compact(s, tx),
+        "remove-session-tools-and-reasoning" => {
+            actions::run_remove_technical_parts(s, None, tx);
+        }
+        "undo" => actions::run_undo(s, tx),
+        "redo" => actions::run_redo(s, tx),
+        "create-worktree" => {
+            let _ = worktree_dialogs::open_create(s, None, tx);
+        }
+        "delete-worktree" => {
+            let _ = worktree_dialogs::open_delete(s, None, None, tx);
+        }
+        "open-agent-selector" | "open-model-selector" | "open-variant-selector" => {
+            let _ = shortcuts::open_model_or_agent_selector(s, tx);
+        }
         "clear-input" => crate::composer::menu::clear(s, tx),
         "toggle-left-panel" => crate::shell::toggle_panel(s, 0, tx),
         "toggle-right-panel" => crate::shell::toggle_panel(s, 1, tx),
         "open-notifications" => notifications::open_history(s, tx),
         "open-settings" => settings::open_preferences(s),
+        "open-help" => shortcuts::open_help_home(s, tx),
+        "open-sponsor" => shortcuts::open_sponsor_page(s, tx),
+        "open-about" => shortcuts::open_about(s),
         "toggle-fullscreen" if crate::platform::titlebar::available() => {
             tx.toggle_full_screen();
         }

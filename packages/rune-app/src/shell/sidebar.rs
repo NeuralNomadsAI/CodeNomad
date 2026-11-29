@@ -1279,6 +1279,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             .child(items),
         crate::chat::reading::HOVER_SESSION_LIST,
     ))
+    .children(super::worktree_dialogs::sidebar_bar(s, touch))
     .children(open_menu_overlay)
 }
 

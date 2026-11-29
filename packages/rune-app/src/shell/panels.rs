@@ -30,6 +30,7 @@ pub struct Panels {
     resizing: Option<usize>,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
+    pub(crate) worktree_dialogs: Box<super::worktree_dialogs::Host>,
     #[cfg(target_arch = "wasm32")]
     orientation_watch: Option<super::web_orientation::Watch>,
     #[cfg(target_arch = "wasm32")]
@@ -59,6 +60,7 @@ impl Default for Panels {
             resizing: None,
             directory_browser: Box::default(),
             new_instance_launcher: Box::default(),
+            worktree_dialogs: Box::default(),
             #[cfg(target_arch = "wasm32")]
             orientation_watch: None,
             #[cfg(target_arch = "wasm32")]
@@ -75,13 +77,20 @@ impl Panels {
         self.width
     }
 
-    pub fn restore_widths(&mut self, widths: [Option<u16>; 2]) {
+    pub fn restore_widths(&mut self, widths: [Option<u16>; 2]) -> bool {
+        let mut changed = false;
         for (i, width) in widths.into_iter().enumerate() {
             if let Some(width) = width {
-                self.preferred[i] = f32::from(width);
+                let clamped = f32::from(width)
+                    .clamp(PANEL_MIN[i], f32::from(crate::workspace::MAX_PANEL_WIDTH));
+                if (self.preferred[i] - clamped).abs() >= 0.5 {
+                    self.preferred[i] = clamped;
+                    changed = true;
+                }
                 self.right_width_initialized |= i == 1;
             }
         }
+        changed
     }
     fn wanted(&self) -> [bool; 2] {
         let default = !self.portrait && !(self.touch && self.started_portrait);
@@ -342,6 +351,7 @@ impl Panels {
         self.resizing = None;
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
+        self.worktree_dialogs.dismiss();
     }
 
     pub fn dismiss_outside(s: &mut State, tx: &mut Tx) {

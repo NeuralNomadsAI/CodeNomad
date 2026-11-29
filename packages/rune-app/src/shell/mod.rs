@@ -18,6 +18,7 @@ pub(crate) mod temporary;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;
 pub(crate) mod workspace_open;
+pub(crate) mod worktree_dialogs;
 
 use crate::{Phase, Screen, State, components::button_tx, launcher_view, strings::t, workspace};
 use rune::{Cx, El, Tx, col, text};
@@ -213,6 +214,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     changed |= directory_browser::poll(s, tx);
     changed |= new_instance_launcher::poll(s, tx);
+    changed |= worktree_dialogs::poll(s, tx);
+    changed |= command_palette::poll(s, tx);
     changed
 }
 
@@ -273,6 +276,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || directory_browser::handle_key(s, event, tx)
         || new_instance_launcher::handle_key(s, event, tx)
         || session_actions::handle_key(s, event, tx)
+        || worktree_dialogs::handle_key(s, event, tx)
         || tab_rename::handle_key(s, event, tx)
         || command_palette::handle_key(s, event, tx)
     {

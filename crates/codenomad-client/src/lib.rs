@@ -46,6 +46,7 @@ pub mod timeline;
 pub mod transport;
 pub mod wire;
 pub mod workspaces_clone;
+pub mod worktrees;
 pub use async_channel::{Receiver, Sender, TryRecvError, bounded};
 
 /// Notify an owner's event loop after publishing data, without depending on its UI framework.
