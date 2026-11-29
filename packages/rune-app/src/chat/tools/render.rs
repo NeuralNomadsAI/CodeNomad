@@ -24,7 +24,28 @@ use rune_theme_codenomad::{
 };
 use std::sync::Arc;
 
-pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
+fn tool_header_focused(s: &State, key: &str) -> bool {
+    let Some(focused) = s.transcript_display.focused_key() else {
+        return false;
+    };
+    if let Some(rest) = focused.strip_prefix("toggle-") {
+        return rest == key || rest.strip_prefix(key) == Some("-tool_input");
+    }
+    if let Some(rest) = focused
+        .strip_prefix("goto-")
+        .or_else(|| focused.strip_prefix("background-"))
+        .or_else(|| focused.strip_prefix("header-input-"))
+        .or_else(|| focused.strip_prefix("delete-"))
+    {
+        return rest == key;
+    }
+    if let Some(rest) = focused.strip_prefix("copy-") {
+        return rest.strip_prefix(key) == Some("-output");
+    }
+    focused.strip_prefix(key) == Some("-wrap")
+}
+
+pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>, touch: bool) -> El {
     let key = tool_key(message, &tool.id);
     if matches!(
         tool.name.as_str(),
@@ -32,17 +53,18 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
     ) || task::is_task(tool)
         || !tool.pictures.is_empty()
     {
-        return render(s, message, tool, &key).key(key);
+        return render(s, message, tool, &key, touch).key(key);
     }
     if tool.name == "edit" {
         let mut parts = [""; 4];
         output(tool, &mut parts);
         if tool_diff::candidate(tool, parts[0]) {
             // DiffView has live selection, modes and a virtual list of its own.
-            return render(s, message, tool, &key).key(key);
+            return render(s, message, tool, &key, touch).key(key);
         }
     }
     let display = &s.transcript_display;
+    let reveal_actions = touch || tool_header_focused(s, &key);
     let patch_steps = is_patch(tool).then(|| {
         std::array::from_fn::<_, { tool_patch::FILE_LIMIT }, _>(|index| {
             display.steps(&format!("{key}-patch-{index}"))
@@ -59,10 +81,13 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
         std::rc::Rc::as_ptr(&s.input_scope) as usize,
         locale(),
         live_tick,
-        message_completed,
-        message_actions::has_backend(s),
-        message_actions::can_delete_parts(s),
-        display.search_revealed(&key),
+        (
+            message_completed,
+            reveal_actions,
+            message_actions::has_backend(s),
+            message_actions::can_delete_parts(s),
+            display.search_revealed(&key),
+        ),
         display
             .search_highlight
             .as_ref()
@@ -92,7 +117,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
             )
         }),
     );
-    markdown::hold_frame(key.clone(), stamp, || render(s, message, tool, &key)).key(key)
+    markdown::hold_frame(key.clone(), stamp, || render(s, message, tool, &key, touch)).key(key)
 }
 
 fn is_patch(tool: &Tool) -> bool {
@@ -164,13 +189,14 @@ pub(in crate::chat) fn match_hidden_by_inputs(
             ..query
         }),
         true,
+        false,
     );
     !claimed.get()
 }
 
-pub(super) fn render(s: &State, message: &str, tool: &Arc<Tool>, key: &str) -> El {
+pub(super) fn render(s: &State, message: &str, tool: &Arc<Tool>, key: &str, touch: bool) -> El {
     let mut budget = super::children::STEP_LIMIT * 3;
-    render_nested(s, message, tool, key, &[], &mut budget)
+    render_nested_with_touch(s, message, tool, key, &[], &mut budget, touch)
 }
 
 pub(super) fn render_nested(
@@ -180,13 +206,28 @@ pub(super) fn render_nested(
     key: &str,
     ancestors: &[&str],
     budget: &mut usize,
+    touch: bool,
+) -> El {
+    render_nested_with_touch(s, message, tool, key, ancestors, budget, touch)
+}
+
+fn render_nested_with_touch(
+    s: &State,
+    message: &str,
+    tool: &Arc<Tool>,
+    key: &str,
+    ancestors: &[&str],
+    budget: &mut usize,
+    touch: bool,
 ) -> El {
     let claimed = std::cell::Cell::new(false);
     let query = tool_query(s, message, tool).map(|query| Query {
         claimed: Some(&claimed),
         ..query
     });
-    render_body(s, message, tool, key, ancestors, budget, query, false)
+    render_body(
+        s, message, tool, key, ancestors, budget, query, false, touch,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -199,6 +240,7 @@ fn render_body(
     budget: &mut usize,
     query: Option<Query<'_>>,
     probe: bool,
+    touch: bool,
 ) -> El {
     let active = query.is_some_and(|q| q.active);
     let nested = !ancestors.is_empty() || message.starts_with("child:");
@@ -475,6 +517,7 @@ fn render_body(
             .key(format!("delete-{key}")),
         );
     }
+    let reveal_actions = touch || tool_header_focused(s, key);
     let header = transcript::tool_header(
         format!("toggle-{key}"),
         &tool_type,
@@ -482,6 +525,7 @@ fn render_body(
         expanded,
         status_el,
         header_actions,
+        reveal_actions,
         screen::action(&s.input_scope, move |s| {
             Display::set_expanded(s, &toggle, !expanded);
             if is_task && expanded {
@@ -541,6 +585,7 @@ fn render_body(
                 ancestors,
                 budget,
                 query,
+                touch,
             )
         })
         .flatten();

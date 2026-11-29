@@ -104,10 +104,16 @@ pub use usage::{FAMILY_LIMIT, Family, FamilyChange, FamilyMember, FamilySnapshot
 pub use user::{File, Reference, Skill};
 pub(crate) use user::{decode_payload as decode_user_payload, digest as attachment_digest};
 #[derive(Clone, Debug, PartialEq)]
+pub struct SystemContext {
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Part {
     Text(Text),
     Reasoning(Reasoning),
     SubagentReport(SubagentReport),
+    System(SystemContext),
     Tool(Arc<Tool>),
     Skill(Skill),
     File(File),
@@ -423,6 +429,7 @@ fn part_keys(parts: &[Part]) -> Vec<String> {
             Part::Tool(t) => format!("tool:{}", t.id),
             Part::Reasoning(part) => format!("reasoning:{}", part.ordinal),
             Part::SubagentReport(report) => format!("report:{}", report.child),
+            Part::System(_) => "system".into(),
             Part::Skill(s) => format!("skill:{}", s.id),
             Part::File(f) => format!("file:{}", f.id),
         })
@@ -571,14 +578,26 @@ pub fn decode(v: &Value) -> Result<Vec<Part>> {
     {
         return Ok(vec![Part::SubagentReport(report)]);
     }
+    let mut result = vec![];
+    let mut resident = 0usize;
+    if v["type"] == "system"
+        && let Some(desc) = v["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        charge(&mut resident, size_of::<Part>() + desc.len())?;
+        result.push(Part::System(SystemContext {
+            description: desc.into(),
+        }));
+    }
     let Some(parts) = v["content"].as_array() else {
-        return Ok(vec![]);
+        return Ok(result);
     };
     if parts.len() > crate::history::MAX_BYTES / size_of::<Part>() {
         return Err(crate::history::ResidentLimit.into());
     }
-    let mut result = vec![];
-    let mut resident = parts.len() * size_of::<Part>();
+    charge(&mut resident, parts.len() * size_of::<Part>())?;
     let mut tool_text = 0usize;
     let mut ids = std::collections::HashSet::new();
     let mut reasoning_ordinal = 0;
@@ -695,11 +714,28 @@ pub(crate) fn decode_bounded(v: &Value, budget: usize) -> Result<Vec<Part>> {
     {
         return Ok(vec![Part::SubagentReport(report)]);
     }
-    let Some(parts) = v["content"].as_array() else {
-        return Ok(vec![]);
-    };
     let mut result = Vec::new();
     let mut resident = 0usize;
+    if v["type"] == "system"
+        && let Some(desc) = v["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let slot = size_of::<Part>();
+        if resident.saturating_add(slot) <= budget {
+            let avail = budget - resident - slot;
+            let end = desc.floor_char_boundary(desc.len().min(avail));
+            let kept = &desc[..end];
+            resident += slot + kept.len();
+            result.push(Part::System(SystemContext {
+                description: kept.into(),
+            }));
+        }
+    }
+    let Some(parts) = v["content"].as_array() else {
+        return Ok(result);
+    };
     let mut tool_text = 0usize;
     let mut ids = std::collections::HashSet::new();
     let mut reasoning_ordinal = 0;
@@ -899,6 +935,7 @@ pub fn bytes(parts: &[Part]) -> usize {
                 Part::Text(t) => t.text.len(),
                 Part::Reasoning(t) => t.text.len(),
                 Part::SubagentReport(_) => 0,
+                Part::System(s) => s.description.len(),
                 Part::Tool(t) => t.bytes,
                 Part::Skill(s) => s.id.len() + s.skill_id.len() + s.name.len(),
                 Part::File(f) => file_bytes(f),

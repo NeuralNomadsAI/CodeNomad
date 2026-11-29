@@ -5,10 +5,7 @@ use crate::{
     strings::t,
 };
 use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space, TextRole,
-    layout::{self, Layout},
-};
+use rune_theme_codenomad::{Space, TextRole, layout::Layout};
 
 // Same context key as history-4. Its rail attaches to this card, not its body.
 pub(super) fn view(s: &State, message: &Message) -> Option<El> {
@@ -22,7 +19,7 @@ pub(super) fn view(s: &State, message: &Message) -> Option<El> {
     };
     let mode = settings::transcript_mode(s, TranscriptRow::System);
     if !super::super::anchors::context_visible(s, &message.role) {
-        return Some(row);
+        return Some(col().key(message.id.clone()));
     }
     let search = s
         .transcript_display
@@ -31,56 +28,60 @@ pub(super) fn view(s: &State, message: &Message) -> Option<El> {
         .filter(|hit| hit.message == message.id);
     let expanded =
         !system || search.is_some() || s.transcript_display.expanded(&key, mode == "expanded");
-    let toggle = key.clone();
-    let title = if system {
-        layout::button(
+    let card = if system {
+        let toggle = key.clone();
+        let description = message.parts.iter().find_map(|part| match part {
+            crate::content::Part::System(ctx) if !ctx.description.trim().is_empty() => {
+                Some(ctx.description.trim())
+            }
+            _ => None,
+        });
+        let body = (expanded && !message.body.is_empty()).then(|| {
+            let content = format!("{key}-content");
+            document::window(
+                s,
+                content,
+                &[&message.body],
+                document::PROSE_LIMIT,
+                |shown, _| {
+                    crate::chat::reading::inner_scroller(
+                        rune_theme_codenomad::markdown::tool_pane(
+                            rune_theme_codenomad::timeline::search::ink(
+                                rune_theme_codenomad::markdown::code(shown, "text", false, true),
+                                shown,
+                                search.map(|hit| {
+                                    hit.query(Some((codenomad_client::search::Kind::Text, 0)))
+                                }),
+                            ),
+                            true,
+                        ),
+                        false,
+                    )
+                },
+            )
+        });
+        rune_theme_codenomad::transcript::system_card(
+            key.clone(),
             heading,
-            false,
+            description,
+            expanded,
             screen::action(&s.input_scope, move |s| {
                 Display::set_expanded(s, &toggle, !expanded);
             }),
+            body,
         )
-        .key(format!("toggle-{key}"))
-        .expanded(expanded)
     } else {
-        text(heading).text_role(TextRole::Label)
-    };
-    let card = col()
-        .key(key.clone())
-        .full_width()
-        .pad(Space::Sm)
-        .inset_surface()
-        .child(title)
-        .children((expanded && !message.body.is_empty()).then(|| {
-            let content = format!("{key}-content");
-            if system {
-                document::window(
-                    s,
-                    content,
-                    &[&message.body],
-                    document::PROSE_LIMIT,
-                    |shown, _| {
-                        crate::chat::reading::inner_scroller(
-                            rune_theme_codenomad::markdown::tool_pane(
-                                rune_theme_codenomad::timeline::search::ink(
-                                    rune_theme_codenomad::markdown::code(
-                                        shown, "text", false, true,
-                                    ),
-                                    shown,
-                                    search.map(|hit| {
-                                        hit.query(Some((codenomad_client::search::Kind::Text, 0)))
-                                    }),
-                                ),
-                                true,
-                            ),
-                            false,
-                        )
-                    },
-                )
-            } else {
+        col()
+            .key(key.clone())
+            .full_width()
+            .pad(Space::Sm)
+            .inset_surface()
+            .child(text(heading).text_role(TextRole::Label))
+            .children((expanded && !message.body.is_empty()).then(|| {
+                let content = format!("{key}-content");
                 document::prose(s, &message.id, content, &message.body, false)
-            }
-        }));
+            }))
+    };
     let marker = crate::timeline::demanded(s)
         .then(|| {
             super::super::anchors::blocks(message, 0, false)

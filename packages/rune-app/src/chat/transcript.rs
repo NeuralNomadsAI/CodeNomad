@@ -53,7 +53,7 @@ enum RowSource {
     Pending(usize),
 }
 
-pub fn rows(s: &State) -> El {
+pub fn rows(s: &State, touch: bool) -> El {
     let locale = locale();
     let groups = Groups::project(s);
     let visible = s.transcript_display.messages.visible(&s.messages);
@@ -86,7 +86,7 @@ pub fn rows(s: &State) -> El {
                 RowSource::Committed(index) => super::reading::row(
                     s,
                     s.messages[index].id.clone(),
-                    message_with_groups(s, index, &groups),
+                    message_with_groups(s, index, &groups, touch),
                 ),
                 RowSource::Pending(index) => {
                     let item = &s.transcript_display.queue.items()[index];
@@ -96,12 +96,12 @@ pub fn rows(s: &State) -> El {
         },
     )
     .key("rows")
-    .virtual_rows_version(s.revision)
+    .virtual_rows_version((s.revision, touch))
 }
 
 #[cfg(test)]
 pub fn message(s: &State, i: usize) -> El {
-    message_with_groups(s, i, &Groups::project(s))
+    message_with_groups(s, i, &Groups::project(s), false)
 }
 
 fn message_timestamp(s: &State, m: &crate::Message) -> Option<String> {
@@ -278,12 +278,32 @@ fn format_civil_timestamp(local: (i32, i32, i32, i32, i32), locale: &str) -> Str
     }
 }
 
-fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
+fn message_header_focused(s: &State, id: &str) -> bool {
+    let Some(focused) = s.transcript_display.focused_key() else {
+        return false;
+    };
+    focused
+        .strip_prefix("copy-message-")
+        .or_else(|| focused.strip_prefix("fork-message-"))
+        .or_else(|| focused.strip_prefix("revert-message-"))
+        .or_else(|| focused.strip_prefix("prune-message-"))
+        .or_else(|| focused.strip_prefix("message-actions-"))
+        .is_some_and(|rest| rest == id)
+}
+
+pub(super) fn is_hidden_control_row(m: &crate::Message) -> bool {
+    matches!(
+        m.role.as_str(),
+        "idle" | "synthetic" | "skill" | "agent-switched" | "model-switched" | "location-switched"
+    ) || matches!(m.parts.as_slice(), [Part::SubagentReport(_)])
+}
+
+fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El {
     let m = &s.messages[i];
     if let Some(context) = context::view(s, m) {
         return context;
     }
-    if matches!(m.parts.as_slice(), [Part::SubagentReport(_)]) {
+    if is_hidden_control_row(m) {
         return col().key(m.id.clone());
     }
     let tracks = crate::timeline::demanded(s);
@@ -302,20 +322,27 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
     let is_user = m.role == "user";
     let timestamp = message_timestamp(s, m);
     let agent_meta = message_agent_meta(s, m);
-    let speaker = if is_user {
-        t("messageItem.speaker.you")
-    } else {
-        agent_meta
-            .as_deref()
-            .unwrap_or(t("messageItem.speaker.assistant"))
+    let make_header = |show_agent_meta: bool, scope_id: &str| {
+        let speaker = if is_user {
+            t("messageItem.speaker.you")
+        } else if show_agent_meta {
+            agent_meta
+                .as_deref()
+                .unwrap_or(t("messageItem.speaker.assistant"))
+        } else {
+            t("messageItem.speaker.assistant")
+        };
+        let reveal_message_actions = touch
+            || s.transcript_display.messages.has_open_menu(scope_id)
+            || message_header_focused(s, scope_id);
+        transcript::message_header(
+            is_user,
+            speaker,
+            timestamp.as_deref(),
+            super::message_actions::actions_with_id(s, m, scope_id),
+            reveal_message_actions,
+        )
     };
-    let header = transcript::message_header(
-        is_user,
-        speaker,
-        timestamp.as_deref(),
-        super::message_actions::actions(s, m),
-    );
-    let mut view = transcript::message_card(m.id.clone(), is_user, header);
     let mut ordinal = 0;
     let text_claimed = std::cell::Cell::new(false);
     let prose_accent = if is_user {
@@ -323,9 +350,155 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
     } else {
         rune_theme_codenomad::markdown::ProseAccent::Assistant
     };
-    if (m.role == "user" || m.parts.is_empty()) && !m.body.is_empty() {
+    let gap_key = format!("parts-gap-{}", m.id);
+    let (initial, _) = part_window(m.parts.len(), 0);
+    let (head, tail) = part_window(m.parts.len(), s.transcript_display.steps(&gap_key));
+    let usage_after = super::usage::last_text(m).filter(|&index| index < head || index >= tail);
+    let mut reveal_start = (head > initial).then(|| head.saturating_sub(PART_LIMIT));
+    let mut group_end = 0;
+    let wrap_reveal = |body: El, index: usize, reveal_start: &mut Option<usize>| {
+        if reveal_start.is_some_and(|first| index >= first) {
+            *reveal_start = None;
+            col()
+                .key(format!("{gap_key}-start"))
+                .focusable(true)
+                .tab_index(-1)
+                .full_width()
+                .child(body)
+        } else {
+            body
+        }
+    };
+
+    let make_gap_row = || {
+        let hidden = tail - head;
+        let notice = catalogue::format(
+            locale(),
+            if hidden == 1 {
+                "messageBlock.hiddenParts.one"
+            } else {
+                "messageBlock.hiddenParts.other"
+            },
+            &[("count", &hidden.to_string())],
+        );
+        let label = catalogue::format(
+            locale(),
+            "messageBlock.hiddenParts.show",
+            &[("count", &hidden.min(PART_LIMIT).to_string())],
+        );
+        let key = gap_key.clone();
+        layout::action_row()
+            .key(gap_key.clone())
+            .child(text(notice))
+            .child(
+                layout::button_tx(
+                    &label,
+                    false,
+                    screen::action_tx(&s.input_scope, move |s, tx| {
+                        tx.scroll_key_to(format!("{key}-start"), 0.0);
+                        if tx.by_keys() {
+                            tx.focus(format!("{key}-start"), true);
+                        }
+                        Display::reveal_next(s, &key);
+                    }),
+                )
+                .key(format!("reveal-{gap_key}")),
+            )
+    };
+
+    if is_user {
+        let mut view = transcript::message_card(m.id.clone(), true, make_header(false, &m.id));
+        if !m.body.is_empty() {
+            let key = format!("body-{}", m.id);
+            view = view.child(super::reading::passage(
+                s,
+                rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
+                    document::prose_claimed(
+                        s,
+                        &m.id,
+                        key.clone(),
+                        &m.body,
+                        false,
+                        None,
+                        Some(&text_claimed),
+                    )
+                }),
+                &m.id,
+                key,
+                None,
+                marker(None),
+            ));
+        }
+        for (index, part) in m.parts.iter().enumerate() {
+            if index == head && head < tail {
+                view = view.child(make_gap_row());
+            }
+            let visible = index < head || index >= tail;
+            let body = match part {
+                Part::Text(body) => {
+                    let key = format!("fragment-{}:{ordinal}", m.id);
+                    ordinal += 1;
+                    if visible && !body.text.trim().is_empty() {
+                        Some(super::reading::passage(
+                            s,
+                            rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
+                                document::prose_claimed(
+                                    s,
+                                    &m.id,
+                                    key.clone(),
+                                    &body.text,
+                                    false,
+                                    body.part_index,
+                                    Some(&text_claimed),
+                                )
+                            }),
+                            &m.id,
+                            key,
+                            None,
+                            marker(Some(index)),
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                Part::Skill(skill) if visible => Some(super::attachments::skill_chip(skill)),
+                Part::File(file) if visible => Some(super::attachments::file_chip(s, file)),
+                _ => None,
+            };
+            if let Some(body) = body {
+                view = view.child(wrap_reveal(body, index, &mut reveal_start));
+            }
+        }
+        return view;
+    }
+
+    // Assistant messages match Solid message-block.tsx: every content segment gets a speaker
+    // header + left border (agent/model meta on the first segment, "Assistant" on subsequent
+    // segments), while reasoning and tool/group rows render directly in the stream block (and
+    // fully filtered/empty messages emit no orphan header).
+    let mut items: Vec<El> = Vec::new();
+    let mut pending_content: Vec<El> = Vec::new();
+    let mut content_segments: usize = 0;
+    let mut agent_meta_attached = false;
+    let flush_content = |items: &mut Vec<El>, pending: &mut Vec<El>, segments: &mut usize| {
+        if pending.is_empty() {
+            return;
+        }
+        let first = *segments == 0;
+        let scope_id = if first {
+            m.id.clone()
+        } else {
+            format!("{}-seg-{}", m.id, *segments)
+        };
+        *segments += 1;
+        let header = Some(make_header(first, &scope_id));
+        items.push(transcript::assistant_content_card(header).children(std::mem::take(pending)));
+    };
+
+    if m.parts.is_empty() && !m.body.trim().is_empty() {
+        agent_meta_attached = true;
         let key = format!("body-{}", m.id);
-        view = view.child(super::reading::passage(
+        pending_content.push(super::reading::passage(
             s,
             rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                 document::prose_claimed(
@@ -344,64 +517,24 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
             marker(None),
         ));
     }
-    let gap_key = format!("parts-gap-{}", m.id);
-    let (initial, _) = part_window(m.parts.len(), 0);
-    let (head, tail) = part_window(m.parts.len(), s.transcript_display.steps(&gap_key));
-    let usage_after = super::usage::last_text(m).filter(|&index| index < head || index >= tail);
-    let mut reveal_start = (head > initial).then(|| head.saturating_sub(PART_LIMIT));
-    let mut group_end = 0;
-    let mut hidden_continuation = false;
-    let mut shows_content = m.role == "user" || m.parts.is_empty();
+
     for (index, part) in m.parts.iter().enumerate() {
         if index == head && head < tail {
-            shows_content = true;
-            let hidden = tail - head;
-            let notice = catalogue::format(
-                locale(),
-                if hidden == 1 {
-                    "messageBlock.hiddenParts.one"
-                } else {
-                    "messageBlock.hiddenParts.other"
-                },
-                &[("count", &hidden.to_string())],
-            );
-            let label = catalogue::format(
-                locale(),
-                "messageBlock.hiddenParts.show",
-                &[("count", &hidden.min(PART_LIMIT).to_string())],
-            );
-            let key = gap_key.clone();
-            view = view.child(
-                layout::action_row()
-                    .key(gap_key.clone())
-                    .child(text(notice))
-                    .child(
-                        layout::button_tx(
-                            &label,
-                            false,
-                            screen::action_tx(&s.input_scope, move |s, tx| {
-                                tx.scroll_key_to(format!("{key}-start"), 0.0);
-                                if tx.by_keys() {
-                                    tx.focus(format!("{key}-start"), true);
-                                }
-                                Display::reveal_next(s, &key);
-                            }),
-                        )
-                        .key(format!("reveal-{gap_key}")),
-                    ),
-            );
+            flush_content(&mut items, &mut pending_content, &mut content_segments);
+            items.push(make_gap_row());
         }
         let visible = index < head || index >= tail;
         if index < group_end {
             ordinal += usize::from(matches!(part, Part::Text(_)));
             continue;
         }
-        let body = match part {
+        match part {
             Part::Text(body) => {
                 let key = format!("fragment-{}:{ordinal}", m.id);
                 ordinal += 1;
                 if visible && !body.text.trim().is_empty() {
-                    Some(super::reading::passage(
+                    agent_meta_attached = true;
+                    let el = super::reading::passage(
                         s,
                         rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                             document::prose_claimed(
@@ -418,88 +551,89 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups) -> El {
                         key,
                         None,
                         marker(Some(index)),
-                    ))
-                } else {
-                    None
+                    );
+                    pending_content.push(wrap_reveal(el, index, &mut reveal_start));
+                    if usage_after == Some(index) {
+                        pending_content.extend(super::usage::message(s, i, index));
+                    }
                 }
+            }
+            Part::Skill(skill) if visible => {
+                let el = super::attachments::skill_chip(skill);
+                pending_content.push(wrap_reveal(el, index, &mut reveal_start));
+            }
+            Part::File(file) if visible => {
+                let el = super::attachments::file_chip(s, file);
+                pending_content.push(wrap_reveal(el, index, &mut reveal_start));
             }
             Part::Tool(tool)
                 if visible
                     && (tools::visible(s, &m.id, tool) || groups.awaiting(&m.id, &tool.id)) =>
             {
-                match groups.get(i, index) {
+                flush_content(&mut items, &mut pending_content, &mut content_segments);
+                let body = match groups.get(i, index) {
                     Some(chunk) => {
                         group_end = chunk.end;
-                        let body = chunk.view(
+                        chunk.view(
                             s,
                             &m.id,
                             m.completed,
                             &m.parts[index..group_end],
                             index,
+                            None,
+                            touch,
                             &mut marker,
-                        );
-                        hidden_continuation |= body.is_none();
-                        body
+                        )
                     }
                     None => Some(super::reading::passage(
                         s,
-                        tools::view(s, &m.id, tool),
+                        tools::view(s, &m.id, tool, touch),
                         &m.id,
                         tools::tool_key(&m.id, &tool.id),
                         Some(crate::settings::TranscriptRow::tool(&tool.name)),
                         marker(Some(index)),
                     )),
+                };
+                if let Some(body) = body {
+                    items.push(wrap_reveal(body, index, &mut reveal_start));
                 }
             }
-            Part::Tool(_) => None,
             Part::Reasoning(fragment) if visible && fragment.visible() => {
-                match groups.get(i, index) {
-                    Some(chunk) => {
-                        group_end = chunk.end;
-                        let body = chunk.view(
-                            s,
-                            &m.id,
-                            m.completed,
-                            &m.parts[index..group_end],
-                            index,
-                            &mut marker,
-                        );
-                        hidden_continuation |= body.is_none();
-                        body
+                flush_content(&mut items, &mut pending_content, &mut content_segments);
+                if let Some(chunk) = groups.get(i, index) {
+                    group_end = chunk.end;
+                    let show_meta = !agent_meta_attached && chunk.first;
+                    let meta = show_meta.then_some(agent_meta.as_deref()).flatten();
+                    if let Some(body) = chunk.view(
+                        s,
+                        &m.id,
+                        m.completed,
+                        &m.parts[index..group_end],
+                        index,
+                        meta,
+                        touch,
+                        &mut marker,
+                    ) {
+                        if show_meta {
+                            agent_meta_attached = true;
+                        }
+                        items.push(wrap_reveal(body, index, &mut reveal_start));
                     }
-                    None => None,
                 }
             }
-            Part::Reasoning(_) => None,
-            Part::SubagentReport(_) => None,
-            Part::Skill(skill) if visible => Some(super::attachments::skill_chip(skill)),
-            Part::File(file) if visible => Some(super::attachments::file_chip(s, file)),
-            Part::Skill(_) | Part::File(_) => None,
-        };
-        if let Some(body) = body {
-            shows_content = true;
-            if reveal_start.is_some_and(|first| index >= first) {
-                view = view.child(
-                    col()
-                        .key(format!("{gap_key}-start"))
-                        .focusable(true)
-                        .tab_index(-1)
-                        .full_width()
-                        .child(body),
-                );
-                reveal_start = None;
-            } else {
-                view = view.child(body);
-            }
-            if usage_after == Some(index) {
-                view = view.children(super::usage::message(s, i, index));
-            }
+            Part::Tool(_)
+            | Part::Reasoning(_)
+            | Part::SubagentReport(_)
+            | Part::System(_)
+            | Part::Skill(_)
+            | Part::File(_) => {}
         }
     }
-    if hidden_continuation && !shows_content {
+    flush_content(&mut items, &mut pending_content, &mut content_segments);
+    if items.is_empty() {
         col().key(m.id.clone())
     } else {
-        view
+        transcript::message_block(m.id.clone()).children(items)
     }
 }
 

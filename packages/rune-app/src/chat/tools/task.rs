@@ -41,6 +41,7 @@ pub(super) fn body(
     ancestors: &[&str],
     budget: &mut usize,
     query: Option<Query<'_>>,
+    touch: bool,
 ) -> Option<El> {
     let prompt = string(&tool.input, &["prompt"]);
     let parent = parent_child(message);
@@ -269,6 +270,7 @@ pub(super) fn body(
                 step_count,
                 live_truncated,
                 live_incomplete,
+                touch,
             },
         );
     }

@@ -63,7 +63,7 @@ struct Run {
 pub(super) struct Chunk {
     summary: Rc<Summary>,
     pub(super) end: usize,
-    first: bool,
+    pub(super) first: bool,
 }
 
 #[derive(Default)]
@@ -96,7 +96,7 @@ impl Groups {
         let show_thinking = super::anchors::reasoning_visible(s);
         let mut run: Option<Run> = None;
         for (row, message) in rows.iter().enumerate() {
-            if matches!(message.parts.as_slice(), [Part::SubagentReport(_)])
+            if super::transcript::is_hidden_control_row(message)
                 || !super::anchors::context_visible(s, &message.role)
             {
                 continue;
@@ -126,7 +126,7 @@ impl Groups {
                 Part::Tool(tool) => {
                     index.awaiting(&message.id, &tool.id) || tools::visible(s, &message.id, tool)
                 }
-                Part::SubagentReport(_) => false,
+                Part::SubagentReport(_) | Part::System(_) => false,
                 _ => true,
             }) {
                 if head < tail {
@@ -380,6 +380,7 @@ impl Chunk {
             .unwrap_or(default)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn view<'a>(
         &self,
         s: &State,
@@ -387,6 +388,8 @@ impl Chunk {
         message_completed: bool,
         parts: &[Part],
         start: usize,
+        agent_meta: Option<&str>,
+        touch: bool,
         marker: &mut impl FnMut(Option<usize>) -> Option<codenomad_client::timeline::Marker<'a>>,
     ) -> Option<El> {
         let summary = &self.summary;
@@ -413,6 +416,8 @@ impl Chunk {
                     count: summary.count,
                     duration_ms: summary.duration_ms,
                     title: summary.title.as_deref(),
+                    agent_meta,
+                    touch,
                     completed: summary.completed,
                     all_completed: summary.all_completed,
                     message_completed,
@@ -459,12 +464,21 @@ impl Chunk {
                     .key(format!("delete-{key}")),
                 );
             }
+            let focused_header = s.transcript_display.focused_key().is_some_and(|focused| {
+                focused
+                    .strip_prefix("toggle-")
+                    .or_else(|| focused.strip_prefix("background-"))
+                    .or_else(|| focused.strip_prefix("delete-"))
+                    .is_some_and(|rest| rest == key.as_str())
+            });
             transcript::group_header_with_actions(
                 format!("toggle-{key}"),
+                None,
                 &summary.label(),
                 None,
                 Vec::new(),
                 header_actions,
+                touch || focused_header,
                 expanded,
                 false,
                 screen::action(&s.input_scope, move |s| {
@@ -483,7 +497,7 @@ impl Chunk {
                     Part::Tool(tool) if tools::visible(s, message, tool) => {
                         Some(super::reading::passage(
                             s,
-                            tools::view(s, message, tool),
+                            tools::view(s, message, tool, touch),
                             message,
                             tools::tool_key(message, &tool.id),
                             Some(TranscriptRow::tool(&tool.name)),

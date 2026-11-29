@@ -548,12 +548,18 @@ fn colors_elevations_and_settings_nav_match_solid() {
                             .child(transcript::message_card(
                                 "user-card".into(),
                                 true,
-                                transcript::message_header(true, "You", None, Vec::new()),
+                                transcript::message_header(true, "You", None, Vec::new(), false),
                             ))
                             .child(transcript::message_card(
                                 "assistant-card".into(),
                                 false,
-                                transcript::message_header(false, "Assistant", None, Vec::new()),
+                                transcript::message_header(
+                                    false,
+                                    "Assistant",
+                                    None,
+                                    Vec::new(),
+                                    false,
+                                ),
                             )),
                         None,
                         |_, _| {},

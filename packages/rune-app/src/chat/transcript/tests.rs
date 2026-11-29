@@ -341,3 +341,662 @@ fn visibility_changes_keep_prose_and_explicit_card_disclosures() {
     assert!(rt.find("toggle-tool-turn:1:r-tool_input").is_none());
     assert!(rt.find("toggle-tool-turn:1:g-tool_input").is_some());
 }
+
+#[test]
+fn tr8_reasoning_only_assistant_renders_single_compact_line_without_speaker_header() {
+    let mut s = crate::init();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.record_message_created_if_absent("r-only", 1_764_408_720_000);
+    backend.record_message_meta_if_absent(
+        "r-only",
+        codenomad_client::http::MessageAgentMeta {
+            agent: Some("build".into()),
+            provider_id: Some("claude-agent".into()),
+            model_id: Some("fable-5-2".into()),
+            variant: Some("high".into()),
+        },
+    );
+    backend.record_message_meta_if_absent(
+        "r-group",
+        codenomad_client::http::MessageAgentMeta {
+            agent: Some("build".into()),
+            provider_id: Some("claude-agent".into()),
+            model_id: Some("fable-5-2".into()),
+            variant: Some("high".into()),
+        },
+    );
+    let mut agent = crate::agent::Ui::new(crate::agent::start(backend.clone(), s.wake.clone()));
+    agent.models = vec![codenomad_client::agent_api::Model {
+        reference: json!({"providerID": "claude-agent", "id": "fable-5-2"}),
+        label: "claude-agent · Fable 5.2".into(),
+        included: true,
+        limit: None,
+    }];
+    s.agent = Some(agent);
+    s.transcript_display.messages.bind(backend);
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "showThinkingBlocks": true,
+            "thinkingBlocksExpansion": "collapsed"
+        }),
+    );
+    let single = crate::history::decode_message(&json!({
+        "id": "r-only",
+        "type": "assistant",
+        "time": {"created": 1_764_408_720_000u64, "completed": 1_764_408_722_000u64},
+        "content": [
+            {"type": "reasoning", "text": "Checking parser invariants", "time": {"created": 1000, "completed": 3000}}
+        ]
+    }))
+    .unwrap();
+    let multi = crate::history::decode_message(&json!({
+        "id": "r-group",
+        "type": "assistant",
+        "time": {"created": 1_764_408_730_000u64, "completed": 1_764_408_740_000u64},
+        "content": [
+            {"type": "reasoning", "text": "Step one", "time": {"created": 1000, "completed": 2000}},
+            {"type": "reasoning", "text": "**Step two**\n\nDetails", "time": {"created": 2000, "completed": 5000}}
+        ]
+    }))
+    .unwrap();
+    let user_sep = crate::history::decode_message(&json!({
+        "id": "u-sep",
+        "type": "user",
+        "text": "Next"
+    }))
+    .unwrap();
+    s.messages = vec![single.into(), user_sep.into(), multi.into()];
+    s.phase = crate::Phase::Ready;
+
+    let mut rt = Runtime::new(
+        s,
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                col()
+                    .full_width()
+                    .child(message(s, 0))
+                    .child(message(s, 1))
+                    .child(message(s, 2))
+            })
+        },
+        (840.0, 600.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+
+    // Single reasoning-only message: ONE compact line, inline agent/model meta, no speaker header above.
+    assert!(rt.find("copy-message-r-only").is_none());
+    assert!(rt.find("fork-message-r-only").is_none());
+    let elements = rt.elements();
+    let msg_row = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("r-only"))
+        .expect("reasoning-only row");
+    assert!(
+        msg_row.rect[3] > 0.0 && msg_row.rect[3] <= 42.0,
+        "reasoning-only message must fit on one compact line without an extra speaker header: {:?}",
+        msg_row.rect
+    );
+    let toggle = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("toggle-reasoning-r-only:0"))
+        .expect("reasoning toggle");
+    let meta_node = elements
+        .iter()
+        .find(|el| {
+            el.path.starts_with(&toggle.path)
+                && el.text.as_deref() == Some("Build • Fable 5.2 • high")
+        })
+        .expect("inline agent/model meta inside single reasoning line");
+    assert!(
+        (meta_node.rect[1] - toggle.rect[1]).abs() <= 16.0,
+        "agent/model meta must sit on the same compact line as Thinking: toggle={:?} meta={:?}",
+        toggle.rect,
+        meta_node.rect
+    );
+
+    // Multi-step reasoning group: shows `· Build • Fable 5.2 • high` on group header, not on sub-cards.
+    assert!(rt.find("copy-message-r-group").is_none());
+    let group_toggle = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("toggle-reasoning-r-group:0"))
+        .expect("reasoning group toggle");
+    assert!(
+        elements.iter().any(|el| {
+            el.path.starts_with(&group_toggle.path)
+                && el.text.as_deref() == Some("· Build • Fable 5.2 • high")
+        }),
+        "multi-step reasoning group header must display inline agent/model meta"
+    );
+    let (gx, gy) = rt.find("toggle-reasoning-r-group:0").unwrap();
+    rt.pointer_down(gx, gy);
+    rt.pointer_up(gx, gy);
+    rt.frame(0.02);
+    let expanded_elements = rt.elements();
+    let sub_toggle = expanded_elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("toggle-card-reasoning-r-group:0"))
+        .expect("expanded reasoning sub-card toggle");
+    assert!(
+        !expanded_elements.iter().any(|el| {
+            el.path.starts_with(&sub_toggle.path)
+                && el
+                    .text
+                    .as_deref()
+                    .is_some_and(|txt| txt.contains("Build • Fable 5.2 • high"))
+        }),
+        "expanded reasoning sub-cards must not repeat agent/model metadata"
+    );
+}
+
+#[test]
+fn tr9_fully_filtered_assistant_message_renders_no_orphan_header() {
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "showThinkingBlocks": false,
+            "toolCallExpansionDefaults": {
+                "tools": { "read": "hidden", "bash": "hidden" }
+            }
+        }),
+    );
+    let user_msg = crate::history::decode_message(&json!({
+        "id": "u1",
+        "type": "user",
+        "text": "Run checks"
+    }))
+    .unwrap();
+    let hidden_tools = crate::history::decode_message(&json!({
+        "id": "hidden-tools",
+        "type": "assistant",
+        "time": {"completed": 1000},
+        "content": [
+            {"type": "tool", "id": "t1", "name": "read", "state": {"status": "completed", "input": {"filePath": "a.rs"}}},
+            {"type": "tool", "id": "t2", "name": "bash", "state": {"status": "completed", "input": {"command": "ls"}}}
+        ]
+    }))
+    .unwrap();
+    let hidden_reasoning = crate::history::decode_message(&json!({
+        "id": "hidden-thought",
+        "type": "assistant",
+        "time": {"completed": 2000},
+        "content": [
+            {"type": "reasoning", "text": "Hidden private thought"}
+        ]
+    }))
+    .unwrap();
+    let visible_reply = crate::history::decode_message(&json!({
+        "id": "visible-reply",
+        "type": "assistant",
+        "time": {"completed": 3000},
+        "content": [
+            {"type": "text", "text": "All checks passed."}
+        ]
+    }))
+    .unwrap();
+    s.messages = vec![
+        user_msg.into(),
+        hidden_tools.into(),
+        hidden_reasoning.into(),
+        visible_reply.into(),
+    ];
+    s.phase = crate::Phase::Ready;
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (960.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    let elements = rt.elements();
+    for hidden_id in ["hidden-tools", "hidden-thought"] {
+        assert!(
+            rt.find(&format!("copy-message-{hidden_id}")).is_none(),
+            "hidden message {hidden_id} must not render header actions"
+        );
+        let row = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(hidden_id))
+            .expect("virtual row placeholder");
+        assert!(
+            row.rect[3] <= 0.5,
+            "100% filtered message {hidden_id} must occupy zero height without an orphan header: {:?}",
+            row.rect
+        );
+        let prefix = format!("{}/", row.path);
+        assert!(
+            !elements.iter().any(|el| el.path.starts_with(&prefix)),
+            "100% filtered message {hidden_id} must have zero rendered child nodes"
+        );
+    }
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Run checks"));
+    assert!(tree.contains("All checks passed."));
+    assert!(!tree.contains("Hidden private thought"));
+}
+
+#[test]
+fn tr11_message_and_reasoning_actions_hide_at_rest_and_reveal_on_hover_focus_and_touch() {
+    let build_state = || {
+        let mut s = crate::init();
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        s.transcript_display.messages.bind(backend);
+        crate::settings::fixture_transcript(
+            &mut s,
+            json!({
+                "showThinkingBlocks": true,
+                "thinkingBlocksExpansion": "collapsed"
+            }),
+        );
+        let reasoning_only = crate::history::decode_message(&json!({
+            "id": "m-reason",
+            "type": "assistant",
+            "time": {"completed": 2000},
+            "content": [
+                {"type": "reasoning", "text": "Inspect behavior"}
+            ]
+        }))
+        .unwrap();
+        let answer = crate::history::decode_message(&json!({
+            "id": "m-answer",
+            "type": "assistant",
+            "time": {"completed": 3000},
+            "content": [
+                {"type": "text", "text": "Final answer."}
+            ]
+        }))
+        .unwrap();
+        s.messages = vec![reasoning_only.into(), answer.into()];
+        s.phase = crate::Phase::Ready;
+        s
+    };
+
+    let parent_opacity = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing button {key}"));
+        let parent = btn.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        elements
+            .iter()
+            .find(|el| el.path == parent)
+            .unwrap_or_else(|| panic!("missing action group parent for {key}"))
+            .opacity
+    };
+
+    fn render_rows(s: &State, cx: &mut rune::Cx<State>, touch: bool) -> El {
+        let layout = rune_theme_codenomad::interruption::session_layout(
+            cx, false, false, false, false, false, false, None, None,
+        );
+        crate::strings::with_locale("en", || {
+            rune_theme_codenomad::layout::render(cx, |_| {
+                rune_theme_codenomad::interruption::history(layout).child(super::rows(s, touch))
+            })
+        })
+    }
+
+    // Desktop mode: hidden at rest, revealed on pointer hover and keyboard focus.
+    let mut rt = Runtime::new(
+        build_state(),
+        |s, cx| render_rows(s, cx, false),
+        (960.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_move(950.0, 790.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        parent_opacity(&rt, "copy-reasoning-m-reason:0"),
+        0.0,
+        "reasoning actions must be hidden at rest on desktop"
+    );
+    assert_eq!(
+        parent_opacity(&rt, "copy-message-m-answer"),
+        0.0,
+        "message header actions must be hidden at rest on desktop"
+    );
+
+    // Hover reasoning header -> reveals reasoning actions, keeps message actions hidden.
+    let (rx, ry) = rt.find("toggle-reasoning-m-reason:0").unwrap();
+    rt.pointer_move(rx, ry);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        parent_opacity(&rt, "copy-reasoning-m-reason:0"),
+        1.0,
+        "hovering reasoning header must reveal reasoning actions"
+    );
+    assert_eq!(parent_opacity(&rt, "copy-message-m-answer"), 0.0);
+
+    // Hover message card -> reveals message header actions.
+    let (mx, my) = rt.find("fragment-m-answer:0").unwrap();
+    rt.pointer_move(mx, my);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        parent_opacity(&rt, "copy-message-m-answer"),
+        1.0,
+        "hovering message card must reveal message header actions"
+    );
+
+    // Move pointer away, then focus via keyboard -> reveals actions without hover.
+    rt.pointer_move(950.0, 790.0);
+    rt.frame(1.0);
+    assert_eq!(parent_opacity(&rt, "copy-message-m-answer"), 0.0);
+    assert_eq!(parent_opacity(&rt, "copy-reasoning-m-reason:0"), 0.0);
+
+    rt.update(|_, tx| tx.focus("toggle-reasoning-m-reason:0", true));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        parent_opacity(&rt, "copy-reasoning-m-reason:0"),
+        1.0,
+        "keyboard focus on reasoning header must reveal its actions"
+    );
+
+    rt.update(|_, tx| tx.focus("copy-message-m-answer", true));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        parent_opacity(&rt, "copy-message-m-answer"),
+        1.0,
+        "keyboard focus on message action must reveal header actions"
+    );
+
+    // Touch mode: always visible at rest.
+    let mut touch_rt = Runtime::new(
+        build_state(),
+        |s, cx| render_rows(s, cx, true),
+        (960.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    touch_rt.poll = Some(crate::poll);
+    for _ in 0..8 {
+        touch_rt.frame(1.0 / 60.0);
+    }
+    touch_rt.pointer_move(950.0, 790.0);
+    touch_rt.frame(1.0 / 60.0);
+    assert_eq!(
+        parent_opacity(&touch_rt, "copy-reasoning-m-reason:0"),
+        1.0,
+        "touch mode must keep reasoning actions visible at rest"
+    );
+    assert_eq!(
+        parent_opacity(&touch_rt, "copy-message-m-answer"),
+        1.0,
+        "touch mode must keep message actions visible at rest"
+    );
+}
+
+#[test]
+fn tr25_system_and_synthetic_messages_respect_visibility_and_never_render_empty_assistant_header() {
+    let system_msg = crate::history::decode_message(&json!({
+        "id": "m-sys",
+        "type": "system",
+        "description": "Instructions updated: AGENTS.md",
+        "text": "<system-update>\nFollow the updated instructions.\n</system-update>",
+        "time": {"created": 1_795_948_320_000u64}
+    }))
+    .unwrap();
+    let bg_result = crate::history::decode_message(&json!({
+        "id": "m-bg",
+        "type": "synthetic",
+        "text": "<background-result kind=\"shell\" id=\"sh_1\" state=\"completed\">\nBuild green\n</background-result>",
+        "time": {"created": 1_795_948_321_000u64}
+    }))
+    .unwrap();
+    let idle_msg = crate::history::decode_message(&json!({
+        "id": "m-idle",
+        "type": "idle",
+        "time": {"created": 1_795_948_322_000u64}
+    }))
+    .unwrap();
+
+    let mut s = crate::init();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.record_message_created("m-sys", 1_795_948_320_000);
+    backend.record_message_created("m-bg", 1_795_948_321_000);
+    backend.record_message_created("m-idle", 1_795_948_322_000);
+    s.transcript_display.messages.bind(backend);
+    s.messages = vec![system_msg.into(), bg_result.into(), idle_msg.into()];
+    s.phase = crate::Phase::Ready;
+
+    // 1. Default / hidden: System hidden -> nothing rendered at all (no empty "Assistant" header).
+    crate::settings::fixture_transcript(&mut s, json!({"systemMessagesVisibility": "hidden"}));
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| {
+            crate::strings::with_locale("en", || {
+                rune_theme_codenomad::layout::render(cx, |_| {
+                    col()
+                        .full_width()
+                        .children((0..s.messages.len()).map(|i| message(s, i)))
+                })
+            })
+        },
+        (960.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+    let hidden_tree = rt.accessibility_json().to_string();
+    assert!(
+        !hidden_tree.contains("Assistant"),
+        "hidden system/synthetic/idle rows must never render an empty Assistant header: {hidden_tree}"
+    );
+    assert!(
+        !hidden_tree.contains("Instructions updated"),
+        "hidden system message must not render its description"
+    );
+    assert!(rt.find("context-m-sys").is_none());
+    assert!(rt.find("toggle-context-m-sys").is_none());
+    for id in ["m-sys", "m-bg", "m-idle"] {
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("row {id} missing"));
+        assert_eq!(
+            row.rect[3], 0.0,
+            "hidden row {id} must occupy zero height, got {}",
+            row.rect[3]
+        );
+    }
+
+    // 2. Visible (collapsed): shows System label + description without Assistant header; expands on click.
+    rt.update(|s, _| {
+        crate::settings::fixture_transcript(s, json!({"systemMessagesVisibility": "collapsed"}));
+    });
+    rt.frame(0.02);
+    let collapsed_tree = rt.accessibility_json().to_string();
+    assert!(
+        collapsed_tree.contains("System")
+            && collapsed_tree.contains("Instructions updated: AGENTS.md"),
+        "visible system message must show System label and description: {collapsed_tree}"
+    );
+    assert!(
+        !collapsed_tree.contains("Assistant"),
+        "system/synthetic/idle rows must never render an Assistant speaker header: {collapsed_tree}"
+    );
+    assert!(
+        !collapsed_tree.contains("Follow the updated instructions."),
+        "collapsed system message must hide its body until expanded"
+    );
+
+    let (x, y) = rt.find("toggle-context-m-sys").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    let expanded_tree = rt.accessibility_json().to_string();
+    assert!(
+        expanded_tree.contains("Follow the updated instructions."),
+        "expanding system card must reveal its text body: {expanded_tree}"
+    );
+    assert!(
+        !expanded_tree.contains("Assistant"),
+        "synthetic/idle rows must remain hidden with no Assistant header"
+    );
+}
+
+#[test]
+fn tr8_split_assistant_content_renders_headers_on_every_segment_and_hidden_controls_keep_groups() {
+    let split = crate::history::decode_message(&json!({
+        "id": "m-split",
+        "type": "assistant",
+        "time": {"created": 1_795_948_320_000u64, "completed": 1_795_948_325_000u64},
+        "content": [
+            {"type": "text", "text": "Checking files."},
+            {"type": "tool", "id": "call-1", "name": "bash", "state": {"status": "completed", "input": {"command": "ls"}, "content": [{"type": "text", "text": "ok"}]}},
+            {"type": "text", "text": "All done."}
+        ]
+    }))
+    .unwrap();
+    let read_a = crate::history::decode_message(&json!({
+        "id": "m-read-a",
+        "type": "assistant",
+        "time": {"completed": 2000},
+        "content": [{"type": "tool", "id": "r1", "name": "read", "state": {"status": "completed", "input": {"filePath": "a.rs"}}}]
+    }))
+    .unwrap();
+    let idle = crate::history::decode_message(&json!({
+        "id": "m-idle-mid",
+        "type": "idle",
+        "time": {"created": 2001}
+    }))
+    .unwrap();
+    let synthetic = crate::history::decode_message(&json!({
+        "id": "m-syn-mid",
+        "type": "synthetic",
+        "text": "<background-result kind=\"shell\" id=\"sh_2\" state=\"completed\">\nok\n</background-result>",
+        "time": {"created": 2002}
+    }))
+    .unwrap();
+    let read_b = crate::history::decode_message(&json!({
+        "id": "m-read-b",
+        "type": "assistant",
+        "time": {"completed": 2003},
+        "content": [{"type": "tool", "id": "r2", "name": "read", "state": {"status": "completed", "input": {"filePath": "b.rs"}}}]
+    }))
+    .unwrap();
+
+    let mut s = crate::init();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.record_message_created("m-split", 1_795_948_320_000);
+    backend.record_message_meta(
+        "m-split",
+        codenomad_client::http::MessageAgentMeta {
+            agent: Some("build".into()),
+            provider_id: Some("claude-agent".into()),
+            model_id: Some("fable-5-2".into()),
+            variant: Some("high".into()),
+        },
+    );
+    s.agent = Some(crate::agent::Ui::new(crate::agent::start(
+        backend.clone(),
+        s.wake.clone(),
+    )));
+    s.agent.as_mut().unwrap().models = vec![codenomad_client::agent_api::Model {
+        reference: json!({"providerID": "claude-agent", "id": "fable-5-2"}),
+        label: "claude-agent · Fable 5.2".into(),
+        included: true,
+        limit: None,
+    }];
+    s.transcript_display.messages.bind(backend);
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    s.messages = vec![
+        split.into(),
+        read_a.into(),
+        idle.into(),
+        synthetic.into(),
+        read_b.into(),
+    ];
+    s.phase = crate::Phase::Ready;
+
+    fn render_rows(s: &State, cx: &mut rune::Cx<State>) -> El {
+        let layout = rune_theme_codenomad::interruption::session_layout(
+            cx, false, false, false, false, false, false, None, None,
+        );
+        crate::strings::with_locale("en", || {
+            rune_theme_codenomad::layout::render(cx, |_| {
+                rune_theme_codenomad::interruption::history(layout).child(super::rows(s, false))
+            })
+        })
+    }
+
+    let mut rt = Runtime::new(s, render_rows, (960.0, 900.0), Env::new(true, 1.0));
+    rt.poll = Some(crate::poll);
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+
+    // Both content segments have headers and distinct copy action keys:
+    // segment 0 shows agent/model metadata, segment 1 shows "Assistant".
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("Build • Fable 5.2 • high"),
+        "first content segment must show agent/model speaker header: {tree}"
+    );
+    assert!(
+        tree.contains("Assistant"),
+        "second content segment after tool must show Assistant speaker header: {tree}"
+    );
+    assert!(rt.find("copy-message-m-split").is_some());
+    assert!(rt.find("copy-message-m-split-seg-1").is_some());
+
+    // Pointer focus (by_keys = false) on segment 1's copy button reveals only segment 1's actions.
+    let parent_opacity = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing button {key}"));
+        let parent = btn.path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        elements
+            .iter()
+            .find(|el| el.path == parent)
+            .unwrap_or_else(|| panic!("missing action parent for {key}"))
+            .opacity
+    };
+    rt.pointer_move(950.0, 890.0);
+    rt.frame(1.0);
+    assert_eq!(parent_opacity(&rt, "copy-message-m-split"), 0.0);
+    assert_eq!(parent_opacity(&rt, "copy-message-m-split-seg-1"), 0.0);
+    rt.update(|_, tx| tx.focus("copy-message-m-split-seg-1", false));
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        parent_opacity(&rt, "copy-message-m-split-seg-1"),
+        1.0,
+        "pointer focus on segment 1 action must reveal segment 1 header actions"
+    );
+    assert_eq!(
+        parent_opacity(&rt, "copy-message-m-split"),
+        0.0,
+        "focusing segment 1 must not reveal segment 0 actions"
+    );
+
+    // Hidden idle + synthetic rows between read_a and read_b stay transparent -> ONE group.
+    assert!(
+        rt.find(&format!(
+            "toggle-group-{}",
+            tools::tool_key("m-read-a", "r1")
+        ))
+        .is_some(),
+        "read_a and read_b separated only by hidden idle/synthetic rows must merge into one group"
+    );
+    assert!(
+        rt.find(&format!("toggle-{}", tools::tool_key("m-read-b", "r2")))
+            .is_none(),
+        "read_b must be absorbed into the merged group"
+    );
+}

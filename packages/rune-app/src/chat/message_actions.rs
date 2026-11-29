@@ -12,7 +12,7 @@ mod tests;
 pub(in crate::chat) use codenomad_client::message_actions::{
     PrunePartIdentity as PartIdentity, PrunePartTarget as PartTarget,
 };
-pub(super) use menu::{actions, overlays, restore};
+pub(super) use menu::{actions, actions_with_id, overlays, restore};
 
 #[derive(Default)]
 pub(crate) struct Actions {
@@ -99,6 +99,10 @@ impl Actions {
 
     pub(super) fn backend(&self) -> Option<&Backend> {
         self.backend.as_ref()
+    }
+
+    pub(super) fn has_open_menu(&self, id: &str) -> bool {
+        self.open_menu.as_deref() == Some(id)
     }
 
     pub(super) fn has_error(&self) -> bool {

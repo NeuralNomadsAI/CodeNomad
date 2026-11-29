@@ -59,7 +59,11 @@ fn decode_message_parts(v: &Value, parts: Vec<crate::content::Part>) -> Result<M
     let role = v["type"].as_str().ok_or("missing message type")?;
     let body = match role {
         "user" => v["text"].as_str().ok_or("invalid native user text")?.into(),
-        "system" => v["text"].as_str().unwrap_or_default().into(),
+        "system" => v["text"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::content::text_body(&parts)),
         "compaction" => v["summary"]
             .as_str()
             .or_else(|| v["error"]["message"].as_str())
@@ -370,6 +374,14 @@ fn bound_message(row: &Message, budget: usize) -> Message {
                     remaining = remaining.saturating_sub(trimmed.resident_bytes());
                     bounded_parts.push(crate::content::Part::Tool(Arc::new(trimmed)));
                 }
+            }
+            crate::content::Part::System(mut ctx) => {
+                if ctx.description.len() > remaining {
+                    let end = ctx.description.floor_char_boundary(remaining);
+                    ctx.description.truncate(end);
+                }
+                remaining -= ctx.description.len();
+                bounded_parts.push(crate::content::Part::System(ctx));
             }
             other => bounded_parts.push(other),
         }
