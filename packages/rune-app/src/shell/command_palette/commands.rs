@@ -292,6 +292,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                     .map(|p| p.id.as_str())
             });
             let can_close_session = session_nav_allowed
+                && s.phase != crate::Phase::Streaming
                 && !s.composer.device.busy()
                 && !tab_key.is_some_and(|key| s.documents.has_tab_edits(key))
                 && !s

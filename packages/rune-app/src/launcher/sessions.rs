@@ -13,8 +13,48 @@ fn cursor_hash(cursor: &str) -> u64 {
     hash.finish()
 }
 
+/// Collect session IDs that must survive non-deletion refreshes: the active session,
+/// every favorite session, and every observed ancestor of those sessions.
+pub(crate) fn protected_session_ids(s: &State) -> HashSet<String> {
+    let active = crate::workspace::active_session(s).map(str::to_owned);
+    let mut protected = crate::shell::session_actions::favorite_ids(s);
+    if let Some(active_id) = active.as_ref() {
+        protected.insert(active_id.clone());
+    }
+    if let Some(l) = s.screen.launcher()
+        && let (Some(backend), Some(project)) = (&l.connection, &l.project)
+    {
+        protected.retain(|id| {
+            active.as_deref() == Some(id.as_str()) || !backend.is_session_archived(project, id)
+        });
+        let seeds: Vec<String> = protected.iter().cloned().collect();
+        for seed in seeds {
+            let mut cursor = seed;
+            for _ in 0..64 {
+                let Some(parent) = backend.session_parent_id(project, &cursor) else {
+                    break;
+                };
+                if !protected.insert(parent.clone()) {
+                    break;
+                }
+                cursor = parent;
+            }
+        }
+    }
+    protected
+}
+
 impl Launcher {
     pub(super) fn apply_directory_refresh(&mut self, page: Sessions, selected: Option<&str>) {
+        self.apply_directory_refresh_preserving(page, selected, &HashSet::new());
+    }
+
+    pub(super) fn apply_directory_refresh_preserving(
+        &mut self,
+        page: Sessions,
+        selected: Option<&str>,
+        protected: &HashSet<String>,
+    ) {
         if self.creation_uncertain_linked.is_none() {
             self.creation_uncertain = false;
         }
@@ -23,7 +63,7 @@ impl Launcher {
         self.consumed_cursors.clear();
         self.listing_epoch = self.listing_epoch.wrapping_add(1);
         // The first folder page cannot decide which linked sessions disappeared.
-        self.apply_passive_listing(page, selected, false, false, false);
+        self.apply_passive_listing_preserving(page, selected, protected, false, false, false);
     }
 
     pub(super) fn consume_cursor(&mut self, cursor: &str) {
@@ -43,10 +83,30 @@ impl Launcher {
             })
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_passive_listing(
+        &mut self,
+        page: Sessions,
+        selected: Option<&str>,
+        authoritative: bool,
+        includes_linked: bool,
+        reset_cursor: bool,
+    ) {
+        self.apply_passive_listing_preserving(
+            page,
+            selected,
+            &HashSet::new(),
+            authoritative,
+            includes_linked,
+            reset_cursor,
+        );
+    }
+
+    pub(crate) fn apply_passive_listing_preserving(
         &mut self,
         mut page: Sessions,
         selected: Option<&str>,
+        protected: &HashSet<String>,
         authoritative: bool,
         includes_linked: bool,
         reset_cursor: bool,
@@ -73,12 +133,12 @@ impl Launcher {
             if listed.contains(&row.id) {
                 continue;
             }
-            let is_selected = selected == Some(row.id.as_str());
-            if complete && !is_selected {
+            let is_protected = selected == Some(row.id.as_str()) || protected.contains(&row.id);
+            if complete && !is_protected {
                 continue;
             }
             let row_bytes = row.id.len() + row.title.len();
-            if !is_selected && bytes.saturating_add(row_bytes) > MAX_SESSION_TEXT_BYTES {
+            if !is_protected && bytes.saturating_add(row_bytes) > MAX_SESSION_TEXT_BYTES {
                 continue;
             }
             bytes = bytes.saturating_add(row_bytes);
@@ -101,7 +161,17 @@ impl Launcher {
         }
     }
 
-    pub(super) fn apply_listing(&mut self, mut page: Sessions, more: bool, selected: Option<&str>) {
+    pub(super) fn apply_listing(&mut self, page: Sessions, more: bool, selected: Option<&str>) {
+        self.apply_listing_preserving(page, more, selected, &HashSet::new());
+    }
+
+    pub(super) fn apply_listing_preserving(
+        &mut self,
+        mut page: Sessions,
+        more: bool,
+        selected: Option<&str>,
+        protected: &HashSet<String>,
+    ) {
         let listed: HashSet<_> = page.rows.iter().map(|row| row.id.clone()).collect();
         let published = Instant::now();
         for id in &listed {
@@ -121,12 +191,11 @@ impl Launcher {
             if self.creation_uncertain_linked.is_none() {
                 self.creation_uncertain = false;
             }
-            if let Some(old) = self
-                .sessions
-                .iter()
-                .find(|row| Some(row.id.as_str()) == selected && !listed.contains(&row.id))
-            {
-                page.rows.push(old.clone());
+            for old in &self.sessions {
+                let is_protected = Some(old.id.as_str()) == selected || protected.contains(&old.id);
+                if is_protected && !listed.contains(&old.id) {
+                    page.rows.push(old.clone());
+                }
             }
             self.sessions = page.rows;
             self.listed_sessions = listed;
@@ -346,7 +415,6 @@ pub(crate) fn choose_child_ticket(s: &mut State, id: String, ticket: Option<u64>
             vec![(id, None)],
             s.shell.floating_sessions(),
             ticket,
-            true,
             false,
         );
     }
@@ -362,19 +430,12 @@ pub(crate) fn choose_mission_conversation(s: &mut State, id: String, tx: &mut Tx
             s.shell.close_floating(tx);
         }
     } else {
-        choose_from_inner(
-            s,
-            vec![(id, None)],
-            s.shell.floating_panel(),
-            None,
-            true,
-            true,
-        );
+        choose_from_inner(s, vec![(id, None)], s.shell.floating_panel(), None, true);
     }
 }
 
 pub(super) fn retry_mission_conversation(s: &mut State, id: String) {
-    choose_from_inner(s, vec![(id, None)], None, None, true, true);
+    choose_from_inner(s, vec![(id, None)], None, None, true);
 }
 
 pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>, tx: &mut Tx) {
@@ -396,25 +457,22 @@ fn choose_from(
     dismiss: Option<u64>,
     ticket: Option<u64>,
 ) {
-    choose_from_inner(s, candidates, dismiss, ticket, false, false);
+    choose_from_inner(s, candidates, dismiss, ticket, false);
 }
 fn choose_from_inner(
     s: &mut State,
     mut candidates: Vec<(String, Option<usize>)>,
     dismiss: Option<u64>,
     ticket: Option<u64>,
-    allow_streaming: bool,
     close_mission_reader: bool,
 ) {
     let recovery = candidates
         .first()
         .is_some_and(|(id, step)| step.is_none() && can_rebind(s, id));
-    let allowed = if allow_streaming {
-        can_open_child_session(s)
-    } else {
-        can_change_session(s)
-    };
-    if candidates.is_empty() || !crate::workspace::input_ready(s) || !recovery && !allowed {
+    if candidates.is_empty()
+        || !crate::workspace::input_ready(s)
+        || !recovery && !can_change_session(s)
+    {
         return;
     }
     let Some(l) = s.screen.launcher_mut() else {
@@ -458,7 +516,6 @@ fn choose_from_inner(
                         missing,
                         Some((bound, session.title, step, started, slug)),
                         dismiss,
-                        allow_streaming,
                     ));
                 }
                 Err(err) if err.is::<SessionMissing>() => missing.push((
@@ -470,7 +527,7 @@ fn choose_from_inner(
                 Err(_) => break,
             }
         }
-        Ok(Reply::Selected(missing, None, dismiss, allow_streaming))
+        Ok(Reply::Selected(missing, None, dismiss))
     });
     if recovery {
         s.commands = None;
@@ -489,7 +546,7 @@ fn session_switch_allowed(s: &State) -> bool {
 }
 
 pub fn can_change_session(s: &State) -> bool {
-    s.phase != Phase::Streaming && session_switch_allowed(s)
+    session_switch_allowed(s)
 }
 
 pub fn can_open_child_session(s: &State) -> bool {
@@ -566,6 +623,7 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
             .map(|p| p.id.as_str())
     });
     if s.screen.is_launcher()
+        || s.phase == Phase::Streaming
         || !can_change_session(s)
         || s.composer.device.busy()
         || tab_key.is_some_and(|key| s.documents.has_tab_edits(key))

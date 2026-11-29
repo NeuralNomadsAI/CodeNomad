@@ -220,6 +220,10 @@ pub(crate) fn is_favorite(s: &State, session_id: &str) -> bool {
     s.session_actions.favorites.contains(session_id)
 }
 
+pub(crate) fn favorite_ids(s: &State) -> HashSet<String> {
+    s.session_actions.favorites.clone()
+}
+
 pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {
     s.session_actions.expanded.contains(session_id)
 }
@@ -348,7 +352,8 @@ pub(crate) fn archive_disabled(s: &State, session_id: &str) -> bool {
 
 fn active_session_navigation_blocked(s: &State, session_id: &str) -> bool {
     workspace::active_session(s) == Some(session_id)
-        && (!launcher::can_change_session(s)
+        && (s.phase == crate::Phase::Streaming
+            || !launcher::can_change_session(s)
             || !workspace::input_ready(s)
             || s.screen.launcher().is_none_or(|l| l.pending))
 }

@@ -353,6 +353,16 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
         });
         rt.frame(0.02);
 
+        // SH20: when dictation mode is inactive, the footer hides the microphone button (matching Solid).
+        assert!(
+            rt.find("composer-voice").is_none(),
+            "SH20 voice button must stay hidden in composer footer when dictation mode is inactive at {size:?}"
+        );
+
+        // When dictation mode IS active, all controls still fit on one row without overflow.
+        rt.update(|s, _| s.composer.voice.fixture_footer_active(true));
+        rt.frame(0.02);
+
         let footer = rect(&rt, "composer-footer");
         let agent = rect(&rt, "composer-agent-selector");
         let model = rect(&rt, "composer-model-selector");
@@ -404,6 +414,7 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
     wait_until(&mut rt, |s| {
         speech::unavailable_reason_key(s) == "voice.command.device"
     });
+    rt.update(|s, _| s.composer.voice.fixture_footer_active(true));
     rt.frame(0.02);
 
     let tree = rt.accessibility_json();

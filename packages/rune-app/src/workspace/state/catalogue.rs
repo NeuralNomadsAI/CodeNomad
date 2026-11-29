@@ -12,7 +12,13 @@ use std::{
 };
 
 type PresenceProofs = Vec<(String, u64)>;
-pub(super) type RefreshResult = (Sessions, bool, bool, PresenceProofs);
+pub(super) type RefreshResult = (
+    Sessions,
+    bool,
+    bool,
+    PresenceProofs,
+    Option<Vec<codenomad_client::http::ChildSession>>,
+);
 
 enum LinkedCheck {
     Page(Sessions, PresenceProofs),
@@ -185,6 +191,16 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || s.screen
             .launcher()
             .is_some_and(|l| l.creation_uncertain_linked.is_some());
+    let has_ready_reply = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .is_some_and(|entry| entry.catalogue.request.is_some());
+    let protected_ids = if has_ready_reply {
+        crate::launcher::protected_session_ids(s)
+    } else {
+        HashSet::new()
+    };
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
@@ -236,7 +252,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         refresh.request = None;
         if refresh.due.is_none() {
             refresh.urgent = false;
-            if let Some((page, authoritative, includes_linked, proofs)) = result {
+            if let Some((page, authoritative, includes_linked, proofs, children)) = result {
                 let (selected, scope) = match &entry.saved {
                     super::Tab::Workspace(w) => (
                         w.active_session_id.as_deref(),
@@ -251,20 +267,26 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 {
                     s.chat_title.clone_from(&row.title);
                 }
-                if !l.authentication_required
-                    && req_conn_gen == l.connection_generation
-                    && let Some(scope) = scope
-                    && !proofs.is_empty()
-                {
-                    fresh_present = Some((scope, proofs));
+                if !l.authentication_required && req_conn_gen == l.connection_generation {
+                    if let (Some(children), Some(backend), Some(project)) =
+                        (children, l.connection.as_ref(), l.project.as_ref())
+                    {
+                        backend.replace_session_children(project, children);
+                    }
+                    if let Some(scope) = scope
+                        && !proofs.is_empty()
+                    {
+                        fresh_present = Some((scope, proofs));
+                    }
                 }
                 let reset_cursor = refresh.reset_cursor;
                 if authoritative || !includes_linked {
                     refresh.reset_cursor = false;
                 }
-                l.apply_passive_listing(
+                l.apply_passive_listing_preserving(
                     page,
                     selected,
+                    &protected_ids,
                     authoritative,
                     includes_linked,
                     reset_cursor,
@@ -307,9 +329,9 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     )
                     .await
                     {
-                        Ok(Some((mut projected, mut proofs))) => {
+                        Ok(Some((mut projected, mut proofs, children))) => {
                             let Some(target_dir) = uncertain_linked.as_deref() else {
-                                return Some((projected, true, true, proofs));
+                                return Some((projected, true, true, proofs, Some(children)));
                             };
                             let verified = match verify_uncertain_linked(
                                 &backend,
@@ -339,7 +361,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                                 LinkedCheck::Removed => true,
                                 LinkedCheck::Unverified => false,
                             };
-                            return Some((projected, true, verified, proofs));
+                            return Some((projected, true, verified, proofs, Some(children)));
                         }
                         Ok(None) => true,
                         Err(_) => false,
@@ -358,7 +380,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                         {
                             LinkedCheck::Page(mut target_page, proofs) => {
                                 target_page.next = None;
-                                return Some((target_page, false, true, proofs));
+                                return Some((target_page, false, true, proofs, None));
                             }
                             LinkedCheck::Removed => target_removed = true,
                             LinkedCheck::Unverified => {}
@@ -409,7 +431,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                         .iter()
                         .map(|row| (row.id.clone(), read_epoch))
                         .collect();
-                    Some((first, can_replace, target_removed, proofs))
+                    Some((first, can_replace, target_removed, proofs, None))
                 };
                 let result = codenomad_client::runtime::until_closed(&out, read).await;
                 drop(owner);

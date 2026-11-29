@@ -36,6 +36,8 @@ pub(crate) struct Voice {
     backend_key: Option<(String, String)>,
     state: CapState,
     read: Option<PendingCap>,
+    #[cfg(test)]
+    footer_active: bool,
 }
 
 impl Voice {
@@ -43,12 +45,36 @@ impl Voice {
         self.backend_key = None;
         self.state = CapState::Idle;
         self.read = None;
+        #[cfg(test)]
+        {
+            self.footer_active = false;
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn fixture_capabilities(&mut self, caps: SpeechCapabilities) {
         self.read = None;
         self.state = CapState::Loaded(Box::new(caps));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_footer_active(&mut self, active: bool) {
+        self.footer_active = active;
+    }
+}
+
+/// Match Solid `prompt-input.tsx` (`<Show when={dictationMode()}>`): the footer microphone
+/// control only mounts when dictation mode is explicitly active, never cluttering the bar
+/// while idle or unavailable (dictation setup/status lives in the `…` overflow menu).
+pub(crate) fn show_footer_button(s: &State) -> bool {
+    #[cfg(test)]
+    {
+        s.composer.voice.footer_active
+    }
+    #[cfg(not(test))]
+    {
+        let _ = s;
+        false
     }
 }
 

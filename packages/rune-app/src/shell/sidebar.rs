@@ -174,6 +174,7 @@ fn build_session_menu(
     archive_disabled: bool,
     delete_disabled: bool,
     touch: bool,
+    row_compact_desktop: bool,
     labels: &RowLabels,
 ) -> Rc<Menu<State>> {
     let trigger_key = format!("{}:trigger", session_menu_key(session_id));
@@ -299,11 +300,11 @@ fn build_session_menu(
         }
         if let Some(l) = s.screen.launcher_mut() {
             if open {
-                l.open_session_menu = Some((open_id.clone(), touch));
+                l.open_session_menu = Some((open_id.clone(), touch, row_compact_desktop));
             } else if l
                 .open_session_menu
                 .as_ref()
-                .is_some_and(|(id, _)| id == &open_id)
+                .is_some_and(|(id, _, _)| id == &open_id)
             {
                 l.open_session_menu = None;
             }
@@ -457,10 +458,93 @@ struct VisibleRow {
     descendants: Vec<String>,
 }
 
-fn collect_descendant_ids(
+fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
+    if selected_id == Some(id) {
+        return true;
+    }
+    matches!(
+        workspace::session_badge_state(s, id),
+        Some(SessionRowStatus::Working | SessionRowStatus::Compacting)
+    )
+}
+
+fn branch_is_live(
+    s: &State,
+    backend: &Backend,
+    project: &Project,
+    id: &str,
+    selected_id: Option<&str>,
+    depth: usize,
+    visited: &mut HashSet<String>,
+) -> bool {
+    if node_is_live(s, id, selected_id) {
+        return true;
+    }
+    if depth >= MAX_TREE_DEPTH || !visited.insert(id.to_owned()) {
+        return false;
+    }
+    backend
+        .session_children(project, id)
+        .into_iter()
+        .any(|child| {
+            branch_is_live(
+                s,
+                backend,
+                project,
+                &child.id,
+                selected_id,
+                depth + 1,
+                visited,
+            )
+        })
+}
+
+/// Match Solid `projectUnarchivedSessionThreads`: exclude archived child branches unless
+/// they contain the active session or live running work, so parents with only archived
+/// subsessions do not render a spurious expand chevron (SH18).
+fn visible_children(
+    s: &State,
     backend: &Backend,
     project: &Project,
     parent_id: &str,
+    inherited_archived: bool,
+    selected_id: Option<&str>,
+    depth: usize,
+) -> Vec<(codenomad_client::http::ChildSession, bool)> {
+    if depth >= MAX_TREE_DEPTH {
+        return Vec::new();
+    }
+    backend
+        .session_children(project, parent_id)
+        .into_iter()
+        .filter_map(|child| {
+            let archived = inherited_archived || backend.is_session_archived(project, &child.id);
+            if archived {
+                let mut seen = HashSet::new();
+                if !branch_is_live(
+                    s,
+                    backend,
+                    project,
+                    &child.id,
+                    selected_id,
+                    depth + 1,
+                    &mut seen,
+                ) {
+                    return None;
+                }
+            }
+            Some((child, archived))
+        })
+        .collect()
+}
+
+fn collect_descendant_ids(
+    s: &State,
+    backend: &Backend,
+    project: &Project,
+    parent_id: &str,
+    inherited_archived: bool,
+    selected_id: Option<&str>,
     depth: usize,
     visited: &mut HashSet<String>,
     out: &mut Vec<String>,
@@ -468,19 +552,40 @@ fn collect_descendant_ids(
     if depth >= MAX_TREE_DEPTH {
         return;
     }
-    for child in backend.session_children(project, parent_id) {
+    for (child, child_archived) in visible_children(
+        s,
+        backend,
+        project,
+        parent_id,
+        inherited_archived,
+        selected_id,
+        depth,
+    ) {
         if !visited.insert(child.id.clone()) {
             continue;
         }
         out.push(child.id.clone());
-        collect_descendant_ids(backend, project, &child.id, depth + 1, visited, out);
+        collect_descendant_ids(
+            s,
+            backend,
+            project,
+            &child.id,
+            child_archived,
+            selected_id,
+            depth + 1,
+            visited,
+            out,
+        );
     }
 }
 
 fn descendant_matches_filter(
+    s: &State,
     backend: &Backend,
     project: &Project,
     parent_id: &str,
+    inherited_archived: bool,
+    selected_id: Option<&str>,
     filter: &str,
     depth: usize,
     visited: &mut HashSet<String>,
@@ -488,12 +593,30 @@ fn descendant_matches_filter(
     if depth >= MAX_TREE_DEPTH {
         return false;
     }
-    for child in backend.session_children(project, parent_id) {
+    for (child, child_archived) in visible_children(
+        s,
+        backend,
+        project,
+        parent_id,
+        inherited_archived,
+        selected_id,
+        depth,
+    ) {
         if !visited.insert(child.id.clone()) {
             continue;
         }
         if child.title.to_lowercase().contains(filter)
-            || descendant_matches_filter(backend, project, &child.id, filter, depth + 1, visited)
+            || descendant_matches_filter(
+                s,
+                backend,
+                project,
+                &child.id,
+                child_archived,
+                selected_id,
+                filter,
+                depth + 1,
+                visited,
+            )
         {
             return true;
         }
@@ -510,6 +633,8 @@ fn push_tree_node(
     title: String,
     depth: usize,
     is_subsession: bool,
+    inherited_archived: bool,
+    selected_id: Option<&str>,
     filter: &str,
     remote_search: bool,
     emitted: &mut HashSet<String>,
@@ -519,9 +644,15 @@ fn push_tree_node(
         return;
     }
     let children = match (backend, project) {
-        (Some(backend), Some(project)) if depth < MAX_TREE_DEPTH => {
-            backend.session_children(project, &id)
-        }
+        (Some(backend), Some(project)) if depth < MAX_TREE_DEPTH => visible_children(
+            s,
+            backend,
+            project,
+            &id,
+            inherited_archived,
+            selected_id,
+            depth,
+        ),
         _ => Vec::new(),
     };
     let has_children = !children.is_empty();
@@ -530,14 +661,34 @@ fn push_tree_node(
         && has_children
     {
         let mut seen = HashSet::from([id.clone()]);
-        collect_descendant_ids(backend, project, &id, depth, &mut seen, &mut descendants);
+        collect_descendant_ids(
+            s,
+            backend,
+            project,
+            &id,
+            inherited_archived,
+            selected_id,
+            depth,
+            &mut seen,
+            &mut descendants,
+        );
     }
     let child_match = !remote_search
         && !filter.is_empty()
         && has_children
         && backend.zip(project).is_some_and(|(backend, project)| {
             let mut seen = HashSet::from([id.clone()]);
-            descendant_matches_filter(backend, project, &id, filter, depth, &mut seen)
+            descendant_matches_filter(
+                s,
+                backend,
+                project,
+                &id,
+                inherited_archived,
+                selected_id,
+                filter,
+                depth,
+                &mut seen,
+            )
         });
     let self_match = remote_search || filter.is_empty() || title.to_lowercase().contains(filter);
     if !self_match && !child_match {
@@ -554,7 +705,7 @@ fn push_tree_node(
         descendants,
     });
     if expanded {
-        for child in children {
+        for (child, child_archived) in children {
             push_tree_node(
                 s,
                 backend,
@@ -563,6 +714,8 @@ fn push_tree_node(
                 child.title,
                 depth + 1,
                 true,
+                child_archived,
+                selected_id,
                 if self_match { "" } else { filter },
                 remote_search,
                 emitted,
@@ -607,6 +760,7 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
     }
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
+    let selected_id = workspace::active_session(s);
     let mut emitted = HashSet::new();
     let mut rows = Vec::with_capacity(favorites.len() + others.len());
     for row in favorites.into_iter().chain(others) {
@@ -618,6 +772,8 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
             row.title.clone(),
             0,
             false,
+            false,
+            selected_id,
             &filter,
             remote_search,
             &mut emitted,
@@ -773,7 +929,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
     let nav_labels = labels.clone();
     let row_labels = labels.clone();
     let row_data = rows.clone();
-    let items = layout::transcript_rows(
+    let items = layout::session_rows(
         count,
         move |_s: &State, i| {
             for_key.get(i).map_or_else(
@@ -797,40 +953,42 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             let raw_title = entry.title.clone();
             let selected = workspace::active_session(s) == Some(id.as_str());
             let row_key = format!("session-{id}");
-            let status_pill = row_badge_info(s, &id, selected, &row_labels).map(
-                |(kind, badge_label, clearable)| {
-                    let pill = if clearable {
-                        let clear_id = id.clone();
-                        let clear_aria = catalogue::format(
-                            render_locale,
-                            "sessionList.status.clearAriaLabel",
-                            &[("status", badge_label)],
-                        );
-                        theme::session_status_pill(
-                            &format!("session-status-{id}"),
-                            kind,
-                            badge_label,
-                            Some(row_labels.status_clear),
-                            Some(&clear_aria),
-                            Some(Rc::new(move |s: &mut State, tx: &mut Tx| {
-                                if workspace::clear_session_badge(s, &clear_id) {
-                                    tx.instant();
-                                }
-                            })),
-                        )
-                    } else {
-                        theme::session_status_pill::<State>(
-                            &format!("session-status-{id}"),
-                            kind,
-                            badge_label,
-                            None,
-                            None,
-                            None,
-                        )
-                    };
-                    (pill, badge_label)
-                },
-            );
+            let (status_pill, status_clearable) =
+                match row_badge_info(s, &id, selected, &row_labels) {
+                    Some((kind, badge_label, clearable)) => {
+                        let pill = if clearable {
+                            let clear_id = id.clone();
+                            let clear_aria = catalogue::format(
+                                render_locale,
+                                "sessionList.status.clearAriaLabel",
+                                &[("status", badge_label)],
+                            );
+                            theme::session_status_pill(
+                                &format!("session-status-{id}"),
+                                kind,
+                                badge_label,
+                                Some(row_labels.status_clear),
+                                Some(&clear_aria),
+                                Some(Rc::new(move |s: &mut State, tx: &mut Tx| {
+                                    if workspace::clear_session_badge(s, &clear_id) {
+                                        tx.instant();
+                                    }
+                                })),
+                            )
+                        } else {
+                            theme::session_status_pill::<State>(
+                                &format!("session-status-{id}"),
+                                kind,
+                                badge_label,
+                                None,
+                                None,
+                                None,
+                            )
+                        };
+                        (Some((pill, badge_label)), clearable)
+                    }
+                    None => (None, false),
+                };
             let expander = if entry.has_children {
                 let activity = descendant_activity(s, &entry.descendants);
                 let base_aria = catalogue::format(
@@ -889,7 +1047,9 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             let archived = session_actions::is_archived(s, &id);
             let arch_disabled = session_actions::archive_disabled(s, &id);
             let del_disabled = session_actions::delete_disabled(s, &id);
-            let (inline_actions, overflow_trigger) = if compact_actions {
+            let row_compact_desktop = !compact_actions && status_pill.is_some();
+            let row_compact_actions = compact_actions || row_compact_desktop;
+            let (inline_actions, overflow_trigger) = if row_compact_actions {
                 let menu = build_session_menu(
                     &s.input_scope,
                     &id,
@@ -903,6 +1063,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     arch_disabled,
                     del_disabled,
                     touch,
+                    row_compact_desktop,
                     &row_labels,
                 );
                 let (trigger, _) = action_menu::view(
@@ -1014,11 +1175,16 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 ];
                 (actions, None)
             };
-            let reveal_actions = selected
+            let reveal_actions = l.hovered_session_row.as_deref() == Some(id.as_str())
                 || s.session_actions.focused_row() == Some(id.as_str())
-                || l.focused_session_row.as_deref() == Some(id.as_str());
+                || l.focused_session_row.as_deref() == Some(id.as_str())
+                || l.open_session_menu
+                    .as_ref()
+                    .is_some_and(|(open_id, _, _)| open_id == &id);
             let favorite_pin =
                 favorite.then(|| theme::favorite_indicator(&format!("session-favorite-pin-{id}")));
+            let hover_scope = s.input_scope.clone();
+            let hover_id = id.clone();
             theme::session_row(
                 &row_key,
                 title,
@@ -1032,6 +1198,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     depth: entry.depth,
                     expander,
                     status_pill,
+                    status_clearable,
                     favorite_pin,
                     inline_actions,
                     overflow_trigger,
@@ -1040,6 +1207,22 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     launcher::choose(s, id.clone(), tx)
                 }),
             )
+            .on_hover_change(move |s: &mut State, inside, tx| {
+                if !s.current_scope(&hover_scope) {
+                    return;
+                }
+                if let Some(l) = s.screen.launcher_mut() {
+                    if inside {
+                        if l.hovered_session_row.as_deref() != Some(hover_id.as_str()) {
+                            l.hovered_session_row = Some(hover_id.clone());
+                            tx.instant();
+                        }
+                    } else if l.hovered_session_row.as_deref() == Some(hover_id.as_str()) {
+                        l.hovered_session_row = None;
+                        tx.instant();
+                    }
+                }
+            })
             .content_direction()
         },
     )
@@ -1095,13 +1278,11 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             }
             slots.push((RowFocus::Main, format!("session-{current_id}")));
             let selected = workspace::active_session(s) == Some(current_id);
-            if part == RowFocus::Status
-                || row_badge_info(s, current_id, selected, &nav_labels)
-                    .is_some_and(|(_, _, clearable)| clearable)
-            {
+            let badge_info = row_badge_info(s, current_id, selected, &nav_labels);
+            if part == RowFocus::Status || badge_info.is_some_and(|(_, _, clearable)| clearable) {
                 slots.push((RowFocus::Status, format!("session-status-{current_id}")));
             }
-            if compact_actions {
+            if compact_actions || badge_info.is_some() {
                 slots.push((
                     RowFocus::Overflow,
                     format!("session-actions-{current_id}:trigger"),
@@ -1138,7 +1319,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     .map(|(_, k)| k.clone())
             };
             if let Some(target) = target {
-                tx.focus(target, true);
+                tx.focus_when_shown(target, true);
                 if let Some(l) = s.screen.launcher_mut() {
                     l.focused_session_row = Some(current_id.to_owned());
                 }
@@ -1228,11 +1409,16 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 )),
         );
     }
-    let open_menu_overlay = compact_actions
-        .then(|| l.open_session_menu.as_ref().map(|(id, _)| id.as_str()))
-        .flatten()
-        .and_then(|id| rows.iter().find(|entry| entry.id == id))
-        .and_then(|entry| {
+    let open_menu_overlay = l
+        .open_session_menu
+        .as_ref()
+        .filter(|(_, _, row_compact_desktop)| compact_actions || *row_compact_desktop)
+        .and_then(|(id, _, row_compact_desktop)| {
+            rows.iter()
+                .find(|entry| entry.id == *id)
+                .map(|entry| (entry, *row_compact_desktop))
+        })
+        .and_then(|(entry, row_compact_desktop)| {
             let id = entry.id.as_str();
             let raw_title = entry.title.as_str();
             let display_label = if raw_title.is_empty() {
@@ -1253,6 +1439,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 session_actions::archive_disabled(s, id),
                 session_actions::delete_disabled(s, id),
                 touch,
+                row_compact_desktop,
                 &labels,
             );
             let (_, surface) = action_menu::view(
@@ -1279,7 +1466,6 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             .child(items),
         crate::chat::reading::HOVER_SESSION_LIST,
     ))
-    .children(super::worktree_dialogs::sidebar_bar(s, touch))
     .children(open_menu_overlay)
 }
 
@@ -1700,7 +1886,10 @@ mod visual_parity_tests {
             rt.find("refresh-sessions").is_none(),
             "B3: permanent Refresh button must not render outside error states"
         );
-        // Desktop inline Copy ID action copies the session id to the clipboard.
+        // Desktop inline Copy ID action reveals on row hover and copies the session id to the clipboard.
+        let (row_x, row_y) = rt.find("session-session").expect("active session row");
+        rt.pointer_move(row_x, row_y);
+        settle(&mut rt);
         click(&mut rt, "session-copy-session");
         assert_eq!(
             clipboard.text().map(|s| s.to_string()).as_deref(),
@@ -2837,5 +3026,793 @@ mod visual_parity_tests {
 
         stop.store(true, Ordering::Relaxed);
         let _ = worker.join();
+    }
+
+    #[test]
+    fn sh14_sh15_single_line_compact_status_badge_and_no_sidebar_worktree_footer() {
+        let mut state = ready_project_state();
+        state.phase = Phase::Streaming;
+        let project = state.screen.launcher().unwrap().project.clone().unwrap();
+        let backend = test_backend(&project.id, "session");
+        state.screen.launcher_mut().unwrap().connection = Some(backend.clone());
+        crate::git::connected(&mut state, &backend);
+        crate::git::fixture_worktrees(&mut state);
+        crate::shell::session_actions::seed_favorites_for_test(&mut state, &["session", "second"]);
+        workspace::fixture_session_marker(
+            &mut state,
+            "second",
+            None,
+            workspace::SessionRowStatus::Idle,
+        );
+
+        let mut rt = Runtime::new(state, english, (1400.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        let elements = rt.elements();
+        let rect_of = |key: &str| {
+            elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"))
+                .rect
+        };
+
+        for id in ["session", "second"] {
+            let row_r = rect_of(&format!("session-row-{id}"));
+            let title_r = rect_of(&format!("session-{id}"));
+            let badge_r = rect_of(&format!("session-status-{id}"));
+            let star_r = rect_of(&format!("session-favorite-pin-{id}"));
+
+            assert!(
+                row_r[3] <= 34.0,
+                "SH14 compact single-line row height for {id} must be <= 34px, got {} (row={row_r:?})",
+                row_r[3]
+            );
+            let title_cy = title_r[1] + title_r[3] * 0.5;
+            let badge_cy = badge_r[1] + badge_r[3] * 0.5;
+            let star_cy = star_r[1] + star_r[3] * 0.5;
+            assert!(
+                (title_cy - badge_cy).abs() <= 4.0 && (badge_cy - star_cy).abs() <= 4.0,
+                "SH14 title, status badge, and favorite star for {id} must share one horizontal band: title={title_r:?} badge={badge_r:?} star={star_r:?}"
+            );
+            assert!(
+                title_r[0] + title_r[2] <= badge_r[0] + 1.0
+                    && badge_r[0] + badge_r[2] <= star_r[0] + 1.0,
+                "SH14 order for {id} must be title -> status badge -> favorite star: title={title_r:?} badge={badge_r:?} star={star_r:?}"
+            );
+            assert!(
+                badge_r[2] >= 30.0,
+                "SH14 status badge for {id} must keep non-shrinking width: {badge_r:?}"
+            );
+        }
+
+        // SH15: no invented worktree bar at the foot of the sidebar; session list fills the bottom.
+        assert!(rt.find("worktree-sidebar-bar").is_none());
+        assert!(rt.find("worktree-create-open").is_none());
+        assert!(rt.find("worktree-delete-open").is_none());
+        let sidebar_r = rect_of("sessions-sidebar-body");
+        let list_r = rect_of("session-list");
+        assert!(
+            ((sidebar_r[1] + sidebar_r[3]) - (list_r[1] + list_r[3])).abs() <= 2.0,
+            "SH15 session-list must extend to the bottom of sessions-sidebar-body: sidebar={sidebar_r:?} list={list_r:?}"
+        );
+    }
+
+    #[test]
+    fn sh18_chevron_only_when_session_has_visible_active_subsessions() {
+        let mut state = ready_project_state();
+        let project = state.screen.launcher().unwrap().project.clone().unwrap();
+        let backend = test_backend(&project.id, "rune-android");
+        {
+            let l = state.screen.launcher_mut().unwrap();
+            l.connection = Some(backend.clone());
+            l.sessions = vec![
+                crate::catalog::Session {
+                    id: "m12".into(),
+                    title: "M#12 · portage vers Rune".into(),
+                },
+                crate::catalog::Session {
+                    id: "rune-android".into(),
+                    title: "Rune android".into(),
+                },
+                crate::catalog::Session {
+                    id: "leaf".into(),
+                    title: "Leaf session".into(),
+                },
+            ];
+        }
+        backend.replace_session_children(
+            &project,
+            [
+                codenomad_client::http::ChildSession {
+                    id: "m12-child".into(),
+                    title: "Active subsession".into(),
+                    parent_id: "m12".into(),
+                    updated: 200,
+                },
+                codenomad_client::http::ChildSession {
+                    id: "android-archived-child".into(),
+                    title: "Archived subsession".into(),
+                    parent_id: "rune-android".into(),
+                    updated: 150,
+                },
+            ],
+        );
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "android-archived-child", true);
+
+        let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        assert!(
+            rt.find("session-expand-m12").is_some(),
+            "SH18 session with active subsession must render an expand chevron"
+        );
+        assert!(
+            rt.find("session-expand-rune-android").is_none(),
+            "SH18 session whose only subsession is archived and inactive must NOT render a chevron"
+        );
+        assert!(
+            rt.find("session-expand-leaf").is_none(),
+            "SH18 session with zero subsessions must NOT render a chevron"
+        );
+
+        // If an archived subsession is live (working), its parent retains the chevron so it stays reachable.
+        rt.update(|s, tx| {
+            workspace::fixture_session_marker(
+                s,
+                "android-archived-child",
+                Some("rune-android"),
+                workspace::SessionRowStatus::Working,
+            );
+            tx.instant();
+        });
+        settle(&mut rt);
+        assert!(
+            rt.find("session-expand-rune-android").is_some(),
+            "SH18 archived child that is actively working keeps its parent expandable"
+        );
+    }
+
+    #[test]
+    fn sh14_sh17_clicking_center_and_title_of_badged_rows_opens_session_and_never_focuses_favorite()
+    {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let opened_requests = Arc::new(Mutex::new(Vec::<String>::new()));
+        let opened_srv = opened_requests.clone();
+
+        let worker = thread::spawn(move || {
+            while !stop_srv.load(Ordering::Relaxed) {
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let req_line = head.lines().next().unwrap_or("").to_owned();
+                if req_line.contains("/instance/api/session/") && req_line.starts_with("GET ") {
+                    opened_srv.lock().unwrap().push(req_line.clone());
+                }
+                let payload = if req_line.contains("/session-favorites") {
+                    serde_json::to_vec(&serde_json::json!({
+                        "source": "srv",
+                        "revision": 1,
+                        "records": {
+                            "m12": true,
+                            "rune-android": true
+                        }
+                    }))
+                    .unwrap()
+                } else if req_line.contains("/worktrees") {
+                    serde_json::to_vec(&serde_json::json!({ "worktrees": [] })).unwrap()
+                } else if req_line.contains("/instance/api/session/rune-android") {
+                    serde_json::to_vec(&serde_json::json!({
+                        "data": {
+                            "id": "rune-android",
+                            "title": "Rune android",
+                            "parentID": null,
+                            "location": { "directory": "/repo" },
+                            "time": { "created": 100, "updated": 200 }
+                        }
+                    }))
+                    .unwrap()
+                } else if req_line.contains("/instance/api/session/m12") {
+                    serde_json::to_vec(&serde_json::json!({
+                        "data": {
+                            "id": "m12",
+                            "title": "M#12 · portage vers Rune",
+                            "parentID": null,
+                            "location": { "directory": "/repo" },
+                            "time": { "created": 100, "updated": 180 }
+                        }
+                    }))
+                    .unwrap()
+                } else {
+                    serde_json::to_vec(&serde_json::json!({ "data": [] })).unwrap()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&payload);
+            }
+        });
+
+        let mut state = ready_project_state();
+        let backend = crate::backend::Backend::unauthenticated(&addr).unwrap();
+        {
+            let l = state.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            let mut rows = vec![
+                crate::catalog::Session {
+                    id: "m12".into(),
+                    title: "M#12 · portage vers Rune".into(),
+                },
+                crate::catalog::Session {
+                    id: "rune-android".into(),
+                    title: "Rune android".into(),
+                },
+                crate::catalog::Session {
+                    id: "other".into(),
+                    title: "Other session".into(),
+                },
+            ];
+            for idx in 0..30 {
+                rows.push(crate::catalog::Session {
+                    id: format!("extra-{idx}"),
+                    title: format!("Extra session {idx}"),
+                });
+            }
+            l.sessions = rows;
+        }
+        crate::shell::session_actions::seed_favorites_for_test(
+            &mut state,
+            &["m12", "rune-android"],
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "m12",
+            None,
+            workspace::SessionRowStatus::Idle,
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "rune-android",
+            None,
+            workspace::SessionRowStatus::Working,
+        );
+        // Non-favorite badged row must ALSO stay single-line with zero horizontal shift on hover.
+        workspace::fixture_session_marker(
+            &mut state,
+            "other",
+            None,
+            workspace::SessionRowStatus::Working,
+        );
+
+        let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        let rect_of = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"))
+                .rect
+        };
+        let click_point = |rt: &mut Runtime<State>, x: f32, y: f32| {
+            rt.pointer_move(x, y);
+            settle(rt);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        let wait_for_choose = |rt: &mut Runtime<State>, target: &str| {
+            let needle = format!("/instance/api/session/{target}");
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if opened_requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.contains(&needle))
+                {
+                    return true;
+                }
+                rt.update(|s, tx| {
+                    let _ = crate::launcher::poll(s, tx);
+                });
+                settle(rt);
+                thread::sleep(Duration::from_millis(5));
+            }
+            false
+        };
+
+        // 4. Verify single-line compact geometry (~29px, <= 34px) and zero horizontal shift on hover
+        //    for BOTH favorite badged rows (`rune-android`, `m12`) and non-favorite badged rows (`other`).
+        for (id, is_favorite) in [("rune-android", true), ("m12", true), ("other", false)] {
+            let row_before = rect_of(&rt, &format!("session-row-{id}"));
+            let title_before = rect_of(&rt, &format!("session-{id}"));
+            let badge_before = rect_of(&rt, &format!("session-status-{id}"));
+            assert!(
+                row_before[3] <= 34.0,
+                "SH14/SH17 compact single-line height for {id} must be <= 34px, got {}",
+                row_before[3]
+            );
+            if is_favorite {
+                let star_before = rect_of(&rt, &format!("session-favorite-pin-{id}"));
+                assert!(
+                    title_before[0] + title_before[2] <= badge_before[0] + 1.0
+                        && badge_before[0] + badge_before[2] <= star_before[0] + 1.0,
+                    "SH14/SH17 order must be title -> badge -> star: title={title_before:?} badge={badge_before:?} star={star_before:?}"
+                );
+            } else {
+                assert!(
+                    title_before[0] + title_before[2] <= badge_before[0] + 1.0,
+                    "SH14/SH17 order must be title -> badge: title={title_before:?} badge={badge_before:?}"
+                );
+            }
+            // Hovering the center of the row must NOT shift title or badge horizontally or mount inline favorite button over center.
+            let cx = row_before[0] + row_before[2] * 0.5;
+            let cy = row_before[1] + row_before[3] * 0.5;
+            rt.pointer_move(cx, cy);
+            settle(&mut rt);
+            let title_hovered = rect_of(&rt, &format!("session-{id}"));
+            let badge_hovered = rect_of(&rt, &format!("session-status-{id}"));
+            assert!(
+                (title_hovered[2] - title_before[2]).abs() <= 1.0
+                    && (badge_hovered[0] - badge_before[0]).abs() <= 1.0,
+                "hovering badged row {id} must not crush title or shift badge: before=({title_before:?},{badge_before:?}) hovered=({title_hovered:?},{badge_hovered:?})"
+            );
+            assert!(
+                rt.find(&format!("session-favorite-{id}")).is_none(),
+                "hovering badged row {id} must use far-right compact overflow trigger instead of crushing inline favorite button into the row center"
+            );
+        }
+
+        // 1. Real click at exact center of `Working` ("EN COURS") row opens the session and does NOT focus favorite.
+        let working_row = rect_of(&rt, "session-row-rune-android");
+        opened_requests.lock().unwrap().clear();
+        click_point(
+            &mut rt,
+            working_row[0] + working_row[2] * 0.5,
+            working_row[1] + working_row[3] * 0.5,
+        );
+        assert!(
+            wait_for_choose(&mut rt, "rune-android"),
+            "clicking center of Working (EN COURS) session row must open the session, requests={:?}",
+            opened_requests.lock().unwrap()
+        );
+        assert!(
+            !rt.elements().iter().any(|el| el.focused
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("session-favorite-"))),
+            "clicking Working session row must NEVER move focus to Remove from favorites"
+        );
+        // Clicking the non-clearable Working status badge itself also selects the session (matching Solid).
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.clear_pending_for_test();
+            }
+        });
+        settle(&mut rt);
+        let working_badge = rect_of(&rt, "session-status-rune-android");
+        opened_requests.lock().unwrap().clear();
+        click_point(
+            &mut rt,
+            working_badge[0] + working_badge[2] * 0.5,
+            working_badge[1] + working_badge[3] * 0.5,
+        );
+        assert!(
+            wait_for_choose(&mut rt, "rune-android"),
+            "clicking non-clearable Working status badge must also open the session"
+        );
+
+        // 2. Real click directly on the `INACTIF` badge clears the badge WITHOUT opening the session.
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.clear_pending_for_test();
+            }
+        });
+        settle(&mut rt);
+        let idle_row = rect_of(&rt, "session-row-m12");
+        let idle_badge = rect_of(&rt, "session-status-m12");
+        assert!(
+            idle_badge[0] > idle_row[0] + idle_row[2] * 0.5,
+            "INACTIF badge must sit to the right of row center so row-center clicks hit the title: row={idle_row:?} badge={idle_badge:?}"
+        );
+        opened_requests.lock().unwrap().clear();
+        click_point(
+            &mut rt,
+            idle_badge[0] + idle_badge[2] * 0.5,
+            idle_badge[1] + idle_badge[3] * 0.5,
+        );
+        assert!(
+            rt.find("session-status-m12").is_none(),
+            "clicking directly on Clear Idle badge must clear the INACTIF badge"
+        );
+        assert!(
+            opened_requests.lock().unwrap().is_empty(),
+            "clicking directly on Clear Idle badge must clear the badge without opening the session"
+        );
+
+        // 3. Re-seed Idle on `m12` and verify real click at exact center of the `INACTIF` row opens
+        //    the session (without moving focus to Remove from favorites), and title click works after clearing too.
+        rt.update(|s, _| {
+            workspace::fixture_session_marker(s, "m12", None, workspace::SessionRowStatus::Idle);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.clear_pending_for_test();
+            }
+        });
+        settle(&mut rt);
+        let idle_row = rect_of(&rt, "session-row-m12");
+        opened_requests.lock().unwrap().clear();
+        click_point(
+            &mut rt,
+            idle_row[0] + idle_row[2] * 0.5,
+            idle_row[1] + idle_row[3] * 0.5,
+        );
+        assert!(
+            wait_for_choose(&mut rt, "m12"),
+            "clicking center of Idle (INACTIF) session row must open the session, requests={:?}",
+            opened_requests.lock().unwrap()
+        );
+        assert!(
+            !rt.elements().iter().any(|el| el.focused
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("session-favorite-"))),
+            "SH40 clicking center of Idle favorite row must never move focus to Remove from favorites"
+        );
+
+        // Clicking title after badge is cleared still opens the session cleanly.
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.clear_pending_for_test();
+            }
+        });
+        settle(&mut rt);
+        let idle_title = rect_of(&rt, "session-m12");
+        opened_requests.lock().unwrap().clear();
+        click_point(
+            &mut rt,
+            idle_title[0] + idle_title[2] * 0.5,
+            idle_title[1] + idle_title[3] * 0.5,
+        );
+        assert!(
+            wait_for_choose(&mut rt, "m12"),
+            "clicking title after clearing badge must still open the session"
+        );
+        // SH40: even on an unbadged favorite row (`m12` after clearing Idle), clicking the center
+        // of the row opens the session and MUST NOT move keyboard focus to Remove from favorites.
+        assert!(
+            !rt.elements().iter().any(|el| el.focused
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("session-favorite-"))),
+            "SH40 clicking an unbadged favorite row must never move focus to Remove from favorites"
+        );
+
+        // SH16: selecting the 2nd visible row (`rune-android`) or promoting `m12` above it must
+        // NEVER scroll `session-list` down to push `m12` above the top of the viewport.
+        let list_rect = rect_of(&rt, "session-list");
+        let m12_rect = rect_of(&rt, "session-row-m12");
+        let (scroll_y, max_scroll) = rt.state.tool_diff_preferences.session_list_scroll.get();
+        assert!(
+            max_scroll > 0.0,
+            "SH16 test requires a scrollable session-list (max_scroll={max_scroll})"
+        );
+        assert!(
+            scroll_y <= 1.0 && m12_rect[1] >= list_rect[1] - 1.0,
+            "SH16 session-list must stay at top without hiding M#12 above viewport: scroll_y={scroll_y} m12={m12_rect:?} list={list_rect:?}"
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = worker.join();
+    }
+
+    #[test]
+    fn streaming_session_keeps_sidebar_switchable_recovers_from_502_and_blocks_active_delete() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = Arc::clone(&stop);
+        let m12_hits = Arc::new(AtomicUsize::new(0));
+        let m12_hits_srv = Arc::clone(&m12_hits);
+        let worker = thread::spawn(move || {
+            while !stop_srv.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let req_line = req.lines().next().unwrap_or("");
+                let (status, payload) = if req_line.contains("/instance/api/session/m12") {
+                    let hit = m12_hits_srv.fetch_add(1, Ordering::SeqCst);
+                    if hit == 0 {
+                        ("502 Bad Gateway", br#"{"error":"Bad Gateway"}"#.to_vec())
+                    } else {
+                        (
+                            "200 OK",
+                            br#"{"data":{"id":"m12","title":"M#12","location":{"directory":"/repo"},"listWorktreeSlug":"root"}}"#.to_vec(),
+                        )
+                    }
+                } else {
+                    ("200 OK", br#"{"data":[]}"#.to_vec())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&payload);
+            }
+        });
+
+        let mut state = ready_project_state();
+        let pid = state
+            .screen
+            .launcher()
+            .unwrap()
+            .project
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
+        let base_backend = crate::backend::Backend::unauthenticated(&addr).unwrap();
+        let streaming_backend = crate::backend::Backend {
+            workspace: pid.clone(),
+            session: "rune-android".into(),
+            ..base_backend.clone()
+        };
+        {
+            let l = state.screen.launcher_mut().unwrap();
+            l.connection = Some(base_backend);
+            l.sessions = vec![
+                crate::catalog::Session {
+                    id: "m12".into(),
+                    title: "M#12".into(),
+                },
+                crate::catalog::Session {
+                    id: "rune-android".into(),
+                    title: "Rune android".into(),
+                },
+                crate::catalog::Session {
+                    id: "other".into(),
+                    title: "Other session".into(),
+                },
+            ];
+        }
+        let _ = workspace::bound(&mut state, &streaming_backend);
+        state.phase = crate::Phase::Streaming;
+
+        let mut rt = Runtime::new(
+            state,
+            |s, cx| crate::strings::with_locale("fr", || crate::view(s, cx)),
+            (1280.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        let settle = |rt: &mut Runtime<State>| {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        settle(&mut rt);
+
+        fn find_a11y<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if tree["key"] == key {
+                return Some(tree);
+            }
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find_a11y(child, key))
+        }
+        let is_disabled = |rt: &Runtime<State>, key: &str| {
+            let tree = rt.accessibility_json();
+            let node = find_a11y(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+            node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|s| s == "disabled"))
+        };
+
+        // Active streaming session (empty draft): sidebar session rows stay enabled,
+        // while deleting the active streaming session remains disabled.
+        assert!(
+            !is_disabled(&rt, "session-m12"),
+            "sidebar session rows must NOT be disabled while active session is streaming"
+        );
+        assert!(
+            !is_disabled(&rt, "session-other"),
+            "other sidebar session rows must NOT be disabled while active session is streaming"
+        );
+        assert!(
+            crate::shell::session_actions::delete_disabled(&rt.state, "rune-android"),
+            "deleting the active streaming session must stay disabled"
+        );
+        assert!(
+            !crate::shell::session_actions::delete_disabled(&rt.state, "m12"),
+            "deleting a non-active session remains enabled while another session streams"
+        );
+
+        // 1. Click on `m12` hits HTTP 502: `l.pending` resets to false and rows remain clickable.
+        let click_m12 = |rt: &mut Runtime<State>| {
+            let (x, y) = rt.find("session-m12").expect("session-m12");
+            rt.pointer_move(x, y);
+            settle(rt);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        };
+        click_m12(&mut rt);
+        let deadline_502 = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline_502 {
+            rt.update(|s, tx| {
+                let _ = crate::launcher::poll(s, tx);
+            });
+            settle(&mut rt);
+            if m12_hits.load(Ordering::SeqCst) >= 1 && !rt.state.screen.launcher().unwrap().pending
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            m12_hits.load(Ordering::SeqCst) >= 1,
+            "clicking session row while streaming must issue choose request"
+        );
+        assert!(
+            !rt.state.screen.launcher().unwrap().pending,
+            "HTTP 502 during choose must clear launcher.pending"
+        );
+        assert_eq!(
+            workspace::active_session(&rt.state),
+            Some("rune-android"),
+            "HTTP 502 must leave the current session active"
+        );
+        assert!(
+            !is_disabled(&rt, "session-m12"),
+            "sidebar session rows must remain clickable after HTTP 502 recovery"
+        );
+
+        // 2. With an unsent draft in the streaming session's composer, clicking `m12` succeeds
+        //    (HTTP 200), switches active session, resets phase cleanly, and preserves the draft.
+        rt.state.draft = rune::edit::TextEdit::new("draft on streaming session");
+        settle(&mut rt);
+        assert!(
+            !is_disabled(&rt, "session-m12"),
+            "sidebar session rows must stay enabled while streaming even with an unsent draft"
+        );
+        click_m12(&mut rt);
+        let deadline_200 = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline_200 {
+            rt.update(|s, tx| {
+                let _ = crate::launcher::poll(s, tx);
+            });
+            settle(&mut rt);
+            if workspace::active_session(&rt.state) == Some("m12") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            workspace::active_session(&rt.state),
+            Some("m12"),
+            "clicking another session while streaming must switch active session"
+        );
+        assert!(
+            rt.state.phase == crate::Phase::Loading,
+            "switching away from a streaming session must reset phase cleanly without leaking Streaming"
+        );
+        let restored = workspace::bound(&mut rt.state, &streaming_backend);
+        assert_eq!(
+            restored, "draft on streaming session",
+            "leaving a streaming session must preserve its unsent composer draft"
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = worker.join();
+    }
+
+    #[test]
+    fn hovering_subsession_keeps_inline_actions_across_launcher_poll() {
+        let mut state = ready_project_state();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = state.screen.launcher().unwrap().project.clone().unwrap();
+        backend.replace_session_children(
+            &project,
+            vec![codenomad_client::http::ChildSession {
+                id: "child-sub".into(),
+                title: "Subagent worker".into(),
+                parent_id: "parent-root".into(),
+                updated: 200,
+            }],
+        );
+        {
+            let l = state.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            l.sessions = vec![Session {
+                id: "parent-root".into(),
+                title: "Parent session".into(),
+            }];
+        }
+        let mut rt = Runtime::new(state, english, (1280.0, 800.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        // Expand parent-root to reveal child-sub.
+        click(&mut rt, "session-expand-parent-root");
+        settle(&mut rt);
+        let child_row = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-row-child-sub"))
+            .expect("expanded subsession row")
+            .rect;
+
+        // Hover child-sub and pump launcher::poll across frames; hover must NOT be cleared.
+        rt.pointer_move(
+            child_row[0] + child_row[2] * 0.5,
+            child_row[1] + child_row[3] * 0.5,
+        );
+        settle(&mut rt);
+        for _ in 0..4 {
+            rt.update(|s, tx| {
+                let _ = crate::launcher::poll(s, tx);
+            });
+            settle(&mut rt);
+        }
+        assert_eq!(
+            rt.state
+                .screen
+                .launcher()
+                .and_then(|l| l.hovered_session_row.as_deref()),
+            Some("child-sub"),
+            "launcher::poll must preserve hovered_session_row for known subsessions"
+        );
+        let (copy_x, copy_y) = rt
+            .find("session-copy-child-sub")
+            .expect("hovering a subsession must keep inline Copy ID action mounted");
+        rt.pointer_down(copy_x, copy_y);
+        rt.pointer_up(copy_x, copy_y);
+        settle(&mut rt);
     }
 }

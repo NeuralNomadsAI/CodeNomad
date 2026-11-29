@@ -96,7 +96,7 @@ fn active_agent_index(agent: &crate::agent::Ui, items: &[(String, String, String
 
 pub(super) fn agent_can_open(s: &State) -> bool {
     !s.composer.shell_mode
-        && s.phase == Phase::Ready
+        && matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| {
             !agent.model_locked() && (!selectable_agents(agent).is_empty() || agent.known)
         })
@@ -283,7 +283,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
                 return;
             }
             s.composer.agent_picker = None;
-            if s.phase != Phase::Ready {
+            if !matches!(s.phase, Phase::Ready | Phase::Streaming) {
                 return;
             }
             if let Some(agent) = s.agent.as_mut()

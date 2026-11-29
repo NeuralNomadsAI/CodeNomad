@@ -385,7 +385,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let workspace_preview = crate::files::has_preview(s);
     let event_closed = std::mem::take(&mut s.git.preview_closed_by_event);
     let had_preview = has_preview(s) || event_closed;
-    let can_place = can_place(s);
+    let can_open_menu = can_open_worktree_menu(s);
     let Some(owner) = &mut s.git.owner else {
         return false;
     };
@@ -398,7 +398,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         None
     };
     let preference_changed = owner.active && apply_preference(owner, preference);
-    let closed_picker = !can_place && owner.placement_picker.take().is_some();
+    let closed_picker = !can_open_menu && owner.placement_picker.take().is_some();
     if closed_picker && owner.active {
         tx.focus_when_shown("composer", tx.focus_visible());
     }
@@ -649,11 +649,39 @@ pub(crate) fn file_link_scope(s: &State) -> Option<(&Backend, &str)> {
     Some((backend, host))
 }
 
+pub(crate) fn worktrees_inventory(s: &State) -> Option<&codenomad_client::git::Worktrees> {
+    s.git.owner.as_ref()?.inventory.as_ref()
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_inventory(s: &mut State, worktrees: codenomad_client::git::Worktrees) {
+    if let Some(ui) = &mut s.git.owner {
+        ui.online = true;
+        ui.inventory = Some(worktrees);
+    }
+}
+
 pub(crate) fn placement(s: &State) -> Option<&str> {
     s.git
         .owner
         .as_ref()
         .map(|owner| owner.session_slug.as_str())
+}
+
+pub(crate) fn can_open_worktree_menu(s: &State) -> bool {
+    matches!(s.phase, crate::Phase::Ready | crate::Phase::Streaming)
+        && !s.screen.is_launcher()
+        && !placement_unconfirmed(s)
+        && s.screen
+            .launcher()
+            .is_some_and(|launcher| !launcher.pending)
+        && s.git.owner.as_ref().is_some_and(|owner| {
+            owner.active
+                && owner.online
+                && !owner.stopped
+                && owner.repository() == super::Repository::Git
+                && crate::workspace::active_session(s) == Some(owner.backend.session.as_str())
+        })
 }
 
 pub(crate) fn can_place(s: &State) -> bool {

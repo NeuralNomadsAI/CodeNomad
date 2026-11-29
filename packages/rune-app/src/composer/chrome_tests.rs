@@ -874,3 +874,193 @@ fn co6_co7_tapping_composer_focuses_editor_and_accepts_non_ascii_guillemets() {
         "non-ASCII characters including guillemets « » must be preserved verbatim"
     );
 }
+
+#[test]
+fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
+    use codenomad_client::prompt_catalogue::Named;
+    use rune_theme_codenomad::kit;
+
+    fn has_state(node: &Value, expected: &str) -> bool {
+        node["states"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|state| state == expected)
+    }
+
+    for dark in [false, true] {
+        for phase in [Phase::Ready, Phase::Streaming] {
+            let mut s = crate::init();
+            crate::gallery::shell::fixture(&mut s);
+            let project = s.screen.launcher().unwrap().project.clone().unwrap();
+            let mut backend =
+                crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            backend.workspace = project.id.clone();
+            backend.session = "ses-1".into();
+            if let Some(l) = s.screen.launcher_mut() {
+                l.connection = Some(backend.clone());
+            }
+            let mut ui = crate::workspace::Ui::new();
+            ui.mark_ready();
+            s.workspace = Some(ui);
+            s.phase = phase;
+            crate::workspace::opened(&mut s, &project);
+            let _ = crate::workspace::bound(&mut s, &backend);
+            crate::git::connected(&mut s, &backend);
+            crate::git::fixture_worktrees(&mut s);
+
+            let mut agent = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
+            agent.known = true;
+            agent.online = true;
+            agent.running = phase == Phase::Streaming;
+            agent.fixture_ready();
+            agent.models = vec![
+                crate::agent_api::Model {
+                    reference: json!({"id": "fable-5.2", "providerID": "anthropic"}),
+                    label: "anthropic · Fable 5.2".into(),
+                    included: false,
+                    limit: None,
+                },
+                crate::agent_api::Model {
+                    reference: json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}),
+                    label: "anthropic · Fable 5.2 · high".into(),
+                    included: false,
+                    limit: None,
+                },
+            ];
+            agent.current =
+                Some(json!({"id": "fable-5.2", "providerID": "anthropic", "variant": "high"}));
+            agent.current_agent = Some("build".into());
+            agent.agents = vec![Named {
+                id: "build".into(),
+                name: "Build".into(),
+                description: "Default coding agent".into(),
+                primary: true,
+            }];
+            s.agent = Some(agent);
+            s.can_older = true;
+
+            let mut rt = Runtime::new(
+                s,
+                |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+                (1600.0, 900.0),
+                Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            rt.frame(0.02);
+
+            let phase_name = if phase == Phase::Streaming {
+                "Streaming"
+            } else {
+                "Ready"
+            };
+            let expected_muted = kit(dark).c.text_faint;
+            let expected_primary = kit(dark).c.text_base;
+            let tree = rt.accessibility_json();
+            let elements = rt.elements();
+
+            for key in [
+                "session-worktree-trigger",
+                "composer-agent-selector",
+                "composer-model-selector",
+                "composer-thinking-selector",
+            ] {
+                let a11y = node(&tree, key).unwrap_or_else(|| panic!("missing a11y node {key}"));
+                assert!(
+                    !has_state(a11y, "disabled"),
+                    "CO8 {key} must be active (not disabled) in {phase_name} dark={dark}: {a11y}"
+                );
+                let prefix_key = format!("{key}:prefix");
+                let value_key = format!("{key}:value");
+                let prefix_el = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(prefix_key.as_str()))
+                    .unwrap_or_else(|| panic!("missing {prefix_key}"));
+                let value_el = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(value_key.as_str()))
+                    .unwrap_or_else(|| panic!("missing {value_key}"));
+                assert_eq!(
+                    prefix_el.text_color,
+                    Some(expected_muted),
+                    "CO8 {key} prefix must use text-muted in {phase_name} dark={dark}"
+                );
+                assert_eq!(
+                    value_el.text_color,
+                    Some(expected_primary),
+                    "CO8 {key} value must use text-primary in {phase_name} dark={dark}"
+                );
+            }
+
+            // CO9 + SH20: clean footer order with no stray ↑ / older button and no idle mic button
+            // inside composer-footer; trailing order is …, Stop, Send, scroll-corner (⤒ / ⤓).
+            let footer_r = rect(&rt, "composer-footer");
+            let wt_r = rect(&rt, "session-worktree-trigger");
+            let ag_r = rect(&rt, "composer-agent-selector");
+            let md_r = rect(&rt, "composer-model-selector");
+            let th_r = rect(&rt, "composer-thinking-selector");
+            let more_r = rect(&rt, "composer-more:trigger");
+            let stop_r = rect(&rt, "composer-stop");
+            let send_r = rect(&rt, "send");
+            let scroll_first_r = rect(&rt, "composer-scroll-first");
+            let scroll_latest_r = rect(&rt, "composer-scroll-latest");
+            assert!(
+                rt.find("composer-voice").is_none(),
+                "SH20 idle dictation mic button must not clutter composer-footer when dictation is inactive"
+            );
+            assert!(
+                wt_r[0] < ag_r[0]
+                    && ag_r[0] < md_r[0]
+                    && md_r[0] < th_r[0]
+                    && th_r[0] < more_r[0]
+                    && more_r[0] < stop_r[0]
+                    && stop_r[0] < send_r[0]
+                    && send_r[0] < scroll_first_r[0]
+                    && scroll_first_r[0] < scroll_latest_r[0],
+                "CO9/SH20 footer control order violated: wt={wt_r:?} ag={ag_r:?} md={md_r:?} th={th_r:?} more={more_r:?} stop={stop_r:?} send={send_r:?} first={scroll_first_r:?} latest={scroll_latest_r:?}"
+            );
+            assert!(
+                rt.find("older").is_none(),
+                "CO9 stray up-arrow older button must not render during normal operation"
+            );
+
+            // Even when history_error occurs, the retry action must NEVER inject an ↑ arrow into composer-footer.
+            rt.update(|s, _| s.history_error = true);
+            rt.frame(0.02);
+            if let Some(retry_el) = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("older"))
+            {
+                assert!(
+                    retry_el.rect[1] >= footer_r[1] + footer_r[3] - 1.0,
+                    "CO9 history retry must sit outside composer-footer, not inside it: retry={:?} footer={footer_r:?}",
+                    retry_el.rect
+                );
+            }
+
+            // Truly disabled selectors (in-flight agent.busy) adopt muted disabled styling.
+            rt.update(|s, _| {
+                if let Some(a) = s.agent.as_mut() {
+                    a.busy = true;
+                }
+            });
+            rt.frame(0.02);
+            let busy_tree = rt.accessibility_json();
+            let busy_els = rt.elements();
+            for key in [
+                "composer-agent-selector",
+                "composer-model-selector",
+                "composer-thinking-selector",
+            ] {
+                assert!(has_state(node(&busy_tree, key).unwrap(), "disabled"));
+                let value_key = format!("{key}:value");
+                let value_el = busy_els
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(value_key.as_str()))
+                    .unwrap();
+                assert_eq!(value_el.text_color, Some(expected_muted));
+            }
+        }
+    }
+}

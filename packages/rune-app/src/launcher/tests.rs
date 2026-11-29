@@ -146,11 +146,30 @@ fn pending_selection_cannot_consume_the_departing_draft() {
         s.screen.launcher_mut().unwrap().listing = true;
         crate::send(s, tx);
     });
-    assert!(
-        matches!(commands.try_recv(), Ok(crate::transport::Command::Prompt(prompt)) if prompt.text == "keep this draft")
-    );
+    let prompt_id = match commands.try_recv() {
+        Ok(crate::transport::Command::Prompt(prompt)) if prompt.text == "keep this draft" => {
+            prompt.id
+        }
+        other => panic!("expected prompt, got {other:?}"),
+    };
     rt.update(|s, _| s.phase = Phase::Streaming);
-    assert!(!can_change_session(&rt.state));
+    assert!(
+        !can_change_session(&rt.state),
+        "unacknowledged in-flight prompt POST must still block session switching"
+    );
+    if let Some(id) = prompt_id {
+        rt.update(|s, _| {
+            crate::composer::acknowledge(
+                s,
+                &id,
+                crate::transport::PromptOutcome::Confirmed(id.clone()),
+            );
+        });
+    }
+    assert!(
+        can_change_session(&rt.state),
+        "once the prompt is acknowledged, Phase::Streaming must allow session switching"
+    );
 }
 
 #[test]
@@ -170,7 +189,6 @@ fn a_new_navigation_intent_invalidates_an_admitted_notification_selection() {
             vec![],
             Some((backend, "Stale".into(), None, Instant::now(), "root".into())),
             None,
-            false,
         )))
         .is_ok()
     );
@@ -185,9 +203,24 @@ fn a_new_navigation_intent_invalidates_an_admitted_notification_selection() {
 }
 
 #[test]
-fn a_selection_reply_cannot_replace_a_session_that_resumed_streaming() {
+fn a_selection_reply_replaces_a_session_that_resumed_streaming() {
     let mut state = crate::init();
     crate::gallery::shell::fixture(&mut state);
+    let project = state.screen.launcher().unwrap().project.clone().unwrap();
+    let current = Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:9/".into(),
+        workspace: project.id.clone(),
+        session: "current".into(),
+        client_id: "fixture".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::connected(&mut state);
+    crate::workspace::opened(&mut state, &project);
+    crate::workspace::bound(&mut state, &current);
+    state.draft = TextEdit::new("unsent streaming draft");
     let (out, input) = bounded(1);
     let launcher = state.screen.launcher_mut().unwrap();
     launcher.result = Some(input);
@@ -208,7 +241,7 @@ fn a_selection_reply_cannot_replace_a_session_that_resumed_streaming() {
     let backend = Backend {
         client: codenomad_client::http::Http::new().unwrap(),
         base: "http://127.0.0.1:9/".into(),
-        workspace: "header-windows".into(),
+        workspace: project.id.clone(),
         session: "another".into(),
         client_id: "fixture".into(),
         session_directory: None,
@@ -225,7 +258,6 @@ fn a_selection_reply_cannot_replace_a_session_that_resumed_streaming() {
                 "root".into()
             )),
             None,
-            false,
         )))
         .is_ok()
     );
@@ -238,9 +270,17 @@ fn a_selection_reply_cannot_replace_a_session_that_resumed_streaming() {
     rt.update(|s, tx| {
         crate::poll(s, 0.0, tx);
     });
-    assert!(rt.state.phase == Phase::Streaming);
-    assert_eq!(rt.state.chat_title, "Fixture conversation");
+    assert!(
+        rt.state.phase == Phase::Loading,
+        "switching away from a streaming session must reset phase to Loading instead of leaking Streaming"
+    );
+    assert_eq!(rt.state.chat_title, "Another");
+    assert_eq!(crate::workspace::active_session(&rt.state), Some("another"));
     assert!(!rt.state.screen.launcher().unwrap().pending);
+    assert!(rt.state.draft.text.is_empty());
+    // Binding back to the streaming session must restore its preserved draft.
+    let restored = crate::workspace::bound(&mut rt.state, &current);
+    assert_eq!(restored, "unsent streaming draft");
 }
 
 #[test]
@@ -542,7 +582,6 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
                     vec![],
                     Some((rebound, "Chat".into(), None, Instant::now(), "root".into())),
                     None,
-                    false,
                 )))
                 .is_ok()
         );
@@ -597,7 +636,6 @@ fn failed_session_selection_reply_cannot_hide_authentication_required() {
                 "root".into()
             )),
             None,
-            false,
         )))
         .is_ok()
     );
@@ -818,6 +856,63 @@ fn root_creation_uncertain_survives_passive_listings_until_explicit_refresh() {
         None,
     );
     assert!(!launcher.creation_uncertain);
+}
+
+#[test]
+fn sh16_favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
+    let mut launcher = Launcher::fixture();
+    launcher.sessions = vec![
+        row("m12-favorite-parent"),
+        row("rune-android"),
+        row("ordinary-evicted"),
+    ];
+    let protected = std::collections::HashSet::from([
+        "m12-favorite-parent".to_owned(),
+        "rune-android".to_owned(),
+    ]);
+
+    // 1. Authoritative complete passive refresh omitting M#12 must still retain favorite/parent M#12
+    //    while retiring ordinary unprotected rows.
+    launcher.apply_passive_listing_preserving(
+        Sessions {
+            rows: vec![row("rune-android"), row("fresh-session")],
+            next: None,
+        },
+        Some("rune-android"),
+        &protected,
+        true,
+        true,
+        false,
+    );
+    let ids: Vec<_> = launcher.sessions.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+        ids.contains(&"m12-favorite-parent"),
+        "SH16 favorite/parent session must survive authoritative refresh: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"rune-android"),
+        "SH16 active session must survive authoritative refresh: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"ordinary-evicted"),
+        "non-protected absent row still retires on authoritative refresh: {ids:?}"
+    );
+
+    // 2. Paginated page-1 refresh (`more = false`) omitting M#12 must also retain M#12.
+    launcher.apply_listing_preserving(
+        Sessions {
+            rows: vec![row("rune-android")],
+            next: Some("page-2".into()),
+        },
+        false,
+        Some("rune-android"),
+        &protected,
+    );
+    let ids: Vec<_> = launcher.sessions.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+        ids.contains(&"m12-favorite-parent"),
+        "SH16 favorite/parent session must survive paginated page-1 refresh: {ids:?}"
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1620,7 +1715,6 @@ fn reauthentication_hydrates_unbound_restored_attachment_draft() {
                     "root".into()
                 )),
                 None,
-                false,
             )))
             .is_ok()
     );
@@ -1703,7 +1797,6 @@ fn failed_session_retry_stays_reconnecting_until_sync_and_reverts_on_error() {
                     "root".into()
                 )),
                 None,
-                false,
             )))
             .is_ok()
     );

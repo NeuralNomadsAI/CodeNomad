@@ -52,7 +52,7 @@ use sessions::{
 };
 pub(crate) use sessions::{
     bind_search, can_rebind_session, choose_child_ticket, choose_destination,
-    choose_mission_conversation,
+    choose_mission_conversation, protected_session_ids,
 };
 pub use sessions::{
     can_change_session, can_open_child_session, can_visit, choose, close_session, create,
@@ -156,8 +156,9 @@ pub struct Launcher {
     pub(crate) github_stars: github_stars::GithubStars,
     folders: folders::Browser,
     pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
-    pub(crate) open_session_menu: Option<(String, bool)>,
+    pub(crate) open_session_menu: Option<(String, bool, bool)>,
     pub(crate) focused_session_row: Option<String>,
+    pub(crate) hovered_session_row: Option<String>,
     wake: rune::Waker,
 }
 enum Reply {
@@ -170,7 +171,7 @@ enum Reply {
     CreatePrecheckFailed,
     CreateRejected,
     CreateUncertainLinked(String),
-    Selected(Vec<(String, bool)>, Option<Selection>, Option<u64>, bool),
+    Selected(Vec<(String, bool)>, Option<Selection>, Option<u64>),
     #[cfg(target_arch = "wasm32")]
     Reopened(crate::workspace::opening::Opening, Backend, String, String),
     Placed(Backend, String, String, bool, bool),
@@ -356,9 +357,16 @@ impl Launcher {
             session_menu: Default::default(),
             open_session_menu: None,
             focused_session_row: None,
+            hovered_session_row: None,
             wake,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn clear_pending_for_test(&mut self) {
+        self.pending = false;
+        self.result = None;
+    }
+
     pub(crate) fn renewing_managed_session(&self) -> bool {
         self.managed_renewal.is_some()
     }
@@ -545,7 +553,15 @@ fn session_menu_state(
 fn has_known_session(l: &Launcher, id: &str) -> bool {
     l.sessions.iter().any(|r| r.id == id)
         || l.linked.rows.iter().any(|r| r.id == id)
+        || l.linked
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.rows.iter().any(|r| r.id == id))
         || l.search_results.rows.iter().any(|r| r.id == id)
+        || l.connection
+            .as_ref()
+            .zip(l.project.as_ref())
+            .is_some_and(|(backend, project)| backend.session_parent_id(project, id).is_some())
 }
 
 fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
@@ -559,18 +575,26 @@ fn poll_session_menu(s: &mut State, tx: &mut Tx) -> bool {
         })
         .map(str::to_owned);
     let mut changed = false;
-    if let Some(l) = s.screen.launcher_mut()
-        && l.focused_session_row != focused_row
-    {
-        l.focused_session_row = focused_row;
-        changed = true;
+    if let Some(l) = s.screen.launcher_mut() {
+        if l.focused_session_row != focused_row {
+            l.focused_session_row = focused_row;
+            changed = true;
+        }
+        if l.hovered_session_row
+            .as_deref()
+            .is_some_and(|id| !has_known_session(l, id))
+        {
+            l.hovered_session_row = None;
+            changed = true;
+        }
     }
     let open = s
         .screen
         .launcher()
         .and_then(|l| l.open_session_menu.clone());
-    if let Some((id, opened_on_touch)) = open {
-        let compact = opened_on_touch || s.shell.floating_sessions().is_some();
+    if let Some((id, opened_on_touch, opened_row_compact)) = open {
+        let compact =
+            opened_on_touch || opened_row_compact || s.shell.floating_sessions().is_some();
         let keep = s.shell.visible(0)
             && compact
             && s.screen.launcher().is_some_and(|l| {
@@ -1127,10 +1151,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         || s.screen
             .launcher()
             .is_some_and(|l| l.authentication_required);
-    let child_blocked = !can_open_child_session(s)
-        || s.screen
-            .launcher()
-            .is_some_and(|l| l.authentication_required);
     let checked = {
         let Some(l) = s.screen.launcher_mut() else {
             return relayed;
@@ -1168,6 +1188,14 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if changed {
             tx.instant();
         }
+        return changed;
+    };
+    let protected_ids = if matches!(result, Ok(Reply::Opened(..) | Reply::Listed(..))) {
+        protected_session_ids(s)
+    } else {
+        HashSet::new()
+    };
+    let Some(l) = s.screen.launcher_mut() else {
         return changed;
     };
     l.result = None;
@@ -1356,10 +1384,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 } else if cfg!(target_os = "windows")
                     || l.creation_uncertain_linked.is_some() && cfg!(not(target_arch = "wasm32"))
                 {
-                    l.apply_directory_refresh(rows, selected.as_deref());
+                    l.apply_directory_refresh_preserving(rows, selected.as_deref(), &protected_ids);
                     crate::workspace::schedule_catalogue(s);
                 } else {
-                    l.apply_listing(rows, false, selected.as_deref());
+                    l.apply_listing_preserving(rows, false, selected.as_deref(), &protected_ids);
                     if l.next.is_none() {
                         l.check_omitted_visits();
                     }
@@ -1477,12 +1505,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 true,
             );
         }
-        Ok(Reply::Selected(missing, selection, dismiss, allow_streaming)) => {
-            let selection_blocked = if allow_streaming {
-                child_blocked
-            } else {
-                blocked
-            };
+        Ok(Reply::Selected(missing, selection, dismiss)) => {
+            let selection_blocked = blocked;
             let unavailable_ids: Vec<String> = missing.iter().map(|(id, _)| id.clone()).collect();
             l.sessions.retain(|row| !unavailable_ids.contains(&row.id));
             l.linked

@@ -493,6 +493,26 @@ pub fn run<S: 'static>(spec: rune::AppSpec<S>, closing: fn(&mut S, &mut rune::Tx
         .on_quit(closing)
         .run();
 }
+/// Virtualized session sidebar rows with scroll anchoring disabled (`no_scroll_anchor`),
+/// so promoting a favorite or updating a badge above the active row never scrolls
+/// `session-list` down to hide the top row (`SH16`).
+pub fn session_rows<S: 'static>(
+    count: usize,
+    key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
+    build: impl Fn(&S, usize) -> El + 'static,
+) -> El {
+    let appearance = dark();
+    let palette = crate::palettes::current();
+    rune::col()
+        .w_full()
+        .growth(GrowthSpec::default())
+        .no_scroll_anchor()
+        .virtual_rows(count, 29.0, key, move |state, index| {
+            crate::palettes::with_resolved(palette.clone(), || {
+                with_appearance(appearance, || build(state, index))
+            })
+        })
+}
 pub fn transcript_rows<S: 'static>(
     count: usize,
     key: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,

@@ -6207,7 +6207,7 @@ fn fallback_mixed_surviving_quota_and_paginated_inventory_epochs() {
                 .expect("paginated inventory + linked task must enqueue decoded result")
                 .unwrap();
             {
-                let (_, _, _, proofs) = cat_item
+                let (_, _, _, proofs, _) = cat_item
                     .as_ref()
                     .expect("paginated inventory + linked result must be Some");
                 let ep = |target: &str| {
