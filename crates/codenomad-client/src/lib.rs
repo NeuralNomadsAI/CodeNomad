@@ -23,6 +23,7 @@ pub mod history;
 pub mod http;
 pub mod inbox;
 pub mod interruption_receipts;
+pub mod live_voice;
 pub mod message_actions;
 pub mod missions;
 pub mod pairing;

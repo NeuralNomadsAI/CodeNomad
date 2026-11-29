@@ -163,7 +163,7 @@ pub struct SpeechDraft {
     pub tts: SpeechDirectionDraft,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VoiceConversationEngine {
     #[default]
     Classic,
@@ -346,6 +346,19 @@ pub struct SpeechCapabilities {
     pub tts_base_url: Option<String>,
     pub voice_conversation: Option<VoiceConversationCapabilities>,
     pub desktop_voice_conversation_engine: bool,
+    pub desktop_live_voice_consent_gemini: Option<u64>,
+    pub desktop_live_voice_consent_openai: Option<u64>,
+}
+
+impl SpeechCapabilities {
+    pub fn has_desktop_live_voice_consent(&self, engine: VoiceConversationEngine) -> bool {
+        let version = match engine {
+            VoiceConversationEngine::Classic => return true,
+            VoiceConversationEngine::GeminiLive => self.desktop_live_voice_consent_gemini,
+            VoiceConversationEngine::OpenAiRealtime => self.desktop_live_voice_consent_openai,
+        };
+        version == Some(crate::speech::LIVE_VOICE_NOTICE_VERSION)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -881,6 +894,15 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         .get("desktopVoiceConversationEngine")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let consent = map
+        .get("desktopLiveVoiceConsent")
+        .and_then(Value::as_object);
+    let desktop_live_voice_consent_gemini = consent
+        .and_then(|c| c.get("gemini-live"))
+        .and_then(Value::as_u64);
+    let desktop_live_voice_consent_openai = consent
+        .and_then(|c| c.get("openai-realtime"))
+        .and_then(Value::as_u64);
     Some(SpeechCapabilities {
         available,
         configured,
@@ -914,6 +936,8 @@ pub fn parse_speech_capabilities(value: &Value) -> Option<SpeechCapabilities> {
         tts_base_url: non_empty_trimmed(map.get("ttsBaseUrl")),
         voice_conversation,
         desktop_voice_conversation_engine,
+        desktop_live_voice_consent_gemini,
+        desktop_live_voice_consent_openai,
     })
 }
 

@@ -299,8 +299,8 @@ pub fn view<S: 'static>(
             )
             .color(t.color("text-primary"))
             .wrap_anywhere()
-            .min_w(0.0)
-            .grow(1.0);
+            .shrink()
+            .min_w(0.0);
         let mut row = rune::row()
             .key(key)
             .w_full()

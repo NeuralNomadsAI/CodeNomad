@@ -1,8 +1,11 @@
 //! View rendering for Preferences → Voice (Dictation, Playback & API credentials, Conversation).
 #[cfg(not(target_arch = "wasm32"))]
 use super::device::DeviceEngine;
-use super::{CapState, Direction, InfoTip, Picker, Speech, TextField};
+use super::{
+    CapState, Direction, InfoTip, Picker, Speech, TestInputPhase, TestPlaybackPhase, TextField,
+};
 use crate::{
+    platform,
     settings::preferences::{Owner, Preferences, behavior::GeneralToggle},
     strings::t,
 };
@@ -12,7 +15,7 @@ use codenomad_client::settings::speech::{
 };
 use rune::{El, TextEdit, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, field_kit,
+    Space, TextRole, catalogue, field_kit,
     layout::{self, Layout},
     settings as chrome,
 };
@@ -66,16 +69,22 @@ impl Speech {
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
         }
-        // Rune does not capture microphone audio yet (see composer/speech.rs); never claim
-        // "Ready" while capture is unavailable (matching Solid `apiCaptureAvailable()`).
-        // Upgrade path: return `settings.voice.ready` once Rune exposes microphone capture.
         #[cfg(not(target_arch = "wasm32"))]
-        if self.device.engine == DeviceEngine::Hex {
-            return if self.device.hex_ready {
-                t("settings.voice.unavailable")
-            } else {
-                t("settings.speech.device.hexUnavailable")
-            };
+        {
+            if self.device.read_failed {
+                return t("settings.voice.unavailable");
+            }
+            if !self.device.loaded {
+                return t("settings.speech.status.loading");
+            }
+            if self.device.engine == DeviceEngine::Hex {
+                let key = self.device.hex_label_key();
+                return if key == "settings.speech.device.hex" {
+                    t("settings.voice.ready")
+                } else {
+                    t(key)
+                };
+            }
         }
         if self.cap_failed() {
             return t("settings.speech.status.error");
@@ -84,10 +93,18 @@ impl Speech {
             CapState::Idle | CapState::Loading => t("settings.speech.status.loading"),
             CapState::Unsupported => t("settings.voice.unavailable"),
             CapState::Loaded => match self.loaded_capabilities() {
-                Some(caps) if caps.available && caps.supports_stt && !caps.stt_configured => {
-                    t("settings.voice.notConfigured")
+                Some(caps) if !caps.available || !caps.supports_stt => {
+                    t("settings.voice.unavailable")
                 }
-                _ => t("settings.voice.unavailable"),
+                Some(caps) if !caps.stt_configured => t("settings.voice.notConfigured"),
+                Some(_) => {
+                    if platform::speech::microphone_available() {
+                        t("settings.voice.ready")
+                    } else {
+                        t("settings.voice.unavailable")
+                    }
+                }
+                None => t("settings.speech.status.loading"),
             },
         }
     }
@@ -183,17 +200,16 @@ impl Speech {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let api_label = t("settings.speech.device.api");
-                let hex_label = if self.device.hex_ready {
-                    t("settings.speech.device.hex")
-                } else {
-                    t("settings.speech.device.hexUnavailable")
-                };
+                let hex_key = self.device.hex_label_key();
+                let hex_label = t(hex_key);
+                let hex_selectable = hex_key == "settings.speech.device.hex";
                 let engine_options = [api_label, hex_label];
                 let current_label = match self.device.engine {
                     DeviceEngine::Api => api_label,
                     DeviceEngine::Hex => hex_label,
                 };
-                let disabled_flags = [false, !self.device.hex_ready];
+                let disabled_flags = [false, !hex_selectable];
+                let picker_disabled = !self.device.can_change();
                 let engine_picker = chrome::build_stacked_picker(
                     chrome::picker(
                         "speech-device-engine",
@@ -201,8 +217,9 @@ impl Speech {
                         &engine_options,
                     )
                     .current(Some(current_label))
+                    .disabled(picker_disabled)
                     .disabled_options(&disabled_flags)
-                    .open(self.open_picker == Some(Picker::DeviceEngine))
+                    .open(self.open_picker == Some(Picker::DeviceEngine) && !picker_disabled)
                     .on_toggle(move |s: &mut S| {
                         let sp = access(s);
                         sp.open_picker = (sp.open_picker != Some(Picker::DeviceEngine))
@@ -212,10 +229,13 @@ impl Speech {
                     .on_choose(move |s: &mut S, chosen, _| {
                         let sp = access(s);
                         sp.open_picker = None;
+                        let Some(wake) = sp.wake.clone() else {
+                            return;
+                        };
                         if chosen == api_label {
-                            sp.device.select(DeviceEngine::Api);
+                            sp.device.select(DeviceEngine::Api, &wake);
                         } else if chosen == hex_label {
-                            sp.device.select(DeviceEngine::Hex);
+                            sp.device.select(DeviceEngine::Hex, &wake);
                         }
                     }),
                     layers,
@@ -232,7 +252,43 @@ impl Speech {
             }
         };
 
-        // Disabled until Rune implements microphone capture (see composer/speech.rs).
+        let can_test_input = {
+            let mic_ok = platform::speech::microphone_available();
+            #[cfg(not(target_arch = "wasm32"))]
+            let engine_ok = if self.device.engine == DeviceEngine::Hex {
+                self.device.hex_ready
+            } else {
+                self.loaded_capabilities()
+                    .is_some_and(|c| c.available && c.supports_stt && c.stt_configured)
+            };
+            #[cfg(target_arch = "wasm32")]
+            let engine_ok = self
+                .loaded_capabilities()
+                .is_some_and(|c| c.available && c.supports_stt && c.stt_configured);
+            mic_ok && engine_ok
+        };
+        let (test_input_label, test_input_icon, test_input_disabled, test_input_busy) =
+            match &self.test_input {
+                TestInputPhase::Idle => (
+                    t("settings.speech.testInput.action"),
+                    "mic",
+                    !can_test_input,
+                    false,
+                ),
+                TestInputPhase::Recording { started: false, .. } => {
+                    (t("settings.speech.testInput.requesting"), "mic", true, true)
+                }
+                TestInputPhase::Recording { started: true, .. } => {
+                    (t("settings.speech.testInput.stop"), "stop", false, false)
+                }
+                TestInputPhase::Transcribing { .. } => (
+                    t("settings.speech.testInput.transcribing"),
+                    "mic",
+                    true,
+                    true,
+                ),
+            };
+        let test_input_shared = shared.clone();
         let mut actions = layout::action_row()
             .child(
                 chrome::text_link_button(
@@ -256,11 +312,15 @@ impl Speech {
             )
             .child(
                 chrome::icon_label_action(
-                    "mic",
-                    t("settings.speech.testInput.action"),
-                    true,
-                    move |_: &mut S, _| {},
+                    test_input_icon,
+                    test_input_label,
+                    test_input_disabled,
+                    move |s: &mut S, _| {
+                        let prefs = test_input_shared.borrow();
+                        access(s).toggle_test_input(&prefs);
+                    },
                 )
+                .busy(test_input_busy)
                 .key("speech-test-input"),
             );
         if toggle_failed {
@@ -287,12 +347,156 @@ impl Speech {
                 chrome::setting_row_with_info(title, Some(info), control),
                 engine_row,
             ]));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(plan) = self
+            .device
+            .hex_plan()
+            .filter(|_| platform::speech::microphone_available())
+        {
+            let locale = crate::strings::locale();
+            let total_size = format_download_size(plan.total_bytes());
+            let download_title = catalogue::format(
+                locale,
+                "settings.speech.device.download",
+                &[("size", total_size.as_str())],
+            );
+            let phase = self.device.prepare_phase;
+            let action_label = if phase.is_some() {
+                t("settings.speech.device.cancel")
+            } else if self.device.resume_prepare {
+                t("settings.speech.device.resume")
+            } else {
+                t("settings.speech.device.activate")
+            };
+            let action_disabled = phase
+                == Some(platform::speech::hex::prepare::HexPreparePhase::Stopping)
+                || (phase.is_none() && !self.device.can_change());
+            let action_btn = if phase.is_some() {
+                chrome::secondary_action(action_label, action_disabled, move |s: &mut S| {
+                    access(s).device.cancel_prepare();
+                })
+            } else {
+                chrome::primary_action(action_label, action_disabled, move |s: &mut S| {
+                    let sp = access(s);
+                    if let Some(wake) = sp.wake.clone() {
+                        sp.device.start_prepare(&wake);
+                    }
+                })
+            }
+            .key("speech-device-hex-prepare");
+
+            let mut plan_col = col().full_width().separate(Space::Xs);
+            plan_col = plan_col.child(chrome::setting_row(&download_title, action_btn));
+            for part in &plan.missing {
+                let part_size = format_download_size(part.download_bytes);
+                let line = format!("{} · {part_size}", t(part.component.label_key()));
+                plan_col = plan_col.child(text(line).text_role(TextRole::Small).wrap());
+            }
+            if let Some(phase) = phase {
+                let phase_line = match phase {
+                    platform::speech::hex::prepare::HexPreparePhase::Starting => {
+                        t("settings.speech.device.starting").to_owned()
+                    }
+                    platform::speech::hex::prepare::HexPreparePhase::Verifying => {
+                        t("settings.speech.device.verifying").to_owned()
+                    }
+                    platform::speech::hex::prepare::HexPreparePhase::Stopping => {
+                        t("settings.speech.device.stopping").to_owned()
+                    }
+                    platform::speech::hex::prepare::HexPreparePhase::Downloading {
+                        downloaded_bytes,
+                        total_bytes,
+                    } => {
+                        let done = format_download_size(downloaded_bytes.min(total_bytes));
+                        let total = format_download_size(total_bytes);
+                        let progress = catalogue::format(
+                            locale,
+                            "settings.speech.device.downloading",
+                            &[("done", done.as_str()), ("total", total.as_str())],
+                        );
+                        format!("{} · {progress}", t("settings.speech.device.progress"))
+                    }
+                };
+                plan_col = plan_col.child(
+                    text(phase_line)
+                        .text_role(TextRole::Small)
+                        .role("status")
+                        .wrap()
+                        .key("speech-device-hex-status"),
+                );
+            }
+            card = card.child(plan_col);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.device.read_failed {
+            card = card.child(
+                layout::action_row()
+                    .child(
+                        text(t("settings.speech.device.readFailed"))
+                            .text_role(TextRole::Small)
+                            .role("alert")
+                            .wrap(),
+                    )
+                    .child(
+                        chrome::secondary_action(
+                            t("settings.speech.device.retry"),
+                            self.device.reading,
+                            move |s: &mut S| {
+                                let sp = access(s);
+                                if let Some(wake) = sp.wake.clone() {
+                                    sp.device.refresh(&wake);
+                                }
+                            },
+                        )
+                        .key("speech-device-retry"),
+                    ),
+            );
+        } else if let Some(err) = self.device.prepare_error {
+            let err_key = match err {
+                platform::speech::hex::prepare::HexPrepareError::PlanChanged => {
+                    "settings.speech.device.planChanged"
+                }
+                platform::speech::hex::prepare::HexPrepareError::Busy => {
+                    "settings.speech.device.busy"
+                }
+                platform::speech::hex::prepare::HexPrepareError::Failed => {
+                    "settings.speech.device.failed"
+                }
+            };
+            card = card.child(
+                text(t(err_key))
+                    .text_role(TextRole::Small)
+                    .wrap()
+                    .role("alert")
+                    .key("speech-device-hex-error"),
+            );
+        }
+
         if self.device.save_failed {
             card = card.child(
                 text(t("settings.speech.device.failed"))
                     .text_role(TextRole::Small)
                     .wrap()
                     .role("alert"),
+            );
+        }
+        if let Some(result) = self.test_input_result.as_deref() {
+            card = card.child(
+                text(result)
+                    .text_role(TextRole::Small)
+                    .role("status")
+                    .wrap()
+                    .key("speech-test-input-result"),
+            );
+        } else if let Some(err_key) = self.test_input_error {
+            card = card.child(
+                text(t(err_key))
+                    .text_role(TextRole::Small)
+                    .role("alert")
+                    .wrap()
+                    .key("speech-test-input-error"),
             );
         }
         if toggle_failed {
@@ -451,18 +655,52 @@ impl Speech {
             },
         )
         .key("speech-info-testPlayback");
-        // Disabled until Rune implements an audio playback path; info tip explains the test.
-        let test_playback_row = layout::action_row()
+        let can_test_playback = platform::speech::playback_available()
+            && self
+                .loaded_capabilities()
+                .is_some_and(|c| c.available && c.supports_tts && c.tts_configured);
+        let (test_pb_label, test_pb_icon, test_pb_disabled, test_pb_busy) =
+            match &self.test_playback {
+                TestPlaybackPhase::Idle => (
+                    t("settings.speech.testPlayback.action"),
+                    "volume",
+                    !can_test_playback || fields_disabled,
+                    false,
+                ),
+                TestPlaybackPhase::Generating { .. } => (
+                    t("settings.speech.testPlayback.generating"),
+                    "volume",
+                    false,
+                    true,
+                ),
+                TestPlaybackPhase::Playing(_) => {
+                    (t("settings.speech.testPlayback.stop"), "stop", false, false)
+                }
+            };
+        let test_pb_shared = shared.clone();
+        let mut test_playback_row = layout::action_row()
             .child(
                 chrome::icon_label_action(
-                    "volume",
-                    t("settings.speech.testPlayback.action"),
-                    true,
-                    move |_: &mut S, _| {},
+                    test_pb_icon,
+                    test_pb_label,
+                    test_pb_disabled,
+                    move |s: &mut S, _| {
+                        let prefs = test_pb_shared.borrow();
+                        access(s).toggle_test_playback(&prefs, format);
+                    },
                 )
+                .busy(test_pb_busy)
                 .key("speech-test-playback"),
             )
             .child(test_playback_info);
+        if let Some(err_key) = self.test_playback_error {
+            test_playback_row = test_playback_row.child(
+                text(t(err_key))
+                    .text_role(TextRole::Small)
+                    .role("alert")
+                    .wrap(),
+            );
+        }
 
         let mut actions = chrome::trailing_action_row().child(
             chrome::primary_action(
@@ -796,6 +1034,20 @@ struct DirectionSpec<'a> {
     model_edit: &'a TextEdit,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn format_download_size(bytes: u64) -> String {
+    if bytes >= 1_000_000 {
+        format!(
+            "{:.2} MB",
+            (bytes as f64 / 1_000_000.0 * 100.0).ceil() / 100.0
+        )
+    } else if bytes >= 1_000 {
+        format!("{:.2} KB", (bytes as f64 / 1_000.0 * 100.0).ceil() / 100.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 fn card_header(title: &'static str, status: &'static str) -> El {
     chrome::card_header(title, Some(status))
 }
@@ -874,28 +1126,45 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
                 },
             ),
             desktop_voice_conversation_engine: true,
+            desktop_live_voice_consent_gemini: None,
+            desktop_live_voice_consent_openai: None,
         });
+        speech.device.loaded = true;
         assert_eq!(
             crate::strings::with_locale("en", || speech.dictation_status(true)),
             crate::strings::with_locale("en", || t("settings.voice.unavailable")),
-            "dictation status must stay Unavailable until Rune implements microphone capture"
+            "dictation status must report Unavailable when microphone is unavailable"
         );
-        let mut hex_speech = Speech::default();
-        hex_speech.device.fixture_hex_ready();
-        assert_eq!(
-            crate::strings::with_locale("en", || hex_speech.dictation_status(true)),
-            crate::strings::with_locale("en", || t("settings.voice.unavailable")),
-            "Hex dictation status must stay Unavailable until Rune implements microphone capture"
-        );
+        {
+            let _mic = platform::speech::capture::mock_capture(true, None);
+            assert_eq!(
+                crate::strings::with_locale("en", || speech.dictation_status(true)),
+                crate::strings::with_locale("en", || t("settings.voice.ready")),
+                "dictation status must report Ready when microphone and API STT are configured"
+            );
+            let mut hex_speech = Speech::default();
+            hex_speech.device.fixture_hex_ready();
+            assert_eq!(
+                crate::strings::with_locale("en", || hex_speech.dictation_status(true)),
+                crate::strings::with_locale("en", || t("settings.voice.ready")),
+                "Hex dictation status must report Ready when microphone and Hex are ready"
+            );
+        }
         let mut hex_missing = Speech::default();
         hex_missing.device.fixture_hex_ready();
         hex_missing.device.hex_ready = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            hex_missing.device.hex_state =
+                Some(platform::speech::hex::prepare::HexCapabilitiesState::Unavailable);
+        }
         assert_eq!(
             crate::strings::with_locale("en", || hex_missing.dictation_status(true)),
             crate::strings::with_locale("en", || t("settings.speech.device.hexUnavailable")),
             "Hex without ready receipt must report Hex unavailable"
         );
         let mut unconfigured = Speech::default();
+        unconfigured.device.loaded = true;
         unconfigured.cap_state = CapState::Loaded;
         unconfigured.cached_caps = speech.cached_caps.as_ref().map(|caps| {
             let mut next = caps.clone();

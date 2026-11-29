@@ -118,15 +118,24 @@ impl Voice {
     }
 
     #[cfg(test)]
+    pub(crate) fn fixture_capabilities_for_backend(
+        &mut self,
+        backend: &crate::backend::Backend,
+        caps: SpeechCapabilities,
+    ) {
+        self.backend_key = Some((backend.base.clone(), backend.client_id.clone()));
+        self.fixture_capabilities(caps);
+    }
+
+    #[cfg(test)]
     pub(crate) fn fixture_footer_active(&mut self, active: bool) {
         self.footer_active = active;
     }
 }
 
-/// Match Legacy `prompt-input.tsx`: show the footer microphone control when dictation is
-/// actively recording or transcribing (`!idle`), or at rest only when `showPromptVoiceInput`
-/// is enabled (default `true`) AND dictation is actually available/configured (never showing
-/// a disabled mic when unconfigured/unavailable; setup/status lives in the `…` overflow menu).
+/// Match Legacy `prompt-input.tsx`: keep the composer footer clean at rest (no idle
+/// microphone button); show the footer microphone control only while dictation is
+/// actively recording or transcribing (`!idle`), while starting/setup lives in the `…` menu.
 pub(crate) fn show_footer_button(s: &State) -> bool {
     if s.composer.voice.is_recording() || s.composer.voice.is_transcribing() {
         return true;
@@ -135,12 +144,19 @@ pub(crate) fn show_footer_button(s: &State) -> bool {
     if s.composer.voice.footer_active {
         return true;
     }
-    crate::settings::show_prompt_voice_input(s) && unavailable_reason(s).is_none()
+    false
 }
 
 fn backend_identity(s: &State) -> Option<(String, String)> {
     let backend = s.composer.picker.backend()?;
     Some((backend.base.clone(), backend.client_id.clone()))
+}
+
+pub(crate) fn loaded_capabilities(s: &State) -> Option<&SpeechCapabilities> {
+    match &s.composer.voice.state {
+        CapState::Loaded(caps) => Some(caps),
+        _ => None,
+    }
 }
 
 pub(crate) fn tts_available(s: &State) -> bool {
@@ -168,11 +184,17 @@ fn secure_context() -> bool {
 /// When local Hex is selected (or the preference file cannot be read), this NEVER
 /// falls through to the cloud API route.
 pub(crate) fn unavailable_reason(s: &State) -> Option<&'static str> {
+    if !crate::settings::show_prompt_voice_input(s) {
+        return Some("voice.command.off");
+    }
     if s.composer.shell_mode || s.composer_editing_locked() {
         return Some("voice.command.composerUnavailable");
     }
     if s.no_session_composer_active() {
         return Some("voice.command.noSession");
+    }
+    if s.composer.live_voice.is_running() {
+        return Some("voice.microphone.conversation");
     }
     match platform::speech::dictation_route() {
         platform::speech::DictationRoute::HexReady => {
@@ -399,6 +421,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && let Some(key) = current
         && let Some(backend) = s.composer.picker.backend().cloned()
     {
+        platform::speech::invalidate_dictation_route_cache(Some(s.wake.clone()));
         let (cancel, cancelled) = bounded(1);
         let (done, replies) = bounded(1);
         s.composer.voice.state = CapState::Loading;
@@ -599,7 +622,10 @@ pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
                 ("reason", t(reason_key)),
             ],
         );
-        let can_open_setup = reason_key == "voice.command.setupDictation";
+        let can_open_setup = matches!(
+            reason_key,
+            "voice.command.setupDictation" | "voice.command.off"
+        );
         let mut item = Item::new(
             "voice",
             &label,
