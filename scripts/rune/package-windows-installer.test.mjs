@@ -23,7 +23,7 @@ const SCRIPT_PATH = fileURLToPath(new URL("./package-windows-installer.mjs", imp
  * Synthesizes a minimal valid PE32+ executable with one `.rdata` section containing
  * an IMAGE_IMPORT_DESCRIPTOR table for `dllNames`.
  */
-function buildSyntheticPe(dllNames, { delayDllNames = [] } = {}) {
+function buildSyntheticPe(dllNames, { delayDllNames = [], subsystem = 2 } = {}) {
   const peOffset = 0x80
   const optSize = 0xf0 // standard PE32+ optional header (112 + 16*8)
   const secOffset = peOffset + 24 + optSize
@@ -53,6 +53,7 @@ function buildSyntheticPe(dllNames, { delayDllNames = [] } = {}) {
   // Optional header (PE32+)
   const opt = peOffset + 24
   buf.writeUInt16LE(0x20b, opt)
+  buf.writeUInt16LE(subsystem, opt + 68) // 2 window program, 3 console program
   buf.writeUInt32LE(16, opt + 108) // NumberOfRvaAndSizes
   if (dllNames.length > 0) {
     buf.writeUInt32LE(sectionRva, opt + 112 + 8) // Import Table RVA
@@ -121,6 +122,26 @@ async function createFakeSource(root, { includePublic = true, includeProvider = 
   }
   return fromDir
 }
+
+test("refuses an application built as a console program, which opens a terminal beside its window", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "cn-pe-subsystem-"))
+  try {
+    const fromDir = await createFakeSource(root, { includePublic: false })
+    const stageDir = path.join(root, "stage")
+    await packageWindowsInstaller({ fromDir, stageOnly: true, stageDir })
+
+    await writeFile(
+      path.join(fromDir, "codenomad-rune.exe"),
+      buildSyntheticPe(["KERNEL32.dll", "ucrtbase.dll"], { subsystem: 3 }),
+    )
+    await assert.rejects(
+      () => packageWindowsInstaller({ fromDir, stageOnly: true, stageDir, cleanStage: true }),
+      /codenomad-rune\.exe is not a window program \(PE subsystem 3\)/,
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test("PE import inspector accepts +crt-static binaries and rejects dynamic/debug MSVC CRT", async () => {
   const clean = buildSyntheticPe(["KERNEL32.dll", "ucrtbase.dll", "WS2_32.dll"])

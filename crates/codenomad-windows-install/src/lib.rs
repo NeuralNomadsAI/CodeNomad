@@ -30,7 +30,7 @@ mod shortcut;
 mod tests;
 mod uninstall;
 
-pub use process::{close_running, running_under};
+pub use process::{attach_parent_console, close_running, running_under};
 pub use root::check_install_target;
 pub use uninstall::run_if_asked as run_uninstall_if_asked;
 

@@ -148,6 +148,19 @@ export function inspectPeImports(buf) {
   return [...imports].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
+/**
+ * The application must be a window program (PE subsystem 2): as a console program (3), Windows
+ * opens a terminal beside it every time it starts from its shortcut.
+ */
+export async function assertWindowSubsystemPe(filePath, label = path.basename(filePath)) {
+  const buf = await readFile(filePath)
+  inspectPeImports(buf) // validates the headers read below
+  const subsystem = buf.readUInt16LE(buf.readUInt32LE(0x3c) + 24 + 68)
+  if (subsystem !== 2) {
+    throw new Error(`${label} is not a window program (PE subsystem ${subsystem}); build it without test-support`)
+  }
+}
+
 export async function assertStaticCrtPe(filePath, label = path.basename(filePath)) {
   const buf = await readFile(filePath)
   const imports = inspectPeImports(buf)
@@ -334,6 +347,7 @@ export async function stageInstallerPayload(options) {
   const peImports = {}
   if (!skipPeCheck) {
     peImports["codenomad-rune.exe"] = await assertStaticCrtPe(runeExe, "codenomad-rune.exe")
+    await assertWindowSubsystemPe(runeExe, "codenomad-rune.exe")
     peImports["codenomad-rs.exe"] = await assertStaticCrtPe(serverExe, "codenomad-rs.exe")
   }
 
