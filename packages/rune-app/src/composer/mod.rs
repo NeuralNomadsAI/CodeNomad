@@ -3,6 +3,7 @@ mod actions;
 mod auto_session;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod auto_session_tests;
+pub(crate) mod btw;
 #[cfg(test)]
 mod chrome_tests;
 #[cfg(not(target_arch = "wasm32"))]
@@ -14,6 +15,8 @@ pub(crate) mod draft_storage;
 pub(crate) mod literal;
 mod long_paste;
 pub(crate) mod menu;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod p95_composer_tests;
 mod picker;
 pub(crate) mod recall;
 mod selectors;
@@ -22,6 +25,8 @@ mod shell_mode_tests;
 mod shortcuts;
 #[cfg(test)]
 mod shortcuts_tests;
+pub(crate) mod slash_builtin;
+pub(crate) mod speech;
 mod tokens;
 pub(crate) mod view;
 #[cfg(any(target_arch = "wasm32", test))]

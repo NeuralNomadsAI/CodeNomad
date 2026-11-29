@@ -29,6 +29,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.composer.thinking_picker = None;
         changed = true;
     }
+    changed |= super::btw::poll(s, tx);
+    changed |= super::speech::poll(s);
+    changed |= super::slash_builtin::poll(s, tx);
     changed | action_menu::poll(s, state, tx) | crate::chat::reading::poll_jump(s, tx)
 }
 
@@ -36,6 +39,8 @@ fn can_queue(s: &State) -> bool {
     !s.screen.is_launcher()
         && !s.composer.shell_mode
         && s.phase.running()
+        && super::btw::parse_btw(&s.draft.text).is_none()
+        && super::slash_builtin::BuiltinKind::parse(&s.draft.text).is_none()
         && s.composer.picker.selected_command(&s.draft.text).is_none()
         && can_send(s)
 }
@@ -124,7 +129,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     );
     // Browser file selection must run in the original input gesture.
     attach.select_before_close = true;
-    let mut items = vec![Rc::new(queue), Rc::new(attach)];
+    let mut items = vec![Rc::new(queue), super::speech::menu_item(s), Rc::new(attach)];
     for (previous, action, label) in [
         (
             true,

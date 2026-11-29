@@ -492,9 +492,16 @@ pub fn view(
         send_disabled,
         screen::action_tx(&scope, super::actions::send_button),
     );
+    let voice_button = Some(super::speech::button(s));
     let footer = theme_composer::footer_bar(
         context,
-        theme_composer::trailing_actions(reading_badge, more, stop_button, send_button),
+        theme_composer::trailing_actions(
+            reading_badge,
+            voice_button,
+            more,
+            stop_button,
+            send_button,
+        ),
     );
 
     let mut body =
@@ -615,47 +622,55 @@ pub fn view(
         }
         body = body.child(theme_composer::attachments_section(chips));
     }
-    body.child(theme_composer::editor_slot_focusable(
-        editor,
-        screen::action_tx(&scope, |s, tx| {
-            if !s.composer_editing_locked() {
-                tx.focus("composer", false);
-            }
-        }),
-    ))
-    .child(footer)
-    .children(s.composer.device.notice.as_ref().map(|notice| {
-        theme_composer::notice_slot(
-            "composer-device-notice-slot",
-            form_controls::field_error("composer-device-notice", notice),
-        )
-    }))
-    .children(s.composer.attachments_missing.then(|| {
-        theme_composer::notice_slot(
-            "composer-attachments-missing-slot",
-            form_controls::field_error(
-                "composer-attachments-missing",
-                t("rune.attachments_missing"),
-            ),
-        )
-    }))
-    .children(s.composer.send_error.then(|| {
-        theme_composer::notice_slot(
-            "composer-send-error-slot",
-            form_controls::field_error("composer-send-error", t("promptInput.send.errorTitle")),
-        )
-    }))
-    .children(
-        (s.composer.unconfirmed_id().is_some() || super::actions::command_held(s)).then(|| {
+    let composer_body = body
+        .child(theme_composer::editor_slot_focusable(
+            editor,
+            screen::action_tx(&scope, |s, tx| {
+                if !s.composer_editing_locked() {
+                    tx.focus("composer", false);
+                }
+            }),
+        ))
+        .child(footer)
+        .children(s.composer.builtin_slash.notice.as_ref().map(|notice| {
             theme_composer::notice_slot(
-                "composer-unconfirmed-notice-slot",
+                "composer-slash-notice-slot",
+                form_controls::field_error("composer-slash-notice", notice),
+            )
+        }))
+        .children(s.composer.device.notice.as_ref().map(|notice| {
+            theme_composer::notice_slot(
+                "composer-device-notice-slot",
+                form_controls::field_error("composer-device-notice", notice),
+            )
+        }))
+        .children(s.composer.attachments_missing.then(|| {
+            theme_composer::notice_slot(
+                "composer-attachments-missing-slot",
                 form_controls::field_error(
-                    "composer-unconfirmed-notice",
-                    t("missionsPanel.action.requestUpdateUncertain"),
+                    "composer-attachments-missing",
+                    t("rune.attachments_missing"),
                 ),
             )
-        }),
-    )
+        }))
+        .children(s.composer.send_error.then(|| {
+            theme_composer::notice_slot(
+                "composer-send-error-slot",
+                form_controls::field_error("composer-send-error", t("promptInput.send.errorTitle")),
+            )
+        }))
+        .children(
+            (s.composer.unconfirmed_id().is_some() || super::actions::command_held(s)).then(|| {
+                theme_composer::notice_slot(
+                    "composer-unconfirmed-notice-slot",
+                    form_controls::field_error(
+                        "composer-unconfirmed-notice",
+                        t("missionsPanel.action.requestUpdateUncertain"),
+                    ),
+                )
+            }),
+        );
+    theme_composer::aside::stack_above_composer(super::btw::view(s), composer_body)
 }
 
 fn editor(
@@ -1049,6 +1064,12 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             s.composer.picker.reset();
             return true;
         }
+    }
+    if event.mods == rune::Mods::default() && event.key == Key::Escape && s.composer.aside.open {
+        if !tx.key_repeat() {
+            super::btw::close(s, tx);
+        }
+        return true;
     }
     if event.mods == rune::Mods::default()
         && event.key == Key::Escape

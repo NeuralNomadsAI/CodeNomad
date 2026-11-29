@@ -1,4 +1,6 @@
 //! Composer container, single-row context footer, and icon action buttons matching Solid PromptInput.
+#[path = "composer_aside.rs"]
+pub mod aside;
 use crate::{
     Length, Space,
     layout::{self, Layout},
@@ -40,6 +42,18 @@ pub mod icons {
         name: "composer-chevron-down",
         view: 24.0,
         body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/>"#,
+    };
+
+    pub const MIC: Icon = Icon {
+        name: "composer-mic",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></g>"#,
+    };
+
+    pub const COPY: Icon = Icon {
+        name: "composer-copy",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>"#,
     };
 }
 
@@ -414,12 +428,68 @@ pub fn more_trigger(label: &str) -> El {
         )
 }
 
-/// Trailing footer actions block: optional status badge, `…` menu, divider, Stop, divider, Send.
-pub fn trailing_actions(reading_badge: Option<El>, more: El, stop: El, send: El) -> El {
+/// Square microphone button matching Solid `.prompt-input-footer .voice-button` (28×28, flush).
+pub fn voice_button<S: 'static>(
+    label: &str,
+    help: String,
+    disabled: bool,
+    active: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let h = bar_height();
+    let action: Action<S> = Rc::new(press);
+    let click = action.clone();
+    let (fill, ink) = if active {
+        (t.color("status-error-bg"), t.color("status-error-fg"))
+    } else {
+        (rune::Color::TRANSPARENT, t.color("text-secondary"))
+    };
+    let mut button = el()
+        .key("composer-voice")
+        .role("button")
+        .label(label)
+        .help(help)
+        .disabled(disabled)
+        .aria_disabled(disabled)
+        .focusable(!disabled)
+        .w(h)
+        .h(h)
+        .center()
+        .fill(fill)
+        .motion(rune::Spring::NONE)
+        .child(rune::icon(&icons::MIC, 15.0).color(ink).a11y_hidden());
+    if active {
+        button = button.checked(true);
+    }
+    if disabled {
+        button = button.opacity(disabled_opacity());
+    } else {
+        button = button
+            .hover(t.color("surface-hover-overlay"))
+            .on_press_tx(move |s, tx| click(s, tx))
+            .on_key(icon_action_key(action));
+    }
+    button.focus_ring(1.0, -1.0, kit.c.border_focus)
+}
+
+/// Trailing footer actions block: optional status badge, optional voice button, `…` menu, divider, Stop, divider, Send.
+pub fn trailing_actions(
+    reading_badge: Option<El>,
+    voice: Option<El>,
+    more: El,
+    stop: El,
+    send: El,
+) -> El {
     let t = tokens(layout::dark());
     let mut actions = row().center_y();
     if let Some(badge) = reading_badge {
         actions = actions.child(el().px(t.space(Space::Xs).px()).child(badge));
+    }
+    if let Some(mic) = voice {
+        actions = actions.child(mic).child(context_divider());
     }
     actions
         .child(more)
@@ -756,6 +826,13 @@ mod tests {
         ));
         let trailing = trailing_actions(
             None,
+            Some(voice_button(
+                "Dictate",
+                "Dictate".into(),
+                s.disabled,
+                false,
+                |_: &mut Demo, _| {},
+            )),
             more_trigger("More"),
             stop_button(
                 "Stop",

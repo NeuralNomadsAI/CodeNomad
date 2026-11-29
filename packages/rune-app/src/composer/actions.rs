@@ -16,6 +16,9 @@ pub struct Owner {
     pub draft: Draft,
     pub picker: super::picker::Picker,
     pub menu: rune_theme_codenomad::action_menu::State<State>,
+    pub(crate) aside: super::btw::Aside,
+    pub(crate) voice: super::speech::Voice,
+    pub(crate) builtin_slash: super::slash_builtin::BuiltinSlash,
     pub shell_mode: bool,
     pub(crate) agent_picker: Option<usize>,
     pub(crate) thinking_picker: Option<usize>,
@@ -43,6 +46,9 @@ impl Default for Owner {
             draft: Default::default(),
             picker: Default::default(),
             menu: Default::default(),
+            aside: Default::default(),
+            voice: Default::default(),
+            builtin_slash: Default::default(),
             shell_mode: false,
             agent_picker: None,
             thinking_picker: None,
@@ -101,6 +107,9 @@ impl Owner {
         self.agent_picker = None;
         self.thinking_picker = None;
         self.resizing = false;
+        self.aside.close_and_reset();
+        self.voice.reset();
+        self.builtin_slash.reset();
         if let Some(send) = &mut self.sending {
             send.stashed = true;
         }
@@ -454,6 +463,25 @@ pub fn can_send(s: &State) -> bool {
     if s.no_session_composer_active() {
         return super::auto_session::can_send_no_session(s);
     }
+    if !s.composer.shell_mode {
+        if let Some(args) = super::btw::parse_btw(&s.draft.text) {
+            return super::btw::can_launch(s)
+                && (args.trim().is_empty() || !s.composer.aside.pending())
+                && !s.composer.picker.open()
+                && !s.composer.device.busy()
+                && !s.composer.attachments_missing
+                && s.agent.as_ref().is_none_or(|a| !a.blocks_prompt(false));
+        }
+        if super::slash_builtin::BuiltinKind::parse(&s.draft.text).is_some()
+            && s.composer.picker.selected_command(&s.draft.text).is_none()
+        {
+            return super::slash_builtin::can_run(s)
+                && !s.composer.picker.open()
+                && !s.composer.device.busy()
+                && !s.composer.attachments_missing
+                && s.agent.as_ref().is_none_or(|a| !a.blocks_prompt(false));
+        }
+    }
     let payload_ready = if s.composer.shell_mode {
         s.composer.draft.can_send_shell(&s.draft)
     } else {
@@ -515,6 +543,65 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     if s.no_session_composer_active() {
         super::auto_session::start(s, tx, alternate);
         return;
+    }
+    if !s.composer.shell_mode {
+        if let Some(raw_args) = super::btw::parse_btw(&s.draft.text) {
+            if !can_send(s) {
+                return;
+            }
+            let question = if raw_args.is_empty() {
+                String::new()
+            } else {
+                let Some(resolved) = s.composer.draft.resolve_args(&s.draft, raw_args) else {
+                    refuse_send(s, tx);
+                    return;
+                };
+                resolved
+            };
+            if super::btw::launch(s, &question, tx) {
+                s.draft.clear();
+                s.composer
+                    .draft
+                    .attachments
+                    .retain(|part| !matches!(part, super::draft::Attachment::Pasted { .. }));
+                s.composer.draft_was_empty.set(true);
+                super::recall::restore(s);
+                s.composer.picker.reset();
+                renew_editor(s, tx);
+                workspace::capture(s);
+                s.composer.send_error = false;
+                s.composer.announce_send_error = false;
+                s.composer.builtin_slash.notice = None;
+            }
+            return;
+        }
+        if let Some((kind, _)) = super::slash_builtin::BuiltinKind::parse(&s.draft.text)
+            && s.composer.picker.selected_command(&s.draft.text).is_none()
+        {
+            if s.composer.picker.open()
+                || s.composer.device.busy()
+                || s.composer.attachments_missing
+                || s.agent.as_ref().is_some_and(|a| a.blocks_prompt(false))
+            {
+                return;
+            }
+            if super::slash_builtin::execute(s, kind, tx) {
+                let _ = super::recall::record(s, format!("/{}", kind.name()), true);
+                s.draft.clear();
+                s.composer
+                    .draft
+                    .attachments
+                    .retain(|part| !matches!(part, super::draft::Attachment::Pasted { .. }));
+                s.composer.draft_was_empty.set(true);
+                super::recall::restore(s);
+                s.composer.picker.reset();
+                renew_editor(s, tx);
+                workspace::capture(s);
+                s.composer.send_error = false;
+                s.composer.announce_send_error = false;
+            }
+            return;
+        }
     }
     if !can_send(s) {
         if if s.composer.shell_mode {

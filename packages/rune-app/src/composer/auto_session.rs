@@ -53,7 +53,10 @@ pub(crate) fn can_send_no_session(s: &State) -> bool {
     if s.composer.shell_mode {
         s.composer.draft.can_send_shell(&s.draft)
     } else {
-        !s.composer.picker.command_pending(&s.draft.text) && s.composer.draft.can_send(&s.draft)
+        super::btw::parse_btw(&s.draft.text).is_none()
+            && super::slash_builtin::BuiltinKind::parse(&s.draft.text).is_none()
+            && !s.composer.picker.command_pending(&s.draft.text)
+            && s.composer.draft.can_send(&s.draft)
     }
 }
 

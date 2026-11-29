@@ -123,7 +123,7 @@ impl Backend {
 
     /// Reads the native agent catalogue for `directory`, preserving the native order
     /// (default agent first) and fetching missing built-in `build`/`plan` agents as Solid does.
-    pub async fn agent_catalog(&self, directory: &str) -> Result<Vec<Agent>> {
+    pub async fn agent_definitions(&self, directory: &str) -> Result<Vec<Agent>> {
         if !valid_id(&self.workspace) || directory.trim().is_empty() || directory.contains('\0') {
             return Err("invalid agent catalog request".into());
         }
@@ -298,7 +298,7 @@ mod tests {
             ("204 No Content", String::new()),
         ]);
 
-        let list = block_on(backend.agent_catalog("/repo")).unwrap();
+        let list = block_on(backend.agent_definitions("/repo")).unwrap();
         let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["build", "sub", "plan"]);
         assert_eq!(list[0].model.as_ref().unwrap().model_id, "gpt-5");
