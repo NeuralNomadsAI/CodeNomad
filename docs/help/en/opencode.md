@@ -41,10 +41,12 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 
 ## Update, restart or reload {#maintenance}
 
-1. In **Settings → OpenCode**, choose **Check status and updates**.
+1. In **Settings → OpenCode**, pick **Server** when remote servers are configured (**This computer** by default), then choose **Check status and updates**.
 2. To replace installed CLI files, choose **Update to OpenCode {version}** when offered. Wait for completion.
 3. Review the running-service status. Use **Restart shared service** only when you intend to activate the selected installation for every connected client.
 4. For a process restart without installing anything, expand **Troubleshooting** and choose **Restart OpenCode service**, then confirm.
+
+For a remote server, **Settings → OpenCode** manages its OpenCode runtime, updates, shared service and **Launch at startup**; executable selection, log level and logs stay on that host.
 
 | Action | Scope and effect |
 | --- | --- |

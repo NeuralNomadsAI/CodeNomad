@@ -1,5 +1,6 @@
 export const settingsMessages = {
   "settings.nav.servers": "सर्भरहरू",
+  "settings.opencode.server.title": "सर्भर",
   "settings.servers.open": "खोल्नुहोस्",
   "settings.servers.dialog.name": "नाम",
   "settings.servers.dialog.url": "URL",

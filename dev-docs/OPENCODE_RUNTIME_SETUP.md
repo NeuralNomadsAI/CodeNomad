@@ -62,6 +62,12 @@ pending folder open may resume; prompts are never replayed.
 Local workspace inventory and local SSE drive local readiness. Automatic local
 recovery follows the selected/restoring backend: remote selection releases its
 automatic dialog; explicit local opening or maintenance retains ownership.
+When multi-backend is enabled with saved remote servers, Settings → OpenCode
+offers a **Server** selector (defaulting to the local host without probing
+remote servers) that scopes `OpenCodeSetupPanel` and `OpenCodeLoginStartCard`
+to the selected backend via `backendRegistry.ensure()` and an isolated
+`createOpenCodeSetupController()`. Executable selection, log level and global
+OpenCode logs remain local-only.
 
 Automatic selection follows PATH order (`opencode2`, then `opencode` within
 each directory), then the conventional user npm installation. An explicit
