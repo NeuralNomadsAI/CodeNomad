@@ -287,6 +287,10 @@ impl PluginsPanel {
         }
     }
 
+    pub(super) fn invalidate_integrations(&mut self) {
+        self.integrations_dirty = true;
+    }
+
     pub(super) fn show(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
@@ -986,9 +990,16 @@ impl PluginsPanel {
                 let Some(_slot) = reads.background(&cancelled).await else {
                     return;
                 };
-                let loaded = integrations::load(&backend, &workspace, &dir).await.ok();
+                let Some(loaded) = platform::reads::cancellable(
+                    &cancelled,
+                    integrations::load(&backend, &workspace, &dir),
+                )
+                .await
+                else {
+                    return;
+                };
                 if cancelled.try_recv().is_err() {
-                    let _ = out.send(loaded).await;
+                    let _ = out.send(loaded.ok()).await;
                     wake();
                 }
             });
@@ -1244,6 +1255,7 @@ fn integration_matches_control(
     control: &ActivationControl,
 ) -> bool {
     let mut ids = HashSet::new();
+    let mut matched_sources = false;
     for source in &snap.configured_sources {
         if ref_correlates(
             snap,
@@ -1251,9 +1263,11 @@ fn integration_matches_control(
             source.path.as_deref(),
             source.entry_index,
             &entry.configured_sources,
-        ) && let Some(pid) = &source.plugin_id
-        {
-            ids.insert(pid.as_str());
+        ) {
+            matched_sources = true;
+            if let Some(pid) = &source.plugin_id {
+                ids.insert(pid.as_str());
+            }
         }
     }
     for rule in &snap.configured_rules {
@@ -1270,7 +1284,7 @@ fn integration_matches_control(
     if ids.len() == 1 {
         return ids.contains(control.id.as_str());
     }
-    if !ids.is_empty() {
+    if !ids.is_empty() || matched_sources {
         return false;
     }
     if let Some(runtime_id) = entry.plugin.runtime_id.as_deref() {
@@ -1287,9 +1301,7 @@ fn integration_matches_control(
                     .is_some_and(|rt| rt.key == matches[0].key);
         }
     }
-    // Fallback when integration runtime_id matches control.id directly (e.g. inactive integration).
-    entry.plugin.runtime_id.as_deref() == Some(control.id.as_str())
-        || format!("neuralnomads.{}", entry.id) == control.id
+    false
 }
 
 fn integration_matches_target(snap: &Snapshot, entry: &IntegrationView, target: &str) -> bool {

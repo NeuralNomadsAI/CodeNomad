@@ -64,13 +64,6 @@ pub(super) fn status_section(
     let section_id = section_id_from_key(section_key);
     let dragging = s.status_services.customize.dragging_section == Some(section_id);
     let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
-    let displayed = s
-        .status_services
-        .customize
-        .config
-        .ordered_visible_sections(&CORE_STATUS_SECTION_IDS);
-    let displayed_drag = displayed.clone();
-    let displayed_key = displayed;
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
 
@@ -90,22 +83,22 @@ pub(super) fn status_section(
             move |s: &mut State, _tx: &mut Tx| toggle(s),
             move |s: &mut State, drag: status_panel::SectionDrag, _tx: &mut Tx| {
                 if s.current_scope(&scope_drag) {
-                    s.status_services.customize.handle_section_drag(
-                        section_id,
-                        &displayed_drag,
-                        drag,
-                    );
+                    let available = available_section_ids(s);
+                    let displayed =
+                        right_panel_customize::current().ordered_visible_sections(&available);
+                    s.status_services
+                        .customize
+                        .handle_section_drag(section_id, &displayed, drag);
                 }
             },
             move |s: &mut State, delta: i8, _tx: &mut Tx| {
-                if s.current_scope(&scope_key)
-                    && s.status_services.customize.config.move_status_section(
-                        &displayed_key,
-                        section_id,
-                        delta,
-                    )
-                {
-                    s.status_services.customize.persist();
+                if s.current_scope(&scope_key) {
+                    let available = available_section_ids(s);
+                    let displayed =
+                        right_panel_customize::current().ordered_visible_sections(&available);
+                    right_panel_customize::mutate(|cfg| {
+                        cfg.move_status_section(&displayed, section_id, delta)
+                    });
                 }
             },
         ));
@@ -113,6 +106,47 @@ pub(super) fn status_section(
         section = section.child(body);
     }
     section
+}
+
+fn available_section_ids(s: &State) -> Vec<&'static str> {
+    let attached = project_status_attached(s);
+    let show_tokens = attached || (!s.screen.is_launcher() && s.agent.is_some());
+    let show_empty_permissions =
+        attached && s.screen.is_launcher() && status_supports(s, "conversation-permissions");
+    let mut ids = Vec::with_capacity(CORE_STATUS_SECTION_IDS.len());
+    if show_tokens {
+        ids.push(SECTION_TOKENS);
+    }
+    if super::status_permissions::view_in_panel(s, show_empty_permissions).is_some() {
+        ids.push(SECTION_PERMISSIONS);
+    }
+    if super::status_usage::section(s).is_some() {
+        ids.push(SECTION_PROVIDER_USAGE);
+    }
+    if super::status_services::view_mcp(s).is_some() {
+        ids.push(SECTION_MCP);
+    }
+    if super::status_services::view_plugins(s).is_some() {
+        ids.push(SECTION_PLUGINS);
+    }
+    ids
+}
+
+pub(super) fn effective_active_tab(s: &State) -> RightPanelTab {
+    let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
+    if workspace::mission_supported(s) {
+        available_tabs.push(RightPanelTab::Missions);
+    }
+    let visible_tabs = right_panel_customize::current().ordered_visible_tabs(&available_tabs);
+    let chosen = workspace::right_panel_tab(s);
+    if visible_tabs.contains(&chosen) {
+        chosen
+    } else {
+        visible_tabs
+            .first()
+            .copied()
+            .unwrap_or(RightPanelTab::Status)
+    }
 }
 
 fn project_status_attached(s: &State) -> bool {
@@ -161,15 +195,12 @@ fn tokens_section(s: &State) -> El {
 }
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
+    let config = right_panel_customize::current();
     let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
     if workspace::mission_supported(s) {
         available_tabs.push(RightPanelTab::Missions);
     }
-    let visible_tabs = s
-        .status_services
-        .customize
-        .config
-        .ordered_visible_tabs(&available_tabs);
+    let visible_tabs = config.ordered_visible_tabs(&available_tabs);
     let chosen = workspace::right_panel_tab(s);
     let active_tab = if visible_tabs.contains(&chosen) {
         chosen
@@ -244,11 +275,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
 
     let available_section_ids: Vec<&'static str> =
         section_entries.iter().map(|(id, _)| *id).collect();
-    let visible_section_ids = s
-        .status_services
-        .customize
-        .config
-        .ordered_visible_sections(&available_section_ids);
+    let visible_section_ids = config.ordered_visible_sections(&available_section_ids);
 
     let mut ordered_sections = Vec::with_capacity(visible_section_ids.len());
     for wanted in visible_section_ids {
@@ -316,6 +343,7 @@ mod tests {
 
     #[test]
     fn status_tab_omits_background_shells_stub_and_collapses_tokens_with_summary() {
+        right_panel_customize::reset();
         platform::block_on(async {
             let http = Http::new().await;
             let mut s = crate::init();
@@ -390,6 +418,7 @@ mod tests {
                 reference: json!({"id": "gemini-4-neon", "providerID": "agy-agent"}),
                 label: "agy-agent · Gemini 4 Neon".into(),
                 included: true,
+                limit: None,
             }];
             agent.current = Some(json!({"id": "gemini-4-neon", "providerID": "agy-agent"}));
             agent.usage = Some(Usage {
@@ -455,10 +484,11 @@ mod tests {
             ];
 
             // ST5: custom section order (plugins before tokens) and MCP hidden
-            s.status_services.customize.config =
+            right_panel_customize::set_for_test(
                 right_panel_customize::RightPanelCustomization::parse(
                     r#"{"statusSectionOrder":["plugins","tokens"],"hiddenStatusSectionIds":["mcp"]}"#,
-                );
+                ),
+            );
 
             let render = |s: &State, cx: &mut rune::Cx<State>| {
                 layout::render(cx, |_| {
@@ -489,19 +519,17 @@ mod tests {
                     .any(|el| el.key.as_deref() == Some("status-mcp")),
                 "ST5: hidden MCP section must not render"
             );
-            let plugins = elements
+            let plugins_idx = elements
                 .iter()
-                .find(|el| el.key.as_deref() == Some("status-plugins"))
+                .position(|el| el.key.as_deref() == Some("status-plugins"))
                 .expect("plugins section");
-            let tokens = elements
+            let tokens_idx = elements
                 .iter()
-                .find(|el| el.key.as_deref() == Some("status-tokens"))
+                .position(|el| el.key.as_deref() == Some("status-tokens"))
                 .expect("tokens section");
             assert!(
-                plugins.rect[1] < tokens.rect[1],
-                "ST5: customized order must place plugins above tokens: {:?} vs {:?}",
-                plugins.rect,
-                tokens.rect
+                plugins_idx < tokens_idx,
+                "ST5: customized order must place plugins before tokens in tree order: {plugins_idx} vs {tokens_idx}"
             );
             assert!(
                 elements
@@ -509,6 +537,7 @@ mod tests {
                     .any(|el| el.key.as_deref() == Some("status-grip-plugins")),
                 "ST5: section header must expose drag/reorder grip handle"
             );
+            right_panel_customize::reset();
         });
     }
 }

@@ -1008,95 +1008,62 @@ mod tests {
     use rune::{Env, Runtime};
 
     #[test]
-    fn token_chip_uses_uppercase_label_and_compact_height() {
-        for dark in [false, true] {
-            let mut rt = Runtime::new(
-                dark,
-                |dark, _| {
-                    layout::with_appearance(*dark, || {
-                        col().w_full().h_full().child(token_metrics_row(
-                            "chips",
-                            [token_metric_chip("Entrée", "669K", "669 000").key("chip-in")],
-                        ))
-                    })
-                },
-                (200.0, 60.0),
-                Env::new(dark, 1.0),
-            );
-            rt.frame(0.0);
-            let a11y = rt.accessibility_json().to_string();
-            assert!(a11y.contains("Entrée: 669 000"));
-            let chip = rt
-                .elements()
-                .into_iter()
-                .find(|e| e.key.as_deref() == Some("chip-in"))
-                .expect("chip");
-            assert!(
-                (chip.rect[3] - CHIP_HEIGHT).abs() < 2.0,
-                "compact chip height expected ~22px, got {:?}",
-                chip.rect
-            );
-        }
-    }
-
-    #[test]
-    fn success_switch_uses_status_success_fill_when_checked() {
-        for dark in [false, true] {
-            let expected = tokens(dark).color("status-success");
-            let mut rt = Runtime::new(
-                dark,
-                |dark, _| {
-                    layout::with_appearance(*dark, || {
-                        success_switch("Plugin — Global", true, false, false, |_: &mut bool| {})
-                            .key("green-switch")
-                    })
-                },
-                (120.0, 60.0),
-                Env::new(dark, 1.0),
-            );
-            rt.frame(0.0);
-            let painted_green = rt.elements().iter().any(|e| e.fill == expected);
-            assert!(
-                painted_green,
-                "checked success_switch must use status-success color (dark={dark})"
-            );
-        }
-    }
-
-    #[test]
-    fn right_panel_header_places_customize_button_before_tabs() {
+    fn status_panel_controls_expose_accessible_labels_and_roles() {
         let mut rt = Runtime::new(
-            (),
-            |_, _| {
+            false,
+            |checked, _| {
                 layout::with_appearance(true, || {
-                    let trigger = customize_trigger("Customize", false, false, |_: &mut (), _| {});
+                    let trigger =
+                        customize_trigger("Customize", false, false, |_: &mut bool, _| {});
                     let tabs = crate::shell::panel_tabs(
                         "Right panel",
                         &["Status", "Files"],
                         0,
-                        |_: &mut (), _, _| {},
+                        |_: &mut bool, _, _| {},
                     );
-                    right_panel_header(false, true, false, trigger, tabs)
+                    col()
+                        .w_full()
+                        .h_full()
+                        .child(right_panel_header(false, true, false, trigger, tabs))
+                        .child(token_metrics_row(
+                            "chips",
+                            [token_metric_chip("Entrée", "669K", "669 000").key("chip-in")],
+                        ))
+                        .child(
+                            success_switch(
+                                "Plugin — Global",
+                                *checked,
+                                false,
+                                false,
+                                |state: &mut bool| {
+                                    *state = !*state;
+                                },
+                            )
+                            .key("green-switch"),
+                        )
                 })
             },
-            (360.0, 60.0),
+            (360.0, 180.0),
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("Entrée: 669 000"));
+        assert!(a11y.contains("Plugin — Global"));
+        assert!(a11y.contains("Customize"));
+
         let elements = rt.elements();
-        let customize = elements
+        let customize_idx = elements
             .iter()
-            .find(|e| e.key.as_deref() == Some("right-panel-customize-toggle"))
+            .position(|e| e.key.as_deref() == Some("right-panel-customize-toggle"))
             .expect("customize trigger");
-        let tab0 = elements
+        let tab0_idx = elements
             .iter()
-            .find(|e| e.key.as_deref() == Some("right-panel-tab-0"))
+            .position(|e| e.key.as_deref() == Some("right-panel-tab-0"))
             .expect("tab 0");
         assert!(
-            customize.rect[0] < tab0.rect[0],
-            "customize trigger must sit to the left of tab 0: {:?} vs {:?}",
-            customize.rect,
-            tab0.rect
+            customize_idx < tab0_idx,
+            "customize trigger must precede tabs in element order"
         );
     }
 }

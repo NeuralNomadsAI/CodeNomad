@@ -111,12 +111,18 @@ impl Services {
             WorkspaceEvent::PluginsChanged { directory, .. } => {
                 self.plugins.invalidate(directory.as_deref());
             }
+            WorkspaceEvent::IntegrationsChanged { .. } => {
+                self.plugins.invalidate_integrations();
+            }
             WorkspaceEvent::McpStatusChanged { .. } => {
                 self.mcp.invalidate();
             }
             WorkspaceEvent::ServicesConfigChanged { .. } => {
                 self.plugins.invalidate(None);
                 self.mcp.invalidate();
+            }
+            WorkspaceEvent::SessionExecution { .. } => {
+                self.automations.invalidate();
             }
             WorkspaceEvent::NativeStreamStatus { connected, .. } => {
                 if *connected {
@@ -186,11 +192,14 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     let visible = !pairing
         && !super::launcher_replaces_project(s)
         && s.shell.visible(1)
-        && crate::workspace::right_panel_tab(s) == crate::workspace::RightPanelTab::Status;
+        && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status;
     s.status_services.show(visible);
     let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
-    let automations_changed = s.status_services.automations.poll(&s.reads, &s.wake);
+    let automations_changed =
+        s.status_services
+            .automations
+            .poll(s.phase.running(), &s.reads, &s.wake, tx);
     mcp_changed || plugins_changed || automations_changed
 }
 

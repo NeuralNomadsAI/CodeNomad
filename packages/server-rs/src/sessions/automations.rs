@@ -265,7 +265,10 @@ async fn resolve_owned_session(app: &Shared, wid: &str, session_id: &str, deadli
         Ok(Err((Status::NOT_FOUND, _))) => return ResolveOutcome::NotFound,
         _ => return ResolveOutcome::Unavailable,
     };
-    if session["metadata"].get("codenomad.schedule-carrier").is_some() {
+    if session["metadata"].get("codenomad.schedule-carrier").is_some()
+        || session["model"]["providerID"].as_str() == Some("codenomad-missions-local")
+        || session["title"].as_str() == Some("Mission schedule carrier")
+    {
         return ResolveOutcome::Forbidden;
     }
     let Some(directory) = session_directory(&session).map(str::to_owned) else {
@@ -377,7 +380,7 @@ pub(crate) async fn list(
         return no_store(Json(json!({ "status": "unavailable" })).into_response());
     };
 
-    if status == Status::NOT_FOUND || status == Status::METHOD_NOT_ALLOWED {
+    if status == Status::NOT_FOUND || status == Status::METHOD_NOT_ALLOWED || status == Status::NOT_IMPLEMENTED {
         return no_store(Json(json!({ "status": "unsupported" })).into_response());
     }
     if !status.is_success() {

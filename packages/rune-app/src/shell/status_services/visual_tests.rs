@@ -357,7 +357,7 @@ fn plugins_view_displays_integration_name_state_line_and_green_switches() {
                     scope: codenomad_client::plugins::Scope::Global,
                     path: "/home/u/.config/opencode/opencode.json".into(),
                     exists: true,
-                    expected_revision: None,
+                    expected_revision: Some("rev-1".into()),
                 },
                 codenomad_client::plugins::ControlTarget {
                     scope: codenomad_client::plugins::Scope::Project,
@@ -382,10 +382,30 @@ fn plugins_view_displays_integration_name_state_line_and_green_switches() {
                 state: codenomad_client::plugins::RuntimeState::Active,
             }],
             configured_rules: Vec::new(),
-            configured_sources: Vec::new(),
+            configured_sources: vec![codenomad_client::plugins::ConfiguredSource {
+                target: "git+https://github.com/NeuralNomadsAI/opencode-integrations#affinity"
+                    .into(),
+                scope: codenomad_client::plugins::ConfigScope::Global,
+                path: Some("/home/u/.config/opencode/opencode.json".into()),
+                entry_index: 0,
+                plugin_id: Some("neuralnomads.affinity".into()),
+                managed_by_codenomad: false,
+                expected_revision: Some("rev-1".into()),
+            }],
             controls: vec![
                 codenomad_client::plugins::ActivationControl {
                     id: "neuralnomads.affinity".into(),
+                    managed_by_codenomad: false,
+                    builtin: false,
+                    orphan: false,
+                    effective: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    global: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    project: codenomad_client::plugins::ScopeRuleState::Default,
+                    controlling_rule: None,
+                    runtime: None,
+                },
+                codenomad_client::plugins::ActivationControl {
+                    id: "neuralnomads.godot".into(),
                     managed_by_codenomad: false,
                     builtin: false,
                     orphan: false,
@@ -485,6 +505,38 @@ fn plugins_view_displays_integration_name_state_line_and_green_switches() {
                     },
                     ambiguous: false,
                     scopes: vec![IntegrationScope::Global],
+                    configured_sources: vec![
+                        codenomad_client::settings::integrations::ConfiguredSourceRef {
+                            scope: IntegrationScope::Global,
+                            entry_index: 0,
+                            expected_revision: Some("rev-1".into()),
+                        },
+                    ],
+                    configured_rules: Vec::new(),
+                    version: None,
+                    outdated: false,
+                    state: IntState::Inactive,
+                    status: None,
+                },
+                IntegrationView {
+                    id: "godot".into(),
+                    display_name: "OpenCode for Godot".into(),
+                    family: IntegrationFamily::Native,
+                    summary: Default::default(),
+                    app: IntegrationApp {
+                        name: "Godot".into(),
+                        versions: None,
+                    },
+                    docs: None,
+                    catalog_status: CatalogStatus::Preview,
+                    configured: true,
+                    plugin: IntegrationPlugin {
+                        declared: true,
+                        runtime: None,
+                        runtime_id: Some("neuralnomads.godot".into()),
+                    },
+                    ambiguous: false,
+                    scopes: vec![IntegrationScope::Global],
                     configured_sources: Vec::new(),
                     configured_rules: Vec::new(),
                     version: None,
@@ -511,6 +563,11 @@ fn plugins_view_displays_integration_name_state_line_and_green_switches() {
         assert!(a11y.contains("Blender fermé"), "{a11y}");
         assert!(a11y.contains("OpenCode for Affinity"), "{a11y}");
         assert!(a11y.contains("Non chargée"), "{a11y}");
+        assert!(
+            !a11y.contains("OpenCode for Godot"),
+            "uncorrelated integration must not be guessed by name: {a11y}"
+        );
+        assert!(a11y.contains("neuralnomads.godot"), "{a11y}");
         assert!(a11y.contains("GLOBAL"), "{a11y}");
         assert!(a11y.contains("PROJET"), "{a11y}");
     });

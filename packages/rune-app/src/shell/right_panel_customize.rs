@@ -4,8 +4,9 @@
 use crate::{State, strings::t, workspace::RightPanelTab};
 use rune::{El, Tx};
 use rune_theme_codenomad::status_panel;
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::HashSet, rc::Rc, sync::Mutex};
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) const STORAGE_KEY: &str = "opencode-session-right-panel-customization-v1";
 pub(crate) const SECTION_TOKENS: &str = "tokens";
 pub(crate) const SECTION_PERMISSIONS: &str = "permissions";
@@ -160,8 +161,66 @@ impl RightPanelCustomization {
     }
 }
 
+#[cfg(not(test))]
+static GLOBAL_CONFIG: Mutex<Option<RightPanelCustomization>> = Mutex::new(None);
+
+#[cfg(test)]
+static TEST_CONFIGS: Mutex<
+    Option<std::collections::HashMap<std::thread::ThreadId, RightPanelCustomization>>,
+> = Mutex::new(None);
+
+fn with_global_config<R>(f: impl FnOnce(&mut RightPanelCustomization) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        let mut slot = GLOBAL_CONFIG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cfg = slot.get_or_insert_with(load_persisted);
+        f(cfg)
+    }
+    #[cfg(test)]
+    {
+        let mut map = TEST_CONFIGS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = map
+            .get_or_insert_with(std::collections::HashMap::new)
+            .entry(std::thread::current().id())
+            .or_insert_with(load_persisted);
+        f(entry)
+    }
+}
+
+pub(crate) fn current() -> RightPanelCustomization {
+    with_global_config(|cfg| cfg.clone())
+}
+
+pub(crate) fn mutate(f: impl FnOnce(&mut RightPanelCustomization) -> bool) -> bool {
+    let next = with_global_config(|cfg| f(cfg).then(|| cfg.clone()));
+    if let Some(cfg) = next {
+        save_persisted(&cfg);
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn reset() {
+    let next = RightPanelCustomization::default();
+    with_global_config(|cfg| {
+        *cfg = next.clone();
+    });
+    save_persisted(&next);
+}
+
+#[cfg(test)]
+pub(crate) fn set_for_test(config: RightPanelCustomization) {
+    with_global_config(|cfg| {
+        *cfg = config;
+    });
+}
+
 pub(crate) struct CustomizationState {
-    pub(crate) config: RightPanelCustomization,
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
@@ -170,7 +229,6 @@ pub(crate) struct CustomizationState {
 impl Default for CustomizationState {
     fn default() -> Self {
         Self {
-            config: load_persisted(),
             popover_open: false,
             status_group_expanded: true,
             dragging_section: None,
@@ -179,15 +237,6 @@ impl Default for CustomizationState {
 }
 
 impl CustomizationState {
-    pub(crate) fn persist(&self) {
-        save_persisted(&self.config);
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.config = RightPanelCustomization::default();
-        self.persist();
-    }
-
     pub(crate) fn handle_section_drag(
         &mut self,
         section_id: &'static str,
@@ -199,9 +248,7 @@ impl CustomizationState {
                 self.dragging_section = Some(section_id);
             }
             status_panel::SectionDrag::Step(dir) => {
-                if self.config.move_status_section(displayed, section_id, dir) {
-                    self.persist();
-                }
+                mutate(|cfg| cfg.move_status_section(displayed, section_id, dir));
             }
             status_panel::SectionDrag::End => {
                 self.dragging_section = None;
@@ -247,9 +294,10 @@ pub(super) fn popover_view(
         return None;
     }
 
-    let ordered_tabs = state.config.ordered_all_tabs(available_tabs);
-    let ordered_sections = state.config.ordered_all_sections(available_sections);
-    let visible_sections = state.config.ordered_visible_sections(available_sections);
+    let config = current();
+    let ordered_tabs = config.ordered_all_tabs(available_tabs);
+    let ordered_sections = config.ordered_all_sections(available_sections);
+    let visible_sections = config.ordered_visible_sections(available_sections);
     let visible_section_count = visible_sections.len();
 
     let mut rows = Vec::new();
@@ -270,7 +318,7 @@ pub(super) fn popover_view(
                 let displayed: Vec<&'static str> = ordered_sections.clone();
                 let total = displayed.len();
                 for (idx, section_id) in displayed.iter().copied().enumerate() {
-                    let visible = !state.config.is_section_hidden(section_id);
+                    let visible = !config.is_section_hidden(section_id);
                     let disable_hide = visible && visible_section_count <= 1;
                     let label = section_label(section_id);
                     let avail_copy: Vec<&'static str> = available_sections.to_vec();
@@ -286,23 +334,13 @@ pub(super) fn popover_view(
                         .replace("{label}", label);
 
                     let on_up: Rc<dyn Fn(&mut State, &mut Tx)> = Rc::new(move |s, _tx| {
-                        if s.current_scope(&scope_up)
-                            && s.status_services
-                                .customize
-                                .config
-                                .move_status_section(&disp_up, section_id, -1)
-                        {
-                            s.status_services.customize.persist();
+                        if s.current_scope(&scope_up) {
+                            mutate(|cfg| cfg.move_status_section(&disp_up, section_id, -1));
                         }
                     });
                     let on_down: Rc<dyn Fn(&mut State, &mut Tx)> = Rc::new(move |s, _tx| {
-                        if s.current_scope(&scope_down)
-                            && s.status_services
-                                .customize
-                                .config
-                                .move_status_section(&disp_down, section_id, 1)
-                        {
-                            s.status_services.customize.persist();
+                        if s.current_scope(&scope_down) {
+                            mutate(|cfg| cfg.move_status_section(&disp_down, section_id, 1));
                         }
                     });
 
@@ -313,14 +351,10 @@ pub(super) fn popover_view(
                         disable_hide,
                         true,
                         move |s: &mut State, _tx| {
-                            if s.current_scope(&scope_toggle)
-                                && s.status_services.customize.config.set_section_hidden(
-                                    &avail_copy,
-                                    section_id,
-                                    visible,
-                                )
-                            {
-                                s.status_services.customize.persist();
+                            if s.current_scope(&scope_toggle) {
+                                mutate(|cfg| {
+                                    cfg.set_section_hidden(&avail_copy, section_id, visible)
+                                });
                             }
                         },
                         Some((
@@ -336,7 +370,7 @@ pub(super) fn popover_view(
             }
         } else {
             let id = tab_id(tab);
-            let visible = !state.config.is_tab_hidden(id);
+            let visible = !config.is_tab_hidden(id);
             let scope = s.input_scope.clone();
             rows.push(status_panel::customization_item_row(
                 format!("customize-tab-{id}"),
@@ -345,13 +379,7 @@ pub(super) fn popover_view(
                 false,
                 false,
                 move |s: &mut State, tx| {
-                    if s.current_scope(&scope)
-                        && s.status_services
-                            .customize
-                            .config
-                            .set_tab_hidden(id, visible)
-                    {
-                        s.status_services.customize.persist();
+                    if s.current_scope(&scope) && mutate(|cfg| cfg.set_tab_hidden(id, visible)) {
                         if visible && crate::workspace::right_panel_tab(s) == tab {
                             crate::workspace::set_right_panel_tab(s, RightPanelTab::Status);
                         }
@@ -371,7 +399,7 @@ pub(super) fn popover_view(
         t("instanceShell.rightPanel.customize.reset"),
         move |s: &mut State, tx| {
             if s.current_scope(&scope_reset) {
-                s.status_services.customize.reset();
+                reset();
                 tx.instant();
             }
         },
@@ -529,128 +557,62 @@ fn save_persisted(_config: &RightPanelCustomization) {}
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn persistence_path() -> Option<std::path::PathBuf> {
-    if let Some(explicit) =
-        std::env::var_os("CODENOMAD_RIGHT_PANEL_CUSTOMIZATION_PATH").filter(|v| !v.is_empty())
-    {
-        return Some(std::path::PathBuf::from(explicit));
-    }
-    if let Some(dir) = std::env::var_os("RUNE_STATE_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = crate::platform::setting("RUNE_STATE_DIR").filter(|v| !v.is_empty()) {
         return Some(std::path::PathBuf::from(dir).join("right-panel-customization.json"));
     }
-    if let Some(cfg) = std::env::var_os("CODENOMAD_CONFIG").filter(|v| !v.is_empty())
-        && let Some(parent) = std::path::Path::new(&cfg).parent()
-    {
-        return Some(parent.join("right-panel-customization.json"));
-    }
-    user_home_dir().map(|home| {
-        home.join(".config")
-            .join("codenomad")
-            .join("right-panel-customization.json")
-    })
-}
-
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn user_home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
+    crate::platform::setting("USERPROFILE")
+        .or_else(|| crate::platform::setting("HOME"))
         .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-}
-
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn load_from_client_state() -> Option<RightPanelCustomization> {
-    let path = std::env::var_os("CODENOMAD_CLIENT_STATE_PATH")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("APPDATA")
-                .filter(|v| !v.is_empty())
-                .map(|dir| {
-                    std::path::PathBuf::from(dir)
-                        .join("ai.neuralnomads.codenomad.client")
-                        .join("client-state.json")
-                })
-        })?;
-    let raw = std::fs::read_to_string(path).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let entry = json
-        .pointer(&format!("/snapshot/layout/{STORAGE_KEY}"))
-        .or_else(|| json.pointer(&format!("/layout/{STORAGE_KEY}")))?;
-    match entry {
-        serde_json::Value::String(s) => Some(RightPanelCustomization::parse(s)),
-        serde_json::Value::Object(_) => Some(RightPanelCustomization::from_json(entry)),
-        _ => None,
-    }
-}
-
-#[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn load_from_config_yaml() -> Option<RightPanelCustomization> {
-    let path = std::env::var_os("CODENOMAD_CONFIG")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            user_home_dir().map(|home| home.join(".config").join("codenomad").join("config.yaml"))
-        })?;
-    let raw = std::fs::read_to_string(path).ok()?;
-    parse_config_yaml_customization(&raw)
-}
-
-pub(crate) fn parse_config_yaml_customization(raw: &str) -> Option<RightPanelCustomization> {
-    // Support JSON-encoded rightPanelCustomization value in config.yaml (either top-level or under preferences).
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("rightPanelCustomization:")
-            .or_else(|| trimmed.strip_prefix("\"opencode-session-right-panel-customization-v1\":"))
-            .or_else(|| trimmed.strip_prefix("opencode-session-right-panel-customization-v1:"))
-        {
-            let value = rest.trim();
-            if value.is_empty() {
-                continue;
-            }
-            if let Ok(unquoted) = serde_json::from_str::<String>(value) {
-                return Some(RightPanelCustomization::parse(&unquoted));
-            }
-            let unquoted = value.trim_matches('\'').trim_matches('"');
-            if unquoted.starts_with('{') {
-                return Some(RightPanelCustomization::parse(unquoted));
-            }
-        }
-    }
-    None
+        .map(|home| {
+            std::path::PathBuf::from(home)
+                .join(".config")
+                .join("codenomad")
+                .join("right-panel-customization.json")
+        })
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn load_persisted() -> RightPanelCustomization {
-    if let Some(path) = persistence_path()
-        && let Ok(raw) = std::fs::read_to_string(&path)
-    {
-        return RightPanelCustomization::parse(&raw);
-    }
-    if let Some(cfg) = load_from_client_state() {
-        return cfg;
-    }
-    if let Some(cfg) = load_from_config_yaml() {
-        return cfg;
-    }
-    RightPanelCustomization::default()
+    let Some(path) = persistence_path() else {
+        return RightPanelCustomization::default();
+    };
+    std::fs::read_to_string(&path)
+        .map(|raw| RightPanelCustomization::parse(&raw))
+        .unwrap_or_default()
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn save_persisted(config: &RightPanelCustomization) {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    };
+    static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+    static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
     let Some(path) = persistence_path() else {
         return;
     };
     let Some(raw) = config.to_json_string() else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, raw.as_bytes()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    let seq = SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+    crate::platform::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _guard = SAVE_LOCK.lock().ok();
+            if SAVE_SEQ.load(Ordering::Acquire) != seq {
+                return;
+            }
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let tmp = path.with_extension(format!("json.{seq}.tmp"));
+            if std::fs::write(&tmp, raw.as_bytes()).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        })
+        .await;
+    });
 }
 
 #[cfg(test)]
@@ -713,10 +675,22 @@ mod tests {
     }
 
     #[test]
-    fn parses_yaml_customization_line() {
-        let yaml = "preferences:\n  rightPanelCustomization: '{\"statusSectionOrder\":[\"permissions\",\"tokens\"],\"hiddenStatusSectionIds\":[\"mcp\"]}'\n";
-        let cfg = parse_config_yaml_customization(yaml).expect("yaml customization");
-        assert_eq!(cfg.hidden_status_section_ids, vec!["mcp"]);
-        assert_eq!(cfg.status_section_order, vec!["permissions", "tokens"]);
+    fn global_customization_survives_tab_services_swap() {
+        reset();
+        let mut tab_a = crate::shell::status_services::Services::default();
+        let mut tab_b = crate::shell::status_services::Services::default();
+        assert!(mutate(|cfg| cfg.set_section_hidden(
+            &CORE_STATUS_SECTION_IDS,
+            SECTION_MCP,
+            true
+        )));
+        // Simulate workspace tab swap (std::mem::take of Services).
+        std::mem::swap(&mut tab_a, &mut tab_b);
+        let _fresh_tab = std::mem::take(&mut tab_a);
+        assert!(
+            current().is_section_hidden(SECTION_MCP),
+            "global customization must not be overwritten or lost when workspace tabs swap Services"
+        );
+        reset();
     }
 }

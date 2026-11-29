@@ -27,6 +27,9 @@ use std::collections::HashSet;
 
 const NAME_DISPLAY_LIMIT: usize = 160;
 const TOOLTIP_OUTPUT_LIMIT: usize = 240;
+const DUE_REFRESH_GRACE_MS: f64 = 1_500.0;
+const DUE_REFRESH_RETRY_MS: f64 = 5_000.0;
+const DUE_REFRESH_MAX_ATTEMPTS: u8 = 3;
 
 type ReadFlight = (Sender<()>, Receiver<ListOutcome>);
 
@@ -36,6 +39,10 @@ pub(crate) struct AutomationsPanel {
     visible: bool,
     dirty: bool,
     unsupported: bool,
+    was_running: bool,
+    due_refresh_watermark_ms: Option<f64>,
+    due_refresh_attempts: u8,
+    due_refresh_next_wall_ms: Option<f64>,
     read: Option<ReadFlight>,
     mutations: Vec<(String, Action, Receiver<MutationOutcome>)>,
     pub(crate) items: Vec<SessionAutomation>,
@@ -53,6 +60,10 @@ impl Default for AutomationsPanel {
             visible: false,
             dirty: false,
             unsupported: false,
+            was_running: false,
+            due_refresh_watermark_ms: None,
+            due_refresh_attempts: 0,
+            due_refresh_next_wall_ms: None,
             read: None,
             mutations: Vec::new(),
             items: Vec::new(),
@@ -70,7 +81,11 @@ impl AutomationsPanel {
             self.online(false);
             return;
         }
-        *self = Self::default();
+        let visible = self.visible;
+        *self = Self {
+            visible,
+            ..Self::default()
+        };
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
@@ -78,14 +93,24 @@ impl AutomationsPanel {
             && backend.session.len() > 3
             && !backend.session.starts_with("ses_cn_schedule_")
             && !backend.workspace.is_empty();
+        let online = self.online;
+        let visible = self.visible;
         if !valid_session {
-            *self = Self::default();
+            *self = Self {
+                online,
+                visible,
+                ..Self::default()
+            };
             return;
         }
         if !self.same_scope(backend) {
-            *self = Self::default();
-            self.backend = Some(backend.clone());
-            self.dirty = true;
+            *self = Self {
+                backend: Some(backend.clone()),
+                online,
+                visible,
+                dirty: true,
+                ..Self::default()
+            };
         } else if self.backend.is_none() {
             self.backend = Some(backend.clone());
             self.dirty = true;
@@ -176,10 +201,17 @@ impl AutomationsPanel {
 
     pub(crate) fn poll(
         &mut self,
+        running: bool,
         reads: &crate::platform::reads::Reads,
         wake: &rune::Waker,
+        tx: &mut Tx,
     ) -> bool {
         let mut changed = false;
+
+        if self.was_running && !running && self.backend.is_some() {
+            self.dirty = true;
+        }
+        self.was_running = running;
 
         if let Some((_, rx)) = &self.read
             && let Ok(outcome) = rx.try_recv()
@@ -187,7 +219,14 @@ impl AutomationsPanel {
             self.read = None;
             match outcome {
                 ListOutcome::Ok(items) => {
+                    let prev_earliest = earliest_active_due(&self.items);
                     self.items = items;
+                    let next_earliest = earliest_active_due(&self.items);
+                    if prev_earliest != next_earliest {
+                        self.due_refresh_watermark_ms = None;
+                        self.due_refresh_attempts = 0;
+                        self.due_refresh_next_wall_ms = None;
+                    }
                     self.unsupported = false;
                     if let Some(detail) = &self.detail_id
                         && !self.items.iter().any(|item| &item.id == detail)
@@ -203,6 +242,9 @@ impl AutomationsPanel {
                 ListOutcome::Unsupported => {
                     self.unsupported = true;
                     self.items.clear();
+                    self.due_refresh_watermark_ms = None;
+                    self.due_refresh_attempts = 0;
+                    self.due_refresh_next_wall_ms = None;
                 }
                 ListOutcome::Unavailable => {}
             }
@@ -261,6 +303,10 @@ impl AutomationsPanel {
             }
         }
 
+        if self.visible && self.online && !self.unsupported && self.read.is_none() && !self.dirty {
+            self.schedule_due_refresh(platform::storage::unix_millis() as f64, tx);
+        }
+
         if self.visible
             && self.online
             && self.dirty
@@ -270,7 +316,7 @@ impl AutomationsPanel {
         {
             self.dirty = false;
             let (cancel_tx, cancel_rx) = bounded(1);
-            let (tx, rx) = bounded(1);
+            let (out_tx, rx) = bounded(1);
             let gate = reads.clone();
             let wake = wake.clone();
             let workspace = backend.workspace.clone();
@@ -279,9 +325,16 @@ impl AutomationsPanel {
                 let Some(_permit) = gate.background(&cancel_rx).await else {
                     return;
                 };
-                let outcome = automations::list(&backend, &workspace, &session).await;
+                let Some(outcome) = platform::reads::cancellable(
+                    &cancel_rx,
+                    automations::list(&backend, &workspace, &session),
+                )
+                .await
+                else {
+                    return;
+                };
                 if cancel_rx.try_recv().is_err() {
-                    let _ = tx.send(outcome).await;
+                    let _ = out_tx.send(outcome).await;
                     wake();
                 }
             });
@@ -291,6 +344,43 @@ impl AutomationsPanel {
 
         changed
     }
+
+    fn schedule_due_refresh(&mut self, wall_ms: f64, tx: &mut Tx) {
+        let Some(due) = earliest_active_due(&self.items) else {
+            self.due_refresh_watermark_ms = None;
+            self.due_refresh_attempts = 0;
+            self.due_refresh_next_wall_ms = None;
+            return;
+        };
+        if self.due_refresh_watermark_ms != Some(due) {
+            self.due_refresh_watermark_ms = Some(due);
+            self.due_refresh_attempts = 0;
+            self.due_refresh_next_wall_ms = Some(due + DUE_REFRESH_GRACE_MS);
+        }
+        if self.due_refresh_attempts >= DUE_REFRESH_MAX_ATTEMPTS {
+            return;
+        }
+        let Some(target_ms) = self.due_refresh_next_wall_ms else {
+            return;
+        };
+        if wall_ms >= target_ms {
+            self.dirty = true;
+            self.due_refresh_attempts += 1;
+            self.due_refresh_next_wall_ms = (self.due_refresh_attempts < DUE_REFRESH_MAX_ATTEMPTS)
+                .then_some(wall_ms + DUE_REFRESH_RETRY_MS);
+        } else {
+            let wait_ms = (target_ms - wall_ms).clamp(50.0, 3_600_000.0);
+            tx.wake_after(std::time::Duration::from_millis(wait_ms.ceil() as u64));
+        }
+    }
+}
+
+fn earliest_active_due(items: &[SessionAutomation]) -> Option<f64> {
+    items
+        .iter()
+        .filter(|item| item.status == AutomationStatus::Active)
+        .filter_map(|item| item.next_due_at.filter(|due| due.is_finite() && *due > 0.0))
+        .reduce(f64::min)
 }
 
 fn bounded_text(input: &str, limit: usize) -> String {
@@ -317,37 +407,9 @@ fn format_short_due(epoch_ms: f64, loc: &str) -> String {
             if same_day {
                 return format!("{h:02}:{min:02}");
             }
-            let month = short_month(m, loc);
-            return match loc {
-                "en" => format!("{month} {d}, {h:02}:{min:02}"),
-                "ja" | "zh-Hans" => format!("{m}/{d} {h:02}:{min:02}"),
-                _ => format!("{d} {month}, {h:02}:{min:02}"),
-            };
         }
     }
     super::status_usage::date::short_local(epoch_ms, loc).unwrap_or_default()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn short_month(month: i32, loc: &str) -> &'static str {
-    let idx = usize::try_from(month.clamp(1, 12) - 1).unwrap_or(0);
-    match loc {
-        "fr" => [
-            "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.",
-            "nov.", "déc.",
-        ][idx],
-        "de" => [
-            "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
-            "Dez.",
-        ][idx],
-        "es" => [
-            "ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.",
-            "nov.", "dic.",
-        ][idx],
-        _ => [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ][idx],
-    }
 }
 
 fn format_meta(item: &SessionAutomation, loc: &str) -> String {
@@ -706,4 +768,97 @@ pub(super) fn view(s: &State) -> Option<El> {
         t("instanceShell.automations.label"),
         children,
     ))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::files::test_http::Http;
+    use codenomad_client::automations::AutomationTrigger;
+
+    fn sample_active(due_ms: Option<f64>) -> SessionAutomation {
+        SessionAutomation {
+            id: "aut_1".into(),
+            name: "Check".into(),
+            status: AutomationStatus::Active,
+            trigger: AutomationTrigger::Every {
+                every: "5 minutes".into(),
+                tz: None,
+            },
+            tz: "UTC".into(),
+            action: AutomationAction::Prompt {
+                prompt: "Ping".into(),
+                target_session: None,
+                target_subagent: None,
+            },
+            run_count: 1,
+            next_due_at: due_ms,
+            last_run_at: None,
+            last_outcome: None,
+            last_output: None,
+            expires: None,
+            state_json: None,
+            created_at: 1000.0,
+            updated_at: 1000.0,
+        }
+    }
+
+    #[test]
+    fn bind_preserves_online_and_visible_across_session_switches() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut panel = AutomationsPanel::default();
+            panel.online(true);
+            panel.show(true);
+            let mut b1 = http.backend.clone();
+            b1.session = "ses_alpha".into();
+            panel.bind(&b1);
+            assert!(panel.online, "bind must preserve online state");
+            assert!(panel.visible, "bind must preserve visible state");
+            assert!(panel.dirty, "bind on new session must mark dirty");
+
+            panel.dirty = false;
+            let mut b2 = http.backend.clone();
+            b2.session = "ses_beta".into();
+            panel.bind(&b2);
+            assert!(
+                panel.online,
+                "switching sessions must keep online=true so reads fire immediately"
+            );
+            assert!(panel.visible);
+            assert!(panel.dirty);
+        });
+    }
+
+    #[test]
+    fn due_refresh_triggers_after_grace_and_caps_retries() {
+        let mut panel = AutomationsPanel::default();
+        panel.items = vec![sample_active(Some(10_000.0))];
+        let mut tx = Tx::default();
+
+        // Before due + grace: schedules wake, does not mark dirty.
+        panel.schedule_due_refresh(10_500.0, &mut tx);
+        assert!(!panel.dirty);
+        assert_eq!(panel.due_refresh_attempts, 0);
+
+        // Past due + grace: marks dirty up to DUE_REFRESH_MAX_ATTEMPTS.
+        panel.schedule_due_refresh(11_500.0, &mut tx);
+        assert!(panel.dirty);
+        assert_eq!(panel.due_refresh_attempts, 1);
+
+        panel.dirty = false;
+        panel.schedule_due_refresh(16_500.0, &mut tx);
+        assert!(panel.dirty);
+        assert_eq!(panel.due_refresh_attempts, 2);
+
+        panel.dirty = false;
+        panel.schedule_due_refresh(21_500.0, &mut tx);
+        assert!(panel.dirty);
+        assert_eq!(panel.due_refresh_attempts, 3);
+
+        // Further ticks stay quiet until nextDueAt advances.
+        panel.dirty = false;
+        panel.schedule_due_refresh(99_000.0, &mut tx);
+        assert!(!panel.dirty);
+    }
 }
