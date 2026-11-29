@@ -133,6 +133,10 @@ impl TaskRows {
         self.rows.len() as u64
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     pub fn contains(&self, key: &str) -> bool {
         self.keys.contains_key(key)
     }
@@ -418,7 +422,7 @@ impl TaskRows {
     }
 }
 
-fn title(task: &Task) -> &str {
+pub(super) fn title(task: &Task) -> &str {
     if task.title.is_empty() {
         &task.key
     } else {

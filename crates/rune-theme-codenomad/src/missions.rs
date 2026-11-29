@@ -1,6 +1,8 @@
 //! Theme primitives for the Missions right panel, detail header, briefing card, task rows, and reader.
 #[path = "missions_editor.rs"]
 mod editor;
+#[path = "missions_graph.rs"]
+mod graph;
 #[path = "missions_icons.rs"]
 mod icons;
 
@@ -12,9 +14,14 @@ pub use editor::{
     compare_verdict_card, delete_confirm_card, editor_body, editor_card, editor_field_label,
     hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
 };
+pub use graph::{
+    ConnectorTone, graph_node_card, graph_stage_column, graph_stage_connector, graph_viewport,
+    task_view_toggle,
+};
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK_CIRCLE, CIRCLE_DOT, COMPASS, FILE_TEXT, FLAG,
-    HOURGLASS, LINK_2, LOCK, PAUSE, PAUSE_CIRCLE, PLAY, SLASH_CIRCLE, SQUARE, X_CIRCLE, X_MARK,
+    ALERT_CIRCLE, ALERT_TRIANGLE, ARROW_RIGHT, BOOK_OPEN, CHECK_CIRCLE, CIRCLE_DOT, CLOCK, COMPASS,
+    FILE_TEXT, FLAG, GIT_BRANCH, HOURGLASS, LINK_2, LIST, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE,
+    PAUSE_CIRCLE, PLAY, SLASH_CIRCLE, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use rune::Icon as Glyph;
 

@@ -10,7 +10,11 @@ use codenomad_client::{
     missions::{Activity, ActorState, DirectoryChanged},
     runtime::timeout,
 };
-use std::{collections::HashSet, rc::Rc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
 
 /// Compact row-level activity digest mirroring `missionMark` inputs in `mission-picker-model.ts`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -95,6 +99,16 @@ impl Observation {
 
     pub fn current_actors(&self) -> Rc<HashSet<String>> {
         self.current_actors.clone()
+    }
+
+    pub fn actor_states(&self) -> HashMap<String, ActorState> {
+        let mut states = HashMap::new();
+        for page in self.pages.iter().filter(|page| self.current(page)) {
+            for actor in &page.actors {
+                states.insert(actor.session_id.clone(), actor.state);
+            }
+        }
+        states
     }
 
     fn rebuild_current_actors(&mut self) {

@@ -5,6 +5,9 @@ mod calendars;
 mod control_fields;
 mod detail;
 mod directory;
+mod graph;
+#[cfg(test)]
+mod graph_tests;
 mod lifecycle;
 mod lifecycle_view;
 mod observation;

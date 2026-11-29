@@ -577,21 +577,61 @@ fn detail<S: 'static>(
                     tx.instant();
                 }
             });
-        let expanded: Rc<HashSet<String>> = Rc::new(ui.expanded_tasks.clone());
-        let conversation = open_task.map(|open| {
-            (
-                snapshot.header.root.coordinator_session_id().to_owned(),
-                ui.observation.current_actors(),
-                open,
-            )
-        });
-        result = result.child(snapshot.tasks.view_with_expandable::<S>(
-            open_task_id,
-            Some(on_open),
-            conversation,
-            Some(expanded),
-            Some(on_toggle_expand),
-        ));
+        if !snapshot.tasks.is_empty() {
+            let list_owner = owner.clone();
+            let graph_owner = owner.clone();
+            let graph_active = ui.task_view == super::graph::TaskViewMode::Graph;
+            result = result.child(mtheme::task_view_toggle(
+                t("missionsPanel.tasks"),
+                t("missionsPanel.tasks"),
+                t("missions.playbook.steps"),
+                graph_active,
+                move |s, tx| {
+                    if let Some(panel) = list_owner.get(s).0 {
+                        panel.set_task_view(super::graph::TaskViewMode::List);
+                        tx.instant();
+                    }
+                },
+                move |s, tx| {
+                    if let Some(panel) = graph_owner.get(s).0 {
+                        panel.set_task_view(super::graph::TaskViewMode::Graph);
+                        tx.instant();
+                    }
+                },
+            ));
+        }
+        if ui.task_view == super::graph::TaskViewMode::Graph && !snapshot.tasks.is_empty() {
+            let actors = ui.observation.current_actors();
+            let activities = ui.observation.actor_states();
+            let graph = super::graph::build_graph(
+                &snapshot.tasks,
+                snapshot.header.root.coordinator_session_id(),
+                &actors,
+                Some(&activities),
+            );
+            result = result.child(super::graph::render_graph::<S>(
+                &graph,
+                open_task_id.as_deref(),
+                Some(on_open),
+                open_task,
+            ));
+        } else {
+            let expanded: Rc<HashSet<String>> = Rc::new(ui.expanded_tasks.clone());
+            let conversation = open_task.map(|open| {
+                (
+                    snapshot.header.root.coordinator_session_id().to_owned(),
+                    ui.observation.current_actors(),
+                    open,
+                )
+            });
+            result = result.child(snapshot.tasks.view_with_expandable::<S>(
+                open_task_id,
+                Some(on_open),
+                conversation,
+                Some(expanded),
+                Some(on_toggle_expand),
+            ));
+        }
     }
     if detail.busy() || detail.snapshot.is_none() && !detail.failed {
         result = result.child(theme::note(t("missions.control.loading"), "status"));
