@@ -3,6 +3,8 @@
 
 mod label;
 mod output_dialog;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
 
 use crate::{
     State,
@@ -131,9 +133,12 @@ impl BackgroundShellsPanel {
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.loading = false;
                 if let Some(dialog) = &mut self.output_dialog {
                     dialog.cancel_read();
                 }
+            } else if let Some(dialog) = &mut self.output_dialog {
+                dialog.request_refresh();
             }
         }
     }
@@ -147,6 +152,7 @@ impl BackgroundShellsPanel {
     pub(crate) fn location_moved(&mut self) {
         self.directory = None;
         self.read = None;
+        self.loading = false;
         self.confirm_remove_id = None;
         self.output_dialog = None;
         if let Some(backend) = &mut self.backend {
@@ -162,6 +168,7 @@ impl BackgroundShellsPanel {
                 self.dirty = true;
             } else {
                 self.read = None;
+                self.loading = false;
                 self.confirm_remove_id = None;
             }
         }
@@ -174,6 +181,7 @@ impl BackgroundShellsPanel {
             self.dirty = true;
         } else {
             self.read = None;
+            self.loading = false;
         }
     }
 
@@ -198,18 +206,22 @@ impl BackgroundShellsPanel {
         self.output_dialog.is_some() || self.confirm_remove_id.is_some()
     }
 
-    pub(crate) fn dismiss_confirm(&mut self, tx: &mut Tx) -> bool {
-        if let Some(dialog) = self.output_dialog.take() {
-            if let Some(target) = dialog.return_focus {
-                tx.return_focus(target, false);
-            }
-            return true;
-        }
+    pub(crate) fn cancel_remove_confirm(&mut self, tx: &mut Tx) -> bool {
         if let Some(id) = self.confirm_remove_id.take() {
-            tx.return_focus(format!("background-shell-remove-{id}"), false);
+            tx.return_focus(format!("background-shell-remove-{id}"), tx.focus_visible());
             return true;
         }
         false
+    }
+
+    pub(crate) fn dismiss_confirm(&mut self, tx: &mut Tx) -> bool {
+        if let Some(dialog) = self.output_dialog.take() {
+            if let Some(target) = dialog.return_focus {
+                tx.return_focus(target, tx.focus_visible());
+            }
+            return true;
+        }
+        self.cancel_remove_confirm(tx)
     }
 
     pub(crate) fn is_removing(&self, id: &str) -> bool {
@@ -347,8 +359,19 @@ impl BackgroundShellsPanel {
                 let (id, _) = self.removing.remove(i);
                 match outcome {
                     Ok(()) => {
+                        let next_focus =
+                            self.items.iter().position(|item| item.id == id).map(|idx| {
+                                self.items
+                                    .get(idx + 1)
+                                    .or_else(|| idx.checked_sub(1).and_then(|p| self.items.get(p)))
+                                    .map(|neighbor| {
+                                        format!("background-shell-remove-{}", neighbor.id)
+                                    })
+                                    .unwrap_or_else(|| "status-background-processes".to_owned())
+                            });
                         self.items.retain(|item| item.id != id);
-                        if self.confirm_remove_id.as_deref() == Some(id.as_str()) {
+                        let was_confirming = self.confirm_remove_id.as_deref() == Some(id.as_str());
+                        if was_confirming {
                             self.confirm_remove_id = None;
                         }
                         if self
@@ -357,6 +380,9 @@ impl BackgroundShellsPanel {
                             .is_some_and(|dialog| dialog.shell.id == id)
                         {
                             self.output_dialog = None;
+                        }
+                        if was_confirming && let Some(target) = next_focus {
+                            tx.return_focus(target, tx.focus_visible());
                         }
                         self.dirty = true;
                     }
@@ -515,27 +541,45 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
     let id = shell.id.clone();
     let scope_confirm = s.input_scope.clone();
     let scope_cancel = s.input_scope.clone();
+    let escape_scope = s.input_scope.clone();
+    let modal_scope = s.input_scope.clone();
     col()
         .key("background-shell-confirm-remove")
         .full_width()
         .inset_surface()
         .pad(Space::Sm)
         .separate(Space::Xs)
-        .role("region")
+        .role("alertdialog")
         .label(title)
-        .child(text(title).text_role(TextRole::Button).wrap())
-        .child(text(message).text_role(TextRole::Small).wrap())
+        .description(&message)
+        .modal_tx(true, move |s: &mut State, tx| {
+            if s.current_scope(&modal_scope) {
+                s.status_services
+                    .background_shells
+                    .cancel_remove_confirm(tx);
+            }
+        })
+        .child(
+            text(title)
+                .text_role(TextRole::Button)
+                .role("heading")
+                .wrap(),
+        )
+        .child(text(&message).text_role(TextRole::Small).wrap())
         .child(
             layout::action_row()
                 .child(
-                    layout::button(
+                    layout::button_tx(
                         t("alertDialog.actions.cancel"),
                         busy,
-                        screen::action(&scope_cancel, |s| {
-                            s.status_services.background_shells.confirm_remove_id = None;
+                        screen::action_tx(&scope_cancel, |s, tx| {
+                            s.status_services
+                                .background_shells
+                                .cancel_remove_confirm(tx);
                         }),
                     )
-                    .key("background-shell-confirm-cancel"),
+                    .key("background-shell-confirm-cancel")
+                    .autofocus(),
                 )
                 .child(
                     layout::button(
@@ -551,6 +595,19 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
                     .key("background-shell-confirm-ok"),
                 ),
         )
+        .on_key(move |s: &mut State, key, tx| {
+            if s.current_scope(&escape_scope)
+                && !tx.key_repeat()
+                && key.mods == rune::Mods::default()
+                && key.key == rune::Key::Escape
+            {
+                s.status_services
+                    .background_shells
+                    .cancel_remove_confirm(tx)
+            } else {
+                false
+            }
+        })
 }
 
 pub(super) fn view(s: &State) -> Option<El> {
@@ -592,22 +649,24 @@ pub(super) fn view(s: &State) -> Option<El> {
             content = content.child(confirm_remove_card(s, shell, panel.is_removing(confirm_id)));
         }
 
-        if panel.failed && panel.items.is_empty() {
+        if panel.failed {
             content = content.child(
                 git_panel::note(t("instanceShell.backgroundProcesses.error"), "alert")
                     .key("background-shells-error"),
             );
-        } else if panel.loading && panel.items.is_empty() {
+        }
+
+        if panel.loading && panel.items.is_empty() {
             content = content.child(
                 git_panel::note(t("instanceShell.backgroundProcesses.loading"), "status")
                     .key("background-shells-loading"),
             );
-        } else if panel.items.is_empty() {
+        } else if panel.items.is_empty() && !panel.failed {
             content = content.child(
                 git_panel::note(t("instanceShell.backgroundProcesses.empty"), "status")
                     .key("background-shells-empty"),
             );
-        } else {
+        } else if !panel.items.is_empty() {
             let loc = locale();
             let mut list = col()
                 .key("background-shells-list")
@@ -670,274 +729,4 @@ pub(super) fn view(s: &State) -> Option<El> {
             super::right_panel::close_info_tip(s, BG_SHELLS_INFO_KEY);
         }),
     ))
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-    use crate::files::test_http::Http;
-    use rune::{Env, Runtime};
-    use serde_json::json;
-
-    fn sample_shell(id: &str, command: &str, status: &str) -> ShellInfo {
-        ShellInfo {
-            id: id.into(),
-            command: command.into(),
-            cwd: "/repo".into(),
-            shell: "/bin/bash".into(),
-            file: "/tmp/sh.log".into(),
-            status: status.into(),
-            pid: Some(4242),
-            exit_code: (status != "running").then_some(0),
-            signal: None,
-            metadata: Default::default(),
-            started_at: Some(1_700_000_000_000),
-            completed_at: None,
-        }
-    }
-
-    #[test]
-    fn bind_preserves_online_visible_expanded_across_session_switches() {
-        platform::block_on(async {
-            let http = Http::new().await;
-            let mut panel = BackgroundShellsPanel::default();
-            panel.online(true);
-            panel.show(true);
-            panel.expanded = true;
-
-            let mut b1 = http.backend.clone();
-            b1.session = "ses_one".into();
-            b1.session_directory = Some("/repo".into());
-            panel.bind(&b1);
-            assert!(panel.online);
-            assert!(panel.visible);
-            assert!(panel.expanded);
-            assert!(panel.dirty);
-
-            panel.dirty = false;
-            let mut b2 = http.backend.clone();
-            b2.session = "ses_two".into();
-            b2.session_directory = Some("/repo/wt".into());
-            panel.bind(&b2);
-            assert!(panel.online);
-            assert!(panel.visible);
-            assert!(panel.dirty);
-            assert_eq!(panel.directory.as_deref(), Some("/repo/wt"));
-        });
-    }
-
-    #[test]
-    fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
-        platform::block_on(async {
-            let http = Http::new().await;
-            let mut backend = http.backend.clone();
-            backend.session = "ses_bg".into();
-            backend.session_directory = Some("/repo".into());
-
-            let mut s = crate::init();
-            s.show_chat();
-            s.status_services.bind(&backend);
-            s.status_services.online(true);
-            s.status_services.show(true);
-
-            // 1. Poll inventory
-            let mut tx = Tx::default();
-            assert!(
-                s.status_services
-                    .background_shells
-                    .poll(0.0, false, None, &s.reads, &s.wake, &mut tx,)
-            );
-            let req = http.accept().await;
-            assert!(
-                req.header
-                    .starts_with("GET /api/workspaces/owned/background-shells?directory=%2Frepo"),
-                "{}",
-                req.header
-            );
-            req.reply(
-                200,
-                json!({
-                    "location": { "directory": "/repo" },
-                    "data": [{
-                        "id": "sh_live",
-                        "command": "npm run dev -- --port 3000",
-                        "cwd": "/repo",
-                        "shell": "/bin/bash",
-                        "file": "/tmp/sh_live.log",
-                        "status": "running",
-                        "pid": 1234,
-                        "time": { "started": 1700000000000u64 }
-                    }]
-                }),
-            )
-            .await;
-
-            // Drain response
-            for _ in 0..50 {
-                if s.status_services
-                    .background_shells
-                    .poll(0.1, false, None, &s.reads, &s.wake, &mut tx)
-                    && !s.status_services.background_shells.items.is_empty()
-                {
-                    break;
-                }
-                platform::sleep(std::time::Duration::from_millis(5)).await;
-            }
-            assert_eq!(s.status_services.background_shells.items.len(), 1);
-            assert_eq!(s.status_services.background_shells.items[0].id, "sh_live");
-
-            // 2. Open output dialog & poll output
-            s.status_services.background_shells.open_output("sh_live");
-            assert!(s.status_services.confirm_open());
-            s.status_services
-                .background_shells
-                .poll(0.2, false, None, &s.reads, &s.wake, &mut tx);
-            let out_req = http.accept().await;
-            assert!(
-                out_req
-                    .header
-                    .starts_with("GET /workspaces/owned/instance/api/shell/sh_live/output?"),
-                "{}",
-                out_req.header
-            );
-            out_req
-                .reply(
-                    200,
-                    json!({
-                        "data": {
-                            "output": "\u{001b}[32mServer listening\u{001b}[0m\n",
-                            "cursor": 27,
-                            "size": 27,
-                            "truncated": false
-                        }
-                    }),
-                )
-                .await;
-            for _ in 0..50 {
-                if s.status_services
-                    .background_shells
-                    .poll(0.3, false, None, &s.reads, &s.wake, &mut tx)
-                    && s.status_services
-                        .background_shells
-                        .output_dialog
-                        .as_ref()
-                        .is_some_and(|d| !d.loading)
-                {
-                    break;
-                }
-                platform::sleep(std::time::Duration::from_millis(5)).await;
-            }
-            let dialog = s
-                .status_services
-                .background_shells
-                .output_dialog
-                .as_ref()
-                .expect("output dialog");
-            assert!(dialog.output.contains("Server listening"));
-            assert_eq!(dialog.cursor, 27);
-
-            // 3. Render section + overlay dialog & test Copy + Stop & Remove
-            let render = |s: &State, cx: &mut rune::Cx<State>| {
-                layout::render(cx, |_| {
-                    crate::strings::with_locale("fr", || {
-                        let mut layer = Vec::new();
-                        output_dialog_overlay(s, &mut layer);
-                        layout::with_overlays(
-                            col().full_width().full_height().children(view(s)),
-                            layer,
-                        )
-                    })
-                })
-            };
-            let clipboard = rune::clipboard::memory();
-            let mut rt = Runtime::new(s, render, (1280.0, 800.0), Env::new(true, 1.0));
-            rt.use_clipboard(&clipboard);
-            rt.frame(0.0);
-            let a11y = rt.accessibility_json().to_string();
-            assert!(a11y.contains("Sortie en arrière-plan"), "{a11y}");
-            assert!(a11y.contains("Server listening"), "{a11y}");
-
-            // Press Copy
-            let copy = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("shell-output-copy"))
-                .expect("copy button");
-            let [cx, cy, cw, ch] = copy.target;
-            rt.pointer_down(cx + cw * 0.5, cy + ch * 0.5);
-            rt.pointer_up(cx + cw * 0.5, cy + ch * 0.5);
-            rt.frame(1.1);
-            assert!(
-                clipboard
-                    .text()
-                    .map(|text| text.to_string())
-                    .unwrap_or_default()
-                    .contains("Server listening")
-            );
-
-            // Press Stop & Remove from dialog -> sends DELETE
-            let stop = rt
-                .elements()
-                .into_iter()
-                .find(|el| el.key.as_deref() == Some("shell-output-stop"))
-                .expect("stop button");
-            let [sx, sy, sw, sh] = stop.target;
-            rt.pointer_down(sx + sw * 0.5, sy + sh * 0.5);
-            rt.pointer_up(sx + sw * 0.5, sy + sh * 0.5);
-            rt.frame(1.2);
-            let del_req = http.accept().await;
-            assert!(
-                del_req
-                    .header
-                    .starts_with("DELETE /workspaces/owned/instance/api/shell/sh_live?"),
-                "{}",
-                del_req.header
-            );
-            del_req.reply(204, json!({})).await;
-
-            for _ in 0..50 {
-                let mut tx2 = Tx::default();
-                rt.state.status_services.background_shells.poll(
-                    1.5,
-                    false,
-                    None,
-                    &rt.state.reads,
-                    &rt.state.wake,
-                    &mut tx2,
-                );
-                if rt.state.status_services.background_shells.items.is_empty()
-                    && rt
-                        .state
-                        .status_services
-                        .background_shells
-                        .output_dialog
-                        .is_none()
-                {
-                    break;
-                }
-                platform::sleep(std::time::Duration::from_millis(5)).await;
-            }
-            assert!(rt.state.status_services.background_shells.items.is_empty());
-            assert!(
-                rt.state
-                    .status_services
-                    .background_shells
-                    .output_dialog
-                    .is_none()
-            );
-        });
-    }
-
-    #[test]
-    fn dismiss_confirm_closes_output_dialog_and_returns_focus() {
-        let mut panel = BackgroundShellsPanel::default();
-        panel.directory = Some("/repo".into());
-        panel.items = vec![sample_shell("sh_9", "python app.py", "running")];
-        panel.open_output("sh_9");
-        assert!(panel.confirm_open());
-
-        let mut tx = Tx::default();
-        assert!(panel.dismiss_confirm(&mut tx));
-        assert!(!panel.confirm_open());
-    }
 }

@@ -57,6 +57,9 @@ impl OutputDialogState {
 
     pub(crate) fn cancel_read(&mut self) {
         self.read = None;
+        self.loading = false;
+        self.dirty = true;
+        self.next_poll_at = None;
     }
 
     pub(crate) fn poll(
@@ -74,6 +77,11 @@ impl OutputDialogState {
             if self.read.take().is_some() {
                 changed = true;
             }
+            if self.loading {
+                self.loading = false;
+                changed = true;
+            }
+            self.dirty = true;
             self.next_poll_at = None;
             return changed;
         }
@@ -162,7 +170,6 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
 
     let running = dialog.shell.status == "running";
     let stopping = panel.is_removing(&dialog.shell.id);
-    let output_copy = dialog.output.clone();
     let shell_id = dialog.shell.id.clone();
 
     let scope_copy = s.input_scope.clone();
@@ -203,8 +210,11 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
         stopping,
         panel.viewport,
         move |s: &mut State, tx| {
-            if s.current_scope(&scope_copy) && !output_copy.is_empty() {
-                tx.copy(output_copy.clone());
+            if s.current_scope(&scope_copy)
+                && let Some(dialog) = s.status_services.background_shells.output_dialog.as_ref()
+                && !dialog.output.is_empty()
+            {
+                tx.copy(dialog.output.clone());
             }
         },
         move |s: &mut State, _tx| {

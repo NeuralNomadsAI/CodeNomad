@@ -124,7 +124,7 @@ fn available_section_ids(s: &State) -> Vec<&'static str> {
     if super::status_usage::section(s).is_some() {
         ids.push(SECTION_PROVIDER_USAGE);
     }
-    if super::status_background_shells::view(s).is_some() {
+    if s.status_services.background_shells.supported() {
         ids.push(SECTION_BACKGROUND_PROCESSES);
     }
     if super::status_services::view_mcp(s).is_some() {
