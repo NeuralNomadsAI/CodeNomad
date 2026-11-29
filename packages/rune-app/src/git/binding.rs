@@ -72,7 +72,8 @@ pub(crate) fn panel_overlay_open(s: &State) -> bool {
                 .as_ref()
                 .is_some_and(|list| list.trees.iter().any(|tree| !tree.missing));
         let menu_visible = ui.open_menu.is_some() && ui.online;
-        ui.shown && (menu_visible || picker_visible)
+        let discard_visible = ui.pending_discard.is_some() && ui.online && ui.mode == Mode::Changes;
+        ui.shown && (menu_visible || picker_visible || discard_visible)
     })
 }
 
@@ -88,6 +89,7 @@ pub(crate) fn dismiss_panel_overlays(s: &mut State, tx: &mut rune::Tx) {
     super::menu::clear(s, tx);
     if let Some(ui) = &mut s.git.owner {
         ui.picker = false;
+        ui.pending_discard = None;
     }
 }
 

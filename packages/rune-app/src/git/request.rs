@@ -114,13 +114,26 @@ impl Read {
 
 pub(super) enum Mutation {
     Paths(Section, Vec<String>, u64),
-    Commit { message: String, draft: String },
+    Discard {
+        section: Section,
+        paths: Vec<String>,
+        selection_revision: u64,
+    },
+    Commit {
+        message: String,
+        draft: String,
+    },
+    CommitAmend {
+        message: String,
+        draft: String,
+    },
     Init(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum MutationKind {
     Paths,
+    Discard,
     Commit,
     Init,
 }
@@ -129,14 +142,29 @@ impl Mutation {
     fn kind(&self) -> MutationKind {
         match self {
             Self::Paths(..) => MutationKind::Paths,
-            Self::Commit { .. } => MutationKind::Commit,
+            Self::Discard { .. } => MutationKind::Discard,
+            Self::Commit { .. } | Self::CommitAmend { .. } => MutationKind::Commit,
             Self::Init(_) => MutationKind::Init,
         }
     }
     async fn send(&self, tree: &Worktree, backend: &Backend) -> Result<()> {
         match self {
             Self::Paths(from, paths, _) => backend.git_move_paths(tree, *from, paths).await,
+            Self::Discard { section, paths, .. } => {
+                backend
+                    .git_discard(
+                        &tree.slug,
+                        &tree.directory,
+                        paths,
+                        *section == Section::Staged,
+                    )
+                    .await
+            }
             Self::Commit { message, .. } => backend.git_commit(&tree.slug, message).await,
+            Self::CommitAmend { message, .. } => backend
+                .git_commit_amend(&tree.slug, message)
+                .await
+                .map(|_| ()),
             Self::Init(directory) => backend.git_init(directory).await,
         }
     }

@@ -100,7 +100,11 @@ impl Ui {
                     || self.requests.slot(Lane::InitSessions).dirty);
         let git = self.repository() != Repository::Uninitialized && self.tree().is_some();
         let changes = shown && git && self.mode == Mode::Changes;
-        let history = shown && git && self.mode == Mode::History;
+        let amend_history = changes
+            && self.changes.amend
+            && self.changes.draft.text.trim().is_empty()
+            && self.history.page.is_none();
+        let history = shown && git && (self.mode == Mode::History || amend_history);
         for (lane, wanted) in [
             (Lane::Worktrees, tree_wanted),
             (Lane::InitSessions, available),

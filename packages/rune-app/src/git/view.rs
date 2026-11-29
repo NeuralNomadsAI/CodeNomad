@@ -156,6 +156,27 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
             Mode::Workspace => el(),
         }
     };
+    if ui.online
+        && ui.mode == Mode::Changes
+        && let Some(pending) = &ui.pending_discard
+    {
+        let scope = format!(
+            "{} · {}",
+            section_label(pending.section),
+            file_count(pending.paths.len())
+        );
+        overlay.push(theme::discard_confirmation(
+            t("instanceShell.rightPanel.actions.saveConfirm.cancelLabel"),
+            t("settings.configFiles.confirmDiscard.message"),
+            &scope,
+            &pending.paths,
+            t("alertDialog.actions.cancel"),
+            t("settings.configFiles.confirmDiscard.confirmLabel"),
+            ui.requests.mutation == Some(MutationKind::Discard),
+            handler(s, |ui, _| ui.cancel_discard()),
+            handler(s, |ui, _| ui.confirm_discard()),
+        ));
+    }
     theme::dock(theme::with_overlays(panel.child(body), overlay), width)
 }
 

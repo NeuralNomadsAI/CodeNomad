@@ -39,6 +39,7 @@ pub(super) struct Changes {
     shown: [usize; 2],
     pub open: [bool; 2],
     pub draft: TextEdit,
+    pub amend: bool,
 }
 
 impl Default for Changes {
@@ -55,6 +56,7 @@ impl Default for Changes {
             shown: [ROW_LIMIT; 2],
             open: [true; 2],
             draft: TextEdit::new(""),
+            amend: false,
         }
     }
 }
@@ -311,11 +313,12 @@ impl Changes {
             .map(|row| row.id.clone())
             .collect();
         let index = rows.iter().position(|id| {
-            ["file", "preview", "stage"]
+            ["file", "preview", "stage", "discard"]
                 .into_iter()
                 .any(|action| id.action_key(action) == key)
                 || format!("{}:trigger", id.action_key("menu")) == key
                 || format!("{}:item:stage", id.action_key("menu")) == key
+                || format!("{}:item:discard", id.action_key("menu")) == key
         })?;
         Some((rows, index))
     }

@@ -136,21 +136,64 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 .map(|row| row.id.path.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            group = group.child(
-                theme::stage_action_button(
-                    action_label,
-                    single_path.as_deref(),
-                    Some(help),
-                    !ui.can_change_index(),
-                    handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
-                )
-                .key(format!("git-bulk-{}", section.key())),
-            );
+            let discard_target = first.id.clone();
+            let discard_label = if actions.len() == 1 {
+                format!("{} · {}", discard_label(), discard_target.path)
+            } else {
+                format!("{} · {}", discard_label(), file_count(actions.len()))
+            };
+            let stage_btn = theme::stage_action_button(
+                action_label,
+                single_path.as_deref(),
+                Some(help),
+                !ui.can_change_index(),
+                handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
+            )
+            .key(format!("git-bulk-{}", section.key()));
+            let discard_btn = theme::header_icon_button(
+                &theme::UNDO_2,
+                discard_label,
+                !ui.can_change_index(),
+                None,
+                handler(s, move |ui, tx| {
+                    ui.request_discard(&discard_target, tx.focused())
+                }),
+            )
+            .key(format!("git-bulk-discard-{}", section.key()));
+            group = group.child(theme::bulk_action_row(stage_btn, discard_btn));
         }
     }
+    let commit_ref = ui
+        .tree()
+        .and_then(|tree| tree.head.as_deref())
+        .map(str::trim)
+        .filter(|head| !head.is_empty())
+        .map(|head| head.chars().take(7).collect::<String>())
+        .unwrap_or_else(|| "HEAD".to_owned());
+    let amend_label = format!(
+        "{} · {}",
+        t("missions.models.replace"),
+        catalogue::format(
+            locale(),
+            "instanceServiceStatus.plugins.sources.commit",
+            &[("commit", commit_ref.as_str())],
+        )
+    );
+    let amend_disabled = !ui.can_change_index() || (!ui.changes.amend && !ui.has_head_commit());
+    group = group.child(
+        theme::amend_toggle(
+            amend_label,
+            ui.changes.amend,
+            amend_disabled,
+            handler(s, |ui, _| ui.toggle_amend()),
+        )
+        .key("git-commit-amend"),
+    );
     let label = t("instanceShell.gitChanges.commit.placeholder");
     let submit_label = t(if ui.requests.mutation == Some(MutationKind::Commit) {
         "instanceShell.gitChanges.commit.submitting"
+    } else if ui.changes.amend {
+        "missions.models.replace"
     } else {
         "instanceShell.gitChanges.commit.submit"
     });
@@ -215,19 +258,40 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
         main
     };
     let stage = format!("{} · {}", stage_label(id.section), id.path);
+    let discard = format!("{} · {}", discard_label(), id.path);
     let action_id = id.clone();
     let action = run(s, move |s, tx| {
         if let Some(ui) = &mut s.git.owner {
             ui.move_paths(&action_id, tx.focused());
         }
     });
-    let stage =
-        if ui.open_menu.as_ref() == Some(&id) || theme::compact_file_actions(width, &id.path) {
-            let (trigger, menu) = menu::control(ui, &id, width, &stage, action);
-            overlay.extend(menu);
-            trigger
-        } else {
-            icon(
+    let discard_id = id.clone();
+    let discard_action = run(s, move |s, tx| {
+        if let Some(ui) = &mut s.git.owner {
+            ui.request_discard(&discard_id, tx.focused());
+        }
+    });
+    let compact =
+        ui.open_menu.as_ref() == Some(&id) || theme::compact_file_actions(width, &id.path);
+    let mut actions = theme::file_row_actions(
+        reveal_row_actions_at_rest(s) || active || ui.open_menu.as_ref() == Some(&id),
+    )
+    .key(id.action_key("actions"))
+    .child(preview_button(
+        s,
+        &id.action_key("preview"),
+        target,
+        disabled,
+        active,
+    ));
+    if compact {
+        let (trigger, menu) =
+            menu::control(ui, &id, width, &stage, action, &discard, discard_action);
+        overlay.extend(menu);
+        actions = actions.child(trigger);
+    } else {
+        actions = actions
+            .child(icon(
                 &id.action_key("stage"),
                 if id.section == Section::Staged {
                     &theme::MINUS
@@ -238,28 +302,28 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
                 !ui.can_change_index(),
                 None,
                 action,
-            )
-        };
-    let reveal = reveal_row_actions_at_rest(s) || active || ui.open_menu.as_ref() == Some(&id);
+            ))
+            .child(icon(
+                &id.action_key("discard"),
+                &theme::UNDO_2,
+                discard,
+                !ui.can_change_index(),
+                None,
+                discard_action,
+            ));
+    }
     theme::file_row(selected)
         .key(id.action_key("container"))
         .child(main)
-        .child(
-            theme::file_row_actions(reveal)
-                .key(id.action_key("actions"))
-                .child(preview_button(
-                    s,
-                    &id.action_key("preview"),
-                    target,
-                    disabled,
-                    active,
-                ))
-                .child(stage),
-        )
+        .child(actions)
 }
 
 fn inside([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
     x >= left && x < left + w && y >= top && y < top + h
+}
+
+fn discard_label() -> &'static str {
+    t("instanceShell.rightPanel.actions.saveConfirm.cancelLabel")
 }
 
 fn stage_label(section: Section) -> &'static str {
