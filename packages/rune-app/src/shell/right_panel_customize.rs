@@ -11,13 +11,15 @@ pub(crate) const STORAGE_KEY: &str = "opencode-session-right-panel-customization
 pub(crate) const SECTION_TOKENS: &str = "tokens";
 pub(crate) const SECTION_PERMISSIONS: &str = "permissions";
 pub(crate) const SECTION_PROVIDER_USAGE: &str = "provider-usage";
+pub(crate) const SECTION_BACKGROUND_PROCESSES: &str = "background-processes";
 pub(crate) const SECTION_MCP: &str = "mcp";
 pub(crate) const SECTION_PLUGINS: &str = "plugins";
 
-pub(crate) const CORE_STATUS_SECTION_IDS: [&str; 5] = [
+pub(crate) const CORE_STATUS_SECTION_IDS: [&str; 6] = [
     SECTION_TOKENS,
     SECTION_PERMISSIONS,
     SECTION_PROVIDER_USAGE,
+    SECTION_BACKGROUND_PROCESSES,
     SECTION_MCP,
     SECTION_PLUGINS,
 ];
@@ -278,6 +280,7 @@ pub(crate) fn section_label(id: &str) -> &'static str {
         SECTION_TOKENS => "instanceShell.rightPanel.sections.tokens",
         SECTION_PERMISSIONS => "permissions.title",
         SECTION_PROVIDER_USAGE => "providerUsage.title",
+        SECTION_BACKGROUND_PROCESSES => "instanceShell.rightPanel.sections.backgroundProcesses",
         SECTION_MCP => "instanceShell.rightPanel.sections.mcp",
         SECTION_PLUGINS => "instanceShell.rightPanel.sections.plugins",
         _ => "instanceShell.rightPanel.tabs.status",
@@ -630,7 +633,8 @@ mod tests {
                 SECTION_PERMISSIONS,
                 SECTION_PROVIDER_USAGE,
                 SECTION_TOKENS,
-                SECTION_PLUGINS
+                SECTION_PLUGINS,
+                SECTION_BACKGROUND_PROCESSES
             ]
         );
         let tabs = cfg.ordered_visible_tabs(&[
@@ -661,11 +665,17 @@ mod tests {
             vec![
                 SECTION_TOKENS,
                 SECTION_PERMISSIONS,
+                SECTION_PROVIDER_USAGE,
                 SECTION_PLUGINS,
-                SECTION_PROVIDER_USAGE
+                SECTION_BACKGROUND_PROCESSES
             ]
         );
-        for id in [SECTION_TOKENS, SECTION_PERMISSIONS, SECTION_PLUGINS] {
+        for id in [
+            SECTION_TOKENS,
+            SECTION_PERMISSIONS,
+            SECTION_PLUGINS,
+            SECTION_BACKGROUND_PROCESSES,
+        ] {
             assert!(cfg.set_section_hidden(&CORE_STATUS_SECTION_IDS, id, true));
         }
         assert!(
