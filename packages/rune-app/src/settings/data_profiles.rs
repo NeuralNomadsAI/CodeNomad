@@ -107,6 +107,13 @@ impl DataProfiles {
                 Err(codenomad_client::TryRecvError::Closed) => {
                     self.flight = None;
                     self.busy = false;
+                    if !self.loaded {
+                        self.loaded = true;
+                        self.feedback = Some((
+                            t("settings.appearance.startup.otherProfiles.loadError").to_owned(),
+                            true,
+                        ));
+                    }
                     changed = true;
                 }
                 Err(codenomad_client::TryRecvError::Empty) => {}
@@ -340,6 +347,11 @@ impl DataProfiles {
             };
             let title = t("settings.appearance.startup.profiles.confirmTitle")
                 .replace("{name}", &target_name);
+            let note = if cfg!(target_os = "macos") {
+                t("settings.appearance.startup.otherProfiles.confirmNoteMacOS")
+            } else {
+                t("settings.appearance.startup.otherProfiles.confirmNote")
+            };
             let id = target.id.clone();
             let del_wake = wake.clone();
             body = body.child(
@@ -348,6 +360,7 @@ impl DataProfiles {
                     .full_width()
                     .separate(Space::Xs)
                     .child(text(title).text_role(TextRole::Label).role("alert").wrap())
+                    .child(text(note).text_role(TextRole::Small).wrap())
                     .child(
                         layout::action_row()
                             .child(chrome::secondary_action(
@@ -359,7 +372,7 @@ impl DataProfiles {
                             ))
                             .child(chrome::secondary_action(
                                 t("settings.appearance.startup.profiles.cancel"),
-                                false,
+                                self.busy,
                                 move |s: &mut S| access(s).confirm_delete = None,
                             )),
                     ),

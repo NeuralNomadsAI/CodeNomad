@@ -1915,6 +1915,10 @@ impl Preferences {
         self.invalidate_from_sse(Owner::State);
     }
 
+    pub(super) fn invalidate_remote_servers(&mut self) {
+        self.invalidate_from_sse(Owner::State);
+    }
+
     pub(super) fn remote_servers(
         &self,
     ) -> Vec<codenomad_client::settings::servers::RemoteServerProfile> {

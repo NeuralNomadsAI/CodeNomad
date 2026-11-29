@@ -322,6 +322,24 @@ pub async fn save_profiles(
     }
 }
 
+/// Read the latest `Owner::State` document, apply `mutate` to `remoteServers`, and persist it.
+/// Reading immediately before patching preserves concurrent edits made from other windows.
+pub async fn mutate_profiles<F>(
+    backend: &Backend,
+    mutate: F,
+) -> std::result::Result<Value, ServerError>
+where
+    F: FnOnce(&mut Vec<RemoteServerProfile>) -> std::result::Result<(), ServerError>,
+{
+    let current = Owner::State
+        .read(backend)
+        .await
+        .map_err(|_| ServerError::Save)?;
+    let mut profiles = parse_profiles(&current);
+    mutate(&mut profiles)?;
+    save_profiles(backend, &profiles).await
+}
+
 pub async fn connect(
     backend: &Backend,
     id: &str,

@@ -355,15 +355,30 @@ fn dir_in_use(dir: &Path) -> ProfileStatus {
     status
 }
 
-fn scope_key_from_dir_name(name: &str) -> String {
-    if name.len() > 17 {
-        let split = name.len() - 17;
-        let bytes = name.as_bytes();
-        if bytes[split] == b'-' && bytes[split + 1..].iter().all(u8::is_ascii_hexdigit) {
-            return name[..split].to_owned();
-        }
+/// Parse a canonical `scopes/<key>-<16 hex>` directory name per `DESKTOP_DATA_PROFILES.md`.
+/// Unrecognized directories (e.g. `scopes/backup`) return `None` so they are never listed or deleted.
+fn parse_scope_dir_name(name: &str) -> Option<&str> {
+    if name.len() <= 17
+        || name.starts_with('.')
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.chars().any(char::is_control)
+    {
+        return None;
     }
-    name.to_owned()
+    let split = name.len() - 17;
+    let bytes = name.as_bytes();
+    if bytes[split] != b'-' || !bytes[split + 1..].iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let key = &name[..split];
+    if key.is_empty() || key == "." || key == ".." {
+        return None;
+    }
+    Some(key)
+}
+
+fn scope_key_from_dir_name(name: &str) -> String {
+    parse_scope_dir_name(name).unwrap_or(name).to_owned()
 }
 
 fn next_launch_path(roots: &Roots) -> PathBuf {
@@ -441,7 +456,7 @@ fn list_in_roots(roots: &Roots, current_key: &str, pinned: bool) -> ProfileListi
                 continue;
             }
             let dir_name = entry.file_name().to_string_lossy().into_owned();
-            if dir_name.is_empty() || dir_name.starts_with('.') {
+            if parse_scope_dir_name(&dir_name).is_none() {
                 continue;
             }
             scope_dirs.entry(dir_name).or_default().push(path);
@@ -591,14 +606,10 @@ fn delete_in_roots(roots: &Roots, current_key: &str, id: &str) -> DeleteOutcome 
     let Some(dir_name) = id.strip_prefix("scope:") else {
         return DeleteOutcome::Failed;
     };
-    if dir_name.is_empty()
-        || dir_name.contains(['/', '\\', ':', '\0'])
-        || dir_name.chars().any(char::is_control)
-        || dir_name == "."
-        || dir_name == ".."
-        || scope_key_from_dir_name(dir_name) == current_key
-        || scope_key_from_dir_name(dir_name) == DEFAULT_PROFILE_KEY
-    {
+    let Some(key) = parse_scope_dir_name(dir_name) else {
+        return DeleteOutcome::Failed;
+    };
+    if key == current_key || key == DEFAULT_PROFILE_KEY {
         return DeleteOutcome::Failed;
     }
     let mut existing = Vec::new();
@@ -760,6 +771,23 @@ mod tests {
             delete_in_roots(&roots, "dev", "scope:wv-0011223344556677"),
             DeleteOutcome::InUse
         );
+
+        // Unrecognized directories inside scopes/ must be ignored on list and refused on delete (M4).
+        let backup_dir = roots.electron_base.join("scopes/backup");
+        fs::create_dir_all(&backup_dir).unwrap();
+        fs::write(backup_dir.join("keep.txt"), b"keep").unwrap();
+        let listed_with_backup = list_in_roots(&roots, "dev", true);
+        assert!(
+            listed_with_backup
+                .profiles
+                .iter()
+                .all(|p| p.name != "backup")
+        );
+        assert_eq!(
+            delete_in_roots(&roots, "dev", "scope:backup"),
+            DeleteOutcome::Failed
+        );
+        assert!(backup_dir.exists());
 
         assert_eq!(
             delete_in_roots(&roots, "dev", "scope:C:evil"),

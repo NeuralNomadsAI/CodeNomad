@@ -238,10 +238,12 @@ mod tests {
             .merge(crate::provider_usage::routes())
             .merge(crate::opencode::routes())
             .merge(crate::opencode::install::routes())
+            .merge(crate::auth::routes())
             .merge(crate::auth::local_routes())
             .merge(crate::auth::remote_routes())
             .fallback(|| async { axum::http::StatusCode::IM_A_TEAPOT })
             .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
+            .layer(axum::Extension(Some(crate::auth::Principal(tokio_util::sync::CancellationToken::new()))))
             .with_state(app);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -300,16 +302,122 @@ mod tests {
             .unwrap();
         assert_eq!(update_probe.status(), reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
 
-        // Confirm remote-servers probe and ssh-hosts routes are mounted (guard denies without Origin -> 403, not 418).
-        let remote_probe =
+        // Confirm remote-servers routes deny missing Origin (403) and succeed locally with default config (200).
+        let remote_probe_denied =
             client.post(format!("{base}/api/remote-servers/probe")).json(&json!({})).send().await.unwrap();
-        assert_ne!(remote_probe.status(), reqwest::StatusCode::IM_A_TEAPOT);
-        let ssh_probe = client.get(format!("{base}/api/remote-servers/ssh-hosts")).send().await.unwrap();
-        assert_ne!(ssh_probe.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        assert_eq!(remote_probe_denied.status(), reqwest::StatusCode::FORBIDDEN);
+        let remote_probe_ok = client
+            .post(format!("{base}/api/remote-servers/probe"))
+            .header(reqwest::header::ORIGIN, &base)
+            .json(&json!({ "baseUrl": base, "skipTlsVerify": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote_probe_ok.status(), reqwest::StatusCode::OK);
+        let probe_json: Value = remote_probe_ok.json().await.unwrap();
+        assert_eq!(probe_json["ok"], json!(true));
+        assert_eq!(probe_json["reachable"], json!(true));
+
+        let ssh_probe = client
+            .get(format!("{base}/api/remote-servers/ssh-hosts"))
+            .header(reqwest::header::ORIGIN, &base)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ssh_probe.status(), reqwest::StatusCode::OK);
+        let forget_ok = client
+            .post(format!("{base}/api/remote-servers/srv_missing/forget"))
+            .header(reqwest::header::ORIGIN, &base)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forget_ok.status(), reqwest::StatusCode::OK);
 
         // Confirm unported live speech route hits the sentinel fallback (explaining why `speech` is undeclared).
         let live_speech = client.post(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
         assert_eq!(live_speech.status(), reqwest::StatusCode::IM_A_TEAPOT);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn remote_tls_channel_denies_remote_server_management_and_advertises_false() {
+        let dir = std::env::temp_dir().join(format!("codenomad-rs-meta-tls-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();
+        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({})).unwrap();
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = std::sync::Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            doc,
+            crate::opencode::Native::connect("opencode").unwrap(),
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+        let channel = tls::Channel {
+            origin: "https://remote.example".into(),
+            origins: std::sync::Arc::from([]),
+            ingress: false,
+            socket: tokio_util::sync::CancellationToken::new(),
+            principal: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        };
+        let router = Router::new()
+            .merge(routes())
+            .merge(crate::previews::routes())
+            .layer(axum::Extension(channel))
+            .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
+            .with_state(app);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        let meta_doc: Value = client.get(format!("{base}/api/meta")).send().await.unwrap().json().await.unwrap();
+        assert_eq!(meta_doc["serversUsable"], json!(false));
+        assert_eq!(meta_doc["serversManageable"], json!(false));
+        assert_eq!(meta_doc["secretEntryAllowed"], json!(false));
+
+        let probe_resp = client
+            .post(format!("{base}/api/remote-servers/probe"))
+            .header(reqwest::header::ORIGIN, "https://remote.example")
+            .json(&json!({ "baseUrl": "http://127.0.0.1:9899" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(probe_resp.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let ssh_resp = client
+            .get(format!("{base}/api/remote-servers/ssh-hosts"))
+            .header(reqwest::header::ORIGIN, "https://remote.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ssh_resp.status(), reqwest::StatusCode::FORBIDDEN);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

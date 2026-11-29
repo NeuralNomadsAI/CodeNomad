@@ -23,6 +23,7 @@ struct ServerEditorDraft {
     base_url: TextEdit,
     ssh_host: TextEdit,
     skip_tls_verify: bool,
+    confirm_change: bool,
     error: Option<&'static str>,
     url_help_open: bool,
     ssh_help_open: bool,
@@ -38,8 +39,12 @@ enum FlightResult {
         error: ServerError,
         tls_url: Option<String>,
         server_name: Option<String>,
+        snapshot: Option<serde_json::Value>,
     },
-    EditorFailed(ServerError),
+    EditorFailed {
+        error: ServerError,
+        snapshot: Option<serde_json::Value>,
+    },
     RowRemoved(Result<serde_json::Value, ServerError>),
 }
 
@@ -124,7 +129,13 @@ impl Servers {
                             error,
                             tls_url,
                             server_name,
+                            snapshot,
                         } => {
+                            if let Some(snapshot) = snapshot {
+                                prefs.apply_remote_servers_snapshot(snapshot);
+                            } else if error == ServerError::Save {
+                                prefs.invalidate_remote_servers();
+                            }
                             if active {
                                 self.add_error = Some(error.error_key());
                                 self.add_error_server = server_name;
@@ -134,10 +145,16 @@ impl Servers {
                                 }
                             }
                         }
-                        FlightResult::EditorFailed(error) => {
+                        FlightResult::EditorFailed { error, snapshot } => {
+                            if let Some(snapshot) = snapshot {
+                                prefs.apply_remote_servers_snapshot(snapshot);
+                            } else if error == ServerError::Save {
+                                prefs.invalidate_remote_servers();
+                            }
                             if active {
                                 if self.editor_open {
                                     self.editor.error = Some(error.error_key());
+                                    self.editor.confirm_change = false;
                                 } else {
                                     self.row_error = Some(error.error_key());
                                 }
@@ -151,6 +168,9 @@ impl Servers {
                             }
                             Err(err) => {
                                 self.confirm_remove = None;
+                                if err == ServerError::Save {
+                                    prefs.invalidate_remote_servers();
+                                }
                                 if active {
                                     self.row_error = Some(err.error_key());
                                 }
@@ -264,7 +284,6 @@ impl Servers {
             self.add_error = Some(ServerError::Save.error_key());
             return;
         };
-        let mut updated = existing_list;
         let existing_extra = existing
             .as_ref()
             .map(|s| s.extra.clone())
@@ -289,40 +308,76 @@ impl Servers {
                             server_name: pairing_entry
                                 .as_ref()
                                 .map(|_| link_default_name(&base_url)),
+                            snapshot: None,
                         };
                     }
                 };
-                let profile = RemoteServerProfile {
-                    id: id.clone(),
-                    name,
-                    base_url: normalized.clone(),
-                    skip_tls_verify,
-                    ssh: None,
-                    extra: existing_extra,
-                };
-                if let Some(slot) = updated.iter_mut().find(|s| s.id == profile.id) {
-                    *slot = profile;
-                } else {
-                    updated.push(profile);
-                }
-                let snapshot = match servers::save_profiles(&backend, &updated).await {
+                let mut saved_id = id.clone();
+                let snapshot = match servers::mutate_profiles(&backend, |profiles| {
+                    let current = profiles
+                        .iter()
+                        .find(|s| s.id == id || (s.base_url == normalized && s.ssh.is_none()))
+                        .cloned();
+                    if current
+                        .as_ref()
+                        .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
+                    {
+                        return Err(ServerError::Save);
+                    }
+                    let target_id = current
+                        .as_ref()
+                        .map(|s| s.id.clone())
+                        .unwrap_or_else(|| id.clone());
+                    saved_id = target_id.clone();
+                    let extra = current
+                        .as_ref()
+                        .map(|s| s.extra.clone())
+                        .unwrap_or(existing_extra);
+                    let final_name = current
+                        .as_ref()
+                        .map(|s| s.name.clone())
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or(name);
+                    let profile = RemoteServerProfile {
+                        id: target_id,
+                        name: final_name,
+                        base_url: normalized.clone(),
+                        skip_tls_verify,
+                        ssh: None,
+                        extra,
+                    };
+                    if let Some(slot) = profiles.iter_mut().find(|s| s.id == profile.id) {
+                        *slot = profile;
+                    } else {
+                        profiles.push(profile);
+                    }
+                    Ok(())
+                })
+                .await
+                {
                     Ok(snapshot) => snapshot,
                     Err(err) => {
                         return FlightResult::InlineFailed {
                             error: err,
                             tls_url: None,
                             server_name: None,
+                            snapshot: None,
                         };
                     }
                 };
-                if let Some(entry_url) = pairing_entry.as_deref()
-                    && let Err(err) = servers::connect(&backend, &id, Some(entry_url)).await
-                {
-                    return FlightResult::InlineFailed {
-                        error: err,
-                        tls_url: None,
-                        server_name: Some(link_default_name(&normalized)),
-                    };
+                let mut snapshot = snapshot;
+                if let Some(entry_url) = pairing_entry.as_deref() {
+                    if let Err(err) = servers::connect(&backend, &saved_id, Some(entry_url)).await {
+                        return FlightResult::InlineFailed {
+                            error: err,
+                            tls_url: None,
+                            server_name: Some(link_default_name(&normalized)),
+                            snapshot: Some(snapshot),
+                        };
+                    }
+                    if let Ok(updated_snap) = mark_last_connected(&backend, &saved_id).await {
+                        snapshot = updated_snap;
+                    }
                 }
                 FlightResult::Saved {
                     snapshot,
@@ -438,6 +493,17 @@ impl Servers {
         } else {
             link_default_name(&base_url)
         };
+        let target_changed = editor.id.is_some()
+            && saved.as_ref().is_some_and(|prev| {
+                prev.base_url != base_url
+                    || prev.skip_tls_verify != skip_tls_verify
+                    || prev.ssh != ssh
+            });
+        if target_changed && !editor.confirm_change {
+            editor.confirm_change = true;
+            editor.error = None;
+            return;
+        }
         let needs_probe = ssh.is_none()
             && (saved.is_none()
                 || pairing_entry.is_some()
@@ -449,8 +515,9 @@ impl Servers {
         if pairing_entry.is_some() {
             editor.base_url = TextEdit::default();
         }
+        editor.confirm_change = false;
         editor.error = None;
-        let mut updated = existing_list;
+        let editing_id = editor.id.clone();
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
         self.busy = true;
@@ -459,32 +526,88 @@ impl Servers {
                 let normalized = if needs_probe {
                     match servers::probe(&backend, &base_url, skip_tls_verify).await {
                         Ok(url) => url,
-                        Err(err) => return FlightResult::EditorFailed(err),
+                        Err(err) => {
+                            return FlightResult::EditorFailed {
+                                error: err,
+                                snapshot: None,
+                            };
+                        }
                     }
                 } else {
                     base_url
                 };
-                let profile = RemoteServerProfile {
-                    id: id.clone(),
-                    name,
-                    base_url: normalized,
-                    skip_tls_verify,
-                    ssh,
-                    extra: existing_extra,
-                };
-                if let Some(slot) = updated.iter_mut().find(|s| s.id == profile.id) {
-                    *slot = profile;
-                } else {
-                    updated.push(profile);
-                }
-                let snapshot = match servers::save_profiles(&backend, &updated).await {
-                    Ok(snapshot) => snapshot,
-                    Err(err) => return FlightResult::EditorFailed(err),
-                };
-                if let Some(entry_url) = pairing_entry.as_deref()
-                    && let Err(err) = servers::connect(&backend, &id, Some(entry_url)).await
+                let mut saved_id = id.clone();
+                let snapshot = match servers::mutate_profiles(&backend, |profiles| {
+                    let current = match &editing_id {
+                        Some(edit_id) => {
+                            let Some(found) = profiles.iter().find(|s| &s.id == edit_id).cloned()
+                            else {
+                                // Do not recreate a profile deleted concurrently elsewhere.
+                                return Err(ServerError::Save);
+                            };
+                            Some(found)
+                        }
+                        None => profiles
+                            .iter()
+                            .find(|s| {
+                                s.base_url == normalized
+                                    && s.ssh.as_ref().map(|x| x.host.as_str())
+                                        == ssh.as_ref().map(|x| x.host.as_str())
+                            })
+                            .cloned(),
+                    };
+                    if editing_id.is_none()
+                        && current
+                            .as_ref()
+                            .is_some_and(|prev| prev.skip_tls_verify != skip_tls_verify)
+                    {
+                        return Err(ServerError::Save);
+                    }
+                    let target_id = current
+                        .as_ref()
+                        .map(|s| s.id.clone())
+                        .unwrap_or_else(|| id.clone());
+                    saved_id = target_id.clone();
+                    let extra = current
+                        .as_ref()
+                        .map(|s| s.extra.clone())
+                        .unwrap_or(existing_extra);
+                    let profile = RemoteServerProfile {
+                        id: target_id,
+                        name,
+                        base_url: normalized,
+                        skip_tls_verify,
+                        ssh,
+                        extra,
+                    };
+                    if let Some(slot) = profiles.iter_mut().find(|s| s.id == profile.id) {
+                        *slot = profile;
+                    } else {
+                        profiles.push(profile);
+                    }
+                    Ok(())
+                })
+                .await
                 {
-                    return FlightResult::EditorFailed(err);
+                    Ok(snapshot) => snapshot,
+                    Err(err) => {
+                        return FlightResult::EditorFailed {
+                            error: err,
+                            snapshot: None,
+                        };
+                    }
+                };
+                let mut snapshot = snapshot;
+                if let Some(entry_url) = pairing_entry.as_deref() {
+                    if let Err(err) = servers::connect(&backend, &saved_id, Some(entry_url)).await {
+                        return FlightResult::EditorFailed {
+                            error: err,
+                            snapshot: Some(snapshot),
+                        };
+                    }
+                    if let Ok(updated_snap) = mark_last_connected(&backend, &saved_id).await {
+                        snapshot = updated_snap;
+                    }
                 }
                 FlightResult::Saved {
                     snapshot,
@@ -516,8 +639,6 @@ impl Servers {
             self.row_error = Some(ServerError::Save.error_key());
             return;
         }
-        let mut remaining = prefs.remote_servers();
-        remaining.retain(|s| s.id != profile.id);
         self.row_error = None;
         let (tx, rx) = bounded(1);
         self.flight = Some(rx);
@@ -526,7 +647,11 @@ impl Servers {
             let outcome = async {
                 // Never delete the profile if forgetting its stored credentials fails (B3).
                 servers::forget(&backend, &profile.id).await?;
-                servers::save_profiles(&backend, &remaining).await
+                servers::mutate_profiles(&backend, |profiles| {
+                    profiles.retain(|s| s.id != profile.id);
+                    Ok(())
+                })
+                .await
             }
             .await;
             let _ = tx.send(FlightResult::RowRemoved(outcome)).await;
@@ -658,7 +783,8 @@ impl Servers {
 
         if let Some(target) = &self.confirm_remove {
             let target_title = display_name(target, &list);
-            let prompt = format!("{}: {target_title}", t("folderSelection.servers.remove"));
+            let prompt =
+                t("folderSelection.remoteProject.removeConfirm").replace("{name}", &target_title);
             let remove_profile = target.clone();
             let remove_shared = shared.clone();
             let remove_wake = wake.clone();
@@ -687,7 +813,7 @@ impl Servers {
                             ))
                             .child(chrome::secondary_action(
                                 t("folderSelection.servers.dialog.cancel"),
-                                false,
+                                !interactive || self.busy,
                                 move |s: &mut S| access(s).confirm_remove = None,
                             )),
                     ),
@@ -857,6 +983,7 @@ impl Servers {
                             }
                             let e = &mut access(s).editor;
                             e.skip_tls_verify = !e.skip_tls_verify;
+                            e.confirm_change = false;
                             e.error = None;
                         },
                     ),
@@ -873,6 +1000,14 @@ impl Servers {
                         },
                     ),
                 ));
+            if editor.confirm_change {
+                body = body.child(
+                    text(t("remoteRestore.confirmChange"))
+                        .text_role(TextRole::Label)
+                        .role("alert")
+                        .wrap(),
+                );
+            }
             if let Some(err_key) = editor.error {
                 body = body.child(chrome::palette::save_error(t(err_key)));
             }
@@ -880,12 +1015,17 @@ impl Servers {
                 chrome::trailing_action_row()
                     .child(chrome::secondary_action(
                         t("folderSelection.servers.dialog.cancel"),
-                        !interactive,
+                        !interactive || self.busy,
                         move |s: &mut S| {
                             if !interactive {
                                 return;
                             }
-                            access(s).dismiss_overlay();
+                            let servers = access(s);
+                            if servers.editor.confirm_change {
+                                servers.editor.confirm_change = false;
+                            } else {
+                                servers.dismiss_overlay();
+                            }
                         },
                     ))
                     .child(chrome::secondary_action(
@@ -933,4 +1073,32 @@ impl Servers {
 
         chrome::card(content)
     }
+}
+
+fn current_epoch_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now().clamp(0.0, 9_007_199_254_740_991.0) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis().min(u128::from(u64::MAX)) as u64)
+    }
+}
+
+async fn mark_last_connected(
+    backend: &crate::backend::Backend,
+    id: &str,
+) -> Result<serde_json::Value, ServerError> {
+    let now = current_epoch_ms();
+    servers::mutate_profiles(backend, |profiles| {
+        if let Some(slot) = profiles.iter_mut().find(|s| s.id == id) {
+            slot.extra
+                .insert("lastConnectedAt".to_owned(), serde_json::json!(now));
+        }
+        Ok(())
+    })
+    .await
 }

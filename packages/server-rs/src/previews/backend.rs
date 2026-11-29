@@ -109,19 +109,19 @@ pub fn refused() -> Response {
 }
 pub fn guard(app: &Shared, request: &Request) -> bool {
     let h = request.headers();
-    if !enabled(app)
+    let remote = crate::auth::tls::https_only(request);
+    if (remote.is_some() && !enabled(app))
+        || h.contains_key("x-codenomad-server-request")
         || request.extensions().get::<Principal>().is_none_or(|p| p.0.is_cancelled())
         || h.get_all(header::ORIGIN).iter().count() > 1
         || h.get_all(header::REFERER).iter().count() > 1
     {
         return false;
     }
-    if let Some(channel) = crate::auth::tls::https_only(request) {
-        return !h.contains_key("x-codenomad-server-request")
-            && h.get(header::ORIGIN).map_or_else(
-                || matches!(*request.method(), Method::GET | Method::HEAD),
-                |h| h == channel.origin.as_str(),
-            );
+    if let Some(channel) = remote {
+        return h
+            .get(header::ORIGIN)
+            .map_or_else(|| matches!(*request.method(), Method::GET | Method::HEAD), |h| h == channel.origin.as_str());
     }
     let Some(host) = h.get(header::HOST).and_then(|h| h.to_str().ok()) else { return false };
     let own = format!("http://{host}");
@@ -503,8 +503,13 @@ struct ProbeRequest {
 }
 
 fn is_tls_error(err: &reqwest::Error) -> bool {
-    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    // Walk `err.source()` rather than `err` itself so the request URL in `reqwest::Error`'s
+    // display text (e.g. a hostname containing "tls" or "ssl") never triggers a false positive.
+    let mut current = std::error::Error::source(err);
     while let Some(source) = current {
+        if source.is::<rustls::Error>() {
+            return true;
+        }
         let msg = source.to_string().to_ascii_lowercase();
         if msg.contains("certificate")
             || msg.contains("tls")
@@ -520,7 +525,7 @@ fn is_tls_error(err: &reqwest::Error) -> bool {
 }
 
 async fn probe(State(app): State<Shared>, request: Request) -> Response {
-    if !guard(&app, &request) {
+    if !guard(&app, &request) || crate::auth::tls::https_only(&request).is_some() {
         return deny();
     }
     let principal = request.extensions().get::<Principal>().unwrap().0.clone();
@@ -621,7 +626,7 @@ async fn probe(State(app): State<Shared>, request: Request) -> Response {
 }
 
 async fn ssh_hosts(State(app): State<Shared>, request: Request) -> Response {
-    if !guard(&app, &request) {
+    if !guard(&app, &request) || crate::auth::tls::https_only(&request).is_some() {
         return deny();
     }
     Json(json!({ "hosts": [] })).into_response()

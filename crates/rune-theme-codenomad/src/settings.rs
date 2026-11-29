@@ -1675,7 +1675,9 @@ pub fn build_language_picker<S: 'static>(
                         .a11y_hidden(),
                 )
                 .on_press_tx(move |s, tx| {
-                    pick_click(s, chosen_value);
+                    if !chosen_value.is_empty() {
+                        pick_click(s, chosen_value);
+                    }
                     tx.focus(return_trigger.clone(), true);
                 })
                 .on_key(move |s, event, tx| {
@@ -1685,14 +1687,18 @@ pub fn build_language_picker<S: 'static>(
                     match event.key {
                         rune::Key::Enter => {
                             if !tx.key_repeat() {
-                                pick_key(s, chosen_value);
+                                if !chosen_value.is_empty() {
+                                    pick_key(s, chosen_value);
+                                }
                                 tx.focus(return_trigger_key.clone(), true);
                             }
                             true
                         }
                         rune::Key::Text(ref ch) if ch == " " => {
                             if !tx.key_repeat() {
-                                pick_key(s, chosen_value);
+                                if !chosen_value.is_empty() {
+                                    pick_key(s, chosen_value);
+                                }
                                 tx.focus(return_trigger_key.clone(), true);
                             }
                             true
