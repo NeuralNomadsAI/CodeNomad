@@ -18,17 +18,19 @@ pub(super) enum Lane {
     Changes,
     History,
     Details,
+    AmendDetails,
     Preview,
     Preferences,
     InitSessions,
 }
 
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
-pub(super) const LANES: [(&str, Lane); 7] = [
+pub(super) const LANES: [(&str, Lane); 8] = [
     ("Worktrees", Lane::Worktrees),
     ("Changes", Lane::Changes),
     ("History", Lane::History),
     ("Details", Lane::Details),
+    ("AmendDetails", Lane::AmendDetails),
     ("Preview", Lane::Preview),
     ("Preferences", Lane::Preferences),
     ("InitSessions", Lane::InitSessions),
@@ -41,6 +43,7 @@ pub(super) enum Read {
     Changes(Worktree, bool, Option<u64>, u64),
     History(String, Option<(String, usize)>),
     Details(Worktree, String),
+    AmendDetails(Worktree, String),
     Preview(Worktree, Preview),
 }
 
@@ -51,6 +54,7 @@ pub(super) enum Value {
     Changes(Vec<Status>, Option<u64>, u64),
     History(Page, bool),
     Details(Details),
+    AmendDetails(Details),
     Preview(Diff),
 }
 
@@ -63,6 +67,7 @@ impl Read {
             Self::Changes(..) => Lane::Changes,
             Self::History(..) => Lane::History,
             Self::Details(..) => Lane::Details,
+            Self::AmendDetails(..) => Lane::AmendDetails,
             Self::Preview(..) => Lane::Preview,
         }
     }
@@ -93,6 +98,9 @@ impl Read {
             Self::Details(tree, id) => {
                 Value::Details(backend.git_commit_details(&tree, &id).await?)
             }
+            Self::AmendDetails(tree, id) => {
+                Value::AmendDetails(backend.git_commit_details(&tree, &id).await?)
+            }
             Self::Preview(tree, target) => Value::Preview(match target.source {
                 Source::Local(section) => {
                     backend
@@ -114,13 +122,26 @@ impl Read {
 
 pub(super) enum Mutation {
     Paths(Section, Vec<String>, u64),
-    Commit { message: String, draft: String },
+    Discard {
+        section: Section,
+        paths: Vec<String>,
+        selection_revision: u64,
+    },
+    Commit {
+        message: String,
+        draft: String,
+    },
+    CommitAmend {
+        message: String,
+        draft: String,
+    },
     Init(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum MutationKind {
     Paths,
+    Discard,
     Commit,
     Init,
 }
@@ -129,14 +150,29 @@ impl Mutation {
     fn kind(&self) -> MutationKind {
         match self {
             Self::Paths(..) => MutationKind::Paths,
-            Self::Commit { .. } => MutationKind::Commit,
+            Self::Discard { .. } => MutationKind::Discard,
+            Self::Commit { .. } | Self::CommitAmend { .. } => MutationKind::Commit,
             Self::Init(_) => MutationKind::Init,
         }
     }
     async fn send(&self, tree: &Worktree, backend: &Backend) -> Result<()> {
         match self {
             Self::Paths(from, paths, _) => backend.git_move_paths(tree, *from, paths).await,
+            Self::Discard { section, paths, .. } => {
+                backend
+                    .git_discard(
+                        &tree.slug,
+                        &tree.directory,
+                        paths,
+                        *section == Section::Staged,
+                    )
+                    .await
+            }
             Self::Commit { message, .. } => backend.git_commit(&tree.slug, message).await,
+            Self::CommitAmend { message, .. } => backend
+                .git_commit_amend(&tree.slug, message)
+                .await
+                .map(|_| ()),
             Self::Init(directory) => backend.git_init(directory).await,
         }
     }
@@ -215,7 +251,7 @@ pub(super) struct Requests {
     wake: Wake,
     out: Sender<Event>,
     incoming: Receiver<Event>,
-    slots: [Slot; 7],
+    slots: [Slot; 8],
     pub mutation: Option<MutationKind>,
 }
 

@@ -39,6 +39,9 @@ pub(super) struct Changes {
     shown: [usize; 2],
     pub open: [bool; 2],
     pub draft: TextEdit,
+    pub amend: bool,
+    pub amend_prefilled: Option<String>,
+    pub amend_head_message: Option<(String, String)>,
 }
 
 impl Default for Changes {
@@ -55,6 +58,9 @@ impl Default for Changes {
             shown: [ROW_LIMIT; 2],
             open: [true; 2],
             draft: TextEdit::new(""),
+            amend: false,
+            amend_prefilled: None,
+            amend_head_message: None,
         }
     }
 }
@@ -281,15 +287,19 @@ impl Changes {
             .collect()
     }
 
-    pub fn paths(&self, id: &Id) -> Vec<String> {
+    pub fn target_rows(&self, id: &Id) -> Vec<&Row> {
         let Some(row) = self.find(id) else {
             return Vec::new();
         };
-        let rows = if self.bulk.contains(id) {
+        if self.bulk.contains(id) {
             self.action_rows(id.section)
         } else {
             vec![row]
-        };
+        }
+    }
+
+    pub fn paths(&self, id: &Id) -> Vec<String> {
+        let rows = self.target_rows(id);
         let mut seen = HashSet::new();
         rows.into_iter()
             .flat_map(|row| {
@@ -311,11 +321,12 @@ impl Changes {
             .map(|row| row.id.clone())
             .collect();
         let index = rows.iter().position(|id| {
-            ["file", "preview", "stage"]
+            ["file", "preview", "stage", "discard"]
                 .into_iter()
                 .any(|action| id.action_key(action) == key)
                 || format!("{}:trigger", id.action_key("menu")) == key
                 || format!("{}:item:stage", id.action_key("menu")) == key
+                || format!("{}:item:discard", id.action_key("menu")) == key
         })?;
         Some((rows, index))
     }

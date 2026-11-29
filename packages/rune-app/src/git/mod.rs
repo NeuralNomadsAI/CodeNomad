@@ -51,7 +51,7 @@ use codenomad_client::{
     Wake,
     backend::Backend,
     catalog::Sessions,
-    git::{Details, GitError, Page, Refusal, Repository, Worktree, Worktrees},
+    git::{Details, GitError, Page, Refusal, Repository, Section, Worktree, Worktrees},
     history::Error,
     same_server_path,
 };
@@ -158,6 +158,17 @@ impl History {
     }
 }
 
+struct PendingDiscard {
+    epoch: u64,
+    section: Section,
+    row_ids: Vec<Id>,
+    paths: Vec<String>,
+    also_unstaged: HashSet<String>,
+    deleted: HashSet<String>,
+    selection_revision: u64,
+    focus_order: Option<(Vec<Id>, usize)>,
+}
+
 pub(crate) struct Ui {
     backend: Backend,
     root: Option<String>,
@@ -197,6 +208,7 @@ pub(crate) struct Ui {
     preview_revision: u64,
     reconcile_revision: Option<u64>,
     pending_row_focus: Option<(Vec<Id>, usize)>,
+    pending_discard: Option<PendingDiscard>,
     mutation_message: Option<(bool, GitMessage)>,
     mutation_notice: Option<(bool, GitMessage)>,
     invalidated_files: bool,
@@ -247,6 +259,7 @@ impl Ui {
             preview_revision: 0,
             reconcile_revision: None,
             pending_row_focus: None,
+            pending_discard: None,
             mutation_message: None,
             mutation_notice: None,
             invalidated_files: false,
@@ -304,6 +317,7 @@ impl Ui {
         self.backend.session_directory = None;
         self.session_slug = "root".into();
         self.placement_picker = None;
+        self.pending_discard = None;
         self.close_preview();
     }
 
@@ -325,6 +339,7 @@ impl Ui {
             }
         } else {
             self.picker = false;
+            self.pending_discard = None;
         }
         self.demand();
     }
@@ -333,6 +348,7 @@ impl Ui {
         if !active {
             self.keep_scroll();
             self.placement_picker = None;
+            self.pending_discard = None;
         } else if !self.active {
             self.invalidate_index();
             self.retry_panel_reads();
@@ -346,6 +362,7 @@ impl Ui {
             if !shown {
                 self.keep_scroll();
                 self.picker = false;
+                self.pending_discard = None;
             }
             self.shown = shown;
             if shown {
@@ -400,6 +417,9 @@ impl Ui {
     pub(crate) fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
             self.keep_scroll();
+            if mode != Mode::Changes {
+                self.pending_discard = None;
+            }
             self.mode = mode;
             self.retry_panel_reads();
             self.demand();
@@ -474,8 +494,14 @@ impl Ui {
         self.mutation_message = None;
         self.reconcile_revision = None;
         self.pending_row_focus = None;
+        self.pending_discard = None;
         self.close_preview();
-        for lane in [Lane::Changes, Lane::History, Lane::Details] {
+        for lane in [
+            Lane::Changes,
+            Lane::History,
+            Lane::Details,
+            Lane::AmendDetails,
+        ] {
             *self.requests.slot_mut(lane) = Default::default();
         }
     }
@@ -688,6 +714,10 @@ impl Ui {
         }
     }
 }
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod amend_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod discard_amend_tests;
 mod settle;
 #[cfg(test)]
 mod tests;

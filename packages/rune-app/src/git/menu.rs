@@ -11,12 +11,15 @@ fn state(s: &mut State) -> Option<&mut action_menu::State<State>> {
     s.git.owner.as_mut().map(|ui| &mut ui.menu)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn control(
     ui: &Ui,
     id: &Id,
     width: f32,
     name: &str,
     select: impl Fn(&mut State, &mut Tx) + 'static,
+    discard_name: &str,
+    discard_select: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> (El, Option<El>) {
     let label = catalogue::format(
         crate::strings::locale(),
@@ -24,10 +27,12 @@ pub(super) fn control(
         &[("name", &id.path)],
     );
     let key = id.action_key("menu");
-    let mut item = Item::new("stage", name, select);
-    item.disabled = !ui.can_change_index();
-    item.select_before_close = true;
-    let mut menu = Menu::new(&key, &label, vec![Rc::new(item)]);
+    let mut stage = Item::new("stage", name, select);
+    stage.disabled = !ui.can_change_index();
+    stage.select_before_close = true;
+    let mut discard = Item::new("discard", discard_name, discard_select);
+    discard.disabled = !ui.can_change_index();
+    let mut menu = Menu::new(&key, &label, vec![Rc::new(stage), Rc::new(discard)]);
     let id = id.clone();
     let scope = ui.scope.clone();
     menu.on_open_change = Some(Rc::new(move |s, open, _| {

@@ -92,6 +92,9 @@ impl Ui {
                     });
                 }
                 self.changes.replace(statuses, self.hide_whitespace);
+                if self.pending_discard.is_some() && !self.pending_discard_matches_current() {
+                    self.pending_discard = None;
+                }
                 if index_revision == self.index_revision {
                     self.index_checked = Some(index_revision);
                 }
@@ -135,8 +138,20 @@ impl Ui {
                 }
                 self.history.page = Some(page);
                 *self.history.dates.get_mut() = None;
+                if !more {
+                    self.prefill_amend_draft();
+                }
             }
-            Value::Details(details) => self.history.details = Some(details),
+            Value::Details(details) => {
+                self.history.details = Some(details);
+                self.prefill_amend_draft();
+            }
+            Value::AmendDetails(details) => {
+                if self.head_commit_id() == Some(details.id.as_str()) {
+                    self.changes.amend_head_message = Some((details.id, details.message));
+                    self.prefill_amend_draft();
+                }
+            }
             Value::Preview(content) => {
                 if let Some(target) = &self.preview
                     && self
@@ -162,8 +177,14 @@ impl Ui {
             return;
         }
         let init = matches!(&action, Mutation::Init(_));
+        let commit_mutation = matches!(
+            &action,
+            Mutation::Commit { .. } | Mutation::CommitAmend { .. }
+        );
         if init {
             self.dirty(&[Lane::Worktrees, Lane::InitSessions]);
+        } else if commit_mutation && outcome.is_ok() {
+            self.dirty(&[Lane::Worktrees]);
         }
         self.invalidate_index();
         self.dirty(&[Lane::History]);
@@ -178,7 +199,10 @@ impl Ui {
         {
             self.dirty(&[Lane::Preview]);
         }
-        let announce = matches!(&action, Mutation::Init(_) | Mutation::Commit { .. });
+        let announce = matches!(
+            &action,
+            Mutation::Init(_) | Mutation::Commit { .. } | Mutation::CommitAmend { .. }
+        );
         self.mutation_message = match (action, outcome) {
             (Mutation::Init(_), Ok(())) => {
                 Some((true, GitMessage::Key("filesPanel.gitInit.success")))
@@ -187,6 +211,22 @@ impl Ui {
                 if self.changes.draft.text == draft {
                     self.changes.draft = TextEdit::new("");
                 }
+                self.changes.amend_prefilled = None;
+                self.changes.amend_head_message = None;
+                *self.requests.slot_mut(Lane::AmendDetails) = Default::default();
+                Some((
+                    true,
+                    GitMessage::Key("instanceShell.gitChanges.commit.success"),
+                ))
+            }
+            (Mutation::CommitAmend { draft, .. }, Ok(())) => {
+                if self.changes.draft.text == draft {
+                    self.changes.draft = TextEdit::new("");
+                }
+                self.changes.amend = false;
+                self.changes.amend_prefilled = None;
+                self.changes.amend_head_message = None;
+                *self.requests.slot_mut(Lane::AmendDetails) = Default::default();
                 Some((
                     true,
                     GitMessage::Key("instanceShell.gitChanges.commit.success"),
@@ -196,14 +236,29 @@ impl Ui {
                 self.changes.finish_bulk(revision);
                 None
             }
+            (
+                Mutation::Discard {
+                    selection_revision, ..
+                },
+                Ok(()),
+            ) => {
+                self.changes.finish_bulk(selection_revision);
+                None
+            }
             (Mutation::Init(_), Err(error)) => {
                 Some((false, git_message(&error, ErrorContext::Init)))
             }
             (Mutation::Commit { .. }, Err(error)) => {
                 Some((false, git_message(&error, ErrorContext::Commit)))
             }
+            (Mutation::CommitAmend { .. }, Err(error)) => {
+                Some((false, git_message(&error, ErrorContext::Amend)))
+            }
             (Mutation::Paths(..), Err(error)) => {
                 Some((false, git_message(&error, ErrorContext::StageOrUnstage)))
+            }
+            (Mutation::Discard { .. }, Err(error)) => {
+                Some((false, git_message(&error, ErrorContext::Discard)))
             }
         };
         if announce {
@@ -242,14 +297,19 @@ fn same_tree(a: &Worktree, b: &Worktree) -> bool {
 enum ErrorContext {
     Read,
     StageOrUnstage,
+    Discard,
     Commit,
+    Amend,
     Init,
 }
 
 fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
     let fallback = match context {
-        ErrorContext::Commit => "instanceShell.gitChanges.commit.error",
-        ErrorContext::Read | ErrorContext::StageOrUnstage | ErrorContext::Init => "rune.failed",
+        ErrorContext::Commit | ErrorContext::Amend => "instanceShell.gitChanges.commit.error",
+        ErrorContext::Read
+        | ErrorContext::StageOrUnstage
+        | ErrorContext::Discard
+        | ErrorContext::Init => "rune.failed",
     };
     if context == ErrorContext::Init {
         if let Some(refusal) = error.downcast_ref::<Refusal>() {
@@ -277,6 +337,14 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
         if refusal.code.as_deref() == Some("git_required") {
             return GitMessage::Key("filesPanel.gitInit.gitRequired");
         }
+        if matches!(context, ErrorContext::Discard | ErrorContext::Amend) && refusal.status == 404 {
+            if let Some(message) = refusal.message()
+                && !is_generic_route_not_found(message)
+            {
+                return GitMessage::Raw(message.to_owned());
+            }
+            return GitMessage::Key("integrations.line.unsupported");
+        }
         if let Some(message) = refusal.message() {
             return GitMessage::Raw(message.to_owned());
         }
@@ -284,6 +352,15 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
     }
 
     GitMessage::Key(git_error_key(error).unwrap_or(fallback))
+}
+
+fn is_generic_route_not_found(message: &str) -> bool {
+    let normalized = message.trim().to_ascii_lowercase();
+    normalized.is_empty()
+        || normalized == "not found"
+        || normalized == "route not found"
+        || normalized.starts_with("cannot post ")
+        || normalized.starts_with("route ")
 }
 
 fn git_error_key(error: &Error) -> Option<&'static str> {
