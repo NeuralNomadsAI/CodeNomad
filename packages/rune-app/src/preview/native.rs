@@ -1,11 +1,11 @@
-//! Windows WebView2 child-view adapter attached to Rune's native `HWND`.
+//! Desktop native child-webview adapter attached to Rune's window handle
+//! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
 use crate::backend::Backend;
-use codenomad_windows_webview::{
-    Bounds, CookieSeed, CreateConfig, EmbeddedWebView, StorageIdentity, ViewKind, WebViewError,
-    WebViewEvent,
+use codenomad_desktop_webview::{
+    Bounds, CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind,
+    WebViewError, WebViewEvent, resolve_current_storage,
 };
 use rune::WindowHandle;
-use std::path::PathBuf;
 
 pub(super) struct PlatformHost {
     active_key: Option<(ViewKind, String)>,
@@ -39,9 +39,28 @@ fn error_to_i18n_key(err: WebViewError) -> &'static str {
     }
 }
 
-fn parent_hwnd(window: &WindowHandle) -> Result<isize, WebViewError> {
-    rune_theme_codenomad::web_preview::win32_hwnd(window)
-        .map_err(|_| WebViewError::InvalidWindowHandle)
+fn parent_window(window: &WindowHandle) -> Result<ParentWindow, WebViewError> {
+    #[cfg(target_os = "windows")]
+    {
+        rune_theme_codenomad::web_preview::win32_hwnd(window)
+            .map(ParentWindow::Win32)
+            .map_err(|_| WebViewError::InvalidWindowHandle)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        rune_theme_codenomad::web_preview::macos_ns_view(window)
+            .map(ParentWindow::AppKit)
+            .map_err(|_| WebViewError::InvalidWindowHandle)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use rune_theme_codenomad::web_preview::LinuxWindowHandle;
+        match rune_theme_codenomad::web_preview::linux_window_handle(window) {
+            Ok(LinuxWindowHandle::X11(xid)) => Ok(ParentWindow::X11(xid)),
+            Ok(LinuxWindowHandle::Wayland) => Ok(ParentWindow::Wayland),
+            Err(_) => Err(WebViewError::InvalidWindowHandle),
+        }
+    }
 }
 
 fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
@@ -79,24 +98,17 @@ fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
         .collect()
 }
 
-fn storage_folder(kind: ViewKind) -> PathBuf {
-    let profile = crate::platform::setting("CODENOMAD_PROFILE")
-        .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| {
-            if cfg!(debug_assertions) {
-                "dev".into()
-            } else {
-                "stable".into()
-            }
-        });
-    let config = crate::platform::setting("CLI_CONFIG").unwrap_or_default();
-    let identity = StorageIdentity::new(profile, config);
-    let root = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("CodeNomad")
-        .join("Rune");
-    identity.storage_dir(&root, kind)
+fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebViewError> {
+    let profile = crate::platform::setting("CODENOMAD_PROFILE");
+    let legacy_channel = crate::platform::setting("CODENOMAD_UPDATE_CHANNEL");
+    let cli_config = crate::platform::setting("CLI_CONFIG");
+    resolve_current_storage(
+        profile.as_deref(),
+        legacy_channel.as_deref(),
+        cli_config.as_deref(),
+        !cfg!(debug_assertions),
+        kind,
+    )
 }
 
 impl PlatformHost {
@@ -139,8 +151,18 @@ impl PlatformHost {
             self.unavailable_key = Some("rune.open_error");
             return;
         };
-        let hwnd = match parent_hwnd(window) {
-            Ok(hwnd) => hwnd,
+        let parent = match parent_window(window) {
+            Ok(parent) => parent,
+            Err(err) => {
+                self.active_key = Some(key.clone());
+                self.active_restricted = restricted;
+                self.failed_key = Some(key);
+                self.unavailable_key = Some(error_to_i18n_key(err));
+                return;
+            }
+        };
+        let storage = match storage_for_kind(key.0) {
+            Ok(storage) => storage,
             Err(err) => {
                 self.active_key = Some(key.clone());
                 self.active_restricted = restricted;
@@ -156,9 +178,10 @@ impl PlatformHost {
             None => (Vec::new(), None),
         };
         let config = CreateConfig {
-            parent_hwnd: hwnd,
+            parent,
             kind: key.0,
-            user_data_folder: storage_folder(key.0),
+            storage_directory: storage.storage_directory,
+            data_store_identifier: storage.data_store_identifier,
             initial_url: url.to_owned(),
             restricted,
             initial_cookies,
@@ -227,7 +250,7 @@ impl PlatformHost {
         if let Some(rect) = logical_rect
             && let Some(bounds) = Bounds::from_logical(rect, scale)
         {
-            let _ = view.set_bounds(bounds);
+            let _ = view.set_bounds(bounds, scale);
             view.set_visible(true);
         } else {
             view.set_visible(false);

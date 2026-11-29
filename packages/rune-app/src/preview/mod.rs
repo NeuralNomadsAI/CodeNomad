@@ -1,9 +1,19 @@
 //! Session Web Preview and integrated SideCar host using Tauri's native child-webview technique.
-#[cfg(target_os = "windows")]
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native;
 pub(crate) mod owners;
 pub(crate) mod state;
-#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )),
+    not(target_arch = "wasm32")
+))]
 mod stub;
 #[cfg(test)]
 mod tests;
@@ -11,11 +21,26 @@ pub(crate) mod view;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
-#[cfg(target_os = "windows")]
-use codenomad_windows_webview::{ViewKind, WebViewEvent};
-#[cfg(target_os = "windows")]
+#[cfg(target_os = "android")]
+use android::{PlatformHost, event_init_error_key};
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+))]
+use codenomad_desktop_webview::{ViewKind, WebViewEvent};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use native::{PlatformHost, event_init_error_key};
-#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
+#[cfg(all(
+    not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )),
+    not(target_arch = "wasm32")
+))]
 use stub::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
 #[cfg(target_arch = "wasm32")]
 use web::{PlatformHost, ViewKind, WebViewEvent, event_init_error_key};
@@ -923,7 +948,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    // 3. Always re-sync bounds and occlusion so modals/menus hide the child HWND immediately.
+    // 3. Always re-sync bounds and occlusion so modals/menus hide the child view immediately.
     sync(s);
+    // Keep GLib/WebKitGTK responsive while a Linux child WebView is active inside winit's loop.
+    #[cfg(target_os = "linux")]
+    if s.preview.is_native_active() {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
     changed
 }

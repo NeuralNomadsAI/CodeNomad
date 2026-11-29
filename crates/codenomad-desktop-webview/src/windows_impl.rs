@@ -1,19 +1,24 @@
 //! Windows WebView2 child-controller implementation bound to Rune's parent `HWND`.
+//!
+//! Aligns `CoreWebView2EnvironmentOptions` strictly with Tauri (`wry-0.57.1`) so Tauri and Rune
+//! can coexist concurrently on the same `browser/shared-v1` user-data directory without
+//! `HRESULT 0x8007139F` (`ERROR_INVALID_STATE`).
 use crate::{
-    Bounds, CookieSeed, CreateConfig, PendingOps, ViewKind, Wake, WebViewError, WebViewEvent,
-    download_url_allowed, extract_origin, is_allowed_navigation_url, is_private_preview_url,
-    sidecar_url_allowed, site_url_allowed,
+    Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
+    WebViewEvent, download_url_allowed, extract_origin, is_allowed_navigation_url,
+    is_private_preview_url, sidecar_url_allowed, site_url_allowed,
 };
 use std::{cell::RefCell, collections::VecDeque, ffi::c_void, fs, rc::Rc};
 use webview2_com::{
-    CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler,
+    CoTaskMemPWSTR, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
     HistoryChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_STATE,
         COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY,
-        CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4,
-        ICoreWebView2Controller, ICoreWebView2Settings3, ICoreWebView2Settings4,
+        COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT, CreateCoreWebView2EnvironmentWithOptions,
+        ICoreWebView2, ICoreWebView2_2, ICoreWebView2_4, ICoreWebView2Controller,
+        ICoreWebView2EnvironmentOptions, ICoreWebView2Settings3, ICoreWebView2Settings4,
     },
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler,
@@ -21,9 +26,45 @@ use webview2_com::{
 };
 use windows::Win32::{
     Foundation::{HWND, RECT},
+    Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, MAX_LOCALE_NAME},
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
 };
 use windows_core::{Interface, PCWSTR, PWSTR};
+
+const LOCALE_ALLOW_NEUTRAL_NAMES: u32 = 0x0800_0000;
+
+/// Exact Chromium arguments passed by Tauri's vendored `wry-0.57.1` for `browser/shared-v1` views
+/// (default args + default `autoplay = true`). Matching these prevents WebView2 `0x8007139F` when
+/// Tauri and Rune share the same `user_data_folder` simultaneously.
+pub const TAURI_SHARED_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+
+fn system_ui_language() -> String {
+    let mut lang = [0u16; MAX_LOCALE_NAME as usize];
+    // SAFETY: `GetUserDefaultUILanguage` and `LCIDToLocaleName` are standard Win32 globalization
+    // calls writing into our stack buffer of length `MAX_LOCALE_NAME`.
+    let written = unsafe {
+        let lcid = GetUserDefaultUILanguage();
+        LCIDToLocaleName(u32::from(lcid), Some(&mut lang), LOCALE_ALLOW_NEUTRAL_NAMES)
+    };
+    let slice = if written > 0 {
+        &lang[..(written as usize).saturating_sub(1)]
+    } else {
+        &[]
+    };
+    String::from_utf16_lossy(slice)
+}
+
+fn build_environment_options() -> CoreWebView2EnvironmentOptions {
+    let options = CoreWebView2EnvironmentOptions::default();
+    // SAFETY: `options` is uniquely owned here before being wrapped in COM interface form.
+    unsafe {
+        options.set_additional_browser_arguments(TAURI_SHARED_BROWSER_ARGS.to_owned());
+        options.set_are_browser_extensions_enabled(false);
+        options.set_language(system_ui_language());
+        options.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT);
+    }
+    options
+}
 
 struct Inner {
     kind: ViewKind,
@@ -59,7 +100,7 @@ impl Inner {
     }
 }
 
-fn apply_bounds(inner: &Rc<RefCell<Inner>>, bounds: Bounds) {
+fn apply_bounds(inner: &Rc<RefCell<Inner>>, bounds: Bounds, scale: f64) {
     let controller = {
         let Ok(mut guard) = inner.try_borrow_mut() else {
             return;
@@ -70,7 +111,7 @@ fn apply_bounds(inner: &Rc<RefCell<Inner>>, bounds: Bounds) {
         match guard.controller.clone() {
             Some(controller) => controller,
             None => {
-                guard.pending.set_bounds(bounds);
+                guard.pending.set_bounds(bounds, scale);
                 return;
             }
         }
@@ -148,11 +189,18 @@ pub(crate) struct PlatformWebView {
 
 impl PlatformWebView {
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
+        let ParentWindow::Win32(parent_hwnd) = config.parent else {
+            return Err(WebViewError::InvalidWindowHandle);
+        };
+        if parent_hwnd == 0 {
+            return Err(WebViewError::InvalidWindowHandle);
+        }
+
         // SAFETY: STA COM initialization on the UI thread (winit initializes OLE; S_FALSE /
         // RPC_E_CHANGED_MODE are expected and harmless).
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 
-        if fs::create_dir_all(&config.user_data_folder).is_err() {
+        if fs::create_dir_all(&config.storage_directory).is_err() {
             return Err(WebViewError::StorageInitFailed);
         }
 
@@ -180,9 +228,10 @@ impl PlatformWebView {
             wake,
         }));
 
-        let parent = HWND(config.parent_hwnd as *mut c_void);
-        let user_data = config.user_data_folder.to_string_lossy().into_owned();
+        let parent = HWND(parent_hwnd as *mut c_void);
+        let user_data = config.storage_directory.to_string_lossy().into_owned();
         let user_data_wide = CoTaskMemPWSTR::from(user_data.as_str());
+        let env_options: ICoreWebView2EnvironmentOptions = build_environment_options().into();
 
         let env_inner = Rc::clone(&inner);
         let env_handler =
@@ -222,13 +271,13 @@ impl PlatformWebView {
                 Ok(())
             }));
 
-        // SAFETY: `user_data_wide` stays alive for the duration of the synchronous call, and
-        // `env_handler` is a COM-refcounted callback object.
+        // SAFETY: `user_data_wide` and `env_options` stay alive for the duration of the synchronous
+        // call, and `env_handler` is a COM-refcounted callback object.
         unsafe {
             CreateCoreWebView2EnvironmentWithOptions(
                 PCWSTR::null(),
                 *user_data_wide.as_ref().as_pcwstr(),
-                None,
+                &env_options,
                 &env_handler,
             )
         }
@@ -237,8 +286,8 @@ impl PlatformWebView {
         Ok(Self { inner })
     }
 
-    pub(crate) fn set_bounds(&mut self, bounds: Bounds) -> Result<(), WebViewError> {
-        apply_bounds(&self.inner, bounds);
+    pub(crate) fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
+        apply_bounds(&self.inner, bounds, scale);
         Ok(())
     }
 
@@ -305,8 +354,6 @@ impl Drop for PlatformWebView {
 }
 
 fn permission_state(kind: COREWEBVIEW2_PERMISSION_KIND) -> COREWEBVIEW2_PERMISSION_STATE {
-    // Matches Tauri `embedded_view/windows.rs::permission_state`:
-    // deny forbidden kinds (1..=4 and unknown), allow browser default consent for 5..=13.
     if matches!(kind.0, 5..=13) {
         COREWEBVIEW2_PERMISSION_STATE_DEFAULT
     } else {
@@ -325,13 +372,13 @@ fn configure_settings(webview: &ICoreWebView2, kind: ViewKind, restricted: bool)
         let _ = unsafe { settings.SetAreDefaultContextMenusEnabled(false) };
         let _ = unsafe { settings.SetAreDefaultScriptDialogsEnabled(false) };
         let _ = unsafe { settings.SetIsBuiltInErrorPageEnabled(false) };
-    }
-    if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
-        let _ = unsafe { settings4.SetIsPasswordAutosaveEnabled(false) };
-        let _ = unsafe { settings4.SetIsGeneralAutofillEnabled(false) };
-    }
-    if restricted && let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
-        let _ = unsafe { settings3.SetAreBrowserAcceleratorKeysEnabled(false) };
+        if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
+            let _ = unsafe { settings4.SetIsPasswordAutosaveEnabled(false) };
+            let _ = unsafe { settings4.SetIsGeneralAutofillEnabled(false) };
+        }
+        if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+            let _ = unsafe { settings3.SetAreBrowserAcceleratorKeysEnabled(false) };
+        }
     }
 }
 
@@ -342,7 +389,7 @@ fn seed_initial_cookies(webview: &ICoreWebView2, cookies: &[CookieSeed]) {
     let Ok(webview2) = webview.cast::<ICoreWebView2_2>() else {
         return;
     };
-    // SAFETY: `webview2` is a live ICoreWebView2_2 STA pointer.
+    // SAFETY: `webview2` is a valid STA COM pointer.
     let Ok(manager) = (unsafe { webview2.CookieManager() }) else {
         return;
     };
@@ -351,7 +398,7 @@ fn seed_initial_cookies(webview: &ICoreWebView2, cookies: &[CookieSeed]) {
         let value = CoTaskMemPWSTR::from(seed.value.as_str());
         let domain = CoTaskMemPWSTR::from(seed.domain.as_str());
         let path = CoTaskMemPWSTR::from(seed.path.as_str());
-        // SAFETY: All PWSTR wrappers stay alive across `CreateCookie`, and `cookie` is valid until dropped.
+        // SAFETY: all wide strings outlive the COM CreateCookie call.
         let Ok(cookie) = (unsafe {
             manager.CreateCookie(
                 *name.as_ref().as_pcwstr(),
@@ -436,8 +483,8 @@ fn on_controller_created(
         Err(_) => return,
     };
 
-    if let Some(bounds) = pending_bounds {
-        apply_bounds(inner, bounds);
+    if let Some((bounds, scale)) = pending_bounds {
+        apply_bounds(inner, bounds, scale);
     }
     if pending_visible {
         apply_visible(inner, true);
@@ -451,7 +498,6 @@ fn on_controller_created(
 }
 
 fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
-    // 1. PermissionRequested
     let perm_inner = Rc::clone(inner);
     let perm_handler = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
@@ -476,7 +522,6 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
     // SAFETY: `webview` is live on STA and `perm_handler` is COM-refcounted.
     let _ = unsafe { webview.add_PermissionRequested(&perm_handler, &mut token) };
 
-    // 2. NavigationStarting
     let nav_start_inner = Rc::clone(inner);
     let nav_start = NavigationStartingEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
@@ -506,15 +551,12 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         }
         Ok(())
     }));
-    // SAFETY: `webview` is live on STA and `nav_start` is COM-refcounted.
     let _ = unsafe { webview.add_NavigationStarting(&nav_start, &mut token) };
 
-    // 3. SourceChanged
     let source_inner = Rc::clone(inner);
     let source_handler = SourceChangedEventHandler::create(Box::new(move |sender, _| {
         if let Some(sender) = sender {
             let mut raw = PWSTR::null();
-            // SAFETY: `sender.Source` allocates a CoTaskMem PWSTR freed by `take_pwstr`.
             if unsafe { sender.Source(&mut raw) }.is_ok() {
                 let uri = take_pwstr(raw);
                 if let Ok(mut guard) = source_inner.try_borrow_mut()
@@ -526,16 +568,13 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         }
         Ok(())
     }));
-    // SAFETY: `webview` is live on STA and `source_handler` is COM-refcounted.
     let _ = unsafe { webview.add_SourceChanged(&source_handler, &mut token) };
 
-    // 4. NavigationCompleted
     let nav_done_inner = Rc::clone(inner);
     let nav_done = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
         let success = args
             .and_then(|a| {
                 let mut ok = windows_core::BOOL(0);
-                // SAFETY: `a` is a valid event args COM pointer for this callback.
                 unsafe { a.IsSuccess(&mut ok) }.ok().map(|()| ok.as_bool())
             })
             .unwrap_or(false);
@@ -553,10 +592,8 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         }
         Ok(())
     }));
-    // SAFETY: `webview` is live on STA and `nav_done` is COM-refcounted.
     let _ = unsafe { webview.add_NavigationCompleted(&nav_done, &mut token) };
 
-    // 5. HistoryChanged
     let history_inner = Rc::clone(inner);
     let history_handler = HistoryChangedEventHandler::create(Box::new(move |sender, _| {
         if let Some(sender) = sender {
@@ -572,15 +609,11 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         }
         Ok(())
     }));
-    // SAFETY: `webview` is live on STA and `history_handler` is COM-refcounted.
     let _ = unsafe { webview.add_HistoryChanged(&history_handler, &mut token) };
 
-    // 6. NewWindowRequested: keep navigation bounded, block restricted/private preview popups,
-    // and only forward user-initiated HTTP(S) popups from unrestricted views.
     let popup_inner = Rc::clone(inner);
     let popup_handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
-            // SAFETY: `args` is live for the duration of the callback; no borrow held.
             let _ = unsafe { args.SetHandled(true) };
             let (disposed, restricted) = popup_inner
                 .try_borrow()
@@ -610,11 +643,8 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
         }
         Ok(())
     }));
-    // SAFETY: `webview` is live on STA and `popup_handler` is COM-refcounted.
     let _ = unsafe { webview.add_NewWindowRequested(&popup_handler, &mut token) };
 
-    // 7. DownloadStarting: deny all downloads from restricted/remote views and enforce Tauri's
-    // scheme allowlist (`http(s)`, same-origin `blob:`, `data:`) on unrestricted views.
     if let Ok(webview4) = webview.cast::<ICoreWebView2_4>() {
         let dl_inner = Rc::clone(inner);
         let dl_handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
@@ -626,7 +656,6 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                 let allowed = if disposed || restricted {
                     false
                 } else {
-                    // SAFETY: `args` and `DownloadOperation` are valid COM pointers for this callback; no borrow held.
                     let uri = unsafe { args.DownloadOperation() }.ok().and_then(|op| {
                         let mut raw = PWSTR::null();
                         unsafe { op.Uri(&mut raw) }.ok().map(|()| take_pwstr(raw))
@@ -635,14 +664,12 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                         .is_some_and(|u| download_url_allowed(u, restricted, origin.as_deref()))
                 };
                 if !allowed {
-                    // SAFETY: `args` is live for the duration of this callback; no borrow held.
                     let _ = unsafe { args.SetCancel(true) };
                     let _ = unsafe { args.SetHandled(true) };
                 }
             }
             Ok(())
         }));
-        // SAFETY: `webview4` is live on STA and `dl_handler` is COM-refcounted.
         let _ = unsafe { webview4.add_DownloadStarting(&dl_handler, &mut token) };
     }
 }
@@ -659,6 +686,10 @@ fn read_history_flags(webview: &ICoreWebView2) -> (bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_SCROLLBAR_STYLE, ICoreWebView2EnvironmentOptions2,
+        ICoreWebView2EnvironmentOptions6, ICoreWebView2EnvironmentOptions8,
+    };
 
     #[test]
     fn permission_state_matches_tauri_policy() {
@@ -672,5 +703,37 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn webview2_environment_options_match_tauri_for_concurrent_shared_v1_coexistence() {
+        let opts: ICoreWebView2EnvironmentOptions = build_environment_options().into();
+        let mut raw_args = PWSTR::null();
+        // SAFETY: `opts` is a locally constructed COM options object.
+        unsafe { opts.AdditionalBrowserArguments(&mut raw_args) }.unwrap();
+        assert_eq!(take_pwstr(raw_args), TAURI_SHARED_BROWSER_ARGS);
+
+        let mut raw_lang = PWSTR::null();
+        unsafe { opts.Language(&mut raw_lang) }.unwrap();
+        assert_eq!(take_pwstr(raw_lang), system_ui_language());
+
+        let mut sso = windows_core::BOOL(1);
+        unsafe { opts.AllowSingleSignOnUsingOSPrimaryAccount(&mut sso) }.unwrap();
+        assert!(!sso.as_bool());
+
+        let opts2: ICoreWebView2EnvironmentOptions2 = opts.cast().unwrap();
+        let mut exclusive = windows_core::BOOL(1);
+        unsafe { opts2.ExclusiveUserDataFolderAccess(&mut exclusive) }.unwrap();
+        assert!(!exclusive.as_bool());
+
+        let opts6: ICoreWebView2EnvironmentOptions6 = opts.cast().unwrap();
+        let mut extensions = windows_core::BOOL(1);
+        unsafe { opts6.AreBrowserExtensionsEnabled(&mut extensions) }.unwrap();
+        assert!(!extensions.as_bool());
+
+        let opts8: ICoreWebView2EnvironmentOptions8 = opts.cast().unwrap();
+        let mut scrollbar = COREWEBVIEW2_SCROLLBAR_STYLE(99);
+        unsafe { opts8.ScrollBarStyle(&mut scrollbar) }.unwrap();
+        assert_eq!(scrollbar, COREWEBVIEW2_SCROLLBAR_STYLE_DEFAULT);
     }
 }

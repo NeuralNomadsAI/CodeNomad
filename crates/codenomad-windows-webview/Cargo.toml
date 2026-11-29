@@ -6,9 +6,4 @@ license.workspace = true
 publish = false
 
 [dependencies]
-sha2 = "=0.10.9"
-
-[target.'cfg(windows)'.dependencies]
-webview2-com = "0.39"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
-windows-core = "0.62.2"
+codenomad-desktop-webview = { path = "../codenomad-desktop-webview" }
