@@ -327,7 +327,10 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn stage_update_feed(&mut self, feed: &'static str) {
-        if self.can_retry() && !self.update_feed_pending() && matches!(feed, "stable" | "preview") {
+        if self.can_retry()
+            && !self.update_feed_pending()
+            && matches!(feed, "stable" | "preview" | "alpha")
+        {
             if self.server.read_failed()
                 || (!self.server.transport_revalidated() && !self.server.refreshing())
             {

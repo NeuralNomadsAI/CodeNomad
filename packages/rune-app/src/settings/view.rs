@@ -433,6 +433,8 @@ impl Window {
         if let Some(request) = &self.close_request {
             request.close_main_after.set(false);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::platform::updater::cancel_pending_install();
     }
 
     pub(super) fn sync_close_guard(&self, prefs: &Preferences) {

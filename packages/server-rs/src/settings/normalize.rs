@@ -9,7 +9,7 @@ pub(super) fn normalize_server(mut server: Doc) -> Doc {
         let valid = canonical.filter(|s| ["DEBUG", "INFO", "WARN", "ERROR"].contains(&s.as_str()));
         server.insert("logLevel".into(), json!(valid.unwrap_or_else(|| "DEBUG".into())));
     }
-    if server.get("updateFeed").is_some_and(|feed| feed != "stable" && feed != "preview") {
+    if server.get("updateFeed").is_some_and(|feed| feed != "stable" && feed != "preview" && feed != "alpha") {
         server.remove("updateFeed");
     }
     if server.get("opencodeBinary").is_some_and(|binary| binary == "opencode") {

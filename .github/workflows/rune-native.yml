@@ -3,7 +3,7 @@ name: Rune native and web foundations
 on:
   workflow_dispatch:
   pull_request:
-    branches: [feat/rust-server]
+    branches: [rust]
     paths:
       - 'Cargo.*'
       - 'packages/rune-app/**'
@@ -17,16 +17,17 @@ on:
       - 'packages/ui/src/**'
       - 'packages/ui/tests/**'
       - '.github/workflows/rune-native.yml'
+      - '.github/workflows/rune-alpha-release.yml'
       - 'package*.json'
   push:
-    branches: [feat/rust-server, 'rune/*']
+    branches: [rust, 'rune/*']
 
 permissions:
   contents: read
 
 concurrency:
   group: rune-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/feat/rust-server' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/rust' }}
 
 jobs:
   headless:
@@ -98,11 +99,11 @@ jobs:
       - name: Check Rust formatting, lints and style policy
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |
-          cargo fmt -p codenomad-rune-app -p codenomad-client -p rune-theme-codenomad -p codenomad-host-process -p rune-style-policy -p codenomad-windows-notifications -p codenomad-windows-install -p codenomad-rune-setup -- --check
+          cargo fmt --all -- --check
           cargo fmt --manifest-path packages/server-rs/Cargo.toml -- --check
-          cargo clippy --locked -p codenomad-client -p codenomad-rune-app -p codenomad-windows-install -p codenomad-rune-setup -- -D clippy::correctness -D clippy::suspicious
-          cargo clippy --locked --manifest-path packages/server-rs/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
-          cargo run --locked -p rune-style-policy -- packages/rune-app/src
+          cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious
+          cargo clippy --locked --manifest-path packages/server-rs/Cargo.toml --bins -- -D clippy::correctness -D clippy::suspicious
+          cargo run --locked -p rune-style-policy
       - name: Run Rust workspace tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |
@@ -124,6 +125,7 @@ jobs:
         run: |
           cargo build --locked --target wasm32-unknown-unknown -p codenomad-client -p rune-theme-codenomad
           cargo build --locked --target wasm32-unknown-unknown -p codenomad-rune-app --bin codenomad-rune
+          cargo build --locked --target wasm32-unknown-unknown --release --no-default-features -p codenomad-rune-app
       - name: Run Rust server unit tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |

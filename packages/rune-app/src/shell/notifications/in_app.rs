@@ -24,7 +24,7 @@ enum BubbleDeadline {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RecordAction {
-    OpenUpdate { url: String },
+    OpenUpdate { version: String, url: String },
 }
 
 struct Record {
@@ -572,18 +572,27 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     }
 }
 
-fn update_action_label() -> &'static str {
+fn update_action_label(s: &State, version: &str) -> &'static str {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        if s.screen
+            .launcher()
+            .and_then(|l| l.desktop_update_offer.as_ref())
+            .is_some_and(|offer| offer.version == version && offer.installable.is_some())
+            && crate::platform::updater::in_place_ready()
+        {
+            return t("releases.desktop.install");
+        }
         t("releases.upgradeRequired.action.getUpdate")
     }
     #[cfg(target_arch = "wasm32")]
     {
+        let _ = (s, version);
         t("releases.devUpdateAvailable.action")
     }
 }
 
-fn open_update_url(s: &mut State, id: u64, url: &str, tx: &mut Tx) {
+fn open_update_url(s: &mut State, id: u64, version: &str, url: &str, tx: &mut Tx) {
     if s.notifications.in_app.opened {
         close(s, tx);
     }
@@ -592,6 +601,12 @@ fn open_update_url(s: &mut State, id: u64, url: &str, tx: &mut Tx) {
         .in_app
         .bubbles
         .retain(|(record, _)| record.id != id);
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::launcher::start_desktop_update_install_for_version(s, Some(version)) {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = version;
     let _ = tx.open_url_then(url, |s: &mut State, result, _| {
         if result.is_err() {
             crate::settings::open_preferences(s);
@@ -611,12 +626,13 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
         )
     };
     let action = match &record.action {
-        Some(RecordAction::OpenUpdate { url }) => {
+        Some(RecordAction::OpenUpdate { version, url }) => {
+            let version = version.clone();
             let url = url.clone();
             Some(theme::HistoryAction {
-                label: update_action_label(),
+                label: update_action_label(s, &version),
                 invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
-                    open_update_url(s, id, &url, tx);
+                    open_update_url(s, id, &version, &url, tx);
                 }),
             })
         }
@@ -678,12 +694,17 @@ fn bubble_card(s: &State, record: &Record, height: f32) -> El {
     let id = record.id;
     let title = theme::title(&record.title);
     let mut toolbar = layout::action_row();
-    if let Some(RecordAction::OpenUpdate { url }) = &record.action {
+    if let Some(RecordAction::OpenUpdate { version, url }) = &record.action {
+        let version = version.clone();
         let url = url.clone();
         toolbar = toolbar.child(
-            layout::button_tx(update_action_label(), false, move |s: &mut State, tx| {
-                open_update_url(s, id, &url, tx);
-            })
+            layout::button_tx(
+                update_action_label(s, &version),
+                false,
+                move |s: &mut State, tx| {
+                    open_update_url(s, id, &version, &url, tx);
+                },
+            )
             .tab_index(if skip_tab { -1 } else { 0 }),
         );
     } else if let Some(target) = record

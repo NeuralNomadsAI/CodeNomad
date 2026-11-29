@@ -111,11 +111,23 @@ impl VersionMeta {
         };
         let ui_source = non_empty(&value["ui"]["source"])
             .filter(|source| !source.eq_ignore_ascii_case("missing"));
-        // `/api/meta` reports original Tauri CodeNomad GitHub releases (`update`, `latestRelease`);
-        // ignore them in Rune until `platform::updater` (`latest-rune.json`) is wired.
-        let update = None;
         let update_feed = non_empty(&value["updateFeed"]);
-        let update_pending = false;
+        // Legacy `/api/meta` preview offers target Tauri (`latest.json`); desktop Rune
+        // verifies `latest-rune.json` directly via `platform::updater`. Accept `channel: "alpha"`
+        // offers from `/api/meta` (Rune-only) and keep startup retry active for preview/alpha.
+        let update = (value["update"]["channel"].as_str() == Some("alpha"))
+            .then(|| {
+                non_empty(&value["update"]["version"])
+                    .zip(
+                        non_empty(&value["update"]["url"])
+                            .and_then(|url| codenomad_client::settings::info::release_link(&url)),
+                    )
+                    .map(|(version, url)| UpdateOffer { version, url })
+            })
+            .flatten();
+        let update_pending = update_feed.as_deref().is_some_and(|feed| {
+            feed.eq_ignore_ascii_case("preview") || feed.eq_ignore_ascii_case("alpha")
+        }) && value.get("update").is_none();
         let local = value
             .get("localRequest")
             .and_then(serde_json::Value::as_bool);
@@ -181,6 +193,147 @@ fn spawn_meta_fetch(l: &mut Launcher, delay_ms: Option<u64>) {
             wake();
         }
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn trigger_desktop_update_check(s: &mut State) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    if l.desktop_update_check.is_some() || l.desktop_update_install.is_some() {
+        return;
+    }
+    let feed = l
+        .version_meta
+        .as_ref()
+        .and_then(|meta| meta.update_feed.clone());
+    l.desktop_update_feed = Some(feed.clone());
+    let generation = l.connection_generation;
+    l.desktop_update_check = Some((
+        generation,
+        crate::platform::updater::check_async(feed, l.wake.clone()),
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn start_desktop_update_install(s: &mut State) -> bool {
+    start_desktop_update_install_for_version(s, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn start_desktop_update_install_for_version(
+    s: &mut State,
+    expected_version: Option<&str>,
+) -> bool {
+    if !crate::platform::updater::in_place_ready() {
+        return false;
+    }
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    if l.desktop_update_install.is_some() {
+        return true;
+    }
+    let Some(offer) = l.desktop_update_offer.clone().filter(|offer| {
+        offer.installable.is_some()
+            && expected_version.is_none_or(|version| offer.version == version)
+    }) else {
+        return false;
+    };
+    l.desktop_update_install = Some(crate::platform::updater::install_and_restart_async(
+        offer,
+        l.wake.clone(),
+    ));
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_desktop_updates(s: &mut State, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    let mut open_fallback: Option<String> = None;
+    if let Some(l) = s.screen.launcher_mut() {
+        if let Some((generation, rx)) = &l.desktop_update_check
+            && let Ok(result) = rx.try_recv()
+        {
+            let same_gen = *generation == l.connection_generation;
+            l.desktop_update_check = None;
+            if same_gen {
+                match result {
+                    crate::platform::updater::CheckResult::Available(offer) => {
+                        let update_offer = UpdateOffer {
+                            version: offer.version.clone(),
+                            url: offer.release_url.clone(),
+                        };
+                        l.desktop_update_offer = Some(offer);
+                        if let Some(meta) = l.version_meta.as_mut() {
+                            meta.update = Some(update_offer);
+                        }
+                        changed = true;
+                    }
+                    crate::platform::updater::CheckResult::UpToDate => {
+                        l.desktop_update_offer = None;
+                        if let Some(meta) = l.version_meta.as_mut() {
+                            meta.update = None;
+                        }
+                        changed = true;
+                    }
+                    crate::platform::updater::CheckResult::Busy
+                    | crate::platform::updater::CheckResult::Failed(_) => {}
+                }
+            }
+        }
+        if let Some(rx) = &l.desktop_update_install {
+            loop {
+                match rx.try_recv() {
+                    Ok(crate::platform::updater::InstallProgress::Downloading)
+                    | Ok(crate::platform::updater::InstallProgress::Restarting) => {
+                        changed = true;
+                    }
+                    Ok(crate::platform::updater::InstallProgress::Busy) => {
+                        l.desktop_update_install = None;
+                        changed = true;
+                        break;
+                    }
+                    Ok(crate::platform::updater::InstallProgress::Failed {
+                        release_url, ..
+                    }) => {
+                        l.desktop_update_install = None;
+                        if !release_url.is_empty() {
+                            open_fallback = Some(release_url);
+                        }
+                        changed = true;
+                        break;
+                    }
+                    Err(_) if rx.is_closed() => {
+                        l.desktop_update_install = None;
+                        changed = true;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if !cfg!(test)
+            && !rune_theme_codenomad::shell::is_headless()
+            && l.desktop_update_check.is_none()
+            && l.desktop_update_install.is_none()
+            && let Some(meta) = l.version_meta.as_ref()
+        {
+            let desired_feed = meta.update_feed.clone();
+            if l.desktop_update_feed.as_ref() != Some(&desired_feed) {
+                l.desktop_update_feed = Some(desired_feed.clone());
+                let generation = l.connection_generation;
+                l.desktop_update_check = Some((
+                    generation,
+                    crate::platform::updater::check_async(desired_feed, l.wake.clone()),
+                ));
+            }
+        }
+    }
+    if let Some(url) = open_fallback {
+        let _ = tx.open_url_then(&url, |_: &mut State, _, _| {});
+    }
+    changed
 }
 
 pub struct Launcher {
@@ -264,6 +417,14 @@ pub struct Launcher {
     pub(crate) version_meta: Option<VersionMeta>,
     meta_flight: Option<(u64, Sender<()>, Receiver<Option<VersionMeta>>)>,
     meta_retry_count: u8,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_update_check: Option<(u64, Receiver<crate::platform::updater::CheckResult>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_update_install: Option<Receiver<crate::platform::updater::InstallProgress>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) desktop_update_offer: Option<crate::platform::updater::VerifiedOffer>,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_update_feed: Option<Option<String>>,
     pub(crate) github_stars: github_stars::GithubStars,
     pub(crate) server_add: server_add::ServerAddState,
     folders: folders::Browser,
@@ -534,6 +695,14 @@ impl Launcher {
             version_meta: None,
             meta_flight: None,
             meta_retry_count: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_update_check: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_update_install: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_update_offer: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_update_feed: None,
             github_stars: github_stars::GithubStars::idle(),
             server_add: server_add::ServerAddState::default(),
             folders: Default::default(),
@@ -1357,6 +1526,19 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     None
                 };
                 if l.version_meta.as_ref() != Some(&next) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut next = next;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if next.update.is_none()
+                        && let Some(offer) = l.desktop_update_offer.as_ref()
+                        && next.update_feed.as_deref().map(str::to_ascii_lowercase)
+                            == Some(offer.feed.as_str().to_owned())
+                    {
+                        next.update = Some(UpdateOffer {
+                            version: offer.version.clone(),
+                            url: offer.release_url.clone(),
+                        });
+                    }
                     l.version_meta = Some(next);
                     relayed = true;
                 }
@@ -1371,6 +1553,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 spawn_meta_fetch(l, Some(META_REFRESH_INTERVAL_MS));
             }
         }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if poll_desktop_updates(s, tx) {
+        relayed = true;
     }
     let blocked = !can_change_session(s)
         || s.screen
@@ -2083,6 +2269,12 @@ fn apply_connected(
         l.version_meta = None;
         l.meta_flight = None;
         l.meta_retry_count = 0;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            l.desktop_update_check = None;
+            l.desktop_update_offer = None;
+            l.desktop_update_feed = None;
+        }
         l.server_add.reset();
         l.clone.reset_for_connection_change();
         l.disconnected.clear();

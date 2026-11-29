@@ -264,19 +264,36 @@ pub fn view(s: &State) -> El {
                 "releases.devUpdateAvailable.message",
                 &[("version", offer.version.as_str())],
             );
-            let on_open = screen::action_tx(&scope, move |_, tx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let action_label = if crate::platform::updater::in_place_ready()
+                && l.desktop_update_offer
+                    .as_ref()
+                    .is_some_and(|checked| checked.installable.is_some())
+            {
+                t("releases.desktop.install")
+            } else {
+                t("releases.devUpdateAvailable.action")
+            };
+            #[cfg(target_arch = "wasm32")]
+            let action_label = t("releases.devUpdateAvailable.action");
+            let on_open = screen::action_tx(&scope, move |s: &mut State, tx| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if crate::launcher::start_desktop_update_install(s) {
+                    return;
+                }
+                let _ = s;
                 let _ = tx.open_url_then(&url, |_: &mut State, _, _| {});
             });
-            (tooltip, on_open)
+            (action_label, tooltip, on_open)
         });
         if label.is_none() && release.is_none() {
             return None;
         }
         Some(match release {
-            Some((tooltip, on_open)) => theme::version_pill(
+            Some((action_label, tooltip, on_open)) => theme::version_pill(
                 label.as_deref(),
                 Some(theme::VersionReleaseLink {
-                    label: t("releases.devUpdateAvailable.action"),
+                    label: action_label,
                     tooltip: &tooltip,
                     on_open: Box::new(on_open),
                 }),

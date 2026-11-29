@@ -56,10 +56,30 @@ pub fn direction(locale: &str) -> &'static str {
 pub fn canonical_locale(locale: &str) -> &'static str {
     SOURCES[index(locale)].0
 }
+fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
+    if key != "settings.info.updates.feed.alpha" {
+        return None;
+    }
+    Some(match locale {
+        "es" => "Versiones alfa (Rune)",
+        "fr" => "Versions alpha (Rune)",
+        "ru" => "Альфа-релизы (Rune)",
+        "ja" => "アルファ版リリース (Rune)",
+        "zh-Hans" => "Alpha 测试版 (Rune)",
+        "he" => "גרסאות אלפא (Rune)",
+        "de" => "Alpha-Releases (Rune)",
+        "ne" => "अल्फा रिलिजहरू (Rune)",
+        "tr" => "Alfa sürümler (Rune)",
+        _ => "Alpha releases (Rune)",
+    })
+}
+
 pub fn message(locale: &str, key: &str) -> Option<&'static str> {
-    messages(index(locale))
+    let idx = index(locale);
+    messages(idx)
         .get(key)
         .and_then(Value::as_str)
+        .or_else(|| rune_overlay(SOURCES[idx].0, key))
         .or_else(|| messages(index("en")).get(key).and_then(Value::as_str))
 }
 /// `{word}` placeholders match the Solid catalogue; absent supplied values become empty text.
@@ -123,5 +143,22 @@ mod tests {
             format("en", "not {a-b} {value}", &[("value", "yes")]),
             "not {a-b} yes"
         );
+    }
+
+    #[test]
+    fn alpha_feed_label_is_localized_across_all_ten_locales() {
+        let en = message("en", "settings.info.updates.feed.alpha").expect("en alpha label");
+        assert_eq!(en, "Alpha releases (Rune)");
+        for &locale in SUPPORTED_LOCALES {
+            let label = message(locale, "settings.info.updates.feed.alpha")
+                .expect("alpha feed label for supported locale");
+            assert!(!label.is_empty(), "{locale} alpha label must not be empty");
+            if locale != "en" {
+                assert_ne!(
+                    label, en,
+                    "{locale} must have a localized alpha feed label instead of English fallback"
+                );
+            }
+        }
     }
 }

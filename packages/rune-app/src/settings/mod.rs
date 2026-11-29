@@ -135,6 +135,8 @@ pub(crate) use shortcuts::{
 };
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) use window::gallery;
+#[cfg(target_os = "windows")]
+pub(crate) use window::open_info;
 #[allow(unused_imports)]
 // Consumed by shell/workspace status strip in the companion shell branch.
 pub(crate) use window::open_remote;

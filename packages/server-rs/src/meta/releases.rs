@@ -69,9 +69,7 @@ impl Monitor {
             state.feed = feed;
             state.generation = state.generation.wrapping_add(1);
             state.stable_due = false;
-            if feed == "stable" {
-                state.update = Some(Value::Null);
-            }
+            state.update = if feed == "stable" { Some(Value::Null) } else { None };
             self.changed.notify_one();
         }
     }
@@ -104,8 +102,8 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
             let state = monitor.state.lock().unwrap();
             (state.feed, state.generation, state.stable_due)
         };
-        if feed == "preview" {
-            // Spawn so a mid-flight `preview -> stable` switch detaches rather than aborting:
+        if feed == "preview" || feed == "alpha" {
+            // Spawn so a mid-flight feed switch detaches rather than aborting:
             // `state.update` stays strictly fenced by `generation`/`feed`, while `latest_stable`
             // still populates from the already-started response without firing an extra request.
             let app_task = app.clone();
@@ -117,11 +115,11 @@ pub(crate) async fn run_with_base(app: Shared, shutdown: CancellationToken, url:
                 let result = tokio::select! {
                     biased;
                     _ = shutdown_task.cancelled() => return,
-                    result = latest(&client_task, url_task, &repo_task, VERSION) => result,
+                    result = latest(&client_task, url_task, &repo_task, VERSION, feed) => result,
                 };
                 if let Ok((update, stable)) = result {
                     let mut state = app_task.releases.state.lock().unwrap();
-                    if state.generation == generation && state.feed == "preview" {
+                    if state.generation == generation && state.feed == feed {
                         state.update = Some(update.unwrap_or(Value::Null));
                     }
                     if let Some(stable) = stable
@@ -300,11 +298,41 @@ async fn latest_stable_only(client: &Client, base: Url, repo: &str) -> Result<Op
     Ok(stable_from_list(list, repo))
 }
 
+pub(super) fn is_alpha(label: &str) -> bool {
+    let Some((_, rest)) = label.split_once('-') else {
+        return false;
+    };
+    let pre = rest.split_once('+').map_or(rest, |(p, _)| p);
+    let first = pre.split(['.', '-']).next().unwrap_or("");
+    first.eq_ignore_ascii_case("alpha")
+}
+
+fn has_asset(release: &Value, name: &str) -> bool {
+    release["assets"].as_array().is_some_and(|assets| assets.iter().any(|asset| asset["name"] == name))
+}
+
+fn select_latest<'a>(list: &'a [Value], feed: &str) -> Option<&'a Value> {
+    let newest_matching = |predicate: &dyn Fn(&Value) -> bool| {
+        list.iter()
+            .filter(|r| listed(r) && predicate(r))
+            .reduce(|best, r| if timestamp(r) > timestamp(best) { r } else { best })
+    };
+    match feed {
+        "alpha" => newest_matching(&|r| has_asset(r, "latest-rune.json"))
+            .or_else(|| newest_matching(&|r| has_asset(r, "latest.json"))),
+        "preview" => {
+            newest_matching(&|r| !is_alpha(tag(r)) && (has_asset(r, "latest.json") || has_asset(r, "latest-rune.json")))
+        }
+        _ => None,
+    }
+}
+
 async fn latest(
     client: &Client,
     mut base: Url,
     repo: &str,
     installed: &str,
+    feed: &str,
 ) -> Result<(Option<Value>, Option<(String, String)>), ()> {
     let origin = base.clone();
     base.path_segments_mut().map_err(|_| ())?.clear().push("repos").extend(repo.split('/')).push("releases");
@@ -316,16 +344,7 @@ async fn latest(
     if stable.is_none() && crate::bench::releases_fixture().is_none() {
         stable = latest_stable_endpoint(client, origin, repo).await.ok().flatten();
     }
-    let Some(latest) = list
-        .iter()
-        .filter(|r| {
-            listed(r)
-                && r["assets"]
-                    .as_array()
-                    .is_some_and(|assets| assets.iter().any(|asset| asset["name"] == "latest.json"))
-        })
-        .reduce(|best, r| if timestamp(r) > timestamp(best) { r } else { best })
-    else {
+    let Some(latest) = select_latest(list, feed) else {
         return Ok((None, stable));
     };
     let current = version(installed);
@@ -347,9 +366,16 @@ async fn latest(
     if !known.map_or_else(|| compare_versions(newest, installed).is_gt(), |known| timestamp(latest) > known) {
         return Ok((None, stable));
     }
+    let channel = if is_alpha(newest_tag) {
+        "alpha"
+    } else if latest["prerelease"] == true {
+        "preview"
+    } else {
+        "stable"
+    };
     let mut offer = json!({"version": newest, "tag": newest_tag,
         "url": latest.get("html_url").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!(release_url(repo, latest, newest_tag))),
-        "channel": if latest["prerelease"] == true { "preview" } else { "stable" }});
+        "channel": channel});
     if let Some(date) = latest.get("published_at").filter(|v| !v.is_null()).or_else(|| latest.get("created_at")) {
         offer["publishedAt"] = date.clone();
     }
@@ -361,13 +387,129 @@ async fn latest(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
     #[test]
     fn fallback_version_order_matches_collated_prereleases() {
-        use super::compare_versions;
         assert!(compare_versions("v1.2.3-dev-éclair", "1.2.3-dev-z").is_lt());
         assert!(compare_versions("1.2.3-dev-1-next", "1.2.3-dev-1+local").is_lt());
         assert!(compare_versions("1.2.3-dev-10", "1.2.3-dev-2").is_lt());
         assert!(compare_versions("1.2.3", "1.2.3-dev-local").is_gt());
         assert!(compare_versions("1.2.4-dev-local", "1.2.3").is_gt());
+    }
+
+    #[test]
+    fn alpha_and_preview_selection_never_leaks_alpha_into_preview() {
+        let releases = vec![
+            json!({
+                "tag_name": "v0.21.0-alpha-20261129-08f1a3ea",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-11-29T02:00:00Z",
+                "assets": [{"name": "latest-rune.json"}]
+            }),
+            json!({
+                "tag_name": "v0.21.0-dev-20261129-11111111",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-11-29T03:00:00Z",
+                "assets": [{"name": "latest.json"}]
+            }),
+            json!({
+                "tag_name": "v0.20.1",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-11-20T00:00:00Z",
+                "assets": [{"name": "latest.json"}, {"name": "latest-rune.json"}]
+            }),
+        ];
+        // Alpha prioritizes latest-rune.json over a newer Tauri-only latest.json dev release.
+        let alpha = select_latest(&releases, "alpha").expect("alpha release selected");
+        assert_eq!(alpha["tag_name"], "v0.21.0-alpha-20261129-08f1a3ea");
+
+        // Preview never picks an -alpha release even if it carries both manifests.
+        let preview = select_latest(&releases, "preview").expect("preview release selected");
+        assert_eq!(preview["tag_name"], "v0.21.0-dev-20261129-11111111");
+
+        // Stable is not handled by select_latest.
+        assert!(select_latest(&releases, "stable").is_none());
+
+        // When only an -alpha release exists, preview returns None.
+        let alpha_only = vec![json!({
+            "tag_name": "v0.21.0-ALPHA.1",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-11-29T02:00:00Z",
+            "assets": [{"name": "latest.json"}, {"name": "latest-rune.json"}]
+        })];
+        assert!(select_latest(&alpha_only, "preview").is_none());
+        assert_eq!(select_latest(&alpha_only, "alpha").unwrap()["tag_name"], "v0.21.0-ALPHA.1");
+    }
+
+    #[tokio::test]
+    async fn latest_reports_alpha_channel_and_excludes_alpha_on_preview() {
+        let payload = json!([
+            {
+                "tag_name": "v9.0.0-alpha-20261129-08f1a3ea",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-11-29T02:00:00Z",
+                "html_url": "https://example.invalid/alpha",
+                "assets": [{"name": "latest-rune.json"}]
+            },
+            {
+                "tag_name": "v8.9.0-dev-20261128-aaaaaaaa",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-11-28T01:00:00Z",
+                "html_url": "https://example.invalid/dev",
+                "assets": [{"name": "latest.json"}]
+            },
+            {
+                "tag_name": "v8.0.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-11-20T00:00:00Z",
+                "html_url": "https://example.invalid/stable",
+                "assets": [{"name": "latest.json"}]
+            }
+        ])
+        .to_string();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if head.contains("/releases?per_page=30 ") {
+                    ("200 OK", payload.as_str())
+                } else {
+                    ("404 Not Found", "{}")
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let base = Url::parse(&origin).unwrap();
+
+        let (alpha_offer, stable) =
+            latest(&client, base.clone(), "NeuralNomadsAI/CodeNomad", "8.0.0", "alpha").await.unwrap();
+        let alpha_offer = alpha_offer.expect("alpha offer expected");
+        assert_eq!(alpha_offer["channel"], "alpha");
+        assert_eq!(alpha_offer["version"], "9.0.0-alpha-20261129-08f1a3ea");
+        assert_eq!(stable.as_ref().map(|(v, _)| v.as_str()), Some("8.0.0"));
+
+        let (preview_offer, _) = latest(&client, base, "NeuralNomadsAI/CodeNomad", "8.0.0", "preview").await.unwrap();
+        let preview_offer = preview_offer.expect("preview offer expected");
+        assert_eq!(preview_offer["channel"], "preview");
+        assert_eq!(preview_offer["version"], "8.9.0-dev-20261128-aaaaaaaa");
+
+        server.abort();
     }
 }

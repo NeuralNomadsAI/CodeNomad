@@ -65,6 +65,11 @@ pub(crate) fn open_sidecars(s: &mut State) {
     web::open_sidecars(s);
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn open_info(s: &mut State) {
+    open_window(s, Some(Section::Info));
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
     let host = &s.settings;

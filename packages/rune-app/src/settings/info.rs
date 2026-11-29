@@ -15,7 +15,17 @@ use std::{cell::RefCell, rc::Rc};
 
 mod diagnostics;
 
-const FEEDS: [&str; 2] = ["stable", "preview"];
+const FEEDS: [&str; 3] = ["stable", "preview", "alpha"];
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DesktopUpdateStatus {
+    Checking,
+    Downloading,
+    Restarting,
+    Busy,
+    Failed { release_url: String },
+}
 
 #[derive(Default)]
 pub(super) struct Info {
@@ -29,6 +39,20 @@ pub(super) struct Info {
     support_open: ExternalLink,
     release_open: ExternalLink,
     diagnostics: diagnostics::Diagnostics,
+    #[cfg(not(target_arch = "wasm32"))]
+    updater_check: Option<Receiver<platform::updater::CheckResult>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    updater_install: Option<Receiver<platform::updater::InstallProgress>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    updater_offer: Option<platform::updater::VerifiedOffer>,
+    #[cfg(not(target_arch = "wasm32"))]
+    updater_status: Option<DesktopUpdateStatus>,
+    #[cfg(not(target_arch = "wasm32"))]
+    updater_checked_feed: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    updater_trigger: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    install_requested: bool,
     #[cfg(target_arch = "wasm32")]
     announced: [Option<&'static str>; 4],
 }
@@ -127,6 +151,118 @@ impl Info {
             });
             changed = true;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            changed |= self.poll_desktop_updater(wake);
+        }
+        changed
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_desktop_updater(&mut self, wake: &Waker) -> bool {
+        let mut changed = false;
+        if let Some(rx) = &self.updater_check {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.updater_check = None;
+                    match result {
+                        platform::updater::CheckResult::UpToDate => {
+                            self.updater_offer = None;
+                            self.updater_status = None;
+                        }
+                        platform::updater::CheckResult::Available(offer) => {
+                            self.updater_offer = Some(offer);
+                            self.updater_status = None;
+                        }
+                        platform::updater::CheckResult::Busy => {
+                            self.updater_status = Some(DesktopUpdateStatus::Busy);
+                        }
+                        platform::updater::CheckResult::Failed(_) => {
+                            let saved = self
+                                .value
+                                .as_ref()
+                                .and_then(|v| value_text(&v["updateFeed"]));
+                            self.updater_status = Some(DesktopUpdateStatus::Failed {
+                                release_url: platform::updater::release_fallback_url(saved),
+                            });
+                        }
+                    }
+                    changed = true;
+                }
+                Err(_) if rx.is_closed() => {
+                    self.updater_check = None;
+                    self.updater_status = None;
+                    changed = true;
+                }
+                Err(_) => {}
+            }
+        }
+        if let Some(rx) = &self.updater_install {
+            loop {
+                match rx.try_recv() {
+                    Ok(platform::updater::InstallProgress::Downloading) => {
+                        self.updater_status = Some(DesktopUpdateStatus::Downloading);
+                        changed = true;
+                    }
+                    Ok(platform::updater::InstallProgress::Restarting) => {
+                        self.updater_status = Some(DesktopUpdateStatus::Restarting);
+                        changed = true;
+                    }
+                    Ok(platform::updater::InstallProgress::Busy) => {
+                        self.updater_install = None;
+                        self.updater_status = Some(DesktopUpdateStatus::Busy);
+                        changed = true;
+                        break;
+                    }
+                    Ok(platform::updater::InstallProgress::Failed { release_url, .. }) => {
+                        self.updater_install = None;
+                        self.updater_status = Some(DesktopUpdateStatus::Failed { release_url });
+                        changed = true;
+                        break;
+                    }
+                    Err(_) if rx.is_closed() => {
+                        self.updater_install = None;
+                        if matches!(self.updater_status, Some(DesktopUpdateStatus::Restarting))
+                            && !platform::updater::has_pending_install()
+                        {
+                            self.updater_status = None;
+                        }
+                        changed = true;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if std::mem::take(&mut self.install_requested)
+            && self.updater_install.is_none()
+            && self.updater_check.is_none()
+            && let Some(offer) = self.updater_offer.clone()
+            && offer.installable.is_some()
+            && platform::updater::in_place_ready()
+        {
+            self.updater_status = Some(DesktopUpdateStatus::Downloading);
+            self.updater_install = Some(platform::updater::install_and_restart_async(
+                offer,
+                wake.clone(),
+            ));
+            changed = true;
+        }
+        if !cfg!(test)
+            && !rune_theme_codenomad::shell::is_headless()
+            && self.updater_install.is_none()
+            && self.updater_check.is_none()
+            && let Some(meta) = self.value.as_ref()
+        {
+            let feed = value_text(&meta["updateFeed"]).map(str::to_owned);
+            let feed_changed = self.updater_checked_feed.as_deref() != feed.as_deref();
+            if std::mem::take(&mut self.updater_trigger) || feed_changed {
+                self.updater_checked_feed = feed.clone();
+                self.updater_status = Some(DesktopUpdateStatus::Checking);
+                self.updater_check = Some(platform::updater::check_async(feed, wake.clone()));
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -169,8 +305,36 @@ impl Info {
         let prefs = shared.borrow();
         let value = self.current(&prefs).unwrap_or(&Value::Null);
         let feed = FEEDS.iter().position(|feed| value["updateFeed"] == *feed);
-        let busy = self.flight.is_some() || prefs.update_feed_pending();
-        let (latest, _link) = release_offer(value);
+        #[cfg(not(target_arch = "wasm32"))]
+        let updater_busy = self.updater_check.is_some() || self.updater_install.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let updater_busy = false;
+        let busy = self.flight.is_some() || prefs.update_feed_pending() || updater_busy;
+        let (meta_latest, meta_link) = release_offer(value);
+        #[cfg(not(target_arch = "wasm32"))]
+        let latest = self
+            .updater_offer
+            .as_ref()
+            .map(|offer| offer.version.as_str())
+            .or(meta_latest);
+        #[cfg(target_arch = "wasm32")]
+        let latest = meta_latest;
+        #[cfg(not(target_arch = "wasm32"))]
+        let download_link = self
+            .updater_offer
+            .as_ref()
+            .map(|offer| offer.release_url.clone())
+            .or(meta_link);
+        #[cfg(target_arch = "wasm32")]
+        let download_link = meta_link;
+        #[cfg(not(target_arch = "wasm32"))]
+        let can_install = self
+            .updater_offer
+            .as_ref()
+            .is_some_and(|offer| offer.installable.is_some())
+            && platform::updater::in_place_ready();
+        #[cfg(target_arch = "wasm32")]
+        let can_install = false;
         let version =
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
         let ui = value_text(&value["ui"]["version"]).filter(|ui| Some(*ui) != version);
@@ -192,24 +356,94 @@ impl Info {
         let about = card("settings.section.info.title").child(chrome::divided_rows(about_rows));
 
         let update = shared.clone();
-        // Rune does not surface `/api/meta` Tauri release downloads; once `platform::updater`
-        // (`latest-rune.json`) is wired, mount the Rune update action ahead of Refresh here.
-        let update_actions = layout::action_row().child(layout::button(
+        let mut update_actions = layout::action_row();
+        let mut has_download_button = false;
+        if can_install {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                update_actions = update_actions.child(layout::button(
+                    t("releases.desktop.install"),
+                    busy,
+                    move |s: &mut S| {
+                        if let Some(info) = access(s) {
+                            info.install_requested = true;
+                            info.release_open.clear();
+                        }
+                    },
+                ));
+            }
+        } else if let Some(url) = download_link {
+            has_download_button = true;
+            update_actions = update_actions.child(layout::button_tx(
+                t("settings.info.updates.download"),
+                busy,
+                move |s: &mut S, tx| {
+                    if let Some(info) = access(s) {
+                        info.release_open
+                            .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
+                    }
+                },
+            ));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = has_download_button;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !has_download_button
+            && let Some(DesktopUpdateStatus::Failed { release_url }) = &self.updater_status
+            && !release_url.is_empty()
+        {
+            let fallback_url = release_url.clone();
+            update_actions = update_actions.child(layout::button_tx(
+                t("settings.info.updates.download"),
+                busy,
+                move |s: &mut S, tx| {
+                    if let Some(info) = access(s) {
+                        info.release_open.open(&fallback_url, tx, move |s| {
+                            access(s).map(|i| &mut i.release_open)
+                        });
+                    }
+                },
+            ));
+        }
+        update_actions = update_actions.child(layout::button(
             t("settings.info.updates.refresh"),
             busy || !prefs.can_retry(),
             move |s: &mut S| {
                 if let Some(info) = access(s) {
                     info.refresh = true;
                     info.release_open.clear();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        info.updater_trigger = true;
+                    }
                 }
             },
         ));
+        #[cfg(not(target_arch = "wasm32"))]
+        let desktop_notice = self.updater_status.as_ref().map(|status| match status {
+            DesktopUpdateStatus::Checking => {
+                text(t("releases.desktop.checking")).role("status").wrap()
+            }
+            DesktopUpdateStatus::Downloading => text(t("releases.desktop.downloading"))
+                .role("status")
+                .wrap(),
+            DesktopUpdateStatus::Restarting => {
+                text(t("releases.desktop.restarting")).role("status").wrap()
+            }
+            DesktopUpdateStatus::Busy => text(t("releases.desktop.busy")).role("status").wrap(),
+            DesktopUpdateStatus::Failed { .. } => {
+                text(t("releases.desktop.failed")).role("alert").wrap()
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        let desktop_notice: Option<El> = None;
         let updates = card("settings.info.updates.title")
             .child(chrome::divided_rows([row(
                 "settings.info.updates.latest",
                 latest,
             )]))
             .child(update_actions)
+            .children(desktop_notice)
             .children(
                 self.release_open
                     .failed()
@@ -219,6 +453,7 @@ impl Info {
                 let feed_labels = [
                     t("settings.info.updates.feed.stable"),
                     t("settings.info.updates.feed.preview"),
+                    t("settings.info.updates.feed.alpha"),
                 ];
                 let feed_disabled = busy || self.failed;
                 let feed_info = chrome::info_link(
@@ -344,26 +579,65 @@ fn value_text(value: &Value) -> Option<&str> {
     })
 }
 
-fn release_offer(_meta: &Value) -> (Option<&str>, Option<String>) {
-    // Rune does not publish a dedicated `latest-rune.json` feed yet; `/api/meta` reports
-    // original Tauri CodeNomad GitHub releases (`update`, `support.latestServerVersion`,
-    // `latestRelease`), which must never be shown or offered in Rune `0.1.x`.
-    // Upgrade path: wire `platform::updater` to a published Rune feed and read from it here.
+fn release_offer(meta: &Value) -> (Option<&str>, Option<String>) {
+    use codenomad_client::settings::info::release_link;
+    let feed = value_text(&meta["updateFeed"]);
+    // Never fall back to `support.latestServerVersion` on `preview` or `alpha` feeds.
+    if matches!(feed, Some("preview" | "alpha")) {
+        // Legacy `/api/meta` preview offers target Tauri (`latest.json`); only `channel: "alpha"`
+        // identifies a Rune-specific `/api/meta` offer when desktop `platform::updater` is absent.
+        if value_text(&meta["update"]["channel"]) == Some("alpha") {
+            let latest = value_text(&meta["update"]["version"]);
+            let url = value_text(&meta["update"]["url"]).and_then(release_link);
+            return (latest, url);
+        }
+        return (None, None);
+    }
+    // On `stable`, Rune desktop checks `latest-rune.json` via `platform::updater` so legacy
+    // Tauri `support.latestServerVersion` releases never leak into Rune.
     (None, None)
 }
 
 #[test]
-fn tauri_meta_release_offer_is_ignored_until_rune_feed_is_wired() {
+fn release_offer_handles_alpha_and_blocks_tauri_preview_and_support_fallback() {
     let url =
         "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-20261129-fe2abf08";
-    let meta = serde_json::json!({
+    let tauri_preview = serde_json::json!({
         "updateFeed": "preview",
         "serverVersion": "0.1.0",
         "update": { "version": "1.2.0-dev-20261129-fe2abf08", "url": url },
         "latestRelease": { "version": "1.2.0-dev-20261129-fe2abf08", "url": url },
         "support": { "latestServerVersion": "1.2.0", "latestServerUrl": url },
     });
-    assert_eq!(release_offer(&meta), (None, None));
+    assert_eq!(release_offer(&tauri_preview), (None, None));
+
+    let alpha_url =
+        "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v0.22.0-alpha-20261129-08f1a3ea";
+    let alpha_offer = serde_json::json!({
+        "updateFeed": "alpha",
+        "serverVersion": "0.21.0",
+        "update": {
+            "version": "0.22.0-alpha-20261129-08f1a3ea",
+            "channel": "alpha",
+            "url": alpha_url
+        },
+        "support": { "latestServerVersion": "1.2.0", "latestServerUrl": url },
+    });
+    assert_eq!(
+        release_offer(&alpha_offer),
+        (
+            Some("0.22.0-alpha-20261129-08f1a3ea"),
+            Some(alpha_url.to_owned())
+        )
+    );
+
+    let alpha_no_update = serde_json::json!({
+        "updateFeed": "alpha",
+        "serverVersion": "0.21.0",
+        "update": null,
+        "support": { "latestServerVersion": "1.2.0", "latestServerUrl": url },
+    });
+    assert_eq!(release_offer(&alpha_no_update), (None, None));
 }
 
 fn connectivity(value: &Value) -> El {

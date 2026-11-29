@@ -258,7 +258,10 @@ fn poll_app_update(s: &mut State) {
         &body,
         Variant::Info,
         None,
-        Some(RecordAction::OpenUpdate { url: offer.url }),
+        Some(RecordAction::OpenUpdate {
+            version: offer.version,
+            url: offer.url,
+        }),
         route,
         allow_focused,
         BubbleOptions::Toast(12_000),

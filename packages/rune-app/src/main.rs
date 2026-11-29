@@ -223,6 +223,8 @@ fn setup(s: &mut State, wake: rune::Waker) {
     platform::web_form_cap::install();
     #[cfg(target_arch = "wasm32")]
     let wake = shell::notifications::with_background_wake(s, wake);
+    #[cfg(not(target_arch = "wasm32"))]
+    platform::updater::register_main_waker(wake.clone());
     s.wake = wake.clone();
     #[cfg(all(feature = "test-support", target_arch = "wasm32"))]
     if platform::scene_is("transcript-images") {
@@ -295,6 +297,16 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if platform::updater::take_shutdown_request() {
+        if matches!(
+            settings::close_request(s, tx),
+            rune_theme_codenomad::shell::CloseResponse::Close
+        ) {
+            tx.close_window();
+        }
+        return true;
+    }
     chat::reader::expire_sync_undo(s, tx.clock());
     let gesture = timeline::poll_edge(s, tx);
     let conversation_visible = timeline::conversation_shown(s);
@@ -481,11 +493,13 @@ fn main() {
     }
     rune_theme_codenomad::automation::register_fast_exit(on_fast_exit);
     run_app();
+    platform::updater::finish_pending_install();
     platform::automation::finish_pending_relaunch();
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn on_fast_exit() {
     platform::finish();
+    platform::updater::finish_pending_install();
     platform::automation::finish_pending_relaunch();
 }
 #[cfg(target_arch = "wasm32")]
