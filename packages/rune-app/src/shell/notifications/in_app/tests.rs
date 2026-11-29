@@ -414,3 +414,364 @@ fn active_bubble_keeps_a_single_logical_wake_deadline_across_idle_frames() {
         rt.wake_deadline()
     );
 }
+
+#[test]
+fn date_grouping_and_hhmm_formatting_handle_month_year_and_leap_day_boundaries() {
+    assert_eq!(time::previous_day(2024, 3, 1), (2024, 2, 29));
+    assert_eq!(time::previous_day(2025, 3, 1), (2025, 2, 28));
+    assert_eq!(time::previous_day(2026, 1, 1), (2025, 12, 31));
+    assert_eq!(
+        time::classify_civil((2026, 11, 29, 9, 5), (2026, 11, 29)),
+        (theme::DateGroup::Today, "09:05".to_owned())
+    );
+    assert_eq!(
+        time::classify_civil((2026, 11, 28, 18, 42), (2026, 11, 29)),
+        (theme::DateGroup::Yesterday, "18:42".to_owned())
+    );
+    assert_eq!(
+        time::classify_civil((2026, 11, 24, 23, 0), (2026, 11, 29)),
+        (theme::DateGroup::Earlier, "23:00".to_owned())
+    );
+}
+
+#[test]
+fn category_variants_map_errors_and_info_like_solid() {
+    use super::super::{Category, messages};
+    assert_eq!(messages::variant_for(false), theme::Variant::Info);
+    assert_eq!(messages::variant_for(true), theme::Variant::Error);
+
+    // Verify deliver()'s claim_routes -> publish sequence emits NeedsInput and SessionDone as Info
+    // matching Solid `session-events.ts` (`notifySessionAttention`).
+    let mut s = crate::init();
+    let target = Target {
+        tab: Some("a".into()),
+        backend_url: "http://127.0.0.1:9/".into(),
+        server: None,
+        occurrence: 1,
+        workspace: "ws".into(),
+        session: "ses_1".into(),
+    };
+    for (category, id, body) in [
+        (Category::NeedsInput, "perm-1", "Approval requested"),
+        (Category::SessionDone, "done-1", "Session finished"),
+    ] {
+        let mut route = Route {
+            screen: false,
+            history: true,
+            system: false,
+        };
+        messages::claim_routes(
+            &mut s.notifications,
+            &target,
+            category,
+            id,
+            &mut route,
+            false,
+        );
+        messages::publish(
+            &mut s,
+            "Project",
+            body,
+            Some(target.clone()),
+            route,
+            false,
+            BubbleOptions::Default,
+        );
+        assert_eq!(
+            s.notifications.in_app.history[0].0.variant,
+            theme::Variant::Info
+        );
+    }
+}
+
+fn click_key(rt: &mut rune::Runtime<State>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("expected clickable element {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    rt.frame(0.02);
+}
+
+fn seed_filled_inbox(s: &mut State) {
+    // 2026-11-29 14:30:00 UTC (mid-day in most zones so +/- 24h / 72h land cleanly on Yesterday / Earlier).
+    let now_ms = 1_795_962_600_000_i64;
+    let hour = 3_600_000_i64;
+    let day = 24 * hour;
+    let inbox = &mut s.notifications.in_app;
+    inbox.clock_override_ms = Some(now_ms);
+    inbox.push_history_entry(
+        "Build failed",
+        "Clippy reported 1 error in workspace.",
+        theme::Variant::Error,
+        now_ms - 10 * 60_000,
+        false,
+        None,
+    );
+    inbox.push_history_entry(
+        "Permission required",
+        "Session requested approval to run cargo test.",
+        theme::Variant::Warning,
+        now_ms - 45 * 60_000,
+        false,
+        None,
+    );
+    inbox.push_history_entry(
+        "Session finished",
+        "Completed refactoring and verified tests.",
+        theme::Variant::Success,
+        now_ms - day,
+        false,
+        None,
+    );
+    inbox.push_history_entry(
+        "Workspace indexed",
+        "Repository metadata refreshed cleanly.",
+        theme::Variant::Info,
+        now_ms - day - 2 * hour,
+        true,
+        None,
+    );
+    inbox.push_history_entry(
+        "Update ready",
+        "CodeNomad 1.2.0 notes archived.",
+        theme::Variant::Info,
+        now_ms - 4 * day,
+        true,
+        None,
+    );
+}
+
+#[test]
+fn filled_history_renders_date_groups_badges_and_responsive_geometry_in_dark_and_light() {
+    for dark in [true, false] {
+        for (size, mobile) in [((1280.0, 800.0), false), ((411.0, 914.0), true)] {
+            let mut s = crate::init();
+            crate::settings::notification_fixture(&s);
+            s.shell.touch_override = mobile;
+            seed_filled_inbox(&mut s);
+
+            fn english(s: &State, cx: &mut rune::Cx<State>) -> El {
+                crate::strings::with_locale("en", || crate::view(s, cx))
+            }
+            let mut rt = rune::Runtime::new(s, english, size, rune::Env::new(dark, 1.0));
+            rt.frame(0.0);
+            rt.frame(0.02);
+
+            let elements = rt.elements();
+            let bell = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(theme::ANCHOR))
+                .expect("bell trigger must exist");
+            let badge = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("notification-bell-badge"))
+                .expect("bell unread badge must exist");
+            assert_eq!(badge.text.as_deref(), Some("3"));
+            assert!(
+                badge.rect[0] >= bell.rect[0]
+                    && badge.rect[0] + badge.rect[2] <= bell.rect[0] + bell.rect[2] + 1.0,
+                "bell badge must stay overlaid inside bell bounds: bell={:?} badge={:?}",
+                bell.rect,
+                badge.rect
+            );
+
+            click_key(&mut rt, theme::ANCHOR);
+            assert!(rt.state.notifications.in_app.opened);
+
+            let open_els = rt.elements();
+            let find = |key: &str| {
+                open_els
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key} (dark={dark}, mobile={mobile})"))
+            };
+            let panel = find("notification-history");
+            assert!(
+                panel.rect[0] >= -0.5
+                    && panel.rect[1] >= -0.5
+                    && panel.rect[0] + panel.rect[2] <= size.0 + 0.5
+                    && panel.rect[1] + panel.rect[3] <= size.1 + 0.5,
+                "notification panel must stay within viewport (dark={dark}, mobile={mobile}): panel={:?} size={size:?}",
+                panel.rect
+            );
+            if mobile {
+                assert!(
+                    (panel.rect[2] - size.0).abs() <= 1.0
+                        && (panel.rect[1] + panel.rect[3] - size.1).abs() <= 1.0
+                        && panel.rect[3] <= size.1 * 0.80 + 1.5,
+                    "mobile history must render as full-width bottom sheet <= 80dvh: {:?}",
+                    panel.rect
+                );
+            } else {
+                assert!(panel.rect[2] <= 380.5);
+            }
+
+            let header_badge = find("notification-history-unread-badge");
+            let expected_unread = crate::strings::with_locale("en", || {
+                t("toastHistory.unread").replace("{count}", "3")
+            });
+            assert_eq!(
+                header_badge.label.as_deref(),
+                Some(expected_unread.as_str())
+            );
+            let today = find("notification-group-today");
+            let yesterday = find("notification-group-yesterday");
+            let earlier = find("notification-group-earlier");
+            assert!(today.rect[1] < yesterday.rect[1] && yesterday.rect[1] < earlier.rect[1]);
+
+            for id in 0..5 {
+                let time_el = find(&format!("notification-time-{id}"));
+                let text = time_el.text.as_deref().unwrap_or_default();
+                assert!(
+                    text.len() == 5 && text.as_bytes()[2] == b':',
+                    "expected HH:MM timestamp for item {id}, got {text:?}"
+                );
+                let _ = find(&format!("notification-indicator-{id}"));
+            }
+            for id in 0..3 {
+                let _ = find(&format!("notification-unread-dot-{id}"));
+            }
+            for id in 3..5 {
+                assert!(
+                    open_els
+                        .iter()
+                        .all(|el| el.key.as_deref()
+                            != Some(&format!("notification-unread-dot-{id}")))
+                );
+            }
+            let _ = find("notification-mark-all-read");
+            let _ = find("notification-clear-all");
+            let _ = find("notification-open-settings");
+            let _ = find("notification-filter-bar");
+            for suffix in ["all", "info", "success", "warning", "error"] {
+                let _ = find(&format!("notification-filter-{suffix}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn filtering_mark_read_delete_clear_escape_and_settings_action_work_end_to_end() {
+    let mut s = crate::init();
+    crate::settings::notification_fixture(&s);
+    seed_filled_inbox(&mut s);
+
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    click_key(&mut rt, theme::ANCHOR);
+    assert!(rt.state.notifications.in_app.opened);
+
+    // Filter to Error only.
+    click_key(&mut rt, "notification-filter-error");
+    assert_eq!(rt.state.notifications.in_app.filter, theme::Filter::Error);
+    assert!(rt.find("notification-0").is_some());
+    assert!(rt.find("notification-1").is_none());
+    assert!(rt.find("notification-group-yesterday").is_none());
+
+    // Delete the sole Error item -> empty-filter state while other history items still exist.
+    click_key(&mut rt, "notification-dismiss-0");
+    assert!(rt.find("notification-history-empty-filter").is_some());
+    assert!(rt.find("notification-filter-bar").is_some());
+
+    // Switch back to All -> remaining 4 items appear.
+    click_key(&mut rt, "notification-filter-all");
+    assert!(rt.find("notification-history-empty-filter").is_none());
+    assert_eq!(rt.state.notifications.in_app.history.len(), 4);
+    assert_eq!(rt.state.notifications.in_app.unread(), 2);
+
+    // Mark single item read -> unread drops from 2 to 1.
+    click_key(&mut rt, "notification-read-1");
+    assert_eq!(rt.state.notifications.in_app.unread(), 1);
+    assert!(rt.find("notification-unread-dot-1").is_none());
+
+    // Mark all read -> unread drops to 0 and unread badges disappear.
+    click_key(&mut rt, "notification-mark-all-read");
+    assert_eq!(rt.state.notifications.in_app.unread(), 0);
+    assert!(rt.find("notification-history-unread-badge").is_none());
+    assert!(rt.find("notification-bell-badge").is_none());
+
+    // Escape closes popover and returns focus to the bell.
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.notifications.in_app.opened);
+
+    // Reopen, filter to Warning, then close & reopen -> filter resets to All.
+    click_key(&mut rt, theme::ANCHOR);
+    click_key(&mut rt, "notification-filter-warning");
+    assert_eq!(rt.state.notifications.in_app.filter, theme::Filter::Warning);
+    click_key(&mut rt, "notification-history-close");
+    click_key(&mut rt, theme::ANCHOR);
+    assert_eq!(rt.state.notifications.in_app.filter, theme::Filter::All);
+
+    // Clear all -> empty state hides filter/clear/mark-all but keeps Settings button.
+    click_key(&mut rt, "notification-clear-all");
+    assert!(rt.state.notifications.in_app.history.is_empty());
+    assert!(rt.find("notification-history-empty").is_some());
+    assert!(rt.find("notification-filter-bar").is_none());
+    assert!(rt.find("notification-mark-all-read").is_none());
+    assert!(rt.find("notification-clear-all").is_none());
+    assert!(rt.find("notification-open-settings").is_some());
+
+    // Clicking Settings closes popover cleanly.
+    click_key(&mut rt, "notification-open-settings");
+    assert!(!rt.state.notifications.in_app.opened);
+}
+
+#[test]
+fn bell_badge_pins_to_inline_end_in_ltr_and_rtl() {
+    fn english(s: &State, cx: &mut rune::Cx<State>) -> El {
+        crate::strings::with_locale("en", || crate::view(s, cx))
+    }
+    fn hebrew(s: &State, cx: &mut rune::Cx<State>) -> El {
+        crate::strings::with_locale("he", || crate::view(s, cx))
+    }
+
+    let cases: [(&str, bool, fn(&State, &mut rune::Cx<State>) -> El); 2] =
+        [("en", false, english), ("he", true, hebrew)];
+    for (locale, rtl, render) in cases {
+        let mut s = crate::init();
+        seed_filled_inbox(&mut s);
+
+        let mut rt = rune::Runtime::new(s, render, (1280.0, 800.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let bell = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(theme::ANCHOR))
+            .expect("bell")
+            .rect;
+        let badge = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("notification-bell-badge"))
+            .expect("badge")
+            .rect;
+        let bell_center = bell[0] + bell[2] / 2.0;
+        let badge_center = badge[0] + badge[2] / 2.0;
+        if rtl {
+            assert!(
+                badge_center < bell_center,
+                "RTL ({locale}) bell badge must sit at top-left (inline-end), bell={bell:?}, badge={badge:?}"
+            );
+            assert!(
+                (badge[0] - (bell[0] + 2.0)).abs() <= 2.0,
+                "RTL ({locale}) bell badge must stay ~2px from bell left edge, bell={bell:?}, badge={badge:?}"
+            );
+        } else {
+            assert!(
+                badge_center > bell_center,
+                "LTR ({locale}) bell badge must sit at top-right (inline-end), bell={bell:?}, badge={badge:?}"
+            );
+            assert!(
+                ((bell[0] + bell[2]) - (badge[0] + badge[2]) - 2.0).abs() <= 2.0,
+                "LTR ({locale}) bell badge must stay ~2px from bell right edge, bell={bell:?}, badge={badge:?}"
+            );
+        }
+    }
+}

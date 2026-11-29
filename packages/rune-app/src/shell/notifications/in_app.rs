@@ -1,6 +1,8 @@
+mod time;
+
 use super::{Target, activate_notice};
 use crate::{State, settings::notification_routing::Route, strings::t};
-use rune::{El, Tx, text};
+use rune::{El, Tx};
 use rune_theme_codenomad::{layout, shell::notices as theme};
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 
@@ -22,8 +24,10 @@ enum BubbleDeadline {
 
 struct Record {
     id: u64,
+    variant: theme::Variant,
     title: String,
     body: String,
+    created_at_ms: i64,
     target: Option<Target>,
     replace: bool,
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -36,13 +40,28 @@ pub(super) struct Inbox {
     history: VecDeque<(Rc<Record>, bool)>,
     bubbles: VecDeque<(Rc<Record>, BubbleDeadline)>,
     opened: bool,
+    filter: theme::Filter,
     scheduled_wake: Option<f64>,
     viewport: (f32, f32),
+    touch: std::cell::Cell<bool>,
     dirty: bool,
     close_control: crate::window_control::WindowCloseState,
+    #[cfg(any(test, feature = "test-support"))]
+    clock_override_ms: Option<i64>,
+    #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+    fixture_loaded: bool,
 }
 
 impl Inbox {
+    fn now_ms(&self) -> i64 {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(now) = self.clock_override_ms {
+            return now;
+        }
+        time::now_epoch_ms()
+    }
+
+    #[cfg(test)]
     pub(super) fn push(
         &mut self,
         title: &str,
@@ -51,11 +70,25 @@ impl Inbox {
         route: &Route,
         options: BubbleOptions,
     ) {
+        self.push_variant(title, body, theme::Variant::Info, target, route, options);
+    }
+
+    pub(super) fn push_variant(
+        &mut self,
+        title: &str,
+        body: &str,
+        variant: theme::Variant,
+        target: Option<Target>,
+        route: &Route,
+        options: BubbleOptions,
+    ) {
         self.dirty = true;
         let record = Rc::new(Record {
             id: self.next,
+            variant,
             title: title.into(),
             body: body.into(),
+            created_at_ms: self.now_ms(),
             target,
             replace: matches!(options, BubbleOptions::Compaction),
             #[cfg(any(test, target_arch = "wasm32"))]
@@ -92,6 +125,35 @@ impl Inbox {
                 self.bubbles.pop_back();
             }
         }
+    }
+
+    #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
+    fn push_history_entry(
+        &mut self,
+        title: &str,
+        body: &str,
+        variant: theme::Variant,
+        created_at_ms: i64,
+        read: bool,
+        target: Option<Target>,
+    ) {
+        if self.history.len() >= HISTORY {
+            return;
+        }
+        self.dirty = true;
+        let record = Rc::new(Record {
+            id: self.next,
+            variant,
+            title: title.into(),
+            body: body.into(),
+            created_at_ms,
+            target,
+            replace: false,
+            #[cfg(any(test, target_arch = "wasm32"))]
+            announced: Default::default(),
+        });
+        self.next = self.next.wrapping_add(1);
+        self.history.push_back((record, read));
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -160,6 +222,7 @@ impl Inbox {
 
     fn pause_bubbles(&mut self, now: f64) {
         self.opened = true;
+        self.filter = theme::Filter::All;
         self.scheduled_wake = None;
         for (_, deadline) in &mut self.bubbles {
             if let BubbleDeadline::At(at) = *deadline {
@@ -177,8 +240,61 @@ impl Inbox {
     }
 }
 
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+fn maybe_load_fixture(s: &State, inbox: &mut Inbox) -> bool {
+    if inbox.fixture_loaded {
+        return false;
+    }
+    let Some(path) = std::env::var_os("CODENOMAD_NOTIFICATION_FIXTURE") else {
+        inbox.fixture_loaded = true;
+        return false;
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        inbox.fixture_loaded = true;
+        return false;
+    };
+    let Ok(spec) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        inbox.fixture_loaded = true;
+        return false;
+    };
+    let items = spec["items"].as_array().cloned().unwrap_or_default();
+    let needs_target = items
+        .iter()
+        .any(|item| item["withSessionAction"].as_bool() == Some(true));
+    let live_target = crate::workspace::notification_target(s).map(|(target, _)| target);
+    if needs_target && live_target.is_none() {
+        return false;
+    }
+    inbox.fixture_loaded = true;
+    inbox.clock_override_ms = spec["nowMs"].as_i64();
+    let fallback_now = inbox.now_ms();
+    for item in items {
+        let title = item["title"].as_str().unwrap_or_default();
+        let body = item["body"].as_str().unwrap_or_default();
+        let variant = match item["variant"].as_str().unwrap_or("info") {
+            "success" => theme::Variant::Success,
+            "warning" => theme::Variant::Warning,
+            "error" => theme::Variant::Error,
+            _ => theme::Variant::Info,
+        };
+        let created_at_ms = item["createdAtMs"].as_i64().unwrap_or(fallback_now);
+        let read = item["read"].as_bool().unwrap_or(false);
+        let target = if item["withSessionAction"].as_bool() == Some(true) {
+            live_target.clone()
+        } else {
+            None
+        };
+        inbox.push_history_entry(title, body, variant, created_at_ms, read, target);
+    }
+    true
+}
+
 pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut inbox = std::mem::take(&mut s.notifications.in_app);
+    #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+    let seeded = maybe_load_fixture(s, &mut inbox);
+    #[cfg(not(all(feature = "test-support", not(target_arch = "wasm32"))))]
+    let seeded = false;
     let prior = (inbox.history.len(), inbox.bubbles.len());
     let current = |record: &Record| {
         record
@@ -209,7 +325,7 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(announcement) = inbox.announcement() {
         layout::announce_polite(tx, announcement);
     }
-    let changed = prior != (inbox.history.len(), inbox.bubbles.len());
+    let changed = seeded || prior != (inbox.history.len(), inbox.bubbles.len());
     s.notifications.in_app = inbox;
     changed
 }
@@ -235,6 +351,7 @@ pub(crate) fn direct_entry(s: &State, touch: bool, skip_tab: bool) -> El {
 
 fn entry_with(s: &State, touch: bool, skip_tab: bool, compact: bool) -> El {
     let inbox = &s.notifications.in_app;
+    inbox.touch.set(touch);
     let unread = inbox.unread();
     let count = (unread > 0).then(|| {
         (
@@ -299,80 +416,196 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
                 inbox
                     .bubbles
                     .iter()
-                    .map(|(record, _)| card(s, record, None, inbox.viewport.1)),
+                    .map(|(record, _)| bubble_card(s, record, inbox.viewport.1)),
                 inbox.viewport.0,
             )
             .key("notification-bubbles"),
         );
     }
     if inbox.opened {
-        let toolbar = layout::action_row()
-            .child(layout::button(
-                t("toastHistory.markAllRead"),
-                inbox.unread() == 0,
-                |s: &mut State| {
-                    s.notifications
-                        .in_app
-                        .history
-                        .iter_mut()
-                        .for_each(|(_, read)| *read = true);
+        let unread = inbox.unread();
+        let has_items = !inbox.history.is_empty();
+        let unread_badge = (unread > 0).then(|| {
+            (
+                unread.to_string(),
+                t("toastHistory.unread").replace("{count}", &unread.to_string()),
+            )
+        });
+        let actions_toolbar = Some(theme::actions_toolbar(
+            has_items,
+            unread > 0,
+            t("toastHistory.markAllRead"),
+            t("toastHistory.clearAll"),
+            t("toastHistory.viewSettings"),
+            |s: &mut State, tx| {
+                s.notifications
+                    .in_app
+                    .history
+                    .iter_mut()
+                    .for_each(|(_, read)| *read = true);
+                tx.instant();
+            },
+            |s: &mut State, tx| {
+                s.notifications.in_app.history.clear();
+                s.notifications.in_app.filter = theme::Filter::All;
+                tx.instant();
+            },
+            |s: &mut State, tx| {
+                s.notifications.in_app.resume_bubbles(tx.clock());
+                tx.instant();
+                // settings/window.rs exposes open_preferences; switch to a notifications-section opener when available.
+                crate::settings::open_preferences(s);
+            },
+        ));
+        let filter_toolbar = has_items.then(|| {
+            let labels = theme::Filter::ALL.map(|filter| (filter, t(filter.label_key())));
+            theme::filter_bar(
+                t("toastHistory.filter.label"),
+                inbox.filter,
+                labels,
+                |s: &mut State, filter, tx| {
+                    s.notifications.in_app.filter = filter;
+                    tx.instant();
                 },
-            ))
-            .child(layout::button(
-                t("toastHistory.clearAll"),
-                inbox.history.is_empty(),
-                |s: &mut State| {
-                    s.notifications.in_app.history.clear();
-                },
-            ));
-        let mut rows: Vec<_> = inbox
-            .history
-            .iter()
-            .map(|(record, read)| card(s, record, Some(*read), inbox.viewport.1))
-            .collect();
-        if rows.is_empty() {
-            rows.push(text(t("toastHistory.empty")));
-        }
+            )
+        });
+
+        let body_items = if !has_items {
+            vec![theme::empty_state(
+                t("toastHistory.empty"),
+                "notification-history-empty",
+            )]
+        } else {
+            let now_ms = inbox.now_ms();
+            let reveal_delete = inbox.touch.get() || theme::is_mobile_viewport(inbox.viewport.0);
+            let mut groups: Vec<(theme::DateGroup, Vec<El>)> = Vec::new();
+            for (record, read) in inbox
+                .history
+                .iter()
+                .filter(|(record, _)| inbox.filter.matches(record.variant))
+            {
+                let (group, time) = time::classify_and_format(record.created_at_ms, now_ms);
+                let item_el = history_card(s, record, *read, &time, reveal_delete);
+                if let Some((current, items)) = groups.last_mut()
+                    && *current == group
+                {
+                    items.push(item_el);
+                } else {
+                    groups.push((group, vec![item_el]));
+                }
+            }
+            if groups.is_empty() {
+                vec![theme::empty_state(
+                    t("toastHistory.empty.filter"),
+                    "notification-history-empty-filter",
+                )]
+            } else {
+                let mut seen = [0usize; 3];
+                groups
+                    .into_iter()
+                    .map(|(group, items)| {
+                        let slot = match group {
+                            theme::DateGroup::Today => 0,
+                            theme::DateGroup::Yesterday => 1,
+                            theme::DateGroup::Earlier => 2,
+                        };
+                        let occurrence = seen[slot];
+                        seen[slot] += 1;
+                        theme::group_section(group, occurrence, t(group.label_key()), items)
+                    })
+                    .collect()
+            }
+        };
+
         output.push(theme::history(
-            t("toastHistory.title"),
-            crate::window_control::close_button(
-                &inbox.close_control,
-                "notification-history-close",
-                layout::dark(),
-                None,
-                |s: &mut State| &mut s.notifications.in_app.close_control,
-                close,
-            ),
-            toolbar,
-            rows,
+            theme::HistoryChrome {
+                title: t("toastHistory.title"),
+                unread_badge,
+                close_control: crate::window_control::close_button(
+                    &inbox.close_control,
+                    "notification-history-close",
+                    layout::dark(),
+                    None,
+                    |s: &mut State| &mut s.notifications.in_app.close_control,
+                    close,
+                ),
+                actions_toolbar,
+                filter_toolbar,
+            },
+            body_items,
             inbox.viewport,
             close,
         ));
     }
 }
 
-fn card(s: &State, record: &Record, read: Option<bool>, height: f32) -> El {
-    let bubble = read.is_none();
-    let skip_tab = bubble && s.shell.has_floating();
+fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delete: bool) -> El {
     let id = record.id;
-    let title = if let Some(read) = read {
-        let name = if read {
-            record.title.clone()
-        } else {
-            format!(
-                "{} · {}",
-                record.title,
-                t("toastHistory.unread").replace("{count}", "1")
-            )
-        };
-        layout::button_tx(&record.title, false, move |s: &mut State, _| {
-            s.notifications.in_app.read(id)
-        })
-        .key(format!("notification-read-{id}"))
-        .label(name)
+    let read_label = if read {
+        record.title.clone()
     } else {
-        theme::title(&record.title)
+        format!(
+            "{} · {}",
+            record.title,
+            t("toastHistory.unread").replace("{count}", "1")
+        )
     };
+    let action = record
+        .target
+        .clone()
+        .filter(|target| crate::workspace::owns_notification(s, target))
+        .map(|target| {
+            let label = if target.session.is_empty() {
+                "folderSelection.recent.switchToOpenProject"
+            } else {
+                "interruption.viewConversation"
+            };
+            theme::HistoryAction {
+                label: t(label),
+                invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
+                    if s.notifications.in_app.opened {
+                        close(s, tx);
+                    }
+                    s.notifications.in_app.read(id);
+                    s.notifications
+                        .in_app
+                        .bubbles
+                        .retain(|(record, _)| record.id != id);
+                    activate_notice(s, target.clone());
+                }),
+            }
+        });
+    theme::history_item(
+        theme::HistoryItem {
+            id,
+            variant: record.variant,
+            title: &record.title,
+            body: &record.body,
+            time,
+            read,
+            reveal_delete,
+            read_label: &read_label,
+            delete_label: t("toastHistory.deleteItem"),
+        },
+        action,
+        move |s: &mut State, tx| {
+            s.notifications.in_app.read(id);
+            tx.instant();
+        },
+        move |s: &mut State, tx| {
+            s.notifications
+                .in_app
+                .history
+                .retain(|(record, _)| record.id != id);
+            tx.instant();
+        },
+    )
+}
+
+fn bubble_card(s: &State, record: &Record, height: f32) -> El {
+    let skip_tab = s.shell.has_floating();
+    let id = record.id;
+    let title = theme::title(&record.title);
     let mut toolbar = layout::action_row();
     if let Some(target) = record
         .target
@@ -385,10 +618,7 @@ fn card(s: &State, record: &Record, read: Option<bool>, height: f32) -> El {
             "interruption.viewConversation"
         };
         toolbar = toolbar.child(
-            layout::button_tx(t(label), false, move |s: &mut State, tx| {
-                if s.notifications.in_app.opened {
-                    close(s, tx);
-                }
+            layout::button_tx(t(label), false, move |s: &mut State, _| {
                 s.notifications.in_app.read(id);
                 s.notifications
                     .in_app
@@ -400,33 +630,17 @@ fn card(s: &State, record: &Record, read: Option<bool>, height: f32) -> El {
         );
     }
     toolbar = toolbar.child(
-        layout::button(
-            t(if bubble {
-                "toastHistory.close"
-            } else {
-                "toastHistory.deleteItem"
-            }),
-            false,
-            move |s: &mut State| {
-                let inbox = &mut s.notifications.in_app;
-                if bubble {
-                    inbox.bubbles.retain(|(record, _)| record.id != id);
-                } else {
-                    inbox.history.retain(|(record, _)| record.id != id);
-                }
-            },
-        )
+        layout::button(t("toastHistory.close"), false, move |s: &mut State| {
+            s.notifications
+                .in_app
+                .bubbles
+                .retain(|(record, _)| record.id != id);
+        })
         .tab_index(if skip_tab { -1 } else { 0 })
         .key(format!("notification-dismiss-{id}")),
     );
-    theme::record(
-        title,
-        &record.body,
-        toolbar,
-        bubble.then_some(height),
-        skip_tab,
-    )
-    .key(format!("notification-{id}"))
+    theme::record(title, &record.body, toolbar, Some(height), skip_tab)
+        .key(format!("notification-{id}"))
 }
 
 #[cfg(test)]

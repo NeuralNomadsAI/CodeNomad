@@ -6,6 +6,11 @@ use crate::{
     settings::{self, ConfirmedRoute},
 };
 use codenomad_client::transport::WorkspaceEvent;
+use rune_theme_codenomad::shell::notices::Variant;
+
+pub(super) fn variant_for(error: bool) -> Variant {
+    if error { Variant::Error } else { Variant::Info }
+}
 
 pub(super) struct Message {
     source: Backend,
@@ -230,10 +235,11 @@ pub(super) fn poll(s: &mut State) {
                 allow_focused,
             );
         }
-        publish(
+        publish_with_variant(
             s,
             &message.title,
             &message.body,
+            variant_for(message.error),
             message
                 .target
                 .filter(|target| message.category != Category::Opencode || target.tab.is_some()),
@@ -253,10 +259,33 @@ pub(super) fn publish(
     allow_focused: bool,
     bubble: BubbleOptions,
 ) {
+    publish_with_variant(
+        s,
+        title,
+        body,
+        Variant::Info,
+        target,
+        route,
+        allow_focused,
+        bubble,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_with_variant(
+    s: &mut State,
+    title: &str,
+    body: &str,
+    variant: Variant,
+    target: Option<Target>,
+    route: crate::settings::notification_routing::Route,
+    allow_focused: bool,
+    bubble: BubbleOptions,
+) {
     let host = &mut s.notifications;
     if route.history || route.screen {
         host.in_app
-            .push(title, body, target.clone(), &route, bubble);
+            .push_variant(title, body, variant, target.clone(), &route, bubble);
     }
     if !route.system || !allow_focused && host.focused() {
         return;
