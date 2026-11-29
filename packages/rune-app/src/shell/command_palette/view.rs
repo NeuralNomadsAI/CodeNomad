@@ -10,7 +10,7 @@ use crate::{
     strings::{locale, t, with_locale},
 };
 use rune::El;
-use rune_theme_codenomad::{catalogue, field_kit, layout, shell::command_palette as theme};
+use rune_theme_codenomad::{catalogue, layout, shell::command_palette as theme};
 
 pub(super) const QUERY_INPUT_MODE: rune::InputMode = rune::InputMode::Search;
 pub(super) const QUERY_AUTOFILL: rune::Autofill = rune::Autofill::Off;
@@ -73,7 +73,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 s.current_scope(&scope) && with_locale(render_locale, || handle_key(s, event, tx))
             }
         })
-        .build(&field_kit(layout::dark()))
+        .build(&theme::search_field_kit(layout::dark()))
         .key(FIELD);
     let close_control = close_button(
         &palette.close_control,

@@ -845,3 +845,36 @@ fn search_field_uses_search_input_mode_and_disables_autofill() {
         Some(item_key("rename-instance").as_str())
     );
 }
+
+#[test]
+fn instance_commands_expose_solid_descriptions_and_match_by_description() {
+    let s = workspace_state(2);
+    let items = strings::with_locale("en", || commands::collect(&s));
+    let new_inst = items
+        .iter()
+        .find(|item| item.id == "new-instance")
+        .expect("new-instance command");
+    assert_eq!(
+        new_inst.description.as_deref(),
+        Some(strings::with_locale("en", || strings::t(
+            "commands.newInstance.description"
+        )))
+    );
+    let temp_inst = items
+        .iter()
+        .find(|item| item.id == "new-temporary-instance")
+        .expect("new-temporary-instance command");
+    assert_eq!(
+        temp_inst.description.as_deref(),
+        Some(strings::with_locale("en", || strings::t(
+            "commands.newTemporaryInstance.description"
+        )))
+    );
+    let matched = strings::with_locale("en", || commands::filter("choosing a folder", items));
+    assert!(
+        matched
+            .iter()
+            .any(|item| item.id == "new-temporary-instance"),
+        "substring filtering must match new-temporary-instance by its Solid description"
+    );
+}
