@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -121,6 +122,14 @@ fn image(process: HANDLE) -> Option<String> {
         .ok()?;
     }
     Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// Lets a window program print to the terminal it was started from. Windows gives such a program
+/// no console; started from a shortcut there is none to attach to and nothing happens, and output
+/// redirected to a file or a pipe keeps going there.
+pub fn attach_parent_console() {
+    // SAFETY: no pointer is passed; a failure (no parent console) is the common case and ignored.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
 /// The id of every other process whose program lives under `root`.
