@@ -301,7 +301,10 @@ fn hidden_tools_and_blank_fragments_are_transparent_for_reasoning_groups() {
         rt.frame(1.0 / 60.0);
     }
     let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("Thought") && tree.contains("Thoughts") && tree.contains("3s"));
+    assert!(
+        tree.contains("Thoughts") && tree.contains("3s") && !tree.contains("\"Thought\""),
+        "fallback multi-step reasoning group must omit redundant Thought prefix: {tree}"
+    );
     assert!(tree.contains("2 steps"));
     assert!(rt.find("toggle-reasoning-m1:0").is_some());
     assert!(rt.find("toggle-reasoning-m2:1").is_none());
@@ -882,4 +885,125 @@ fn reasoning_card_claims_single_search_anchor_and_stops_live_timer_when_ready() 
             .is_some_and(|key| key.starts_with("reasoning-m1:0-duration-"))
     });
     assert!(has_duration_observer);
+}
+
+#[test]
+fn tr26_reasoning_header_omits_duplicate_prefix_on_fallback_and_keeps_distinct_title() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    fn render_fr(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
+        crate::strings::with_locale("fr", || crate::view(s, cx))
+    }
+    fn render_en(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
+        crate::strings::with_locale("en", || crate::view(s, cx))
+    }
+
+    let render_locale = |loc: &'static str, messages: Vec<crate::Message>| {
+        let mut s = crate::init();
+        crate::settings::fixture_transcript(&mut s, json!({"showThinkingBlocks": true}));
+        s.messages = messages.into_iter().map(Into::into).collect();
+        s.phase = crate::Phase::Ready;
+        let view_fn: fn(&State, &mut rune::Cx<State>) -> rune::El =
+            if loc == "fr" { render_fr } else { render_en };
+        let mut rt = Runtime::new(s, view_fn, (960.0, 820.0), Env::new(false, 1.0));
+        settle(&mut rt);
+        rt
+    };
+
+    // 1. Single completed reasoning without extracted title (FR): "Réflexions" + "3s",
+    //    never repeating "Réflexion" as a duplicate prefix.
+    let fallback_single = crate::history::decode_message(&json!({
+        "id": "m_fallback",
+        "type": "assistant",
+        "time": {"completed": 4_000},
+        "content": [
+            {"type": "reasoning", "text": "Analyse interne sans titre", "time": {"created": 1_000, "completed": 4_000}}
+        ]
+    }))
+    .unwrap();
+    let rt = render_locale("fr", vec![fallback_single]);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("\"Réflexions\"") && tree.contains("\"3s\""),
+        "FR fallback single reasoning must show Réflexions + 3s: {tree}"
+    );
+    assert!(
+        !tree.contains("\"Réflexion\""),
+        "FR fallback single reasoning must not emit duplicate Réflexion prefix: {tree}"
+    );
+
+    // 2. Single completed reasoning whose bold title only repeats the generic label
+    //    ("**Réflexion**" or "**Thinking**") still collapses to "Réflexions" + "3s" without duplication.
+    for heading in ["**Réflexion**", "**Thinking**"] {
+        let generic_bold = crate::history::decode_message(&json!({
+            "id": "m_generic",
+            "type": "assistant",
+            "time": {"completed": 4_000},
+            "content": [
+                {"type": "reasoning", "text": format!("{heading}\n\nCorps détaillé"), "time": {"created": 1_000, "completed": 4_000}}
+            ]
+        }))
+        .unwrap();
+        let rt = render_locale("fr", vec![generic_bold]);
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.contains("\"Réflexions\"") && tree.contains("\"3s\""),
+            "FR generic bold title {heading} must collapse to Réflexions + 3s: {tree}"
+        );
+        assert!(
+            !tree.contains("\"Réflexion\""),
+            "FR generic bold title {heading} must not duplicate Réflexion prefix: {tree}"
+        );
+    }
+
+    // 3. Single completed reasoning with a real distinct bold title keeps Legacy `thinkingLabel`
+    //    prefix + title + duration (`message-block.tsx:1745`).
+    let distinct_single = crate::history::decode_message(&json!({
+        "id": "m_distinct",
+        "type": "assistant",
+        "time": {"completed": 4_000},
+        "content": [
+            {"type": "reasoning", "text": "**Inspecting state**\n\nDetails", "time": {"created": 1_000, "completed": 4_000}}
+        ]
+    }))
+    .unwrap();
+    let rt = render_locale("fr", vec![distinct_single.clone()]);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("\"Réflexion\"")
+            && tree.contains("\"Inspecting state\"")
+            && tree.contains("\"3s\""),
+        "FR distinct reasoning title must keep prefix + title + duration: {tree}"
+    );
+    let rt_en = render_locale("en", vec![distinct_single]);
+    let tree_en = rt_en.accessibility_json().to_string();
+    assert!(
+        tree_en.contains("\"Thinking\"")
+            && tree_en.contains("\"Inspecting state\"")
+            && tree_en.contains("\"3s\""),
+        "EN distinct reasoning card must keep Legacy Thinking + title + duration: {tree_en}"
+    );
+
+    // 4. Multi-step completed reasoning group without extracted title (FR):
+    //    "Réflexions · 2 étapes · 3s" without duplicate "Réflexion" prefix.
+    let fallback_group = crate::history::decode_message(&json!({
+        "id": "m_group",
+        "type": "assistant",
+        "time": {"completed": 4_000},
+        "content": [
+            {"type": "reasoning", "text": "Étape 1", "time": {"created": 1_000, "completed": 2_000}},
+            {"type": "reasoning", "text": "Étape 2", "time": {"created": 2_000, "completed": 4_000}}
+        ]
+    }))
+    .unwrap();
+    let rt = render_locale("fr", vec![fallback_group]);
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("\"Réflexions\"")
+            && tree.contains("2 étapes")
+            && tree.contains("3s")
+            && !tree.contains("\"Réflexion\""),
+        "FR fallback multi-step reasoning group must show Réflexions without duplicate prefix: {tree}"
+    );
 }

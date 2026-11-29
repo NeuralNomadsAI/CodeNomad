@@ -414,6 +414,7 @@ impl Backend {
         }
         inventory::record_page_archived(&self.client, &project.id, &data);
         inventory::record_page_children(&self.client, &project.id, &page.members);
+        inventory::record_page_meta(&self.client, &project.id, &page.members);
         sort_root_sessions(&mut sessions);
         Ok(Sessions {
             rows: sessions.into_iter().map(|(_, row)| row).collect(),

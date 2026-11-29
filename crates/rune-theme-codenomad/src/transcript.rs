@@ -647,13 +647,14 @@ pub fn reasoning_header<S: 'static>(
     if !disabled {
         toggle = toggle.child(chevron(expanded));
     }
-    toggle = toggle
-        .child(
+    if !type_label.is_empty() {
+        toggle = toggle.child(
             text(type_label)
                 .font(header_type_font())
                 .color(t.color("message-part-header-type")),
-        )
-        .child(title_el.shrink().min_w(0.0));
+        );
+    }
+    toggle = toggle.child(title_el.shrink().min_w(0.0));
     if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
         toggle = toggle.child(
             text(meta)
@@ -979,13 +980,14 @@ pub fn group_header_with_actions<S: 'static>(
                 .min_w(0.0),
         );
     }
-    trigger = trigger
-        .child(
+    if !label.is_empty() {
+        trigger = trigger.child(
             text(label)
                 .font(header_type_font())
                 .color(t.color("message-part-header-type")),
-        )
-        .children(detail);
+        );
+    }
+    trigger = trigger.children(detail);
     for item in meta {
         trigger = trigger.child(
             text(format!("· {item}"))

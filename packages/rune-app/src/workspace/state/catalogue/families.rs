@@ -106,10 +106,10 @@ fn root<'a>(
         }
         path.push(id);
         match members.get(id).map(|m| m.parent.as_deref()) {
+            Some(None) => break Some(id),
             Some(Some(parent)) if parent.starts_with("ses_cn_schedule_") => break None,
             Some(Some(parent)) if members.contains_key(parent) => id = parent,
-            Some(_) => break Some(id),
-            None => break None,
+            Some(Some(_)) | None => break None,
         }
     };
     resolved.extend(path.into_iter().map(|id| (id, root)));
@@ -213,13 +213,44 @@ mod tests {
         let child_ids: Vec<_> = children.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(
             root_ids,
-            ["orphan-local", "m12"],
-            "SH16 owned roots survive while scheduled children and foreign clones are excluded"
+            ["m12"],
+            "SH16/SH48 owned roots survive while orphan subsessions, scheduled children and foreign clones are excluded"
         );
         assert_eq!(
             child_ids,
             ["m12-child"],
             "SH18 foreign-clone children must never leak into workspace child map"
         );
+    }
+
+    #[test]
+    fn sh48_subsession_with_missing_parent_is_never_promoted_to_root() {
+        let host = "D:/main";
+        let members = vec![
+            member_at("real-root", host, None, 100),
+            member_at("real-child", host, Some("real-root"), 150),
+            member_at("orphan-sub", host, Some("ses_missing_worktree_parent"), 500),
+            member_at("orphan-grandchild", host, Some("orphan-sub"), 600),
+            member_at("cycle-a", host, Some("cycle-b"), 700),
+            member_at("cycle-b", host, Some("cycle-a"), 710),
+        ];
+
+        // Neither an orphan subsession, its descendants, nor a cycle may be promoted to root
+        // even when in the opened directory or explicitly selected (matching `session-tree.ts:154`).
+        for selected in [None, Some("orphan-sub"), Some("orphan-grandchild")] {
+            let (roots, children) = project(members.clone(), host, &[], selected);
+            let root_ids: Vec<_> = roots.iter().map(|r| r.id.as_str()).collect();
+            let child_ids: Vec<_> = children.iter().map(|c| c.id.as_str()).collect();
+            assert_eq!(
+                root_ids,
+                ["real-root"],
+                "selected={selected:?}: only true parentless roots may appear as roots"
+            );
+            assert_eq!(
+                child_ids,
+                ["real-child"],
+                "selected={selected:?}: only children of listed roots may appear in child map"
+            );
+        }
     }
 }

@@ -154,6 +154,16 @@ impl Backend {
         self.client.is_session_archived(&project.id, session_id)
     }
 
+    /// Returns the latest observed directory for `session_id` in `project`, if known.
+    pub fn cached_session_directory(&self, project: &Project, session_id: &str) -> Option<String> {
+        self.client.session_directory(&project.id, session_id)
+    }
+
+    /// Returns the latest observed `updated` timestamp for `session_id` in `project` (0 if unknown).
+    pub fn cached_session_updated(&self, project: &Project, session_id: &str) -> u64 {
+        self.client.session_updated(&project.id, session_id)
+    }
+
     /// Archive or restore a session (`PATCH /workspaces/{id}/instance/api/session/{session}`).
     pub async fn set_session_archived(
         &self,
