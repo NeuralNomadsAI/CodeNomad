@@ -11,6 +11,7 @@ mod shortcuts;
 pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_sponsor_page};
 mod sidebar;
 pub(crate) mod status_automations;
+pub(crate) mod status_background_shells;
 pub(crate) mod status_permissions;
 pub(crate) mod status_services;
 pub(crate) mod status_usage;

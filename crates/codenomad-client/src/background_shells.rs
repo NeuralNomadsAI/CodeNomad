@@ -39,6 +39,16 @@ pub struct ShellOutput {
     pub truncated: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackgroundShellsListOutcome {
+    Ok {
+        directory: String,
+        shells: Vec<ShellInfo>,
+    },
+    Unsupported,
+    Failed,
+}
+
 fn with_timeout(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -46,7 +56,7 @@ fn with_timeout(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        request
+        request.fetch_cache_no_store()
     }
 }
 
@@ -122,6 +132,94 @@ impl Backend {
             }
         }
         Ok(shells)
+    }
+
+    /// Resolves the active session or workspace directory and fetches the workspace-owned
+    /// background shells inventory, distinguishing unsupported routes (404/405/501) from errors.
+    pub async fn load_background_shells(
+        &self,
+        fallback_directory: Option<&str>,
+    ) -> BackgroundShellsListOutcome {
+        if !valid_id(&self.workspace) {
+            return BackgroundShellsListOutcome::Failed;
+        }
+        let valid_dir = |d: &str| !d.trim().is_empty() && !d.contains('\0');
+        let directory =
+            if let Some(dir) = self.session_directory.as_deref().filter(|d| valid_dir(d)) {
+                dir.to_owned()
+            } else if valid_id(&self.session) {
+                match crate::settings::integrations::resolve_directory(
+                    self,
+                    &self.workspace,
+                    Some(&self.session),
+                )
+                .await
+                {
+                    Ok(dir) if valid_dir(&dir) => dir,
+                    _ => match fallback_directory.filter(|d| valid_dir(d)) {
+                        Some(dir) => dir.to_owned(),
+                        None => return BackgroundShellsListOutcome::Failed,
+                    },
+                }
+            } else if let Some(dir) = fallback_directory.filter(|d| valid_dir(d)) {
+                dir.to_owned()
+            } else {
+                match crate::settings::integrations::resolve_directory(self, &self.workspace, None)
+                    .await
+                {
+                    Ok(dir) if valid_dir(&dir) => dir,
+                    _ => return BackgroundShellsListOutcome::Failed,
+                }
+            };
+
+        let url = format!(
+            "{}api/workspaces/{}/background-shells",
+            self.base, self.workspace
+        );
+        let Ok(response) = with_timeout(
+            self.client
+                .get(url)
+                .query(&[("directory", directory.as_str())]),
+        )
+        .send()
+        .await
+        else {
+            return BackgroundShellsListOutcome::Failed;
+        };
+        let status = response.status().as_u16();
+        if matches!(status, 404 | 405 | 501) {
+            return BackgroundShellsListOutcome::Unsupported;
+        }
+        if !response.status().is_success() {
+            return BackgroundShellsListOutcome::Failed;
+        }
+        let Ok(body) = read_json_limited(response, SHELL_LIST_BYTES).await else {
+            return BackgroundShellsListOutcome::Failed;
+        };
+        let resolved_dir = body["location"]["directory"]
+            .as_str()
+            .filter(|d| valid_dir(d))
+            .unwrap_or(directory.as_str())
+            .to_owned();
+        let Some(items) = body["data"].as_array().or_else(|| body.as_array()) else {
+            return BackgroundShellsListOutcome::Failed;
+        };
+        if items.len() > MAX_SHELLS {
+            return BackgroundShellsListOutcome::Failed;
+        }
+        let mut shells = Vec::with_capacity(items.len());
+        let mut seen = std::collections::HashSet::with_capacity(items.len());
+        for row in items {
+            if let Some(shell) = parse_shell(row)
+                && seen.insert(shell.id.clone())
+            {
+                shells.push(shell);
+            }
+        }
+        BackgroundShellsListOutcome::Ok {
+            directory: resolved_dir,
+            shells,
+        }
     }
 
     /// Reads incremental output for a workspace-owned background shell starting at `cursor`.
@@ -338,5 +436,83 @@ mod tests {
         assert!(reqs[1].starts_with("GET /workspaces/ws_1/instance/api/shell/sh_1/output?"));
         assert!(reqs[1].contains("cursor=0"));
         assert!(reqs[2].starts_with("DELETE /workspaces/ws_1/instance/api/shell/sh_1?"));
+    }
+
+    #[test]
+    fn load_background_shells_distinguishes_unsupported_from_ok() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let replies = vec![
+            ("404 Not Found", json!({"error": "Not found"}).to_string()),
+            (
+                "501 Not Implemented",
+                json!({"error": "Unsupported"}).to_string(),
+            ),
+            (
+                "200 OK",
+                json!({
+                    "location": {"directory": "/repo/real"},
+                    "data": [{
+                        "id": "sh_ok",
+                        "command": "npm run dev",
+                        "cwd": "/repo/real",
+                        "shell": "/bin/bash",
+                        "file": "/tmp/sh_ok.log",
+                        "status": "running"
+                    }]
+                })
+                .to_string(),
+            ),
+        ];
+        let handle = thread::spawn(move || {
+            for (status, body) in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let backend = Backend {
+            client: Http::new().unwrap(),
+            base: format!("http://{addr}/"),
+            workspace: "ws_1".into(),
+            session: String::new(),
+            session_directory: Some("/repo".into()),
+            client_id: "c1".into(),
+            fresh_mode: false,
+        };
+        assert_eq!(
+            block_on(backend.load_background_shells(None)),
+            BackgroundShellsListOutcome::Unsupported
+        );
+        assert_eq!(
+            block_on(backend.load_background_shells(None)),
+            BackgroundShellsListOutcome::Unsupported
+        );
+        match block_on(backend.load_background_shells(None)) {
+            BackgroundShellsListOutcome::Ok { directory, shells } => {
+                assert_eq!(directory, "/repo/real");
+                assert_eq!(shells.len(), 1);
+                assert_eq!(shells[0].id, "sh_ok");
+            }
+            other => panic!("expected Ok outcome, got {other:?}"),
+        }
+        handle.join().unwrap();
     }
 }

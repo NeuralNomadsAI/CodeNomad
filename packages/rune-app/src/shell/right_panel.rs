@@ -7,8 +7,8 @@ use rune::{El, Tx, col};
 use rune_theme_codenomad::{Space, layout::Layout, settings, shell, status_panel};
 
 use super::right_panel_customize::{
-    self, CORE_STATUS_SECTION_IDS, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS,
-    SECTION_PROVIDER_USAGE, SECTION_TOKENS,
+    self, CORE_STATUS_SECTION_IDS, SECTION_BACKGROUND_PROCESSES, SECTION_MCP, SECTION_PERMISSIONS,
+    SECTION_PLUGINS, SECTION_PROVIDER_USAGE, SECTION_TOKENS,
 };
 
 const TOKENS_INFO_KEY: &str = "tokens";
@@ -46,6 +46,7 @@ fn section_id_from_key(section_key: &'static str) -> &'static str {
         "status-tokens" => SECTION_TOKENS,
         "status-permissions" => SECTION_PERMISSIONS,
         "status-provider-usage" | "status-usage" => SECTION_PROVIDER_USAGE,
+        "status-background-processes" => SECTION_BACKGROUND_PROCESSES,
         "status-mcp" => SECTION_MCP,
         "status-plugins" => SECTION_PLUGINS,
         other => other.strip_prefix("status-").unwrap_or(other),
@@ -122,6 +123,9 @@ fn available_section_ids(s: &State) -> Vec<&'static str> {
     }
     if super::status_usage::section(s).is_some() {
         ids.push(SECTION_PROVIDER_USAGE);
+    }
+    if super::status_background_shells::view(s).is_some() {
+        ids.push(SECTION_BACKGROUND_PROCESSES);
     }
     if super::status_services::view_mcp(s).is_some() {
         ids.push(SECTION_MCP);
@@ -266,6 +270,9 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
     if let Some(el) = super::status_usage::section(s) {
         section_entries.push((SECTION_PROVIDER_USAGE, el));
     }
+    if let Some(el) = super::status_background_shells::view(s) {
+        section_entries.push((SECTION_BACKGROUND_PROCESSES, el));
+    }
     if let Some(el) = super::status_services::view_mcp(s) {
         section_entries.push((SECTION_MCP, el));
     }
@@ -342,18 +349,33 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn status_tab_omits_background_shells_stub_and_collapses_tokens_with_summary() {
+    fn status_tab_renders_background_shells_and_collapses_tokens_with_summary() {
         right_panel_customize::reset();
         platform::block_on(async {
             let http = Http::new().await;
             let mut s = crate::init();
             s.show_chat();
-            s.status_services.attach(Some(&http.backend));
+            s.status_services.bind(&http.backend);
             s.status_usage.bind(&http.backend);
             s.agent = Some(crate::agent::Ui::new(crate::agent::start(
                 http.backend.clone(),
                 s.wake.clone(),
             )));
+            s.status_services.background_shells.items =
+                vec![codenomad_client::background_shells::ShellInfo {
+                    id: "sh_demo".into(),
+                    command: "npm run dev -- --port 3000".into(),
+                    cwd: "/repo".into(),
+                    shell: "/bin/bash".into(),
+                    file: "/tmp/sh_demo.log".into(),
+                    status: "running".into(),
+                    pid: Some(42),
+                    exit_code: None,
+                    signal: None,
+                    metadata: Default::default(),
+                    started_at: Some(1_700_000_000_000),
+                    completed_at: None,
+                }];
 
             let render = |s: &State, cx: &mut rune::Cx<State>| {
                 layout::render(cx, |_| {
@@ -381,10 +403,16 @@ mod tests {
                 "ST6: customize button must render in right-panel header"
             );
             assert!(
-                !elements
+                elements
                     .iter()
                     .any(|el| el.key.as_deref() == Some("status-background-processes")),
-                "Status tab must not render a fake background-shells load error without a reader"
+                "ST2: Status tab must render Background Shells section when supported"
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("background-shell-row-sh_demo")),
+                "ST2: Background Shells section must render active shell rows"
             );
 
             rt.update(|s, tx| {

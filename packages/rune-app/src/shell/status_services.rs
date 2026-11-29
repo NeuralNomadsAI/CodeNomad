@@ -17,6 +17,7 @@ pub(crate) struct Services {
     mcp: mcp::McpPanel,
     pub(crate) plugins: plugins::PluginsPanel,
     pub(crate) automations: super::status_automations::AutomationsPanel,
+    pub(crate) background_shells: super::status_background_shells::BackgroundShellsPanel,
     pub(crate) customize: super::right_panel_customize::CustomizationState,
     pub(crate) tokens_expanded: bool,
     pub(super) open_info: Option<&'static str>,
@@ -28,6 +29,7 @@ impl Default for Services {
             mcp: mcp::McpPanel::default(),
             plugins: plugins::PluginsPanel::default(),
             automations: super::status_automations::AutomationsPanel::default(),
+            background_shells: super::status_background_shells::BackgroundShellsPanel::default(),
             customize: super::right_panel_customize::CustomizationState::default(),
             tokens_expanded: true,
             open_info: None,
@@ -40,12 +42,14 @@ impl Services {
         self.mcp.attach(backend);
         self.plugins.attach(backend);
         self.automations.attach(backend);
+        self.background_shells.attach(backend);
     }
 
     pub(crate) fn bind(&mut self, backend: &Backend) {
         self.mcp.bind(backend);
         self.plugins.bind(backend);
         self.automations.bind(backend);
+        self.background_shells.bind(backend);
     }
 
     pub(crate) fn same_scope(&self, backend: &Backend) -> bool {
@@ -62,18 +66,21 @@ impl Services {
         self.mcp.online(online);
         self.plugins.online(online);
         self.automations.online(online);
+        self.background_shells.online(online);
     }
 
     pub(crate) fn synchronized(&mut self) {
         self.mcp.synchronized();
         self.plugins.synchronized();
         self.automations.synchronized();
+        self.background_shells.synchronized();
     }
 
     pub(crate) fn location_moved(&mut self) {
         self.mcp.location_moved();
         self.plugins.location_moved();
         self.automations.invalidate();
+        self.background_shells.location_moved();
     }
 
     pub(crate) fn invalidate_mcp(&mut self) {
@@ -88,10 +95,14 @@ impl Services {
         self.plugins.confirm_remove.is_some()
             || self.plugins.open_overflow_key.is_some()
             || self.automations.confirm_open()
+            || self.background_shells.confirm_open()
             || self.customize.popover_open
     }
 
     pub(crate) fn dismiss_confirm(&mut self, tx: &mut rune::Tx) -> bool {
+        if self.background_shells.dismiss_confirm(tx) {
+            return true;
+        }
         if self.customize.popover_open {
             self.customize.popover_open = false;
             tx.return_focus("right-panel-customize-toggle", false);
@@ -128,6 +139,8 @@ impl Services {
                     self.plugins.require_revalidation();
                     self.automations.online(true);
                     self.automations.invalidate();
+                    self.background_shells.online(true);
+                    self.background_shells.invalidate();
                 } else {
                     self.online(false);
                 }
@@ -146,6 +159,7 @@ impl Services {
         self.mcp.show(visible);
         self.plugins.show(visible);
         self.automations.show(visible);
+        self.background_shells.show(visible);
         if !visible {
             self.open_info = None;
             self.customize.popover_open = false;
@@ -192,13 +206,26 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         && s.shell.visible(1)
         && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status;
     s.status_services.show(visible);
+    let fallback_dir = s
+        .screen
+        .launcher()
+        .and_then(|l| l.project.as_ref())
+        .map(|p| p.path.clone());
     let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
     let automations_changed =
         s.status_services
             .automations
             .poll(s.phase.running(), &s.reads, &s.wake, tx);
-    mcp_changed || plugins_changed || automations_changed
+    let shells_changed = s.status_services.background_shells.poll(
+        now,
+        s.phase.running(),
+        fallback_dir.as_deref(),
+        &s.reads,
+        &s.wake,
+        tx,
+    );
+    mcp_changed || plugins_changed || automations_changed || shells_changed
 }
 
 pub(super) fn view_mcp(s: &State) -> Option<El> {

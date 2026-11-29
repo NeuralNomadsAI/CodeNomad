@@ -4,8 +4,8 @@ use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
     plugins::{
-        self, ActionError, ActivationControl, ActivationResult, ConfigScope, RemovalTarget,
-        RuntimeSource, Scope, Snapshot,
+        self, ActionError, ActivationControl, ActivationResult, ConfigScope, RemovalTarget, Scope,
+        Snapshot,
     },
     settings::integrations::{
         self, ConfiguredSourceRef, IntegrationScope, IntegrationView, IntegrationsSnapshot,
