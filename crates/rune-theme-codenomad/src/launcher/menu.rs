@@ -232,6 +232,7 @@ pub fn view<S: 'static>(
             .radius(item_radius)
             .role("menuitem")
             .label(&item.label)
+            .help(&item.label)
             .aria_disabled(item.disabled)
             .focusable(true)
             .no_focus_ring()
@@ -288,6 +289,7 @@ pub fn view<S: 'static>(
         Placement::BottomEnd,
         t.metric("actionMenu", "gutter").px(),
     )
+    .transition(rune::Transition::identity())
     .on_key({
         let menu = menu.clone();
         move |s, event, tx| {

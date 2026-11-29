@@ -71,52 +71,54 @@ fn base_home_state() -> State {
 #[test]
 fn recent_menu_a17_keeps_long_french_label_on_one_line_with_bottom_padding() {
     strings::with_locale("fr", || {
-        let mut s = base_home_state();
-        settings::fixture_state(
-            &mut s,
-            serde_json::json!({
-                "locale": "fr",
-                "recentFolders": [
-                    { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
-                ]
-            }),
-        );
-        let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(false, 1.0));
-        rt.frame(0.0);
-        rt.frame(0.02);
+        for (w, h) in [(1280.0, 800.0), (411.0, 914.0)] {
+            let mut s = base_home_state();
+            settings::fixture_state(
+                &mut s,
+                serde_json::json!({
+                    "locale": "fr",
+                    "recentFolders": [
+                        { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
+                    ]
+                }),
+            );
+            let mut rt = Runtime::new(s, crate::view, (w, h), Env::new(false, 1.0));
+            rt.frame(0.0);
+            rt.frame(0.02);
 
-        let menu_key = recent::path_menu_key("/Users/alice/work/alpha");
-        let trigger_key = format!("{menu_key}:trigger");
-        click(&mut rt, &trigger_key);
+            let menu_key = recent::path_menu_key("/Users/alice/work/alpha");
+            let trigger_key = format!("{menu_key}:trigger");
+            click(&mut rt, &trigger_key);
 
-        let elements = rt.elements();
-        let find_el = |key: &str| {
-            elements
-                .iter()
-                .find(|n| n.key.as_deref() == Some(key))
-                .unwrap_or_else(|| panic!("missing element {key}"))
-        };
-        let menu = find_el(&format!("{menu_key}:menu"));
-        let rename = find_el(&format!("{menu_key}:item:rename"));
-        let remove = find_el(&format!("{menu_key}:item:remove"));
+            let elements = rt.elements();
+            let find_el = |key: &str| {
+                elements
+                    .iter()
+                    .find(|n| n.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing element {key} at {w}x{h}"))
+            };
+            let menu = find_el(&format!("{menu_key}:menu"));
+            let rename = find_el(&format!("{menu_key}:item:rename"));
+            let remove = find_el(&format!("{menu_key}:item:remove"));
 
-        assert!(
-            menu.rect[2] >= 260.0,
-            "recent menu must be wide enough for French labels: menu={:?}",
-            menu.rect
-        );
-        assert!(
-            rename.rect[3] <= 44.0,
-            "\"Renommer l'espace de travail\" must fit on one line without wrapping: rename={:?}",
-            rename.rect
-        );
-        let bottom_gap = (menu.rect[1] + menu.rect[3]) - (remove.rect[1] + remove.rect[3]);
-        assert!(
-            bottom_gap >= 5.0,
-            "last menu item must keep symmetric bottom padding above menu border: gap={bottom_gap} menu={:?} remove={:?}",
-            menu.rect,
-            remove.rect
-        );
+            assert!(
+                menu.rect[2] >= 260.0 && menu.rect[0] + menu.rect[2] <= w + 1.0,
+                "recent menu must fit viewport and be wide enough for French labels at {w}x{h}: menu={:?}",
+                menu.rect
+            );
+            assert!(
+                rename.rect[3] <= 44.0,
+                "\"Renommer l'espace de travail\" must fit on one line without wrapping at {w}x{h}: rename={:?}",
+                rename.rect
+            );
+            let bottom_gap = (menu.rect[1] + menu.rect[3]) - (remove.rect[1] + remove.rect[3]);
+            assert!(
+                bottom_gap >= 5.0,
+                "last menu item must keep symmetric bottom padding above menu border at {w}x{h}: gap={bottom_gap} menu={:?} remove={:?}",
+                menu.rect,
+                remove.rect
+            );
+        }
     });
 }
 
@@ -426,6 +428,12 @@ fn clone_a6_top_bar_actions_and_clone_dialog_submit_error_and_capability_gating(
             "server error must render inline in clone dialog"
         );
 
+        // Verify clone request overrides default 30 s HTTP timeout for long git clones.
+        assert!(
+            clone::CLONE_REQUEST_TIMEOUT > codenomad_client::http::REQUEST_TIMEOUT,
+            "clone timeout must exceed default REQUEST_TIMEOUT"
+        );
+
         // Second submit succeeds (201) -> closes dialog and sends expected JSON payload.
         click(&mut rt, dialogs::CLONE_SUBMIT_BUTTON);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -482,6 +490,16 @@ fn disconnected_modal_shows_details_blocks_escape_and_closes_instance_tab() {
         assert!(texts.iter().any(|t| t == "Process exited with code 1"));
         assert!(texts.iter().any(|t| t == "/Users/alice/work/alpha"));
         assert!(texts.iter().any(|t| t == "Fermer l'instance"));
+
+        // Modal must survive input_scope renewal (e.g. show_chat/activate transitions).
+        rt.update(|s, _| {
+            s.renew_scope();
+        });
+        settle(&mut rt);
+        assert!(
+            disconnected::is_open(&rt.state),
+            "disconnected modal must stay visible across input_scope renewals"
+        );
 
         // Escape must NOT silently dismiss the disconnected modal.
         send_key(&mut rt, Key::Escape, Mods::default());

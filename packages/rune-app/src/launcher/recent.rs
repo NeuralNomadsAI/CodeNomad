@@ -223,9 +223,7 @@ pub(crate) fn temporary_display_name(last_accessed: Option<u64>) -> String {
         .and_then(|ts| crate::shell::status_usage::date::short_local(ts as f64, lang))
         .unwrap_or_default();
     if stamp.is_empty() {
-        catalogue::message(lang, "instanceTab.temporary.title")
-            .unwrap_or("Temporary")
-            .to_owned()
+        strings::t("newTab.temporary").to_owned()
     } else {
         catalogue::format(lang, "temporaryInstance.name", &[("time", &stamp)])
     }
@@ -297,7 +295,7 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             }
             existing.temporary |= temporary;
             existing.open_elsewhere = existing.open_tab_key.is_none() && has_live_project;
-            if ws_name.is_some() || saved_name.is_some() || existing.temporary {
+            if ws_name.is_some() || saved_name.is_some() {
                 existing.display_name = resolve_name(
                     &existing.path,
                     ws_name,
@@ -305,6 +303,10 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
                     existing.temporary,
                     existing.last_accessed,
                 );
+            } else if existing.temporary
+                && existing.display_name == split_folder_path(&existing.path).0
+            {
+                existing.display_name = temporary_display_name(existing.last_accessed);
             }
             return;
         }

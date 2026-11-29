@@ -15,13 +15,16 @@ use rune_theme_codenomad::{
     launcher::{self as theme, dialogs},
     layout,
 };
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 pub(crate) const CLONE_BUTTON_KEY: &str = "clone-repository";
+/// Cloning a large repository over Git can easily exceed the 30 s default HTTP timeout.
+pub(crate) const CLONE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 enum CloneError {
     Unauthorized(Backend),
     Message(String),
+    Fallback,
 }
 
 struct InFlightClone {
@@ -34,6 +37,7 @@ struct InFlightClone {
 pub(crate) struct CloneState {
     open: bool,
     browsing_destination: bool,
+    browsing_scope: Option<Rc<()>>,
     scope: Option<Rc<()>>,
     repository_url: TextEdit,
     destination_path: TextEdit,
@@ -51,6 +55,7 @@ impl CloneState {
     pub(crate) fn reset_for_connection_change(&mut self) {
         self.open = false;
         self.browsing_destination = false;
+        self.browsing_scope = None;
         self.scope = None;
         self.repository_url = TextEdit::new("");
         self.destination_path = TextEdit::new("");
@@ -366,11 +371,12 @@ fn browse_destination(s: &mut State, tx: &mut Tx) {
         return;
     }
     let start = clone_destination_browse_path(s);
+    let scope = s.input_scope.clone();
     if let Some(l) = s.screen.launcher_mut() {
         l.clone.open = false;
         l.clone.browsing_destination = true;
+        l.clone.browsing_scope = Some(scope.clone());
     }
-    let scope = s.input_scope.clone();
     let on_select: directory_browser::SelectCallback =
         Rc::new(move |s: &mut State, path: String, tx: &mut Tx| {
             if !s.current_scope(&scope) {
@@ -379,6 +385,7 @@ fn browse_destination(s: &mut State, tx: &mut Tx) {
             choose_clone_parent(s, path);
             if let Some(l) = s.screen.launcher_mut() {
                 l.clone.browsing_destination = false;
+                l.clone.browsing_scope = None;
                 l.clone.open = true;
                 l.clone.scope = Some(scope.clone());
             }
@@ -388,12 +395,13 @@ fn browse_destination(s: &mut State, tx: &mut Tx) {
     if !directory_browser::open_with_callback(
         s,
         start,
-        Some(dialogs::CLONE_BROWSE_BUTTON.to_owned()),
+        Some(dialogs::CLONE_DEST_FIELD.to_owned()),
         Some(on_select),
         tx,
     ) {
         if let Some(l) = s.screen.launcher_mut() {
             l.clone.browsing_destination = false;
+            l.clone.browsing_scope = None;
             l.clone.open = true;
         }
         tx.instant();
@@ -461,6 +469,7 @@ async fn send_clone_request(
     let response = backend
         .client
         .post(url)
+        .timeout(CLONE_REQUEST_TIMEOUT)
         .header("Content-Type", "application/json")
         .body(body)
         .send()
@@ -485,42 +494,50 @@ async fn send_clone_request(
                     .filter(|m| !m.is_empty())
                     .map(str::to_owned)
             })
-            .unwrap_or_else(|| {
+            .or_else(|| {
                 let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    format!("HTTP {}", status.as_u16())
-                } else {
-                    trimmed.to_owned()
-                }
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
             });
-        return Err(CloneError::Message(msg));
+        return match msg {
+            Some(m) => Err(CloneError::Message(m)),
+            None => Err(CloneError::Fallback),
+        };
     }
     let parsed: serde_json::Value =
-        serde_json::from_str(&text).map_err(|err| CloneError::Message(err.to_string()))?;
+        serde_json::from_str(&text).map_err(|_| CloneError::Fallback)?;
     parsed["path"]
         .as_str()
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| CloneError::Message("Missing cloned repository path".to_owned()))
+        .ok_or(CloneError::Fallback)
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
 
-    // If the user cancelled the destination browser, reopen the Clone dialog cleanly.
-    let reopen_after_browse = s
-        .screen
-        .launcher()
-        .is_some_and(|l| l.clone.browsing_destination && !directory_browser::is_open(s));
-    if reopen_after_browse {
+    // If the user cancelled the destination browser in the same scope, reopen the Clone dialog cleanly.
+    let browse_state = s.screen.launcher().and_then(|l| {
+        (l.clone.browsing_destination && !directory_browser::is_open(s)).then(|| {
+            l.clone
+                .browsing_scope
+                .as_ref()
+                .is_some_and(|scope| s.current_scope(scope))
+        })
+    });
+    if let Some(same_scope) = browse_state {
         let scope = s.input_scope.clone();
         if let Some(l) = s.screen.launcher_mut() {
             l.clone.browsing_destination = false;
-            l.clone.open = true;
-            l.clone.scope = Some(scope);
+            l.clone.browsing_scope = None;
+            if same_scope {
+                l.clone.open = true;
+                l.clone.scope = Some(scope);
+            }
         }
-        tx.focus_when_shown(dialogs::CLONE_BROWSE_BUTTON, true);
+        if same_scope {
+            tx.focus_when_shown(dialogs::CLONE_BROWSE_BUTTON, true);
+        }
         changed = true;
     }
 
@@ -541,6 +558,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.clone.open = false;
                     l.clone.browsing_destination = false;
+                    l.clone.browsing_scope = None;
                     l.clone.return_focus = None;
                     l.clone.reset_form();
                     if !parent.is_empty() {
@@ -553,10 +571,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.clone.open = false;
                     l.clone.browsing_destination = false;
+                    l.clone.browsing_scope = None;
                 }
                 let _ = crate::settings::authentication_required(s, &backend);
             }
             Err(CloneError::Message(message)) => {
+                if let Some(l) = s.screen.launcher_mut() {
+                    l.clone.error = Some(message);
+                }
+            }
+            Err(CloneError::Fallback) => {
+                let loc = crate::settings::app_locale(s);
+                let message = with_locale(loc, || t("rune.open_error").to_owned());
                 if let Some(l) = s.screen.launcher_mut() {
                     l.clone.error = Some(message);
                 }

@@ -6,7 +6,6 @@ use crate::{
 };
 use rune::{El, Key, KeyEvent, Mods, Tx};
 use rune_theme_codenomad::{catalogue, launcher::dialogs};
-use std::rc::Rc;
 
 #[derive(Clone)]
 struct DisconnectedInstance {
@@ -14,7 +13,7 @@ struct DisconnectedInstance {
     tab_key: Option<String>,
     folder: Option<String>,
     reason: Option<String>,
-    scope: Rc<()>,
+    connection_generation: u64,
 }
 
 #[derive(Default)]
@@ -47,7 +46,7 @@ pub(crate) fn is_open(s: &State) -> bool {
         l.disconnected
             .active
             .as_ref()
-            .is_some_and(|entry| s.current_scope(&entry.scope))
+            .is_some_and(|entry| entry.connection_generation == l.connection_generation)
     })
 }
 
@@ -59,16 +58,16 @@ pub(crate) fn show(
     reason: Option<String>,
     tx: &mut Tx,
 ) {
-    let scope = s.input_scope.clone();
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
+    let connection_generation = l.connection_generation;
     l.disconnected.active = Some(DisconnectedInstance {
         workspace_id,
         tab_key,
         folder: folder.filter(|f| !f.trim().is_empty()),
         reason: reason.filter(|r| !r.trim().is_empty()),
-        scope,
+        connection_generation,
     });
     tx.focus_when_shown(dialogs::DISCONNECTED_CLOSE_BUTTON, true);
     tx.instant();
@@ -88,8 +87,8 @@ pub(crate) fn clear_for_workspace(s: &mut State, workspace_id: &str) {
 pub(crate) fn close_instance(s: &mut State, tx: &mut Tx) {
     let Some(entry) = s
         .screen
-        .launcher_mut()
-        .and_then(|l| l.disconnected.active.take())
+        .launcher()
+        .and_then(|l| l.disconnected.active.clone())
     else {
         return;
     };
@@ -100,7 +99,23 @@ pub(crate) fn close_instance(s: &mut State, tx: &mut Tx) {
             .and_then(|folder| workspace::open_tab_for_folder(s, folder))
     });
     if let Some(tab_key) = target_tab {
+        let had_tab = entry
+            .folder
+            .as_deref()
+            .is_some_and(|folder| workspace::open_tab_for_folder(s, folder).is_some());
         workspace::close_ordinary(s, &tab_key, tx);
+        let still_open = entry
+            .folder
+            .as_deref()
+            .is_some_and(|folder| workspace::open_tab_for_folder(s, folder).is_some());
+        if had_tab && still_open {
+            // Keep the modal visible if close_ordinary was blocked/busy so the user is never stranded.
+            tx.instant();
+            return;
+        }
+    }
+    if let Some(l) = s.screen.launcher_mut() {
+        l.disconnected.active = None;
     }
     tx.instant();
 }
@@ -125,7 +140,7 @@ pub(crate) fn overlay(s: &State, viewport: (f32, f32)) -> Option<El> {
         return None;
     }
     let entry = s.screen.launcher()?.disconnected.active.as_ref()?;
-    let scope = entry.scope.clone();
+    let scope = s.input_scope.clone();
     let render_locale = locale();
     let folder_label = entry
         .folder
