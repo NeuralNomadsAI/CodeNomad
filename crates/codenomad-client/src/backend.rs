@@ -273,28 +273,104 @@ impl Backend {
             .as_bool()
             .ok_or_else(|| "Invalid authentication status".into())
     }
+    pub fn record_message_created(&self, message_id: &str, created_ms: u64) {
+        self.client
+            .record_message_created(&self.session, message_id, created_ms);
+    }
+
+    pub fn record_message_created_if_absent(&self, message_id: &str, created_ms: u64) {
+        self.client
+            .record_message_created_if_absent(&self.session, message_id, created_ms);
+    }
+
+    pub fn message_created(&self, message_id: &str) -> Option<u64> {
+        self.client.message_created(&self.session, message_id)
+    }
+
+    pub fn record_message_meta(&self, message_id: &str, meta: crate::http::MessageAgentMeta) {
+        self.client
+            .record_message_meta(&self.session, message_id, meta, true);
+    }
+
+    pub fn record_message_meta_if_absent(
+        &self,
+        message_id: &str,
+        meta: crate::http::MessageAgentMeta,
+    ) {
+        self.client
+            .record_message_meta(&self.session, message_id, meta, false);
+    }
+
+    pub fn message_meta(&self, message_id: &str) -> Option<crate::http::MessageAgentMeta> {
+        self.client.message_meta(&self.session, message_id)
+    }
+
+    pub(crate) fn extract_message_meta(row: &Value) -> Option<crate::http::MessageAgentMeta> {
+        let bounded = |v: &Value, max: usize| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= max)
+                .map(str::to_owned)
+        };
+        let model = row.get("model").filter(|v| v.is_object());
+        let meta = crate::http::MessageAgentMeta {
+            agent: bounded(&row["agent"], 128).or_else(|| bounded(&row["mode"], 128)),
+            provider_id: model
+                .and_then(|m| bounded(&m["providerID"], 256))
+                .or_else(|| bounded(&row["providerID"], 256)),
+            model_id: model
+                .and_then(|m| bounded(&m["id"], 256).or_else(|| bounded(&m["modelID"], 256)))
+                .or_else(|| bounded(&row["modelID"], 256)),
+            variant: model
+                .and_then(|m| bounded(&m["variant"], 128))
+                .or_else(|| bounded(&row["variant"], 128)),
+        };
+        (!meta.is_empty()).then_some(meta)
+    }
+
+    fn current_unix_ms() -> Option<u64> {
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .filter(|ms| *ms > 0)
+    }
+
     pub async fn page(&self, target: Value) -> Result<Page> {
         // Match the broker's window envelope; other endpoints retain their own limits.
-        history::decode_target(
-            read_json_limited(
-                self.client
-                    .post(format!(
-                        "{}api/workspaces/{}/session-history/window",
-                        self.base, self.workspace
-                    ))
-                    .header(
-                        "x-codenomad-user-files",
-                        crate::attachments::USER_FILES_REFERENCE,
-                    )
-                    .json(&json!({"sessionID":self.session,"target":target}))
-                    .send()
-                    .await?
-                    .error_for_status()?,
-                history::WINDOW_BYTES,
-            )
-            .await?,
-            &target,
+        let value = read_json_limited(
+            self.client
+                .post(format!(
+                    "{}api/workspaces/{}/session-history/window",
+                    self.base, self.workspace
+                ))
+                .header(
+                    "x-codenomad-user-files",
+                    crate::attachments::USER_FILES_REFERENCE,
+                )
+                .json(&json!({"sessionID":self.session,"target":target}))
+                .send()
+                .await?
+                .error_for_status()?,
+            history::WINDOW_BYTES,
         )
+        .await?;
+        if let Some(rows) = value["messages"].as_array() {
+            for row in rows {
+                if let Some(id) = row["id"].as_str().filter(|id| history::valid_id(id)) {
+                    if let Some(created) = row["time"]["created"].as_u64().filter(|ms| *ms > 0) {
+                        self.record_message_created(id, created);
+                    }
+                    if row["type"].as_str() != Some("user")
+                        && row["role"].as_str() != Some("user")
+                        && let Some(meta) = Self::extract_message_meta(row)
+                    {
+                        self.record_message_meta(id, meta);
+                    }
+                }
+            }
+        }
+        history::decode_target(value, &target)
     }
     pub(crate) async fn page_raw_tools(
         &self,
@@ -400,6 +476,12 @@ impl Backend {
         if self.client.server_identity_mismatch() {
             return Err(crate::prompt::PromptError::Rejected.into());
         }
+        if let (Some(id), Some(now)) = (
+            attempted_id.filter(|id| history::valid_id(id)),
+            Self::current_unix_ms(),
+        ) {
+            self.record_message_created_if_absent(id, now);
+        }
         let url = format!(
             "{}workspaces/{}/instance/api/session/{}/prompt",
             self.base, self.workspace, self.session
@@ -470,6 +552,15 @@ impl Backend {
         }
         .filter(|id| history::valid_id(id))
         .ok_or("prompt acknowledgement has no valid identity")?;
+        if let Some(created) = native["time"]["created"]
+            .as_u64()
+            .or_else(|| native["created"].as_u64())
+            .filter(|ms| *ms > 0)
+        {
+            self.record_message_created(id, created);
+        } else if let Some(now) = Self::current_unix_ms() {
+            self.record_message_created_if_absent(id, now);
+        }
         Ok(crate::prompt::Acknowledgement { id: id.into() })
     }
     async fn read_running(&self, page: &mut Page) -> Result<()> {

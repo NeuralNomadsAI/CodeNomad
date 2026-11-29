@@ -789,6 +789,9 @@ pub(crate) async fn run_with_reading(
                         match kind {
                             "session.inbox.enqueued" => {
                                 if let Some(item) = crate::inbox::decode_enqueued(&native) {
+                                    if let Some(created) = item.created.filter(|ms| *ms > 0) {
+                                        backend.record_message_created_if_absent(&item.id, created);
+                                    }
                                     let collides = reader.known.contains(&item.id);
                                     if !collides {
                                         if let Some(existing) =
@@ -1110,6 +1113,19 @@ pub(crate) async fn run_with_reading(
                             .await;
                         }
                         if let Some(Event::Message(row)) = crate::wire::decode_native(&native) {
+                            if let Some(created) = native["time"]["created"]
+                                .as_u64()
+                                .or_else(|| native["created"].as_u64())
+                                .filter(|ms| *ms > 0)
+                            {
+                                backend.record_message_created_if_absent(&row.id, created);
+                            }
+                            if row.role != "user"
+                                && let Some(meta) = Backend::extract_message_meta(&native["data"])
+                                    .or_else(|| Backend::extract_message_meta(&native))
+                            {
+                                backend.record_message_meta_if_absent(&row.id, meta);
+                            }
                             if reader.known.insert(row.id.clone()) {
                                 if reader.resident.len() >= history::MAX_ROWS {
                                     return Err("resident row budget reached".into());

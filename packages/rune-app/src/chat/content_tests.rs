@@ -798,3 +798,76 @@ fn prose_keeps_literal_html_line_breaks_and_copies_undisplayed_source() {
         Some(source.as_str())
     );
 }
+
+#[test]
+fn reasoning_header_copies_full_thoughts_and_tool_headers_keep_full_labels() {
+    let thought = "**Inspect parser**\n\nCheck empty input handling before running tests.";
+    let row = history::decode_message(&json!({
+        "id": "rich",
+        "type": "assistant",
+        "time": {"created": 1000, "completed": 4000},
+        "content": [
+            {"type": "reasoning", "text": thought, "time": {"created": 1000, "completed": 3000}},
+            {"type": "tool", "id": "rd", "name": "read", "state": {"status": "completed", "input": {"filePath": "src/parser.rs"}}},
+            {"type": "tool", "id": "sh", "name": "bash", "state": {"status": "completed", "input": {"description": "Run parser tests", "command": "cargo test"}}},
+            {"type": "tool", "id": "td", "name": "todowrite", "state": {
+                "status": "completed",
+                "metadata": {"todos": [
+                    {"content": "Step A", "status": "completed"},
+                    {"content": "Step B", "status": "in_progress"},
+                    {"content": "Step C", "status": "pending"},
+                    {"content": "Step D", "status": "cancelled"}
+                ]}
+            }}
+        ]
+    }))
+    .unwrap();
+    let mut state = init();
+    crate::settings::fixture_transcript(
+        &mut state,
+        json!({
+            "showThinkingBlocks": true,
+            "thinkingBlocksExpansion": "expanded",
+            "toolGroupVisibility": "hidden",
+            "toolCallExpansionDefaults": {"preset": "everything"}
+        }),
+    );
+    state.messages = vec![row.into()];
+    state.phase = Phase::Ready;
+    let mut rt = Runtime::new(
+        state,
+        |s, cx| crate::strings::with_locale("en", || view(s, cx)),
+        (1000.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    for _ in 0..12 {
+        rt.frame(1.0 / 60.0);
+    }
+    let tree = rt.accessibility_json().to_string();
+    for expected in [
+        "Inspect parser",
+        "Read parser.rs",
+        "Shell Run parser tests",
+        "Plan Updating plan",
+        "Step A",
+        "Step B",
+        "Step C",
+        "Step D",
+        "Pending",
+    ] {
+        assert!(tree.contains(expected), "missing {expected} in {tree}");
+    }
+    let copy_key = format!("copy-{}", crate::chat::reasoning::block_key("rich", 0));
+    let (x, y) = rt
+        .find(&copy_key)
+        .unwrap_or_else(|| panic!("missing {copy_key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some(thought)
+    );
+}

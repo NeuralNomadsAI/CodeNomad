@@ -97,6 +97,10 @@ impl Actions {
         self.boundary.is_some()
     }
 
+    pub(super) fn backend(&self) -> Option<&Backend> {
+        self.backend.as_ref()
+    }
+
     pub(super) fn has_error(&self) -> bool {
         self.error.is_some()
     }

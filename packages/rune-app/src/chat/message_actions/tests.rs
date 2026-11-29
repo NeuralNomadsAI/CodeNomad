@@ -73,7 +73,11 @@ fn copy_omits_technical_parts_and_prune_reports_missing_route() {
             clipboard.text().unwrap().as_str(),
             "First **paragraph**.\n\nSecond paragraph."
         );
-        select_last(&mut rt, "answer", "delete-technical-parts");
+        assert!(rt.find("fork-message-prompt").is_some());
+        assert!(rt.find("revert-message-prompt").is_some());
+        assert!(rt.find("fork-message-answer").is_some());
+        assert!(rt.find("revert-message-answer").is_none());
+        activate_inline(&mut rt, "prune-message-answer");
         received(&mut rt, "prune dispatch", |s| {
             s.transcript_display.messages.pending()
         })
@@ -108,26 +112,20 @@ fn edit_and_restore_use_native_revert_with_both_bench_meta_responses() {
     });
 }
 
-fn select_last(rt: &mut Runtime<State>, row: &str, item: &str) {
-    rt.update(|_, tx| tx.focus(format!("message-actions-{row}:trigger"), true));
+fn activate_inline(rt: &mut Runtime<State>, key: &str) {
+    rt.update(|_, tx| tx.focus(key.to_owned(), true));
     settle(rt);
-    rt.key(KeyEvent {
-        key: Key::Up,
-        mods: Mods::default(),
-    });
-    settle(rt);
-    let key = format!("message-actions-{row}:item:{item}");
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.focused && e.key.as_deref() == Some(key.as_str()))
+            .any(|e| e.focused && e.key.as_deref() == Some(key)),
+        "expected {key} to receive keyboard focus"
     );
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::default(),
     });
     settle(rt);
-    assert!(rt.find(&key).is_none(), "selection closes menu");
 }
 
 async fn exercise_revert(meta: serde_json::Value) {
@@ -139,7 +137,7 @@ async fn exercise_revert(meta: serde_json::Value) {
     request.reply(200, meta).await;
     assert_eq!(identity.await.unwrap(), "<fixture>");
     let mut rt = runtime(state(&http.backend));
-    select_last(&mut rt, "prompt", "revert");
+    activate_inline(&mut rt, "revert-message-prompt");
     received(&mut rt, "edit dispatch", |s| {
         s.transcript_display.messages.job.is_some()
     })

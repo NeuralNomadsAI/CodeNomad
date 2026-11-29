@@ -2,8 +2,9 @@ use super::{TOOL_LIMIT, Tool};
 use crate::strings::t;
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole,
-    layout::{self, Layout},
+    Space,
+    layout::Layout,
+    transcript::{self, TodoStatus},
 };
 use serde_json::Value;
 
@@ -20,6 +21,15 @@ fn status(value: &Value) -> &'static str {
         Some("in_progress") => "inProgress",
         Some("cancelled") => "cancelled",
         _ => "pending",
+    }
+}
+
+fn status_kind(value: &Value) -> TodoStatus {
+    match value["status"].as_str() {
+        Some("completed") => TodoStatus::Completed,
+        Some("in_progress") => TodoStatus::InProgress,
+        Some("cancelled") => TodoStatus::Cancelled,
+        _ => TodoStatus::Pending,
     }
 }
 
@@ -47,7 +57,7 @@ pub(super) fn copy(tool: &Tool) -> Option<String> {
 }
 
 pub(super) fn view(tool: &Tool) -> El {
-    let mut body = col().role("list").full_width().separate(Space::Sm);
+    let mut rows = Vec::new();
     let mut remaining = TOOL_LIMIT;
     let mut count = 0;
     let mut truncated = false;
@@ -68,18 +78,13 @@ pub(super) fn view(tool: &Tool) -> El {
         remaining = left;
         let visible = content[..bytes].trim();
         if !visible.is_empty() {
-            body = body.child(
-                layout::action_row()
-                    .role("listitem")
-                    .child(text(visible).wrap())
-                    .child(
-                        text(t(&format!(
-                            "toolCall.renderer.todo.status.{}",
-                            status(todo)
-                        )))
-                        .text_role(TextRole::Label),
-                    ),
-            );
+            let label = t(&format!("toolCall.renderer.todo.status.{}", status(todo)));
+            rows.push(transcript::todo_item(
+                status_kind(todo),
+                visible,
+                label,
+                count == 0,
+            ));
             count += 1;
         }
         if bytes < content.len() {
@@ -87,12 +92,18 @@ pub(super) fn view(tool: &Tool) -> El {
             break;
         }
     }
+    if count == 0 && !truncated {
+        return transcript::todo_empty(t("toolCall.renderer.todo.empty"));
+    }
+    let list = transcript::todo_list(rows);
     if truncated {
-        body.child(text(t("toolCall.output.truncated")).role("status"))
-    } else if count == 0 {
-        body.child(text(t("toolCall.renderer.todo.empty")))
+        col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(list)
+            .child(text(t("toolCall.output.truncated")).role("status"))
     } else {
-        body
+        list
     }
 }
 

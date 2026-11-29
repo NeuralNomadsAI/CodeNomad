@@ -449,3 +449,217 @@ fn v2_events_are_scoped_to_workspace_and_session() {
         Some(Event::Done)
     ));
 }
+
+#[test]
+fn floating_scroll_buttons_hide_for_short_conversation_and_appear_when_scrolled() {
+    for viewport in [(1280.0, 800.0), (411.0, 914.0)] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.session = "ses-short".into();
+        backend.record_message_created("u1", 1_795_876_320_000);
+        s.transcript_display.messages.bind(backend);
+        s.messages = vec![
+            Message {
+                usage: None,
+                completed: true,
+                id: "u1".into(),
+                role: "user".into(),
+                body: "Bonjour".into(),
+                parts: vec![],
+            }
+            .into(),
+            Message {
+                usage: None,
+                completed: true,
+                id: "a1".into(),
+                role: "assistant".into(),
+                body: "Bonjour. Ceci est une conversation synthétique.".into(),
+                parts: vec![],
+            }
+            .into(),
+        ];
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("fr", || view(s, cx)),
+            viewport,
+            Env::new(true, 1.0),
+        );
+        rt.poll = Some(poll);
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(
+            rt.find("oldest").is_none() && rt.find("latest").is_none(),
+            "short conversation must hide floating scroll buttons at {viewport:?}"
+        );
+        let expected_stamp =
+            crate::chat::transcript::format_message_timestamp(1_795_876_320_000.0, "fr").unwrap();
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(expected_stamp.as_str())),
+            "message header must render formatted timestamp next to speaker"
+        );
+    }
+
+    let mut rt = runtime();
+    rt.poll = Some(poll);
+    for _ in 0..8 {
+        rt.frame(1.0 / 60.0);
+    }
+    // Long conversation starts at bottom: oldest is visible, latest is hidden.
+    assert!(rt.find("oldest").is_some());
+    assert!(rt.find("latest").is_none());
+
+    // Scrolling into the middle shows both floating scroll buttons.
+    rt.wheel(400.0, 300.0, 1200.0);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.scroll_at_bottom("history"), Some(false));
+    assert!(rt.find("oldest").is_some());
+    assert!(rt.find("latest").is_some());
+
+    // Returning to latest hides the down button again while keeping the up button.
+    tap(&mut rt, "latest");
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+    assert!(rt.find("oldest").is_some());
+    assert!(rt.find("latest").is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn newly_sent_and_queued_user_messages_record_and_render_timestamps() {
+    use codenomad_client::inbox::{InboxDelta, QueuedPrompt};
+    use codenomad_client::prompt::{Delivery, Prompt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let ack_created: u64 = 1_795_876_320_000;
+    let queued_created: u64 = 1_795_879_920_000;
+
+    let (base, handle) = crate::platform::block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for body in [
+                format!(
+                    r#"{{"data":{{"id":"msg-ack-time","sessionID":"ses-live","time":{{"created":{ack_created}}}}}}}"#
+                ),
+                r#"{"data":{"id":"msg-ack-fallback","sessionID":"ses-live"}}"#.to_owned(),
+            ] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+        (format!("http://{addr}/"), server)
+    });
+
+    let mut backend = crate::backend::Backend::unauthenticated(&base).unwrap();
+    backend.workspace = "ws-live".into();
+    backend.session = "ses-live".into();
+
+    crate::platform::block_on(async {
+        let ack1 = backend
+            .prompt(&Prompt {
+                id: Some("msg-ack-time".into()),
+                text: "First".into(),
+                ..Prompt::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ack1.id, "msg-ack-time");
+        assert_eq!(backend.message_created("msg-ack-time"), Some(ack_created));
+
+        let ack2 = backend
+            .prompt(&Prompt {
+                id: Some("msg-ack-fallback".into()),
+                text: "Second".into(),
+                ..Prompt::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ack2.id, "msg-ack-fallback");
+        assert!(
+            backend
+                .message_created("msg-ack-fallback")
+                .is_some_and(|ms| ms > 0),
+            "prompt ack without server timestamp must still record a local creation time"
+        );
+        handle.await.unwrap();
+    });
+
+    // Queued prompt arriving via Event::InboxDelta::Upsert records its created timestamp
+    // so converting it via QueuedPrompt::into_message renders its header timestamp immediately.
+    let mut s = init();
+    s.phase = Phase::Ready;
+    s.transcript_display.messages.bind(backend.clone());
+    let (tx_ev, rx_ev) = bounded(4);
+    s.incoming = Some(rx_ev);
+    let queued = QueuedPrompt {
+        id: "msg-queued-1".into(),
+        delivery: Delivery::Queue,
+        text: "Queued prompt".into(),
+        parts: vec![],
+        created: Some(queued_created),
+        editable: true,
+    };
+    tx_ev
+        .try_send(Event::InboxDelta(InboxDelta::Upsert(queued.clone())))
+        .unwrap();
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("fr", || view(s, cx)),
+        (960.0, 760.0),
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(poll);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        backend.message_created("msg-queued-1"),
+        Some(queued_created)
+    );
+
+    rt.update(|s, _| {
+        s.messages.push(
+            Message {
+                usage: None,
+                completed: true,
+                id: "msg-ack-time".into(),
+                role: "user".into(),
+                body: "First".into(),
+                parts: vec![],
+            }
+            .into(),
+        );
+        s.messages.push(queued.into_message().into());
+        s.revision += 1;
+    });
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let expected_ack =
+        crate::chat::transcript::format_message_timestamp(ack_created as f64, "fr").unwrap();
+    let expected_queued =
+        crate::chat::transcript::format_message_timestamp(queued_created as f64, "fr").unwrap();
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|text| text == &expected_ack),
+        "newly sent user message must render its header timestamp ({expected_ack})"
+    );
+    assert!(
+        texts.iter().any(|text| text == &expected_queued),
+        "delivered queued user message must render its header timestamp ({expected_queued})"
+    );
+}

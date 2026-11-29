@@ -1,11 +1,7 @@
 use super::Tool;
 use crate::{Phase, State, platform::storage::unix_millis, strings::locale};
-use rune::{El, Tx, row, text};
-use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
-    layout::{DrawnRect, Layout},
-    usage::numbers,
-};
+use rune::{El, Tx};
+use rune_theme_codenomad::{catalogue, layout::DrawnRect, transcript, usage::numbers};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -323,10 +319,7 @@ pub(in crate::chat) fn view(
         }
     });
     let label = caption(now.saturating_sub(start), end.is_none());
-    let group = row()
-        .separate(Space::Sm)
-        .child(status)
-        .children(label.map(|label| text(label).text_role(TextRole::Label)));
+    let group = transcript::duration_row(status, label);
     if end.is_some() {
         retire();
         return group;
