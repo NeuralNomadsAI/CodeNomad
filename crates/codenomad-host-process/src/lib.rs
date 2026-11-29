@@ -12,10 +12,13 @@ use std::{
     process::{Child, Command, ExitStatus},
 };
 #[cfg(windows)]
+pub mod audio;
+#[cfg(windows)]
 mod date;
 #[cfg(unix)]
 #[path = "date/unix.rs"]
 mod date;
+pub mod file_stamp;
 #[cfg(any(unix, test))]
 #[path = "date/posix.rs"]
 mod posix_date;
