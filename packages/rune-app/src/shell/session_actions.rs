@@ -25,7 +25,7 @@ use std::{
     rc::Rc,
 };
 
-const MAX_AUTO_PAGES: usize = 32;
+const MAX_AUTO_PAGES: usize = 128;
 const MAX_AUTO_BYTES: usize = 16 * 1024 * 1024;
 
 type AutoPageFlight = (
@@ -61,11 +61,25 @@ struct RenameDialog {
     close_control: WindowCloseState,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArchiveFilter {
+    Active,
+    Archived,
+    All,
+}
+
+impl Default for ArchiveFilter {
+    fn default() -> Self {
+        Self::Active
+    }
+}
+
 struct DeleteDialog {
     scope: Rc<()>,
     backend: Backend,
     project: Project,
-    session_id: String,
+    session_ids: Vec<String>,
+    is_bulk: bool,
     label: String,
     favorite_warning: bool,
     return_focus: Option<String>,
@@ -90,11 +104,20 @@ pub(crate) struct Host {
     archiving: HashSet<String>,
     archive_writes: Vec<(String, bool, Backend, Receiver<Result<(), bool>>)>,
     deleting: HashSet<String>,
-    delete_writes: Vec<(String, Option<String>, Backend, Receiver<Result<(), bool>>)>,
+    delete_writes: Vec<(
+        String,
+        Option<String>,
+        bool,
+        Backend,
+        Receiver<Result<(), bool>>,
+    )>,
     rename: Option<Box<RenameDialog>>,
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
     expanded: HashSet<String>,
+    archive_filter: ArchiveFilter,
+    archive_filter_open: bool,
+    selected_sessions: HashSet<String>,
     last_active_session: Option<String>,
     auto_page: Option<AutoPageFlight>,
     auto_page_epoch: u64,
@@ -123,6 +146,9 @@ impl Host {
         self.rename = None;
         self.delete_confirm = None;
         self.expanded.clear();
+        self.archive_filter = ArchiveFilter::Active;
+        self.archive_filter_open = false;
+        self.selected_sessions.clear();
         self.last_active_session = None;
         self.auto_page = None;
         self.auto_page_epoch = 0;
@@ -230,6 +256,75 @@ pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {
 
 pub(crate) fn is_auto_paging(s: &State) -> bool {
     s.session_actions.auto_page.is_some()
+}
+
+pub(crate) fn archive_filter(s: &State) -> ArchiveFilter {
+    s.session_actions.archive_filter
+}
+
+pub(crate) fn archive_filter_open(s: &State) -> bool {
+    s.session_actions.archive_filter_open
+}
+
+pub(crate) fn toggle_archive_filter_open(s: &mut State) {
+    s.session_actions.archive_filter_open = !s.session_actions.archive_filter_open;
+}
+
+pub(crate) fn close_archive_filter(s: &mut State) {
+    s.session_actions.archive_filter_open = false;
+}
+
+pub(crate) fn set_archive_filter(s: &mut State, filter: ArchiveFilter, tx: &mut Tx) {
+    s.session_actions.archive_filter = filter;
+    s.session_actions.archive_filter_open = false;
+    tx.instant();
+}
+
+pub(crate) fn reset_filter_bar(s: &mut State) {
+    s.session_actions.archive_filter = ArchiveFilter::Active;
+    s.session_actions.archive_filter_open = false;
+    s.session_actions.selected_sessions.clear();
+}
+
+pub(crate) fn is_selected(s: &State, session_id: &str) -> bool {
+    s.session_actions.selected_sessions.contains(session_id)
+}
+
+pub(crate) fn toggle_selected_many(s: &mut State, ids: Vec<String>, selected: bool, tx: &mut Tx) {
+    for id in ids {
+        if selected {
+            s.session_actions.selected_sessions.insert(id);
+        } else {
+            s.session_actions.selected_sessions.remove(&id);
+        }
+    }
+    tx.instant();
+}
+
+pub(crate) fn toggle_select_all(s: &mut State, visible_ids: Vec<String>, tx: &mut Tx) {
+    if visible_ids.is_empty() {
+        return;
+    }
+    let all_selected = visible_ids
+        .iter()
+        .all(|id| s.session_actions.selected_sessions.contains(id));
+    if all_selected {
+        for id in visible_ids {
+            s.session_actions.selected_sessions.remove(&id);
+        }
+    } else {
+        for id in visible_ids {
+            s.session_actions.selected_sessions.insert(id);
+        }
+    }
+    tx.instant();
+}
+
+pub(crate) fn clear_selection(s: &mut State, tx: &mut Tx) {
+    if !s.session_actions.selected_sessions.is_empty() {
+        s.session_actions.selected_sessions.clear();
+        tx.instant();
+    }
 }
 
 pub(crate) fn toggle_expanded(s: &mut State, session_id: String, tx: &mut Tx) {
@@ -544,8 +639,47 @@ pub(crate) fn request_delete(
         scope,
         backend,
         project,
-        session_id,
+        session_ids: vec![session_id],
+        is_bulk: false,
         label,
+        favorite_warning,
+        return_focus,
+    }));
+    tx.focus_when_shown(theme::DELETE_CANCEL, true);
+    tx.instant();
+}
+
+pub(crate) fn request_bulk_delete(
+    s: &mut State,
+    ids: Vec<String>,
+    return_focus: Option<String>,
+    tx: &mut Tx,
+) {
+    if is_open(s) || blocked_by_higher_modal(s) {
+        return;
+    }
+    let Some((backend, project, _)) = active_scope(s) else {
+        return;
+    };
+    let mut seen = HashSet::new();
+    let session_ids: Vec<String> = ids
+        .into_iter()
+        .filter(|id| !delete_disabled(s, id) && seen.insert(id.clone()))
+        .collect();
+    if session_ids.is_empty() {
+        return;
+    }
+    let favorite_warning = session_ids
+        .iter()
+        .any(|id| s.session_actions.favorites.contains(id));
+    let scope = s.input_scope.clone();
+    s.session_actions.delete_confirm = Some(Box::new(DeleteDialog {
+        scope,
+        backend,
+        project,
+        session_ids,
+        is_bulk: true,
+        label: String::new(),
         favorite_warning,
         return_focus,
     }));
@@ -566,38 +700,47 @@ pub(crate) fn cancel_delete(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
-    let valid = s
-        .session_actions
-        .delete_confirm
-        .as_ref()
-        .is_some_and(|d| s.current_scope(&d.scope) && !delete_disabled(s, &d.session_id));
+    let valid = s.session_actions.delete_confirm.as_ref().is_some_and(|d| {
+        s.current_scope(&d.scope) && d.session_ids.iter().any(|id| !delete_disabled(s, id))
+    });
     if !valid {
         return;
     }
     let Some(dialog) = s.session_actions.delete_confirm.take() else {
         return;
     };
-    blank_cleanup::abort_for_session(s, &dialog.session_id);
-    let session_id = dialog.session_id;
     let backend = dialog.backend;
     let project = dialog.project;
-    let return_focus = dialog.return_focus;
-    s.session_actions.deleting.insert(session_id.clone());
-    let (done_tx, done_rx) = bounded(1);
-    let wake = s.wake.clone();
-    let req_id = session_id.clone();
-    let req_backend = backend.clone();
-    platform::spawn(async move {
-        let result = req_backend
-            .delete_session(&project, &req_id)
-            .await
-            .map_err(|err| is_unauthorized(err.as_ref()));
-        let _ = done_tx.send(result).await;
-        wake();
-    });
-    s.session_actions
-        .delete_writes
-        .push((session_id, return_focus, backend, done_rx));
+    let is_bulk = dialog.is_bulk;
+    let mut return_focus = dialog.return_focus;
+    for session_id in dialog.session_ids {
+        if delete_disabled(s, &session_id) {
+            continue;
+        }
+        blank_cleanup::abort_for_session(s, &session_id);
+        s.session_actions.selected_sessions.remove(&session_id);
+        s.session_actions.deleting.insert(session_id.clone());
+        let (done_tx, done_rx) = bounded(1);
+        let wake = s.wake.clone();
+        let req_id = session_id.clone();
+        let req_backend = backend.clone();
+        let req_project = project.clone();
+        platform::spawn(async move {
+            let result = req_backend
+                .delete_session(&req_project, &req_id)
+                .await
+                .map_err(|err| is_unauthorized(err.as_ref()));
+            let _ = done_tx.send(result).await;
+            wake();
+        });
+        s.session_actions.delete_writes.push((
+            session_id,
+            return_focus.take(),
+            is_bulk,
+            backend.clone(),
+            done_rx,
+        ));
+    }
     tx.instant();
 }
 
@@ -676,7 +819,9 @@ fn apply_deleted_session(
     let visible = super::sidebar::visible_session_ids(s);
     s.session_actions.favorites.remove(session_id);
     s.session_actions.expanded.remove(session_id);
+    s.session_actions.selected_sessions.remove(session_id);
     if let Some((backend, project, _)) = active_scope(s) {
+        s.session_snapshots.remove_session(&project.id, session_id);
         backend
             .client
             .remove_session_archived_flag(&project.id, session_id);
@@ -763,6 +908,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let next_key = current.as_ref().map(|(b, p, g)| scope_key(b, p, *g));
     if s.session_actions.scope_key != next_key {
         s.session_actions.reset_scope(next_key);
+        changed = true;
+    }
+
+    if s.screen.launcher().is_none_or(|l| !l.show_search)
+        && (s.session_actions.archive_filter != ArchiveFilter::Active
+            || s.session_actions.archive_filter_open
+            || !s.session_actions.selected_sessions.is_empty())
+    {
+        reset_filter_bar(s);
         changed = true;
     }
 
@@ -954,11 +1108,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     // Poll delete writes.
-    let mut delete_failed = false;
+    let mut single_delete_failed = false;
+    let mut bulk_delete_failed = 0usize;
     let mut deleted_ids = Vec::new();
     let mut remaining_del = Vec::new();
     let del_writes = std::mem::take(&mut s.session_actions.delete_writes);
-    for (id, return_focus, backend, rx) in del_writes {
+    for (id, return_focus, is_bulk, backend, rx) in del_writes {
         match rx.try_recv() {
             Ok(Ok(())) => {
                 s.session_actions.deleting.remove(&id);
@@ -972,17 +1127,23 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             Ok(Err(false)) | Err(TryRecvError::Closed) => {
                 s.session_actions.deleting.remove(&id);
-                delete_failed = true;
+                if is_bulk {
+                    bulk_delete_failed += 1;
+                } else {
+                    single_delete_failed = true;
+                }
                 changed = true;
             }
-            Err(TryRecvError::Empty) => remaining_del.push((id, return_focus, backend, rx)),
+            Err(TryRecvError::Empty) => {
+                remaining_del.push((id, return_focus, is_bulk, backend, rx))
+            }
         }
     }
     s.session_actions.delete_writes = remaining_del;
     for (id, return_focus) in deleted_ids {
         apply_deleted_session(s, &id, return_focus, tx);
     }
-    if delete_failed {
+    if single_delete_failed {
         notifications::emit_outcome(
             s,
             Category::Sessions,
@@ -990,6 +1151,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             t("sessionList.delete.error"),
             true,
         );
+    }
+    if bulk_delete_failed > 0 {
+        let count_text = bulk_delete_failed.to_string();
+        let message = catalogue::format(
+            locale(),
+            if bulk_delete_failed == 1 {
+                "sessionList.bulkDelete.error.one"
+            } else {
+                "sessionList.bulkDelete.error.other"
+            },
+            &[("count", &count_text)],
+        );
+        notifications::emit_outcome(s, Category::Sessions, None, message, true);
     }
     // SH9: non-blocking background pagination (never sets `l.pending` or locks the sidebar).
     let current_epoch = s.screen.launcher().map_or(0, |l| l.listing_epoch);
@@ -1116,7 +1290,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             (!l.pending
                 && !l.authentication_required
                 && l.error.is_none()
-                && !l.sessions.is_empty()
                 && l.can_page()
                 && !(l.show_search && !l.search.text.trim().is_empty()))
             .then(|| {
@@ -1316,20 +1489,46 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
     {
         let scope = dialog.scope.clone();
         let render_locale = locale();
-        let message = catalogue::format(
-            render_locale,
-            "sessionList.delete.confirmMessage",
-            &[("label", dialog.label.as_str())],
-        );
+        let (title, message, cancel_label, confirm_label) = if dialog.is_bulk {
+            let count = dialog.session_ids.len();
+            let count_text = count.to_string();
+            let msg = catalogue::format(
+                render_locale,
+                if count == 1 {
+                    "sessionList.bulkDelete.confirmMessage.one"
+                } else {
+                    "sessionList.bulkDelete.confirmMessage.other"
+                },
+                &[("count", &count_text)],
+            );
+            (
+                t("sessionList.bulkDelete.title"),
+                msg,
+                t("sessionList.bulkDelete.cancelLabel"),
+                t("sessionList.bulkDelete.confirmLabel"),
+            )
+        } else {
+            let msg = catalogue::format(
+                render_locale,
+                "sessionList.delete.confirmMessage",
+                &[("label", dialog.label.as_str())],
+            );
+            (
+                t("sessionList.delete.title"),
+                msg,
+                t("sessionList.delete.cancelLabel"),
+                t("sessionList.delete.confirmLabel"),
+            )
+        };
         let detail = dialog
             .favorite_warning
             .then(|| t("sessionList.favorite.deleteWarning"));
         return Some(theme::delete_dialog(
-            t("sessionList.delete.title"),
+            title,
             &message,
             detail,
-            t("sessionList.delete.cancelLabel"),
-            t("sessionList.delete.confirmLabel"),
+            cancel_label,
+            confirm_label,
             s.session_actions.viewport,
             {
                 let scope = scope.clone();

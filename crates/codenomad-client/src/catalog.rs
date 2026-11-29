@@ -383,14 +383,17 @@ impl Backend {
             "{}workspaces/{}/instance/api/session",
             self.base, project.id
         ));
-        let request = request.query(&[("directory", directory)]);
         let request = match cursor {
-            Some(cursor) => request.query(&[("cursor", cursor)]),
+            Some(cursor) => request.query(&[("cursor", cursor), ("limit", "200")]),
             None => {
-                let request = request.query(&[("limit", "200")]);
+                let request = request.query(&[("directory", directory)]);
                 match search {
-                    Some(search) => request.query(&[("search", search)]),
-                    None => request,
+                    Some(search) => {
+                        request.query(&[("limit", "200"), ("order", "desc"), ("search", search)])
+                    }
+                    None => {
+                        request.query(&[("parentID", "null"), ("limit", "200"), ("order", "desc")])
+                    }
                 }
             }
         };

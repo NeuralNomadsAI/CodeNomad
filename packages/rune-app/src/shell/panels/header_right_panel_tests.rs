@@ -1044,3 +1044,197 @@ fn french_context_meter_uses_dot_decimal_like_solid_and_launcher_resets_stale_se
         "P0-1: fresh session must display 0 / 1.0M: {empty_values:?}"
     );
 }
+
+#[test]
+fn wp2_header_icons_order_matches_legacy_palette_search_globe_filters() {
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "context": 100000 }
+    });
+    let mut s = project_state(model);
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "project".into();
+    backend.session = "ses_wp2".into();
+    crate::workspace::bound(&mut s, &backend);
+    s.transcript_display
+        .bind(&backend.base, &backend.workspace, &backend.session);
+    // Attach a reader and timeline backend so history-search trigger mounts alongside palette, globe, and filters.
+    let (reader, _lane) = crate::chat::reader::Reader::fixture_open();
+    s.reader = Some(reader);
+    crate::timeline::search::fixture_scope_open(&mut s, Some(backend.clone()), false);
+
+    // 1. Desktop header order: palette < search < globe < filters.
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let x = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("desktop header must mount {key}"))
+            .rect[0]
+    };
+    let palette_x = x("command-palette-toggle");
+    let search_x = x("history-search-toggle");
+    let globe_x = x("session-preview-toggle");
+    let filters_x = x("transcript-filters-trigger");
+    assert!(
+        palette_x < search_x && search_x < globe_x && globe_x < filters_x,
+        "WP2 desktop order must be palette ({palette_x}) < search ({search_x}) < globe ({globe_x}) < filters ({filters_x})"
+    );
+
+    // 2. Narrow overflow menu order: palette -> search -> globe -> filters -> rename.
+    rt.set_viewport((411.0, 914.0), 1.0);
+    settle(&mut rt);
+    rt.update(|_, tx| tx.focus("session-header-actions-menu", true));
+    settle(&mut rt);
+    let mut focused_sequence = Vec::new();
+    for _ in 0..5 {
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        });
+        settle(&mut rt);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.focused)
+            .and_then(|el| el.key)
+            .expect("overflow menu item focused");
+        focused_sequence.push(focused);
+    }
+    assert_eq!(
+        focused_sequence,
+        vec![
+            "header-menu-command-palette",
+            "header-menu-history-search",
+            "header-menu-web-preview",
+            "header-menu-transcript-filters",
+            "header-menu-rename-tab",
+        ],
+        "WP2 overflow menu order must match Legacy (palette, search, globe, filters, rename)"
+    );
+}
+
+#[test]
+fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_indicator() {
+    fn french(s: &State, cx: &mut Cx<State>) -> El {
+        strings::with_locale("fr", || crate::view(s, cx))
+    }
+
+    let model = json!({
+        "id": "claude-opus",
+        "providerID": "anthropic",
+        "limit": { "context": 1_000_000 }
+    });
+    let mut s = project_state(model);
+    let mut backend_a = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend_a.workspace = "project".into();
+    backend_a.session = "ses_android".into();
+    let mut backend_b = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend_b.workspace = "project".into();
+    backend_b.session = "ses_other".into();
+    crate::workspace::bound(&mut s, &backend_a);
+    s.transcript_display
+        .bind(&backend_a.base, &backend_a.workspace, &backend_a.session);
+    s.messages.clear();
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m-android-1",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "tokens": { "input": 779_000, "output": 0 },
+            "cost": 0.0,
+            "content": [{ "type": "text", "text": "Rune android history" }]
+        }))
+        .unwrap()
+        .into(),
+    );
+
+    let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    // Switch A -> B: captures A's display snapshot and keeps header connected while B loads.
+    rt.update(|state, tx| {
+        crate::launcher::bind_for_test(
+            state,
+            backend_b.clone(),
+            "Other session".into(),
+            None,
+            "root",
+            tx,
+        );
+    });
+    settle(&mut rt);
+    assert!(rt.state.phase == Phase::Loading);
+    assert!(rt.state.messages.is_empty());
+
+    // Simulate B settling as Ready with its own message, then return B -> A.
+    rt.update(|state, _| {
+        state.phase = Phase::Ready;
+        state.loading_from_connected_workspace = false;
+        state.messages.push(
+            crate::history::decode_message(&json!({
+                "id": "m-other-1",
+                "type": "assistant",
+                "time": { "completed": 2 },
+                "tokens": { "input": 10_000, "output": 0 },
+                "cost": 0.0,
+                "content": [{ "type": "text", "text": "Other content" }]
+            }))
+            .unwrap()
+            .into(),
+        );
+    });
+    rt.update(|state, tx| {
+        crate::launcher::bind_for_test(
+            state,
+            backend_a.clone(),
+            "Rune android".into(),
+            None,
+            "root",
+            tx,
+        );
+    });
+    settle(&mut rt);
+
+    // While Phase::Loading awaits authoritative ReaderSync:
+    // 1. Thread is immediately populated from the bounded display snapshot (no empty flash).
+    assert!(rt.state.phase == Phase::Loading);
+    assert_eq!(rt.state.messages.len(), 1);
+    assert_eq!(rt.state.messages[0].id, "m-android-1");
+
+    // 2. Context meter immediately shows 779K / 1.0M instead of 0 / 1.0M.
+    let elements = rt.elements();
+    let meter_values = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-meter-values"))
+        .expect("context-meter-values mounted");
+    let prefix = format!("{}/", meter_values.path);
+    let values_text: Vec<&str> = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&prefix))
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        values_text.contains(&"779K") && values_text.contains(&"1.0M"),
+        "TR27 return must preserve cached 779K / 1.0M gauge while loading: {values_text:?}"
+    );
+
+    // 3. Header connection status stays "Connecté" (never flashes "Connexion...").
+    let conn = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("connection-status"))
+        .expect("connection-status mounted");
+    assert_eq!(
+        conn.label.as_deref(),
+        Some("Connecté"),
+        "TR27 live-workspace session return must stay Connecté instead of flashing Connexion..."
+    );
+    assert_eq!(conn.help.as_deref(), Some("Connecté"));
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        !tree.contains("Connexion..."),
+        "TR27 live-workspace session return must not flash Connexion...: {tree}"
+    );
+}

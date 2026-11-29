@@ -7,7 +7,7 @@ use crate::{
     screen::{self, Editor},
     shell::{
         notifications::{self, Category},
-        session_actions,
+        session_actions::{self, ArchiveFilter},
     },
     strings::{locale, t},
     workspace::{self, SessionRowStatus},
@@ -24,7 +24,9 @@ use rune_theme_codenomad::{
             ARCHIVE, ARCHIVE_RESTORE, BACK, COPY, FORWARD, PENCIL, PLUS, ROTATE_CW, SEARCH, STAR,
             STAR_FILLED, TRASH,
         },
-        notices::sidebar::{self as theme, RowActionTone, SessionBadgeKind, SessionRowSlots},
+        notices::sidebar::{
+            self as theme, RowActionTone, SelectAllState, SessionBadgeKind, SessionRowSlots,
+        },
     },
 };
 use std::{collections::HashSet, rc::Rc};
@@ -37,6 +39,7 @@ fn session_menu_state(s: &mut State) -> Option<&mut action_menu::State<State>> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowFocus {
+    Checkbox,
     Expand,
     Main,
     Status,
@@ -60,9 +63,18 @@ fn parse_row_focus(focused: &str) -> Option<(&str, RowFocus)> {
             | "session-delete-dialog"
             | "session-delete-cancel"
             | "session-delete-confirm"
+            | "session-select-all"
+            | "session-bulk-delete"
+            | "session-selection-clear"
+            | "session-selection-actions"
     ) || focused.starts_with("session-rename-input/")
+        || focused.starts_with("session-archive-filter")
+        || focused.starts_with("session-archived-")
     {
         return None;
+    }
+    if let Some(id) = focused.strip_prefix("session-select-") {
+        return (!id.is_empty()).then_some((id, RowFocus::Checkbox));
     }
     if let Some(id) = focused.strip_prefix("session-expand-") {
         return (!id.is_empty()).then_some((id, RowFocus::Expand));
@@ -158,6 +170,8 @@ struct RowLabels {
     status_idle: &'static str,
     status_interrupted: &'static str,
     status_clear: &'static str,
+    status_archived: &'static str,
+    select_checkbox: &'static str,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -499,15 +513,24 @@ fn branch_is_live(
         })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArchiveVisibility {
+    DefaultLive,
+    UnarchivedOnly,
+    All,
+}
+
 /// Match Solid `projectUnarchivedSessionThreads`: exclude archived child branches unless
 /// they contain the active session or live running work, so parents with only archived
 /// subsessions do not render a spurious expand chevron (SH18).
+#[allow(clippy::too_many_arguments)]
 fn visible_children(
     s: &State,
     backend: &Backend,
     project: &Project,
     parent_id: &str,
     inherited_archived: bool,
+    visibility: ArchiveVisibility,
     selected_id: Option<&str>,
     depth: usize,
 ) -> Vec<(codenomad_client::http::ChildSession, bool)> {
@@ -519,31 +542,38 @@ fn visible_children(
         .into_iter()
         .filter_map(|child| {
             let archived = inherited_archived || backend.is_session_archived(project, &child.id);
-            if archived {
-                let mut seen = HashSet::new();
-                if !branch_is_live(
-                    s,
-                    backend,
-                    project,
-                    &child.id,
-                    selected_id,
-                    depth + 1,
-                    &mut seen,
-                ) {
-                    return None;
+            match visibility {
+                ArchiveVisibility::All => {}
+                ArchiveVisibility::UnarchivedOnly if archived => return None,
+                ArchiveVisibility::DefaultLive if archived => {
+                    let mut seen = HashSet::new();
+                    if !branch_is_live(
+                        s,
+                        backend,
+                        project,
+                        &child.id,
+                        selected_id,
+                        depth + 1,
+                        &mut seen,
+                    ) {
+                        return None;
+                    }
                 }
+                _ => {}
             }
             Some((child, archived))
         })
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_descendant_ids(
     s: &State,
     backend: &Backend,
     project: &Project,
     parent_id: &str,
     inherited_archived: bool,
+    visibility: ArchiveVisibility,
     selected_id: Option<&str>,
     depth: usize,
     visited: &mut HashSet<String>,
@@ -558,6 +588,7 @@ fn collect_descendant_ids(
         project,
         parent_id,
         inherited_archived,
+        visibility,
         selected_id,
         depth,
     ) {
@@ -571,6 +602,7 @@ fn collect_descendant_ids(
             project,
             &child.id,
             child_archived,
+            visibility,
             selected_id,
             depth + 1,
             visited,
@@ -579,12 +611,14 @@ fn collect_descendant_ids(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn descendant_matches_filter(
     s: &State,
     backend: &Backend,
     project: &Project,
     parent_id: &str,
     inherited_archived: bool,
+    visibility: ArchiveVisibility,
     selected_id: Option<&str>,
     filter: &str,
     depth: usize,
@@ -599,6 +633,7 @@ fn descendant_matches_filter(
         project,
         parent_id,
         inherited_archived,
+        visibility,
         selected_id,
         depth,
     ) {
@@ -612,6 +647,7 @@ fn descendant_matches_filter(
                 project,
                 &child.id,
                 child_archived,
+                visibility,
                 selected_id,
                 filter,
                 depth + 1,
@@ -634,6 +670,7 @@ fn push_tree_node(
     depth: usize,
     is_subsession: bool,
     inherited_archived: bool,
+    visibility: ArchiveVisibility,
     selected_id: Option<&str>,
     filter: &str,
     remote_search: bool,
@@ -650,6 +687,7 @@ fn push_tree_node(
             project,
             &id,
             inherited_archived,
+            visibility,
             selected_id,
             depth,
         ),
@@ -667,6 +705,7 @@ fn push_tree_node(
             project,
             &id,
             inherited_archived,
+            visibility,
             selected_id,
             depth,
             &mut seen,
@@ -684,6 +723,7 @@ fn push_tree_node(
                 project,
                 &id,
                 inherited_archived,
+                visibility,
                 selected_id,
                 filter,
                 depth,
@@ -715,10 +755,62 @@ fn push_tree_node(
                 depth + 1,
                 true,
                 child_archived,
+                visibility,
                 selected_id,
                 if self_match { "" } else { filter },
                 remote_search,
                 emitted,
+                out,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_archived_node(
+    backend: Option<&Backend>,
+    project: Option<&Project>,
+    id: String,
+    title: String,
+    is_subsession: bool,
+    depth: usize,
+    filter: &str,
+    remote_search: bool,
+    visited: &mut HashSet<String>,
+    out: &mut Vec<VisibleRow>,
+) {
+    if !visited.insert(id.clone()) {
+        return;
+    }
+    let archived = backend
+        .zip(project)
+        .is_some_and(|(b, p)| b.is_session_archived(p, &id));
+    if archived && (remote_search || filter.is_empty() || title.to_lowercase().contains(filter)) {
+        out.push(VisibleRow {
+            id: id.clone(),
+            title,
+            depth: 0,
+            is_subsession,
+            has_children: false,
+            expanded: false,
+            descendants: Vec::new(),
+        });
+    }
+    if depth >= MAX_TREE_DEPTH {
+        return;
+    }
+    if let (Some(b), Some(p)) = (backend, project) {
+        for child in b.session_children(p, &id) {
+            collect_archived_node(
+                Some(b),
+                Some(p),
+                child.id,
+                child.title,
+                true,
+                depth + 1,
+                filter,
+                remote_search,
+                visited,
                 out,
             );
         }
@@ -761,9 +853,55 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let selected_id = workspace::active_session(s);
+    let archive_filter = if l.show_search {
+        session_actions::archive_filter(s)
+    } else {
+        ArchiveFilter::Active
+    };
     let mut emitted = HashSet::new();
     let mut rows = Vec::with_capacity(favorites.len() + others.len());
+    if l.show_search && archive_filter == ArchiveFilter::Archived {
+        for row in favorites.into_iter().chain(others) {
+            collect_archived_node(
+                backend,
+                project,
+                row.id.clone(),
+                row.title.clone(),
+                false,
+                0,
+                &filter,
+                remote_search,
+                &mut emitted,
+                &mut rows,
+            );
+        }
+        return (remote_search, rows);
+    }
+    let visibility = if !l.show_search {
+        ArchiveVisibility::DefaultLive
+    } else if archive_filter == ArchiveFilter::All {
+        ArchiveVisibility::All
+    } else {
+        ArchiveVisibility::UnarchivedOnly
+    };
     for row in favorites.into_iter().chain(others) {
+        let root_archived = backend
+            .zip(project)
+            .is_some_and(|(b, p)| b.is_session_archived(p, &row.id));
+        match visibility {
+            ArchiveVisibility::All => {}
+            ArchiveVisibility::UnarchivedOnly if root_archived => continue,
+            ArchiveVisibility::DefaultLive if root_archived => {
+                let live = backend.zip(project).is_some_and(|(b, p)| {
+                    let mut seen = HashSet::new();
+                    branch_is_live(s, b, p, &row.id, selected_id, 0, &mut seen)
+                });
+                if !live {
+                    continue;
+                }
+            }
+            _ => {}
+        }
         push_tree_node(
             s,
             backend,
@@ -772,7 +910,8 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
             row.title.clone(),
             0,
             false,
-            false,
+            root_archived,
+            visibility,
             selected_id,
             &filter,
             remote_search,
@@ -790,7 +929,7 @@ pub(super) fn visible_session_ids(s: &State) -> Vec<String> {
     visible_rows(s, l).1.into_iter().map(|row| row.id).collect()
 }
 
-pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
+pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El {
     let Some(l) = s.screen.launcher() else {
         return col();
     };
@@ -872,37 +1011,159 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                             l.search = rune::edit::TextEdit::new("");
                         }
                     }
+                    if s.screen.launcher().is_none_or(|l| !l.show_search) {
+                        session_actions::reset_filter_bar(s);
+                    }
                 }))
                 .build(&kit(layout::dark()))
                 .key("session-search-toggle"),
         ],
     );
+    let searching = l.show_search && !l.search.text.trim().is_empty();
+    let active_archive_filter = if l.show_search {
+        session_actions::archive_filter(s)
+    } else {
+        ArchiveFilter::Active
+    };
+    let (remote_search, rows) = visible_rows(s, l);
+    let rows = Rc::new(rows);
+    let count = rows.len();
+    let render_locale = locale();
+    let mut filter_overlays = Vec::new();
     let search = l.show_search.then(|| {
         let name = t("sessionList.filter.ariaLabel");
+        let mut all_selectable_ids = Vec::new();
+        let mut seen_selectable = HashSet::new();
+        for entry in rows.iter() {
+            if seen_selectable.insert(entry.id.clone()) {
+                all_selectable_ids.push(entry.id.clone());
+            }
+            for desc in &entry.descendants {
+                if seen_selectable.insert(desc.clone()) {
+                    all_selectable_ids.push(desc.clone());
+                }
+            }
+        }
+        let selected_visible_ids: Vec<String> = all_selectable_ids
+            .iter()
+            .filter(|id| session_actions::is_selected(s, id))
+            .cloned()
+            .collect();
+        let select_all_state = if selected_visible_ids.is_empty() {
+            SelectAllState::None
+        } else if selected_visible_ids.len() == all_selectable_ids.len() {
+            SelectAllState::All
+        } else {
+            SelectAllState::Partial
+        };
+        let search_input = hinted_field(&l.search, t("sessionList.filter.placeholder"))
+            .label(name)
+            .input_mode(rune::InputMode::Search)
+            .autofill(rune::Autofill::Off)
+            .on_edit(screen::edit(scope, Editor::Search))
+            .on_key(editor_keys.clone())
+            .build(&field_kit(layout::dark()))
+            .key("session-search");
+        let toggle_all_ids = all_selectable_ids.clone();
+        let select_all_btn = theme::select_all_button(
+            "session-select-all",
+            select_all_state,
+            all_selectable_ids.is_empty(),
+            t("sessionList.selection.selectAllAriaLabel"),
+            t("sessionList.selection.selectAllLabel"),
+            screen::action_tx(scope, move |s, tx| {
+                session_actions::toggle_select_all(s, toggle_all_ids.clone(), tx)
+            }),
+        );
+        let active_label = t("sessionList.archiveFilter.active").to_owned();
+        let archived_label = t("sessionList.archiveFilter.archived").to_owned();
+        let all_label = t("sessionList.archiveFilter.all").to_owned();
+        let current_archive_label = match active_archive_filter {
+            ArchiveFilter::Active => active_label.as_str(),
+            ArchiveFilter::Archived => archived_label.as_str(),
+            ArchiveFilter::All => all_label.as_str(),
+        };
+        let archive_labels = vec![
+            active_label.clone(),
+            archived_label.clone(),
+            all_label.clone(),
+        ];
+        let choose_active = active_label.clone();
+        let choose_archived = archived_label.clone();
+        let choose_scope = scope.clone();
+        let archive_select = theme::archive_filter_select(
+            &archive_labels,
+            Some(current_archive_label),
+            t("sessionList.archiveFilter.ariaLabel"),
+            width,
+            session_actions::archive_filter_open(s),
+            screen::action(scope, session_actions::toggle_archive_filter_open),
+            screen::action(scope, session_actions::close_archive_filter),
+            move |s: &mut State, picked: &str, tx: &mut Tx| {
+                if !s.current_scope(&choose_scope) {
+                    return;
+                }
+                let next = if picked == choose_archived {
+                    ArchiveFilter::Archived
+                } else if picked == choose_active {
+                    ArchiveFilter::Active
+                } else {
+                    ArchiveFilter::All
+                };
+                session_actions::set_archive_filter(s, next, tx);
+            },
+            &mut filter_overlays,
+        );
+        let bulk_bar = (!selected_visible_ids.is_empty()).then(|| {
+            let selected_count = selected_visible_ids.len();
+            let count_text = selected_count.to_string();
+            let delete_label = catalogue::format(
+                render_locale,
+                "sessionList.bulkDelete.button",
+                &[("count", &count_text)],
+            );
+            let delete_aria = catalogue::format(
+                render_locale,
+                if selected_count == 1 {
+                    "sessionList.bulkDelete.ariaLabel.one"
+                } else {
+                    "sessionList.bulkDelete.ariaLabel.other"
+                },
+                &[("count", &count_text)],
+            );
+            let delete_disabled = selected_visible_ids
+                .iter()
+                .all(|id| session_actions::delete_disabled(s, id));
+            let bulk_ids = selected_visible_ids;
+            theme::bulk_selection_bar(
+                &delete_label,
+                &delete_aria,
+                t("sessionList.selection.clearLabel"),
+                t("sessionList.selection.clearAriaLabel"),
+                delete_disabled,
+                screen::action_tx(scope, move |s, tx| {
+                    session_actions::request_bulk_delete(
+                        s,
+                        bulk_ids.clone(),
+                        Some("session-select-all".into()),
+                        tx,
+                    )
+                }),
+                screen::action_tx(scope, session_actions::clear_selection),
+            )
+        });
         git_panel::context()
             .key("session-search-bar")
             .role("group")
             .label(name)
-            .child(
-                hinted_field(&l.search, t("sessionList.filter.placeholder"))
-                    .label(name)
-                    .input_mode(rune::InputMode::Search)
-                    .autofill(rune::Autofill::Off)
-                    .on_edit(screen::edit(scope, Editor::Search))
-                    .on_key(editor_keys.clone())
-                    .build(&field_kit(layout::dark()))
-                    .key("session-search"),
-            )
+            .child(theme::search_input_row(search_input, select_all_btn))
+            .child(archive_select)
+            .children(bulk_bar)
     });
-    let searching = l.show_search && !l.search.text.trim().is_empty();
-    let (remote_search, rows) = visible_rows(s, l);
-    let rows = Rc::new(rows);
-    let count = rows.len();
     let any_has_children = rows.iter().any(|r| r.has_children || r.is_subsession);
     let for_key = rows.clone();
     let compact_actions = touch || floating;
     let menu_viewport = s.shell.width().max(s.window_size[0]);
-    let render_locale = locale();
     // Resolve localized labels before entering `transcript_rows`: its deferred row builder runs
     // during layout after `strings::with_locale` restores the thread-local locale.
     let labels = Rc::new(RowLabels {
@@ -924,6 +1185,8 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         status_idle: t("sessionList.status.idle"),
         status_interrupted: t("sessionList.status.interrupted"),
         status_clear: t("sessionList.status.clear"),
+        status_archived: t("sessionList.status.archived"),
+        select_checkbox: t("sessionList.selection.checkboxAriaLabel"),
     });
     let nav_rows = rows.clone();
     let nav_labels = labels.clone();
@@ -1041,13 +1304,46 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             } else {
                 None
             };
+            let checkbox = l.show_search.then(|| {
+                let mut thread_ids = Vec::with_capacity(1 + entry.descendants.len());
+                thread_ids.push(id.clone());
+                thread_ids.extend(entry.descendants.iter().cloned());
+                let checked = thread_ids
+                    .iter()
+                    .all(|tid| session_actions::is_selected(s, tid));
+                let next_checked = !checked;
+                theme::row_checkbox(
+                    &format!("session-select-{id}"),
+                    checked,
+                    row_labels.select_checkbox,
+                    screen::action_tx(&s.input_scope, move |s, tx| {
+                        session_actions::toggle_selected_many(
+                            s,
+                            thread_ids.clone(),
+                            next_checked,
+                            tx,
+                        )
+                    }),
+                )
+            });
             let favorite = session_actions::is_favorite(s, &id);
             let fav_disabled = session_actions::favorite_disabled(s, &id);
             let ren_disabled = session_actions::rename_disabled(s, &id);
             let archived = session_actions::is_archived(s, &id);
+            let archived_pill = archived.then(|| {
+                (
+                    theme::session_archived_pill(
+                        &format!("session-archived-{id}"),
+                        row_labels.status_archived,
+                        selected,
+                    ),
+                    row_labels.status_archived,
+                )
+            });
             let arch_disabled = session_actions::archive_disabled(s, &id);
             let del_disabled = session_actions::delete_disabled(s, &id);
-            let row_compact_desktop = !compact_actions && status_pill.is_some();
+            let row_compact_desktop =
+                !compact_actions && (status_pill.is_some() || archived_pill.is_some());
             let row_compact_actions = compact_actions || row_compact_desktop;
             let (inline_actions, overflow_trigger) = if row_compact_actions {
                 let menu = build_session_menu(
@@ -1196,7 +1492,9 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                 compact_actions,
                 SessionRowSlots {
                     depth: entry.depth,
+                    checkbox,
                     expander,
+                    archived_pill,
                     status_pill,
                     status_clearable,
                     favorite_pin,
@@ -1273,6 +1571,9 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         if event.key == forward || event.key == backward {
             let entry = &nav_rows[pos];
             let mut slots: Vec<(RowFocus, String)> = Vec::new();
+            if s.screen.launcher().is_some_and(|l| l.show_search) {
+                slots.push((RowFocus::Checkbox, format!("session-select-{current_id}")));
+            }
             if entry.has_children {
                 slots.push((RowFocus::Expand, format!("session-expand-{current_id}")));
             }
@@ -1282,7 +1583,10 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             if part == RowFocus::Status || badge_info.is_some_and(|(_, _, clearable)| clearable) {
                 slots.push((RowFocus::Status, format!("session-status-{current_id}")));
             }
-            if compact_actions || badge_info.is_some() {
+            if compact_actions
+                || badge_info.is_some()
+                || session_actions::is_archived(s, current_id)
+            {
                 slots.push((
                     RowFocus::Overflow,
                     format!("session-actions-{current_id}:trigger"),
@@ -1330,21 +1634,30 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         false
     });
     let mut items = col().full_width().child(items);
+    let filter_empty_state =
+        searching || (l.show_search && active_archive_filter != ArchiveFilter::Active);
     if remote_search && l.search_results.pending() {
         items = items
             .child(git_panel::note(t("rune.loading"), "status").key("sessions-search-loading"));
     } else if remote_search && l.search_results.failed || !searching && l.linked.failed {
         items =
             items.child(git_panel::note(t("rune.list_error"), "alert").key("sessions-list-error"));
-    } else if searching && count == 0 {
+    } else if filter_empty_state
+        && count == 0
+        && !(l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
+    {
         items = items.child(
             git_panel::note(t("unifiedPicker.empty"), "status").key("sessions-search-empty"),
         );
-    } else if !searching && count == 0 && (l.pending || l.linked.pending()) && l.error.is_none() {
+    } else if !searching
+        && count == 0
+        && (l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
+        && l.error.is_none()
+    {
         items = items.child(
             git_panel::note(t("sessionList.loading.initial"), "status").key("sessions-loading"),
         );
-    } else if !searching && count == 0 && l.error.is_none() {
+    } else if !filter_empty_state && count == 0 && l.error.is_none() {
         items =
             items.child(git_panel::note(t("rune.empty_sessions"), "status").key("sessions-empty"));
     } else if !searching
@@ -1452,21 +1765,27 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
             surface
         });
     let list_scroll = s.tool_diff_preferences.session_list_scroll.clone();
-    pane.child(crate::chat::reading::track_other_scroller_hover(
-        col()
-            .full_width()
-            .remaining()
-            .key("session-list")
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .on_scroll_offset(move |at| {
-                list_scroll.set((at.offset[1], at.max[1]));
-            })
-            .child(items),
-        crate::chat::reading::HOVER_SESSION_LIST,
-    ))
-    .children(open_menu_overlay)
+    let pane = pane
+        .child(crate::chat::reading::track_other_scroller_hover(
+            col()
+                .full_width()
+                .remaining()
+                .key("session-list")
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .on_scroll_offset(move |at| {
+                    list_scroll.set((at.offset[1], at.max[1]));
+                })
+                .child(items),
+            crate::chat::reading::HOVER_SESSION_LIST,
+        ))
+        .children(open_menu_overlay);
+    if filter_overlays.is_empty() {
+        pane
+    } else {
+        git_panel::with_overlays(pane, filter_overlays)
+    }
 }
 
 #[cfg(test)]
@@ -2339,14 +2658,7 @@ mod visual_parity_tests {
                 })
         });
 
-        // 3. Archive -> PATCH { archived: true }
-        click_and_poll(&mut rt, "session-actions-second:trigger");
-        click_and_poll(&mut rt, "session-actions-second:item:archive");
-        poll_until(&mut rt, "archive-toggle", &|s| {
-            crate::shell::session_actions::is_archived(s, "second")
-        });
-
-        // 4. Delete -> confirm dialog with favorite warning, Cancel aborts, Confirm sends DELETE
+        // 3. Delete -> confirm dialog with favorite warning, Cancel aborts, Confirm sends DELETE
         click_and_poll(&mut rt, "session-actions-second:trigger");
         click_and_poll(&mut rt, "session-actions-second:item:delete");
         assert!(rt.find("session-delete-dialog").is_some());
@@ -2363,6 +2675,32 @@ mod visual_parity_tests {
                 .launcher()
                 .is_some_and(|l| l.sessions.iter().any(|r| r.id == "second"))
         );
+
+        // 4. Archive -> PATCH { archived: true } hides inactive archived root (SH47),
+        // while active archived "session" stays visible.
+        click_and_poll(&mut rt, "session-actions-second:trigger");
+        click_and_poll(&mut rt, "session-actions-second:item:archive");
+        poll_until(&mut rt, "archive-toggle", &|s| {
+            crate::shell::session_actions::is_archived(s, "second")
+        });
+        assert!(
+            rt.find("session-row-second").is_none(),
+            "archiving an inactive root session must hide it from the unarchived sidebar"
+        );
+        assert!(
+            rt.find("session-row-session").is_some(),
+            "active archived session must remain visible in the sidebar"
+        );
+
+        // Unarchive "second" on the test backend flag so we can exercise Delete Confirm via the menu.
+        rt.update(|s, _| {
+            if let Some(l) = s.screen.launcher()
+                && let (Some(b), Some(p)) = (&l.connection, &l.project)
+            {
+                b.client.set_session_archived_flag(&p.id, "second", false);
+            }
+        });
+        settle(&mut rt);
 
         click_and_poll(&mut rt, "session-actions-second:trigger");
         click_and_poll(&mut rt, "session-actions-second:item:delete");
@@ -3814,5 +4152,413 @@ mod visual_parity_tests {
         rt.pointer_down(copy_x, copy_y);
         rt.pointer_up(copy_x, copy_y);
         settle(&mut rt);
+    }
+
+    #[test]
+    fn sh47_hides_archived_roots_keeps_unarchived_subsessions_and_paginates_older_roots() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+
+        let worker = thread::spawn(move || {
+            while !stop_srv.load(Ordering::Relaxed) {
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let payload = if first.contains("cursor=older-page") {
+                    serde_json::to_vec(&serde_json::json!({
+                        "data": [
+                            {
+                                "id": "ses_prog",
+                                "title": "prog : synchro auto multibackend / dev",
+                                "parentID": null,
+                                "location": { "directory": "/repo" },
+                                "time": { "created": 10, "updated": 400 }
+                            },
+                            {
+                                "id": "ses_backlog",
+                                "title": "backlog",
+                                "parentID": null,
+                                "location": { "directory": "/repo" },
+                                "time": { "created": 10, "updated": 300 }
+                            },
+                            {
+                                "id": "ses_memory",
+                                "title": "Tidy global CodeNomad agent memory",
+                                "parentID": null,
+                                "location": { "directory": "/repo" },
+                                "time": { "created": 10, "updated": 200 }
+                            },
+                            {
+                                "id": "ses_m26",
+                                "title": "M#26 sessions favoris",
+                                "parentID": null,
+                                "location": { "directory": "/repo" },
+                                "time": { "created": 10, "updated": 100 }
+                            }
+                        ],
+                        "cursor": {}
+                    }))
+                    .unwrap()
+                } else if first.contains("/session-favorites") {
+                    serde_json::to_vec(&serde_json::json!({
+                        "source": "test-srv",
+                        "revision": 1,
+                        "records": {}
+                    }))
+                    .unwrap()
+                } else {
+                    serde_json::to_vec(&serde_json::json!({ "data": [], "cursor": {} })).unwrap()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&payload);
+            }
+        });
+
+        let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let backend = Backend::unauthenticated(&addr).unwrap();
+
+        // Populate archived roots (12 Mission runs + 2 Rune runs), 3 active Mission runs,
+        // Rune android with 2 real unarchived subsessions (SH18), and one archived root with
+        // an unarchived subsession that must stay hidden because the branch is not live.
+        let mut page1_rows = vec![
+            Session {
+                id: "ses_android".into(),
+                title: "Rune android".into(),
+            },
+            Session {
+                id: "ses_fork".into(),
+                title: "Fork: pre-release, release, ect".into(),
+            },
+        ];
+        for i in 1..=3 {
+            page1_rows.push(Session {
+                id: format!("ses_mission_active_{i}"),
+                title: "Mission · Sync serveur Rust · dev".into(),
+            });
+        }
+        let mut children = vec![
+            codenomad_client::http::ChildSession {
+                id: "ses_run_a".into(),
+                title: "Mission run-a Android critique".into(),
+                parent_id: "ses_android".into(),
+                updated: 900,
+            },
+            codenomad_client::http::ChildSession {
+                id: "ses_run_b".into(),
+                title: "Mission run-b Android critique".into(),
+                parent_id: "ses_android".into(),
+                updated: 850,
+            },
+        ];
+        for i in 1..=12 {
+            let id = format!("ses_mission_arch_{i}");
+            page1_rows.push(Session {
+                id: id.clone(),
+                title: "Mission · Sync serveur Rust · dev".into(),
+            });
+            backend
+                .client
+                .set_session_archived_flag(&project.id, &id, true);
+            children.push(codenomad_client::http::ChildSession {
+                id: format!("ses_mission_arch_{i}_sub"),
+                title: "Subagent".into(),
+                parent_id: id,
+                updated: 700,
+            });
+        }
+        for (id, title) in [
+            ("ses_rune_arch_1", "Rune · reprise réelle · 3c9ccca2"),
+            ("ses_rune_arch_2", "Rune · session neuve · 75c992be"),
+        ] {
+            page1_rows.push(Session {
+                id: id.into(),
+                title: title.into(),
+            });
+            backend
+                .client
+                .set_session_archived_flag(&project.id, id, true);
+        }
+        // Archived root with a live working descendant stays visible (matching Solid).
+        page1_rows.push(Session {
+            id: "ses_arch_live_root".into(),
+            title: "Archived With Live Child".into(),
+        });
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "ses_arch_live_root", true);
+        children.push(codenomad_client::http::ChildSession {
+            id: "ses_arch_live_child".into(),
+            title: "Running Child".into(),
+            parent_id: "ses_arch_live_root".into(),
+            updated: 950,
+        });
+        backend.replace_session_children(&project, children);
+        workspace::fixture_session_marker(
+            &mut s,
+            "ses_arch_live_child",
+            None,
+            workspace::SessionRowStatus::Working,
+        );
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            l.sessions = page1_rows;
+            l.next = Some("older-page".into());
+        }
+
+        let mut rt = Runtime::new(s, english, (1280.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        // Background auto-pagination loads older roots from page 2 ("older-page").
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            rt.update(|s, tx| {
+                let _ = crate::shell::session_actions::poll(s, tx);
+            });
+            settle(&mut rt);
+            if rt
+                .state
+                .screen
+                .launcher()
+                .is_some_and(|l| l.next.is_none() && l.sessions.iter().any(|r| r.id == "ses_m26"))
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let visible = super::visible_session_ids(&rt.state);
+        assert_eq!(
+            visible,
+            vec![
+                "ses_android",
+                "ses_fork",
+                "ses_mission_active_1",
+                "ses_mission_active_2",
+                "ses_mission_active_3",
+                "ses_arch_live_root",
+                "ses_prog",
+                "ses_backlog",
+                "ses_memory",
+                "ses_m26",
+            ],
+            "SH47 must hide inactive archived roots, retain live archived branches, and paginate older active roots"
+        );
+        // SH18: Rune android retains its chevron and real unarchived subsessions on expand.
+        assert!(
+            rt.find("session-expand-ses_android").is_some(),
+            "SH18 unarchived subsessions under Rune android must keep its expand chevron"
+        );
+        click(&mut rt, "session-expand-ses_android");
+        settle(&mut rt);
+        let expanded = super::visible_session_ids(&rt.state);
+        assert!(expanded.iter().any(|id| id == "ses_run_a"));
+        assert!(expanded.iter().any(|id| id == "ses_run_b"));
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = worker.join();
+    }
+
+    #[test]
+    fn sh47_c_archive_filter_badge_checkboxes_and_bulk_selection_match_legacy() {
+        fn french(s: &State, cx: &mut Cx<State>) -> El {
+            strings::with_locale("fr", || crate::view(s, cx))
+        }
+
+        let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "ses_arch_1", true);
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "ses_arch_2", true);
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "ses_active_arch", true);
+        let mut active_backend = backend.clone();
+        active_backend.workspace = project.id.clone();
+        active_backend.session = "ses_active_arch".into();
+        workspace::bound(&mut s, &active_backend);
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(backend.clone());
+            l.sessions = vec![
+                Session {
+                    id: "ses_live".into(),
+                    title: "Session active".into(),
+                },
+                Session {
+                    id: "ses_active_arch".into(),
+                    title: "Session sélectionnée archivée".into(),
+                },
+                Session {
+                    id: "ses_arch_1".into(),
+                    title: "Mission · Sync serveur Rust · dev".into(),
+                },
+                Session {
+                    id: "ses_arch_2".into(),
+                    title: "Rune · reprise réelle".into(),
+                },
+            ];
+        }
+
+        let mut rt = Runtime::new(s, french, (1280.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        // 1. Default view (filter bar closed): hides inactive archived rows, keeps selected archived
+        //    row AND renders the "ARCHIVÉE" pill badge beside its title; no row checkboxes yet.
+        assert_eq!(
+            super::visible_session_ids(&rt.state),
+            vec!["ses_live", "ses_active_arch"]
+        );
+        assert!(rt.find("session-select-ses_live").is_none());
+        let active_arch_badge = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-archived-ses_active_arch"))
+            .expect("selected archived row must render ARCHIVÉE pill badge");
+        assert_eq!(active_arch_badge.label.as_deref(), Some("Archivée"));
+        let active_arch_title = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-ses_active_arch"))
+            .expect("selected archived row title button");
+        assert!(
+            active_arch_badge.rect[0]
+                >= active_arch_title.rect[0] + active_arch_title.rect[2] - 2.0,
+            "ARCHIVÉE pill badge must sit to the right of the title"
+        );
+
+        // 2. Open search/filter bar -> shows archive filter select ("Sessions non archivées"),
+        //    select-all button, and row checkboxes on the left of each row.
+        click(&mut rt, "session-search-toggle");
+        settle(&mut rt);
+        assert!(rt.find("session-archive-filter-trigger").is_some());
+        assert!(rt.find("session-select-all").is_some());
+        assert_eq!(
+            super::visible_session_ids(&rt.state),
+            vec!["ses_live"],
+            "default Active archive filter shows only unarchived sessions"
+        );
+        let live_cb = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-select-ses_live"))
+            .expect("filter bar active must show row selection checkbox");
+        let live_btn = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-ses_live"))
+            .expect("live session row");
+        assert!(
+            live_cb.rect[0] < live_btn.rect[0],
+            "row checkbox must sit to the left of the row button"
+        );
+
+        // 3. Switch archive filter to Archived ("Sessions archivées") -> shows only archived rows,
+        //    each carrying its "ARCHIVÉE" pill badge and left checkbox.
+        click(&mut rt, "session-archive-filter-trigger");
+        settle(&mut rt);
+        let archived_opt = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.role == "option" && el.label.as_deref() == Some("Sessions archivées"))
+            .expect("Sessions archivées option in archive filter menu");
+        rt.pointer_down(
+            archived_opt.rect[0] + archived_opt.rect[2] * 0.5,
+            archived_opt.rect[1] + archived_opt.rect[3] * 0.5,
+        );
+        rt.pointer_up(
+            archived_opt.rect[0] + archived_opt.rect[2] * 0.5,
+            archived_opt.rect[1] + archived_opt.rect[3] * 0.5,
+        );
+        settle(&mut rt);
+        assert_eq!(
+            super::visible_session_ids(&rt.state),
+            vec!["ses_active_arch", "ses_arch_1", "ses_arch_2"]
+        );
+        for id in ["ses_active_arch", "ses_arch_1", "ses_arch_2"] {
+            assert!(
+                rt.find(&format!("session-archived-{id}")).is_some(),
+                "archived row {id} must render ARCHIVÉE pill badge"
+            );
+            assert!(
+                rt.find(&format!("session-select-{id}")).is_some(),
+                "archived row {id} must render selection checkbox in filter view"
+            );
+        }
+
+        // 4. Select a checkbox -> shows bulk Delete + Clear actions; Clear empties selection.
+        click(&mut rt, "session-select-ses_arch_1");
+        settle(&mut rt);
+        assert!(rt.find("session-bulk-delete").is_some());
+        assert!(rt.find("session-selection-clear").is_some());
+        click(&mut rt, "session-selection-clear");
+        settle(&mut rt);
+        assert!(rt.find("session-bulk-delete").is_none());
+
+        // 5. Switch archive filter to All ("Toutes les sessions") -> shows both active & archived,
+        //    with ARCHIVÉE badge ONLY on archived rows.
+        click(&mut rt, "session-archive-filter-trigger");
+        settle(&mut rt);
+        let all_opt = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.role == "option" && el.label.as_deref() == Some("Toutes les sessions"))
+            .expect("Toutes les sessions option in archive filter menu");
+        rt.pointer_down(
+            all_opt.rect[0] + all_opt.rect[2] * 0.5,
+            all_opt.rect[1] + all_opt.rect[3] * 0.5,
+        );
+        rt.pointer_up(
+            all_opt.rect[0] + all_opt.rect[2] * 0.5,
+            all_opt.rect[1] + all_opt.rect[3] * 0.5,
+        );
+        settle(&mut rt);
+        assert_eq!(
+            super::visible_session_ids(&rt.state),
+            vec!["ses_live", "ses_active_arch", "ses_arch_1", "ses_arch_2"]
+        );
+        assert!(rt.find("session-archived-ses_live").is_none());
+        assert!(rt.find("session-archived-ses_arch_1").is_some());
+
+        // 6. Close filter bar -> resets archive filter to Active and hides inactive archived rows.
+        click(&mut rt, "session-search-toggle");
+        settle(&mut rt);
+        assert_eq!(
+            super::visible_session_ids(&rt.state),
+            vec!["ses_live", "ses_active_arch"]
+        );
+        assert!(rt.find("session-archive-filter-trigger").is_none());
     }
 }

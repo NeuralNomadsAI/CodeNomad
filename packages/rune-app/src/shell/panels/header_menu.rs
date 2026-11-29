@@ -26,10 +26,10 @@ fn open(s: &mut State) {
 fn last_item_key(s: &State) -> &'static str {
     if crate::shell::tab_rename::can_rename_active(s) {
         ITEM_RENAME_TAB
-    } else if crate::preview::active_session_id(s).is_some() {
-        ITEM_WEB_PREVIEW
     } else if settings::transcript_filters::available(s) {
         ITEM_TRANSCRIPT_FILTERS
+    } else if crate::preview::active_session_id(s).is_some() {
+        ITEM_WEB_PREVIEW
     } else if crate::timeline::search::available(s) {
         ITEM_HISTORY_SEARCH
     } else {
@@ -108,22 +108,6 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
         ));
     }
 
-    if settings::transcript_filters::available(s) {
-        items.push(shell::header_overflow_item(
-            ITEM_TRANSCRIPT_FILTERS,
-            &LIST_FILTER,
-            t("transcriptFilters.title"),
-            settings::transcript_filters::is_open(s),
-            screen::action_tx(&scope, |s, tx| {
-                close(s);
-                settings::transcript_filters::open(s);
-                if tx.by_keys() || tx.press_point().is_none() {
-                    tx.focus_when_shown("filters-preset-trigger", true);
-                }
-            }),
-        ));
-    }
-
     if crate::preview::active_session_id(s).is_some() {
         let active = crate::preview::is_showing_for_active_session(s);
         items.push(shell::header_overflow_item(
@@ -138,6 +122,22 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
             screen::action_tx(&scope, |s, tx| {
                 close(s);
                 crate::preview::toggle_active_session(s, tx);
+            }),
+        ));
+    }
+
+    if settings::transcript_filters::available(s) {
+        items.push(shell::header_overflow_item(
+            ITEM_TRANSCRIPT_FILTERS,
+            &LIST_FILTER,
+            t("transcriptFilters.title"),
+            settings::transcript_filters::is_open(s),
+            screen::action_tx(&scope, |s, tx| {
+                close(s);
+                settings::transcript_filters::open(s);
+                if tx.by_keys() || tx.press_point().is_none() {
+                    tx.focus_when_shown("filters-preset-trigger", true);
+                }
             }),
         ));
     }

@@ -401,7 +401,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     let mut cursors = HashSet::new();
                     let mut pages = 1usize;
                     while let Some(cursor) = first.next.take() {
-                        if pages >= 20
+                        if pages >= 64
                             || bytes >= 8 * 1024 * 1024
                             || !cursors.insert(cursor.clone())
                         {

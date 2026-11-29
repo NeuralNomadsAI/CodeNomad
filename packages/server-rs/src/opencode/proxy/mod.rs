@@ -837,13 +837,15 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     }
     let session_list = route == "/api/session" && head.method == Method::GET;
     let cursor = if session_list { crate::opencode::scope::authorize_cursor(&mut target, directory)? } else { None };
-    let mut explicit = cursor.is_some();
+    let has_cursor = cursor.is_some();
+    let mut explicit = has_cursor;
     let mut project = match cursor {
         Some(crate::opencode::scope::CursorScope::Project(value)) => Some(value),
         _ => None,
     };
     let mut subpath = None;
     let mut seen_directory = false;
+    let mut seen_literal_directory = false;
     for (key, value) in target.query_pairs() {
         match key.as_ref() {
             "directory" | "location[directory]" => {
@@ -855,6 +857,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                     return Err(foreign());
                 }
                 seen_directory = true;
+                seen_literal_directory |= key == "directory";
                 explicit = resolved_location_route || (key == "directory") == session_list;
             }
             "project" if session_list => {
@@ -889,13 +892,21 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     if subpath.is_some() && project.is_none() {
         return Err(error(Status::BAD_REQUEST, "Session list does not belong to workspace"));
     }
-    if let Some(project) = &project {
-        if subpath.as_deref().is_some_and(|p| !matches!(p, "" | "."))
-            || !crate::worktrees::native_project(&app, &workspace, project).await?
+    if let Some(project_id) = &project {
+        if allow_global_directory_session_list(project_id, seen_literal_directory, subpath.as_deref(), has_cursor) {
+            // Directory-scoped legacy V1 global-project listing: literal `directory` query key
+            // was verified equal to this workspace's owned directory above, so upstream filters
+            // by both `project=global` and `directory=<owned>` (`location[directory]` is never
+            // accepted here because upstream does not filter session.list by location[directory]).
+            project = None;
+            explicit = true;
+        } else if subpath.as_deref().is_some_and(|p| !matches!(p, "" | "."))
+            || !crate::worktrees::native_project(&app, &workspace, project_id).await?
         {
             return Err(error(Status::FORBIDDEN, "Session list does not belong to workspace"));
+        } else {
+            explicit = true;
         }
-        explicit = true;
     }
     if session_path.is_some_and(|path| path.split('/').next() == Some("global")) {
         if !global_form {
@@ -1128,10 +1139,30 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     })))
 }
 
+fn allow_global_directory_session_list(
+    project_id: &str,
+    seen_literal_directory: bool,
+    subpath: Option<&str>,
+    has_cursor: bool,
+) -> bool {
+    project_id == "global" && seen_literal_directory && subpath.is_none() && !has_cursor
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_send_input_request;
+    use super::{allow_global_directory_session_list, is_send_input_request};
     use axum::http::Method;
+
+    #[test]
+    fn global_directory_session_list_requires_literal_directory_without_subpath_or_cursor() {
+        assert!(allow_global_directory_session_list("global", true, None, false));
+        // Rejects `location[directory]`-only queries (`seen_literal_directory == false`) so
+        // upstream cannot list cross-workspace global sessions without a `directory` filter.
+        assert!(!allow_global_directory_session_list("global", false, None, false));
+        assert!(!allow_global_directory_session_list("global", true, Some("sub"), false));
+        assert!(!allow_global_directory_session_list("global", true, None, true));
+        assert!(!allow_global_directory_session_list("other", true, None, false));
+    }
 
     #[test]
     fn send_input_request_matches_routed_variants_and_rejects_double_slash() {
