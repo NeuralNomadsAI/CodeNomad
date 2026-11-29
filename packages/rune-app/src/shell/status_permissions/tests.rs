@@ -101,6 +101,63 @@ fn status_exposes_the_folded_mode_and_keyboard_controls_in_both_themes() {
                     .contains("focused"),
                 "{pending}"
             );
+
+            // ST8: Zap/Shield icons mount on the two equal-width square segments, and the active
+            // segment paints the shared blue icon-toggle tint distinct from the inactive surface.
+            let mut s_visual = crate::init();
+            s_visual.status_permissions = Box::new(Permissions {
+                backend: Some(
+                    platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap(),
+                ),
+                visible: true,
+                online: true,
+                expanded: true,
+                confirmed: Some(Snapshot {
+                    mode: Mode::Supervised,
+                    root: None,
+                }),
+                ..Permissions::default()
+            });
+            let mut visual_rt = Runtime::new(s_visual, render, (320.0, 300.0), Env::new(dark, 1.0));
+            visual_rt.frame(0.0);
+            let elements = visual_rt.elements();
+            let seg0 = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("segment0"))
+                .expect("segment0 mounted");
+            let seg1 = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("segment1"))
+                .expect("segment1 mounted");
+            assert_eq!(seg0.radius, 0.0, "permission segments stay square");
+            assert_eq!(seg1.radius, 0.0, "permission segments stay square");
+            assert!(
+                (seg0.rect[2] - seg1.rect[2]).abs() <= 2.0,
+                "permission segments split width equally: {:?} vs {:?}",
+                seg0.rect,
+                seg1.rect
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("permission-mode-icon-0")),
+                "Autonomous segment must mount Zap icon"
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("permission-mode-icon-1")),
+                "Supervised segment must mount Shield icon"
+            );
+            assert_ne!(
+                seg0.fill, seg1.fill,
+                "active permission segment must differ visually from inactive segment (dark={dark})"
+            );
+            assert!(
+                seg1.fill.b > seg1.fill.r && seg1.fill.b > seg1.fill.g,
+                "active permission segment must carry blue accent tint (dark={dark}): {:?}",
+                seg1.fill
+            );
         });
     }
 }
@@ -486,10 +543,12 @@ fn clicking_permission_segment_switches_between_autonomous_and_supervised() {
         assert_eq!(put.body, json!({"mode":"supervised"}));
         put.reply(200, json!({"mode":"supervised"})).await;
 
-        rt.state.status_permissions.write = None;
-        rt.state.status_permissions.confirmed = Some(Snapshot {
-            mode: Mode::Supervised,
-            root: None,
+        rt.update(|s, _| {
+            s.status_permissions.write = None;
+            s.status_permissions.confirmed = Some(Snapshot {
+                mode: Mode::Supervised,
+                root: None,
+            });
         });
         rt.frame(0.03);
         let autonomous = rt

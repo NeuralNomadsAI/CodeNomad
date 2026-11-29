@@ -180,13 +180,6 @@ impl Queue {
         self.mutation_epoch
     }
 
-    pub(super) fn prune_committed(&mut self, committed: &[crate::history::Row]) -> bool {
-        let before = self.items.len();
-        self.items
-            .retain(|item| !committed.iter().any(|row| row.id == item.id));
-        self.items.len() != before
-    }
-
     pub(crate) fn items(&self) -> &[QueuedPrompt] {
         &self.items
     }
@@ -400,6 +393,39 @@ pub(super) fn receive_authoritative(
     }
     crate::composer::reconcile(s);
     changed
+}
+
+pub(crate) fn prune_committed(s: &mut State) -> bool {
+    let has_committed = s.transcript_display.queue.items().iter().any(|item| {
+        s.messages
+            .iter()
+            .any(|row| row.id == item.id && !s.composer.is_optimistic(&row.id))
+    });
+    if !has_committed {
+        return false;
+    }
+    let next: Vec<QueuedPrompt> = s
+        .transcript_display
+        .queue
+        .items()
+        .iter()
+        .filter(|item| {
+            !s.messages
+                .iter()
+                .any(|row| row.id == item.id && !s.composer.is_optimistic(&row.id))
+        })
+        .cloned()
+        .collect();
+    super::reader::preserve_anchor_on_inbox_change(s, &next);
+    let replay_replacement = s
+        .transcript_display
+        .reading()
+        .queue_replay_replacement(s.transcript_display.queue.items(), &next);
+    s.transcript_display.queue.apply_preview(next);
+    s.transcript_display
+        .reading_mut()
+        .note_queue_layout_change(replay_replacement);
+    true
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {

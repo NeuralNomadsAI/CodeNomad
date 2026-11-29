@@ -4,7 +4,7 @@ use crate::{
     workspace::{self, RightPanelTab},
 };
 use rune::{El, Tx, col};
-use rune_theme_codenomad::{Space, layout::Layout, settings, shell, status_panel};
+use rune_theme_codenomad::{layout::Layout, settings, shell, status_panel};
 
 use super::right_panel_customize::{
     self, CORE_STATUS_SECTION_IDS, SECTION_BACKGROUND_PROCESSES, SECTION_MCP, SECTION_PERMISSIONS,
@@ -68,45 +68,38 @@ pub(super) fn status_section(
     let scope_drag = s.input_scope.clone();
     let scope_key = s.input_scope.clone();
 
-    let mut section = col()
-        .key(section_key)
-        .full_width()
-        .separate(Space::Xs)
-        .child(status_panel::status_section_header(
-            section_id,
-            title,
-            expanded,
-            None,
-            None,
-            info,
-            grip_label,
-            dragging,
-            move |s: &mut State, _tx: &mut Tx| toggle(s),
-            move |s: &mut State, drag: status_panel::SectionDrag, _tx: &mut Tx| {
-                if s.current_scope(&scope_drag) {
-                    let available = available_section_ids(s);
-                    let displayed =
-                        right_panel_customize::current().ordered_visible_sections(&available);
-                    s.status_services
-                        .customize
-                        .handle_section_drag(section_id, &displayed, drag);
-                }
-            },
-            move |s: &mut State, delta: i8, _tx: &mut Tx| {
-                if s.current_scope(&scope_key) {
-                    let available = available_section_ids(s);
-                    let displayed =
-                        right_panel_customize::current().ordered_visible_sections(&available);
-                    right_panel_customize::mutate(|cfg| {
-                        cfg.move_status_section(&displayed, section_id, delta)
-                    });
-                }
-            },
-        ));
-    if expanded && let Some(body) = body {
-        section = section.child(body);
-    }
-    section
+    let header = status_panel::status_section_header(
+        section_id,
+        title,
+        expanded,
+        None,
+        None,
+        info,
+        grip_label,
+        dragging,
+        move |s: &mut State, _tx: &mut Tx| toggle(s),
+        move |s: &mut State, drag: status_panel::SectionDrag, _tx: &mut Tx| {
+            if s.current_scope(&scope_drag) {
+                let available = available_section_ids(s);
+                let displayed =
+                    right_panel_customize::current().ordered_visible_sections(&available);
+                s.status_services
+                    .customize
+                    .handle_section_drag(section_id, &displayed, drag);
+            }
+        },
+        move |s: &mut State, delta: i8, _tx: &mut Tx| {
+            if s.current_scope(&scope_key) {
+                let available = available_section_ids(s);
+                let displayed =
+                    right_panel_customize::current().ordered_visible_sections(&available);
+                right_panel_customize::mutate(|cfg| {
+                    cfg.move_status_section(&displayed, section_id, delta)
+                });
+            }
+        },
+    );
+    status_panel::status_section_item(section_key, header, expanded.then_some(body).flatten())
 }
 
 fn available_section_ids(s: &State) -> Vec<&'static str> {
@@ -169,12 +162,9 @@ fn status_supports(s: &State, capability: &str) -> bool {
 fn tokens_section(s: &State) -> El {
     let expanded = s.status_services.tokens_expanded;
     let title = t("instanceShell.rightPanel.sections.tokens");
-    let heading = if expanded {
-        title.to_owned()
-    } else if let Some(summary) = crate::chat::usage::session_summary(s) {
-        format!("{title} · {summary}")
-    } else {
-        title.to_owned()
+    let (inline_chips, summary) = match crate::chat::usage::session_header_chips(s, expanded) {
+        Some((chips, text)) => (Some(chips), Some(text)),
+        None => (None, None),
     };
     let info = section_info_tip(
         s,
@@ -183,19 +173,49 @@ fn tokens_section(s: &State) -> El {
         title,
         t("instanceShell.rightPanel.sections.tokens.tooltip"),
     );
-    let body = expanded.then(|| crate::chat::usage::session(s)).flatten();
-    status_section(
-        s,
-        "status-tokens",
-        &heading,
+    let body = expanded
+        .then(|| crate::chat::usage::session_thread_body(s))
+        .flatten();
+    let dragging = s.status_services.customize.dragging_section == Some(SECTION_TOKENS);
+    let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
+    let scope_drag = s.input_scope.clone();
+    let scope_key = s.input_scope.clone();
+    let toggle = screen::action(&s.input_scope, |s| {
+        s.status_services.tokens_expanded = !s.status_services.tokens_expanded;
+        close_info_tip(s, TOKENS_INFO_KEY);
+    });
+    let header = status_panel::status_section_header(
+        SECTION_TOKENS,
+        title,
         expanded,
+        inline_chips,
+        summary.as_deref(),
         Some(info),
-        body,
-        screen::action(&s.input_scope, |s| {
-            s.status_services.tokens_expanded = !s.status_services.tokens_expanded;
-            close_info_tip(s, TOKENS_INFO_KEY);
-        }),
-    )
+        grip_label,
+        dragging,
+        move |s: &mut State, _tx: &mut Tx| toggle(s),
+        move |s: &mut State, drag: status_panel::SectionDrag, _tx: &mut Tx| {
+            if s.current_scope(&scope_drag) {
+                let available = available_section_ids(s);
+                let displayed =
+                    right_panel_customize::current().ordered_visible_sections(&available);
+                s.status_services
+                    .customize
+                    .handle_section_drag(SECTION_TOKENS, &displayed, drag);
+            }
+        },
+        move |s: &mut State, delta: i8, _tx: &mut Tx| {
+            if s.current_scope(&scope_key) {
+                let available = available_section_ids(s);
+                let displayed =
+                    right_panel_customize::current().ordered_visible_sections(&available);
+                right_panel_customize::mutate(|cfg| {
+                    cfg.move_status_section(&displayed, SECTION_TOKENS, delta)
+                });
+            }
+        },
+    );
+    status_panel::status_section_item("status-tokens", header, body)
 }
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
@@ -320,13 +340,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                             status_scroll.set((at.offset[1], at.max[1]));
                         })
                         .children(super::status_automations::view(s))
-                        .child(
-                            col()
-                                .full_width()
-                                .pad(Space::Md)
-                                .separate(Space::Sm)
-                                .children(ordered_sections),
-                        )
+                        .child(col().full_width().children(ordered_sections))
                 }
             })
             .children(popover),
@@ -391,10 +405,19 @@ mod tests {
                     .iter()
                     .any(|el| el.key.as_deref() == Some("status-tokens"))
             );
+            // ST11: expanded Tokens puts all 4 session chips (Input, Output, Reasoning, Cost)
+            // directly on the header title row, and omits the thread total row for a standalone session.
             assert!(
                 elements
                     .iter()
-                    .any(|el| el.key.as_deref() == Some("status-session-usage"))
+                    .any(|el| el.key.as_deref() == Some("status-session-usage-chip-3")),
+                "ST11: expanded Tokens header must render 4 inline session chips (including Reasoning)"
+            );
+            assert!(
+                elements
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some("status-thread-usage")),
+                "ST11: standalone session without child sessions must not render thread totals row"
             );
             assert!(
                 elements
@@ -414,20 +437,35 @@ mod tests {
                     .any(|el| el.key.as_deref() == Some("background-shell-row-sh_demo")),
                 "ST2: Background Shells section must render active shell rows"
             );
+            assert!(
+                elements
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some("background-shells-refresh")),
+                "ST18: Background Shells list must follow title directly without a standalone refresh toolbar row"
+            );
 
             rt.update(|s, tx| {
                 s.status_services.tokens_expanded = false;
                 tx.instant();
             });
             rt.frame(1.0);
-            let folded_a11y = rt.accessibility_json().to_string();
+            let folded_elements = rt.elements();
             assert!(
-                !folded_a11y.contains("status-session-usage"),
-                "collapsed Tokens section must hide session usage body: {folded_a11y}"
+                folded_elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-session-usage-strip")),
+                "ST11: collapsed Tokens header must render single-line chip strip"
             );
             assert!(
+                folded_elements
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some("status-session-usage-chip-3")),
+                "ST11: collapsed Tokens header hides Reasoning chip (only Input, Output, Cost)"
+            );
+            let folded_a11y = rt.accessibility_json().to_string();
+            assert!(
                 folded_a11y.contains("Tokens · "),
-                "collapsed Tokens header should show the inline summary: {folded_a11y}"
+                "collapsed Tokens header should expose inline summary in accessible label: {folded_a11y}"
             );
         });
     }
@@ -564,6 +602,150 @@ mod tests {
                     .iter()
                     .any(|el| el.key.as_deref() == Some("status-grip-plugins")),
                 "ST5: section header must expose drag/reorder grip handle"
+            );
+            right_panel_customize::reset();
+        });
+    }
+
+    #[test]
+    fn status_panel_matches_solid_st9_headers_and_st10_blue_active_badge_and_untruncated_run_count()
+    {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.show_chat();
+            s.phase = crate::Phase::Ready;
+            s.status_services.bind(&http.backend);
+            s.status_usage.bind(&http.backend);
+            let mut agent =
+                crate::agent::Ui::new(crate::agent::start(http.backend.clone(), s.wake.clone()));
+            agent.usage = Some(Usage {
+                input: 687_000,
+                output: 2_000_000,
+                reasoning: 776_000,
+                cache_read: 0,
+                cache_write: 0,
+                cost: 0.0,
+            });
+            s.agent = Some(agent);
+            s.status_services.automations.items = vec![SessionAutomation {
+                id: "aut_live_1".into(),
+                name: "Veille Rune Android (lot du 28/11, + #2717)".into(),
+                status: AutomationStatus::Active,
+                trigger: AutomationTrigger::Every {
+                    every: "5 minutes".into(),
+                    tz: Some("Europe/Paris".into()),
+                },
+                tz: "Europe/Paris".into(),
+                action: AutomationAction::Prompt {
+                    prompt: "Check".into(),
+                    target_session: None,
+                    target_subagent: None,
+                },
+                run_count: 363,
+                next_due_at: Some(1_764_402_300_000.0),
+                last_run_at: Some(1_764_402_000_000.0),
+                last_outcome: None,
+                last_output: None,
+                expires: None,
+                state_json: None,
+                created_at: 1000.0,
+                updated_at: 2000.0,
+            }];
+
+            right_panel_customize::set_for_test(
+                right_panel_customize::RightPanelCustomization::parse(
+                    r#"{"statusSectionOrder":["permissions","provider-usage","tokens","plugins","background-processes"],"hiddenStatusSectionIds":["mcp"]}"#,
+                ),
+            );
+
+            let render = |s: &State, cx: &mut rune::Cx<State>| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("fr", || view(s, 320.0, false, false))
+                })
+            };
+            let mut rt = Runtime::new(s, render, (320.0, 760.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+
+            let elements = rt.elements();
+
+            // ST12: French Status Tokens displays `2.0M` and `$0.00` (never `2,0M` or `0,00 $US`).
+            let all_texts: Vec<&str> = elements
+                .iter()
+                .filter_map(|el| el.text.as_deref())
+                .collect();
+            assert!(
+                all_texts.contains(&"2.0M") && all_texts.contains(&"$0.00"),
+                "ST12: French Tokens chips must format as `2.0M` and `$0.00`: {all_texts:?}"
+            );
+
+            // ST5/ST13: Pascal's Solid order renders with MCP hidden.
+            assert!(
+                elements
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some("status-mcp")),
+                "ST5/ST13: MCP must stay hidden"
+            );
+            let tokens_idx = elements
+                .iter()
+                .position(|el| el.key.as_deref() == Some("status-tokens"))
+                .expect("tokens section");
+            let plugins_idx = elements
+                .iter()
+                .position(|el| el.key.as_deref() == Some("status-plugins"))
+                .expect("plugins section");
+            let shells_idx = elements
+                .iter()
+                .position(|el| el.key.as_deref() == Some("status-background-processes"))
+                .expect("shells section");
+            assert!(
+                tokens_idx < plugins_idx && plugins_idx < shells_idx,
+                "ST5: expected tokens < plugins < shells, got {tokens_idx}, {plugins_idx}, {shells_idx}"
+            );
+
+            // ST9/ST15: section header is compact and flush (<= 34px tall, square corners, no boxed fill).
+            let plugins_section = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("status-plugins"))
+                .expect("plugins section container");
+            let plugins_trigger = elements
+                .iter()
+                .find(|el| {
+                    el.key.as_deref() == Some("trigger")
+                        && el.path.starts_with(&format!("{}/", plugins_section.path))
+                })
+                .expect("plugins header trigger");
+            assert_eq!(plugins_trigger.radius, 0.0, "ST9/ST15: header stays square");
+            assert!(
+                plugins_trigger.rect[3] <= 34.0,
+                "ST9/ST15: compact Solid accordion header height expected <= 34px, got {:?}",
+                plugins_trigger.rect
+            );
+
+            // ST10: Active badge uses blue accent neutral tint (b > g), not green, and run count
+            // `363×` renders untruncated next to a long automation name at 320px width.
+            let badge = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("automation-badge-aut_live_1"))
+                .expect("active automation badge");
+            assert!(
+                badge.fill.b > badge.fill.g && badge.fill.b > badge.fill.r,
+                "ST10: Active badge must be blue (badge-neutral-bg), got {:?}",
+                badge.fill
+            );
+            let meta = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("automation-meta-aut_live_1"))
+                .expect("automation meta text");
+            let meta_text = meta.text.as_deref().unwrap_or_default();
+            assert!(
+                meta_text.contains("363×"),
+                "ST10: automation meta must include `363×`, got {meta_text:?}"
+            );
+            assert!(
+                meta.rect[2] >= 50.0,
+                "ST10: automation meta must keep enough width to avoid truncating time + `363×`: {:?}",
+                meta.rect
             );
             right_panel_customize::reset();
         });

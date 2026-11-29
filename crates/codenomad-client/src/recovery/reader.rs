@@ -110,6 +110,10 @@ impl Reader {
         }
     }
 
+    pub(super) fn has_inbox_flight(&self) -> bool {
+        self.inbox_flight.is_some()
+    }
+
     pub(super) fn invalidate_inbox_flight(&mut self) {
         self.inbox_version = self.inbox_version.wrapping_add(1);
         if let Some((_, _, _, cancel)) = self.inbox_flight.take() {
@@ -695,6 +699,7 @@ impl Reader {
         }
         self.inbox_flight = None;
         let Lane {
+            backend,
             reading,
             wire,
             out,
@@ -712,6 +717,11 @@ impl Reader {
         }
         match result {
             Ok(Some(mut items)) => {
+                for item in &items {
+                    if let Some(created) = item.created.filter(|ms| *ms > 0) {
+                        backend.record_message_created_if_absent(&item.id, created);
+                    }
+                }
                 let disappeared = self
                     .inbox
                     .iter()

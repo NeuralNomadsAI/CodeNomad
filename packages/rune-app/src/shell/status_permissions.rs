@@ -7,7 +7,7 @@ use rune::{El, col};
 use rune_theme_codenomad::{
     Space, attachment,
     layout::{self, Layout},
-    settings,
+    settings, status_panel,
 };
 
 const MODES: [Mode; 2] = [Mode::Autonomous, Mode::Supervised];
@@ -429,10 +429,11 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
     if mode.is_some() {
         has_body = true;
         body = body.child(
-            settings::committing_segments(
+            status_panel::permissions_toggle(
                 title,
-                &MODES.map(label),
+                MODES.map(label),
                 MODES.iter().position(|candidate| Some(*candidate) == mode),
+                !owner.available(),
                 crate::strings::locale(),
                 {
                     let scope = s.input_scope.clone();
@@ -446,8 +447,7 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
                     }
                 },
             )
-            .key("permission-mode")
-            .aria_disabled(!owner.available()),
+            .key("permission-mode"),
         );
     } else if owner.failed {
         has_body = true;

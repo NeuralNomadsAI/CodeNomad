@@ -254,8 +254,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .label(crate::strings::t("settings.voice.conversation.title"))
                         .drawn_rect_into(&s.tool_diff_preferences.history_bounds)
                         .children(super::receipts::session(s))
-                        .child(transcript::rows(s))
-                        .children(empty.then(|| branded_empty_state(s, cx, false, "history"))),
+                        .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
+                        .child(transcript::rows(s)),
                 );
                 crate::timeline::view(
                     s,

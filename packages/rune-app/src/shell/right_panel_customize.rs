@@ -6,7 +6,6 @@ use rune::{El, Tx};
 use rune_theme_codenomad::status_panel;
 use std::{collections::HashSet, rc::Rc, sync::Mutex};
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) const STORAGE_KEY: &str = "opencode-session-right-panel-customization-v1";
 pub(crate) const SECTION_TOKENS: &str = "tokens";
 pub(crate) const SECTION_PERMISSIONS: &str = "permissions";
@@ -46,6 +45,20 @@ impl RightPanelCustomization {
             hidden_tab_ids: read_string_array(value.get("hiddenTabIds")),
             status_section_order: read_status_section_ids(value.get("statusSectionOrder")),
             hidden_status_section_ids: read_status_section_ids(value.get("hiddenStatusSectionIds")),
+        }
+    }
+
+    /// Parses Solid's `layout["opencode-session-right-panel-customization-v1"]` entry,
+    /// which Solid stores as a JSON-encoded string (`JSON.stringify(next)`), or as a JSON object.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn from_layout_value(value: &serde_json::Value) -> Option<Self> {
+        match value {
+            serde_json::Value::String(raw) => serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .filter(serde_json::Value::is_object)
+                .map(|parsed| Self::from_json(&parsed)),
+            serde_json::Value::Object(_) => Some(Self::from_json(value)),
+            _ => None,
         }
     }
 
@@ -574,14 +587,46 @@ fn persistence_path() -> Option<std::path::PathBuf> {
         })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn load_persisted_with(
+    own_path: Option<&std::path::Path>,
+    solid_seed: Option<(std::time::SystemTime, serde_json::Value)>,
+) -> RightPanelCustomization {
+    let own = own_path.and_then(|path| {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > 64 * 1024 {
+            return None;
+        }
+        let raw = std::fs::read_to_string(path).ok()?;
+        let parsed = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+        if !parsed.is_object() {
+            return None;
+        }
+        let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        Some((mtime, RightPanelCustomization::from_json(&parsed)))
+    });
+    let solid = solid_seed.and_then(|(mtime, value)| {
+        RightPanelCustomization::from_layout_value(&value).map(|cfg| (mtime, cfg))
+    });
+    match (own, solid) {
+        (Some((own_mtime, own_cfg)), Some((solid_mtime, solid_cfg))) => {
+            if solid_mtime > own_mtime {
+                solid_cfg
+            } else {
+                own_cfg
+            }
+        }
+        (Some((_, own_cfg)), None) => own_cfg,
+        (None, Some((_, solid_cfg))) => solid_cfg,
+        (None, None) => RightPanelCustomization::default(),
+    }
+}
+
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn load_persisted() -> RightPanelCustomization {
-    let Some(path) = persistence_path() else {
-        return RightPanelCustomization::default();
-    };
-    std::fs::read_to_string(&path)
-        .map(|raw| RightPanelCustomization::parse(&raw))
-        .unwrap_or_default()
+    let own_path = persistence_path();
+    let solid_seed = crate::workspace::panel_layout::read_solid_layout_value(STORAGE_KEY);
+    load_persisted_with(own_path.as_deref(), solid_seed)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
@@ -702,5 +747,68 @@ mod tests {
             "global customization must not be overwritten or lost when workspace tabs swap Services"
         );
         reset();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn loads_solid_client_state_payload_and_respects_newer_mtime() {
+        let solid_raw = serde_json::json!(
+            r#"{"tabOrder":["status","files","missions"],"hiddenTabIds":[],"statusSectionOrder":["permissions","provider-usage","tokens","plugins","background-processes"],"hiddenStatusSectionIds":["mcp"]}"#
+        );
+        let parsed = RightPanelCustomization::from_layout_value(&solid_raw)
+            .expect("Solid stringified JSON must parse");
+        assert_eq!(
+            parsed.ordered_visible_sections(&CORE_STATUS_SECTION_IDS),
+            vec![
+                SECTION_PERMISSIONS,
+                SECTION_PROVIDER_USAGE,
+                SECTION_TOKENS,
+                SECTION_PLUGINS,
+                SECTION_BACKGROUND_PROCESSES,
+            ]
+        );
+        assert!(parsed.is_section_hidden(SECTION_MCP));
+
+        let root = std::env::temp_dir().join(format!(
+            "codenomad-right-panel-st5-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let own_path = root.join("right-panel-customization.json");
+
+        // 1. No Rune file yet -> Solid seed wins.
+        let now = std::time::SystemTime::now();
+        let loaded = load_persisted_with(Some(&own_path), Some((now, solid_raw.clone())));
+        assert_eq!(
+            loaded.ordered_visible_sections(&CORE_STATUS_SECTION_IDS),
+            vec![
+                SECTION_PERMISSIONS,
+                SECTION_PROVIDER_USAGE,
+                SECTION_TOKENS,
+                SECTION_PLUGINS,
+                SECTION_BACKGROUND_PROCESSES,
+            ]
+        );
+
+        // 2. Existing Rune file + newer Solid seed -> Solid seed wins.
+        std::fs::write(
+            &own_path,
+            r#"{"statusSectionOrder":["tokens","mcp"],"hiddenStatusSectionIds":[]}"#,
+        )
+        .unwrap();
+        let future = now + std::time::Duration::from_secs(60);
+        let from_newer_solid =
+            load_persisted_with(Some(&own_path), Some((future, solid_raw.clone())));
+        assert!(from_newer_solid.is_section_hidden(SECTION_MCP));
+
+        // 3. Existing Rune file + older Solid seed -> Rune file wins.
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let from_newer_rune = load_persisted_with(Some(&own_path), Some((past, solid_raw)));
+        assert!(!from_newer_rune.is_section_hidden(SECTION_MCP));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

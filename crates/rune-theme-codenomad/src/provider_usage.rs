@@ -1,9 +1,9 @@
 use crate::{
-    Space, TextRole, kit,
+    Space, TextRole,
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, col, text};
+use rune::{El, TextStyle, col, el, row, text};
 
 pub fn card(contents: impl IntoIterator<Item = El>) -> El {
     col()
@@ -25,6 +25,26 @@ pub fn external_link(label: &str, url: &'static str) -> El {
         .focusable(true)
 }
 
+/// ST16: Provider footer (`Claude`, etc.) aligned to the trailing (right) edge below the usage
+/// bars in normal weight, matching Solid `ProviderUsagePanel`.
+pub fn provider_footer(name: &str) -> El {
+    let t = tokens(layout::dark());
+    let footer_font = TextStyle::new(
+        t.text(TextRole::Small).size,
+        t.number("font-weight-regular").px(),
+    );
+    row().full_width().justify_end().pt(2.0).child(
+        text(name)
+            .font(footer_font)
+            .color(t.color("text-secondary"))
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+            .help(name)
+            .key("status-usage-provider"),
+    )
+}
+
 pub fn reading(
     label: &str,
     value: String,
@@ -32,12 +52,13 @@ pub fn reading(
     meter: Option<(String, f64)>,
 ) -> El {
     let dark = layout::dark();
-    let mut row = col().full_width().separate(Space::Xs).child(
+    let t = tokens(dark);
+    let mut block = col().full_width().separate(Space::Xs).child(
         layout::action_row()
             .justify_between()
             .child(text(label).wrap().text_role(TextRole::Small))
             .child(
-                rune::row()
+                row()
                     .flex_wrap()
                     .separate(Space::Xs)
                     .child(text(value).wrap_anywhere().text_role(TextRole::Small))
@@ -45,26 +66,44 @@ pub fn reading(
                         text(value)
                             .wrap()
                             .text_role(TextRole::Small)
-                            .color(tokens(dark).color("text-tertiary"))
+                            .color(t.color("text-tertiary"))
                     })),
             ),
     );
     if let Some((name, percent)) = meter {
-        let mut theme = kit(dark).clone();
-        theme.c.border_active = tokens(dark).color(if percent >= 80.0 {
+        // ST16: Thin 8px square progress bar (`h-2 border border-base` in Solid provider-usage-panel.tsx).
+        let clamped = percent.clamp(0.0, 100.0);
+        let ratio = (clamped / 100.0) as f32;
+        let bar_color = t.color(if percent >= 80.0 {
             "status-error"
         } else if percent >= 50.0 {
             "status-warning"
         } else {
             "status-success"
         });
-        row = row.child(
-            rune_kit::Progress::new(Some((percent.clamp(0.0, 100.0) / 100.0) as f32))
-                .build(&theme)
-                .label(name),
-        );
+        let mut track = row()
+            .full_width()
+            .h(8.0)
+            .fill(t.color("surface-inset"))
+            .border(1.0, t.color("border-base"))
+            .border_layout()
+            .role("progressbar")
+            .label(name);
+        if ratio > 0.0 {
+            track = track.child(
+                el().h_full()
+                    .grow(ratio)
+                    .min_w(0.0)
+                    .fill(bar_color)
+                    .a11y_hidden(),
+            );
+        }
+        if ratio < 1.0 {
+            track = track.child(el().h_full().grow(1.0 - ratio).min_w(0.0).a11y_hidden());
+        }
+        block = block.child(track);
     }
-    row
+    block
 }
 
 #[cfg(test)]

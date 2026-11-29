@@ -27,13 +27,14 @@ pub fn decimal(locale: &str, amount: f64) -> String {
 }
 
 pub fn compact(locale: &str, count: u64) -> String {
-    let (value, suffix) = match count {
-        1_000_000_000.. => (format!("{:.1}", count as f64 / 1e9), "B"),
-        1_000_000.. => (format!("{:.1}", count as f64 / 1e6), "M"),
-        1_000.. => ((count.saturating_add(500) / 1000).to_string(), "K"),
-        _ => return exact(locale, count),
-    };
-    format!("{}{suffix}", localized(locale, &value))
+    // Matches Solid `formatTokenTotal` (`packages/ui/src/lib/formatters.ts`): fixed ASCII `.`
+    // decimal for B/M, rounded integer K, and localized integer below 1,000.
+    match count {
+        1_000_000_000.. => format!("{:.1}B", count as f64 / 1e9),
+        1_000_000.. => format!("{:.1}M", count as f64 / 1e6),
+        1_000.. => format!("{}K", count.saturating_add(500) / 1000),
+        _ => exact(locale, count),
+    }
 }
 
 pub fn usd(locale: &str, cost: f64, small_cost_precision: bool) -> String {
@@ -48,6 +49,24 @@ pub fn usd(locale: &str, cost: f64, small_cost_precision: bool) -> String {
         fixed(cost.abs(), 2)
     };
     currency(locale, &raw, cost.is_sign_negative())
+}
+
+/// Fixed ASCII USD formatting matching Solid `ContextUsagePanel` (`$0.00`) and
+/// `MessageUsage::formatCostValue` (`$0.00`, `< 0.01` with 2 significant digits, else 2 decimals).
+pub fn fixed_usd(cost: f64, small_cost_precision: bool) -> String {
+    if !cost.is_finite() || cost <= 0.0 {
+        return "$0.00".into();
+    }
+    if small_cost_precision && cost < 0.01 {
+        let decimal_places = (1.0 - cost.log10().floor()) as usize;
+        if decimal_places > 7 {
+            format!("${cost:.1e}")
+        } else {
+            format!("${cost:.decimal_places$}")
+        }
+    } else {
+        format!("${}", fixed(cost, 2))
+    }
 }
 
 pub fn dashboard_usd(locale: &str, cost: f64) -> String {
@@ -154,7 +173,14 @@ fn localized(locale: &str, ascii: &str) -> String {
 #[cfg(test)]
 #[test]
 fn formats_keep_units_and_usd_but_use_the_app_locales_symbols() {
-    assert_eq!(compact("fr", 1_200_000), "1,2M");
+    assert_eq!(compact("fr", 1_000_000), "1.0M");
+    assert_eq!(compact("fr", 1_200_000), "1.2M");
+    assert_eq!(compact("fr", 779_000), "779K");
+    assert_eq!(compact("fr", 1_000_000_000), "1.0B");
+    assert_eq!(fixed_usd(0.0, false), "$0.00");
+    assert_eq!(fixed_usd(0.0, true), "$0.00");
+    assert_eq!(fixed_usd(12.345, false), "$12.35");
+    assert_eq!(fixed_usd(0.0068, true), "$0.0068");
     assert_eq!(exact("fr", 1_234_567), "1\u{202f}234\u{202f}567");
     assert_eq!(exact("es", 1234), "1234");
     assert_eq!(decimal("fr", 64744.83), "64\u{202f}744,83");

@@ -627,16 +627,6 @@ pub(super) fn view(s: &State) -> Option<El> {
 
     let body = if panel.expanded {
         let mut content = col().full_width().separate(Space::Xs);
-        let scope_refresh = s.input_scope.clone();
-        content = content.child(shell_output::background_shells_toolbar(
-            t("instanceShell.rightPanel.actions.refresh"),
-            panel.loading || !panel.online,
-            move |s: &mut State, _tx| {
-                if s.current_scope(&scope_refresh) {
-                    s.status_services.background_shells.request_refresh();
-                }
-            },
-        ));
 
         if let Some(err) = &panel.error {
             content = content

@@ -973,3 +973,74 @@ fn parked_reader_failure_with_online_stream_leaves_connecting_phase() {
         "parked reader failure while SSE stream and agent are online must not stay stuck on Connecting"
     );
 }
+
+#[test]
+fn french_context_meter_uses_dot_decimal_like_solid_and_launcher_resets_stale_session() {
+    fn french(s: &State, cx: &mut Cx<State>) -> El {
+        strings::with_locale("fr", || crate::view(s, cx))
+    }
+
+    let model = json!({
+        "id": "claude-opus",
+        "providerID": "anthropic",
+        "limit": { "context": 1_000_000 }
+    });
+    let mut s = project_state(model);
+    s.messages.clear();
+    s.messages.push(
+        crate::history::decode_message(&json!({
+            "id": "m-fr",
+            "type": "assistant",
+            "time": { "completed": 1 },
+            "tokens": { "input": 779_000, "output": 0 },
+            "cost": 0.0,
+            "content": [{ "type": "text", "text": "Réponse" }]
+        }))
+        .unwrap()
+        .into(),
+    );
+
+    let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let meter_values = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-meter-values"))
+        .expect("context-meter-values mounted");
+    let prefix = format!("{}/", meter_values.path);
+    let values_text: Vec<&str> = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&prefix))
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        values_text.contains(&"779K") && values_text.contains(&"1.0M"),
+        "P0-1: French context meter must match Solid formatTokenTotal (`779K` / `1.0M` with ASCII dot): {values_text:?}"
+    );
+    assert!(
+        !values_text.iter().any(|text| text.contains(',')),
+        "P0-1: compact M value must not use locale comma: {values_text:?}"
+    );
+
+    // New empty session on the same model reports 0 used and the model limit (never stale tokens).
+    rt.update(|state, _| {
+        state.messages.clear();
+    });
+    settle(&mut rt);
+    let elements = rt.elements();
+    let meter_values = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-meter-values"))
+        .expect("context-meter-values mounted on new session");
+    let prefix = format!("{}/", meter_values.path);
+    let empty_values: Vec<&str> = elements
+        .iter()
+        .filter(|el| el.path.starts_with(&prefix))
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        empty_values.contains(&"0") && empty_values.contains(&"1.0M"),
+        "P0-1: fresh session must display 0 / 1.0M: {empty_values:?}"
+    );
+}

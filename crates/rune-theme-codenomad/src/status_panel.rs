@@ -72,6 +72,151 @@ pub static ARROW_DOWN: Icon = Icon {
     body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
+pub static ZAP: Icon = Icon {
+    name: "lucide-zap",
+    view: 24.0,
+    body: r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub static SHIELD: Icon = Icon {
+    name: "lucide-shield",
+    view: 24.0,
+    body: r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// ST8: Full-width two-segment Permissions mode toggle matching Solid `ConversationPermissions`:
+/// square `.window-action.icon-toggle` buttons with `Zap`/`Shield` icons and blue active tint.
+pub fn permissions_toggle<S: 'static>(
+    label: &str,
+    options: [&str; 2],
+    selected: Option<usize>,
+    disabled: bool,
+    locale: &str,
+    choose: impl Fn(&mut S, usize) + Clone + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = &*kit(dark);
+    let rtl = crate::catalogue::direction(locale) == "rtl";
+    let (active_bg, active_hover) = t.icon_toggle_active_fills();
+    let control_bg = t.color("surface-control");
+    let inactive_hover = t.color("surface-hover");
+    let border = t.color("border-base");
+    let control_h = t.length(Length::Control).px();
+    let icons = [&ZAP, &SHIELD];
+
+    let mut group = row()
+        .full_width()
+        .role("radiogroup")
+        .focus_group()
+        .label(label)
+        .aria_disabled(disabled)
+        .fill(control_bg);
+
+    for (index, option) in options.iter().enumerate() {
+        let active = selected == Some(index);
+        let fg = if active {
+            t.color("text-primary")
+        } else {
+            t.color("text-secondary")
+        };
+        let (fill, hover_fill) = if active {
+            (active_bg, active_hover)
+        } else {
+            (control_bg, inactive_hover)
+        };
+        let borders = if index == 0 {
+            [1.0, 1.0, 1.0, 1.0]
+        } else if rtl {
+            [1.0, 0.0, 1.0, 1.0]
+        } else {
+            [1.0, 1.0, 1.0, 0.0]
+        };
+        let on_pick = choose.clone();
+        let mut segment = row()
+            .key(format!("segment{index}"))
+            .grow(1.0)
+            .min_w(0.0)
+            .shrink()
+            .min_h(control_h)
+            .center()
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+            .gap(t.space(Space::Xs).px())
+            .radius(0.0)
+            .fill(fill)
+            .border_sides(borders, border)
+            .border_layout()
+            .role("radio")
+            .label(*option)
+            .position_in_set(index + 1, 2)
+            .checked(active)
+            .focusable(true)
+            .focus_selected(active)
+            .focus_ring(2.0, 2.0, k.c.border_focus)
+            .child(
+                icon(icons[index], 14.0)
+                    .key(format!("permission-mode-icon-{index}"))
+                    .color(fg)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(*option)
+                    .text_role(TextRole::Small)
+                    .color(fg)
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .a11y_hidden(),
+            );
+        if !disabled {
+            segment = segment
+                .hover(hover_fill)
+                .on_press(move |s: &mut S| on_pick(s, index));
+        } else {
+            segment = segment.opacity(0.65);
+        }
+        group = group.child(segment);
+    }
+
+    let on_commit = choose;
+    group.on_key(move |s, event, tx| {
+        if event.mods != rune::Mods::default() {
+            return false;
+        }
+        let Some(index) = tx
+            .focused()
+            .and_then(|key| key.strip_prefix("segment"))
+            .and_then(|idx| idx.parse::<usize>().ok())
+            .filter(|idx| *idx < 2)
+        else {
+            return false;
+        };
+        let next = match event.key {
+            rune::Key::Left if !rtl => (index + 1) % 2,
+            rune::Key::Right if rtl => (index + 1) % 2,
+            rune::Key::Right | rune::Key::Left | rune::Key::Down | rune::Key::Up => (index + 1) % 2,
+            rune::Key::Home => 0,
+            rune::Key::End => 1,
+            rune::Key::Enter => {
+                if !disabled && !tx.key_repeat() {
+                    on_commit(s, index);
+                }
+                return true;
+            }
+            rune::Key::Text(ref ch) if ch == " " => {
+                if !disabled && !tx.key_repeat() {
+                    on_commit(s, index);
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        tx.focus(format!("segment{next}"), true);
+        true
+    })
+}
+
 /// ST6: Right-panel customize trigger (`.icon-toggle` button with Settings2 sliders icon).
 pub fn customize_trigger<S: 'static>(
     label: &str,
@@ -311,14 +456,14 @@ pub enum SectionDrag {
     End,
 }
 
-/// ST5: Status section header with chevron, title, optional inline content (e.g. Tokens chips),
-/// optional header actions, info icon, and drag/keyboard reorder grip handle.
+/// ST5/ST9/ST11/ST15: Status section header with chevron, small muted regular title, optional
+/// inline content (e.g. Tokens chips directly on the title row), info icon, and reorder grip.
 #[allow(clippy::too_many_arguments)]
 pub fn status_section_header<S: 'static>(
     section_id: &str,
     title: &str,
     expanded: bool,
-    inline_content: Option<El>,
+    inline_chips: Option<Vec<El>>,
     summary: Option<&str>,
     info: Option<El>,
     grip_label: &str,
@@ -338,25 +483,16 @@ pub fn status_section_header<S: 'static>(
         chev = chev.mirror_in_rtl();
     }
     let header_font = TextStyle::new(
-        t.text(TextRole::Body).size,
-        t.number("font-weight-semibold").px(),
+        t.text(TextRole::Small).size,
+        t.number("font-weight-regular").px(),
     );
     let action = Rc::new(toggle);
     let on_press = action.clone();
-    let mut trigger = row()
-        .key("trigger")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(28.0)
+    let has_inline_chips = inline_chips.is_some();
+    let section_left = row()
+        .min_h(22.0)
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Sm).px())
-        .role("button")
-        .expanded(expanded)
-        .focusable(true)
-        .hover(t.color("message-part-hover"))
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .on_key(enter_action(action))
         .child(chev)
         .child(
             text(title)
@@ -366,8 +502,47 @@ pub fn status_section_header<S: 'static>(
                 .shrink()
                 .min_w(0.0),
         );
-    if let Some(inline) = inline_content {
-        trigger = trigger.child(inline);
+    let mut trigger = row()
+        .key("trigger")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(26.0)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .pl(t.space(Space::Md).px())
+        .pr(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .role("button")
+        .expanded(expanded)
+        .focusable(true)
+        .hover(t.color("surface-hover-overlay"))
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_key(enter_action(action))
+        .child(section_left);
+    if let Some(chips) = inline_chips {
+        if let Some(summary_text) = summary {
+            trigger = trigger
+                .label(format!("{title} · {summary_text}"))
+                .help(summary_text);
+        }
+        if expanded {
+            // Solid `status-tokens.css`: expanded chips start right beside `Tokens` and wrap
+            // cleanly on the title row.
+            trigger = trigger.flex_wrap().children(chips);
+        } else {
+            // Solid `status-tokens.css`: collapsed chips stay inline on one clipped strip.
+            trigger = trigger.child(
+                row()
+                    .key("status-session-usage-strip")
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .items_center()
+                    .gap(t.space(Space::Xs).px())
+                    .clip_rounded(0.0)
+                    .children(chips),
+            );
+        }
     } else if let Some(summary) = summary {
         trigger = trigger.child(
             text(summary)
@@ -434,20 +609,53 @@ pub fn status_section_header<S: 'static>(
                 .a11y_hidden(),
         );
 
-    let mut bar = row()
-        .w_full()
+    let trailing = row()
+        .min_h(26.0)
         .items_center()
-        .fill(t.color("surface-secondary"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .pr(t.space(Space::Xs).px())
-        .child(trigger)
+        .py(if has_inline_chips && expanded {
+            t.space(Space::Xs).px()
+        } else {
+            0.0
+        })
         .children(info)
         .child(grip);
+
+    let mut bar = row()
+        .w_full()
+        .pr(t.space(Space::Xs).px())
+        .child(trigger)
+        .child(trailing);
+    bar = if has_inline_chips && expanded {
+        bar.items_start()
+    } else {
+        bar.items_center()
+    };
     if dragging {
         bar = bar.opacity(0.75);
     }
     bar
+}
+
+/// ST9: Accordion item container matching Solid `.right-panel-accordion-item` + `.right-panel-accordion-content`.
+pub fn status_section_item(section_key: &'static str, header: El, body: Option<El>) -> El {
+    let t = tokens(layout::dark());
+    let mut item = col()
+        .key(section_key)
+        .full_width()
+        .fill(t.color("surface-secondary"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
+        .child(header);
+    if let Some(body) = body {
+        item = item.child(
+            col()
+                .full_width()
+                .px(t.space(Space::Md).px())
+                .pb(t.space(Space::Md).px())
+                .child(body),
+        );
+    }
+    item
 }
 
 /// ST1: Automations badge tone matching Solid `.session-automation-badge`.
@@ -491,10 +699,12 @@ pub fn automation_row<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let (badge_bg, badge_fg) = match tone {
-        AutomationBadgeTone::Active => (t.color("badge-success-bg"), t.color("status-success")),
-        AutomationBadgeTone::Failed => (t.color("status-error-bg"), t.color("status-error")),
-        AutomationBadgeTone::Paused => (t.color("status-starting-bg"), t.color("status-warning")),
-        AutomationBadgeTone::Done => (t.color("status-stopped-bg"), t.color("text-muted")),
+        AutomationBadgeTone::Active => (t.color("badge-neutral-bg"), t.color("badge-neutral-text")),
+        AutomationBadgeTone::Failed => (t.color("status-error-bg"), t.color("status-error-fg")),
+        AutomationBadgeTone::Paused => {
+            (t.color("status-starting-bg"), t.color("status-starting-fg"))
+        }
+        AutomationBadgeTone::Done => (t.color("status-ready-bg"), t.color("status-ready-fg")),
     };
     let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
     let badge = row()
@@ -530,7 +740,7 @@ pub fn automation_row<S: 'static>(
         .child(badge)
         .child(
             text(name)
-                .text_role(TextRole::Body)
+                .text_role(TextRole::Small)
                 .color(t.color("text-primary"))
                 .truncate()
                 .grow(1.0)
@@ -539,11 +749,9 @@ pub fn automation_row<S: 'static>(
         )
         .children((!meta.is_empty()).then(|| {
             text(meta)
+                .key(format!("automation-meta-{id}"))
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
-                .truncate()
-                .shrink()
-                .min_w(0.0)
         }));
 
     let mut line = row()
@@ -697,8 +905,98 @@ fn compact_ghost_button<S: 'static>(
     btn
 }
 
-/// ST4: Green rounded activation switch matching Solid's `PluginActivationSwitch` (`color="success"`,
-/// `switches.css` circular thumb inside capsule track).
+/// ST19: Semantic color variant for compact plugin/integration activation switches, matching Solid
+/// `PluginActivationSwitch` (`integration ? "primary" : "success"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchTone {
+    /// Recognized integrations use the theme accent (`--accent-primary`, blue).
+    Accent,
+    /// Plain plugins use the green status-success tint.
+    Success,
+}
+
+/// ST19: Compact rounded activation switch matching Solid `PluginActivationSwitch`
+/// (`Switch size="small"` + `styles/components/switches.css`): 26×12px capsule track,
+/// 14×14px circular thumb without dark outline, accent-blue for integrations and green for
+/// plain plugins when active, neutral gray when inactive.
+pub fn activation_switch<S: 'static>(
+    label: &str,
+    checked: bool,
+    disabled: bool,
+    locked: bool,
+    tone: SwitchTone,
+    toggle: impl Fn(&mut S) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let active_color = match tone {
+        SwitchTone::Accent => t.color("accent-primary"),
+        SwitchTone::Success => t.color("status-success"),
+    };
+    let track_bg = if checked {
+        rune::Color {
+            a: active_color.a * 0.45,
+            ..active_color
+        }
+    } else {
+        let base = t.color("text-muted");
+        rune::Color {
+            a: base.a * if dark { 0.42 } else { 0.35 },
+            ..base
+        }
+    };
+    let thumb_bg = if checked {
+        active_color
+    } else if dark {
+        t.color("text-secondary")
+    } else {
+        t.color("surface-canvas")
+    };
+    let track = el()
+        .w(26.0)
+        .h(12.0)
+        .radius(6.0)
+        .fill(track_bg)
+        .pin(Some(3.0), Some(4.0), None, None)
+        .a11y_hidden();
+    let thumb_left = if checked { 16.0 } else { 2.0 };
+    let thumb = el()
+        .w(14.0)
+        .h(14.0)
+        .radius(7.0)
+        .fill(thumb_bg)
+        .pin(Some(thumb_left), Some(3.0), None, None)
+        .a11y_hidden();
+
+    let inactive = disabled || locked;
+    let action = Rc::new(move |s: &mut S, _: &mut Tx| toggle(s));
+    let on_press = action.clone();
+    let mut sw = row()
+        .size(32.0, 20.0)
+        .role("switch")
+        .label(label)
+        .checked(checked)
+        .disabled(inactive)
+        .focusable(!inactive)
+        .focus_ring(2.0, 1.0, t.color("focus-ring-color"))
+        .child(track)
+        .child(thumb);
+    if !inactive {
+        sw = sw
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(enter_action(action));
+    }
+    if locked {
+        sw.opacity(0.45)
+    } else if disabled {
+        sw.opacity(0.5)
+    } else {
+        sw
+    }
+}
+
+/// ST4/ST19: Green rounded activation switch delegating to [`activation_switch`].
 pub fn success_switch<S: 'static>(
     label: &str,
     checked: bool,
@@ -706,18 +1004,14 @@ pub fn success_switch<S: 'static>(
     locked: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    k.c.bg_accent = t.color("status-success");
-    let sw = rune_kit::Switch::new(checked)
-        .control_size(ControlSize::Small)
-        .label(label)
-        .hide_label()
-        .disabled(disabled || locked)
-        .on_toggle(toggle)
-        .build(&k);
-    if locked { sw.opacity(0.45) } else { sw }
+    activation_switch(
+        label,
+        checked,
+        disabled,
+        locked,
+        SwitchTone::Success,
+        toggle,
+    )
 }
 
 /// ST4: Plugins section header row (`[RefreshCw] [+]   GLOBAL   PROJET`), matching `plugin-controls.css`.
@@ -1065,5 +1359,76 @@ mod tests {
             customize_idx < tab0_idx,
             "customize trigger must precede tabs in element order"
         );
+    }
+
+    #[test]
+    fn activation_switch_uses_blue_for_integrations_green_for_plugins_and_toggles() {
+        let mut rt = Runtime::new(
+            true,
+            |checked, _| {
+                layout::with_appearance(true, || {
+                    col()
+                        .w_full()
+                        .h_full()
+                        .child(
+                            activation_switch(
+                                "Blender — Global",
+                                *checked,
+                                false,
+                                false,
+                                SwitchTone::Accent,
+                                |state: &mut bool| *state = !*state,
+                            )
+                            .key("integration-switch"),
+                        )
+                        .child(
+                            activation_switch(
+                                "Plugin — Global",
+                                *checked,
+                                false,
+                                false,
+                                SwitchTone::Success,
+                                |state: &mut bool| *state = !*state,
+                            )
+                            .key("plugin-switch"),
+                        )
+                })
+            },
+            (200.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let thumb_fill = |key: &str| {
+            let sw = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .expect("switch mounted");
+            let prefix = format!("{}/", sw.path);
+            elements
+                .iter()
+                .find(|el| {
+                    el.path.starts_with(&prefix)
+                        && (el.rect[2] - 14.0).abs() <= 0.5
+                        && (el.rect[3] - 14.0).abs() <= 0.5
+                })
+                .expect("14px thumb")
+                .fill
+        };
+        let accent_thumb = thumb_fill("integration-switch");
+        let success_thumb = thumb_fill("plugin-switch");
+        assert!(
+            accent_thumb.b > accent_thumb.g && accent_thumb.b > accent_thumb.r,
+            "ST19: integration switch must be blue: {accent_thumb:?}"
+        );
+        assert!(
+            success_thumb.g > success_thumb.r && success_thumb.g > success_thumb.b,
+            "ST19: plain plugin switch must be green: {success_thumb:?}"
+        );
+        let (x, y) = rt.find("integration-switch").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        assert!(!rt.state, "clicking activation_switch must toggle state");
     }
 }

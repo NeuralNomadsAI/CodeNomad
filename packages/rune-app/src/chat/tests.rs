@@ -663,3 +663,60 @@ fn newly_sent_and_queued_user_messages_record_and_render_timestamps() {
         "delivered queued user message must render its header timestamp ({expected_queued})"
     );
 }
+
+#[test]
+fn growth_rows_stack_never_has_following_siblings_in_empty_or_filled_session() {
+    for filled in [false, true] {
+        let mut s = init();
+        s.phase = Phase::Ready;
+        if filled {
+            s.messages = vec![
+                Message {
+                    usage: None,
+                    completed: true,
+                    parts: vec![],
+                    id: "m1".into(),
+                    role: "user".into(),
+                    body: "Bonjour".into(),
+                }
+                .into(),
+            ];
+        }
+        let mut rt = Runtime::new(s, view, (960.0, 760.0), Env::new(true, 1.0));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let elements = rt.elements();
+        let rows = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("rows") && el.path.contains("/history/rows"))
+            .expect("history rows growth stack must mount");
+        let history_prefix = rows
+            .path
+            .strip_suffix("/rows")
+            .expect("rows must be a direct child of history");
+        let direct_children: Vec<&str> = elements
+            .iter()
+            .filter_map(|el| {
+                let rest = el.path.strip_prefix(history_prefix)?.strip_prefix('/')?;
+                (!rest.contains('/')).then_some(rest)
+            })
+            .collect();
+        assert_eq!(
+            direct_children.last().copied(),
+            Some("rows"),
+            "P0-3: growth stack `rows` must have no sibling elements after it (filled={filled}): {direct_children:?}"
+        );
+        if filled {
+            assert!(
+                !direct_children.contains(&"branded-empty-state"),
+                "filled session must not mount branded-empty-state"
+            );
+        } else {
+            assert!(
+                direct_children.contains(&"branded-empty-state"),
+                "empty session must mount branded-empty-state before rows: {direct_children:?}"
+            );
+        }
+    }
+}

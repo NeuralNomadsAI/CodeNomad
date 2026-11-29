@@ -129,68 +129,75 @@ fn session_cost(usage: Usage, included: bool) -> (&'static str, String, String) 
     }
 }
 
-pub(crate) fn session_summary(s: &State) -> Option<String> {
+/// ST11: Compact session token chips rendered directly on the `Tokens` section title line,
+/// matching Solid `ContextUsagePanel` (`summary` mode) + `status-tokens.css`.
+/// Collapsed shows Input / Output / Cost; expanded adds Reasoning.
+pub(crate) fn session_header_chips(s: &State, expanded: bool) -> Option<(Vec<El>, String)> {
     let (usage, included) = session_usage(s)?;
-    let chips = [
+    let mut entries = vec![
         token("input", usage.input, true),
         token("output", usage.output, true),
-        session_cost(usage, included),
     ];
-    Some(
-        chips
-            .into_iter()
-            .map(|(label, value, _)| format!("{label} {value}"))
-            .collect::<Vec<_>>()
-            .join(" · "),
-    )
+    if expanded {
+        entries.push(token("reasoning", usage.reasoning, true));
+    }
+    entries.push(session_cost(usage, included));
+    let summary = entries
+        .iter()
+        .map(|(label, _, full)| format!("{label}: {full}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let chips = entries
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (name, value, full))| {
+            theme::metric(name, &value, &full).key(format!("status-session-usage-chip-{idx}"))
+        })
+        .collect();
+    Some((chips, summary))
 }
 
-pub(crate) fn session(s: &State) -> Option<El> {
-    let (usage, included) = session_usage(s)?;
+/// ST11: Thread total metrics rendered inside the `Tokens` accordion body ONLY when the session
+/// actually has child/descendant sessions (matching Solid `<Show when={hasChildren()}>`), or when
+/// thread totals are loading / failed. Returns `None` for standalone sessions.
+pub(crate) fn session_thread_body(s: &State) -> Option<El> {
+    let (usage, _included) = session_usage(s)?;
     let agent = s.agent.as_ref()?;
-    let chips = [
-        token("input", usage.input, true),
-        token("output", usage.output, true),
-        token("reasoning", usage.reasoning, true),
-        session_cost(usage, included),
-    ];
-    let mut panel = rune::col().full_width().separate(Space::Sm).child(
-        layout::action_row().key("status-session-usage").children(
-            chips
-                .into_iter()
-                .map(|(name, value, full)| theme::metric(name, &value, &full)),
-        ),
-    );
     let totals = &s.transcript_display.usage_family;
-    if let Some((total, complete)) =
-        totals.including(usage, |provider, id| agent.includes_cost(provider, id))
-    {
-        if !complete {
-            panel = panel.child(rune::text(t("contextUsagePanel.partialTotal")).role("status"));
-        }
-        let tokens = [
-            counter(t("contextUsagePanel.labels.totalInput"), total.input),
-            counter(t("contextUsagePanel.labels.totalOutput"), total.output),
-            money(t("contextUsagePanel.labels.totalCost"), total.cost, true),
-            counter(
-                t("contextUsagePanel.labels.totalReasoning"),
-                total.reasoning,
-            ),
-        ];
-        panel = panel.child(
-            rune_theme_codenomad::layout::action_row()
-                .key("status-thread-usage")
-                .children(
-                    tokens
-                        .into_iter()
-                        .map(|(name, value, full)| theme::metric(name, &value, &full)),
+    let total_row = totals
+        .including(usage, |provider, id| agent.includes_cost(provider, id))
+        .map(|(total, complete)| {
+            let mut block = rune::col().full_width().separate(Space::Xs);
+            if !complete {
+                block = block.child(rune::text(t("contextUsagePanel.partialTotal")).role("status"));
+            }
+            let tokens = [
+                counter(t("contextUsagePanel.labels.totalInput"), total.input),
+                counter(t("contextUsagePanel.labels.totalOutput"), total.output),
+                money(t("contextUsagePanel.labels.totalCost"), total.cost, true),
+                counter(
+                    t("contextUsagePanel.labels.totalReasoning"),
+                    total.reasoning,
                 ),
-        );
+            ];
+            block.child(
+                rune_theme_codenomad::layout::action_row()
+                    .key("status-thread-usage")
+                    .children(
+                        tokens
+                            .into_iter()
+                            .map(|(name, value, full)| theme::metric(name, &value, &full)),
+                    ),
+            )
+        });
+    let mut parts: Vec<El> = Vec::new();
+    if let Some(row) = total_row {
+        parts.push(row);
     }
     if totals.loading() {
-        panel = panel.child(rune::text(t("rune.loading")).role("status"));
+        parts.push(rune::text(t("rune.loading")).role("status"));
     } else if totals.failed {
-        panel = panel.child(
+        parts.push(
             layout::action_row()
                 .child(rune::text(t("contextUsagePanel.totalUnavailable")).role("status"))
                 .child(layout::button(
@@ -201,6 +208,24 @@ pub(crate) fn session(s: &State) -> Option<El> {
                     }),
                 )),
         );
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(rune::col().full_width().separate(Space::Sm).children(parts))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn session(s: &State) -> Option<El> {
+    let (chips, _) = session_header_chips(s, true)?;
+    let mut panel = rune::col().full_width().separate(Space::Sm).child(
+        layout::action_row()
+            .key("status-session-usage")
+            .children(chips),
+    );
+    if let Some(body) = session_thread_body(s) {
+        panel = panel.child(body);
     }
     Some(panel)
 }
@@ -287,7 +312,7 @@ fn token(kind: &str, count: u64, session: bool) -> (&'static str, String, String
 }
 
 fn money(label: &'static str, cost: f64, session: bool) -> (&'static str, String, String) {
-    let value = theme::numbers::usd(crate::strings::locale(), cost, !session);
+    let value = theme::numbers::fixed_usd(cost, !session);
     (label, value.clone(), value)
 }
 

@@ -4,10 +4,9 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::provider_usage::{Consumption, Usage, Window};
-use rune::{El, text};
+use rune::El;
 use rune_theme_codenomad::{
-    TextRole, git_panel, layout::Layout, provider_usage as chrome, settings as theme_settings,
-    shell, usage::numbers,
+    git_panel, provider_usage as chrome, settings as theme_settings, shell, usage::numbers,
 };
 
 pub(super) fn usage(usage: &Usage, s: &State) -> El {
@@ -144,13 +143,7 @@ pub(super) fn usage(usage: &Usage, s: &State) -> El {
             t(&format!("providerUsage.copilotPlans.{plan}"))
         );
     }
-    rows.push(
-        text(&name)
-            .wrap_anywhere()
-            .text_role(TextRole::Button)
-            .help(&name)
-            .key("status-usage-provider"),
-    );
+    rows.push(chrome::provider_footer(&name));
     chrome::card(rows).key("status-usage-card")
 }
 
