@@ -31,7 +31,8 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
     let mut overlays = Vec::new();
     for row in &ui.rows {
         let path = row.entry.path.clone();
-        let folder = row.expanded.is_some();
+        let folder = row.entry.kind == codenomad_client::files::EntryKind::Directory;
+        let expandable = row.expanded.is_some();
         let legacy_eye = !ui.shell_managed && !folder;
         let actions = if ui.shell_managed {
             let (actions, popup) = super::actions::row(s, ui, row, width, touch);
@@ -93,7 +94,10 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
                     depth: row.depth as u32,
                     selected: ui.tree.selected() == Some(path.as_str()),
                     expanded: row.expanded,
-                    icon: workspace_tree::entry_icon(&row.entry.name, row.expanded),
+                    icon: workspace_tree::entry_icon(
+                        &row.entry.name,
+                        folder.then_some(row.expanded.unwrap_or(false)),
+                    ),
                     busy: row.busy,
                     actions,
                 },
@@ -119,7 +123,7 @@ fn tree_content(s: &State, width: f32, touch: bool) -> El {
             })
             .on_press(screen::action(&scope, move |s| {
                 if let Some(ui) = &mut s.files {
-                    ui.select(path.clone(), folder);
+                    ui.select(path.clone(), expandable);
                 }
             })),
         );

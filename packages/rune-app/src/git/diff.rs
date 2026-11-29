@@ -104,7 +104,8 @@ fn text_diff(
     if hide && !old.is_empty() && !new.is_empty() {
         let (a, b) = (trimmed(&old), trimmed(&new));
         if a != old || b != new {
-            let canonical = FileDiff::from_texts_with_context(path, &a, &b, context);
+            let mut canonical = FileDiff::from_texts_with_context(path, &a, &b, context);
+            rune_theme_codenomad::git_diff::refine_word_changes(&mut canonical);
             file.hunks = canonical.hunks;
             let olds: Vec<_> = old.lines().collect();
             let news: Vec<_> = new.lines().collect();
@@ -123,7 +124,11 @@ fn text_diff(
                     line.text = (*text).into();
                 }
             }
+        } else {
+            rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
         }
+    } else {
+        rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
     }
     // The Kit builds no rows for equal texts, including ignored whitespace. A
     // context-only hunk keeps the actual modified-side text readable/selectable.

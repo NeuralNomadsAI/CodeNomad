@@ -8,6 +8,7 @@ pub(super) fn source(
     ui: &Ui,
     path: &str,
     view_width: Option<f32>,
+    highlights: Option<theme::SearchHighlights<'_>>,
     actions: &mut Vec<El>,
 ) -> Option<El> {
     if !ui.document.editable() {
@@ -35,44 +36,71 @@ pub(super) fn source(
     });
 
     let input_scope = s.input_scope.clone();
-    let field = theme::editor::field(dark, path, ui.document.edit(), path, wrap, view_width)
-        .on_edit(move |s: &mut State| -> &mut TextEdit {
-            if s.current_scope(&input_scope)
-                && let Some(ui) = &mut s.files
-            {
-                return ui.document.input(scope);
-            }
-            s.rejected_edit = TextEdit::new("");
-            &mut s.rejected_edit
-        })
-        .on_change(document_action_tx(s, |ui, tx| {
-            ui.document.changed(ui.document.scope());
-            tx.wake_after(std::time::Duration::ZERO);
-        }))
-        .on_submit(document_action_tx(s, |ui, tx| {
-            let scope = ui.document.scope();
-            ui.document.input(scope).insert("\n");
-            ui.document.changed(scope);
-            tx.wake_after(std::time::Duration::ZERO);
-        }))
-        .on_key({
-            let save = document_action_tx(s, save);
-            move |s: &mut State, key, tx| {
-                if s.files
-                    .as_ref()
-                    .is_some_and(|ui| !ui.document.edit().is_composing())
-                    && shortcuts::matches_save(s, key, tx)
-                {
-                    if !tx.key_repeat() {
-                        save(s, tx);
-                    }
-                    return true;
+    let field = theme::editor::field_with_highlights(
+        dark,
+        path,
+        ui.document.edit(),
+        path,
+        wrap,
+        view_width,
+        highlights,
+    )
+    .on_edit(move |s: &mut State| -> &mut TextEdit {
+        if s.current_scope(&input_scope)
+            && let Some(ui) = &mut s.files
+        {
+            return ui.document.input(scope);
+        }
+        s.rejected_edit = TextEdit::new("");
+        &mut s.rejected_edit
+    })
+    .on_change(document_action_tx(s, |ui, tx| {
+        ui.document.changed(ui.document.scope());
+        ui.presentation.copied_until = None;
+        if ui.presentation.search.open {
+            ui.presentation
+                .search
+                .sync(&ui.document.edit().text, ui.document.revision());
+        }
+        tx.wake_after(std::time::Duration::ZERO);
+    }))
+    .on_submit(document_action_tx(s, |ui, tx| {
+        let scope = ui.document.scope();
+        ui.document.input(scope).insert("\n");
+        ui.document.changed(scope);
+        ui.presentation.copied_until = None;
+        if ui.presentation.search.open {
+            ui.presentation
+                .search
+                .sync(&ui.document.edit().text, ui.document.revision());
+        }
+        tx.wake_after(std::time::Duration::ZERO);
+    }))
+    .on_key({
+        let save = document_action_tx(s, save);
+        let open_search = document_action_tx(s, move |ui, tx| super::open_search(ui, wrap, tx));
+        move |s: &mut State, key, tx| {
+            let composing = s
+                .files
+                .as_ref()
+                .is_some_and(|ui| ui.document.edit().is_composing());
+            if !composing && super::is_find_shortcut(key) {
+                if !tx.key_repeat() {
+                    open_search(s, tx);
                 }
-                false
+                return true;
             }
-        })
-        .build(&theme::editor::code_kit(dark))
-        .key("file-editor");
+            if !composing && shortcuts::matches_save(s, key, tx) {
+                if !tx.key_repeat() {
+                    save(s, tx);
+                }
+                return true;
+            }
+            false
+        }
+    })
+    .build(&theme::editor::code_kit(dark))
+    .key("file-editor");
     let text = &ui.document.edit().text;
     let source_layout = theme::editor::SourceLayout::new(dark, text, wrap, view_width);
     let viewport = ui.document.source_viewport();

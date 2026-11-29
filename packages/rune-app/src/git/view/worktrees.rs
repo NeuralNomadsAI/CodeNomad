@@ -31,7 +31,12 @@ fn choices(ui: &Ui) -> Vec<(String, String)> {
 }
 
 pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
-    let choices = choices(ui);
+    let mut choices = choices(ui);
+    if !choices.iter().any(|(_, slug)| slug == &ui.slug)
+        && let Some(directory) = ui.root.as_deref()
+    {
+        choices.insert(0, (basename(directory).into(), ui.slug.clone()));
+    }
     let labels: Vec<_> = choices.iter().map(|(label, _)| label.clone()).collect();
     let current = choices
         .iter()
@@ -58,7 +63,7 @@ pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
         git::binding::sync_files(s);
         git::restore_reading_if_closed(s, had_preview, tx);
     };
-    theme::bordered_control(theme::worktree_picker(
+    theme::worktree_picker(
         &labels,
         current.as_deref(),
         t("gitPanel.worktree"),
@@ -85,7 +90,7 @@ pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
         },
         select,
         overlay,
-    ))
+    )
 }
 
 pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {

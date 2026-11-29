@@ -285,6 +285,98 @@ pub fn panel_more_button<S: 'static>(
     }
 }
 
+pub fn stage_action_button<S: 'static>(
+    action: impl Into<String>,
+    path: Option<&str>,
+    help: Option<String>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let border = t.metric("gitContext", "borderBottomWidth").px();
+    let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
+    let action = action.into();
+    let accessible = match path {
+        Some(path) => format!("{action} · {path}"),
+        None => action.clone(),
+    };
+    let mut verb = text(action)
+        .key("git-stage-action-verb")
+        .text_role(TextRole::Small)
+        .color(t.color("text-primary"))
+        .truncate()
+        .content_direction()
+        .a11y_hidden();
+    if path.is_none() {
+        verb = verb.shrink().min_w(0.0);
+    }
+    let mut content = row()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .shrink()
+        .min_w(0.0)
+        .child(verb);
+    if let Some(path) = path {
+        content = content
+            .child(
+                text(" · ")
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            )
+            .child(
+                text(path)
+                    .key("git-stage-action-path")
+                    .text_role(TextRole::Small)
+                    .color(t.color("accent-primary"))
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .literal_direction()
+                    .a11y_hidden(),
+            );
+    }
+    let mut button = row()
+        .full_width()
+        .justify_center()
+        .items_center()
+        .pad(Space::Sm)
+        .fill(t.color("surface-canvas"))
+        .border(border, t.color("border-base"))
+        .border_layout()
+        .role("button")
+        .label(accessible)
+        .focusable(!disabled)
+        .disabled(disabled)
+        .focus_ring(focus_width, -focus_width, t.color("focus-ring-color"))
+        .child(content);
+    if let Some(help) = help {
+        button = button.help(help);
+    }
+    if disabled {
+        button.opacity(0.5)
+    } else {
+        let press = Rc::new(press);
+        let key_press = press.clone();
+        button
+            .hover(t.color("surface-hover"))
+            .on_press_tx(move |s, tx| press(s, tx))
+            .on_key(move |s: &mut S, key, tx| {
+                let activate = key.key == rune::Key::Enter
+                    || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
+                if !activate || key.mods != rune::Mods::default() {
+                    return false;
+                }
+                if !tx.key_repeat() {
+                    key_press(s, tx);
+                }
+                true
+            })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn file_item<S: 'static>(
     path: String,
     kind: String,
@@ -293,7 +385,8 @@ pub fn file_item<S: 'static>(
     help: String,
     disabled: bool,
     selected: bool,
-    click: impl Fn(&mut S, &mut Tx) + 'static,
+    multi_select: bool,
+    click: impl Fn(&mut S, rune::Mods, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
@@ -356,15 +449,20 @@ pub fn file_item<S: 'static>(
         let click = Rc::new(click);
         let key_click = click.clone();
         item = item
-            .on_press_tx(move |s, tx| click(s, tx))
+            .on_press_tx(move |s, tx| click(s, tx.mods(), tx))
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-                if !activate || key.mods != rune::Mods::default() {
+                let allowed_mods = if multi_select {
+                    !key.mods.alt
+                } else {
+                    key.mods == rune::Mods::default()
+                };
+                if !activate || !allowed_mods {
                     return false;
                 }
                 if !tx.key_repeat() {
-                    key_click(s, tx);
+                    key_click(s, key.mods, tx);
                 }
                 true
             });
@@ -557,21 +655,30 @@ pub fn diff_body<S: 'static>(
     // rune-kit DiffView always emits a 44 pt Row::File header and sticky overlay; clear its
     // inner content and clip it above the viewport until rune-kit exposes a headerless option.
     const KIT_FILE_HEADER_H: f32 = 44.0;
+    let kit = crate::kit(dark());
+    let code_font = rune::TextStyle {
+        size: 12.0,
+        line_height: 18.0,
+        ..kit.ty.mono
+    };
     let view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
+        .code_font(code_font)
         .file_header(|_, _, _| rune::el());
     let view = match comment {
         Some(comment) => view.on_comment(move |s, lines, tx| comment(s, lines, tx)),
         None => view,
     };
-    col().full_width().remaining().clip_rounded(0.0).child(
-        view.build(state, &crate::kit(dark())).pin(
+    col()
+        .full_width()
+        .remaining()
+        .clip_rounded(0.0)
+        .child(view.build(state, &kit).pin(
             Some(0.0),
             Some(-KIT_FILE_HEADER_H),
             Some(0.0),
             Some(0.0),
-        ),
-    )
+        ))
 }
 
 pub fn history_row<S: 'static>(
@@ -643,9 +750,26 @@ fn history_action<S: 'static>(
     }
 }
 
+pub fn history_subject(subject: String) -> El {
+    let t = tokens(dark());
+    // Solid `.git-panel` sets `--font-size-sm` (12 px); `.git-history-row strong` inherits 12 px
+    // with `--font-weight-medium` (500) and `--line-height-normal` (18 px).
+    let size = t.number("font-size-sm").px();
+    let font = rune::TextStyle::new(size, t.number("font-weight-medium").px())
+        .lh(size * t.number("line-height-normal").px());
+    text(subject)
+        .font(font)
+        .color(t.color("text-primary"))
+        .wrap_anywhere()
+        .content_direction()
+}
+
 pub fn history_summary(id: &str, message: &str, count: String) -> El {
     let t = tokens(dark());
     let small = t.text(TextRole::Small);
+    let body_size = t.number("font-size-sm").px();
+    let body = rune::TextStyle::new(body_size, t.number("font-weight-regular").px())
+        .lh(body_size * t.number("line-height-normal").px());
     let muted = t.color("text-muted");
     band("gitCommitSummary")
         .child(
@@ -653,7 +777,13 @@ pub fn history_summary(id: &str, message: &str, count: String) -> El {
                 .font(small.mono())
                 .color(muted),
         )
-        .child(text(message).wrap_anywhere().content_direction())
+        .child(
+            text(message)
+                .font(body)
+                .color(t.color("text-primary"))
+                .wrap_anywhere()
+                .content_direction(),
+        )
         .child(text(count).font(small).color(muted))
 }
 
@@ -904,6 +1034,203 @@ mod tests {
                 last_section.border_color, None,
                 "last section must omit bottom border matching Solid last:border-b-0"
             );
+        }
+    }
+
+    #[test]
+    fn stage_action_button_renders_primary_verb_and_accent_path_with_border() {
+        for dark in [false, true] {
+            let mut rt = rune::Runtime::new(
+                dark,
+                |&dark, cx| {
+                    crate::layout::render_with_dark(cx, dark, |_| {
+                        col()
+                            .full_width()
+                            .child(
+                                stage_action_button(
+                                    "Stage file",
+                                    Some("src/main.rs"),
+                                    Some("src/main.rs".into()),
+                                    false,
+                                    |_: &mut bool, _| {},
+                                )
+                                .key("single-stage"),
+                            )
+                            .child(
+                                stage_action_button(
+                                    "Stage file",
+                                    Some("src/main.rs"),
+                                    Some("src/main.rs".into()),
+                                    true,
+                                    |_: &mut bool, _| {},
+                                )
+                                .key("disabled-stage"),
+                            )
+                            .child(
+                                panel_more_button("Load more", None, false, |_: &mut bool, _| {})
+                                    .key("load-more"),
+                            )
+                    })
+                },
+                (340.0, 200.0),
+                rune::Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            let t = tokens(dark);
+            let elements = rt.elements();
+
+            let btn = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("single-stage"))
+                .expect("single-stage button");
+            assert_eq!(btn.fill, t.color("surface-canvas"));
+            assert_eq!(btn.border_color, Some(t.color("border-base")));
+
+            let verb = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("git-stage-action-verb"))
+                .expect("action verb");
+            assert_eq!(
+                verb.text_color,
+                Some(t.color("text-primary")),
+                "stage action verb must use primary ink in dark={dark}"
+            );
+
+            let path = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("git-stage-action-path"))
+                .expect("accented file path");
+            assert_eq!(
+                path.text_color,
+                Some(t.color("accent-primary")),
+                "stage action file path must use accent ink in dark={dark}"
+            );
+
+            let disabled_btn = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("disabled-stage"))
+                .expect("disabled-stage button");
+            assert!((disabled_btn.opacity - 0.5).abs() < 0.01);
+
+            let more = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("load-more"))
+                .expect("load-more button");
+            assert_eq!(more.border_color, None);
+        }
+    }
+
+    #[test]
+    fn history_subject_and_worktree_picker_follow_solid_typography_and_surface_tokens() {
+        for dark in [false, true] {
+            for open in [false, true] {
+                let mut rt = rune::Runtime::new(
+                    (dark, open),
+                    |&(dark, open), cx| {
+                        let labels = vec![
+                            "CodeNomad · dev".to_string(),
+                            "wt-1 · HEAD détachée".to_string(),
+                        ];
+                        crate::layout::render_with_dark(cx, dark, |_| {
+                            let mut overlay = Vec::new();
+                            let picker = worktree_picker(
+                                &labels,
+                                Some("CodeNomad · dev"),
+                                "Worktree",
+                                Some("D:/CodeNomad"),
+                                360.0,
+                                open,
+                                false,
+                                |_: &mut (bool, bool)| {},
+                                |_: &mut (bool, bool)| {},
+                                |_: &mut (bool, bool), _, _| {},
+                                &mut overlay,
+                            );
+                            let mut root = col()
+                                .full_width()
+                                .child(
+                                    history_subject("feat: real bench parity".into())
+                                        .key("subject"),
+                                )
+                                .child(picker);
+                            for layer in overlay {
+                                root = root.child(layer);
+                            }
+                            root
+                        })
+                    },
+                    (360.0, 320.0),
+                    rune::Env::new(dark, 1.0),
+                );
+                rt.frame(0.0);
+                let t = tokens(dark);
+                let elements = rt.elements();
+
+                let subject = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some("subject"))
+                    .expect("history_subject");
+                assert_eq!(t.number("font-size-sm").px(), 12.0);
+                assert_eq!(t.number("font-weight-medium").px(), 500.0);
+                assert_eq!(subject.text_color, Some(t.color("text-primary")));
+                let expected_subject_lh =
+                    t.number("font-size-sm").px() * t.number("line-height-normal").px();
+                assert!(
+                    (subject.rect[3] - expected_subject_lh).abs() <= 1.0,
+                    "commit subject height {} must match 12px line height ({expected_subject_lh})",
+                    subject.rect[3]
+                );
+
+                let trigger = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some("git-worktree-trigger"))
+                    .expect("git-worktree-trigger");
+                if !open {
+                    assert_eq!(trigger.fill, t.color("surface-control"));
+                }
+                assert_eq!(
+                    trigger.border_color, None,
+                    "worktree trigger relies on SelectAppearance::Field inset ring without a duplicate outer border"
+                );
+                let trigger_label = elements
+                    .iter()
+                    .find(|el| {
+                        el.text.as_deref() == Some("CodeNomad · dev")
+                            && el.path.contains("/git-worktree-trigger/")
+                    })
+                    .expect("worktree trigger label");
+                assert_eq!(
+                    trigger_label.text_color,
+                    Some(t.color("text-muted")),
+                    "worktree trigger ink must stay muted both closed and open (dark={dark}, open={open})"
+                );
+                assert!(
+                    trigger_label.rect[3] <= t.text(TextRole::Small).line_px() + 1.0,
+                    "worktree trigger height {} must stay at 11px TextRole::Small",
+                    trigger_label.rect[3]
+                );
+
+                if open {
+                    let option_label = elements
+                        .iter()
+                        .find(|el| {
+                            el.text.as_deref() == Some("wt-1 · HEAD détachée")
+                                && el.path.contains("/git-worktree-content/")
+                        })
+                        .expect("open worktree option label");
+                    assert_eq!(
+                        option_label.text_color,
+                        Some(t.color("text-primary")),
+                        "open worktree options must use text-primary (dark={dark})"
+                    );
+                    assert!(
+                        option_label.rect[3] >= t.text(TextRole::Body).line_px() - 1.0,
+                        "open worktree option height {} must reflect 13px TextRole::Body ({})",
+                        option_label.rect[3],
+                        t.text(TextRole::Body).line_px()
+                    );
+                }
+            }
         }
     }
 }

@@ -143,7 +143,7 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
     let path = &row.entry.path;
     let directory = ui.tree.directory();
     let row_key = key(path);
-    let folder = row.expanded.is_some();
+    let folder = row.entry.kind == codenomad_client::files::EntryKind::Directory;
     let ready = ui.actions_ready();
     let scope = &s.input_scope;
     let mut items = Vec::new();

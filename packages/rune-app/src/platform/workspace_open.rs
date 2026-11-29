@@ -52,6 +52,32 @@ pub enum DefaultMode {
 
 pub const AVAILABLE: bool = cfg!(windows);
 
+/// True on desktop when the app owns the local server or connects to a local loopback server.
+/// Remote URLs and web/mobile builds always return `false`.
+pub fn is_local_desktop(owned_local: bool, base: &str) -> bool {
+    #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+    {
+        let _ = (owned_local, base);
+        false
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    {
+        owned_local || is_loopback_url(base)
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+fn is_loopback_url(base: &str) -> bool {
+    // Reuse codenomad_client's credential-free loopback check while excluding 0.0.0.0.
+    // Loopback-forwarded remote servers (e.g. SSH/WSL2) remain gated by `/api/workspaces/owned`
+    // and local canonical path verification in `windows.rs`.
+    codenomad_client::http::is_loopback_http_url(base)
+        && reqwest::Url::parse(base)
+            .ok()
+            .and_then(|url| url.host_str().map(|host| host != "0.0.0.0"))
+            .unwrap_or(false)
+}
+
 pub fn copy_path(
     path: &str,
     out: codenomad_client::Sender<(crate::shell::notifications::Category, bool, String)>,
@@ -191,4 +217,33 @@ pub async fn open_workspace(
     _: std::sync::Weak<()>,
 ) -> Result<(), String> {
     Err("Native workspace actions are unavailable".into())
+}
+
+#[cfg(all(
+    test,
+    not(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))
+))]
+mod tests {
+    use super::is_local_desktop;
+
+    #[test]
+    fn desktop_local_detection_admits_owned_and_loopback_only() {
+        assert!(is_local_desktop(true, "https://remote.example/"));
+        assert!(is_local_desktop(false, "http://127.0.0.1:9898/"));
+        assert!(is_local_desktop(false, "https://127.0.0.2:8443/api"));
+        assert!(is_local_desktop(false, "http://localhost:9898/"));
+        assert!(is_local_desktop(false, "http://LOCALHOST:9898/"));
+        assert!(is_local_desktop(false, "http://[::1]:9898/"));
+
+        assert!(!is_local_desktop(false, "https://remote.example/"));
+        assert!(!is_local_desktop(false, "http://192.168.1.10:9898/"));
+        assert!(!is_local_desktop(false, "http://localhost.evil.test/"));
+        assert!(!is_local_desktop(false, "http://0.0.0.0:9898/"));
+        assert!(!is_local_desktop(
+            false,
+            "http://alice:secret@localhost:9898/"
+        ));
+        assert!(!is_local_desktop(false, "file:///D:/CodeNomad"));
+        assert!(!is_local_desktop(false, "not-a-url"));
+    }
 }

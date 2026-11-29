@@ -10,7 +10,20 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
             if let Some(ui) = &mut s.git.owner {
                 ui.body_bounds = bounds;
             }
-        }));
+        }))
+        .on_key({
+            let scope = s.input_scope.clone();
+            move |s: &mut State, key, _| {
+                if key.key == rune::Key::Escape
+                    && key.mods == rune::Mods::default()
+                    && s.current_scope(&scope)
+                    && let Some(ui) = &mut s.git.owner
+                {
+                    return ui.changes.clear_bulk();
+                }
+                false
+            }
+        });
     let status = ui.requests.slot(Lane::Changes);
     if ui.changes.count() == 0 && (ui.loading() || ui.changes.ready() && status.error.is_none()) {
         let (key, label) = if ui.loading() {
@@ -103,16 +116,19 @@ fn commit_box(s: &State, ui: &Ui) -> El {
         let actions = ui.changes.action_rows(section);
         if let Some(first) = actions.first() {
             let target = first.id.clone();
-            let name = if actions.len() == 1 {
-                format!("{} · {}", stage_label(section), target.path)
+            let (action_label, single_path) = if actions.len() == 1 {
+                (stage_label(section).to_owned(), Some(target.path.clone()))
             } else {
-                numbered(
-                    if section == Section::Staged {
-                        "instanceShell.gitChanges.actions.unstageSelected"
-                    } else {
-                        "instanceShell.gitChanges.actions.stageSelected"
-                    },
-                    actions.len(),
+                (
+                    numbered(
+                        if section == Section::Staged {
+                            "instanceShell.gitChanges.actions.unstageSelected"
+                        } else {
+                            "instanceShell.gitChanges.actions.stageSelected"
+                        },
+                        actions.len(),
+                    ),
+                    None,
                 )
             };
             let help = actions
@@ -121,8 +137,9 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 .collect::<Vec<_>>()
                 .join("\n");
             group = group.child(
-                theme::panel_more_button(
-                    name,
+                theme::stage_action_button(
+                    action_label,
+                    single_path.as_deref(),
                     Some(help),
                     !ui.can_change_index(),
                     handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
@@ -173,10 +190,12 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
         path,
         disabled,
         selected,
-        handler(s, move |ui, tx| {
-            let mods = tx.mods();
-            ui.changes
-                .select(selection_id.clone(), mods.primary(), mods.shift);
+        true,
+        action(s, move |s, mods: rune::Mods, _| {
+            if let Some(ui) = &mut s.git.owner {
+                ui.changes
+                    .select(selection_id.clone(), mods.primary(), mods.shift);
+            }
         }),
     )
     .key(&key);
