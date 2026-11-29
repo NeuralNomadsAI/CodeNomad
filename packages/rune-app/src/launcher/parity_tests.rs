@@ -789,3 +789,32 @@ fn codenomad_rs_meta_workspace_clone_enables_clone_repository_button() {
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
 }
+
+#[test]
+fn version_meta_hides_missing_ui_source_in_pill() {
+    strings::with_locale("en", || {
+        let missing_ui = super::VersionMeta::from_json(&serde_json::json!({
+            "serverVersion": "0.1.0",
+            "ui": { "source": "missing" }
+        }))
+        .expect("serverVersion keeps VersionMeta present");
+        assert_eq!(missing_ui.ui_source, None);
+        let pill = super::recent::format_version_pill(&missing_ui)
+            .expect("version pill keeps app version");
+        assert!(
+            !pill.contains("missing") && !pill.contains("UI"),
+            "version pill must hide UI (missing): got {pill:?}"
+        );
+        assert!(
+            super::VersionMeta::from_json(&serde_json::json!({ "ui": { "source": "missing" } }))
+                .is_none(),
+            "missing UI without serverVersion must omit version pill"
+        );
+        let bundled_ui = super::VersionMeta::from_json(&serde_json::json!({
+            "serverVersion": "0.1.0",
+            "ui": { "source": "bundled" }
+        }))
+        .expect("bundled UI source stays present");
+        assert_eq!(bundled_ui.ui_source.as_deref(), Some("bundled"));
+    });
+}

@@ -394,11 +394,21 @@ pub fn mermaid_error(dark: bool, message: &str, source: &str) -> El {
 pub(crate) const MERMAID_MAX_ITEMS: usize = 1_500;
 
 fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
-    crate::markdown::codenomad_markdown_style(
-        &kit(dark),
-        dark,
-        tokens(dark).color("border-muted"),
-        true,
+    let t = tokens(dark);
+    let body = TextStyle::new(
+        t.metric("readerMarkdown", "fontSize").px(),
+        t.metric("readerMarkdown", "fontWeight").px(),
+    )
+    .lh(t.metric("readerMarkdown", "lineHeight").px());
+    let base =
+        crate::markdown::codenomad_markdown_style(&kit(dark), dark, t.color("border-base"), true);
+    // Match Solid `.markdown-body` for E5 file preview: reader body metrics, primary ink for
+    // list markers and H4+, and outside CSS discs with 1.5 rem (24 px) indent.
+    Box::new(
+        (*base)
+            .body_font(body)
+            .muted(t.color("text-primary"))
+            .list_markers_outside(true),
     )
 }
 pub fn markdown<S: 'static>(
@@ -629,5 +639,35 @@ mod mermaid_tests {
             active.bg, overlap.bg,
             "active match background must differ from inactive matches"
         );
+    }
+
+    #[test]
+    fn markdown_style_preserves_e5_file_preview_tokens() {
+        for dark in [false, true] {
+            let t = tokens(dark);
+            let style = markdown_style(dark);
+            let debug = format!("{style:?}");
+            let expected_body = TextStyle::new(
+                t.metric("readerMarkdown", "fontSize").px(),
+                t.metric("readerMarkdown", "fontWeight").px(),
+            )
+            .lh(t.metric("readerMarkdown", "lineHeight").px());
+            assert!(
+                debug.contains("list_outside: true"),
+                "E5 file preview must keep outside list markers: {debug}"
+            );
+            assert!(
+                debug.contains(&format!("muted: {:?}", t.color("text-primary"))),
+                "E5 file preview must keep primary ink for list markers and H4+: {debug}"
+            );
+            assert!(
+                debug.contains(&format!("code_block_border: {:?}", t.color("border-base"))),
+                "E5 file preview must keep border-base on code blocks: {debug}"
+            );
+            assert!(
+                debug.contains(&format!("body: {expected_body:?}")),
+                "E5 file preview must keep readerMarkdown body font: {debug}"
+            );
+        }
     }
 }
