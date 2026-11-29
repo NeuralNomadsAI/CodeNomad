@@ -96,6 +96,24 @@ pub(super) fn extract_title(text: &str) -> Option<String> {
         .map(|title| bounded_prefix(title, document::TOOL_LIMIT).to_owned())
 }
 
+fn is_generic_reasoning_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let normalized = trimmed.to_lowercase();
+    [
+        t("messageBlock.reasoning.thinkingLabel"),
+        t("messageBlock.reasoning.thoughtLabel"),
+        t("messageBlock.reasoning.thoughtsFallback"),
+        "Thinking",
+        "Thought",
+        "Thoughts",
+    ]
+    .into_iter()
+    .any(|label| label.to_lowercase() == normalized)
+}
+
 fn body_totals(part: &Reasoning, summary: &Summary<'_>) -> (usize, usize) {
     (
         part.retained_units.saturating_sub(summary.stripped_units),
@@ -206,6 +224,7 @@ pub(super) fn view_chunk<'a>(
             message,
             &fragment,
             part,
+            group.completed,
             group.message_completed,
             group.agent_meta,
             group.touch,
@@ -251,6 +270,7 @@ pub(super) fn view_chunk<'a>(
                 message,
                 &fragment,
                 part,
+                group.completed,
                 group.message_completed,
                 group.touch,
             );
@@ -265,14 +285,27 @@ pub(super) fn view_chunk<'a>(
         }
         return any.then_some(container);
     }
-    let base = t(if group.completed {
-        "messageBlock.reasoning.thoughtLabel"
-    } else {
-        "messageBlock.reasoning.thinkingLabel"
-    });
-    let title = group
+    let distinct_title = group
         .title
-        .unwrap_or_else(|| t("messageBlock.reasoning.thoughtsFallback"));
+        .filter(|title| !is_generic_reasoning_title(title));
+    let (base, title) = match distinct_title {
+        Some(title) => (
+            t(if group.completed {
+                "messageBlock.reasoning.thoughtLabel"
+            } else {
+                "messageBlock.reasoning.thinkingLabel"
+            }),
+            title,
+        ),
+        None => (
+            "",
+            t(if group.completed {
+                "messageBlock.reasoning.thoughtsFallback"
+            } else {
+                "messageBlock.reasoning.thinkingLabel"
+            }),
+        ),
+    };
     let steps = catalogue::format(
         locale(),
         "messageBlock.reasoning.steps.other",
@@ -340,6 +373,7 @@ pub(super) fn view_chunk<'a>(
                 message,
                 &fragment,
                 part,
+                group.completed,
                 group.message_completed,
                 group.touch,
             );
@@ -373,6 +407,7 @@ fn sub_card(
     message: &str,
     fragment: &str,
     part: &Reasoning,
+    group_completed: bool,
     message_completed: bool,
     touch: bool,
 ) -> El {
@@ -401,6 +436,7 @@ fn sub_card(
         message,
         fragment,
         part,
+        group_completed || message_completed || part.completed.is_some(),
         message_completed,
         None,
         touch,
@@ -423,6 +459,7 @@ fn reasoning_card(
     message: &str,
     fragment: &str,
     part: &Reasoning,
+    completed: bool,
     message_completed: bool,
     agent_meta: Option<&str>,
     touch: bool,
@@ -447,6 +484,7 @@ fn reasoning_card(
             &toggle_key,
             card_key.as_deref(),
             expanded,
+            completed,
             message_completed,
             streaming,
             s.history_detached,
@@ -487,13 +525,30 @@ fn reasoning_card(
         let (retained, total) = body_totals(part, &summary);
         let has_body = !summary.body.is_empty() || total > retained;
         let open = has_body && expanded;
-        let title_el = transcript::part_header_title(match summary.title {
+        let distinct_title = summary
+            .title
+            .filter(|title| !is_generic_reasoning_title(title));
+        let (type_label, title_el) = match distinct_title {
             Some(title) => {
                 let shown = bounded_prefix(title, document::search_limit_for(s, fragment, query));
-                rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
+                (
+                    t("messageBlock.reasoning.thinkingLabel"),
+                    transcript::part_header_title(rune_theme_codenomad::timeline::search::ink(
+                        text(shown),
+                        shown,
+                        query,
+                    )),
+                )
             }
-            None => text(t("messageBlock.reasoning.thoughtsFallback")),
-        });
+            None => (
+                "",
+                transcript::part_header_title(text(t(if completed {
+                    "messageBlock.reasoning.thoughtsFallback"
+                } else {
+                    "messageBlock.reasoning.thinkingLabel"
+                }))),
+            ),
+        };
         let timing = part
             .created
             .map(|start| (start, part.completed))
@@ -528,7 +583,7 @@ fn reasoning_card(
         }
         let header = transcript::reasoning_header(
             toggle_key.clone(),
-            t("messageBlock.reasoning.thinkingLabel"),
+            type_label,
             meta,
             agent_meta,
             card_actions,

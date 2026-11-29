@@ -129,8 +129,15 @@ pub struct ChildSession {
     pub updated: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionMeta {
+    pub directory: String,
+    pub updated: u64,
+}
+
 type ChildSessionMap =
     std::collections::HashMap<String, std::collections::HashMap<String, Vec<ChildSession>>>;
+type SessionMetaMap = std::collections::HashMap<(String, String), SessionMeta>;
 
 type DropTable = Arc<Mutex<Vec<(String, u64, usize, bool, bool)>>>;
 struct CapabilityState {
@@ -144,6 +151,7 @@ struct CapabilityState {
     attested_drop_epoch: AtomicU64,
     archived_sessions: Mutex<std::collections::HashSet<(String, String)>>,
     session_children: Mutex<ChildSessionMap>,
+    session_meta: Mutex<SessionMetaMap>,
     workspace_names: Mutex<std::collections::HashMap<String, String>>,
     message_timestamps: Mutex<MessageTimestamps>,
     message_meta: Mutex<MessageMetaTable>,
@@ -348,6 +356,7 @@ impl Http {
                 attested_drop_epoch: AtomicU64::new(0),
                 archived_sessions: Mutex::new(std::collections::HashSet::new()),
                 session_children: Mutex::new(std::collections::HashMap::new()),
+                session_meta: Mutex::new(std::collections::HashMap::new()),
                 workspace_names: Mutex::new(std::collections::HashMap::new()),
                 message_timestamps: Mutex::new(MessageTimestamps::default()),
                 message_meta: Mutex::new(MessageMetaTable::default()),
@@ -787,6 +796,7 @@ impl Http {
     }
 
     pub fn remove_session_node(&self, project_id: &str, session_id: &str) {
+        let mut removed = std::collections::HashSet::from([session_id.to_owned()]);
         if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
             let mut queue = std::collections::VecDeque::from([session_id.to_owned()]);
             let mut visited = std::collections::HashSet::new();
@@ -804,7 +814,54 @@ impl Http {
                 siblings.retain(|row| !visited.contains(&row.id));
             }
             by_parent.retain(|_, siblings| !siblings.is_empty());
+            removed.extend(visited);
         }
+        let mut meta = self.6.session_meta.lock().unwrap();
+        for id in removed {
+            meta.remove(&(project_id.to_owned(), id));
+        }
+    }
+
+    /// Record session directory and updated timestamp observed while decoding session pages.
+    pub fn record_session_meta(
+        &self,
+        project_id: &str,
+        entries: impl IntoIterator<Item = (String, String, u64)>,
+    ) {
+        const MAX_SESSION_META: usize = 65_536;
+        let mut map = self.6.session_meta.lock().unwrap();
+        for (session_id, directory, updated) in entries {
+            let key = (project_id.to_owned(), session_id);
+            if let Some(existing) = map.get_mut(&key) {
+                if !directory.is_empty() {
+                    existing.directory = directory;
+                }
+                if updated > 0 {
+                    existing.updated = existing.updated.max(updated);
+                }
+            } else if map.len() < MAX_SESSION_META {
+                map.insert(key, SessionMeta { directory, updated });
+            }
+        }
+    }
+
+    pub fn session_directory(&self, project_id: &str, session_id: &str) -> Option<String> {
+        self.6
+            .session_meta
+            .lock()
+            .unwrap()
+            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .filter(|m| !m.directory.is_empty())
+            .map(|m| m.directory.clone())
+    }
+
+    pub fn session_updated(&self, project_id: &str, session_id: &str) -> u64 {
+        self.6
+            .session_meta
+            .lock()
+            .unwrap()
+            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .map_or(0, |m| m.updated)
     }
 
     pub fn record_workspace_name(&self, workspace_id: &str, name: &str) {
@@ -1711,4 +1768,50 @@ fn sh47_archived_flags_do_not_fill_capacity_with_unarchived_sessions() {
     http.record_archived_flags("ws", [("ses_arch_1".to_owned(), false)]);
     assert!(!http.is_session_archived("ws", "ses_arch_1"));
     assert!(http.is_session_archived("ws", "ses_arch_2"));
+}
+
+#[cfg(test)]
+#[test]
+fn sh49_session_meta_records_directory_and_updated_and_clears_on_remove() {
+    let http = Http::new().unwrap();
+    http.record_session_meta(
+        "ws",
+        [
+            ("root".to_owned(), "D:/repo".to_owned(), 1_000),
+            ("child".to_owned(), "D:/repo-wt".to_owned(), 2_000),
+        ],
+    );
+    http.record_session_children(
+        "ws",
+        [ChildSession {
+            id: "child".into(),
+            title: "Child".into(),
+            parent_id: "root".into(),
+            updated: 2_000,
+        }],
+    );
+    assert_eq!(
+        http.session_directory("ws", "root").as_deref(),
+        Some("D:/repo")
+    );
+    assert_eq!(http.session_updated("ws", "root"), 1_000);
+    assert_eq!(
+        http.session_directory("ws", "child").as_deref(),
+        Some("D:/repo-wt")
+    );
+    // Subsequent updates refresh directory and advance updated timestamp.
+    http.record_session_meta(
+        "ws",
+        [("root".to_owned(), "D:/repo-moved".to_owned(), 1_500)],
+    );
+    assert_eq!(
+        http.session_directory("ws", "root").as_deref(),
+        Some("D:/repo-moved")
+    );
+    assert_eq!(http.session_updated("ws", "root"), 1_500);
+    // Removing root prunes metadata for root and its child.
+    http.remove_session_node("ws", "root");
+    assert!(http.session_directory("ws", "root").is_none());
+    assert_eq!(http.session_updated("ws", "root"), 0);
+    assert!(http.session_directory("ws", "child").is_none());
 }

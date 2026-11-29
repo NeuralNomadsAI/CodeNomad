@@ -725,6 +725,9 @@ pub(crate) fn parse_session_row_focus(focused: &str) -> Option<(&str, SessionRow
             || focused.starts_with("session-archived-")
             || focused.starts_with("session-select-")
             || focused.starts_with("session-archive-filter")
+            || focused.starts_with("session-sort-filter")
+            || focused.starts_with("session-worktree-filter")
+            || focused.starts_with("session-filter-")
             || focused.starts_with("session-actions-")
         {
             return None;

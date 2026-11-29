@@ -74,6 +74,67 @@ impl Default for ArchiveFilter {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionSort {
+    Activity,
+    Name,
+    Worktree,
+}
+
+impl Default for SessionSort {
+    fn default() -> Self {
+        Self::Activity
+    }
+}
+
+struct FilterBarState {
+    sort_by: SessionSort,
+    sort_open: bool,
+    worktree_directory: String,
+    worktree_open: bool,
+    archive_filter: ArchiveFilter,
+    archive_filter_open: bool,
+    include_main_sessions: bool,
+    include_subsessions: bool,
+    favorites_only: bool,
+}
+
+impl Default for FilterBarState {
+    fn default() -> Self {
+        Self {
+            sort_by: SessionSort::Activity,
+            sort_open: false,
+            worktree_directory: String::new(),
+            worktree_open: false,
+            archive_filter: ArchiveFilter::Active,
+            archive_filter_open: false,
+            include_main_sessions: true,
+            include_subsessions: false,
+            favorites_only: false,
+        }
+    }
+}
+
+impl FilterBarState {
+    fn is_non_default(&self) -> bool {
+        self.sort_by != SessionSort::Activity
+            || self.sort_open
+            || !self.worktree_directory.is_empty()
+            || self.worktree_open
+            || self.archive_filter != ArchiveFilter::Active
+            || self.archive_filter_open
+            || !self.include_main_sessions
+            || self.include_subsessions
+            || self.favorites_only
+    }
+
+    fn close_menus(&mut self) {
+        self.sort_open = false;
+        self.worktree_open = false;
+        self.archive_filter_open = false;
+    }
+}
+
 struct DeleteDialog {
     scope: Rc<()>,
     backend: Backend,
@@ -115,8 +176,8 @@ pub(crate) struct Host {
     delete_confirm: Option<Box<DeleteDialog>>,
     focused_row: Option<String>,
     expanded: HashSet<String>,
-    archive_filter: ArchiveFilter,
-    archive_filter_open: bool,
+    filters: FilterBarState,
+    collation: std::cell::OnceCell<Option<crate::platform::collation::Collation>>,
     selected_sessions: HashSet<String>,
     last_active_session: Option<String>,
     auto_page: Option<AutoPageFlight>,
@@ -146,8 +207,7 @@ impl Host {
         self.rename = None;
         self.delete_confirm = None;
         self.expanded.clear();
-        self.archive_filter = ArchiveFilter::Active;
-        self.archive_filter_open = false;
+        self.filters = FilterBarState::default();
         self.selected_sessions.clear();
         self.last_active_session = None;
         self.auto_page = None;
@@ -258,32 +318,133 @@ pub(crate) fn is_auto_paging(s: &State) -> bool {
     s.session_actions.auto_page.is_some()
 }
 
+pub(crate) fn sort_by(s: &State) -> SessionSort {
+    s.session_actions.filters.sort_by
+}
+
+pub(crate) fn sort_open(s: &State) -> bool {
+    s.session_actions.filters.sort_open
+}
+
+pub(crate) fn toggle_sort_open(s: &mut State) {
+    let next = !s.session_actions.filters.sort_open;
+    s.session_actions.filters.close_menus();
+    s.session_actions.filters.sort_open = next;
+}
+
+pub(crate) fn close_sort(s: &mut State) {
+    s.session_actions.filters.sort_open = false;
+}
+
+pub(crate) fn set_sort_by(s: &mut State, sort: SessionSort, tx: &mut Tx) {
+    s.session_actions.filters.sort_by = sort;
+    s.session_actions.filters.sort_open = false;
+    tx.instant();
+}
+
+pub(crate) fn worktree_filter(s: &State) -> &str {
+    &s.session_actions.filters.worktree_directory
+}
+
+pub(crate) fn worktree_filter_open(s: &State) -> bool {
+    s.session_actions.filters.worktree_open
+}
+
+pub(crate) fn toggle_worktree_filter_open(s: &mut State) {
+    let next = !s.session_actions.filters.worktree_open;
+    s.session_actions.filters.close_menus();
+    s.session_actions.filters.worktree_open = next;
+}
+
+pub(crate) fn close_worktree_filter(s: &mut State) {
+    s.session_actions.filters.worktree_open = false;
+}
+
+pub(crate) fn set_worktree_filter(s: &mut State, directory: String, tx: &mut Tx) {
+    s.session_actions.filters.worktree_directory = directory;
+    s.session_actions.filters.worktree_open = false;
+    tx.instant();
+}
+
 pub(crate) fn archive_filter(s: &State) -> ArchiveFilter {
-    s.session_actions.archive_filter
+    s.session_actions.filters.archive_filter
 }
 
 pub(crate) fn archive_filter_open(s: &State) -> bool {
-    s.session_actions.archive_filter_open
+    s.session_actions.filters.archive_filter_open
 }
 
 pub(crate) fn toggle_archive_filter_open(s: &mut State) {
-    s.session_actions.archive_filter_open = !s.session_actions.archive_filter_open;
+    let next = !s.session_actions.filters.archive_filter_open;
+    s.session_actions.filters.close_menus();
+    s.session_actions.filters.archive_filter_open = next;
 }
 
 pub(crate) fn close_archive_filter(s: &mut State) {
-    s.session_actions.archive_filter_open = false;
+    s.session_actions.filters.archive_filter_open = false;
 }
 
 pub(crate) fn set_archive_filter(s: &mut State, filter: ArchiveFilter, tx: &mut Tx) {
-    s.session_actions.archive_filter = filter;
-    s.session_actions.archive_filter_open = false;
+    s.session_actions.filters.archive_filter = filter;
+    s.session_actions.filters.archive_filter_open = false;
+    tx.instant();
+}
+
+pub(crate) fn include_main_sessions(s: &State) -> bool {
+    s.session_actions.filters.include_main_sessions
+}
+
+pub(crate) fn toggle_include_main_sessions(s: &mut State, tx: &mut Tx) {
+    s.session_actions.filters.include_main_sessions =
+        !s.session_actions.filters.include_main_sessions;
+    tx.instant();
+}
+
+pub(crate) fn include_subsessions(s: &State) -> bool {
+    s.session_actions.filters.include_subsessions
+}
+
+pub(crate) fn toggle_include_subsessions(s: &mut State, tx: &mut Tx) {
+    s.session_actions.filters.include_subsessions = !s.session_actions.filters.include_subsessions;
+    tx.instant();
+}
+
+pub(crate) fn favorites_only(s: &State) -> bool {
+    s.session_actions.filters.favorites_only
+}
+
+pub(crate) fn toggle_favorites_only(s: &mut State, tx: &mut Tx) {
+    // Match Solid `session-list.tsx`: turning on Favorites only also enables Subsessions
+    // so favorited child sessions are surfaced immediately.
+    if !s.session_actions.filters.favorites_only {
+        s.session_actions.filters.include_subsessions = true;
+    }
+    s.session_actions.filters.favorites_only = !s.session_actions.filters.favorites_only;
+    tx.instant();
+}
+
+pub(crate) fn show_hidden_matches(s: &mut State, tx: &mut Tx) {
+    s.session_actions.filters.include_main_sessions = true;
+    s.session_actions.filters.include_subsessions = true;
     tx.instant();
 }
 
 pub(crate) fn reset_filter_bar(s: &mut State) {
-    s.session_actions.archive_filter = ArchiveFilter::Active;
-    s.session_actions.archive_filter_open = false;
+    s.session_actions.filters = FilterBarState::default();
     s.session_actions.selected_sessions.clear();
+}
+
+pub(crate) fn compare_locale(s: &State, a: &str, b: &str) -> std::cmp::Ordering {
+    s.session_actions
+        .collation
+        .get_or_init(|| crate::platform::collation::Collation::try_default().ok())
+        .as_ref()
+        .and_then(|collation| collation.compare(a, b).ok())
+        .unwrap_or_else(|| {
+            a.to_lowercase()
+                .cmp(&b.to_lowercase())
+                .then_with(|| a.cmp(b))
+        })
 }
 
 pub(crate) fn is_selected(s: &State, session_id: &str) -> bool {
@@ -912,8 +1073,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
 
     if s.screen.launcher().is_none_or(|l| !l.show_search)
-        && (s.session_actions.archive_filter != ArchiveFilter::Active
-            || s.session_actions.archive_filter_open
+        && (s.session_actions.filters.is_non_default()
             || !s.session_actions.selected_sessions.is_empty())
     {
         reset_filter_bar(s);
