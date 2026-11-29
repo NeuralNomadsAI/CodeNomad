@@ -1,7 +1,10 @@
 use super::{
     detail::Snapshot,
     directory::Panel,
-    graph::{GraphNodeState, TaskViewMode, build_graph, classify_node_state},
+    graph::{
+        GraphNodeState, MAX_GRAPH_TASKS, MAX_RAIL_LANES, build_graph, classify_node_state,
+        omitted_text, task_actor_activity,
+    },
     reader::ReaderTarget,
     task_rows::TaskRows,
     view::panel_body,
@@ -11,14 +14,13 @@ use codenomad_client::{
     backend::Backend,
     missions::{ActorState, MapHeader, Summary, Task},
 };
-use rune::{Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
-use rune_theme_codenomad::catalogue;
-use serde_json::json;
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-    sync::Arc,
+use rune::{Env, Runtime, edit::TextEdit};
+use rune_theme_codenomad::{
+    catalogue,
+    missions::{FIRST_LANE, LANE_STEP, MISSION_GRAPH_WIDTH, RailVertical, mirror_x},
 };
+use serde_json::json;
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 #[allow(clippy::too_many_arguments)]
 fn task_json(
@@ -33,33 +35,36 @@ fn task_json(
     actor_session_id: Option<&str>,
     replaced_by: Option<&str>,
 ) -> Task {
-    let mut obj = json!({
-        "id": id,
-        "key": key,
-        "title": title,
-        "role": role,
-        "status": status,
-        "blockedBy": blocked_by,
-        "order": order,
-        "createdAt": 100 + order,
-        "updatedAt": 200 + order,
-        "dependents": dependents,
-        "reportCount": 0,
-        "outstandingExecution": false,
-        "bodies": {},
-    });
-    if let Some(sid) = actor_session_id {
-        obj["actorSessionId"] = json!(sid);
+    let mut map = serde_json::Map::new();
+    map.insert("id".into(), json!(id));
+    map.insert("key".into(), json!(key));
+    map.insert("title".into(), json!(title));
+    map.insert("role".into(), json!(role));
+    map.insert("status".into(), json!(status));
+    map.insert("blockedBy".into(), json!(blocked_by));
+    map.insert("order".into(), json!(order));
+    map.insert("createdAt".into(), json!(1));
+    map.insert("updatedAt".into(), json!(2));
+    map.insert("dependents".into(), json!(dependents));
+    map.insert("reportCount".into(), json!(0));
+    map.insert("outstandingExecution".into(), json!(false));
+    if let Some(session) = actor_session_id {
+        map.insert("actorSessionId".into(), json!(session));
     }
-    if let Some(rep) = replaced_by {
-        obj["replacedByTaskKey"] = json!(rep);
+    if let Some(replacement) = replaced_by {
+        map.insert("replacedByTaskKey".into(), json!(replacement));
     }
-    serde_json::from_value(obj).expect("valid task fixture")
+    serde_json::from_value(serde_json::Value::Object(map)).expect("valid task fixture")
 }
 
 fn mission_snapshot(mission_id: &str, tasks: Vec<Task>) -> Snapshot {
-    let descriptor = json!({"characters":0,"digest":"0".repeat(43),"total":0,"array":true});
     let loaded = tasks.len() as u64;
+    let descriptor = json!({
+        "characters": 2,
+        "digest": "0".repeat(43),
+        "total": 0,
+        "array": true,
+    });
     let mut counts = serde_json::Map::new();
     for t in &tasks {
         let k = match t.status {
@@ -121,10 +126,10 @@ fn mission_snapshot(mission_id: &str, tasks: Vec<Task>) -> Snapshot {
     }
 }
 
-fn mission_summary(mission_id: &str, task_count: u64) -> Summary {
+fn mission_summary(mission_id: &str, title: &str, task_count: u64) -> Summary {
     serde_json::from_value(json!({
         "id": mission_id,
-        "title": "Topology Mission",
+        "title": title,
         "objective": "Multi-stage dependency graph fixture",
         "status": "active",
         "runState": "running",
@@ -138,7 +143,7 @@ fn mission_summary(mission_id: &str, task_count: u64) -> Summary {
 }
 
 #[test]
-fn multi_level_diamond_dag_assigns_layers_edges_and_frontier() {
+fn multi_level_diamond_dag_assigns_layers_edges_frontier_and_rail_lanes() {
     let rows = TaskRows::new(vec![
         task_json(
             "tsk-1",
@@ -154,22 +159,22 @@ fn multi_level_diamond_dag_assigns_layers_edges_and_frontier() {
         ),
         task_json(
             "tsk-2",
-            "docs",
-            "Draft changelog",
-            "specialist",
+            "api",
+            "Implement API",
+            "developer",
             "ready",
-            &[],
+            &["spec"],
             1,
-            0,
-            None,
+            1,
+            Some("ses_dev"),
             None,
         ),
         task_json(
             "tsk-3",
-            "api",
-            "Implement backend API",
-            "developer",
-            "ready",
+            "ui",
+            "Design graph view",
+            "ui-ux-designer",
+            "queued",
             &["spec"],
             2,
             1,
@@ -178,99 +183,85 @@ fn multi_level_diamond_dag_assigns_layers_edges_and_frontier() {
         ),
         task_json(
             "tsk-4",
-            "ui",
-            "Build graph panel",
-            "ui-ux-designer",
-            "completed",
-            &["spec"],
-            3,
-            1,
-            None,
-            None,
-        ),
-        task_json(
-            "tsk-5",
-            "e2e",
-            "Verify integration",
+            "qa",
+            "Run end-to-end tests",
             "qa-engineer",
             "blocked",
             &["api", "ui"],
-            4,
-            1,
-            None,
-            None,
-        ),
-        task_json(
-            "tsk-6",
-            "release",
-            "Ship release",
-            "tech-lead",
-            "blocked",
-            &["e2e"],
-            5,
+            3,
             0,
             None,
             None,
         ),
     ]);
 
-    let graph = build_graph(&rows, "ses_coord", &HashSet::new(), None);
+    let mut activities = HashMap::new();
+    activities.insert("ses_dev".into(), ActorState::Running);
+
+    let graph = build_graph(&rows, "ses_coord", Some(&activities));
     assert!(!graph.has_cycles);
     assert!(!graph.truncated);
-    assert_eq!(graph.stages.len(), 4);
+    assert_eq!(graph.stages.len(), 3);
+    assert_eq!(graph.ordered_keys, vec!["spec", "api", "ui", "qa"]);
 
-    let stage_keys: Vec<Vec<&str>> = graph
-        .stages
-        .iter()
-        .map(|s| s.nodes.iter().map(|n| n.task_key.as_str()).collect())
-        .collect();
-    assert_eq!(
-        stage_keys,
-        vec![
-            vec!["spec", "docs"],
-            vec!["api", "ui"],
-            vec!["e2e"],
-            vec!["release"],
-        ]
-    );
-    assert_eq!(graph.frontier_keys, vec!["docs", "api"]);
-    assert!(graph.stages[0].has_frontier);
-    assert!(graph.stages[1].has_frontier);
-    assert!(!graph.stages[2].has_frontier);
-    assert!(!graph.stages[3].has_frontier);
+    assert_eq!(graph.stages[0].nodes.len(), 1);
+    assert_eq!(graph.stages[0].nodes[0].state, GraphNodeState::Done);
+    assert!(!graph.stages[0].nodes[0].frontier);
 
-    assert_eq!(graph.edges.len(), 5);
-    let spec_to_api = graph
-        .edges
-        .iter()
-        .find(|e| e.from_key == "spec" && e.to_key == "api")
-        .expect("spec -> api edge");
-    assert!(spec_to_api.satisfied);
-    assert_eq!((spec_to_api.from_layer, spec_to_api.to_layer), (0, 1));
+    assert_eq!(graph.stages[1].nodes.len(), 2);
+    assert_eq!(graph.stages[1].nodes[0].state, GraphNodeState::Active);
+    assert!(graph.stages[1].nodes[0].frontier);
+    assert_eq!(graph.stages[1].nodes[1].state, GraphNodeState::Assigned);
+    assert!(graph.stages[1].nodes[1].frontier);
 
-    let api_to_e2e = graph
-        .edges
-        .iter()
-        .find(|e| e.from_key == "api" && e.to_key == "e2e")
-        .expect("api -> e2e edge");
-    assert!(!api_to_e2e.satisfied);
-    assert_eq!((api_to_e2e.from_layer, api_to_e2e.to_layer), (1, 2));
+    assert_eq!(graph.stages[2].nodes.len(), 1);
+    assert_eq!(graph.stages[2].nodes[0].state, GraphNodeState::Waiting);
+    assert_eq!(graph.stages[2].nodes[0].blocked_by_keys, vec!["api", "ui"]);
+    assert_eq!(graph.edges.len(), 4);
 
-    let e2e = &graph.stages[2].nodes[0];
-    assert_eq!(
-        e2e.depends_on,
-        vec!["Implement backend API", "Build graph panel"]
-    );
-    assert_eq!(e2e.unblocks, vec!["Ship release"]);
+    // Cached mission-graph.tsx left rail:
+    // Row 0 (`spec`) -> targets 1 & 2 on lane 0 (span 0..=2).
+    // Row 1 (`api`) -> target 3 on lane 1 (lane 0 ends at 2 > 1).
+    // Row 2 (`ui`) -> target 3 reuses lane 0 because lane 0 ended right at row 2!
+    let rail = rows.rail();
+    assert!(rail.linked);
+    assert!(!rail.has_cycles);
+    assert_eq!(rail.lane_count, 2);
+    assert_eq!(rail.width, MISSION_GRAPH_WIDTH);
+
+    let r0 = rail.row(0).expect("row 0 rail");
+    assert_eq!(r0.lanes.len(), 1);
+    assert_eq!(r0.lanes[0].x, FIRST_LANE);
+    assert_eq!(r0.lanes[0].span, RailVertical::AnchorToBottom);
+    assert_eq!(r0.horizontal_from, Some((FIRST_LANE, false)));
+
+    let r1 = rail.row(1).expect("row 1 rail");
+    assert_eq!(r1.lanes.len(), 2);
+    assert_eq!(r1.lanes[0].span, RailVertical::Through);
+    assert_eq!(r1.lanes[1].x, FIRST_LANE + LANE_STEP);
+    assert_eq!(r1.lanes[1].span, RailVertical::AnchorToBottom);
+    assert_eq!(r1.horizontal_from, Some((FIRST_LANE, false)));
+
+    // Row 2 merges TopToAnchor (from spec) + AnchorToBottom (to qa) on lane 0 into Through.
+    let r2 = rail.row(2).expect("row 2 rail");
+    assert_eq!(r2.lanes.len(), 2);
+    assert_eq!(r2.lanes[0].span, RailVertical::Through);
+    assert_eq!(r2.lanes[1].span, RailVertical::Through);
+
+    let r3 = rail.row(3).expect("row 3 rail");
+    assert_eq!(r3.lanes.len(), 2);
+    assert_eq!(r3.lanes[0].span, RailVertical::TopToAnchor);
+    assert_eq!(r3.lanes[1].span, RailVertical::TopToAnchor);
+    assert_eq!(r3.horizontal_from, Some((FIRST_LANE, false)));
 }
 
 #[test]
-fn parallel_roots_stay_in_stage_zero_without_spurious_edges() {
+fn parallel_roots_stay_unlinked_without_rail_or_spurious_edges() {
     let rows = TaskRows::new(vec![
         task_json(
-            "tsk-1",
+            "tsk-a",
             "a",
-            "Alpha",
+            "First root",
             "developer",
             "ready",
             &[],
@@ -280,9 +271,9 @@ fn parallel_roots_stay_in_stage_zero_without_spurious_edges() {
             None,
         ),
         task_json(
-            "tsk-2",
+            "tsk-b",
             "b",
-            "Beta",
+            "Second root",
             "developer",
             "ready",
             &[],
@@ -291,64 +282,46 @@ fn parallel_roots_stay_in_stage_zero_without_spurious_edges() {
             None,
             None,
         ),
-        task_json(
-            "tsk-3",
-            "c",
-            "Gamma",
-            "developer",
-            "completed",
-            &[],
-            2,
-            0,
-            None,
-            None,
-        ),
     ]);
-
-    let graph = build_graph(&rows, "ses_coord", &HashSet::new(), None);
+    let graph = build_graph(&rows, "ses_coord", None);
     assert_eq!(graph.stages.len(), 1);
     assert!(graph.edges.is_empty());
-    assert!(!graph.has_cycles);
-    let keys: Vec<&str> = graph.stages[0]
-        .nodes
-        .iter()
-        .map(|n| n.task_key.as_str())
-        .collect();
-    assert_eq!(keys, vec!["a", "b", "c"]);
-    assert_eq!(graph.frontier_keys, vec!["a", "b"]);
+    assert!(!rows.rail().linked);
+    assert!(rows.rail().row(0).is_none());
+    assert!(rows.rail().row(1).is_none());
 }
 
 #[test]
-fn empty_task_list_builds_empty_graph_without_panic() {
+fn empty_task_list_builds_empty_graph_and_unlinked_rail() {
     let rows = TaskRows::new(vec![]);
-    let graph = build_graph(&rows, "ses_coord", &HashSet::new(), None);
+    let graph = build_graph(&rows, "ses_coord", None);
     assert!(graph.stages.is_empty());
     assert!(graph.edges.is_empty());
-    assert!(graph.ordered_keys.is_empty());
-    assert!(graph.frontier_keys.is_empty());
     assert!(!graph.has_cycles);
+    assert!(!graph.truncated);
+    assert!(!rows.rail().linked);
 }
 
 #[test]
-fn missing_blocked_by_and_unloaded_dependents_track_omitted_stubs() {
+fn missing_blocked_by_and_unloaded_dependents_produce_omitted_stubs_including_self_loop_parity() {
     let rows = TaskRows::new(vec![
         task_json(
-            "tsk-1",
+            "tsk-mid",
             "mid",
             "Middle task",
             "developer",
             "blocked",
-            &["unloaded-parent"],
+            &["offpage-dep-1", "offpage-dep-2"],
             0,
             3,
             None,
             None,
         ),
         task_json(
-            "tsk-2",
-            "child",
-            "Child task",
-            "qa-engineer",
+            "tsk-next",
+            "next",
+            "Loaded dependent",
+            "developer",
             "blocked",
             &["mid"],
             1,
@@ -356,23 +329,55 @@ fn missing_blocked_by_and_unloaded_dependents_track_omitted_stubs() {
             None,
             None,
         ),
+        // Self-loop task with `dependents = 1`: Solid counts the self-loop in `shown`, so 0 omitted.
+        task_json(
+            "tsk-self",
+            "self",
+            "Self loop",
+            "developer",
+            "blocked",
+            &["self"],
+            2,
+            1,
+            None,
+            None,
+        ),
     ]);
 
-    let graph = build_graph(&rows, "ses_coord", &HashSet::new(), None);
-    assert!(!graph.has_cycles);
-    assert_eq!(graph.stages.len(), 2);
-    let mid = &graph.stages[0].nodes[0];
-    assert_eq!(mid.task_key, "mid");
-    assert_eq!(mid.omitted_dependencies, 1);
+    let graph = build_graph(&rows, "ses_coord", None);
+    let mid = graph
+        .stages
+        .iter()
+        .flat_map(|s| &s.nodes)
+        .find(|n| n.task_key == "mid")
+        .expect("mid node");
+    assert_eq!(mid.omitted_dependencies, 2);
     assert_eq!(mid.omitted_dependents, 2);
-    assert_eq!(mid.unblocks, vec!["Child task"]);
+
+    let self_node = graph
+        .stages
+        .iter()
+        .flat_map(|s| &s.nodes)
+        .find(|n| n.task_key == "self")
+        .expect("self node");
+    assert!(self_node.in_cycle);
+    assert_eq!(self_node.omitted_dependents, 0);
+
+    let rail = rows.rail();
+    assert!(rail.linked);
+    let r_mid = rail.row(0).expect("mid rail");
+    assert!(r_mid.omitted_up);
+    assert!(r_mid.omitted_down);
+    assert_eq!(rail.omitted_counts(0), (2, 2));
+    assert_eq!(rail.omitted_counts(2), (0, 0));
+    assert!(!rail.row(2).expect("self rail").omitted_down);
 }
 
 #[test]
-fn cycles_and_self_loops_terminate_bounded_in_fallback_stage() {
+fn tarjan_scc_marks_only_true_cycle_members_and_terminates_bounded() {
     let rows = TaskRows::new(vec![
         task_json(
-            "tsk-1",
+            "tsk-0",
             "root",
             "Root",
             "developer",
@@ -384,26 +389,38 @@ fn cycles_and_self_loops_terminate_bounded_in_fallback_stage() {
             None,
         ),
         task_json(
-            "tsk-2",
-            "cyc-a",
+            "tsk-1",
+            "cycle-a",
             "Cycle A",
             "developer",
             "blocked",
-            &["root", "cyc-b"],
+            &["root", "cycle-b"],
             1,
             1,
             None,
             None,
         ),
         task_json(
-            "tsk-3",
-            "cyc-b",
+            "tsk-2",
+            "cycle-b",
             "Cycle B",
             "developer",
             "blocked",
-            &["cyc-a"],
+            &["cycle-a"],
             2,
             2,
+            None,
+            None,
+        ),
+        task_json(
+            "tsk-3",
+            "self-loop",
+            "Self loop",
+            "developer",
+            "blocked",
+            &["self-loop"],
+            3,
+            0,
             None,
             None,
         ),
@@ -413,19 +430,7 @@ fn cycles_and_self_loops_terminate_bounded_in_fallback_stage() {
             "Downstream of cycle",
             "qa-engineer",
             "blocked",
-            &["cyc-b"],
-            3,
-            0,
-            None,
-            None,
-        ),
-        task_json(
-            "tsk-5",
-            "self-ref",
-            "Self loop",
-            "specialist",
-            "ready",
-            &["self-ref"],
+            &["cycle-b"],
             4,
             0,
             None,
@@ -433,28 +438,154 @@ fn cycles_and_self_loops_terminate_bounded_in_fallback_stage() {
         ),
     ]);
 
-    let graph = build_graph(&rows, "ses_coord", &HashSet::new(), None);
+    let graph = build_graph(&rows, "ses_coord", None);
     assert!(graph.has_cycles);
-    assert_eq!(graph.stages.len(), 2);
-    assert!(!graph.stages[0].is_cycle_stage);
-    assert_eq!(graph.stages[0].nodes.len(), 1);
+    assert_eq!(graph.ordered_keys.len(), 5);
     assert_eq!(graph.stages[0].nodes[0].task_key, "root");
-    assert!(graph.stages[1].is_cycle_stage);
-    let cycle_keys: Vec<&str> = graph.stages[1]
-        .nodes
+    assert!(!graph.stages[0].nodes[0].in_cycle);
+
+    let by_key: HashMap<&str, bool> = graph
+        .stages
         .iter()
-        .map(|n| n.task_key.as_str())
+        .flat_map(|s| &s.nodes)
+        .map(|n| (n.task_key.as_str(), n.in_cycle))
         .collect();
-    assert_eq!(cycle_keys, vec!["cyc-a", "cyc-b", "downstream", "self-ref"]);
-    assert!(graph.stages[1].nodes.iter().all(|n| n.in_cycle));
-    // Cyclic nodes must never be promoted to actionable frontier.
-    assert!(graph.frontier_keys.is_empty());
-    assert!(graph.edges.iter().any(|e| e.in_cycle));
+    assert!(!by_key["root"]);
+    assert!(by_key["cycle-a"]);
+    assert!(by_key["cycle-b"]);
+    assert!(by_key["self-loop"]);
+    // Downstream acyclic node depending on a cycle is NOT a cycle member.
+    assert!(!by_key["downstream"]);
+
+    assert!(rows.rail().has_cycles);
+}
+
+#[test]
+fn truncation_beyond_512_tasks_sets_flag_and_bounds_rail_lanes() {
+    let tasks: Vec<Task> = (0..=MAX_GRAPH_TASKS)
+        .map(|i| {
+            let deps: Vec<String> = if i == 0 {
+                Vec::new()
+            } else {
+                vec![format!("task-{}", i.saturating_sub(1))]
+            };
+            let dep_refs: Vec<&str> = deps.iter().map(String::as_str).collect();
+            task_json(
+                &format!("tsk-{i}"),
+                &format!("task-{i}"),
+                &format!("Step {i}"),
+                "developer",
+                "blocked",
+                &dep_refs,
+                i as u64,
+                u64::from(i < MAX_GRAPH_TASKS),
+                None,
+                None,
+            )
+        })
+        .collect();
+    let rows = TaskRows::new(tasks);
+    let graph = build_graph(&rows, "ses_coord", None);
+    assert!(graph.truncated);
+    assert_eq!(graph.ordered_keys.len(), MAX_GRAPH_TASKS);
+
+    // Rail layout covers all 513 loaded rows in a single straight chain on 1 lane.
+    assert!(rows.rail().linked);
+    assert_eq!(rows.rail().lane_count, 1);
+    assert!(rows.rail().row(MAX_GRAPH_TASKS).is_some());
+
+    // Fan-out with 20 parallel roots targeting the last row stays capped at MAX_RAIL_LANES.
+    let mut fan_tasks = Vec::new();
+    let mut last_deps = Vec::new();
+    for i in 0..20 {
+        let key = format!("root-{i}");
+        last_deps.push(key.clone());
+        fan_tasks.push(task_json(
+            &format!("f-{i}"),
+            &key,
+            &format!("Root {i}"),
+            "developer",
+            "ready",
+            &[],
+            i as u64,
+            1,
+            None,
+            None,
+        ));
+    }
+    let dep_refs: Vec<&str> = last_deps.iter().map(String::as_str).collect();
+    fan_tasks.push(task_json(
+        "f-sink",
+        "sink",
+        "Sink",
+        "qa-engineer",
+        "blocked",
+        &dep_refs,
+        20,
+        0,
+        None,
+        None,
+    ));
+    let fan_rows = TaskRows::new(fan_tasks);
+    assert!(fan_rows.rail().lane_count <= MAX_RAIL_LANES);
+}
+
+#[test]
+fn deduplicates_duplicate_task_keys_and_duplicate_blocked_by() {
+    let rows = TaskRows::new(vec![
+        task_json(
+            "tsk-1",
+            "a",
+            "Alpha",
+            "developer",
+            "completed",
+            &[],
+            0,
+            1,
+            None,
+            None,
+        ),
+        task_json(
+            "tsk-1-dup",
+            "a",
+            "Alpha dup",
+            "developer",
+            "ready",
+            &[],
+            1,
+            0,
+            None,
+            None,
+        ),
+        task_json(
+            "tsk-2",
+            "b",
+            "Beta",
+            "developer",
+            "ready",
+            &["a", "a", "missing", "missing"],
+            2,
+            0,
+            None,
+            None,
+        ),
+    ]);
+    let graph = build_graph(&rows, "ses_coord", None);
+    assert_eq!(graph.ordered_keys, vec!["a", "b"]);
+    assert_eq!(graph.edges.len(), 1);
+    let beta = graph
+        .stages
+        .iter()
+        .flat_map(|s| &s.nodes)
+        .find(|n| n.task_key == "b")
+        .expect("beta node");
+    assert_eq!(beta.blocked_by_keys, vec!["a"]);
+    assert_eq!(beta.omitted_dependencies, 1);
 }
 
 #[test]
 fn node_states_mirror_solid_and_observed_actor_activity() {
-    let completed = task_json(
+    let done = task_json(
         "t1",
         "k1",
         "Done",
@@ -466,10 +597,10 @@ fn node_states_mirror_solid_and_observed_actor_activity() {
         None,
         None,
     );
-    let withdrawn = task_json(
+    let retired_status = task_json(
         "t2",
         "k2",
-        "Withdrawn",
+        "Retired",
         "developer",
         "withdrawn",
         &[],
@@ -478,7 +609,7 @@ fn node_states_mirror_solid_and_observed_actor_activity() {
         None,
         None,
     );
-    let replaced = task_json(
+    let retired_replaced = task_json(
         "t3",
         "k3",
         "Replaced",
@@ -520,7 +651,7 @@ fn node_states_mirror_solid_and_observed_actor_activity() {
         "Waiting",
         "developer",
         "blocked",
-        &["k1"],
+        &[],
         5,
         0,
         None,
@@ -535,7 +666,7 @@ fn node_states_mirror_solid_and_observed_actor_activity() {
         &[],
         6,
         0,
-        Some("ses_w1"),
+        Some("ses_worker"),
         None,
     );
     let ready = task_json(
@@ -547,60 +678,67 @@ fn node_states_mirror_solid_and_observed_actor_activity() {
         &[],
         7,
         0,
-        None,
+        Some("ses_coord"),
         None,
     );
 
-    assert_eq!(classify_node_state(&completed, None), GraphNodeState::Done);
     assert_eq!(
-        classify_node_state(&withdrawn, None),
+        classify_node_state(&done, Some(ActorState::Running)),
+        GraphNodeState::Done
+    );
+    assert_eq!(
+        classify_node_state(&retired_status, None),
         GraphNodeState::Retired
     );
     assert_eq!(
-        classify_node_state(&replaced, None),
+        classify_node_state(&retired_replaced, None),
         GraphNodeState::Retired
     );
     assert_eq!(classify_node_state(&failed, None), GraphNodeState::Failed);
     assert_eq!(
+        classify_node_state(&queued, Some(ActorState::Form)),
+        GraphNodeState::Input
+    );
+    assert_eq!(
+        classify_node_state(&queued, Some(ActorState::Permission)),
+        GraphNodeState::Input
+    );
+    assert_eq!(
         classify_node_state(&needs_input, None),
         GraphNodeState::Blocked
     );
-    assert_eq!(
-        classify_node_state(&needs_input, Some(ActorState::Permission)),
-        GraphNodeState::Input
-    );
     assert_eq!(classify_node_state(&waiting, None), GraphNodeState::Waiting);
-    assert_eq!(classify_node_state(&queued, None), GraphNodeState::Assigned);
     assert_eq!(
         classify_node_state(&queued, Some(ActorState::Running)),
         GraphNodeState::Active
     );
     assert_eq!(
-        classify_node_state(&queued, Some(ActorState::Form)),
-        GraphNodeState::Input
+        classify_node_state(&queued, Some(ActorState::Background)),
+        GraphNodeState::Active
     );
+    assert_eq!(classify_node_state(&queued, None), GraphNodeState::Assigned);
     assert_eq!(classify_node_state(&ready, None), GraphNodeState::Ready);
 
+    // Coordinator session activity is ignored for worker task classification.
     let mut activities = HashMap::new();
-    activities.insert("ses_w1".to_owned(), ActorState::Running);
-    let rows = TaskRows::new(vec![replaced, queued, ready]);
-    let graph = build_graph(&rows, "ses_coord", &HashSet::new(), Some(&activities));
-    assert_eq!(graph.frontier_keys, vec!["k8"]);
-    let active_node = graph.stages[0]
-        .nodes
-        .iter()
-        .find(|n| n.task_key == "k7")
-        .expect("k7 node");
-    assert_eq!(active_node.state, GraphNodeState::Active);
+    activities.insert("ses_coord".into(), ActorState::Running);
+    activities.insert("ses_worker".into(), ActorState::Unknown);
+    assert_eq!(
+        task_actor_activity(&ready, "ses_coord", Some(&activities)),
+        None
+    );
+    assert_eq!(
+        task_actor_activity(&queued, "ses_coord", Some(&activities)),
+        None
+    );
 }
 
 #[test]
-fn all_graph_i18n_keys_resolve_across_all_ten_locales() {
+fn all_graph_i18n_keys_resolve_across_all_ten_locales_and_rtl_mirrors_coordinates() {
+    let locales = [
+        "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
+    ];
     let keys = [
-        "missionsPanel.tasks",
-        "missions.playbook.steps",
-        "missions.control.task.blockedBy",
-        "missions.control.task.details",
         "missionsPanel.task.done",
         "missionsPanel.task.active",
         "missionsPanel.task.input",
@@ -610,68 +748,82 @@ fn all_graph_i18n_keys_resolve_across_all_ten_locales() {
         "missionsPanel.task.blocked",
         "missionsPanel.task.failed",
         "missionsPanel.task.retired",
-        "missionsPanel.task.unblocks",
         "missionsPanel.task.openConversation",
         "missionsPanel.task.omittedDependencies.one",
         "missionsPanel.task.omittedDependencies.other",
         "missionsPanel.task.omittedDependents.one",
         "missionsPanel.task.omittedDependents.other",
+        "missions.control.task.blockedBy",
     ];
-    for lang in [
-        "en", "fr", "de", "es", "he", "ja", "ne", "ru", "tr", "zh-Hans",
-    ] {
+    for lang in locales {
         for key in keys {
+            let value = catalogue::message(lang, key)
+                .unwrap_or_else(|| panic!("missing key {key} in locale {lang}"));
             assert!(
-                catalogue::message(lang, key).is_some_and(|msg| !msg.is_empty()),
-                "missing i18n key {key} in locale {lang}"
+                !value.is_empty() && value != key,
+                "empty key {key} in locale {lang}"
             );
         }
+        let note = omitted_text(lang, 1, 2).expect("omitted text");
+        assert!(note.contains('1') && note.contains('2'));
     }
+
+    // RTL horizontal mirroring symmetry.
+    assert_eq!(mirror_x(30.0, 14.0, 1.0, false), 14.0);
+    assert_eq!(mirror_x(30.0, 14.0, 1.0, true), 15.0);
+    assert_eq!(mirror_x(30.0, 14.0, 16.0, true), 0.0);
 }
 
 struct Host {
     panel: Panel,
     fallback: TextEdit,
     reader_opened: usize,
+    opened_conversations: Vec<String>,
 }
 
-fn fixture_host() -> Host {
-    let backend = Backend::unauthenticated("http://127.0.0.1:9/").expect("fixture backend");
-    let mut panel = Panel::new(
-        backend,
-        Some("project".into()),
-        Reads::default(),
-        Arc::new(|| {}),
-    );
-    let tasks = vec![
-        task_json(
-            "tsk-1",
-            "spec",
-            "Write specification",
-            "business-analyst",
-            "completed",
-            &[],
-            0,
-            2,
-            None,
-            None,
-        ),
+fn linked_tasks() -> Vec<Task> {
+    let root: Task = serde_json::from_value(json!({
+        "id": "tsk-1",
+        "key": "spec",
+        "title": "Write specification",
+        "role": "business-analyst",
+        "status": "completed",
+        "blockedBy": [],
+        "order": 0,
+        "createdAt": 1,
+        "updatedAt": 2,
+        "dependents": 2,
+        "reportCount": 1,
+        "outstandingExecution": false,
+        "report": {
+            "id": "rep-1",
+            "taskKey": "spec",
+            "sessionId": "ses_arch",
+            "outcome": "completed",
+            "excerpt": "Spec approved.",
+            "createdAt": 2
+        }
+    }))
+    .expect("valid root task with report");
+
+    vec![
+        root,
         task_json(
             "tsk-2",
             "api",
             "Implement backend API",
             "developer",
-            "ready",
+            "queued",
             &["spec"],
             1,
             1,
-            None,
+            Some("ses_worker"),
             None,
         ),
         task_json(
             "tsk-3",
             "ui",
-            "Build graph panel",
+            "Build rail gutter",
             "ui-ux-designer",
             "completed",
             &["spec"],
@@ -686,33 +838,38 @@ fn fixture_host() -> Host {
             "Verify integration",
             "qa-engineer",
             "blocked",
-            &["api", "ui"],
+            &["api", "ui", "ext-1", "ext-2", "ext-3"],
             3,
             0,
             None,
             None,
         ),
+    ]
+}
+
+fn fixture_host() -> Host {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").expect("fixture backend");
+    let mut panel = Panel::new(
+        backend,
+        Some("project".into()),
+        Reads::default(),
+        Arc::new(|| {}),
+    );
+    let tasks = linked_tasks();
+    panel.summaries = vec![
+        mission_summary("mis-1", "Linked Mission", tasks.len() as u64),
+        mission_summary("mis-2", "Unlinked Mission", 1),
     ];
-    panel.summaries = vec![mission_summary("mis-1", tasks.len() as u64)];
     panel.selected = Some("mis-1".into());
     panel.expanded_missions.insert("mis-1".into());
+    panel.observation.fixture_actor("ses_worker");
     panel.detail.snapshot = Some(mission_snapshot("mis-1", tasks));
     Host {
         panel,
         fallback: TextEdit::new(""),
         reader_opened: 0,
+        opened_conversations: Vec::new(),
     }
-}
-
-fn find_rect(rt: &Runtime<Host>, key: &str) -> Option<(f32, f32, f32, f32)> {
-    rt.elements().into_iter().find_map(|el| {
-        if el.key.as_deref() == Some(key) {
-            let [x, y, w, h] = el.rect;
-            Some((x, y, w, h))
-        } else {
-            None
-        }
-    })
 }
 
 fn click_key(rt: &mut Runtime<Host>, key: &str) {
@@ -725,60 +882,50 @@ fn click_key(rt: &mut Runtime<Host>, key: &str) {
 }
 
 #[test]
-fn panel_toggles_between_list_and_graph_and_opens_task_via_click_and_keyboard() {
+fn linked_panel_mounts_dependency_rail_opens_reader_and_worker_and_bounds_inline_deps() {
     with_locale("en", || {
         let mut rt = Runtime::new(
             fixture_host(),
             |state: &Host, _| {
+                let open_conv = Rc::new(|s: &mut Host, sid: String, _tx: &mut rune::Tx| {
+                    s.opened_conversations.push(sid);
+                });
                 panel_body(
                     &state.panel,
                     |s: &mut Host| (Some(&mut s.panel), &mut s.fallback),
                     rune::el(),
-                    None,
+                    Some(open_conv),
                     |s: &mut Host, _| s.reader_opened += 1,
                 )
             },
-            (360.0, 760.0),
+            (360.0, 800.0),
             Env::new(false, 1.0),
         );
         rt.frame(1.0 / 60.0);
 
-        // Default mode is List.
-        assert_eq!(rt.state.panel.task_view, TaskViewMode::List);
-        assert!(find_rect(&rt, "mission-tasks-mode-list").is_some());
-        assert!(find_rect(&rt, "mission-tasks-mode-graph").is_some());
-        assert!(find_rect(&rt, "mission-task-tsk-1").is_some());
-        assert!(find_rect(&rt, "mission-tasks-graph").is_none());
+        // Linked mission mounts the Solid-parity left dependency rail directly in the task list
+        // with zero artificial List/Graph toggle.
+        assert!(rt.find("mission-task-tsk-1").is_some());
+        assert!(rt.find("mission-task-rail-tsk-1").is_some());
+        assert!(rt.find("mission-task-rail-tsk-2").is_some());
+        assert!(rt.find("mission-task-rail-tsk-4").is_some());
+        assert!(rt.find("mission-tasks-mode-graph").is_none());
 
-        // Switch to Graph mode via click.
-        click_key(&mut rt, "mission-tasks-mode-graph");
-        assert_eq!(rt.state.panel.task_view, TaskViewMode::Graph);
-        assert!(find_rect(&rt, "mission-tasks-graph").is_some());
-        assert!(find_rect(&rt, "mission-graph-stage-0").is_some());
-        assert!(find_rect(&rt, "mission-graph-stage-1").is_some());
-        assert!(find_rect(&rt, "mission-graph-stage-2").is_some());
-        assert!(find_rect(&rt, "mission-graph-node-tsk-2").is_some());
-        assert!(find_rect(&rt, "mission-task-tsk-1").is_none());
+        // Task 4 has 5 dependencies (3 off-page): inline summary bounds displayed titles to 3
+        // + localized omitted count, and the row description surfaces the 3 omitted dependencies.
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("Implement backend API"));
+        assert!(a11y.contains(&omitted_text("en", 3, 0).expect("en omitted 3")));
+        assert!(a11y.contains(&omitted_text("en", 2, 0).expect("en omitted 2")));
 
-        // Click Stage 0 node directly (visible in initial horizontal viewport).
-        click_key(&mut rt, "mission-graph-node-tsk-1");
+        // Expanding tsk-1's inline report preview preserves the rail gutter continuously.
+        click_key(&mut rt, "mission-task-expand-tsk-1");
+        assert!(rt.find("mission-task-preview-tsk-1").is_some());
+        assert!(rt.find("mission-task-rail-tsk-1").is_some());
+
+        // Clicking task eye opens Mission Reader on tsk-2.
+        click_key(&mut rt, "mission-task-eye-tsk-2");
         assert_eq!(rt.state.reader_opened, 1);
-        assert_eq!(
-            rt.state.panel.reader.target(),
-            Some(&ReaderTarget::Task {
-                mission_id: "mis-1".into(),
-                task_id: "tsk-1".into(),
-                task_key: "spec".into(),
-            })
-        );
-
-        // Scroll Stage 1 into view horizontally and click its node to open in the Mission Reader.
-        rt.update(|_, tx| {
-            tx.scroll_into_view("mission-graph-node-tsk-2");
-        });
-        rt.frame(1.0 / 60.0);
-        click_key(&mut rt, "mission-graph-node-tsk-2");
-        assert_eq!(rt.state.reader_opened, 2);
         assert_eq!(
             rt.state.panel.reader.target(),
             Some(&ReaderTarget::Task {
@@ -788,62 +935,33 @@ fn panel_toggles_between_list_and_graph_and_opens_task_via_click_and_keyboard() 
             })
         );
 
-        // Keyboard Enter on another graph node switches selection to that task.
-        rt.update(|_, tx| {
-            tx.focus("mission-graph-node-tsk-3", true);
+        // Clicking worker conversation button invokes the conversation handler.
+        click_key(&mut rt, "mission-task-open-tsk-2");
+        assert_eq!(rt.state.opened_conversations, vec!["ses_worker".to_owned()]);
+
+        // Switching to an unlinked mission omits the dependency rail cleanly.
+        rt.update(|host, _| {
+            host.panel.selected = Some("mis-2".into());
+            host.panel.expanded_missions.clear();
+            host.panel.expanded_missions.insert("mis-2".into());
+            host.panel.detail.snapshot = Some(mission_snapshot(
+                "mis-2",
+                vec![task_json(
+                    "tsk-solo",
+                    "solo",
+                    "Independent task",
+                    "developer",
+                    "ready",
+                    &[],
+                    0,
+                    0,
+                    None,
+                    None,
+                )],
+            ));
         });
         rt.frame(1.0 / 60.0);
-        rt.key(KeyEvent {
-            key: Key::Enter,
-            mods: Mods::default(),
-        });
-        rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.reader_opened, 3);
-        assert_eq!(
-            rt.state.panel.reader.target(),
-            Some(&ReaderTarget::Task {
-                mission_id: "mis-1".into(),
-                task_id: "tsk-3".into(),
-                task_key: "ui".into(),
-            })
-        );
-
-        // Switch back to List mode cleanly.
-        click_key(&mut rt, "mission-tasks-mode-list");
-        assert_eq!(rt.state.panel.task_view, TaskViewMode::List);
-        assert!(find_rect(&rt, "mission-tasks-graph").is_none());
-        assert!(find_rect(&rt, "mission-task-tsk-1").is_some());
-    });
-}
-
-#[test]
-fn graph_viewport_stays_bounded_at_mobile_and_desktop_widths() {
-    with_locale("fr", || {
-        for (width, height) in [(411.0_f32, 914.0_f32), (340.0_f32, 800.0_f32)] {
-            let mut host = fixture_host();
-            host.panel.task_view = TaskViewMode::Graph;
-            let mut rt = Runtime::new(
-                host,
-                |state: &Host, _| {
-                    panel_body(
-                        &state.panel,
-                        |s: &mut Host| (Some(&mut s.panel), &mut s.fallback),
-                        rune::el(),
-                        None,
-                        |_, _| {},
-                    )
-                },
-                (width, height),
-                Env::new(false, 1.0),
-            );
-            rt.frame(1.0 / 60.0);
-            let (gx, _, gw, gh) =
-                find_rect(&rt, "mission-tasks-graph").expect("graph viewport mounted");
-            assert!(
-                gx + gw <= width + 1.0,
-                "graph viewport overflowed width {width}: x={gx} w={gw}"
-            );
-            assert!(gh > 0.0, "graph viewport must have positive height");
-        }
+        assert!(rt.find("mission-task-tsk-solo").is_some());
+        assert!(rt.find("mission-task-rail-tsk-solo").is_none());
     });
 }

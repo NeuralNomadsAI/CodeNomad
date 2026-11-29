@@ -15,12 +15,12 @@ pub use editor::{
     hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
 };
 pub use graph::{
-    ConnectorTone, graph_node_card, graph_stage_column, graph_stage_connector, graph_viewport,
-    task_view_toggle,
+    FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,
+    RowRail, STUB_LANE, STUB_LEN, mirror_x, task_rail_gutter,
 };
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, ARROW_RIGHT, BOOK_OPEN, CHECK_CIRCLE, CIRCLE_DOT, CLOCK, COMPASS,
-    FILE_TEXT, FLAG, GIT_BRANCH, HOURGLASS, LINK_2, LIST, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE,
+    ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE, CIRCLE_DOT, CLOCK,
+    COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE,
     PAUSE_CIRCLE, PLAY, SLASH_CIRCLE, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use rune::Icon as Glyph;
@@ -720,11 +720,13 @@ pub fn task_card(
     status_tone: StatusTone,
     title: &str,
     status_label: &str,
+    description: &str,
     role_label: Option<&str>,
     extra_chip: Option<&str>,
     actions: Vec<El>,
     blocked_by: Option<&str>,
     expanded_body: Option<El>,
+    rail: Option<El>,
 ) -> El {
     let t = tokens(dark());
     let title_size = t.number("font-size-xs").px();
@@ -769,16 +771,13 @@ pub fn task_card(
     for act in actions {
         header = header.child(act);
     }
-    let mut card = col()
-        .full_width()
-        .min_w(0.0)
-        .px(t.space(Space::Xs).px())
-        .py(2.0)
-        .separate(Space::Xxs)
-        .role("listitem")
-        .label(title)
-        .description(status_label)
-        .child(header);
+    let has_rail = rail.is_some();
+    let mut card = col().min_w(0.0).py(2.0).separate(Space::Xxs).child(header);
+    card = if has_rail {
+        card.remaining().pl(2.0).pr(t.space(Space::Xs).px())
+    } else {
+        card.full_width().px(t.space(Space::Xs).px())
+    };
     if let Some(deps) = blocked_by {
         card = card.child(
             row()
@@ -804,14 +803,20 @@ pub fn task_card(
     if let Some(body) = expanded_body {
         card = card.child(body);
     }
+    let mut outer = if let Some(gutter) = rail {
+        row().full_width().min_w(0.0).child(gutter).child(card)
+    } else {
+        card
+    };
+    outer = outer.role("listitem").label(title).description(description);
     if active {
-        card = card
+        outer = outer
             .fill(t.color("list-item-highlight-bg"))
             .border(1.0, t.color("list-item-highlight-border"));
     } else {
-        card = card.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"));
+        outer = outer.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"));
     }
-    card
+    outer
 }
 
 /// Mission Reader top toolbar with heading, semantic status pill, optional subtitle, and close button.

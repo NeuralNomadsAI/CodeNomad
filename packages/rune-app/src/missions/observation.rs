@@ -48,10 +48,21 @@ impl RowActivity {
     }
 }
 
+fn actor_state_rank(state: ActorState) -> u8 {
+    match state {
+        ActorState::Permission | ActorState::Form => 4,
+        ActorState::Running | ActorState::Background => 3,
+        ActorState::Queued => 2,
+        ActorState::Unknown => 0,
+        _ => 1,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Observation {
     pages: Vec<Activity>,
     current_actors: Rc<HashSet<String>>,
+    current_actor_states: Rc<HashMap<String, ActorState>>,
     current_end: Option<u64>,
     revision: Option<u64>,
     seen_revision: Option<u64>,
@@ -101,25 +112,29 @@ impl Observation {
         self.current_actors.clone()
     }
 
-    pub fn actor_states(&self) -> HashMap<String, ActorState> {
-        let mut states = HashMap::new();
-        for page in self.pages.iter().filter(|page| self.current(page)) {
-            for actor in &page.actors {
-                states.insert(actor.session_id.clone(), actor.state);
-            }
-        }
-        states
+    pub fn actor_states(&self) -> Rc<HashMap<String, ActorState>> {
+        self.current_actor_states.clone()
     }
 
     fn rebuild_current_actors(&mut self) {
-        let actors: HashSet<String> = self
-            .pages
-            .iter()
-            .filter(|page| self.current(page))
-            .flat_map(|page| &page.actors)
-            .map(|actor| actor.session_id.clone())
-            .collect();
+        let mut actors = HashSet::new();
+        let mut states: HashMap<String, ActorState> = HashMap::new();
+        for page in self.pages.iter().filter(|page| self.current(page)) {
+            for actor in &page.actors {
+                actors.insert(actor.session_id.clone());
+                let next = actor.request.unwrap_or(actor.state);
+                states
+                    .entry(actor.session_id.clone())
+                    .and_modify(|prev| {
+                        if actor_state_rank(next) > actor_state_rank(*prev) {
+                            *prev = next;
+                        }
+                    })
+                    .or_insert(next);
+            }
+        }
         self.current_actors = Rc::new(actors);
+        self.current_actor_states = Rc::new(states);
     }
 
     pub fn row_activity(&self, coordinator_session_id: &str) -> Option<RowActivity> {

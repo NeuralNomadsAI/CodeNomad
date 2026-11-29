@@ -80,7 +80,6 @@ pub(crate) struct Panel {
     pub(super) one_time: super::one_time::OneTimeController,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) expanded_tasks: HashSet<String>,
-    pub(super) task_view: super::graph::TaskViewMode,
     row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
     row_activity_in: Receiver<(String, u64, u64, Result<RowActivity>)>,
     row_activity_epoch: u64,
@@ -129,7 +128,6 @@ impl Panel {
             one_time: super::one_time::OneTimeController::default(),
             expanded_missions: HashSet::new(),
             expanded_tasks: HashSet::new(),
-            task_view: super::graph::TaskViewMode::List,
             row_activity_out,
             row_activity_in,
             row_activity_epoch: 1,
@@ -142,10 +140,6 @@ impl Panel {
 
     pub(super) fn wake(&self) {
         (self.wake)();
-    }
-
-    pub(super) fn set_task_view(&mut self, mode: super::graph::TaskViewMode) {
-        self.task_view = mode;
     }
 
     pub(crate) fn same_workspace(&self, backend: &Backend) -> bool {
