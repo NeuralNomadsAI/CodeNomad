@@ -1008,6 +1008,7 @@ pub fn discard_confirmation<S: 'static>(
     cancel_label: &str,
     confirm_label: &str,
     busy: bool,
+    confirm_disabled: bool,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -1033,14 +1034,15 @@ pub fn discard_confirmation<S: 'static>(
             btn.on_key(crate::layout::enter_action(cancel_key))
         }
     };
+    let disable_confirm = busy || confirm_disabled;
     let confirm_btn = {
         let btn = rune_kit::Button::new(confirm_label)
             .variant(rune_kit::ButtonVariant::Danger)
-            .disabled(busy)
+            .disabled(disable_confirm)
             .on_press_tx(move |s, tx| confirm_press(s, tx))
             .build(&k)
             .key(DISCARD_CONFIRM);
-        if busy {
+        if disable_confirm {
             btn
         } else {
             btn.on_key(crate::layout::enter_action(on_confirm))

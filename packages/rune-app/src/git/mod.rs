@@ -161,7 +161,10 @@ impl History {
 struct PendingDiscard {
     epoch: u64,
     section: Section,
+    row_ids: Vec<Id>,
     paths: Vec<String>,
+    also_unstaged: HashSet<String>,
+    untracked: HashSet<String>,
     selection_revision: u64,
     focus_order: Option<(Vec<Id>, usize)>,
 }
@@ -706,7 +709,7 @@ impl Ui {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod discard_amend_tests;
 mod settle;
 #[cfg(test)]

@@ -92,6 +92,14 @@ impl Ui {
                     });
                 }
                 self.changes.replace(statuses, self.hide_whitespace);
+                if self.pending_discard.as_ref().is_some_and(|pending| {
+                    !pending
+                        .row_ids
+                        .iter()
+                        .all(|id| self.changes.find(id).is_some())
+                }) {
+                    self.pending_discard = None;
+                }
                 if index_revision == self.index_revision {
                     self.index_checked = Some(index_revision);
                 }
@@ -139,7 +147,10 @@ impl Ui {
                     self.prefill_amend_draft();
                 }
             }
-            Value::Details(details) => self.history.details = Some(details),
+            Value::Details(details) => {
+                self.history.details = Some(details);
+                self.prefill_amend_draft();
+            }
             Value::Preview(content) => {
                 if let Some(target) = &self.preview
                     && self
@@ -165,10 +176,13 @@ impl Ui {
             return;
         }
         let init = matches!(&action, Mutation::Init(_));
-        let amend_commit = matches!(&action, Mutation::CommitAmend { .. });
+        let commit_mutation = matches!(
+            &action,
+            Mutation::Commit { .. } | Mutation::CommitAmend { .. }
+        );
         if init {
             self.dirty(&[Lane::Worktrees, Lane::InitSessions]);
-        } else if amend_commit && outcome.is_ok() {
+        } else if commit_mutation && outcome.is_ok() {
             self.dirty(&[Lane::Worktrees]);
         }
         self.invalidate_index();
@@ -196,6 +210,7 @@ impl Ui {
                 if self.changes.draft.text == draft {
                     self.changes.draft = TextEdit::new("");
                 }
+                self.changes.amend_prefilled = None;
                 Some((
                     true,
                     GitMessage::Key("instanceShell.gitChanges.commit.success"),
@@ -206,6 +221,7 @@ impl Ui {
                     self.changes.draft = TextEdit::new("");
                 }
                 self.changes.amend = false;
+                self.changes.amend_prefilled = None;
                 Some((
                     true,
                     GitMessage::Key("instanceShell.gitChanges.commit.success"),
@@ -317,6 +333,11 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
             return GitMessage::Key("filesPanel.gitInit.gitRequired");
         }
         if matches!(context, ErrorContext::Discard | ErrorContext::Amend) && refusal.status == 404 {
+            if let Some(message) = refusal.message()
+                && !is_generic_route_not_found(message)
+            {
+                return GitMessage::Raw(message.to_owned());
+            }
             return GitMessage::Key("integrations.line.unsupported");
         }
         if let Some(message) = refusal.message() {
@@ -326,6 +347,15 @@ fn git_message(error: &Error, context: ErrorContext) -> GitMessage {
     }
 
     GitMessage::Key(git_error_key(error).unwrap_or(fallback))
+}
+
+fn is_generic_route_not_found(message: &str) -> bool {
+    let normalized = message.trim().to_ascii_lowercase();
+    normalized.is_empty()
+        || normalized == "not found"
+        || normalized == "route not found"
+        || normalized.starts_with("cannot post ")
+        || normalized.starts_with("route ")
 }
 
 fn git_error_key(error: &Error) -> Option<&'static str> {

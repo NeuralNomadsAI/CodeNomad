@@ -160,19 +160,51 @@ pub(crate) fn panel(s: &State, width: f32, workspace: El) -> El {
         && ui.mode == Mode::Changes
         && let Some(pending) = &ui.pending_discard
     {
-        let scope = format!(
-            "{} · {}",
-            section_label(pending.section),
-            file_count(pending.paths.len())
+        let section_scope = if !pending.also_unstaged.is_empty() {
+            format!(
+                "{} + {}",
+                section_label(Section::Staged),
+                section_label(Section::Unstaged)
+            )
+        } else {
+            section_label(pending.section).to_owned()
+        };
+        let scope = format!("{section_scope} · {}", file_count(pending.row_ids.len()));
+        let message = catalogue::format(
+            locale(),
+            "sessionList.delete.confirmMessage",
+            &[("label", scope.as_str())],
         );
+        let both_sections = format!(
+            "{} + {}",
+            section_label(Section::Staged),
+            section_label(Section::Unstaged)
+        );
+        let delete_tag = t("window.menu.native.delete");
+        let display_paths: Vec<String> = pending
+            .paths
+            .iter()
+            .map(|path| {
+                if pending.also_unstaged.contains(path) {
+                    format!("{path} · {both_sections}")
+                } else if pending.untracked.contains(path) {
+                    format!("{path} · {delete_tag}")
+                } else {
+                    path.clone()
+                }
+            })
+            .collect();
+        let busy = ui.requests.mutation == Some(MutationKind::Discard);
+        let confirm_disabled = !ui.pending_discard_valid();
         overlay.push(theme::discard_confirmation(
             t("instanceShell.rightPanel.actions.saveConfirm.cancelLabel"),
-            t("settings.configFiles.confirmDiscard.message"),
+            &message,
             &scope,
-            &pending.paths,
+            &display_paths,
             t("alertDialog.actions.cancel"),
-            t("settings.configFiles.confirmDiscard.confirmLabel"),
-            ui.requests.mutation == Some(MutationKind::Discard),
+            t("temporaryInstance.close.discard"),
+            busy,
+            confirm_disabled,
             handler(s, |ui, _| ui.cancel_discard()),
             handler(s, |ui, _| ui.confirm_discard()),
         ));

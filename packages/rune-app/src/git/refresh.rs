@@ -100,17 +100,28 @@ impl Ui {
                     || self.requests.slot(Lane::InitSessions).dirty);
         let git = self.repository() != Repository::Uninitialized && self.tree().is_some();
         let changes = shown && git && self.mode == Mode::Changes;
+        let amend_head =
+            if changes && self.amend_draft_can_prefill() && !self.details_matches_head() {
+                self.head_commit_id().map(str::to_owned)
+            } else {
+                None
+            };
+        let amend_details = amend_head.is_some();
         let amend_history = changes
-            && self.changes.amend
-            && self.changes.draft.text.trim().is_empty()
-            && self.history.page.is_none();
+            && self.amend_draft_can_prefill()
+            && !self.details_matches_head()
+            && (amend_head.is_none() || self.requests.slot(Lane::Details).error.is_some())
+            && !self.history_matches_head();
         let history = shown && git && (self.mode == Mode::History || amend_history);
+        let details =
+            (shown && git && self.mode == Mode::History && self.history.selected.is_some())
+                || amend_details;
         for (lane, wanted) in [
             (Lane::Worktrees, tree_wanted),
             (Lane::InitSessions, available),
             (Lane::Changes, changes),
             (Lane::History, history),
-            (Lane::Details, history && self.history.selected.is_some()),
+            (Lane::Details, details),
             (Lane::Preview, preview),
             (Lane::Preferences, shown || preview),
         ] {
@@ -158,12 +169,19 @@ impl Ui {
                     Read::History(tree.slug.clone(), None),
                     self.history.page.is_none(),
                 );
-                if let Some(id) = self.history.selected.clone() {
-                    self.ensure(
-                        Read::Details(tree.clone(), id),
-                        self.history.details.is_none(),
-                    );
-                }
+            }
+            if self.mode == Mode::History
+                && let Some(id) = self.history.selected.clone()
+            {
+                self.ensure(
+                    Read::Details(tree.clone(), id),
+                    self.history.details.is_none(),
+                );
+            } else if let Some(id) = amend_head {
+                self.ensure(
+                    Read::Details(tree.clone(), id),
+                    !self.details_matches_head(),
+                );
             }
             if available && let Some(target) = self.preview.clone() {
                 self.ensure(Read::Preview(tree, target), self.reader.content.is_none());

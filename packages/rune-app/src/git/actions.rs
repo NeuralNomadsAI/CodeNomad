@@ -4,6 +4,7 @@ use codenomad_client::{
     same_server_path,
 };
 use rune::edit::TextEdit;
+use std::collections::HashSet;
 
 impl Ui {
     pub(super) fn can_read_panel(&self) -> bool {
@@ -36,46 +37,108 @@ impl Ui {
             && preference.error.is_none()
     }
 
-    pub(super) fn has_head_commit(&self) -> bool {
-        self.tree()
+    pub(super) fn head_commit_id(&self) -> Option<&str> {
+        if let Some(head) = self
+            .tree()
             .and_then(|tree| tree.head.as_deref())
-            .is_some_and(|head| !head.trim().is_empty())
-            || self
-                .history
-                .page
-                .as_ref()
-                .is_some_and(|page| !page.commits.is_empty())
+            .map(str::trim)
+            .filter(|head| !head.is_empty())
+        {
+            return Some(head);
+        }
+        if !self.requests.slot(Lane::History).dirty
+            && let Some(page) = &self.history.page
+            && let Some(commit) = page.commits.first()
+        {
+            return Some(commit.id.as_str());
+        }
+        None
+    }
+
+    pub(super) fn has_head_commit(&self) -> bool {
+        self.head_commit_id().is_some()
     }
 
     pub(super) fn can_amend(&self) -> bool {
         self.can_change_index() && self.has_head_commit()
     }
 
+    pub(super) fn history_matches_head(&self) -> bool {
+        let Some(page) = &self.history.page else {
+            return false;
+        };
+        if self.requests.slot(Lane::History).dirty {
+            return false;
+        }
+        match self
+            .tree()
+            .and_then(|tree| tree.head.as_deref())
+            .map(str::trim)
+            .filter(|head| !head.is_empty())
+        {
+            Some(head) => page.head.as_deref() == Some(head),
+            None => true,
+        }
+    }
+
+    pub(super) fn details_matches_head(&self) -> bool {
+        let Some(head) = self.head_commit_id() else {
+            return false;
+        };
+        self.history
+            .details
+            .as_ref()
+            .is_some_and(|details| details.id == head && !details.message.trim().is_empty())
+    }
+
+    pub(super) fn amend_draft_can_prefill(&self) -> bool {
+        self.changes.amend
+            && (self.changes.draft.text.trim().is_empty()
+                || self.changes.amend_prefilled.as_deref()
+                    == Some(self.changes.draft.text.as_str()))
+    }
+
     pub(super) fn latest_commit_message(&self) -> Option<&str> {
-        let page = self.history.page.as_ref()?;
-        let commit = page.commits.first()?;
+        let head = self.head_commit_id()?;
         if let Some(details) = &self.history.details
-            && details.id == commit.id
+            && details.id == head
             && !details.message.trim().is_empty()
         {
             return Some(details.message.trim());
         }
-        let subject = commit.subject.trim();
-        (!subject.is_empty()).then_some(subject)
+        if self.history_matches_head()
+            && let Some(commit) = self
+                .history
+                .page
+                .as_ref()
+                .and_then(|page| page.commits.first())
+            && commit.id == head
+        {
+            let subject = commit.subject.trim();
+            if !subject.is_empty() {
+                return Some(subject);
+            }
+        }
+        None
     }
 
     pub(super) fn prefill_amend_draft(&mut self) {
-        if self.changes.amend
-            && self.changes.draft.text.trim().is_empty()
+        if self.amend_draft_can_prefill()
             && let Some(message) = self.latest_commit_message().map(str::to_owned)
+            && self.changes.draft.text != message
         {
-            self.changes.draft = TextEdit::new(message);
+            self.changes.draft = TextEdit::new(message.clone());
+            self.changes.amend_prefilled = Some(message);
         }
     }
 
     pub(super) fn toggle_amend(&mut self) {
         if self.changes.amend {
             self.changes.amend = false;
+            if self.changes.amend_prefilled.as_deref() == Some(self.changes.draft.text.as_str()) {
+                self.changes.draft = TextEdit::new("");
+            }
+            self.changes.amend_prefilled = None;
             return;
         }
         if !self.can_amend() {
@@ -84,10 +147,13 @@ impl Ui {
         self.changes.amend = true;
         self.mutation_message = None;
         if self.changes.draft.text.trim().is_empty() {
-            if self.latest_commit_message().is_some() {
-                self.prefill_amend_draft();
-            } else {
-                self.dirty(&[Lane::History]);
+            self.prefill_amend_draft();
+            if !self.details_matches_head() {
+                if self.head_commit_id().is_some() {
+                    self.dirty(&[Lane::Details]);
+                } else {
+                    self.dirty(&[Lane::History]);
+                }
                 self.demand();
             }
         }
@@ -119,16 +185,58 @@ impl Ui {
     }
 
     pub(super) fn request_discard(&mut self, id: &Id, focus: Option<&str>) {
-        let paths = self.changes.paths(id);
-        if self.can_change_index() && !paths.is_empty() {
-            self.pending_discard = Some(PendingDiscard {
-                epoch: self.tree_epoch,
-                section: id.section,
-                paths,
-                selection_revision: self.changes.selection_revision,
-                focus_order: self.changes.focus_order(focus),
-            });
+        if !self.can_change_index() {
+            return;
         }
+        let target_rows = self.changes.target_rows(id);
+        let paths = self.changes.paths(id);
+        if target_rows.is_empty() || paths.is_empty() {
+            return;
+        }
+        let row_ids: Vec<Id> = target_rows.iter().map(|row| row.id.clone()).collect();
+        let untracked: HashSet<String> = target_rows
+            .iter()
+            .filter(|row| row.id.section == Section::Unstaged && row.change.kind == "untracked")
+            .map(|row| row.id.path.clone())
+            .collect();
+        let also_unstaged: HashSet<String> = if id.section == Section::Staged {
+            let unstaged: HashSet<&str> = self
+                .changes
+                .section(Section::Unstaged)
+                .map(|row| row.id.path.as_str())
+                .collect();
+            paths
+                .iter()
+                .filter(|path| unstaged.contains(path.as_str()))
+                .cloned()
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        self.pending_discard = Some(PendingDiscard {
+            epoch: self.tree_epoch,
+            section: id.section,
+            row_ids,
+            paths,
+            also_unstaged,
+            untracked,
+            selection_revision: self.changes.selection_revision,
+            focus_order: self.changes.focus_order(focus),
+        });
+    }
+
+    pub(super) fn pending_discard_valid(&self) -> bool {
+        let Some(pending) = &self.pending_discard else {
+            return false;
+        };
+        pending.epoch == self.tree_epoch
+            && self.can_change_index()
+            && !pending.paths.is_empty()
+            && !pending.row_ids.is_empty()
+            && pending
+                .row_ids
+                .iter()
+                .all(|id| self.changes.find(id).is_some())
     }
 
     pub(super) fn cancel_discard(&mut self) {
@@ -136,13 +244,12 @@ impl Ui {
     }
 
     pub(super) fn confirm_discard(&mut self) {
+        if !self.pending_discard_valid() {
+            return;
+        }
         let Some(pending) = self.pending_discard.take() else {
             return;
         };
-        if pending.epoch != self.tree_epoch || !self.can_change_index() || pending.paths.is_empty()
-        {
-            return;
-        }
         self.pending_row_focus = pending.focus_order;
         self.mutation(Mutation::Discard {
             section: pending.section,
