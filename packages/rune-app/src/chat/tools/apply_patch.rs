@@ -1,18 +1,55 @@
 use super::{TOOL_LIMIT, Tool, string, tool_diff, window};
 use crate::{
-    State, screen,
+    State,
+    chat::actions::Display,
+    screen,
     strings::{locale, t},
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, catalogue,
     layout::{self, Layout},
-    markdown,
+    markdown, transcript,
 };
 use serde_json::Value;
 use std::sync::Arc;
 
 const FILE_LIMIT: usize = 20;
+
+fn diff_stats(patch: &str) -> (usize, usize) {
+    let mut additions = 0usize;
+    let mut deletions = 0usize;
+    let mut in_hunk = false;
+    let mut saw_hunk = false;
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            in_hunk = true;
+            saw_hunk = true;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        if line.starts_with('+') {
+            additions += 1;
+        } else if line.starts_with('-') {
+            deletions += 1;
+        }
+    }
+    if !saw_hunk {
+        for line in patch.lines() {
+            if line.starts_with("+++ ") || line.starts_with("--- ") {
+                continue;
+            }
+            if line.starts_with('+') {
+                additions += 1;
+            } else if line.starts_with('-') {
+                deletions += 1;
+            }
+        }
+    }
+    (additions, deletions)
+}
 
 fn files(tool: &Tool) -> &[Value] {
     tool.metadata["files"].as_array().map_or(&[], Vec::as_slice)
@@ -325,6 +362,7 @@ pub(super) fn view(
     let mut diag_scanned = 0usize;
     let mut diag_matched_keys: Vec<String> = Vec::new();
     let mut rendered = 0;
+    let multi_file = selected.len() > 1;
     let mut view = col().full_width().separate(Space::Sm);
     for (display_idx, (index_opt, file_opt, synth_path)) in selected.into_iter().enumerate() {
         let patch = file_opt.map_or("", patch);
@@ -362,13 +400,23 @@ pub(super) fn view(
             )
             .key(format!("{card_key}-file"))
         } else {
-            text(label).wrap()
+            text(label.clone()).wrap()
         };
-        let mut card = col()
-            .key(card_key.clone())
-            .full_width()
-            .separate(Space::Sm)
-            .child(heading);
+        let toggle_key = format!("toggle-{card_key}");
+        let file_expanded =
+            !multi_file || search_active || s.transcript_display.expanded(&toggle_key, true);
+        let stats = (!patch.is_empty()).then(|| diff_stats(patch));
+        let toggle = multi_file.then(|| {
+            let key_for_toggle = toggle_key.clone();
+            (
+                toggle_key,
+                label,
+                file_expanded,
+                Box::new(screen::action(&s.input_scope, move |s: &mut State| {
+                    Display::set_expanded(s, &key_for_toggle, !file_expanded);
+                })) as Box<dyn Fn(&mut State)>,
+            )
+        });
         rendered += 1;
         let inline_diag = super::diagnostics::inline_for_file(
             s,
@@ -381,65 +429,88 @@ pub(super) fn view(
         );
         if patch.is_empty() || remaining == 0 {
             truncated |= !patch.is_empty();
-            if let Some(diag) = inline_diag {
-                card = card.child(diag);
-            }
-            view = view.child(card);
+            view = view.child(transcript::patch_file_card(
+                card_key,
+                toggle,
+                heading,
+                stats,
+                None,
+                file_expanded.then_some(inline_diag).flatten(),
+            ));
             continue;
         }
         let Some(index) = index_opt else {
-            if let Some(diag) = inline_diag {
-                card = card.child(diag);
-            }
-            view = view.child(card);
+            view = view.child(transcript::patch_file_card(
+                card_key,
+                toggle,
+                heading,
+                stats,
+                None,
+                file_expanded.then_some(inline_diag).flatten(),
+            ));
             continue;
         };
         let mut units = patch.encode_utf16();
         let used = units.by_ref().take(remaining).count();
         let complete = units.next().is_none();
-        let fallback = || {
-            let snapshot = tool.clone();
-            col()
-                .full_width()
-                .separate(Space::Sm)
-                .child(
-                    layout::action_row().child(
-                        markdown::copy_button(
-                            t("toolCall.diff.copyPatch"),
-                            screen::action_tx(&s.input_scope, move |s, tx| {
-                                s.transcript_display.children.cancel_copy();
-                                if let Some(file) = files(&snapshot).get(index) {
-                                    tx.copy(self::patch(file));
-                                }
+        let body = if file_expanded {
+            let fallback = || {
+                let snapshot = tool.clone();
+                col()
+                    .full_width()
+                    .separate(Space::Sm)
+                    .child(
+                        layout::action_row().child(
+                            markdown::copy_button(
+                                t("toolCall.diff.copyPatch"),
+                                screen::action_tx(&s.input_scope, move |s, tx| {
+                                    s.transcript_display.children.cancel_copy();
+                                    if let Some(file) = files(&snapshot).get(index) {
+                                        tx.copy(self::patch(file));
+                                    }
+                                }),
+                            )
+                            .key(format!("{card_key}-copy-patch")),
+                        ),
+                    )
+                    .child(crate::chat::reading::inner_scroller(
+                        markdown::tool_pane(
+                            window(s, card_key.clone(), &[patch], remaining, |shown, units| {
+                                markdown::search_code(
+                                    shown,
+                                    "diff",
+                                    units <= TOOL_LIMIT,
+                                    true,
+                                    query,
+                                )
                             }),
-                        )
-                        .key(format!("{card_key}-copy-patch")),
-                    ),
-                )
-                .child(crate::chat::reading::inner_scroller(
-                    markdown::tool_pane(
-                        window(s, card_key.clone(), &[patch], remaining, |shown, units| {
-                            markdown::search_code(shown, "diff", units <= TOOL_LIMIT, true, query)
-                        }),
-                        true,
-                    ),
-                    false,
-                ))
-        };
-        let body = if !search_active
-            && complete
-            && !message.starts_with("child:")
-            && tool_diff::structured_candidate(patch)
-        {
-            tool_diff::body(s, message, &card_key, tool, patch, path, fallback)
+                            true,
+                        ),
+                        false,
+                    ))
+            };
+            Some(
+                if !search_active
+                    && complete
+                    && !message.starts_with("child:")
+                    && tool_diff::structured_candidate(patch)
+                {
+                    tool_diff::body(s, message, &card_key, tool, patch, path, fallback)
+                } else {
+                    fallback()
+                },
+            )
         } else {
-            fallback()
+            None
         };
-        card = card.child(body);
-        if let Some(diag) = inline_diag {
-            card = card.child(diag);
-        }
-        view = view.child(card);
+        view = view.child(transcript::patch_file_card(
+            card_key,
+            toggle,
+            heading,
+            stats,
+            body,
+            file_expanded.then_some(inline_diag).flatten(),
+        ));
         remaining -= used;
     }
     Some(view.children(truncated.then(|| text(t("toolCall.output.truncated")).role("status"))))
@@ -559,6 +630,67 @@ fn multi_file_copy_preserves_operations_and_inline_diagnostics_include_unmodifie
             "R src/example.ts → right/shared.ts\n{rename_patch}\nM left/shared.ts\n{mod_patch}"
         )
         .as_str()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn multi_file_patch_cards_show_diff_stats_and_toggle_individually() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+    let first_diff = "@@ -1,1 +1,2 @@\n-old\n+new\n+extra\n";
+    let second_diff = "@@ -1,2 +1,1 @@\n-removed\n-gone\n+kept\n";
+    let row = crate::history::decode_message(&json!({
+        "type":"assistant", "id":"multi", "time":{"completed":1},
+        "content":[{"type":"tool", "name":"apply_patch", "id":"p1", "state":{
+            "status":"completed",
+            "metadata":{"files":[
+                {"relativePath":"src/a.rs", "diff":first_diff, "status":"modified"},
+                {"relativePath":"src/b.rs", "diff":second_diff, "status":"modified"},
+            ]}
+        }}],
+    }))
+    .unwrap();
+    let mut s = crate::init();
+    s.phase = crate::Phase::Ready;
+    s.messages.push(row.into());
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({"toolCallExpansionDefaults":{"tools":{"other":"expanded"}}}),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+        (1000.0, 900.0),
+        Env::new(false, 1.0),
+    );
+    for _ in 0..10 {
+        rt.frame(0.02);
+    }
+    let tree = rt.accessibility_json().to_string();
+    assert!(
+        tree.contains("+2") && tree.contains("-1"),
+        "first file stats missing: {tree}"
+    );
+    assert!(
+        tree.contains("+1") && tree.contains("-2"),
+        "second file stats missing: {tree}"
+    );
+
+    let prefix = "tool-multi:2:p1";
+    assert!(rt.find(&format!("{prefix}-patch-0-mode")).is_some());
+    assert!(rt.find(&format!("{prefix}-patch-1-mode")).is_some());
+    let (tx, ty) = rt.find(&format!("toggle-{prefix}-patch-0")).unwrap();
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    rt.frame(0.02);
+    assert!(
+        rt.find(&format!("{prefix}-patch-0-mode")).is_none(),
+        "collapsing first file must hide its diff body"
+    );
+    assert!(
+        rt.find(&format!("{prefix}-patch-1-mode")).is_some(),
+        "second file must stay expanded"
     );
 }
 

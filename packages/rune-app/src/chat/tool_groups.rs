@@ -1,11 +1,15 @@
-use super::{actions::Display, reasoning, tools};
+use super::{
+    actions::Display,
+    message_actions::{self, PartTarget},
+    reasoning, tools,
+};
 use crate::{
     State,
     content::{Part, Tool},
     history::Row,
     screen,
     settings::{TranscriptRow, transcript_mode},
-    strings::locale,
+    strings::{locale, t},
 };
 use codenomad_client::search::Kind as SearchKind;
 use rune::{El, col};
@@ -23,16 +27,22 @@ enum Kind {
 }
 
 fn kind(tool: &Tool) -> Option<Kind> {
-    match tool.name.as_str() {
-        "read" | "glob" | "grep" => Some(Kind::Exploration),
-        "bash" | "shell" => Some(Kind::Shell),
-        _ => None,
+    if tool.name.eq_ignore_ascii_case("read")
+        || tool.name.eq_ignore_ascii_case("glob")
+        || tool.name.eq_ignore_ascii_case("grep")
+    {
+        Some(Kind::Exploration)
+    } else if tool.name.eq_ignore_ascii_case("bash") || tool.name.eq_ignore_ascii_case("shell") {
+        Some(Kind::Shell)
+    } else {
+        None
     }
 }
 
 struct Summary {
     key: String,
     keys: Vec<String>,
+    members: Vec<PartTarget>,
     message: String,
     kind: Kind,
     count: usize,
@@ -40,6 +50,8 @@ struct Summary {
     duration_ms: u64,
     title: Option<String>,
     completed: bool,
+    all_completed: bool,
+    running_shell: bool,
     search_hit: bool,
 }
 
@@ -143,6 +155,7 @@ impl Groups {
                             summary: Summary {
                                 key: member.clone(),
                                 keys: Vec::new(),
+                                members: Vec::new(),
                                 message: message.id.clone(),
                                 kind: Kind::Reasoning,
                                 count: 0,
@@ -150,11 +163,18 @@ impl Groups {
                                 duration_ms: 0,
                                 title: None,
                                 completed: false,
+                                all_completed: true,
+                                running_shell: false,
                                 search_hit: false,
                             },
                             chunks: Vec::new(),
                         });
                         run.summary.keys.push(member);
+                        if fragment.part_index.is_some() {
+                            run.summary
+                                .members
+                                .push(message_actions::reasoning_target(&message.id, fragment));
+                        }
                         run.summary.count += 1;
                         run.summary.duration_ms = run
                             .summary
@@ -162,6 +182,7 @@ impl Groups {
                             .saturating_add(reasoning::duration_ms(fragment));
                         run.summary.title = reasoning::extract_title(&fragment.text);
                         run.summary.completed = message.completed;
+                        run.summary.all_completed &= message.completed;
                         run.summary.search_hit |= super::search_hit::query(
                             s,
                             &message.id,
@@ -187,6 +208,7 @@ impl Groups {
                             summary: Summary {
                                 key: member.clone(),
                                 keys: Vec::new(),
+                                members: Vec::new(),
                                 message: message.id.clone(),
                                 kind,
                                 count: 0,
@@ -194,14 +216,24 @@ impl Groups {
                                 duration_ms: 0,
                                 title: None,
                                 completed: false,
+                                all_completed: true,
+                                running_shell: false,
                                 search_hit: false,
                             },
                             chunks: Vec::new(),
                         });
                         run.summary.keys.push(member);
+                        if tool.part_index.is_some() {
+                            run.summary
+                                .members
+                                .push(message_actions::tool_target(&message.id, &tool.id));
+                        }
                         run.summary.count += 1;
-                        run.summary.reads += usize::from(tool.name == "read");
+                        run.summary.reads += usize::from(tool.name.eq_ignore_ascii_case("read"));
                         run.summary.completed = message.completed;
+                        run.summary.all_completed &= message.completed;
+                        run.summary.running_shell |=
+                            kind == Kind::Shell && tool.status == "running";
                         run.summary.search_hit |= super::search_hit::query(
                             s,
                             &message.id,
@@ -377,10 +409,12 @@ impl Chunk {
                 reasoning::GroupView {
                     key: &summary.key,
                     keys: &summary.keys,
+                    members: &summary.members,
                     count: summary.count,
                     duration_ms: summary.duration_ms,
                     title: summary.title.as_deref(),
                     completed: summary.completed,
+                    all_completed: summary.all_completed,
                     message_completed,
                     expanded,
                     search_id,
@@ -395,11 +429,42 @@ impl Chunk {
         }
         let header = self.first.then(|| {
             let toggle = summary.keys.clone();
-            transcript::group_header(
+            let mut header_actions = Vec::new();
+            if summary.running_shell {
+                header_actions.push(
+                    transcript::background_button(
+                        t("promptInput.background.title"),
+                        screen::action(&s.input_scope, |s| {
+                            tools::children::Children::background_session(s);
+                        }),
+                    )
+                    .key(format!("background-{key}")),
+                );
+            }
+            if summary.count > 1
+                && summary.completed
+                && summary.all_completed
+                && summary.members.len() == summary.count
+                && message_actions::has_backend(s)
+            {
+                let members = summary.members.clone();
+                header_actions.push(
+                    transcript::delete_button(
+                        t("messagePart.actions.delete"),
+                        !message_actions::can_delete_parts(s),
+                        screen::action(&s.input_scope, move |s| {
+                            message_actions::delete_parts(s, members.clone());
+                        }),
+                    )
+                    .key(format!("delete-{key}")),
+                );
+            }
+            transcript::group_header_with_actions(
                 format!("toggle-{key}"),
                 &summary.label(),
                 None,
                 Vec::new(),
+                header_actions,
                 expanded,
                 false,
                 screen::action(&s.input_scope, move |s| {
@@ -578,4 +643,40 @@ fn a_hidden_message_with_parts_gap_splits_adjacent_groups() {
             .map(|(m, k)| (m.as_str(), k.as_str())),
         Some(("m0", "group-tool-m0:2:r0"))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn cross_message_technical_groups_collect_all_members_case_insensitively() {
+    use serde_json::json;
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"toolGroupVisibility": "collapsed"}));
+    let rows: Vec<Row> = [
+        json!({"id":"m0","type":"assistant","time":{"completed":1},"content":[
+            {"type":"tool","id":"r0","name":"Read","state":{"status":"completed","input":{}}}
+        ]}),
+        json!({"id":"m1","type":"assistant","time":{"completed":2},"content":[
+            {"type":"tool","id":"g1","name":"GREP","state":{"status":"completed","input":{}}},
+            {"type":"tool","id":"s0","name":"Bash","state":{"status":"completed","input":{"command":"ls"}}}
+        ]}),
+        json!({"id":"m2","type":"assistant","time":{"completed":3},"content":[
+            {"type":"tool","id":"s1","name":"shell","state":{"status":"running","input":{"command":"pwd"}}}
+        ]}),
+    ]
+    .into_iter()
+    .map(|value| crate::history::decode_message(&value).unwrap().into())
+    .collect();
+    let groups = Groups::project_with_steps(&s, &rows, true, None);
+    let exp = groups.get(0, 0).expect("exploration group across m0/m1");
+    assert_eq!(exp.summary.count, 2);
+    assert_eq!(exp.summary.reads, 1);
+    assert!(exp.summary.all_completed);
+    assert_eq!(exp.summary.members.len(), 2);
+    assert_eq!(exp.summary.members[0].message_id, "m0");
+    assert_eq!(exp.summary.members[1].message_id, "m1");
+
+    let sh = groups.get(1, 1).expect("shell group across m1/m2");
+    assert_eq!(sh.summary.count, 2);
+    assert!(sh.summary.running_shell);
+    assert_eq!(sh.summary.members.len(), 2);
 }

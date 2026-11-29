@@ -1,4 +1,8 @@
-use super::{actions::Display, document};
+use super::{
+    actions::Display,
+    document,
+    message_actions::{self, PartTarget},
+};
 use crate::{
     State,
     content::{Reasoning, TextProvenance},
@@ -102,10 +106,12 @@ fn body_totals(part: &Reasoning, summary: &Summary<'_>) -> (usize, usize) {
 pub(super) struct GroupView<'a> {
     pub key: &'a str,
     pub keys: &'a [String],
+    pub members: &'a [PartTarget],
     pub count: usize,
     pub duration_ms: u64,
     pub title: Option<&'a str>,
     pub completed: bool,
+    pub all_completed: bool,
     pub message_completed: bool,
     pub expanded: bool,
     pub search_id: Option<u64>,
@@ -248,11 +254,31 @@ pub(super) fn view_chunk<'a>(
     if let Some(duration) = duration {
         meta.push(duration);
     }
-    let header = transcript::group_header(
+    let mut group_actions = Vec::new();
+    if group.count > 1
+        && group.completed
+        && group.all_completed
+        && group.members.len() == group.count
+        && message_actions::has_backend(s)
+    {
+        let members = group.members.to_vec();
+        group_actions.push(
+            transcript::delete_button(
+                t("messagePart.actions.delete"),
+                !message_actions::can_delete_parts(s),
+                screen::action(&s.input_scope, move |s| {
+                    message_actions::delete_parts(s, members.clone());
+                }),
+            )
+            .key(format!("delete-group-{}", group.key)),
+        );
+    }
+    let header = transcript::group_header_with_actions(
         format!("toggle-{}", group.key),
         base,
         Some(text(title)),
         meta,
+        group_actions,
         expanded,
         false,
         screen::action(&s.input_scope, move |s| {
@@ -387,11 +413,39 @@ fn reasoning_card(
             end.is_some() || (!message_completed && s.phase == crate::Phase::Streaming)
         });
     let meta = super::tools::duration::view(s, fragment, timing, title_el);
-    let header = transcript::group_header(
+    let mut card_actions = Vec::new();
+    if !part.text.trim().is_empty() {
+        let copy_text = part.text.clone();
+        card_actions.push(
+            markdown::copy_button(
+                t("messageBlock.reasoning.copyTitle"),
+                screen::action_tx(&s.input_scope, move |s, tx| {
+                    s.transcript_display.children.cancel_copy();
+                    tx.copy(copy_text.clone());
+                }),
+            )
+            .key(format!("copy-{fragment}")),
+        );
+    }
+    if message_completed && part.part_index.is_some() && message_actions::has_backend(s) {
+        let target = message_actions::reasoning_target(message, part);
+        card_actions.push(
+            transcript::delete_button(
+                t("messagePart.actions.delete"),
+                !message_actions::can_delete_parts(s),
+                screen::action(&s.input_scope, move |s| {
+                    message_actions::delete_parts(s, vec![target.clone()]);
+                }),
+            )
+            .key(format!("delete-{fragment}")),
+        );
+    }
+    let header = transcript::group_header_with_actions(
         toggle_key,
         t("messageBlock.reasoning.thinkingLabel"),
         Some(meta),
         Vec::new(),
+        card_actions,
         open,
         !has_body,
         screen::action(&s.input_scope, move |s| {

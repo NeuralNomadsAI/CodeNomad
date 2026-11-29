@@ -21,6 +21,7 @@ mod kit;
 pub mod launcher;
 pub mod layout;
 pub mod markdown;
+mod markdown_math;
 pub mod palettes;
 pub mod provider_usage;
 pub mod settings;

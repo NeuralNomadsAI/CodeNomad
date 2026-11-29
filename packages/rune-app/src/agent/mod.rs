@@ -3,6 +3,8 @@ pub(crate) mod form_view;
 #[cfg(test)]
 mod form_view_tests;
 pub(crate) mod forms;
+#[cfg(test)]
+mod shortcut_tests;
 mod string_constraints;
 #[cfg(test)]
 mod tests;

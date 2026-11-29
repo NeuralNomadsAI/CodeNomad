@@ -543,7 +543,7 @@ impl Display {
         }
         let (id, mut stream) = prior.unwrap_or_else(|| (key.into(), Default::default()));
         let output = stream.code(source, wrap, query);
-        if cache.len() == 4 {
+        if cache.len() == 8 {
             cache.pop_front();
         }
         cache.push_back((id, stream));
