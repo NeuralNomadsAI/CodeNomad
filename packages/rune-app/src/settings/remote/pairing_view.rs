@@ -1,6 +1,6 @@
-use super::{Pairing, Preferences, Remote};
+use super::{Pairing, Preferences, Remote, qr};
 use crate::strings::t;
-use rune::{El, col, el, text};
+use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
@@ -97,6 +97,13 @@ pub(super) fn view<S: 'static>(
     });
     let expires = t("remoteControl.pairing.expires")
         .replace("{time}", &expiry_time(&pairing.expires_at_rfc3339));
+    let qr_element = qr::encode(&pairing.url).map(|matrix| {
+        chrome::qr::code(
+            matrix.side,
+            &matrix.modules,
+            t("remoteControl.pairing.qrAlt"),
+        )
+    });
     col()
         .full_width()
         .separate(Space::Sm)
@@ -110,11 +117,13 @@ pub(super) fn view<S: 'static>(
                 .text_role(TextRole::Small)
                 .wrap(),
         )
+        .children(qr_element)
         .child(
-            el().full_width().inset_surface().pad(Space::Sm).child(
+            col().full_width().inset_surface().pad(Space::Sm).child(
                 text(&pairing.url)
+                    .full_width()
                     .text_role(TextRole::Mono)
-                    .wrap()
+                    .wrap_anywhere()
                     .literal_direction()
                     .selectable(true),
             ),

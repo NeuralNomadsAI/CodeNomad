@@ -1,5 +1,6 @@
 //! Preferences geometry follows settings-screen.css and the native Preferences bounds.
 pub mod palette;
+pub mod qr;
 pub mod stats;
 use crate::{
     Space, TextRole,

@@ -44,9 +44,27 @@ pub(super) struct State {
     bg_flight: Option<BgFlight>,
     submit_flight: Option<SubmitFlight>,
     last_selected: Option<String>,
+    service_busy: bool,
 }
 
 impl State {
+    fn busy(&self, prefs: &Preferences) -> bool {
+        self.service_busy || prefs.opencode_install.busy()
+    }
+
+    pub(super) fn set_service_busy(&mut self, busy: bool) -> bool {
+        if self.service_busy == busy {
+            return false;
+        }
+        self.service_busy = busy;
+        true
+    }
+
+    pub(super) fn binary_will_change(&self, prefs: &Preferences) -> bool {
+        let current = prefs.opencode_binary();
+        self.last_selected.is_some() && current.is_some() && current != self.last_selected
+    }
+
     pub(super) fn poll(
         &mut self,
         prefs: &mut Preferences,
@@ -104,7 +122,7 @@ impl State {
             changed = true;
         }
 
-        if prefs.opencode_install.busy() {
+        if self.busy(prefs) {
             if self.submit_flight.take().is_some() || self.bg_flight.take().is_some() {
                 self.selection_intent = self.selection_intent.wrapping_add(1);
                 changed = true;
@@ -133,7 +151,7 @@ impl State {
                             self.versions.insert(path.clone(), version.clone());
                         }
                         self.validation_error = None;
-                        if !prefs.opencode_install.busy()
+                        if !self.busy(prefs)
                             && prefs.opencode_binary_available()
                             && !prefs.opencode_binary_pending()
                             && prefs.select_opencode_binary(
@@ -180,7 +198,7 @@ impl State {
 
         if let Some(backend) = backend
             && let Some(epoch) = self.transport_epoch
-            && !prefs.opencode_install.busy()
+            && !self.busy(prefs)
             && self.bg_flight.is_none()
             && self.submit_flight.is_none()
             && prefs.opencode_binary_available()
@@ -222,7 +240,7 @@ impl State {
     }
 
     pub(super) fn select_saved(&mut self, prefs: &mut Preferences, path: &str) -> bool {
-        if prefs.opencode_install.busy() {
+        if self.busy(prefs) {
             return false;
         }
         if !prefs.select_opencode_binary(path, None, platform::storage::unix_millis()) {
@@ -235,7 +253,7 @@ impl State {
     }
 
     pub(super) fn remove_saved(&mut self, prefs: &mut Preferences, path: &str) -> bool {
-        if prefs.opencode_install.busy() {
+        if self.busy(prefs) {
             return false;
         }
         if !prefs.remove_opencode_binary(path) {
@@ -247,9 +265,7 @@ impl State {
     }
 
     pub(super) fn submit_custom(&mut self, prefs: &Preferences, wake: Option<rune::Waker>) {
-        if prefs.opencode_install.busy()
-            || !prefs.opencode_binary_available()
-            || prefs.opencode_binary_pending()
+        if self.busy(prefs) || !prefs.opencode_binary_available() || prefs.opencode_binary_pending()
         {
             return;
         }
@@ -315,10 +331,12 @@ impl State {
         prefs: &Preferences,
         shared: &Rc<RefCell<Preferences>>,
         status: Option<&OpenCodeStatus>,
+        service_busy: bool,
         wake: Option<rune::Waker>,
         access: fn(&mut S) -> &mut super::Status,
     ) -> El {
-        let disabled = prefs.opencode_install.busy()
+        let disabled = service_busy
+            || self.busy(prefs)
             || !prefs.opencode_binary_available()
             || prefs.opencode_binary_pending();
         let validating = self.bg_flight.is_some() || self.submit_flight.is_some();

@@ -66,12 +66,11 @@ impl Speech {
             CapState::Idle | CapState::Loading => t("settings.speech.status.loading"),
             CapState::Unsupported => t("settings.voice.unavailable"),
             CapState::Loaded => match self.loaded_capabilities() {
-                Some(caps) if caps.available && caps.supports_stt && caps.stt_configured => {
-                    t("settings.voice.ready")
-                }
-                Some(caps) if caps.available && caps.supports_stt => {
+                Some(caps) if caps.available && caps.supports_stt && !caps.stt_configured => {
                     t("settings.voice.notConfigured")
                 }
+                // Rune has no microphone capture path yet; match Solid's voice-dictation-card
+                // (`test.canUseTranscription() ? ready : unavailable`) instead of claiming Ready.
                 _ => t("settings.voice.unavailable"),
             },
         }
@@ -153,26 +152,41 @@ impl Speech {
             .busy(pending)
             .key("behavior-showPromptVoiceInput");
 
-        let mut actions = layout::action_row().child(
-            chrome::text_link_button(
-                t("settings.voice.credentials.title"),
-                false,
-                move |s: &mut S, tx| {
-                    let sp = access(s);
-                    sp.credentials_open = true;
-                    let target = if sp.separate_supported() {
-                        "speech-separate-providers"
-                    } else {
-                        "speech-shared-api-key"
-                    };
-                    tx.scroll_into_view("speech-credentials");
-                    if tx.focus_visible() {
-                        tx.focus(target, true);
-                    }
-                },
+        // Match Solid's `voice-dictation-card.tsx`: without a native device-speech bridge
+        // (including web/WASM), show the static "API provider" row rather than a dead selector.
+        let engine_value = text(t("settings.speech.device.api"))
+            .text_role(TextRole::Small)
+            .key("speech-device-engine");
+
+        let mut actions = layout::action_row()
+            .child(
+                chrome::text_link_button(
+                    t("settings.voice.credentials.title"),
+                    false,
+                    move |s: &mut S, tx| {
+                        let sp = access(s);
+                        sp.credentials_open = true;
+                        let target = if sp.separate_supported() {
+                            "speech-separate-providers"
+                        } else {
+                            "speech-shared-api-key"
+                        };
+                        tx.scroll_into_view("speech-credentials");
+                        if tx.focus_visible() {
+                            tx.focus(target, true);
+                        }
+                    },
+                )
+                .key("speech-open-credentials"),
             )
-            .key("speech-open-credentials"),
-        );
+            .child(
+                chrome::secondary_action(
+                    t("settings.speech.testInput.action"),
+                    true,
+                    |_: &mut S| {},
+                )
+                .key("speech-test-input"),
+            );
         if toggle_failed {
             let retry_owner = shared.clone();
             actions = actions.child(
@@ -193,7 +207,17 @@ impl Speech {
             .full_width()
             .separate(Space::Sm)
             .child(card_header(t("settings.voice.dictation.title"), status))
-            .child(chrome::setting_row_with_info(title, Some(info), control));
+            .child(chrome::divided_rows([
+                chrome::setting_row_with_info(title, Some(info), control),
+                chrome::setting_row(t("settings.speech.device.engine"), engine_value),
+            ]))
+            .child(
+                text(t("voice.microphone.unavailable"))
+                    .text_role(TextRole::Small)
+                    .wrap()
+                    .role("status")
+                    .key("speech-microphone-status"),
+            );
         if toggle_failed {
             card = card.child(
                 text(t("settings.preferenceSaveFailed"))
@@ -712,4 +736,100 @@ fn text_field<S: 'static>(
         input
     };
     input.build(&field_kit(layout::dark())).key(key)
+}
+
+#[cfg(test)]
+#[test]
+fn dictation_card_renders_device_engine_and_honest_microphone_status() {
+    struct Harness {
+        dark: bool,
+        shared: Rc<RefCell<Preferences>>,
+        speech: Speech,
+    }
+    for dark in [false, true] {
+        let mut prefs = Preferences::default();
+        prefs.fixture();
+        prefs.fixture_locale("en");
+        let shared = Rc::new(RefCell::new(prefs));
+        let mut speech = Speech::default();
+        speech.cap_state = CapState::Loaded;
+        speech.cached_caps = Some(codenomad_client::settings::speech::SpeechCapabilities {
+            available: true,
+            configured: true,
+            provider: "openai-compatible".into(),
+            supports_stt: true,
+            supports_tts: true,
+            supports_streaming_tts: false,
+            base_url: None,
+            stt_model: "whisper-1".into(),
+            tts_model: "tts-1".into(),
+            tts_voice: "alloy".into(),
+            tts_formats: vec!["mp3".into()],
+            streaming_tts_formats: vec![],
+            supports_separate_providers: false,
+            separate_providers: false,
+            stt_configured: true,
+            tts_configured: true,
+            stt_base_url: None,
+            tts_base_url: None,
+        });
+        assert_eq!(
+            crate::strings::with_locale("en", || speech.dictation_status(true)),
+            "Unavailable",
+            "dictation status must stay Unavailable without microphone capture"
+        );
+        let mut unconfigured = Speech::default();
+        unconfigured.cap_state = CapState::Loaded;
+        unconfigured.cached_caps = speech.cached_caps.as_ref().map(|caps| {
+            let mut next = caps.clone();
+            next.stt_configured = false;
+            next
+        });
+        assert_eq!(
+            crate::strings::with_locale("en", || unconfigured.dictation_status(true)),
+            crate::strings::with_locale("en", || t("settings.voice.notConfigured"))
+        );
+        let mut rt = rune::Runtime::new(
+            Harness {
+                dark,
+                shared,
+                speech,
+            },
+            |s, cx| {
+                rune_theme_codenomad::settings::render(cx, s.dark, None, |_| {
+                    crate::strings::with_locale("en", || {
+                        let mut layers = Vec::new();
+                        let body =
+                            s.speech
+                                .view(&s.shared, true, &mut layers, |h: &mut Harness| {
+                                    &mut h.speech
+                                });
+                        layout::with_overlays(body, layers)
+                    })
+                })
+            },
+            (760.0, 640.0),
+            rune::Env::new(dark, 1.0),
+        );
+        rt.frame(0.02);
+        assert!(rt.find("speech-device-engine").is_some(), "dark={dark}");
+        assert!(rt.find("speech-test-input").is_some(), "dark={dark}");
+        assert!(rt.find("speech-microphone-status").is_some(), "dark={dark}");
+        let tree = rt.accessibility_json().to_string();
+        assert!(
+            tree.contains("Dictation engine on this device"),
+            "dark={dark}"
+        );
+        assert!(tree.contains("API provider"), "dark={dark}");
+        assert!(tree.contains("Test API input"), "dark={dark}");
+        assert!(
+            tree.contains("The microphone is unavailable in this window."),
+            "dark={dark}"
+        );
+        assert!(!tree.contains("\"Ready\""), "dark={dark}");
+        assert!(
+            !tree.contains("Hex unavailable on this device"),
+            "dark={dark}"
+        );
+    }
 }

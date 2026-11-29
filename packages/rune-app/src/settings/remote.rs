@@ -14,6 +14,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 mod direct;
 mod pairing_view;
+mod qr;
 #[cfg(test)]
 mod tests;
 
