@@ -284,9 +284,12 @@ fn tr24_header_actions_hidden_at_rest_on_desktop_and_visible_on_hover_focus_or_m
                         let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                             panic!("expected tool");
                         };
-                        rune::col()
-                            .full_width()
-                            .child(super::view(s, "m_act", tool, cx.touch_controls()))
+                        rune::col().full_width().child(super::view(
+                            s,
+                            "m_act",
+                            tool,
+                            cx.touch_controls(),
+                        ))
                     })
                 })
             })
@@ -360,9 +363,12 @@ fn tr24_header_actions_hidden_at_rest_on_desktop_and_visible_on_hover_focus_or_m
                         let crate::content::Part::Tool(tool) = &s.messages[0].parts[0] else {
                             panic!("expected tool");
                         };
-                        rune::col()
-                            .full_width()
-                            .child(super::view(s, "m_act", tool, cx.touch_controls()))
+                        rune::col().full_width().child(super::view(
+                            s,
+                            "m_act",
+                            tool,
+                            cx.touch_controls(),
+                        ))
                     })
                 })
             })
