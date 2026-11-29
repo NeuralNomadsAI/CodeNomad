@@ -119,21 +119,37 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
     );
     let address_disabled = l.authentication_required && !l.is_paired_session();
     let address_label = t("folderSelection.browseMenu.addField");
+    let action_busy = busy || l.is_qr_scan_pending();
+
+    let address_input = literal_field(&l.address)
+        .disabled(address_disabled)
+        .label(address_label)
+        .input_mode(rune::InputMode::Url)
+        .on_edit(screen::edit(&scope, screen::Editor::Address))
+        .on_submit(screen::action_tx(&scope, launcher::connect))
+        .build(&field_kit(layout::dark()))
+        .key("server-address");
+    #[cfg(not(target_arch = "wasm32"))]
+    let address_control = theme::connect_address_row(
+        address_input,
+        launcher::qr_scan_available(address_disabled, l.qr_scan_platform_enabled()).then(|| {
+            theme::ConnectAddressAction {
+                key: "scan-qr-code",
+                glyph: &theme::SCAN_QR_CODE,
+                label: t("remoteControl.pairing.qrAlt"),
+                disabled: action_busy,
+                on_press: Box::new(screen::action_tx(&scope, launcher::start_qr_scan)),
+            }
+        }),
+    );
+    #[cfg(target_arch = "wasm32")]
+    let address_control = address_input;
 
     let mut form = col()
         .full_width()
         .separate(Space::Sm)
         .child(text(address_label))
-        .child(
-            literal_field(&l.address)
-                .disabled(address_disabled)
-                .label(address_label)
-                .input_mode(rune::InputMode::Url)
-                .on_edit(screen::edit(&scope, screen::Editor::Address))
-                .on_submit(screen::action_tx(&scope, launcher::connect))
-                .build(&field_kit(layout::dark()))
-                .key("server-address"),
-        );
+        .child(address_control);
     if password {
         form = form.child(text(t("authRecovery.password"))).child(
             literal_field(&l.password)
@@ -149,7 +165,7 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
     let actions = layout::action_row().separate(Space::Sm).child(button_tx(
         "connect",
         t("folderSelection.servers.dialog.connect"),
-        busy,
+        action_busy,
         screen::action_tx(&scope, launcher::connect),
     ));
     form = form.child(actions);

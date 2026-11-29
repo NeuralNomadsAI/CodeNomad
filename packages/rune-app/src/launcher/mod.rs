@@ -30,9 +30,13 @@ use crate::{
     history::Result,
 };
 use codenomad_client::{Receiver, Sender, bounded, runtime::Instant};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use connection::{
+    ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
+};
 pub use connection::{connect, refresh_projects};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use connection::{open_url, show_password_field};
+pub(crate) use connection::{open_url, qr_scan_available, show_password_field, start_qr_scan};
 
 /// Browse: this machine's folder picker where it has one, else the connected server's folders.
 pub fn browse(s: &mut State, tx: &mut Tx) {
@@ -198,10 +202,18 @@ pub struct Launcher {
     pub(crate) password_required: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) saved_pairing_origin: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) qr_scan_pending: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) qr_scan_generation: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) qr_scan_read: Option<(u64, Receiver<std::result::Result<String, &'static str>>)>,
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     pub(crate) pairing_loopback_base: Option<String>,
     #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
     pub(crate) pairing_store_dir: Option<std::path::PathBuf>,
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) qr_scan_enabled_for_test: bool,
     pub(crate) custom_names: Vec<(String, String)>,
     pub(crate) removed_recents: Vec<String>,
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
@@ -306,6 +318,24 @@ impl Launcher {
     }
     pub(crate) fn connection_generation(&self) -> u64 {
         self.connection_generation
+    }
+    pub(crate) fn is_qr_scan_pending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.qr_scan_pending
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn qr_scan_platform_enabled(&self) -> bool {
+        #[cfg(all(test, feature = "test-support"))]
+        if self.qr_scan_enabled_for_test {
+            return true;
+        }
+        cfg!(target_os = "android")
     }
 }
 
@@ -442,10 +472,18 @@ impl Launcher {
             password_required: false,
             #[cfg(not(target_arch = "wasm32"))]
             saved_pairing_origin: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            qr_scan_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            qr_scan_generation: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            qr_scan_read: None,
             #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
             pairing_loopback_base: None,
             #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
             pairing_store_dir: None,
+            #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+            qr_scan_enabled_for_test: false,
             custom_names: Vec::new(),
             removed_recents: Vec::new(),
             recent_save_job: None,
@@ -1281,6 +1319,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .screen
         .launcher_mut()
         .is_some_and(|l| l.github_stars.poll());
+    #[cfg(not(target_arch = "wasm32"))]
+    if connection::poll_qr_scan(s) {
+        relayed = true;
+    }
     if connection::poll_projects_refresh(s) | folders::poll(s) | server_add::poll(s) | stars_changed
     {
         relayed = true;
@@ -2041,6 +2083,12 @@ fn apply_connected(
     }
     l.connection_generation = l.connection_generation.wrapping_add(1);
     l.password_required = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        l.qr_scan_generation = l.qr_scan_generation.wrapping_add(1);
+        l.qr_scan_pending = false;
+        l.qr_scan_read = None;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if b.client.is_paired_device()
         && let Some(origin) =

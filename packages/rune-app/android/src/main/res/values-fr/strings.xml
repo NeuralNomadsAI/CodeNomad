@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">Scanner le QR code</string>
+    <string name="qr_scan_close">Fermer</string>
+    <string name="qr_scan_torch_on">Allumer la lampe</string>
+    <string name="qr_scan_torch_off">Éteindre la lampe</string>
+</resources>
