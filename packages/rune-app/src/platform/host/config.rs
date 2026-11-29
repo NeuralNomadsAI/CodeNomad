@@ -444,6 +444,7 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
             let upper = key.to_string_lossy().to_ascii_uppercase();
             !upper.starts_with("RUNE_")
                 && !upper.starts_with("CNRS_")
+                && !codenomad_host_process::is_family_marker_env(&upper)
                 && !matches!(
                     upper.as_str(),
                     "CLI_CONFIG"
@@ -477,14 +478,47 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
         .collect()
 }
 
-fn desktop_state_directory(
-    env: &BTreeMap<OsString, OsString>,
-    home: &Path,
-    profile: &str,
-    config_identity: &str,
-    default_identity: &str,
-) -> (PathBuf, PathBuf, PathBuf) {
-    let root = if cfg!(windows) {
+pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> {
+    let inherited: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+    standalone_state_directory_with_env(backend_base, &inherited)
+}
+
+pub(crate) fn standalone_state_directory_with_env(
+    backend_base: &str,
+    inherited: &BTreeMap<OsString, OsString>,
+) -> Option<PathBuf> {
+    let trimmed = backend_base.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let (authority, tail) = rest
+            .find(['/', '?', '#'])
+            .map_or((rest, ""), |idx| (&rest[..idx], &rest[idx..]));
+        format!(
+            "{}://{}{}",
+            scheme.to_ascii_lowercase(),
+            authority.to_ascii_lowercase(),
+            tail
+        )
+    } else {
+        trimmed.to_ascii_lowercase()
+    };
+    let home = resolve_home(inherited).filter(|dir| dir.is_dir())?;
+    let profile = resolve_desktop_profile(
+        env_string(inherited, "CODENOMAD_PROFILE").as_deref(),
+        env_string(inherited, "CODENOMAD_UPDATE_CHANNEL").as_deref(),
+    )
+    .ok()?;
+    let root = desktop_state_root(inherited, &home);
+    let leaf = format!("remote-{}", scope_suffix(&profile, &normalized));
+    let state_dir = root.join("CodeNomad").join("rune").join(leaf);
+    ensure_state_parent(&root, &state_dir).ok()?;
+    Some(state_dir)
+}
+
+fn desktop_state_root(env: &BTreeMap<OsString, OsString>, home: &Path) -> PathBuf {
+    if cfg!(windows) {
         env_os(env, "LOCALAPPDATA")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
@@ -498,7 +532,17 @@ fn desktop_state_directory(
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".local").join("share"))
-    };
+    }
+}
+
+fn desktop_state_directory(
+    env: &BTreeMap<OsString, OsString>,
+    home: &Path,
+    profile: &str,
+    config_identity: &str,
+    default_identity: &str,
+) -> (PathBuf, PathBuf, PathBuf) {
+    let root = desktop_state_root(env, home);
     let leaf = if profile == "stable" && config_identity == default_identity {
         "default".to_owned()
     } else {

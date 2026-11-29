@@ -341,6 +341,12 @@ impl Backend {
         Ok(PairedConnection::new(backend, origin.to_owned(), token))
     }
 
+    /// Extract a loopback session cookie value for local desktop second-window handoff.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn session_cookie(&self, name: &str) -> Option<String> {
+        self.client.session_cookie(&self.base, name)
+    }
+
     pub fn unauthenticated(address: &str) -> Result<Self> {
         Ok(Self {
             client: Http::for_endpoint(address)?,

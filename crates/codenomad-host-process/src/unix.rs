@@ -43,7 +43,7 @@ impl Family {
             let nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos());
-            let key = format!("CODENOMAD_FIXTURE_TREE_{}_{}", std::process::id(), seq);
+            let key = format!("{}{}_{}", crate::FAMILY_ENV_PREFIX, std::process::id(), seq);
             let val = format!("{nanos}");
             command.env(&key, &val);
             return Some((key.clone(), format!("{key}={val}")));

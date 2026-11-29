@@ -40,23 +40,67 @@ pub fn finish() {
 
 #[derive(Debug)]
 pub struct LocalHost {
+    owned: bool,
     stopping: Arc<AtomicBool>,
-    commands: mpsc::Sender<HostCommand>,
+    commands: Option<mpsc::Sender<HostCommand>>,
     state_directory: Option<PathBuf>,
+    #[cfg(not(target_os = "android"))]
+    attach_scope: Option<String>,
 }
 impl LocalHost {
+    pub fn is_owned(&self) -> bool {
+        self.owned
+    }
     pub fn state_directory(&self) -> Option<PathBuf> {
         self.state_directory.clone()
+    }
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn attached(scope_id: Option<String>) -> Self {
+        Self {
+            owned: false,
+            stopping: Arc::new(AtomicBool::new(false)),
+            commands: None,
+            state_directory: None,
+            attach_scope: scope_id,
+        }
     }
     pub fn renew_managed_session(&self) -> Option<Receiver<crate::host::ManagedRenewal>> {
         if self.stopping.load(Ordering::SeqCst) {
             return None;
         }
-        let (reply, receiver) = codenomad_client::bounded(1);
-        self.commands
-            .send(HostCommand::Renew(reply))
-            .ok()
-            .map(|()| receiver)
+        if let Some(commands) = &self.commands {
+            let (reply, receiver) = codenomad_client::bounded(1);
+            return commands
+                .send(HostCommand::Renew(reply))
+                .ok()
+                .map(|()| receiver);
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(scope) = self.attach_scope.clone() {
+            let (reply, receiver) = codenomad_client::bounded(1);
+            let _ = std::thread::Builder::new()
+                .name("codenomad-attach-renew".into())
+                .spawn(move || {
+                    let outcome =
+                        match codenomad_host_process::LaunchCoordinator::query_attach(&scope) {
+                            codenomad_host_process::AttachProbe::Ready(target) => {
+                                match connect_attach_target(&target) {
+                                    Ok(backend) => crate::host::ManagedRenewal::Renewed(backend),
+                                    Err(_) => crate::host::ManagedRenewal::Denied,
+                                }
+                            }
+                            codenomad_host_process::AttachProbe::Wait => {
+                                crate::host::ManagedRenewal::Transient
+                            }
+                            codenomad_host_process::AttachProbe::None => {
+                                crate::host::ManagedRenewal::Denied
+                            }
+                        };
+                    let _ = reply.send_blocking(outcome);
+                });
+            return Some(receiver);
+        }
+        None
     }
     #[cfg(test)]
     pub(crate) fn fixture(
@@ -76,9 +120,12 @@ impl LocalHost {
             }
         });
         Self {
+            owned: true,
             stopping,
-            commands,
+            commands: Some(commands),
             state_directory: None,
+            #[cfg(not(target_os = "android"))]
+            attach_scope: None,
         }
     }
     #[cfg(test)]
@@ -90,7 +137,9 @@ impl LocalHost {
 impl Drop for LocalHost {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
-        let _ = self.commands.send(HostCommand::Stop);
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(HostCommand::Stop);
+        }
     }
 }
 struct Request {
@@ -199,8 +248,98 @@ fn resolve_boot_plan(inputs: BootInputs<'_>) -> Option<Result<BootPlan>> {
     Some(Ok(BootPlan::Desktop { executable }))
 }
 
+#[cfg(not(target_os = "android"))]
+fn connect_attach_target(
+    target: &codenomad_host_process::AttachTarget,
+) -> std::io::Result<Backend> {
+    if !target.is_valid() || !crate::host::loopback_url(&target.url) {
+        return Err(std::io::Error::other("Invalid local attach target"));
+    }
+    let backend = if target.cookie_name.is_empty() && target.session_id.is_empty() {
+        Backend::unauthenticated(&target.url)
+    } else {
+        Backend::connect_with_session_cookie(&target.url, &target.cookie_name, &target.session_id)
+    }
+    .map_err(|_| std::io::Error::other("Attached local connection failed"))?;
+    Ok(backend)
+}
+
+#[cfg(not(target_os = "android"))]
+fn attach_target_for_backend(
+    backend: &Backend,
+    cookie_name: &str,
+) -> Option<codenomad_host_process::AttachTarget> {
+    if !crate::host::loopback_url(&backend.base) {
+        return None;
+    }
+    let (cookie_name, session_id) = match backend.session_cookie(cookie_name) {
+        Some(session_id) => (cookie_name.to_owned(), session_id),
+        None => (String::new(), String::new()),
+    };
+    let target = codenomad_host_process::AttachTarget {
+        url: backend.base.clone(),
+        cookie_name,
+        session_id,
+    };
+    target.is_valid().then_some(target)
+}
+
+#[cfg(not(target_os = "android"))]
+enum DesktopAcquisition<T> {
+    Owned(T),
+    Attached(codenomad_host_process::AttachTarget),
+}
+
+#[cfg(not(target_os = "android"))]
+fn acquire_or_attach_desktop<T>(
+    wait_timeout: std::time::Duration,
+    idle_timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+    mut try_launch: impl FnMut() -> std::io::Result<T>,
+    mut query_attach: impl FnMut() -> codenomad_host_process::AttachProbe,
+) -> std::io::Result<DesktopAcquisition<T>> {
+    let first_err = match try_launch() {
+        Ok(owned) => return Ok(DesktopAcquisition::Owned(owned)),
+        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => err,
+        Err(err) => return Err(err),
+    };
+    let wait_deadline = std::time::Instant::now() + wait_timeout;
+    let idle_limit = idle_timeout.min(wait_timeout);
+    let mut none_since: Option<std::time::Instant> = None;
+    loop {
+        match query_attach() {
+            codenomad_host_process::AttachProbe::Ready(target) => {
+                return Ok(DesktopAcquisition::Attached(target));
+            }
+            codenomad_host_process::AttachProbe::Wait => {
+                none_since = None;
+            }
+            codenomad_host_process::AttachProbe::None => {
+                match try_launch() {
+                    Ok(owned) => return Ok(DesktopAcquisition::Owned(owned)),
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(err) => return Err(err),
+                }
+                let now = std::time::Instant::now();
+                let since = *none_since.get_or_insert(now);
+                if now.duration_since(since) >= idle_limit {
+                    return Err(first_err);
+                }
+            }
+        }
+        if std::time::Instant::now() >= wait_deadline {
+            return Err(first_err);
+        }
+        std::thread::sleep(poll_interval);
+    }
+}
+
 pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(not(target_os = "android"))]
+    let pending_attach = super::launch::take_pending_attach();
+    #[cfg(not(target_os = "android"))]
+    let attach_scope = super::launch::current_attach_scope();
     let plan = resolve_boot_plan(BootInputs {
         backend: super::setting("RUNE_BACKEND"),
         server_bin: super::setting("RUNE_SERVER_BIN"),
@@ -212,6 +351,10 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
         args: &args,
         current_exe: std::env::current_exe().ok(),
     })?;
+    #[cfg(not(target_os = "android"))]
+    if matches!(plan, Ok(BootPlan::Desktop { .. })) {
+        super::launch::mark_desktop_managed();
+    }
     let (out, input) = codenomad_client::bounded(1);
     let stopping = Arc::new(AtomicBool::new(false));
     let (commands, rx) = mpsc::channel();
@@ -219,6 +362,19 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
     let registry_commands = commands.clone();
     let worker = std::thread::spawn(move || {
         let result = plan.and_then(|plan| {
+            #[cfg(not(target_os = "android"))]
+            let is_desktop = matches!(plan, BootPlan::Desktop { .. });
+            #[cfg(not(target_os = "android"))]
+            if is_desktop && let Some(target) = pending_attach {
+                let backend = connect_attach_target(&target)?;
+                if out
+                    .send_blocking(Ok((backend, LocalHost::attached(attach_scope))))
+                    .is_ok()
+                {
+                    wake();
+                }
+                return Ok(());
+            }
             let config = match plan {
                 BootPlan::Isolated(request) => {
                     let configure = if request.persistent {
@@ -232,12 +388,72 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
             };
             let state_directory = config.state_directory();
             let controller = crate::host::Controller::default();
+            #[cfg(not(target_os = "android"))]
+            let mut child = if is_desktop {
+                if let Some(scope_ref) = attach_scope.as_deref() {
+                    match acquire_or_attach_desktop(
+                        config.startup_timeout,
+                        std::time::Duration::from_secs(10),
+                        std::time::Duration::from_millis(25),
+                        || {
+                            let mut claimed = false;
+                            let result = controller.launch_with_lease_hook(config.clone(), || {
+                                claimed = true;
+                                super::launch::claim_desktop_owner(Some(scope_ref));
+                            });
+                            if result.is_err() && claimed {
+                                super::launch::release_desktop_owner();
+                            }
+                            result
+                        },
+                        || codenomad_host_process::LaunchCoordinator::query_attach(scope_ref),
+                    )? {
+                        DesktopAcquisition::Owned(child) => child,
+                        DesktopAcquisition::Attached(target) => {
+                            let backend = connect_attach_target(&target)?;
+                            if out
+                                .send_blocking(Ok((backend, LocalHost::attached(attach_scope))))
+                                .is_ok()
+                            {
+                                wake();
+                            }
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    controller.launch(config)?
+                }
+            } else {
+                controller.launch(config)?
+            };
+            #[cfg(target_os = "android")]
             let mut child = controller.launch(config)?;
-            let backend = child.connect()?;
+            let backend = match child.connect() {
+                Ok(backend) => backend,
+                Err(err) => {
+                    #[cfg(not(target_os = "android"))]
+                    if is_desktop {
+                        super::launch::release_desktop_owner();
+                    }
+                    let _ = child.stop();
+                    return Err(err.into());
+                }
+            };
+            #[cfg(not(target_os = "android"))]
+            if is_desktop {
+                let state = attach_target_for_backend(&backend, child.cookie_name()).map_or(
+                    codenomad_host_process::AttachState::Inactive,
+                    codenomad_host_process::AttachState::Ready,
+                );
+                super::launch::set_owner_attach(state);
+            }
             let guard = LocalHost {
+                owned: true,
                 stopping: stopping.clone(),
-                commands,
+                commands: Some(commands),
                 state_directory,
+                #[cfg(not(target_os = "android"))]
+                attach_scope: None,
             };
             if out.send_blocking(Ok((backend, guard))).is_ok() {
                 wake();
@@ -253,10 +469,24 @@ pub fn start(wake: rune::Waker) -> Option<Receiver<Result<(Backend, LocalHost)>>
                                     .renew_managed_session(&stopping)
                                     .unwrap_or(crate::host::ManagedRenewal::Denied)
                             };
+                            #[cfg(not(target_os = "android"))]
+                            if is_desktop
+                                && let crate::host::ManagedRenewal::Renewed(ref refreshed) = renewed
+                                && let Some(target) =
+                                    attach_target_for_backend(refreshed, child.cookie_name())
+                            {
+                                super::launch::set_owner_attach(
+                                    codenomad_host_process::AttachState::Ready(target),
+                                );
+                            }
                             let _ = reply.send_blocking(renewed);
                         }
                     }
                 }
+            }
+            #[cfg(not(target_os = "android"))]
+            if is_desktop {
+                super::launch::release_desktop_owner();
             }
             let _ = child.stop();
             Ok(())
@@ -319,12 +549,136 @@ mod tests {
         let (commands, owner) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         drop(LocalHost {
+            owned: true,
             stopping: stopping.clone(),
-            commands,
+            commands: Some(commands),
             state_directory: None,
+            #[cfg(not(target_os = "android"))]
+            attach_scope: None,
         });
         assert!(stopping.load(Ordering::SeqCst));
         assert!(matches!(owner.try_recv(), Ok(HostCommand::Stop)));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn attached_local_host_connects_valid_loopback_targets_and_rejects_foreign_urls() {
+        let target = codenomad_host_process::AttachTarget {
+            url: "http://127.0.0.1:45123/".into(),
+            cookie_name: "codenomad_session_1".into(),
+            session_id: "sess_abc1234567890".into(),
+        };
+        let backend = connect_attach_target(&target).expect("valid loopback attach connects");
+        assert_eq!(backend.base, "http://127.0.0.1:45123/");
+        assert_eq!(
+            backend.session_cookie("codenomad_session_1").as_deref(),
+            Some("sess_abc1234567890")
+        );
+        let round_trip =
+            attach_target_for_backend(&backend, "codenomad_session_1").expect("round-trip target");
+        assert_eq!(round_trip, target);
+
+        let attached = LocalHost::attached(None);
+        assert!(!attached.is_owned());
+        assert!(attached.state_directory().is_none());
+
+        for bad_url in [
+            "https://127.0.0.1:45123/",
+            "http://example.com:45123/",
+            "http://127.0.0.1:45123/sub",
+        ] {
+            let bad = codenomad_host_process::AttachTarget {
+                url: bad_url.into(),
+                cookie_name: "c".into(),
+                session_id: "s".into(),
+            };
+            assert!(connect_attach_target(&bad).is_err(), "{bad_url}");
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn concurrent_double_click_waits_through_none_and_wait_until_owner_publishes_or_exits() {
+        use codenomad_host_process::{AttachProbe, AttachTarget};
+        let target = AttachTarget {
+            url: "http://127.0.0.1:46000/".into(),
+            cookie_name: "codenomad_session_9".into(),
+            session_id: "sess_race_ok".into(),
+        };
+
+        // Case 1: Owner holds DesktopLease before its coordinator binds (None -> None -> Wait -> Ready).
+        let mut probe_step = 0usize;
+        let expected = target.clone();
+        let outcome = acquire_or_attach_desktop::<()>(
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(5),
+            || Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "busy")),
+            || {
+                probe_step += 1;
+                match probe_step {
+                    1 | 2 => AttachProbe::None,
+                    3 => AttachProbe::Wait,
+                    _ => AttachProbe::Ready(expected.clone()),
+                }
+            },
+        )
+        .expect("must attach once owner publishes");
+        assert!(matches!(outcome, DesktopAcquisition::Attached(t) if t == target));
+        assert_eq!(probe_step, 4);
+
+        // Case 2: Owner exits mid-boot while lease frees -> second process takes ownership cleanly.
+        let mut launch_attempts = 0usize;
+        let takeover = acquire_or_attach_desktop::<&'static str>(
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(5),
+            || {
+                launch_attempts += 1;
+                if launch_attempts < 3 {
+                    Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "busy"))
+                } else {
+                    Ok("owner")
+                }
+            },
+            || AttachProbe::None,
+        )
+        .expect("must acquire lease once departing owner releases it");
+        assert!(matches!(takeover, DesktopAcquisition::Owned("owner")));
+        assert_eq!(launch_attempts, 3);
+
+        // Case 3: Active booting owner (`Wait`) keeps waiting beyond `idle_timeout` up to `wait_timeout`.
+        let mut slow_step = 0usize;
+        let expected = target.clone();
+        let slow_attach = acquire_or_attach_desktop::<()>(
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(15),
+            std::time::Duration::from_millis(10),
+            || Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "busy")),
+            || {
+                slow_step += 1;
+                if slow_step < 5 {
+                    AttachProbe::Wait
+                } else {
+                    AttachProbe::Ready(expected.clone())
+                }
+            },
+        )
+        .expect("slow booting owner must stay within wait_timeout");
+        assert!(matches!(slow_attach, DesktopAcquisition::Attached(t) if t == target));
+        assert_eq!(slow_step, 5);
+
+        // Case 4: Unresponsive foreign lock holder (`None` only) times out at `idle_timeout`.
+        let idle_err = acquire_or_attach_desktop::<()>(
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(20),
+            std::time::Duration::from_millis(5),
+            || Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "busy")),
+            || AttachProbe::None,
+        )
+        .err()
+        .expect("continuous None must fail at idle_timeout");
+        assert_eq!(idle_err.kind(), std::io::ErrorKind::WouldBlock);
     }
     #[test]
     fn persistent_setting_requires_explicit_true_and_complete_inputs() {

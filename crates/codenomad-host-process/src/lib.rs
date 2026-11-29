@@ -34,7 +34,7 @@ mod windows;
 #[cfg(windows)]
 pub use date::{local_clock, local_clock_seconds, local_month_day};
 pub use date::{local_date_time, local_time_zone};
-pub use second_launch::LaunchCoordinator;
+pub use second_launch::{AttachProbe, AttachState, AttachTarget, LaunchCoordinator, SecondLaunch};
 #[cfg(unix)]
 use unix::Family;
 pub use wake_lock::WakeLock;
@@ -68,8 +68,37 @@ pub fn local_clock_seconds(seconds: i64) -> Option<(i32, i32, i32, i32, i32, i32
     ))
 }
 
+/// Environment variable prefix used to tag an owned Unix process family.
+pub const FAMILY_ENV_PREFIX: &str = "CODENOMAD_FIXTURE_TREE_";
+
+/// Returns `true` when `key` is an internal owned-family marker that detached helpers must not inherit.
+pub fn is_family_marker_env(key: &str) -> bool {
+    key.as_bytes()
+        .get(..FAMILY_ENV_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(FAMILY_ENV_PREFIX.as_bytes()))
+}
+
+fn strip_family_markers(command: &mut Command) {
+    let mut keys: Vec<std::ffi::OsString> = command
+        .get_envs()
+        .filter_map(|(key, value)| {
+            (value.is_some() && is_family_marker_env(&key.to_string_lossy()))
+                .then(|| key.to_os_string())
+        })
+        .collect();
+    for (key, _) in std::env::vars_os() {
+        if is_family_marker_env(&key.to_string_lossy()) && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    for key in keys {
+        command.env_remove(key);
+    }
+}
+
 /// Start a short-lived service starter outside backend containment (no Job Object / new session).
 pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
+    strip_family_markers(command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

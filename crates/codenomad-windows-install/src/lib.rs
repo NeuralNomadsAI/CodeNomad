@@ -182,11 +182,15 @@ fn link_name(p: &Product) -> String {
     format!("{}.lnk", p.name)
 }
 
-/// The same path as the setup or the shell writes it: case and a trailing `\` aside. Any other
-/// spelling (an 8.3 name, a junction, a `\\?\` prefix) compares unequal, which only ever means
-/// nothing is written or removed.
+/// Whether `a` and `b` name the same on-disk path: short 8.3 names, `\\?\` prefixes, junctions,
+/// case and trailing separators normalized through [`root::real_plain`], falling back to the
+/// nearest existing ancestor when a path does not exist yet.
 fn same_path(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let norm = |p: &Path| {
+        crate::root::real_plain(p)
+            .trim_end_matches(['\\', '/'])
+            .to_lowercase()
+    };
     norm(a) == norm(b)
 }
 

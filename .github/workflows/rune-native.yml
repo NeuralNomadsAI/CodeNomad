@@ -107,7 +107,7 @@ jobs:
       - name: Run Rust workspace tests
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}
         run: |
-          cargo test --locked --workspace
+          cargo test --locked --workspace --no-fail-fast
       - name: Build native Rune and fixture binaries
         id: build_native
         if: ${{ !cancelled() && steps.setup_env.outcome == 'success' && steps.cargo_cache.outcome != 'failure' }}

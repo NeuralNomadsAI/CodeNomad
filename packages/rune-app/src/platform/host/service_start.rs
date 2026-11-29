@@ -25,7 +25,7 @@ pub(super) enum Error {
     Failed,
 }
 
-struct Request {
+pub(super) struct Request {
     file: String,
     args: Vec<String>,
     env: BTreeMap<String, String>,
@@ -34,7 +34,7 @@ struct Request {
 }
 
 impl Request {
-    fn parse(params: Value) -> Result<Self, Error> {
+    pub(super) fn parse(params: Value) -> Result<Self, Error> {
         let Value::Object(mut map) = params else {
             return Err(Error::Failed);
         };
@@ -164,29 +164,18 @@ fn now_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-pub(super) fn run(
-    params: Value,
-    deadline: u64,
-    cancelled: impl Fn() -> bool,
-) -> Result<Value, Error> {
-    if cancelled() {
-        return Err(Error::Cancelled);
-    }
-    let request = Request::parse(params)?;
-    let deadline = deadline.min(now_ms().saturating_add(MAX_DEADLINE_MS));
-    if now_ms() >= deadline {
-        return Err(Error::Expired);
-    }
-    let mut stdout = TempOutput::create("stdout").map_err(|_| Error::Failed)?;
-    let mut stderr = TempOutput::create("stderr").map_err(|_| Error::Failed)?;
+pub(super) fn build_command(request: &Request) -> Command {
     let mut command = Command::new(&request.file);
     command
         .current_dir(&request.cwd)
         .env_clear()
-        .envs(&request.env)
-        .stdin(Stdio::null())
-        .stdout(stdout.file.try_clone().map_err(|_| Error::Failed)?)
-        .stderr(stderr.file.try_clone().map_err(|_| Error::Failed)?);
+        .envs(
+            request
+                .env
+                .iter()
+                .filter(|(key, _)| !codenomad_host_process::is_family_marker_env(key)),
+        )
+        .stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -203,6 +192,28 @@ pub(super) fn run(
         let _ = request.windows_verbatim_arguments;
         command.args(&request.args);
     }
+    command
+}
+
+pub(super) fn run(
+    params: Value,
+    deadline: u64,
+    cancelled: impl Fn() -> bool,
+) -> Result<Value, Error> {
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let request = Request::parse(params)?;
+    let deadline = deadline.min(now_ms().saturating_add(MAX_DEADLINE_MS));
+    if now_ms() >= deadline {
+        return Err(Error::Expired);
+    }
+    let mut stdout = TempOutput::create("stdout").map_err(|_| Error::Failed)?;
+    let mut stderr = TempOutput::create("stderr").map_err(|_| Error::Failed)?;
+    let mut command = build_command(&request);
+    command
+        .stdout(stdout.file.try_clone().map_err(|_| Error::Failed)?)
+        .stderr(stderr.file.try_clone().map_err(|_| Error::Failed)?);
     let mut child =
         codenomad_host_process::spawn_detached(&mut command).map_err(|_| Error::Failed)?;
     let outcome = loop {

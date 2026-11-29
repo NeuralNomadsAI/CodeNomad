@@ -10,7 +10,14 @@ use std::{
 
 pub struct Files {
     directory: PathBuf,
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        // Release explicitly before close; concurrent Unix forks can briefly duplicate descriptors.
+        let _ = self.lock.unlock();
+    }
 }
 fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -61,10 +68,11 @@ impl Files {
             .create(true)
             .open(path)?;
         lock.try_lock()?;
-        Ok(Self {
-            directory,
-            _lock: lock,
-        })
+        Ok(Self { directory, lock })
+    }
+    #[cfg(all(test, unix))]
+    pub(super) fn clone_lock_for_test(&self) -> File {
+        self.lock.try_clone().unwrap()
     }
     pub fn load(&self) -> Result<Option<Vec<u8>>> {
         self.load_file("state.json", MAX_BYTES)

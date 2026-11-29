@@ -133,8 +133,8 @@ pub fn view(
             if let Some(draft_error) = secondary {
                 banner = banner.child(text(t(draft_error)).wrap().role("alert"));
             }
-            root = root.child(
-                banner.child(
+            if ui.can_retry_persistence() {
+                banner = banner.child(
                     layout::action_row().child(
                         button_tx(
                             "workspace-retry",
@@ -144,8 +144,9 @@ pub fn view(
                         )
                         .tab_index(if skip_tab { -1 } else { 0 }),
                     ),
-                ),
-            );
+                );
+            }
+            root = root.child(banner);
         }
         let body = body(s, cx, conversation).key(format!("tab-body-{}", ui.active_key()));
         root.child(body.remaining())

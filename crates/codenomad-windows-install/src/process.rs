@@ -100,7 +100,11 @@ fn open(pid: u32, prefix: &str) -> Option<Running> {
         query,
         control: None,
     };
-    if !image(query).is_some_and(|program| program.to_lowercase().starts_with(prefix)) {
+    if !image(query).is_some_and(|program| {
+        crate::root::real_plain(Path::new(&program))
+            .to_lowercase()
+            .starts_with(prefix)
+    }) {
         return None;
     }
     // SAFETY: the same process, which `query` keeps from being replaced under this id.

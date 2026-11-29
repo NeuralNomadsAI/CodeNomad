@@ -1718,6 +1718,9 @@ impl Ui {
     pub(crate) fn is_primary_startup(&self) -> bool {
         self.ready && self.persistence.store.is_some()
     }
+    pub(crate) fn can_retry_persistence(&self) -> bool {
+        self.persistence.can_retry()
+    }
     #[cfg(test)]
     pub(crate) fn fixture_primary_store(&mut self, store: platform::storage::Store) {
         self.ready = true;
@@ -1978,11 +1981,30 @@ pub fn connected(s: &mut State) {
         .screen
         .launcher()
         .and_then(|l| l.state_directory())
-        .or_else(platform::storage::configured_directory);
+        .or_else(platform::storage::configured_directory)
+        .or_else(|| {
+            let launcher = s.screen.launcher()?;
+            if launcher.booting() || launcher.local_connection() {
+                return None;
+            }
+            let base = launcher.connection.as_ref()?.base.as_str();
+            platform::storage::standalone_directory(base)
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    let connected_without_storage = !booting
+        && directory.is_none()
+        && !platform::storage::suppress_unbacked_warning()
+        && s.screen
+            .launcher()
+            .is_some_and(|l| l.connection.is_some() && !l.has_owned_server());
     #[cfg(target_arch = "wasm32")]
     let directory = None;
     ui.persistence
         .start(directory, &s.documents, s.wake.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    if connected_without_storage {
+        ui.persistence.mark_unbacked(&s.documents);
+    }
     if ui.persistence.loading {
         ui.ready = false;
     }
