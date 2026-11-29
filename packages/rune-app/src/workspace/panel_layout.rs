@@ -22,6 +22,8 @@ const PANEL_LAYOUT_FILE: &str = "panel-layout.json";
 #[cfg(not(target_arch = "wasm32"))]
 static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 #[cfg(not(target_arch = "wasm32"))]
+static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_LAYOUT_BYTES: usize = 8 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_SOLID_CLIENT_STATE_BYTES: usize = 2 * 1024 * 1024;
@@ -266,6 +268,7 @@ pub(crate) fn save_native_with_ticket(directory: &Path, widths: [Option<u16>; 2]
         let _ = fs::remove_file(&tmp);
         return;
     }
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if SAVE_SEQ.load(Ordering::Acquire) != ticket || fs::rename(&tmp, &dst).is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -298,7 +301,7 @@ pub(crate) fn save_browser(side: usize, width: u16) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

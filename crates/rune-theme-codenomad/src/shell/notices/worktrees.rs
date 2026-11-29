@@ -357,6 +357,7 @@ pub fn delete_dialog<S: 'static>(
     if options.len() > 1 {
         let mut list = col()
             .role("listbox")
+            .label(title)
             .full_width()
             .max_h(140.0)
             .border(1.0, t.color("border-base"))

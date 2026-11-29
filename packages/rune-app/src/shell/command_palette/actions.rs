@@ -601,6 +601,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         }));
                         tx.focus_when_shown(theme::PRUNE_CANCEL, true);
                         tx.instant();
+                    } else if let Some(target) = return_focus {
+                        tx.return_focus(target, tx.focus_visible());
                     }
                 }
             }

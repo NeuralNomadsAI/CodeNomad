@@ -129,7 +129,9 @@ pub(crate) fn on_worktrees_changed(s: &mut State, workspace_id: &str) {
     }
     s.shell.worktree_dialogs.inventory_attempted = false;
     s.shell.worktree_dialogs.inventory_retry_at = None;
-    start_inventory_read(s, backend, true);
+    if s.git.owner.is_some() || s.shell.worktree_dialogs.inventory.is_some() {
+        start_inventory_read(s, backend, true);
+    }
 }
 
 fn active_scope(s: &State) -> Option<(Backend, Project, u64)> {
@@ -1363,5 +1365,69 @@ mod tests {
         );
         click(&mut rt, theme::DELETE_COPY_SANITIZED);
         assert!(clipboard.text().unwrap_or_default().contains("[path]"));
+    }
+
+    #[test]
+    fn worktrees_changed_event_during_open_conversation_refreshes_inventory_and_enables_delete() {
+        let (base, _seen, _handle) = mock_router(
+            |line| {
+                if line.contains("/worktrees") {
+                    (
+                        "200 OK",
+                        r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[{"slug":"root","branch":"main","directory":"/repo"},{"slug":"external-wt","branch":"external-wt","directory":"/repo/.codenomad/worktrees/external-wt"}]}"#.into(),
+                    )
+                } else {
+                    ("200 OK", r#"{"sessions":[]}"#.into())
+                }
+            },
+            8,
+        );
+        // Start with only root worktree -> Delete is initially disabled.
+        let root_only = vec![Worktree {
+            slug: "root".into(),
+            label: Some("main".into()),
+            directory: "/repo".into(),
+            service_directory: None,
+            branch: Some("main".into()),
+            head: None,
+            missing: false,
+        }];
+        let s = ready_state_with_server(&base, root_only);
+        let ws_id = s
+            .screen
+            .launcher()
+            .unwrap()
+            .project
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
+        assert!(!can_delete(&s));
+
+        let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+        rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+        settle(&mut rt);
+
+        // Simulate an open-conversation WorkspaceEvent::WorktreesChanged arriving through
+        // `workspace::mission_event` (same call site as `chat/events.rs`).
+        rt.update(move |s, _| {
+            workspace::mission_event(
+                s,
+                Some(&WorkspaceEvent::WorktreesChanged {
+                    workspace_id: ws_id.clone(),
+                }),
+            );
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !can_delete(&rt.state) {
+            assert!(
+                Instant::now() < deadline,
+                "WorktreesChanged during open conversation did not refresh inventory"
+            );
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(can_delete(&rt.state));
     }
 }

@@ -19,11 +19,11 @@ pub fn toggle_file_wrap(s: &mut State) {
 }
 
 pub fn panel_width(s: &mut State, index: usize, width: u16) {
-    #[cfg(target_arch = "wasm32")]
-    super::super::panel_layout::save_browser(index, width);
     if let Some(ui) = &mut s.workspace
         && ui.panel_widths[index] != Some(width)
     {
+        #[cfg(target_arch = "wasm32")]
+        super::super::panel_layout::save_browser(index, width);
         ui.panel_widths[index] = Some(width);
         ui.persistence
             .save_panel_widths(ui.panel_widths, s.wake.clone());
@@ -549,6 +549,30 @@ pub(crate) fn suspend_missions(s: &mut State) {
 }
 
 pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
+    // Open-conversation WorkspaceEvents flow through here (from `chat/events.rs`) before any
+    // Missions visibility early return; keep worktree dialogs synchronized in conversation view too.
+    match event {
+        Some(
+            WorkspaceEvent::WorktreesChanged { workspace_id }
+            | WorkspaceEvent::NativeStreamStatus {
+                workspace_id,
+                connected: true,
+            },
+        ) => {
+            crate::shell::worktree_dialogs::on_worktrees_changed(s, workspace_id);
+        }
+        None => {
+            if let Some(workspace_id) = s
+                .workspace
+                .as_ref()
+                .and_then(|ui| ui.entries[ui.active].project.as_ref())
+                .map(|project| project.id.clone())
+            {
+                crate::shell::worktree_dialogs::on_worktrees_changed(s, &workspace_id);
+            }
+        }
+        _ => {}
+    }
     if let Some(ui) = &mut s.workspace {
         let active_workspace = ui.entries[ui.active]
             .project
