@@ -96,7 +96,12 @@ pub fn rows(s: &State) -> El {
         },
     )
     .key("rows")
-    .virtual_rows_version(s.revision)
+    .virtual_rows_version(s.transcript_display.row_keys_version(
+        s.revision,
+        visible.len(),
+        pending.len(),
+        &s.input_scope,
+    ))
 }
 
 #[cfg(test)]

@@ -749,7 +749,12 @@ fn drain_chat(
                 if let Some(reader) = &mut s.reader {
                     reader.clear_sync_undo();
                 }
-                if let Some(existing) = s.messages.iter_mut().find(|existing| existing.id == m.id) {
+                if let Some(existing) = s
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .find(|existing| existing.id == m.id)
+                {
                     *existing = m.into();
                 } else {
                     s.messages.push(m.into());
@@ -788,13 +793,14 @@ fn drain_chat(
                         local_changed |= composer::confirm_unconfirmed_id(s, &item.id);
                         if s.composer.is_optimistic(&item.id) {
                             s.composer.clear_optimistic(Some(&item.id));
-                            if let Some(index) = s.messages.iter().position(|row| row.id == item.id)
+                            if let Some(index) =
+                                s.messages.iter().rposition(|row| row.id == item.id)
                             {
                                 s.messages.remove(index);
                                 s.revision += 1;
                                 local_changed = true;
                             }
-                        } else if s.messages.iter().any(|row| row.id == item.id) {
+                        } else if s.messages.iter().rev().any(|row| row.id == item.id) {
                             changed |= local_changed;
                             continue;
                         }
@@ -806,7 +812,7 @@ fn drain_chat(
                         local_changed |= composer::confirm_unconfirmed_id(s, id);
                         if s.composer.is_optimistic(id) {
                             s.composer.clear_optimistic(Some(id));
-                            if let Some(index) = s.messages.iter().position(|row| row.id == *id) {
+                            if let Some(index) = s.messages.iter().rposition(|row| row.id == *id) {
                                 s.messages.remove(index);
                                 s.revision += 1;
                                 local_changed = true;
@@ -845,8 +851,27 @@ fn drain_chat(
             Event::Text(id, event) => {
                 let mut touched = false;
                 let mut applied = false;
-                if let Some(m) = s.messages.iter_mut().find(|m| m.id == id) {
+                let mut group_neutral = false;
+                if let Some(m) = s.messages.iter_mut().rev().find(|m| m.id == id) {
                     touched = true;
+                    let before_parts_len = m.parts.len();
+                    let before_nonempty = match &event {
+                        content::TextEvent::Delta { ordinal, .. } => match ordinal {
+                            Some(o) => m
+                                .parts
+                                .iter()
+                                .filter_map(|part| match part {
+                                    content::Part::Text(t) => Some(!t.text.trim().is_empty()),
+                                    _ => None,
+                                })
+                                .nth(*o),
+                            None => m.parts.iter().rev().find_map(|part| match part {
+                                content::Part::Text(t) => Some(!t.text.trim().is_empty()),
+                                _ => None,
+                            }),
+                        },
+                        _ => None,
+                    };
                     let new_text = matches!(&event, content::TextEvent::Delta { text, .. } if !text.trim().is_empty())
                         && m.parts
                             .iter()
@@ -863,11 +888,37 @@ fn drain_chat(
                         Ok(content::TextFit::Repair) | Err(_) => s.history_error = true,
                         _ => {}
                     }
+                    if let Some(was_nonempty) = before_nonempty
+                        && m.parts.len() == before_parts_len
+                        && let content::TextEvent::Delta { ordinal, .. } = &event
+                    {
+                        let now_nonempty = match ordinal {
+                            Some(o) => m
+                                .parts
+                                .iter()
+                                .filter_map(|part| match part {
+                                    content::Part::Text(t) => Some(!t.text.trim().is_empty()),
+                                    _ => None,
+                                })
+                                .nth(*o),
+                            None => m.parts.iter().rev().find_map(|part| match part {
+                                content::Part::Text(t) => Some(!t.text.trim().is_empty()),
+                                _ => None,
+                            }),
+                        };
+                        if now_nonempty == Some(was_nonempty) {
+                            group_neutral = true;
+                        }
+                    }
                     if new_text {
                         crate::timeline::structure_changed(s);
                     }
                 }
                 if touched {
+                    s.transcript_display.note_in_place_row_update();
+                    if group_neutral {
+                        s.transcript_display.note_group_neutral_delta();
+                    }
                     if applied {
                         s.transcript_display
                             .reading_mut()
@@ -879,7 +930,22 @@ fn drain_chat(
                 }
             }
             Event::Reasoning(id, event) => {
-                if s.messages.iter().any(|m| m.id == id) {
+                let row_index = s.messages.iter().rposition(|m| m.id == id);
+                let before_delta = row_index.and_then(|idx| {
+                    let content::ReasoningEvent::Delta { ordinal, .. } = &event else {
+                        return None;
+                    };
+                    let row = &s.messages[idx];
+                    let state = row.parts.iter().rev().find_map(|part| match part {
+                        content::Part::Reasoning(r) if r.ordinal == *ordinal => {
+                            Some((r.visible(), chat::reasoning::extract_title(&r.text)))
+                        }
+                        _ => None,
+                    })?;
+                    Some((row.parts.len(), *ordinal, state))
+                });
+                if row_index.is_some() {
+                    s.transcript_display.note_in_place_row_update();
                     s.transcript_display
                         .reading_mut()
                         .note_content_layout_change();
@@ -889,6 +955,21 @@ fn drain_chat(
                 }
                 let changed = chat::anchors::reasoning_changed(&s.messages, &id, &event);
                 content::apply_reasoning(&mut s.messages, &id, &event);
+                if let (Some(idx), Some((before_len, ordinal, before_state))) =
+                    (row_index, before_delta)
+                    && let Some(row) = s.messages.get(idx)
+                    && row.parts.len() == before_len
+                {
+                    let after_state = row.parts.iter().rev().find_map(|part| match part {
+                        content::Part::Reasoning(r) if r.ordinal == ordinal => {
+                            Some((r.visible(), chat::reasoning::extract_title(&r.text)))
+                        }
+                        _ => None,
+                    });
+                    if after_state.as_ref() == Some(&before_state) {
+                        s.transcript_display.note_group_neutral_delta();
+                    }
+                }
                 if changed {
                     crate::timeline::structure_changed(s);
                 }
@@ -898,12 +979,15 @@ fn drain_chat(
                 if let Some(row) = s
                     .messages
                     .iter_mut()
+                    .rev()
                     .find(|row| row.id == id && !row.completed)
                 {
                     touched = true;
                     std::sync::Arc::make_mut(row).usage = Some(usage);
                 }
                 if touched {
+                    s.transcript_display.note_in_place_row_update();
+                    s.transcript_display.note_group_neutral_delta();
                     s.transcript_display
                         .reading_mut()
                         .note_content_layout_change();
@@ -914,7 +998,7 @@ fn drain_chat(
             }
             Event::Tool(id, tool) => {
                 let mut touched = false;
-                if let Some(row) = s.messages.iter_mut().find(|row| {
+                if let Some(row) = s.messages.iter_mut().rev().find(|row| {
                     row.id == id
                         && (!row.completed
                             || (tool.ended.is_some()
@@ -938,6 +1022,7 @@ fn drain_chat(
                     }
                 }
                 if touched {
+                    s.transcript_display.note_in_place_row_update();
                     s.transcript_display
                         .reading_mut()
                         .note_content_layout_change();

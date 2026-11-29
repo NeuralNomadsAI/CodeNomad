@@ -53,6 +53,7 @@ pub(in crate::chat) fn view(s: &State, message: &str, tool: &Arc<Tool>) -> El {
     let message_completed = s
         .messages
         .iter()
+        .rev()
         .any(|row| row.id == message && row.completed);
     let stamp = (
         Arc::as_ptr(tool) as usize,

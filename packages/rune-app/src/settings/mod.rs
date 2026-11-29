@@ -249,6 +249,17 @@ pub(crate) fn transcript_mode(s: &State, row: TranscriptRow) -> &'static str {
     s.settings.shared.borrow().transcript_mode(row, false)
 }
 
+pub(crate) fn transcript_visibility_mask(s: &State) -> u32 {
+    let shared = s.settings.shared.borrow();
+    let mut mask = 0u32;
+    for (bit, row) in TranscriptRow::all().enumerate() {
+        if shared.transcript_mode(row, false) != "hidden" {
+            mask |= 1u32 << bit;
+        }
+    }
+    mask
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn fixture_transcript(s: &mut State, settings: serde_json::Value) {
     s.settings.shared.borrow_mut().fixture_transcript(settings);

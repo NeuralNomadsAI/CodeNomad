@@ -270,6 +270,7 @@ pub struct Store {
     file_drafts_lock: std::sync::Arc<std::sync::Mutex<()>>,
     preferences_frame_lock: std::sync::Arc<std::sync::Mutex<()>>,
     staged: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+    staged_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
     file_drafts_queue: std::sync::Arc<std::sync::Mutex<FileDraftQueue>>,
     pub(super) gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 }
@@ -338,6 +339,7 @@ impl Store {
             file_drafts_lock: Default::default(),
             preferences_frame_lock: Default::default(),
             staged: Default::default(),
+            staged_seq: Default::default(),
             file_drafts_queue: Default::default(),
             gate: std::sync::Arc::new(std::sync::Mutex::new(WriteGate::new(restore))),
         })
@@ -377,6 +379,8 @@ impl Store {
         if let Ok(mut staged) = self.staged.lock() {
             *staged = None;
         }
+        self.staged_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.cancel_file_drafts_save();
     }
     fn remove_startup_files(
@@ -599,11 +603,14 @@ impl Store {
         &self,
         bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
-        // Capture generation synchronously at admission so a task polled after Clear cannot pass.
+        // Capture generation and staged sequence synchronously at admission so a task polled
+        // after Clear or a newer draft/state edit cannot overwrite newer state.
         let generation = self.gate.lock().ok().and_then(|g| g.admit());
+        let seq = self.staged_seq.load(std::sync::atomic::Ordering::Acquire);
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
         let staged = self.staged.clone();
+        let staged_seq = self.staged_seq.clone();
         let gate = self.gate.clone();
         async move {
             let Some(generation) = generation else {
@@ -616,6 +623,9 @@ impl Store {
                     .map_err(|_| "state store unavailable")?
                     .allows(generation)
                 {
+                    return Ok(());
+                }
+                if staged_seq.load(std::sync::atomic::Ordering::Acquire) != seq {
                     return Ok(());
                 }
                 if staged
@@ -634,12 +644,26 @@ impl Store {
     pub async fn save(&self, bytes: Vec<u8>) -> Result<()> {
         self.start_save(bytes).await
     }
+    pub fn stage_pending(&self) {
+        self.staged_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        if let Ok(mut staged) = self.staged.lock() {
+            *staged = None;
+        }
+    }
     pub fn stage(&self, bytes: &[u8], _: &[(String, String)]) {
         if let Ok(mut staged) = self.staged.lock() {
             if bytes.is_empty() {
-                *staged = None;
-            } else if self.gate.lock().is_ok_and(|g| g.admit().is_some()) {
+                if staged.take().is_some() {
+                    self.staged_seq
+                        .fetch_add(1, std::sync::atomic::Ordering::Release);
+                }
+            } else if self.gate.lock().is_ok_and(|g| g.admit().is_some())
+                && staged.as_deref() != Some(bytes)
+            {
                 *staged = Some(bytes.to_vec());
+                self.staged_seq
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
             }
         }
     }

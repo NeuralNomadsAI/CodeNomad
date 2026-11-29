@@ -23,6 +23,7 @@ pub(super) struct Navigation {
     pub(super) active: Option<String>,
     pub(super) active_version: Option<u64>,
     active_index: Option<(u64, usize)>,
+    reading_line_due: Option<f64>,
     locked: bool,
     pub(super) last: super::view::Scroll,
     browse: bool,
@@ -458,6 +459,8 @@ pub(super) fn apply_alignment(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+const READING_LINE_SETTLE: f64 = 0.08;
+
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let same_frame_wheel = {
         let t = owner(s);
@@ -474,7 +477,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         same_frame
     };
-    let (_, moved) = gesture(s);
+    let (transcript_moved, moved) = gesture(s);
     let mut halted = false;
     {
         let t = owner(s);
@@ -498,13 +501,33 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let aligned = apply_alignment(s, tx);
     let rail_mounted = super::demanded(s) && !s.transcript_display.timeline.markers.is_empty();
     if !rail_mounted {
+        owner(s).jump.reading_line_due = None;
         return moved || halted || aligned;
     }
     let bounds = s.tool_diff_preferences.history_bounds.get();
+    let now = tx.clock();
     let t = owner(s);
+    let active_scroll = transcript_moved
+        && matches!(
+            t.scroll.get().viewport.source,
+            rune_theme_codenomad::timeline::ScrollSource::Direct
+                | rune_theme_codenomad::timeline::ScrollSource::Momentum
+        );
     let active_changed = if t.jump.locked || t.jump.flight.is_some() {
+        t.jump.reading_line_due = None;
+        false
+    } else if active_scroll {
+        let due = now + READING_LINE_SETTLE;
+        t.jump.reading_line_due = Some(due);
+        tx.wake_at(due);
+        false
+    } else if let Some(due) = t.jump.reading_line_due
+        && now < due
+    {
+        tx.wake_at(due);
         false
     } else {
+        t.jump.reading_line_due = None;
         let next = t.reading_line.first(bounds);
         if next != t.jump.requested_active || t.jump.active_version != Some(t.version) {
             t.jump.requested_active = next;

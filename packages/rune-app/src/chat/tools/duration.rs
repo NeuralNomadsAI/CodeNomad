@@ -94,11 +94,11 @@ fn online(phase: &Phase) -> bool {
 }
 
 impl Clock {
-    pub(super) fn epoch(&self) -> u64 {
+    pub(in crate::chat) fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    pub(super) fn generation(&self) -> u64 {
+    pub(in crate::chat) fn generation(&self) -> u64 {
         self.generation
     }
 

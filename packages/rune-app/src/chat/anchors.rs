@@ -224,6 +224,7 @@ pub(super) fn reasoning_changed(
         ReasoningEvent::End { .. } => true,
         ReasoningEvent::Delta { ordinal, text } if !text.trim().is_empty() => rows
             .iter()
+            .rev()
             .find(|row| row.id == id)
             .and_then(|row| {
                 row.parts.iter().rev().find_map(|part| match part {
