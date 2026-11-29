@@ -1,0 +1,931 @@
+//! Preferences -> Servers (`PR1`), matching Solid `ServersSettingsSection` + `ServerAddField` + `ServerEditor`.
+use super::preferences::{Owner, Preferences};
+use crate::{platform, strings::t};
+use codenomad_client::{
+    Receiver, bounded,
+    settings::servers::{
+        self, CodeNomadLink, RemoteServerProfile, ServerError, SshConfig, carries_credentials,
+        classify_link, display_name, link_default_name, new_server_id, valid_ssh_host,
+    },
+};
+use rune::{El, TextEdit, col, text};
+use rune_theme_codenomad::{
+    Space, TextRole,
+    layout::{self, Layout},
+    settings as chrome,
+};
+
+#[derive(Clone, Default)]
+struct ServerEditorDraft {
+    id: Option<String>,
+    name: TextEdit,
+    base_url: TextEdit,
+    ssh_host: TextEdit,
+    skip_tls_verify: bool,
+    error: Option<&'static str>,
+    url_help_open: bool,
+    ssh_help_open: bool,
+    tls_help_open: bool,
+    ssh_hosts: Vec<String>,
+}
+
+enum FlightResult {
+    Saved {
+        close_editor: bool,
+    },
+    InlineFailed {
+        error: ServerError,
+        tls_url: Option<String>,
+        server_name: Option<String>,
+    },
+    EditorFailed(ServerError),
+    RowDone(Result<(), ServerError>),
+}
+
+#[derive(Default)]
+pub(super) struct Servers {
+    add_input: TextEdit,
+    add_error: Option<&'static str>,
+    add_error_server: Option<String>,
+    tls_failed_for: Option<String>,
+    add_skip_tls: bool,
+    row_error: Option<&'static str>,
+    busy: bool,
+    connecting_id: Option<String>,
+    editor_open: bool,
+    editor: ServerEditorDraft,
+    flight: Option<Receiver<FlightResult>>,
+    ssh_hosts_flight: Option<Receiver<Vec<String>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    fixture_manageable: bool,
+}
+
+impl Servers {
+    pub(super) fn dismiss_overlay(&mut self) -> bool {
+        if self.editor_open {
+            self.editor_open = false;
+            self.editor = ServerEditorDraft::default();
+            self.ssh_hosts_flight = None;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn close(&mut self) {
+        self.editor_open = false;
+        self.editor = ServerEditorDraft::default();
+        self.flight = None;
+        self.ssh_hosts_flight = None;
+        self.busy = false;
+        self.connecting_id = None;
+        self.add_input = TextEdit::default();
+        self.add_error = None;
+        self.add_error_server = None;
+        self.tls_failed_for = None;
+        self.add_skip_tls = false;
+        self.row_error = None;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fixture(&mut self) {
+        self.fixture_manageable = true;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fixture_enabled(&self) -> bool {
+        self.fixture_manageable
+    }
+
+    pub(super) fn poll(&mut self, prefs: &mut Preferences, active: bool) -> bool {
+        if !active {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(rx) = &self.ssh_hosts_flight {
+            match rx.try_recv() {
+                Ok(hosts) => {
+                    self.ssh_hosts_flight = None;
+                    if self.editor_open {
+                        self.editor.ssh_hosts = hosts;
+                    }
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Closed) => {
+                    self.ssh_hosts_flight = None;
+                }
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.flight {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.flight = None;
+                    self.busy = false;
+                    self.connecting_id = None;
+                    match result {
+                        FlightResult::Saved { close_editor } => {
+                            if close_editor {
+                                self.editor_open = false;
+                                self.editor = ServerEditorDraft::default();
+                            } else {
+                                self.add_input = TextEdit::default();
+                                self.add_error = None;
+                                self.add_error_server = None;
+                                self.tls_failed_for = None;
+                                self.add_skip_tls = false;
+                            }
+                            self.row_error = None;
+                            prefs.invalidate_from_sse(Owner::State);
+                        }
+                        FlightResult::InlineFailed {
+                            error,
+                            tls_url,
+                            server_name,
+                        } => {
+                            self.add_error = Some(error.error_key());
+                            self.add_error_server = server_name;
+                            self.tls_failed_for = tls_url;
+                            if self.tls_failed_for.is_none() {
+                                self.add_skip_tls = false;
+                            }
+                        }
+                        FlightResult::EditorFailed(error) => {
+                            if self.editor_open {
+                                self.editor.error = Some(error.error_key());
+                            } else {
+                                self.row_error = Some(error.error_key());
+                            }
+                        }
+                        FlightResult::RowDone(outcome) => {
+                            if let Err(err) = outcome {
+                                self.row_error = Some(err.error_key());
+                            } else {
+                                self.row_error = None;
+                                prefs.invalidate_from_sse(Owner::State);
+                            }
+                        }
+                    }
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Closed) => {
+                    self.flight = None;
+                    self.busy = false;
+                    self.connecting_id = None;
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
+        }
+        changed
+    }
+
+    fn open_editor(
+        &mut self,
+        initial: Option<&RemoteServerProfile>,
+        prefs: &Preferences,
+        wake: Option<rune::Waker>,
+    ) {
+        self.editor = match initial {
+            Some(profile) => ServerEditorDraft {
+                id: Some(profile.id.clone()),
+                name: TextEdit::new(&profile.name),
+                base_url: TextEdit::new(&profile.base_url),
+                ssh_host: TextEdit::new(profile.ssh.as_ref().map_or("", |ssh| ssh.host.as_str())),
+                skip_tls_verify: profile.skip_tls_verify,
+                ..ServerEditorDraft::default()
+            },
+            None => ServerEditorDraft::default(),
+        };
+        self.editor_open = true;
+        if let Some(backend) = prefs.backend.clone() {
+            let (tx, rx) = bounded(1);
+            self.ssh_hosts_flight = Some(rx);
+            platform::spawn(async move {
+                let hosts = servers::list_ssh_hosts(&backend).await;
+                let _ = tx.send(hosts).await;
+                if let Some(wake) = wake {
+                    wake();
+                }
+            });
+        }
+    }
+
+    fn submit_inline(
+        &mut self,
+        prefs: &Preferences,
+        secret_entry_allowed: bool,
+        wake: Option<rune::Waker>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let value = self.add_input.text.trim().to_owned();
+        if value.is_empty() {
+            return;
+        }
+        self.add_error = None;
+        self.add_error_server = None;
+        if carries_credentials(&value) {
+            self.add_input = TextEdit::default();
+            self.add_error = Some(ServerError::Credentials.error_key());
+            return;
+        }
+        let Some(link) = classify_link(&value) else {
+            self.add_error = Some(ServerError::Invalid.error_key());
+            return;
+        };
+        if matches!(link, CodeNomadLink::Pairing { .. }) && !secret_entry_allowed {
+            self.add_input = TextEdit::default();
+            self.add_error = Some(ServerError::SecretEntryForbidden.error_key());
+            return;
+        }
+        let Some(backend) = prefs.backend.clone() else {
+            self.add_error = Some(ServerError::Unreachable.error_key());
+            return;
+        };
+        let existing_list = prefs.remote_servers();
+        let (base_url, pairing_entry) = match link {
+            CodeNomadLink::Address { base_url } => (base_url, None),
+            CodeNomadLink::Pairing {
+                base_url,
+                entry_url,
+            } => (base_url, Some(entry_url)),
+        };
+        let existing = existing_list
+            .iter()
+            .find(|s| s.base_url == base_url && s.ssh.is_none())
+            .cloned();
+        let skip_tls_verify = if pairing_entry.is_some() {
+            false
+        } else if self.tls_failed_for.as_deref() == Some(base_url.as_str()) && self.add_skip_tls {
+            true
+        } else {
+            existing.as_ref().is_some_and(|s| s.skip_tls_verify)
+        };
+        if pairing_entry.is_some() {
+            self.add_input = TextEdit::default();
+        }
+        let Some(id) = existing
+            .as_ref()
+            .map(|s| s.id.clone())
+            .or_else(new_server_id)
+        else {
+            self.add_error = Some(ServerError::Save.error_key());
+            return;
+        };
+        let mut updated = existing_list;
+        let name = existing
+            .as_ref()
+            .map(|s| s.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| link_default_name(&base_url));
+        let (tx, rx) = bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        platform::spawn(async move {
+            let result = async {
+                let normalized = match servers::probe(&backend, &base_url, skip_tls_verify).await {
+                    Ok(url) => url,
+                    Err(err) => {
+                        return FlightResult::InlineFailed {
+                            error: err,
+                            tls_url: (err == ServerError::TlsError && pairing_entry.is_none())
+                                .then_some(base_url.clone()),
+                            server_name: pairing_entry
+                                .as_ref()
+                                .map(|_| link_default_name(&base_url)),
+                        };
+                    }
+                };
+                let profile = RemoteServerProfile {
+                    id: id.clone(),
+                    name,
+                    base_url: normalized.clone(),
+                    skip_tls_verify,
+                    ssh: None,
+                };
+                if let Some(slot) = updated.iter_mut().find(|s| s.id == profile.id) {
+                    *slot = profile;
+                } else {
+                    updated.push(profile);
+                }
+                if let Err(err) = servers::save_profiles(&backend, &updated).await {
+                    return FlightResult::InlineFailed {
+                        error: err,
+                        tls_url: None,
+                        server_name: None,
+                    };
+                }
+                if let Some(entry_url) = pairing_entry.as_deref()
+                    && let Err(err) = servers::connect(&backend, &id, Some(entry_url)).await
+                {
+                    return FlightResult::InlineFailed {
+                        error: err,
+                        tls_url: None,
+                        server_name: Some(link_default_name(&normalized)),
+                    };
+                }
+                FlightResult::Saved {
+                    close_editor: false,
+                }
+            }
+            .await;
+            let _ = tx.send(result).await;
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    fn submit_editor(
+        &mut self,
+        prefs: &Preferences,
+        secret_entry_allowed: bool,
+        wake: Option<rune::Waker>,
+    ) {
+        if self.busy || !self.editor_open {
+            return;
+        }
+        let editor = &mut self.editor;
+        let raw_url = editor.base_url.text.trim().to_owned();
+        if raw_url.is_empty() {
+            editor.error = Some(ServerError::Required.error_key());
+            return;
+        }
+        if carries_credentials(&raw_url) {
+            editor.base_url = TextEdit::default();
+            editor.error = Some(ServerError::Credentials.error_key());
+            return;
+        }
+        let Some(link) = classify_link(&raw_url) else {
+            editor.error = Some(ServerError::Invalid.error_key());
+            return;
+        };
+        if matches!(link, CodeNomadLink::Pairing { .. }) && !secret_entry_allowed {
+            editor.base_url = TextEdit::default();
+            editor.error = Some(ServerError::SecretEntryForbidden.error_key());
+            return;
+        }
+        let ssh_trimmed = editor.ssh_host.text.trim().to_owned();
+        let ssh = if ssh_trimmed.is_empty() {
+            None
+        } else if valid_ssh_host(&ssh_trimmed) {
+            Some(SshConfig { host: ssh_trimmed })
+        } else {
+            editor.error = Some(ServerError::Invalid.error_key());
+            return;
+        };
+        let Some(backend) = prefs.backend.clone() else {
+            editor.error = Some(ServerError::Unreachable.error_key());
+            return;
+        };
+        let (base_url, pairing_entry) = match link {
+            CodeNomadLink::Address { base_url } => (base_url, None),
+            CodeNomadLink::Pairing {
+                base_url,
+                entry_url,
+            } => (base_url, Some(entry_url)),
+        };
+        let skip_tls_verify = if pairing_entry.is_some() {
+            false
+        } else {
+            editor.skip_tls_verify
+        };
+        let existing_list = prefs.remote_servers();
+        let saved = match &editor.id {
+            Some(id) => existing_list.iter().find(|s| &s.id == id).cloned(),
+            None => existing_list
+                .iter()
+                .find(|s| {
+                    s.base_url == base_url
+                        && s.ssh.as_ref().map(|x| x.host.as_str())
+                            == ssh.as_ref().map(|x| x.host.as_str())
+                })
+                .cloned(),
+        };
+        let Some(id) = saved
+            .as_ref()
+            .map(|s| s.id.clone())
+            .or_else(|| editor.id.clone())
+            .or_else(new_server_id)
+        else {
+            editor.error = Some(ServerError::Save.error_key());
+            return;
+        };
+        let name_trimmed = editor.name.text.trim().to_owned();
+        let name = if !name_trimmed.is_empty() {
+            name_trimmed
+        } else if editor.id.is_none()
+            && let Some(prev) = &saved
+            && !prev.name.trim().is_empty()
+        {
+            prev.name.clone()
+        } else {
+            link_default_name(&base_url)
+        };
+        let needs_probe = ssh.is_none()
+            && (saved.is_none()
+                || pairing_entry.is_some()
+                || saved.as_ref().is_some_and(|prev| {
+                    prev.base_url != base_url
+                        || prev.skip_tls_verify != skip_tls_verify
+                        || prev.ssh.is_some()
+                }));
+        if pairing_entry.is_some() {
+            editor.base_url = TextEdit::default();
+        }
+        editor.error = None;
+        let mut updated = existing_list;
+        let (tx, rx) = bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        platform::spawn(async move {
+            let result = async {
+                let normalized = if needs_probe {
+                    match servers::probe(&backend, &base_url, skip_tls_verify).await {
+                        Ok(url) => url,
+                        Err(err) => return FlightResult::EditorFailed(err),
+                    }
+                } else {
+                    base_url
+                };
+                let profile = RemoteServerProfile {
+                    id: id.clone(),
+                    name,
+                    base_url: normalized,
+                    skip_tls_verify,
+                    ssh,
+                };
+                if let Some(slot) = updated.iter_mut().find(|s| s.id == profile.id) {
+                    *slot = profile;
+                } else {
+                    updated.push(profile);
+                }
+                if let Err(err) = servers::save_profiles(&backend, &updated).await {
+                    return FlightResult::EditorFailed(err);
+                }
+                if let Some(entry_url) = pairing_entry.as_deref()
+                    && let Err(err) = servers::connect(&backend, &id, Some(entry_url)).await
+                {
+                    return FlightResult::EditorFailed(err);
+                }
+                FlightResult::Saved { close_editor: true }
+            }
+            .await;
+            let _ = tx.send(result).await;
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    fn remove_server(
+        &mut self,
+        profile: RemoteServerProfile,
+        prefs: &Preferences,
+        wake: Option<rune::Waker>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(backend) = prefs.backend.clone() else {
+            self.row_error = Some(ServerError::Save.error_key());
+            return;
+        };
+        let mut remaining = prefs.remote_servers();
+        remaining.retain(|s| s.id != profile.id);
+        self.row_error = None;
+        let (tx, rx) = bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        platform::spawn(async move {
+            let outcome = async {
+                let _ = servers::forget(&backend, &profile.id).await;
+                servers::save_profiles(&backend, &remaining)
+                    .await
+                    .map(|_| ())
+            }
+            .await;
+            let _ = tx.send(FlightResult::RowDone(outcome)).await;
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    fn connect_server(
+        &mut self,
+        profile: RemoteServerProfile,
+        prefs: &Preferences,
+        wake: Option<rune::Waker>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(backend) = prefs.backend.clone() else {
+            self.row_error = Some(ServerError::Unreachable.error_key());
+            return;
+        };
+        self.row_error = None;
+        self.connecting_id = Some(profile.id.clone());
+        let (tx, rx) = bounded(1);
+        self.flight = Some(rx);
+        self.busy = true;
+        platform::spawn(async move {
+            let outcome = servers::connect(&backend, &profile.id, None).await;
+            let _ = tx.send(FlightResult::RowDone(outcome)).await;
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn view<S: 'static>(
+        &self,
+        shared: &std::rc::Rc<std::cell::RefCell<Preferences>>,
+        usable: bool,
+        manageable: bool,
+        secret_entry_allowed: bool,
+        interactive: bool,
+        layers: &mut Vec<El>,
+        access: fn(&mut S) -> &mut Self,
+    ) -> El {
+        #[cfg(any(test, feature = "test-support"))]
+        let manageable = manageable || self.fixture_manageable;
+        #[cfg(any(test, feature = "test-support"))]
+        let usable = usable || self.fixture_manageable;
+        if !usable {
+            return col().full_width();
+        }
+        let prefs = shared.borrow();
+        let wake = prefs.window_wake.clone();
+        let list = prefs.remote_servers();
+        drop(prefs);
+
+        let mut content = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(chrome::heading_with_icon(
+                "server",
+                t("folderSelection.servers.title"),
+            ));
+
+        if manageable {
+            let add_shared = shared.clone();
+            let add_wake = wake.clone();
+            let ssh_shared = shared.clone();
+            let ssh_wake = wake.clone();
+            let can_submit = interactive && !self.busy && !self.add_input.text.trim().is_empty();
+            let mut add_bar = chrome::input_with_actions(
+                chrome::text_field(
+                    &self.add_input,
+                    "servers-add-input",
+                    t("folderSelection.browseMenu.addField"),
+                    t("folderSelection.browseMenu.addField"),
+                    true,
+                    !interactive || self.busy,
+                    move |s: &mut S| &mut access(s).add_input,
+                ),
+                [
+                    chrome::server_action_icon_button(
+                        "plus",
+                        t("folderSelection.browseMenu.add"),
+                        !can_submit,
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            let prefs = add_shared.borrow();
+                            access(s).submit_inline(&prefs, secret_entry_allowed, add_wake.clone());
+                        },
+                    )
+                    .key("servers-add-submit"),
+                    chrome::server_action_icon_button(
+                        "terminal",
+                        t("settings.servers.addSsh"),
+                        !interactive || self.busy,
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            let prefs = ssh_shared.borrow();
+                            access(s).open_editor(None, &prefs, ssh_wake.clone());
+                        },
+                    )
+                    .key("servers-add-ssh"),
+                ],
+            );
+
+            let enter_shared = shared.clone();
+            let enter_wake = wake.clone();
+            add_bar = add_bar.on_key(move |s: &mut S, event, tx| {
+                if interactive
+                    && event.mods == rune::Mods::default()
+                    && event.key == rune::Key::Enter
+                    && !tx.key_repeat()
+                    && tx.focused() == Some("servers-add-input")
+                {
+                    let prefs = enter_shared.borrow();
+                    access(s).submit_inline(&prefs, secret_entry_allowed, enter_wake.clone());
+                    return true;
+                }
+                false
+            });
+            content = content.child(add_bar);
+
+            if let Some(err_key) = self.add_error {
+                let message = match &self.add_error_server {
+                    Some(name) if err_key != "remoteBrowse.pairAgain" => {
+                        format!("{name} · {}", t(err_key).replace("{name}", name))
+                    }
+                    Some(name) => t(err_key).replace("{name}", name),
+                    None => t(err_key).to_owned(),
+                };
+                content = content.child(chrome::palette::save_error(&message));
+            }
+            if self.tls_failed_for.is_some() {
+                content = content.child(chrome::checkbox_leading(
+                    t("folderSelection.browseMenu.skipTls"),
+                    self.add_skip_tls,
+                    !interactive || self.busy,
+                    move |s: &mut S| {
+                        if !interactive {
+                            return;
+                        }
+                        let servers = access(s);
+                        servers.add_skip_tls = !servers.add_skip_tls;
+                    },
+                ));
+            }
+        }
+
+        if let Some(err_key) = self.row_error {
+            content = content.child(chrome::palette::save_error(t(err_key)));
+        }
+
+        if list.is_empty() {
+            content = content.child(chrome::empty_box(t("folderSelection.servers.empty.title")));
+        } else {
+            let mut rows = Vec::with_capacity(list.len());
+            for server in &list {
+                let title = display_name(server, &list);
+                let open_label = format!("{}: {title}", t("settings.servers.open"));
+                let open_profile = server.clone();
+                let open_shared = shared.clone();
+                let open_wake = wake.clone();
+                let mut actions = vec![
+                    chrome::server_action_icon_button(
+                        "external-link",
+                        &open_label,
+                        !interactive
+                            || self.busy
+                            || self.connecting_id.as_deref() == Some(server.id.as_str()),
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            let prefs = open_shared.borrow();
+                            access(s).connect_server(
+                                open_profile.clone(),
+                                &prefs,
+                                open_wake.clone(),
+                            );
+                        },
+                    )
+                    .key(format!("server-open-{}", server.id)),
+                ];
+                if manageable {
+                    let edit_label =
+                        format!("{}: {title}", t("folderSelection.remoteProject.edit"));
+                    let edit_profile = server.clone();
+                    let edit_shared = shared.clone();
+                    let edit_wake = wake.clone();
+                    actions.push(
+                        chrome::server_action_icon_button(
+                            "pencil",
+                            &edit_label,
+                            !interactive || self.busy,
+                            move |s: &mut S| {
+                                if !interactive {
+                                    return;
+                                }
+                                let prefs = edit_shared.borrow();
+                                access(s).open_editor(
+                                    Some(&edit_profile),
+                                    &prefs,
+                                    edit_wake.clone(),
+                                );
+                            },
+                        )
+                        .key(format!("server-edit-{}", server.id)),
+                    );
+                    let remove_label = format!("{}: {title}", t("folderSelection.servers.remove"));
+                    let remove_profile = server.clone();
+                    let remove_shared = shared.clone();
+                    let remove_wake = wake.clone();
+                    actions.push(
+                        chrome::server_action_icon_button(
+                            "trash-2",
+                            &remove_label,
+                            !interactive || self.busy,
+                            move |s: &mut S| {
+                                if !interactive {
+                                    return;
+                                }
+                                let prefs = remove_shared.borrow();
+                                access(s).remove_server(
+                                    remove_profile.clone(),
+                                    &prefs,
+                                    remove_wake.clone(),
+                                );
+                            },
+                        )
+                        .key(format!("server-remove-{}", server.id)),
+                    );
+                }
+                rows.push(chrome::server_row(
+                    format!("remote-server-{}", server.id),
+                    &title,
+                    &server.base_url,
+                    server.ssh.as_ref().map(|ssh| ssh.host.as_str()),
+                    actions,
+                ));
+            }
+            content = content.child(chrome::divided_rows(rows));
+        }
+
+        if self.editor_open {
+            let editor = &self.editor;
+            let dialog_title = t(if editor.id.is_some() {
+                "folderSelection.remoteProject.edit"
+            } else {
+                "folderSelection.browseMenu.add"
+            });
+            let save_shared = shared.clone();
+            let save_wake = wake.clone();
+            let mut body = col()
+                .full_width()
+                .separate(Space::Sm)
+                .child(
+                    col()
+                        .full_width()
+                        .separate(Space::Xxs)
+                        .child(chrome::label_with_info(
+                            text(t("settings.servers.dialog.url")).text_role(TextRole::Label),
+                            chrome::info_tip(
+                                t("settings.servers.dialog.url"),
+                                t("folderSelection.servers.dialog.urlHint"),
+                                editor.url_help_open,
+                                move |s: &mut S| {
+                                    if !interactive {
+                                        return;
+                                    }
+                                    let e = &mut access(s).editor;
+                                    e.url_help_open = !e.url_help_open;
+                                },
+                            ),
+                        ))
+                        .child(chrome::text_field(
+                            &editor.base_url,
+                            "server-editor-url",
+                            t("settings.servers.dialog.url"),
+                            t("folderSelection.servers.dialog.urlPlaceholder"),
+                            true,
+                            !interactive || self.busy,
+                            move |s: &mut S| &mut access(s).editor.base_url,
+                        )),
+                )
+                .child(
+                    col()
+                        .full_width()
+                        .separate(Space::Xxs)
+                        .child(text(t("settings.servers.dialog.name")).text_role(TextRole::Label))
+                        .child(chrome::text_field(
+                            &editor.name,
+                            "server-editor-name",
+                            t("settings.servers.dialog.name"),
+                            t("folderSelection.servers.dialog.namePlaceholder"),
+                            false,
+                            !interactive || self.busy,
+                            move |s: &mut S| &mut access(s).editor.name,
+                        )),
+                )
+                .child(
+                    col()
+                        .full_width()
+                        .separate(Space::Xxs)
+                        .child(chrome::label_with_info(
+                            text(t("folderSelection.servers.dialog.sshHost"))
+                                .text_role(TextRole::Label),
+                            chrome::info_tip(
+                                t("folderSelection.servers.dialog.sshHost"),
+                                t("folderSelection.servers.dialog.sshHint"),
+                                editor.ssh_help_open,
+                                move |s: &mut S| {
+                                    if !interactive {
+                                        return;
+                                    }
+                                    let e = &mut access(s).editor;
+                                    e.ssh_help_open = !e.ssh_help_open;
+                                },
+                            ),
+                        ))
+                        .child(chrome::text_field(
+                            &editor.ssh_host,
+                            "server-editor-ssh",
+                            t("folderSelection.servers.dialog.sshHost"),
+                            t("folderSelection.servers.dialog.sshHost"),
+                            true,
+                            !interactive || self.busy,
+                            move |s: &mut S| &mut access(s).editor.ssh_host,
+                        )),
+                )
+                .child(chrome::label_with_info(
+                    chrome::checkbox_leading(
+                        t("folderSelection.browseMenu.skipTls"),
+                        editor.skip_tls_verify,
+                        !interactive || self.busy,
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            let e = &mut access(s).editor;
+                            e.skip_tls_verify = !e.skip_tls_verify;
+                            e.error = None;
+                        },
+                    ),
+                    chrome::info_tip(
+                        t("folderSelection.browseMenu.skipTls"),
+                        t("settings.servers.dialog.skipTls"),
+                        editor.tls_help_open,
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            let e = &mut access(s).editor;
+                            e.tls_help_open = !e.tls_help_open;
+                        },
+                    ),
+                ));
+            if let Some(err_key) = editor.error {
+                body = body.child(chrome::palette::save_error(t(err_key)));
+            }
+            body = body.child(
+                chrome::trailing_action_row()
+                    .child(chrome::secondary_action(
+                        t("folderSelection.servers.dialog.cancel"),
+                        !interactive,
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            access(s).dismiss_overlay();
+                        },
+                    ))
+                    .child(chrome::secondary_action(
+                        t("folderSelection.servers.dialog.save"),
+                        !interactive || self.busy,
+                        move |s: &mut S| {
+                            if !interactive {
+                                return;
+                            }
+                            let prefs = save_shared.borrow();
+                            access(s).submit_editor(
+                                &prefs,
+                                secret_entry_allowed,
+                                save_wake.clone(),
+                            );
+                        },
+                    )),
+            );
+            let close_btn = layout::button_tx(
+                t("settings.providers.actions.close"),
+                !interactive,
+                move |s: &mut S, _| {
+                    if !interactive {
+                        return;
+                    }
+                    access(s).dismiss_overlay();
+                },
+            )
+            .label(t("settings.providers.actions.close"))
+            .key("server-editor-close");
+            layers.push(chrome::modal_dialog(
+                "server-editor-dialog",
+                dialog_title,
+                close_btn,
+                body,
+                Some("servers-add-ssh"),
+                move |s: &mut S, _| {
+                    if !interactive {
+                        return;
+                    }
+                    access(s).dismiss_overlay();
+                },
+            ));
+        }
+
+        chrome::card(content)
+    }
+}

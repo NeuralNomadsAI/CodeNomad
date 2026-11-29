@@ -61,7 +61,8 @@ pub(super) struct Window {
     pub(super) providers: providers::Catalog,
     missions: super::missions::Missions,
     speech: super::speech::Speech,
-    integrations: super::integrations::Panel,
+    servers: super::servers::Servers,
+    data_profiles: super::data_profiles::DataProfiles,
     stats: super::stats::Dashboard,
     remote: remote::Remote,
     info: info::Info,
@@ -334,8 +335,8 @@ impl Window {
             self.speech.close();
             prefs.show_speech(false);
         }
-        if self.section != Section::Integrations {
-            self.integrations.suspend();
+        if self.section != Section::Servers {
+            self.servers.close();
         }
         if self.section != Section::Remote {
             self.remote.close();
@@ -345,8 +346,20 @@ impl Window {
         }
     }
 
+    fn servers_usable(&self, prefs: &Preferences) -> bool {
+        if !prefs.multi_backend() {
+            return false;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if self.servers.fixture_enabled() {
+            return true;
+        }
+        self.host_support.servers_usable(prefs)
+    }
+
     fn can_open_section(&self, prefs: &Preferences, section: Section) -> bool {
         match section {
+            Section::Servers => self.servers_usable(prefs),
             Section::Stats => super::stats::supported(prefs),
             Section::ConfigFiles => {
                 self.host_support.config_files(prefs)
@@ -383,7 +396,7 @@ impl Window {
         self.missions.close();
         self.speech.close();
         self.providers.suspend();
-        self.integrations.suspend();
+        self.servers.close();
         if self.config_files.dirty() {
             self.confirm_close = Some(CloseConfirm::ConfigFiles);
         } else if self.general.dirty() {
@@ -462,7 +475,7 @@ impl Window {
         self.missions.close();
         self.speech.close();
         self.providers.suspend();
-        self.integrations.suspend();
+        self.servers.close();
         {
             let mut prefs = self.shared.borrow_mut();
             prefs.set_palette_preview(None);
@@ -498,6 +511,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let nav_items: Vec<_> = Section::ORDER
             .into_iter()
             .filter(|&item| match item {
+                Section::Servers => s.can_open_section(&prefs, Section::Servers),
                 Section::Stats => super::stats::supported(&prefs),
                 Section::ConfigFiles => s.can_open_section(&prefs, Section::ConfigFiles),
                 _ => true,
@@ -667,17 +681,18 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             },
                         ),
                     ),
-                    Section::Integrations => (
-                        "integrations",
-                        super::integrations::view(
-                            &s.integrations,
+                    Section::Servers => (
+                        "servers",
+                        s.servers.view(
+                            &s.shared,
+                            s.servers_usable(&prefs),
+                            s.host_support.servers_manageable(&prefs),
+                            s.host_support.secret_entry_allowed(&prefs),
+                            s.section == Section::Servers
+                                && !s.closing
+                                && s.confirm_close.is_none(),
                             &mut layers,
-                            |s: &mut Window| {
-                                (s.section == Section::Integrations
-                                    && !s.closing
-                                    && s.confirm_close.is_none())
-                                .then_some(&mut s.integrations)
-                            },
+                            |s: &mut Window| &mut s.servers,
                         ),
                     ),
                     Section::Stats => (

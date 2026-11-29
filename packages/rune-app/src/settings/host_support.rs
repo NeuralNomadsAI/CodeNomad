@@ -7,6 +7,9 @@ use std::sync::atomic::Ordering;
 struct Capabilities {
     local: bool,
     config_files: bool,
+    servers_usable: bool,
+    servers_manageable: bool,
+    secret_entry_allowed: bool,
 }
 
 #[derive(Default)]
@@ -56,11 +59,28 @@ impl HostSupport {
                     if let Some(meta) =
                         platform::reads::cancellable(&cancelled, metadata(&backend)).await
                     {
-                        let caps = meta.ok().map(|meta| Capabilities {
-                            local: meta["localRequest"] == true,
-                            config_files: meta["capabilities"].as_array().is_some_and(|items| {
-                                items.iter().any(|capability| capability == "config-files")
-                            }),
+                        let caps = meta.ok().map(|meta| {
+                            let local = meta["localRequest"] == true;
+                            Capabilities {
+                                local,
+                                config_files: meta["capabilities"].as_array().is_some_and(
+                                    |items| {
+                                        items.iter().any(|capability| capability == "config-files")
+                                    },
+                                ),
+                                servers_usable: meta
+                                    .get("serversUsable")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(local),
+                                servers_manageable: meta
+                                    .get("serversManageable")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(local),
+                                secret_entry_allowed: meta
+                                    .get("secretEntryAllowed")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(local),
+                            }
                         });
                         if out.try_send(caps).is_ok() {
                             wake();
@@ -137,5 +157,17 @@ impl HostSupport {
 
     pub fn config_files_unsupported(&self, prefs: &Preferences) -> bool {
         self.current(prefs) && self.loaded && !self.capabilities.config_files
+    }
+
+    pub fn servers_usable(&self, prefs: &Preferences) -> bool {
+        self.current(prefs) && self.loaded && self.capabilities.servers_usable
+    }
+
+    pub fn servers_manageable(&self, prefs: &Preferences) -> bool {
+        self.servers_usable(prefs) && self.capabilities.servers_manageable
+    }
+
+    pub fn secret_entry_allowed(&self, prefs: &Preferences) -> bool {
+        self.servers_usable(prefs) && self.capabilities.secret_entry_allowed
     }
 }

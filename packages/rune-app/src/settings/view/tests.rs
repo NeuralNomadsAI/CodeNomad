@@ -1,6 +1,7 @@
 use super::*;
 mod mobile_responsive;
 mod palettes_startup;
+mod real_bench_pr1_pr5;
 use rune::{Env, Runtime};
 use serde_json::Value;
 

@@ -2,6 +2,8 @@
 pub(crate) mod collation;
 mod connection;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod data_profiles;
+#[cfg(not(target_arch = "wasm32"))]
 mod device_file;
 pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
@@ -369,16 +371,10 @@ pub fn preferences_window<S: 'static>(
         .state(state)
         .on_close(close)
         .on_focus(focus);
-    #[cfg(target_os = "windows")]
-    return preferences_placement::open(spec, owner);
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = owner;
-        rune::open_window(spec)
-    }
+    preferences_placement::open(spec, owner)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod preferences_placement;
 
 #[cfg(not(target_arch = "wasm32"))]

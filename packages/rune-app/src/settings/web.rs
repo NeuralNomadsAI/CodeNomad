@@ -39,7 +39,7 @@ pub(super) struct Panel {
     catalog: Catalog,
     missions: super::missions::Missions,
     speech: super::speech::Speech,
-    integrations: super::integrations::Panel,
+    servers: super::servers::Servers,
     scope: super::host_support::HostSupport,
     config_files: super::config_files::Editor,
     environment: super::advanced::environment::Editor,
@@ -151,14 +151,18 @@ impl Panel {
         } else {
             self.catalog.cancel_on_hide()
         };
-        let integrations_changed = self.integrations.poll(
-            target,
-            self.shown && paired && self.section == Section::Integrations,
-            wake,
-            now,
-            tx,
-        );
-        stats_changed | providers_changed | integrations_changed | leave
+        let leave_servers =
+            self.section == Section::Servers && !self.can_open_section(prefs, Section::Servers);
+        if leave_servers {
+            self.servers.close();
+            self.section = Section::General;
+            prefs.memory.show(self.shown && paired);
+        }
+        let servers_changed = self.servers.poll(
+            prefs,
+            self.shown && paired && self.section == Section::Servers,
+        ) | leave_servers;
+        stats_changed | providers_changed | servers_changed | leave
     }
 
     pub fn shown(&self) -> bool {
@@ -329,6 +333,7 @@ impl Panel {
 
     fn can_open_section(&self, prefs: &Preferences, section: Section) -> bool {
         match section {
+            Section::Servers => prefs.multi_backend() && self.scope.servers_usable(prefs),
             Section::Stats => super::stats::supported(prefs),
             Section::OpenCode | Section::Remote => {
                 self.local(prefs)
@@ -484,7 +489,7 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.notification_info = None;
     panel.behavior.close();
     panel.catalog.suspend();
-    panel.integrations.suspend();
+    panel.servers.close();
     panel.stats.suspend();
     prefs.hide_opencode();
     prefs.show_environment(false);
@@ -556,7 +561,9 @@ pub(super) fn view(
     let sections: Vec<_> = Section::ORDER
         .into_iter()
         .filter(|section| match section {
-            Section::OpenCode | Section::Remote => panel.can_open_section(prefs, *section),
+            Section::OpenCode | Section::Remote | Section::Servers => {
+                panel.can_open_section(prefs, *section)
+            }
             Section::ConfigFiles => panel.can_open_section(prefs, Section::ConfigFiles),
             Section::Stats => super::stats::supported(prefs),
             _ => true,
@@ -602,6 +609,7 @@ pub(super) fn view(
                 .child(super::memory::view(
                     prefs,
                     &panel.memory_help,
+                    &mut layers,
                     |s: &mut State, desired| {
                         super::memory::action(&mut s.settings.shared.borrow_mut(), desired)
                     },
@@ -622,6 +630,7 @@ pub(super) fn view(
                     |s: &mut State| {
                         s.settings.web.general.startup_help = !s.settings.web.general.startup_help;
                     },
+                    None,
                 ))
                 .child(panel.behavior.view(
                     &s.settings.shared,
@@ -637,14 +646,17 @@ pub(super) fn view(
                 &mut s.settings.web.catalog
             })
         }
-        Section::Integrations => {
-            super::integrations::view(&panel.integrations, &mut layers, |s: &mut State| {
-                let paired = !crate::platform::pairing::required(s);
-                let panel = &mut s.settings.web;
-                (paired && panel.shown && panel.section == Section::Integrations)
-                    .then_some(&mut panel.integrations)
-            })
-        }
+        Section::Servers => panel.servers.view(
+            &s.settings.shared,
+            prefs.multi_backend() && panel.scope.servers_usable(prefs),
+            panel.scope.servers_manageable(prefs),
+            panel.scope.secret_entry_allowed(prefs),
+            !crate::platform::pairing::required(s)
+                && panel.shown
+                && panel.section == Section::Servers,
+            &mut layers,
+            |s: &mut State| &mut s.settings.web.servers,
+        ),
         Section::Conversation => col()
             .full_width()
             .separate(Space::Sm)
@@ -1133,10 +1145,14 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
         panel.memory_editor.dismiss();
         return true;
     }
+    if panel.section == Section::General && s.settings.shared.borrow_mut().memory.dismiss_overlay()
+    {
+        return true;
+    }
     if panel.section == Section::Missions && panel.missions.cancel_confirm() {
         return true;
     }
-    if panel.section == Section::Integrations && panel.integrations.dismiss_overlay() {
+    if panel.section == Section::Servers && panel.servers.dismiss_overlay() {
         return true;
     }
     if panel.section == Section::Voice && panel.speech.cancel_overlays() {
@@ -1183,8 +1199,8 @@ fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Sectio
         panel.speech.close();
         prefs.show_speech(false);
     }
-    if panel.section != Section::Integrations {
-        panel.integrations.suspend();
+    if panel.section != Section::Servers {
+        panel.servers.close();
     }
     if panel.section != Section::Remote {
         panel.remote.close();

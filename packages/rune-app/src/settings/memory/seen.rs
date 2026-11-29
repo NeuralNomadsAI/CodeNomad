@@ -68,6 +68,13 @@ impl Seen {
             None
         }
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_baseline(&mut self, server: &str, scope_key: &str, baseline: i64) {
+        let key = format!("{server}~{scope_key}");
+        self.scopes.insert(key.clone(), (baseline, baseline));
+        self.remembered.insert(key, baseline);
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

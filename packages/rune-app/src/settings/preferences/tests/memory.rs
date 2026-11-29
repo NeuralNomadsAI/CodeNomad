@@ -44,9 +44,11 @@ fn failed_memory_reads_keep_the_last_confirmed_switch_value() {
     fn view(prefs: &Preferences, _: &mut rune::Cx<Preferences>) -> rune::El {
         let help = crate::settings::ExternalLink::default();
         crate::strings::with_locale("en", || {
+            let mut layers = Vec::new();
             crate::settings::memory::view::<Preferences>(
                 prefs,
                 &help,
+                &mut layers,
                 |_, _| {},
                 |_| None,
                 |_, _| {},

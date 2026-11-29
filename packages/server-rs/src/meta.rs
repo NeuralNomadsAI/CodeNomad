@@ -38,7 +38,10 @@ async fn read(State(app): State<Shared>, channel: Option<Extension<tls::Channel>
     }
     if channel.is_some() {
         // SideCar content stays host-only: the direct HTTPS opt-in is not served here.
+        let multi = crate::previews::backend::enabled(&app);
         (meta["localRequest"], meta["sidecarsAllowed"]) = (json!(false), json!(false));
+        (meta["serversUsable"], meta["serversManageable"], meta["secretEntryAllowed"]) =
+            (json!(multi), json!(false), json!(multi));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
         }
@@ -81,7 +84,7 @@ pub fn document(
         "localUrl": format!("http://127.0.0.1:{port}"), "localPort": port, "host": "127.0.0.1",
         "listeningMode": "local", "hostLabel": "127.0.0.1", "eventsUrl": "/api/events", "workspaceRoot": root,
         "addresses": [], "localRequest": true, "sidecarsAllowed": true,
-        "serversUsable": false, "serversManageable": false, "secretEntryAllowed": false,
+        "serversUsable": true, "serversManageable": true, "secretEntryAllowed": true,
         "system": { "platform": if cfg!(windows) { "win32" } else { std::env::consts::OS },
             "arch": if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH } },
         "serverVersion": config::VERSION, "ui": ui
@@ -303,5 +306,15 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_meta_advertises_servers_capabilities_for_local_ui() {
+        let root = std::env::temp_dir();
+        let doc = document(Some(Uuid::new_v4()), 9899, &root, None, json!({})).unwrap();
+        assert_eq!(doc["localRequest"], json!(true));
+        assert_eq!(doc["serversUsable"], json!(true));
+        assert_eq!(doc["serversManageable"], json!(true));
+        assert_eq!(doc["secretEntryAllowed"], json!(true));
     }
 }

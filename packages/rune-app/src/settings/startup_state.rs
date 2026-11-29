@@ -3,7 +3,7 @@ use super::Preferences;
 use crate::{history::Result, platform, platform::storage::ClearOutcome, strings::t};
 use codenomad_client::{Receiver, bounded};
 use rune::El;
-use rune_theme_codenomad::{layout, settings as chrome};
+use rune_theme_codenomad::settings as chrome;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -291,6 +291,7 @@ pub(super) fn view<S: 'static>(
     shared: &Rc<RefCell<Preferences>>,
     help_open: bool,
     toggle_help: impl Fn(&mut S) + 'static,
+    profiles: Option<El>,
 ) -> El {
     let prefs = shared.borrow();
     let title = t("settings.appearance.startup.restore.title");
@@ -303,7 +304,7 @@ pub(super) fn view<S: 'static>(
         .map(|(key, failed)| (t(key), failed));
     let toggle_shared = shared.clone();
     let clear_shared = shared.clone();
-    chrome::card(chrome::startup_state_card(
+    chrome::card(chrome::startup_state_card_with_profiles(
         title,
         chrome::info_tip(title, subtitle, help_open, toggle_help).key("startup-restore-info"),
         chrome::setting_switch(title, restore, disabled, move |_: &mut S| {
@@ -330,5 +331,6 @@ pub(super) fn view<S: 'static>(
         )
         .key("startup-clear-button"),
         feedback,
+        profiles,
     ))
 }

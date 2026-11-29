@@ -29,6 +29,7 @@ pub(super) fn view(
         .child(super::super::memory::view(
             prefs,
             &s.memory_help,
+            layers,
             |s: &mut Window, desired| {
                 super::super::memory::action(&mut s.shared.borrow_mut(), desired)
             },
@@ -45,6 +46,10 @@ pub(super) fn view(
             &s.shared,
             s.general.startup_help,
             |s: &mut Window| s.general.startup_help = !s.general.startup_help,
+            s.data_profiles
+                .view(prefs.window_wake.clone(), |s: &mut Window| {
+                    &mut s.data_profiles
+                }),
         ))
         .child(
             s.behavior

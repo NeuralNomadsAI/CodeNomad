@@ -1,0 +1,421 @@
+//! Saved remote CodeNomad server profiles (`Owner::State.remoteServers`) and relay operations.
+use crate::{
+    backend::{Backend, read_json},
+    settings::{Owner, PatchOutcome},
+};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfig {
+    pub host: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteServerProfile {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub skip_tls_verify: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<SshConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CodeNomadLink {
+    Pairing { base_url: String, entry_url: String },
+    Address { base_url: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerError {
+    Required,
+    Credentials,
+    Invalid,
+    SecretEntryForbidden,
+    TlsError,
+    Auth,
+    PairingExpired,
+    PairingRateLimited,
+    PairingUnavailable,
+    InUse,
+    Save,
+    Unreachable,
+}
+
+impl ServerError {
+    pub fn error_key(self) -> &'static str {
+        match self {
+            Self::Required => "settings.servers.dialog.errorRequired",
+            Self::Credentials => "folderSelection.browseMenu.errorCredentials",
+            Self::Invalid => "folderSelection.browseMenu.errorInvalid",
+            Self::SecretEntryForbidden => "remoteBrowse.secretEntryForbidden",
+            Self::TlsError => "remoteBrowse.tlsError",
+            Self::Auth => "authRecovery.credentials",
+            Self::PairingExpired => "remoteBrowse.pairingExpired",
+            Self::PairingRateLimited => "remoteBrowse.pairingRateLimited",
+            Self::PairingUnavailable => "remoteBrowse.pairingUnavailable",
+            Self::InUse => "remoteRestore.inUse",
+            Self::Save => "settings.preferenceSaveFailed",
+            Self::Unreachable => "remoteBrowse.unreachable",
+        }
+    }
+
+    fn from_code(code: Option<&str>) -> Self {
+        match code {
+            Some("save") => Self::Save,
+            Some("secret_entry_forbidden") => Self::SecretEntryForbidden,
+            Some("required") => Self::Required,
+            Some("credentials") => Self::Credentials,
+            Some("invalid") => Self::Invalid,
+            Some("tls_error") => Self::TlsError,
+            Some("auth" | "needs_credentials") => Self::Auth,
+            Some("pairing_expired") => Self::PairingExpired,
+            Some("pairing_rate_limited") => Self::PairingRateLimited,
+            Some("pairing_unavailable") => Self::PairingUnavailable,
+            Some("in_use") => Self::InUse,
+            _ => Self::Unreachable,
+        }
+    }
+}
+
+pub fn carries_credentials(value: &str) -> bool {
+    let trimmed = value.trim();
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return false;
+    };
+    let valid_scheme = scheme
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if !valid_scheme {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
+}
+
+fn has_pairing_code(url: &Url) -> bool {
+    let in_fragment = url.fragment().is_some_and(|frag| {
+        frag.split('&').any(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(k, v)| k == "code" && !v.is_empty())
+        })
+    });
+    let in_query = url.query_pairs().any(|(k, v)| k == "code" && !v.is_empty());
+    in_fragment || in_query
+}
+
+pub fn classify_link(input: &str) -> Option<CodeNomadLink> {
+    let text = input.trim();
+    if carries_credentials(text) {
+        return None;
+    }
+    let url = Url::parse(text).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.host_str().is_none()
+    {
+        return None;
+    }
+    let base_url = url.origin().ascii_serialization();
+    if url.path() == "/remote-pair" && has_pairing_code(&url) {
+        return Some(CodeNomadLink::Pairing {
+            base_url,
+            entry_url: text.to_owned(),
+        });
+    }
+    if url.fragment().is_some() || url.path() == "/remote-pair" {
+        return None;
+    }
+    Some(CodeNomadLink::Address { base_url })
+}
+
+pub fn valid_ssh_host(host: &str) -> bool {
+    let bytes = host.as_bytes();
+    if bytes.is_empty() || bytes.len() > 255 {
+        return false;
+    }
+    let first_ok = |b: u8| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'_' | b'.' | b'@' | b':' | b'/' | b'[' | b']' | b'%' | b'+'
+            )
+    };
+    let rest_ok = |b: u8| first_ok(b) || b == b'-';
+    first_ok(bytes[0]) && bytes[1..].iter().copied().all(rest_ok)
+}
+
+pub fn link_default_name(base_url: &str) -> String {
+    let Ok(url) = Url::parse(base_url) else {
+        return base_url.to_owned();
+    };
+    let Some(host) = url.host_str() else {
+        return base_url.to_owned();
+    };
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
+}
+
+fn hostname_of(base_url: &str) -> Option<String> {
+    Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+}
+
+pub fn display_name(profile: &RemoteServerProfile, all: &[RemoteServerProfile]) -> String {
+    let name = profile.name.trim();
+    if let Ok(url) = Url::parse(&profile.base_url)
+        && let Some(host) = url.host_str()
+    {
+        let host_port = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        let origin = url.origin().ascii_serialization();
+        let trimmed = name.trim_end_matches('/');
+        let raw_match = name.is_empty()
+            || trimmed == host_port
+            || trimmed == origin
+            || trimmed == url.as_str().trim_end_matches('/')
+            || trimmed == profile.base_url.trim().trim_end_matches('/');
+        if raw_match {
+            let shared = all.iter().any(|other| {
+                other.id != profile.id
+                    && other.base_url != profile.base_url
+                    && hostname_of(&other.base_url).as_deref() == Some(host)
+            });
+            return if shared { host_port } else { host.to_owned() };
+        }
+    }
+    if !name.is_empty() {
+        name.to_owned()
+    } else {
+        profile.base_url.clone()
+    }
+}
+
+pub fn parse_profiles(state: &Value) -> Vec<RemoteServerProfile> {
+    state
+        .get("remoteServers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let profile: RemoteServerProfile = serde_json::from_value(item.clone()).ok()?;
+            (!profile.id.trim().is_empty() && !profile.base_url.trim().is_empty())
+                .then_some(profile)
+        })
+        .collect()
+}
+
+pub fn new_server_id() -> Option<String> {
+    let raw = crate::http::client_id().ok()?;
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(48)
+        .collect();
+    (!clean.is_empty()).then(|| format!("srv-{clean}"))
+}
+
+pub async fn probe(
+    backend: &Backend,
+    base_url: &str,
+    skip_tls_verify: bool,
+) -> std::result::Result<String, ServerError> {
+    let url = format!("{}api/remote-servers/probe", backend.base);
+    let response = backend
+        .client
+        .post(url)
+        .json(&json!({ "baseUrl": base_url, "skipTlsVerify": skip_tls_verify }))
+        .send()
+        .await
+        .map_err(|_| ServerError::Unreachable)?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(base_url.to_owned());
+    }
+    let status = response.status();
+    let body = read_json(response).await.ok();
+    if !status.is_success() {
+        let code = body
+            .as_ref()
+            .and_then(|v| v["errorCode"].as_str().or_else(|| v["error"].as_str()));
+        return Err(ServerError::from_code(code));
+    }
+    let Some(body) = body else {
+        return Ok(base_url.to_owned());
+    };
+    if body["ok"].as_bool() == Some(false) {
+        return Err(ServerError::from_code(
+            body["errorCode"]
+                .as_str()
+                .or_else(|| body["error"].as_str()),
+        ));
+    }
+    Ok(body["normalizedUrl"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(base_url)
+        .to_owned())
+}
+
+pub async fn save_profiles(
+    backend: &Backend,
+    profiles: &[RemoteServerProfile],
+) -> std::result::Result<Value, ServerError> {
+    let patch = json!({ "remoteServers": profiles });
+    match Owner::State.patch(backend, &patch, false).await {
+        PatchOutcome::Applied(value) => Ok(value),
+        PatchOutcome::Rejected | PatchOutcome::Uncertain => Err(ServerError::Save),
+    }
+}
+
+pub async fn connect(
+    backend: &Backend,
+    id: &str,
+    pairing_link: Option<&str>,
+) -> std::result::Result<(), ServerError> {
+    let url = format!("{}api/remote-servers/{id}/connect", backend.base);
+    let payload = match pairing_link {
+        Some(link) => json!({ "pairingLink": link }),
+        None => json!({}),
+    };
+    let response = backend
+        .client
+        .post(url)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| ServerError::Unreachable)?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let status = response.status();
+    let body = read_json(response).await.ok();
+    let code = body
+        .as_ref()
+        .and_then(|v| v["error"].as_str().or_else(|| v["errorCode"].as_str()));
+    if status == reqwest::StatusCode::UNAUTHORIZED && code.is_none() {
+        return Err(ServerError::Auth);
+    }
+    Err(ServerError::from_code(code))
+}
+
+pub async fn forget(backend: &Backend, id: &str) -> std::result::Result<(), ServerError> {
+    let url = format!("{}api/remote-servers/{id}/forget", backend.base);
+    let response = backend
+        .client
+        .post(url)
+        .json(&json!({}))
+        .send()
+        .await
+        .map_err(|_| ServerError::Unreachable)?;
+    if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    Err(ServerError::Save)
+}
+
+pub async fn list_ssh_hosts(backend: &Backend) -> Vec<String> {
+    let url = format!("{}api/ssh/hosts", backend.base);
+    let Ok(response) = backend.client.get(url).send().await else {
+        return Vec::new();
+    };
+    if !response.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(value) = read_json(response).await else {
+        return Vec::new();
+    };
+    value["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_classification_and_credentials_match_solid() {
+        assert!(carries_credentials("https://user:pass@example.com"));
+        assert!(!carries_credentials("https://example.com/@path"));
+        assert_eq!(
+            classify_link("https://remote.example.com:9899/"),
+            Some(CodeNomadLink::Address {
+                base_url: "https://remote.example.com:9899".into()
+            })
+        );
+        assert_eq!(
+            classify_link("https://remote.example.com/remote-pair#code=abc123"),
+            Some(CodeNomadLink::Pairing {
+                base_url: "https://remote.example.com".into(),
+                entry_url: "https://remote.example.com/remote-pair#code=abc123".into(),
+            })
+        );
+        assert_eq!(
+            classify_link("https://remote.example.com/remote-pair"),
+            None
+        );
+        assert_eq!(classify_link("https://remote.example.com/#frag"), None);
+        assert_eq!(classify_link("https://user@remote.example.com"), None);
+        assert_eq!(classify_link("ftp://remote.example.com"), None);
+    }
+
+    #[test]
+    fn ssh_host_validation_and_display_name_disambiguation() {
+        assert!(valid_ssh_host("dev.example.com"));
+        assert!(valid_ssh_host("user@10.0.0.1"));
+        assert!(!valid_ssh_host(""));
+        assert!(!valid_ssh_host("-bad-flag"));
+        assert!(!valid_ssh_host("host with spaces"));
+
+        let a = RemoteServerProfile {
+            id: "a".into(),
+            name: "mybox.local:9899".into(),
+            base_url: "https://mybox.local:9899".into(),
+            skip_tls_verify: false,
+            ssh: None,
+        };
+        let b = RemoteServerProfile {
+            id: "b".into(),
+            name: "".into(),
+            base_url: "https://mybox.local:9900".into(),
+            skip_tls_verify: false,
+            ssh: None,
+        };
+        assert_eq!(display_name(&a, std::slice::from_ref(&a)), "mybox.local");
+        assert_eq!(display_name(&a, &[a.clone(), b]), "mybox.local:9899");
+    }
+
+    #[test]
+    fn parse_profiles_filters_malformed_entries() {
+        let state = json!({
+            "remoteServers": [
+                { "id": "srv-1", "name": "Studio", "baseUrl": "https://studio.local:9899", "skipTlsVerify": true },
+                { "id": "", "name": "Bad", "baseUrl": "https://bad.local" },
+                { "id": "srv-2", "name": "SSH", "baseUrl": "http://127.0.0.1:9899", "ssh": { "host": "studio" } }
+            ]
+        });
+        let profiles = parse_profiles(&state);
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[0].id, "srv-1");
+        assert!(profiles[0].skip_tls_verify);
+        assert_eq!(profiles[1].ssh.as_ref().unwrap().host, "studio");
+    }
+}
