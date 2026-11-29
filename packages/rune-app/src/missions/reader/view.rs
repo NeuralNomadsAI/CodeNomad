@@ -3,9 +3,12 @@ use super::{
         detail::Snapshot,
         directory::{Panel, title},
         task_rows::{role_label, task_status_meta},
-        view::mission_status_and_tone,
+        view::{mission_status_and_tone, template_label},
     },
-    BodyStatus, MAX_WHOLE_BODY_UNITS, ReaderTarget, current_task_report, overview_progress,
+    BodyStatus, MAX_WHOLE_BODY_UNITS, ReaderTarget,
+    compare_view::render_compare_artifact,
+    current_task_report, overview_progress,
+    playbook_view::render_playbook,
     sections::{
         body_status_note, json_list_section, local_section, local_section_body, remote_section,
     },
@@ -16,7 +19,8 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::missions::{
-    BriefingDoc, BriefingItem, ContentSelector, FullTaskReport, Report, ReportOutcome, Task,
+    BriefingDoc, BriefingItem, CompareArtifact, ContentSelector, FullTaskReport, Profiles, Report,
+    ReportOutcome, Task,
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
@@ -62,11 +66,13 @@ pub(crate) fn view<S: 'static>(
         return rune::el();
     };
     let scoped = Scoped::new(owner, panel.scope.clone());
-    let snapshot = panel
-        .detail
-        .snapshot
-        .as_ref()
-        .filter(|s| s.header.root.id == target.mission_id());
+    let snapshot = target.mission_id().and_then(|mid| {
+        panel
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == mid)
+    });
     let (heading, status_label, badge_tone, subtitle) = header_meta(panel, target, snapshot);
     let close_owner = scoped.clone();
     let close_btn = window_close_button::scoped_close_button(
@@ -86,7 +92,13 @@ pub(crate) fn view<S: 'static>(
     );
 
     let mut content = col().full_width().pad(Space::Md).separate(Space::Md);
-    if let Some(snapshot) = snapshot {
+    if let ReaderTarget::Playbook {
+        template,
+        task_mode,
+    } = target
+    {
+        content = content.child(render_playbook(panel, &scoped, *template, *task_mode));
+    } else if let Some(snapshot) = snapshot {
         let project_id = snapshot.header.root.project_id();
         match target {
             ReaderTarget::Overview { mission_id } => {
@@ -154,6 +166,7 @@ pub(crate) fn view<S: 'static>(
                         content.child(theme::note(t("missions.control.reader.missing"), "status"));
                 }
             }
+            ReaderTarget::Playbook { .. } => {}
         }
         let target_missing_lookup_failed = matches!(
             target,
@@ -268,6 +281,21 @@ fn header_meta(
                     None,
                 )
             }
+        }
+        ReaderTarget::Playbook {
+            template,
+            task_mode,
+        } => {
+            let name = template_label(*template);
+            let title_text =
+                catalogue::format(locale(), "missions.playbook.title", &[("name", name)]);
+            let mode_label = t(match task_mode {
+                codenomad_client::missions::TaskMode::Native => "missions.taskMode.native",
+                codenomad_client::missions::TaskMode::Independent => {
+                    "missions.taskMode.independent"
+                }
+            });
+            (title_text, mode_label.to_owned(), StatusTone::Neutral, None)
         }
     }
 }
@@ -646,6 +674,7 @@ fn task_body<S: 'static>(
         body = body.child(deps);
     }
 
+    let profiles = snapshot.header.root.profiles();
     let current = current_task_report(snapshot, task);
     let current_id = current.map(|r| r.id.as_str());
     if let Some(report) = current {
@@ -656,6 +685,8 @@ fn task_body<S: 'static>(
             project_id,
             mission_id,
             report,
+            profiles.as_ref(),
+            task.role() == "comparator",
             "report",
             "report-artifact",
         );
@@ -734,7 +765,7 @@ fn task_body<S: 'static>(
         }
         if let Some(full_list) = &full_history {
             for report in full_list {
-                body = render_full_history_item(body, panel, scoped, report);
+                body = render_full_history_item(body, panel, scoped, report, profiles.as_ref());
             }
         } else {
             for report in compact_history {
@@ -769,6 +800,8 @@ fn task_body<S: 'static>(
                         project_id,
                         mission_id,
                         report,
+                        profiles.as_ref(),
+                        false,
                         &format!("history-{}", report.id),
                         &format!("report-artifact-{}", report.id),
                     );
@@ -813,6 +846,7 @@ fn render_full_history_item<S: 'static>(
     panel: &Panel,
     scoped: &Scoped<S>,
     report: &FullTaskReport,
+    profiles: Option<&Profiles>,
 ) -> El {
     let disc_id = format!("history-report-{}", report.id);
     let open = panel.reader.is_disclosure_open(&disc_id);
@@ -884,35 +918,39 @@ fn render_full_history_item<S: 'static>(
                 true,
             ));
         }
-        if let Some(artifact) = &report.artifact
-            && let Ok(pretty) = serde_json::to_string_pretty(artifact)
-        {
-            let art_disc = format!("report-artifact-{}", report.id);
-            let art_open = panel.reader.is_disclosure_open(&art_disc);
-            let art_owner = scoped.clone();
-            let art_key = art_disc.clone();
-            let mut art_block = col().full_width().separate(Space::Xs).child(
-                layout::button(t("missions.control.artifact"), false, move |s: &mut S| {
-                    if let Some(p) = art_owner.get(s) {
-                        p.reader.toggle_disclosure(&art_key);
-                        p.wake();
-                    }
-                })
-                .expanded(art_open)
-                .key(format!("mission-reader-toggle-{art_disc}")),
-            );
-            if art_open {
-                art_block = art_block.child(local_section(
-                    panel,
-                    scoped,
-                    &art_disc,
-                    "missions.control.artifact",
-                    &pretty,
-                    true,
-                    true,
+        if let Some(artifact) = &report.artifact {
+            if let Some(compare) = CompareArtifact::parse(artifact) {
+                block = block.child(render_compare_artifact(
+                    panel, scoped, &report.id, &compare, profiles,
                 ));
+            } else if let Ok(pretty) = serde_json::to_string_pretty(artifact) {
+                let art_disc = format!("report-artifact-{}", report.id);
+                let art_open = panel.reader.is_disclosure_open(&art_disc);
+                let art_owner = scoped.clone();
+                let art_key = art_disc.clone();
+                let mut art_block = col().full_width().separate(Space::Xs).child(
+                    layout::button(t("missions.control.artifact"), false, move |s: &mut S| {
+                        if let Some(p) = art_owner.get(s) {
+                            p.reader.toggle_disclosure(&art_key);
+                            p.wake();
+                        }
+                    })
+                    .expanded(art_open)
+                    .key(format!("mission-reader-toggle-{art_disc}")),
+                );
+                if art_open {
+                    art_block = art_block.child(local_section(
+                        panel,
+                        scoped,
+                        &art_disc,
+                        "missions.control.artifact",
+                        &pretty,
+                        true,
+                        true,
+                    ));
+                }
+                block = block.child(art_block);
             }
-            block = block.child(art_block);
         }
     }
     body.child(block)
@@ -926,6 +964,8 @@ fn render_report<S: 'static>(
     project_id: &str,
     mission_id: &str,
     report: &Report,
+    profiles: Option<&Profiles>,
+    auto_compare: bool,
     prefix: &str,
     artifact_disc: &str,
 ) -> El {
@@ -990,32 +1030,50 @@ fn render_report<S: 'static>(
         ));
     }
     if report.body("artifact").is_some_and(|b| b.characters > 0) {
-        let open = panel.reader.is_disclosure_open(artifact_disc);
-        let toggle_owner = scoped.clone();
-        let toggle_disc = artifact_disc.to_owned();
-        let mut block = col().full_width().separate(Space::Xs).child(
-            layout::button(t("missions.control.artifact"), false, move |s: &mut S| {
-                if let Some(p) = toggle_owner.get(s) {
-                    p.reader.toggle_disclosure(&toggle_disc);
-                    p.wake();
-                }
-            })
-            .expanded(open)
-            .key(format!("mission-reader-toggle-{artifact_disc}")),
-        );
-        if open {
-            block = block.child(remote_section(
-                panel,
-                scoped,
-                artifact_disc,
-                "missions.control.artifact",
-                project_id,
-                mission_id,
-                ContentSelector::report(report.id.clone(), "artifact"),
-                true,
+        let selector = ContentSelector::report(report.id.clone(), "artifact");
+        let loaded_compare = panel
+            .reader
+            .body_view(project_id, mission_id, &selector)
+            .body
+            .filter(|b| b.utf16_len >= b.characters)
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b.text).ok())
+            .and_then(|val| CompareArtifact::parse(&val));
+        if let Some(compare) = loaded_compare {
+            body = body.child(render_compare_artifact(
+                panel, scoped, &report.id, &compare, profiles,
             ));
+        } else if auto_compare {
+            let view = panel.reader.body_view(project_id, mission_id, &selector);
+            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
+            body = body.child(body_status_note(view.status, key, artifact_disc, scoped));
+        } else {
+            let open = panel.reader.is_disclosure_open(artifact_disc);
+            let toggle_owner = scoped.clone();
+            let toggle_disc = artifact_disc.to_owned();
+            let mut block = col().full_width().separate(Space::Xs).child(
+                layout::button(t("missions.control.artifact"), false, move |s: &mut S| {
+                    if let Some(p) = toggle_owner.get(s) {
+                        p.reader.toggle_disclosure(&toggle_disc);
+                        p.wake();
+                    }
+                })
+                .expanded(open)
+                .key(format!("mission-reader-toggle-{artifact_disc}")),
+            );
+            if open {
+                block = block.child(remote_section(
+                    panel,
+                    scoped,
+                    artifact_disc,
+                    "missions.control.artifact",
+                    project_id,
+                    mission_id,
+                    selector,
+                    true,
+                ));
+            }
+            body = body.child(block);
         }
-        body = body.child(block);
     }
     body
 }

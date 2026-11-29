@@ -1,0 +1,1136 @@
+//! One-time Mission create, edit (`mission.configure`), delete (`mission.delete`),
+//! and cleanup-retry controller owned by `missions::Panel`.
+use super::detail::CancelToken;
+use crate::platform::{self, reads::Reads};
+use codenomad_client::{
+    Receiver, Sender, Wake,
+    backend::Backend,
+    bounded,
+    missions::{
+        Cleanup, ContentOutcome, ContentSelector, CreateMissionOutcome, CreateMissionRequest,
+        CreatedMission, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
+        ExecutionProfile, LifecycleAction, LifecycleRequest, MISSION_NOTES_MAX,
+        MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MissionPreferencesSnapshot, ModelRef, Profiles,
+        TaskMode, Template, UpdateMissionOutcome, UpdateMissionRequest, request_id,
+    },
+    settings::missions::{
+        MissionCatalog, MissionExecution, MissionModelRef, MissionProfiles, MissionTaskMode,
+        MissionTemplate, change_mission_profile, mission_defaults_for, read_mission_catalog,
+    },
+};
+use rune::edit::TextEdit;
+use std::collections::BTreeMap;
+
+pub(super) struct CreateDraft {
+    pub(super) title: TextEdit,
+    pub(super) objective: TextEdit,
+    pub(super) notes: TextEdit,
+    pub(super) template: Template,
+    pub(super) task_mode: TaskMode,
+    pub(super) profiles: Option<MissionProfiles>,
+    pub(super) profiles_custom: bool,
+    pub(super) task_mode_custom: bool,
+    pub(super) profiles_open: bool,
+    pub(super) start_on_creation: bool,
+    pub(super) coordinator_goal: bool,
+    pub(super) request_id: String,
+    pub(super) last_payload: Option<String>,
+    pub(super) uncertain_request: Option<String>,
+    pub(super) validation_error: Option<&'static str>,
+}
+
+impl CreateDraft {
+    fn new(prefs: &MissionPreferencesSnapshot) -> Self {
+        let template = Template::Custom;
+        let profiles = prefs
+            .defaults_valid
+            .then(|| mission_defaults_for(&prefs.defaults, to_settings_template(template), true))
+            .flatten();
+        let task_mode = default_task_mode(prefs, template);
+        Self {
+            title: TextEdit::new(""),
+            objective: TextEdit::new(""),
+            notes: TextEdit::new(""),
+            template,
+            task_mode,
+            profiles,
+            profiles_custom: false,
+            task_mode_custom: false,
+            profiles_open: false,
+            start_on_creation: true,
+            coordinator_goal: false,
+            request_id: request_id().unwrap_or_else(|_| "req-create".into()),
+            last_payload: None,
+            uncertain_request: None,
+            validation_error: None,
+        }
+    }
+
+    pub(super) fn is_composing(&self) -> bool {
+        self.title.is_composing() || self.objective.is_composing() || self.notes.is_composing()
+    }
+
+    pub(super) fn set_template(&mut self, next: Template, prefs: &MissionPreferencesSnapshot) {
+        if self.template == next {
+            return;
+        }
+        self.template = next;
+        self.validation_error = None;
+        if !self.profiles_custom && prefs.defaults_valid {
+            self.profiles = mission_defaults_for(&prefs.defaults, to_settings_template(next), true);
+        }
+        if !self.task_mode_custom && prefs.defaults_valid {
+            self.task_mode = default_task_mode(prefs, next);
+        }
+        if next == Template::Compare {
+            self.profiles_open = true;
+        }
+    }
+
+    pub(super) fn set_task_mode(&mut self, next: TaskMode) {
+        self.task_mode = next;
+        self.task_mode_custom = true;
+        self.validation_error = None;
+    }
+
+    pub(super) fn set_role_agent(&mut self, role: &str, agent: Option<String>) {
+        self.profiles_custom = true;
+        self.validation_error = None;
+        let mut exec = self.execution_for(role).unwrap_or_default();
+        exec.agent = agent;
+        self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
+    }
+
+    pub(super) fn set_role_model(&mut self, role: &str, model: Option<MissionModelRef>) {
+        self.profiles_custom = true;
+        self.validation_error = None;
+        let mut exec = self.execution_for(role).unwrap_or_default();
+        exec.model = model;
+        self.profiles = change_mission_profile(self.profiles.as_ref(), role, exec);
+    }
+
+    pub(super) fn execution_for(&self, role: &str) -> Option<MissionExecution> {
+        let profiles = self.profiles.as_ref()?;
+        if role == "coordinator" {
+            profiles.coordinator.clone()
+        } else {
+            profiles.role(role).cloned()
+        }
+    }
+
+    pub(super) fn compare_error(&self) -> Option<&'static str> {
+        if self.template != Template::Compare {
+            return None;
+        }
+        let a = self.execution_for("model-a").and_then(|e| e.model);
+        let b = self.execution_for("model-b").and_then(|e| e.model);
+        match (a, b) {
+            (Some(a), Some(b)) if a.provider_id == b.provider_id && a.id == b.id => {
+                Some("missions.compare.compare-models-identical")
+            }
+            (Some(_), Some(_)) => None,
+            _ => Some("missions.compare.compare-models-required"),
+        }
+    }
+
+    fn build_request(&mut self) -> Result<CreateMissionRequest, &'static str> {
+        let objective = self.objective.text.trim().to_owned();
+        let obj_len = objective.chars().count();
+        if obj_len == 0 || obj_len > MISSION_OBJECTIVE_MAX {
+            return Err("missions.create.objectivePlaceholder");
+        }
+        let title_trimmed = self.title.text.trim();
+        let title = if title_trimmed.is_empty() {
+            None
+        } else {
+            let len = title_trimmed.chars().count();
+            if len > MISSION_TITLE_MAX || title_trimmed.contains(['\r', '\n']) {
+                return Err("missions.control.mutation.error");
+            }
+            Some(title_trimmed.to_owned())
+        };
+        let notes = if self.notes.text.is_empty() {
+            None
+        } else if self.notes.text.chars().count() > MISSION_NOTES_MAX {
+            return Err("missions.control.mutation.error");
+        } else {
+            Some(self.notes.text.clone())
+        };
+        if let Some(err) = self.compare_error() {
+            self.profiles_open = true;
+            return Err(err);
+        }
+        let profiles = self
+            .profiles
+            .as_ref()
+            .and_then(|p| to_wire_profiles(self.template, p));
+        let payload_key = serde_json::json!({
+            "objective": &objective,
+            "title": &title,
+            "notes": &notes,
+            "template": self.template,
+            "profiles": &profiles,
+            "taskMode": self.task_mode,
+            "coordinatorGoal": self.coordinator_goal,
+        })
+        .to_string();
+        if self.last_payload.as_deref() != Some(payload_key.as_str()) {
+            if self.last_payload.is_some()
+                && let Ok(fresh) = request_id()
+            {
+                self.request_id = fresh;
+            }
+            self.last_payload = Some(payload_key);
+        }
+        let req = CreateMissionRequest {
+            request_id: self.request_id.clone(),
+            objective,
+            title,
+            notes,
+            template: self.template,
+            profiles,
+            task_mode: Some(self.task_mode),
+            coordinator_goal: self.coordinator_goal.then_some(true),
+        };
+        req.validate()
+            .map_err(|_| "missions.control.mutation.error")?;
+        Ok(req)
+    }
+}
+
+pub(super) struct EditDraft {
+    pub(super) mission_id: String,
+    pub(super) title: String,
+    pub(super) expected_revision: u64,
+    pub(super) template: Template,
+    pub(super) task_mode: TaskMode,
+    pub(super) objective: TextEdit,
+    pub(super) notes: TextEdit,
+    pub(super) loading_bodies: bool,
+    pub(super) load_failed: bool,
+    pub(super) request_id: String,
+    pub(super) last_payload: Option<String>,
+    pub(super) validation_error: Option<&'static str>,
+}
+
+impl EditDraft {
+    pub(super) fn is_composing(&self) -> bool {
+        self.objective.is_composing() || self.notes.is_composing()
+    }
+
+    fn build_request(&mut self) -> Result<UpdateMissionRequest, &'static str> {
+        let objective = self.objective.text.trim().to_owned();
+        let len = objective.chars().count();
+        if len == 0 || len > MISSION_OBJECTIVE_MAX {
+            return Err("missions.create.objectivePlaceholder");
+        }
+        let notes = if self.notes.text.chars().count() > MISSION_NOTES_MAX {
+            return Err("missions.control.mutation.error");
+        } else {
+            Some(self.notes.text.clone())
+        };
+        let payload_key = serde_json::json!({
+            "revision": self.expected_revision,
+            "objective": &objective,
+            "notes": &notes,
+        })
+        .to_string();
+        if self.last_payload.as_deref() != Some(payload_key.as_str()) {
+            if self.last_payload.is_some()
+                && let Ok(fresh) = request_id()
+            {
+                self.request_id = fresh;
+            }
+            self.last_payload = Some(payload_key);
+        }
+        let req = UpdateMissionRequest {
+            request_id: self.request_id.clone(),
+            expected_revision: self.expected_revision,
+            objective,
+            notes,
+        };
+        req.validate()
+            .map_err(|_| "missions.control.mutation.error")?;
+        Ok(req)
+    }
+}
+
+pub(super) struct DeleteDraft {
+    pub(super) mission_id: String,
+    pub(super) title: String,
+    pub(super) expected_revision: u64,
+    pub(super) delete_managed_sessions: bool,
+    pub(super) request_id: String,
+    pub(super) attempted: bool,
+}
+
+pub(super) enum Mode {
+    Create(Box<CreateDraft>),
+    Edit(Box<EditDraft>),
+    Delete(DeleteDraft),
+}
+
+pub(super) enum PollEffect {
+    None,
+    Created(String),
+    Updated,
+    Deleted(String),
+    RefreshDirectory,
+}
+
+enum Event {
+    PrefsLoaded(Result<MissionPreferencesSnapshot, ()>),
+    CatalogLoaded(Result<MissionCatalog, ()>),
+    EditBodiesLoaded {
+        mission_id: String,
+        objective: Option<String>,
+        notes: Option<String>,
+        failed: bool,
+    },
+    CreateDone {
+        serial: u64,
+        request_id: String,
+        outcome: CreateMissionOutcome,
+    },
+    ReceiptDone {
+        serial: u64,
+        outcome: CreationReceipt,
+    },
+    UpdateDone {
+        serial: u64,
+        outcome: UpdateMissionOutcome,
+    },
+    DeleteDone {
+        serial: u64,
+        mission_id: String,
+        outcome: DeleteMissionOutcome,
+    },
+    CleanupRetryDone {
+        serial: u64,
+        outcome: DeleteMissionOutcome,
+    },
+}
+
+pub(super) struct OneTimeController {
+    out: Sender<Event>,
+    incoming: Receiver<Event>,
+    serial: u64,
+    pub(super) mode: Option<Mode>,
+    pub(super) busy: bool,
+    pub(super) error: Option<&'static str>,
+    pub(super) status_note: Option<&'static str>,
+    pub(super) catalog: Option<MissionCatalog>,
+    pub(super) catalog_loading: bool,
+    pub(super) catalog_failed: bool,
+    pub(super) prefs: MissionPreferencesSnapshot,
+    pub(super) prefs_loaded: bool,
+    active_mutation: Option<u64>,
+    read_cancel: Option<CancelToken>,
+    catalog_cancel: Option<CancelToken>,
+    prefs_cancel: Option<CancelToken>,
+    auth_expired: Option<Backend>,
+}
+
+impl Default for OneTimeController {
+    fn default() -> Self {
+        let (out, incoming) = bounded(16);
+        Self {
+            out,
+            incoming,
+            serial: 0,
+            mode: None,
+            busy: false,
+            error: None,
+            status_note: None,
+            catalog: None,
+            catalog_loading: false,
+            catalog_failed: false,
+            prefs: MissionPreferencesSnapshot::default(),
+            prefs_loaded: false,
+            active_mutation: None,
+            read_cancel: None,
+            catalog_cancel: None,
+            prefs_cancel: None,
+            auth_expired: None,
+        }
+    }
+}
+
+impl OneTimeController {
+    pub(super) fn is_composing(&self) -> bool {
+        match &self.mode {
+            Some(Mode::Create(d)) => d.is_composing(),
+            Some(Mode::Edit(d)) => d.is_composing(),
+            Some(Mode::Delete(_)) | None => false,
+        }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.mode.is_some()
+    }
+
+    pub(super) fn take_auth_expired(&mut self) -> Option<Backend> {
+        self.auth_expired.take()
+    }
+
+    pub(super) fn cancel_reads(&mut self) {
+        if let Some(cancel) = self.read_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(cancel) = self.catalog_cancel.take() {
+            cancel.cancel();
+            self.catalog_loading = false;
+        }
+        if let Some(cancel) = self.prefs_cancel.take() {
+            cancel.cancel();
+        }
+    }
+
+    pub(super) fn reset_for_rebind(&mut self) {
+        self.cancel_reads();
+        self.catalog = None;
+        self.catalog_failed = false;
+        self.prefs_loaded = false;
+    }
+
+    pub(super) fn close(&mut self) {
+        if self.busy {
+            return;
+        }
+        self.cancel_reads();
+        self.mode = None;
+        self.error = None;
+        self.status_note = None;
+    }
+
+    pub(super) fn open_create(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
+        if self.busy {
+            return;
+        }
+        self.cancel_reads();
+        self.error = None;
+        self.status_note = None;
+        self.mode = Some(Mode::Create(Box::new(CreateDraft::new(&self.prefs))));
+        if !self.prefs_loaded {
+            self.load_prefs(backend, reads, wake);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_edit(
+        &mut self,
+        backend: &Backend,
+        reads: &Reads,
+        wake: &Wake,
+        project_id: &str,
+        mission_id: &str,
+        title: &str,
+        revision: u64,
+        template: Template,
+        task_mode: TaskMode,
+        excerpt: &str,
+        has_objective_body: bool,
+        has_notes_body: bool,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.cancel_reads();
+        self.error = None;
+        self.status_note = None;
+        let loading_bodies = has_objective_body || has_notes_body;
+        let draft = EditDraft {
+            mission_id: mission_id.to_owned(),
+            title: title.to_owned(),
+            expected_revision: revision,
+            template,
+            task_mode,
+            objective: TextEdit::new(excerpt),
+            notes: TextEdit::new(""),
+            loading_bodies,
+            load_failed: false,
+            request_id: request_id().unwrap_or_else(|_| "req-edit".into()),
+            last_payload: None,
+            validation_error: None,
+        };
+        self.mode = Some(Mode::Edit(Box::new(draft)));
+        if loading_bodies {
+            self.load_edit_bodies(
+                backend,
+                reads,
+                wake,
+                project_id,
+                mission_id,
+                has_objective_body,
+                has_notes_body,
+            );
+        }
+    }
+
+    pub(super) fn open_delete(
+        &mut self,
+        backend: &Backend,
+        reads: &Reads,
+        wake: &Wake,
+        mission_id: &str,
+        title: &str,
+        revision: u64,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.cancel_reads();
+        self.error = None;
+        self.status_note = None;
+        let draft = DeleteDraft {
+            mission_id: mission_id.to_owned(),
+            title: title.to_owned(),
+            expected_revision: revision,
+            delete_managed_sessions: self.prefs.delete_managed_sessions,
+            request_id: request_id().unwrap_or_else(|_| "req-delete".into()),
+            attempted: false,
+        };
+        self.mode = Some(Mode::Delete(draft));
+        if !self.prefs_loaded {
+            self.load_prefs(backend, reads, wake);
+        }
+    }
+
+    pub(super) fn ensure_catalog(&mut self, backend: &Backend, _reads: &Reads, wake: &Wake) {
+        if self.catalog.is_some() || self.catalog_loading {
+            return;
+        }
+        self.catalog_loading = true;
+        self.catalog_failed = false;
+        let (cancel, signal) = CancelToken::new();
+        self.catalog_cancel = Some(cancel);
+        let backend = backend.clone();
+        let out = self.out.clone();
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let ws = backend.workspace.clone();
+            let result = signal
+                .run(async {
+                    read_mission_catalog(&backend, &ws, None, None)
+                        .await
+                        .map_err(|_| ())
+                })
+                .await;
+            if let Some(result) = result
+                && !signal.is_cancelled()
+                && out.send(Event::CatalogLoaded(result)).await.is_ok()
+            {
+                wake();
+            }
+        });
+    }
+
+    fn load_prefs(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
+        let (cancel, signal) = CancelToken::new();
+        self.prefs_cancel = Some(cancel);
+        let backend = backend.clone();
+        let reads = reads.clone();
+        let out = self.out.clone();
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let result = signal
+                .with_background(&reads, async {
+                    backend
+                        .read_mission_preferences_snapshot()
+                        .await
+                        .map_err(|_| ())
+                })
+                .await;
+            if let Some(result) = result
+                && !signal.is_cancelled()
+                && out.send(Event::PrefsLoaded(result)).await.is_ok()
+            {
+                wake();
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_edit_bodies(
+        &mut self,
+        backend: &Backend,
+        _reads: &Reads,
+        wake: &Wake,
+        project_id: &str,
+        mission_id: &str,
+        fetch_objective: bool,
+        fetch_notes: bool,
+    ) {
+        let (cancel, signal) = CancelToken::new();
+        self.read_cancel = Some(cancel);
+        let backend = backend.clone();
+        let out = self.out.clone();
+        let wake = wake.clone();
+        let project = project_id.to_owned();
+        let mid = mission_id.to_owned();
+        platform::spawn(async move {
+            let outcome = signal
+                .run(async {
+                    let objective = if fetch_objective {
+                        read_whole_field(&backend, &project, &mid, "objective").await
+                    } else {
+                        Ok(None)
+                    };
+                    let notes = if fetch_notes {
+                        read_whole_field(&backend, &project, &mid, "notes").await
+                    } else {
+                        Ok(None)
+                    };
+                    (objective, notes)
+                })
+                .await;
+            if let Some((objective, notes)) = outcome
+                && !signal.is_cancelled()
+            {
+                let failed = objective.is_err() || notes.is_err();
+                let _ = out
+                    .send(Event::EditBodiesLoaded {
+                        mission_id: mid,
+                        objective: objective.ok().flatten(),
+                        notes: notes.ok().flatten(),
+                        failed,
+                    })
+                    .await;
+                wake();
+            }
+        });
+    }
+
+    pub(super) fn submit(&mut self, backend: &Backend, wake: &Wake) {
+        if self.busy {
+            return;
+        }
+        self.error = None;
+        self.status_note = None;
+        match &mut self.mode {
+            Some(Mode::Create(draft)) => {
+                draft.validation_error = None;
+                let request = match draft.build_request() {
+                    Ok(req) => req,
+                    Err(err_key) => {
+                        draft.validation_error = Some(err_key);
+                        return;
+                    }
+                };
+                let start_on_creation = draft.start_on_creation;
+                let req_id = request.request_id.clone();
+                self.serial = self.serial.wrapping_add(1);
+                let serial = self.serial;
+                self.active_mutation = Some(serial);
+                self.busy = true;
+                self.status_note = Some("missions.control.mutation.pending");
+                let backend = backend.clone();
+                let out = self.out.clone();
+                let wake = wake.clone();
+                platform::spawn(async move {
+                    let outcome = backend
+                        .create_mission(&request)
+                        .await
+                        .unwrap_or(CreateMissionOutcome::Uncertain);
+                    if start_on_creation
+                        && let CreateMissionOutcome::Created(CreatedMission {
+                            revision,
+                            fresh: true,
+                            lifecycle_target: Some(target),
+                            ..
+                        }) = &outcome
+                        && let Ok(start_req) =
+                            LifecycleRequest::new(LifecycleAction::Start, *revision, false)
+                    {
+                        let _ = backend.control_mission(target, &start_req).await;
+                    }
+                    let _ = out
+                        .send(Event::CreateDone {
+                            serial,
+                            request_id: req_id,
+                            outcome,
+                        })
+                        .await;
+                    wake();
+                });
+            }
+            Some(Mode::Edit(draft)) => {
+                if draft.loading_bodies {
+                    return;
+                }
+                draft.validation_error = None;
+                let request = match draft.build_request() {
+                    Ok(req) => req,
+                    Err(err_key) => {
+                        draft.validation_error = Some(err_key);
+                        return;
+                    }
+                };
+                let mission_id = draft.mission_id.clone();
+                self.serial = self.serial.wrapping_add(1);
+                let serial = self.serial;
+                self.active_mutation = Some(serial);
+                self.busy = true;
+                self.status_note = Some("missions.control.mutation.pending");
+                let backend = backend.clone();
+                let out = self.out.clone();
+                let wake = wake.clone();
+                platform::spawn(async move {
+                    let outcome = backend
+                        .update_mission(&mission_id, &request)
+                        .await
+                        .unwrap_or(UpdateMissionOutcome::Failed);
+                    let _ = out.send(Event::UpdateDone { serial, outcome }).await;
+                    wake();
+                });
+            }
+            Some(Mode::Delete(draft)) => {
+                draft.attempted = true;
+                let request = DeleteMissionRequest {
+                    request_id: draft.request_id.clone(),
+                    expected_revision: draft.expected_revision,
+                    delete_managed_sessions: draft.delete_managed_sessions,
+                };
+                let mission_id = draft.mission_id.clone();
+                self.serial = self.serial.wrapping_add(1);
+                let serial = self.serial;
+                self.active_mutation = Some(serial);
+                self.busy = true;
+                self.status_note = Some("missions.control.mutation.pending");
+                let backend = backend.clone();
+                let out = self.out.clone();
+                let wake = wake.clone();
+                platform::spawn(async move {
+                    let outcome = backend
+                        .delete_mission(&mission_id, &request)
+                        .await
+                        .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+                    let _ = out
+                        .send(Event::DeleteDone {
+                            serial,
+                            mission_id,
+                            outcome,
+                        })
+                        .await;
+                    wake();
+                });
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn reconcile_creation(&mut self, backend: &Backend, wake: &Wake) {
+        if self.busy {
+            return;
+        }
+        let Some(Mode::Create(draft)) = &self.mode else {
+            return;
+        };
+        let Some(req_id) = draft.uncertain_request.clone() else {
+            return;
+        };
+        self.error = None;
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        self.active_mutation = Some(serial);
+        self.busy = true;
+        self.status_note = Some("missions.control.run.checking");
+        let backend = backend.clone();
+        let out = self.out.clone();
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let outcome = backend
+                .mission_creation_receipt(&req_id)
+                .await
+                .unwrap_or(CreationReceipt::Uncertain);
+            let _ = out.send(Event::ReceiptDone { serial, outcome }).await;
+            wake();
+        });
+    }
+
+    pub(super) fn retry_cleanup(&mut self, backend: &Backend, cleanup: &Cleanup, wake: &Wake) {
+        if self.busy {
+            return;
+        }
+        let request = DeleteMissionRequest {
+            request_id: cleanup.request_id.clone(),
+            expected_revision: cleanup.expected_revision,
+            delete_managed_sessions: cleanup.delete_managed_sessions,
+        };
+        if request.validate().is_err() {
+            return;
+        }
+        let mission_id = cleanup.mission_id.clone();
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        self.active_mutation = Some(serial);
+        self.busy = true;
+        self.error = None;
+        self.status_note = Some("missions.cleanup.retrying");
+        let backend = backend.clone();
+        let out = self.out.clone();
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let outcome = backend
+                .delete_mission(&mission_id, &request)
+                .await
+                .unwrap_or(DeleteMissionOutcome::Unconfirmed);
+            let _ = out.send(Event::CleanupRetryDone { serial, outcome }).await;
+            wake();
+        });
+    }
+
+    pub(super) fn poll(&mut self, backend: &Backend) -> (bool, PollEffect) {
+        let mut changed = false;
+        let mut effect = PollEffect::None;
+        while let Ok(ev) = self.incoming.try_recv() {
+            match ev {
+                Event::PrefsLoaded(result) => {
+                    self.prefs_cancel = None;
+                    if let Ok(prefs) = result {
+                        self.prefs = prefs;
+                        self.prefs_loaded = true;
+                        match &mut self.mode {
+                            Some(Mode::Create(d)) => {
+                                if !d.profiles_custom && self.prefs.defaults_valid {
+                                    d.profiles = mission_defaults_for(
+                                        &self.prefs.defaults,
+                                        to_settings_template(d.template),
+                                        true,
+                                    );
+                                }
+                                if !d.task_mode_custom && self.prefs.defaults_valid {
+                                    d.task_mode = default_task_mode(&self.prefs, d.template);
+                                }
+                            }
+                            Some(Mode::Delete(d)) if !d.attempted => {
+                                d.delete_managed_sessions = self.prefs.delete_managed_sessions;
+                            }
+                            _ => {}
+                        }
+                        changed = true;
+                    }
+                }
+                Event::CatalogLoaded(result) => {
+                    self.catalog_cancel = None;
+                    self.catalog_loading = false;
+                    match result {
+                        Ok(catalog) => {
+                            self.catalog = Some(catalog);
+                            self.catalog_failed = false;
+                        }
+                        Err(()) => {
+                            self.catalog_failed = true;
+                        }
+                    }
+                    changed = true;
+                }
+                Event::EditBodiesLoaded {
+                    mission_id,
+                    objective,
+                    notes,
+                    failed,
+                } => {
+                    self.read_cancel = None;
+                    if let Some(Mode::Edit(draft)) = &mut self.mode
+                        && draft.mission_id == mission_id
+                    {
+                        draft.loading_bodies = false;
+                        draft.load_failed = failed;
+                        if let Some(obj) = objective {
+                            draft.objective = TextEdit::new(&obj);
+                        }
+                        if let Some(n) = notes {
+                            draft.notes = TextEdit::new(&n);
+                        }
+                        changed = true;
+                    }
+                }
+                Event::CreateDone {
+                    serial,
+                    request_id,
+                    outcome,
+                } => {
+                    if self.active_mutation != Some(serial) {
+                        continue;
+                    }
+                    self.active_mutation = None;
+                    self.busy = false;
+                    self.status_note = None;
+                    changed = true;
+                    match outcome {
+                        CreateMissionOutcome::Created(created) => {
+                            self.mode = None;
+                            self.error = None;
+                            effect = PollEffect::Created(created.id);
+                        }
+                        CreateMissionOutcome::Rejected { code } => {
+                            self.error = Some(create_error_key(code.as_deref()));
+                        }
+                        CreateMissionOutcome::AuthExpired => {
+                            self.auth_expired = Some(backend.clone());
+                            self.error = Some("missions.control.mutation.error");
+                        }
+                        CreateMissionOutcome::Uncertain => {
+                            if let Some(Mode::Create(draft)) = &mut self.mode {
+                                draft.uncertain_request = Some(request_id);
+                            }
+                            self.error = Some("missions.control.run.error");
+                        }
+                    }
+                }
+                Event::ReceiptDone { serial, outcome } => {
+                    if self.active_mutation != Some(serial) {
+                        continue;
+                    }
+                    self.active_mutation = None;
+                    self.busy = false;
+                    self.status_note = None;
+                    changed = true;
+                    match outcome {
+                        CreationReceipt::Created(created) => {
+                            self.mode = None;
+                            self.error = None;
+                            effect = PollEffect::Created(created.id);
+                        }
+                        CreationReceipt::Missing => {
+                            if let Some(Mode::Create(draft)) = &mut self.mode {
+                                draft.uncertain_request = None;
+                            }
+                            self.error = None;
+                        }
+                        CreationReceipt::Pending => {
+                            self.status_note = Some("missions.control.mutation.pending");
+                        }
+                        CreationReceipt::AuthExpired => {
+                            self.auth_expired = Some(backend.clone());
+                        }
+                        CreationReceipt::Uncertain => {
+                            self.error = Some("missions.control.run.error");
+                        }
+                    }
+                }
+                Event::UpdateDone { serial, outcome } => {
+                    if self.active_mutation != Some(serial) {
+                        continue;
+                    }
+                    self.active_mutation = None;
+                    self.busy = false;
+                    self.status_note = None;
+                    changed = true;
+                    match outcome {
+                        UpdateMissionOutcome::Saved { .. } => {
+                            self.mode = None;
+                            self.error = None;
+                            effect = PollEffect::Updated;
+                        }
+                        UpdateMissionOutcome::Conflict => {
+                            self.error = Some("missions.control.mutation.conflict");
+                        }
+                        UpdateMissionOutcome::RequestConflict => {
+                            self.error = Some("missions.control.mutation.requestConflict");
+                        }
+                        UpdateMissionOutcome::Forbidden => {
+                            self.error = Some("missions.control.mutation.forbidden");
+                        }
+                        UpdateMissionOutcome::AuthExpired => {
+                            self.auth_expired = Some(backend.clone());
+                            self.error = Some("missions.control.mutation.error");
+                        }
+                        UpdateMissionOutcome::Failed => {
+                            self.error = Some("missions.control.mutation.error");
+                        }
+                    }
+                }
+                Event::DeleteDone {
+                    serial,
+                    mission_id,
+                    outcome,
+                } => {
+                    if self.active_mutation != Some(serial) {
+                        continue;
+                    }
+                    self.active_mutation = None;
+                    self.busy = false;
+                    self.status_note = None;
+                    changed = true;
+                    match outcome {
+                        DeleteMissionOutcome::Deleted | DeleteMissionOutcome::PendingCleanup => {
+                            self.mode = None;
+                            self.error = None;
+                            effect = PollEffect::Deleted(mission_id);
+                        }
+                        DeleteMissionOutcome::AuthExpired => {
+                            self.auth_expired = Some(backend.clone());
+                            self.error = Some("missions.cleanup.error.unconfirmed");
+                        }
+                        other => {
+                            self.error = Some(delete_error_key(other));
+                            effect = PollEffect::RefreshDirectory;
+                        }
+                    }
+                }
+                Event::CleanupRetryDone { serial, outcome } => {
+                    if self.active_mutation != Some(serial) {
+                        continue;
+                    }
+                    self.active_mutation = None;
+                    self.busy = false;
+                    self.status_note = None;
+                    changed = true;
+                    match outcome {
+                        DeleteMissionOutcome::Deleted => {
+                            self.error = None;
+                            effect = PollEffect::RefreshDirectory;
+                        }
+                        DeleteMissionOutcome::AuthExpired => {
+                            self.auth_expired = Some(backend.clone());
+                        }
+                        other => {
+                            self.error = Some(delete_error_key(other));
+                            effect = PollEffect::RefreshDirectory;
+                        }
+                    }
+                }
+            }
+        }
+        (changed, effect)
+    }
+}
+
+async fn read_whole_field(
+    backend: &Backend,
+    project: &str,
+    mission: &str,
+    field: &str,
+) -> Result<Option<String>, ()> {
+    let selector = ContentSelector::mission(field);
+    let mut offset = 0u64;
+    let mut expected_digest: Option<String> = None;
+    let mut out = String::new();
+    for _ in 0..8 {
+        match backend
+            .mission_content(
+                project,
+                mission,
+                &selector,
+                offset,
+                expected_digest.as_deref(),
+            )
+            .await
+        {
+            Ok(ContentOutcome::Slice { slice, .. }) => {
+                if expected_digest.is_none() {
+                    expected_digest = Some(slice.digest.clone());
+                }
+                out.push_str(&slice.text);
+                match slice.next {
+                    Some(next) if next > offset => offset = next,
+                    _ => return Ok(Some(out)),
+                }
+            }
+            Ok(ContentOutcome::Refused { .. }) => return Ok(None),
+            Ok(ContentOutcome::AuthExpired) | Err(_) => return Err(()),
+        }
+    }
+    Ok(Some(out))
+}
+
+fn create_error_key(code: Option<&str>) -> &'static str {
+    match code {
+        Some("compare-models-required") => "missions.compare.compare-models-required",
+        Some("compare-models-identical") => "missions.compare.compare-models-identical",
+        Some("forbidden") => "missions.control.mutation.forbidden",
+        Some("request-conflict") => "missions.control.mutation.requestConflict",
+        _ => "missions.control.mutation.error",
+    }
+}
+
+fn delete_error_key(outcome: DeleteMissionOutcome) -> &'static str {
+    match outcome {
+        DeleteMissionOutcome::PendingCleanup => "missions.cleanup.error.pending",
+        DeleteMissionOutcome::RevisionConflict => "missions.cleanup.error.revisionConflict",
+        DeleteMissionOutcome::RequestConflict => "missions.cleanup.error.requestConflict",
+        DeleteMissionOutcome::ControlPending => "missions.cleanup.error.controlPending",
+        DeleteMissionOutcome::Forbidden => "missions.cleanup.error.forbidden",
+        DeleteMissionOutcome::Missing => "missions.cleanup.error.missing",
+        DeleteMissionOutcome::Deleted
+        | DeleteMissionOutcome::AuthExpired
+        | DeleteMissionOutcome::Unconfirmed => "missions.cleanup.error.unconfirmed",
+    }
+}
+
+pub(super) fn to_settings_template(template: Template) -> MissionTemplate {
+    match template {
+        Template::Custom => MissionTemplate::Custom,
+        Template::Debug => MissionTemplate::Debug,
+        Template::Wayfinder => MissionTemplate::Wayfinder,
+        Template::Delivery => MissionTemplate::Delivery,
+        Template::Compare => MissionTemplate::Compare,
+    }
+}
+
+pub(super) fn to_settings_task_mode(mode: TaskMode) -> MissionTaskMode {
+    match mode {
+        TaskMode::Native => MissionTaskMode::Native,
+        TaskMode::Independent => MissionTaskMode::Independent,
+    }
+}
+
+fn default_task_mode(prefs: &MissionPreferencesSnapshot, template: Template) -> TaskMode {
+    let target = to_settings_template(template);
+    let specific = prefs
+        .defaults
+        .iter()
+        .find(|d| {
+            d.template
+                == codenomad_client::settings::missions::MissionDefaultScope::Template(target)
+        })
+        .and_then(|d| d.task_mode);
+    let base = prefs
+        .defaults
+        .iter()
+        .find(|d| d.template == codenomad_client::settings::missions::MissionDefaultScope::All)
+        .and_then(|d| d.task_mode);
+    match specific.or(base) {
+        Some(MissionTaskMode::Independent) => TaskMode::Independent,
+        _ => TaskMode::Native,
+    }
+}
+
+fn to_wire_exec(exec: &MissionExecution) -> Option<ExecutionProfile> {
+    if exec.is_empty() {
+        return None;
+    }
+    Some(ExecutionProfile {
+        agent: exec.agent.clone(),
+        model: exec.model.as_ref().map(|m| ModelRef {
+            provider_id: m.provider_id.clone(),
+            id: m.id.clone(),
+            variant: m.variant.clone(),
+        }),
+    })
+}
+
+fn to_wire_profiles(template: Template, profiles: &MissionProfiles) -> Option<Profiles> {
+    let coordinator = profiles.coordinator.as_ref().and_then(to_wire_exec);
+    let allowed = template.allowed_roles();
+    let mut roles = BTreeMap::new();
+    for (role, exec) in &profiles.roles {
+        if allowed.contains(&role.as_str())
+            && let Some(wire) = to_wire_exec(exec)
+        {
+            roles.insert(role.clone(), wire);
+        }
+    }
+    if coordinator.is_none() && roles.is_empty() {
+        return None;
+    }
+    Some(Profiles {
+        coordinator,
+        roles: (!roles.is_empty()).then_some(roles),
+    })
+}
+
+#[cfg(test)]
+mod tests;

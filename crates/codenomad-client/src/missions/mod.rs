@@ -4,6 +4,7 @@ mod attention;
 mod briefing;
 mod calendars;
 mod codec;
+mod compare;
 mod content;
 mod control_fields;
 mod detail;
@@ -11,6 +12,8 @@ mod directory;
 mod launch;
 mod lifecycle;
 mod model;
+mod one_time;
+mod playbooks;
 pub use activity::{Activity, Actor, ActorState, Coverage};
 pub use attention::Attention;
 pub use briefing::{
@@ -23,6 +26,9 @@ pub use calendars::{
     CalendarSaveRequest, CalendarTrigger, CalendarView, calendar_id_valid,
 };
 pub use codec::RevisionChanged;
+pub use compare::{
+    CompareArtifact, CompareEvidence, CompareResult, CompareVerdict, compare_model_names,
+};
 pub use content::{
     BodyDescriptor, BriefingDoc, BriefingItem, ContentOutcome, ContentRefusal, ContentSelector,
     ContentSlice, FullTaskReport, MarkdownPage, READER_PAGE_SIZE, body_covers, body_need,
@@ -45,4 +51,12 @@ pub use lifecycle::{
 pub use model::{
     Cleanup, DirectoryPage, DirectoryRows, ExecutionProfile, ModelRef, Profiles, RunState, Status,
     Summary, TaskMode, Template, Window,
+};
+pub use one_time::{
+    CreateMissionOutcome, CreateMissionRequest, CreatedMission, CreationReceipt,
+    DeleteMissionOutcome, DeleteMissionRequest, MISSION_NOTES_MAX, MISSION_OBJECTIVE_MAX,
+    MISSION_TITLE_MAX, MissionPreferencesSnapshot, UpdateMissionOutcome, UpdateMissionRequest,
+};
+pub use playbooks::{
+    CoordinatorPrompts, PlaybookDetails, PlaybookEntry, PlaybookPrompts, PlaybookRole, RolePrompts,
 };

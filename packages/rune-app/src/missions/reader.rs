@@ -1,4 +1,6 @@
 mod body_cache;
+mod compare_view;
+mod playbook_view;
 mod sections;
 #[cfg(test)]
 mod tests;
@@ -8,12 +10,19 @@ pub(super) mod view;
 
 use self::body_cache::BodyCache;
 pub(super) use self::body_cache::{BodyKey, BodyStatus, BodyView, MAX_WHOLE_BODY_UNITS};
-use super::detail::Snapshot;
-use crate::{components::window_close_button::WindowCloseState, platform::reads::Reads};
+use super::detail::{CancelToken, Snapshot};
+use crate::{
+    components::window_close_button::WindowCloseState,
+    platform::{self, reads::Reads},
+};
 use codenomad_client::{
-    Wake,
+    Receiver, Sender, Wake,
     backend::Backend,
-    missions::{BodyDescriptor, ContentSelector, Report, ReportOutcome, Status, Task, TaskStatus},
+    bounded,
+    missions::{
+        BodyDescriptor, ContentSelector, PlaybookDetails, Report, ReportOutcome, Status, Task,
+        TaskMode, TaskStatus, Template,
+    },
 };
 use std::collections::{HashMap, HashSet};
 
@@ -27,12 +36,17 @@ pub(crate) enum ReaderTarget {
         task_id: String,
         task_key: String,
     },
+    Playbook {
+        template: Template,
+        task_mode: TaskMode,
+    },
 }
 
 impl ReaderTarget {
-    pub(crate) fn mission_id(&self) -> &str {
+    pub(crate) fn mission_id(&self) -> Option<&str> {
         match self {
-            Self::Overview { mission_id } | Self::Task { mission_id, .. } => mission_id,
+            Self::Overview { mission_id } | Self::Task { mission_id, .. } => Some(mission_id),
+            Self::Playbook { .. } => None,
         }
     }
 }
@@ -127,7 +141,6 @@ pub(super) fn overview_progress<'a>(
     )
 }
 
-#[derive(Default)]
 pub(crate) struct Reader {
     target: Option<ReaderTarget>,
     pub(super) close: WindowCloseState,
@@ -141,6 +154,36 @@ pub(crate) struct Reader {
     lookup_missing: Option<String>,
     lookup_failed: Option<String>,
     focus_close_pending: bool,
+    playbooks: HashMap<TaskMode, PlaybookDetails>,
+    playbook_failed: HashSet<TaskMode>,
+    playbook_flight: Option<(TaskMode, CancelToken)>,
+    playbook_out: Sender<(TaskMode, Result<PlaybookDetails, ()>)>,
+    playbook_in: Receiver<(TaskMode, Result<PlaybookDetails, ()>)>,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        let (playbook_out, playbook_in) = bounded(4);
+        Self {
+            target: None,
+            close: WindowCloseState::default(),
+            cache: BodyCache::default(),
+            pages: HashMap::new(),
+            disclosures: HashSet::new(),
+            pending_copy: None,
+            ready_copy: None,
+            return_focus: None,
+            pending_lookup: None,
+            lookup_missing: None,
+            lookup_failed: None,
+            focus_close_pending: false,
+            playbooks: HashMap::new(),
+            playbook_failed: HashSet::new(),
+            playbook_flight: None,
+            playbook_out,
+            playbook_in,
+        }
+    }
 }
 
 impl Reader {
@@ -223,6 +266,38 @@ impl Reader {
 
     pub(super) fn clear_lookup_error(&mut self) {
         self.lookup_failed = None;
+    }
+
+    pub(crate) fn open_playbook(&mut self, template: Template, task_mode: TaskMode) {
+        let next = ReaderTarget::Playbook {
+            template,
+            task_mode,
+        };
+        if self.target.as_ref() != Some(&next) {
+            self.cache.cancel_all_flights();
+            self.pages.clear();
+            self.disclosures.clear();
+            self.pending_copy = None;
+            self.ready_copy = None;
+            self.pending_lookup = None;
+            self.lookup_missing = None;
+            self.lookup_failed = None;
+            self.target = Some(next);
+        }
+    }
+
+    pub(super) fn playbook_details(&self, task_mode: TaskMode) -> Option<&PlaybookDetails> {
+        self.playbooks.get(&task_mode)
+    }
+
+    pub(super) fn playbook_failed(&self, task_mode: TaskMode) -> bool {
+        self.playbook_failed.contains(&task_mode)
+    }
+
+    pub(super) fn retry_playbook(&mut self) {
+        if let Some(ReaderTarget::Playbook { task_mode, .. }) = self.target {
+            self.playbook_failed.remove(&task_mode);
+        }
     }
 
     pub(crate) fn open_overview(&mut self, mission_id: String) {
@@ -328,15 +403,22 @@ impl Reader {
         self.cache.invalidate_all();
         self.lookup_missing = None;
         self.lookup_failed = None;
+        if let Some((_, cancel)) = self.playbook_flight.take() {
+            cancel.cancel();
+        }
+        self.playbook_failed.clear();
     }
 
     pub(crate) fn follow_selection(&mut self, selected: Option<&str>) {
         let Some(target) = &self.target else {
             return;
         };
+        let Some(current_mission) = target.mission_id() else {
+            return;
+        };
         match selected {
             None => self.close(),
-            Some(id) if id != target.mission_id() => self.open_overview(id.to_owned()),
+            Some(id) if id != current_mission => self.open_overview(id.to_owned()),
             Some(_) => {}
         }
     }
@@ -375,7 +457,8 @@ impl Reader {
         if self
             .target
             .as_ref()
-            .is_none_or(|target| target.mission_id() != key.1)
+            .and_then(ReaderTarget::mission_id)
+            .is_none_or(|mid| mid != key.1)
         {
             self.pending_copy = None;
             return None;
@@ -425,9 +508,59 @@ impl Reader {
         reads: &Reads,
         wake: &Wake,
     ) -> bool {
+        let mut changed = false;
+        while let Ok((mode, result)) = self.playbook_in.try_recv() {
+            if self
+                .playbook_flight
+                .as_ref()
+                .is_some_and(|(m, _)| *m == mode)
+            {
+                self.playbook_flight = None;
+            }
+            match result {
+                Ok(details) => {
+                    self.playbooks.insert(mode, details);
+                    self.playbook_failed.remove(&mode);
+                }
+                Err(()) => {
+                    self.playbook_failed.insert(mode);
+                }
+            }
+            changed = true;
+        }
+        if let Some(ReaderTarget::Playbook { task_mode, .. }) = self.target
+            && !self.playbooks.contains_key(&task_mode)
+            && !self.playbook_failed.contains(&task_mode)
+            && self
+                .playbook_flight
+                .as_ref()
+                .is_none_or(|(m, _)| *m != task_mode)
+        {
+            if let Some((_, old)) = self.playbook_flight.take() {
+                old.cancel();
+            }
+            let (cancel, signal) = CancelToken::new();
+            self.playbook_flight = Some((task_mode, cancel));
+            let backend = backend.clone();
+            let out = self.playbook_out.clone();
+            let wake = wake.clone();
+            platform::spawn(async move {
+                let res = signal
+                    .run(async { backend.mission_playbooks(task_mode).await.map_err(|_| ()) })
+                    .await;
+                if let Some(res) = res
+                    && !signal.is_cancelled()
+                    && out.send((task_mode, res)).await.is_ok()
+                {
+                    wake();
+                }
+            });
+        }
+
         let active_snap = self.target.as_ref().and_then(|target| {
+            let mid = target.mission_id()?;
             let project_id = project_id?;
-            let snapshot = snapshot.filter(|s| s.header.root.id == target.mission_id())?;
+            let snapshot = snapshot.filter(|s| s.header.root.id == mid)?;
             Some((target.clone(), project_id, snapshot))
         });
 
@@ -439,7 +572,7 @@ impl Reader {
                 .sync_expectations(snapshot.header.root.revision, &pre_demands);
         }
 
-        let mut changed = self.cache.poll_flights(backend);
+        changed |= self.cache.poll_flights(backend);
 
         let Some((target, project_id, snapshot)) = active_snap else {
             self.pending_copy = None;
@@ -494,6 +627,9 @@ impl Reader {
         project_id: &str,
         snapshot: &Snapshot,
     ) -> Vec<(BodyKey, BodyDescriptor, u64)> {
+        let Some(mission_id) = target.mission_id() else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         let pending_copy = self.pending_copy.as_ref();
         let push_paged = |out: &mut Vec<(BodyKey, BodyDescriptor, u64)>,
@@ -503,11 +639,7 @@ impl Reader {
             let Some(desc) = desc else {
                 return;
             };
-            let key = (
-                project_id.to_owned(),
-                target.mission_id().to_owned(),
-                selector,
-            );
+            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
             let wants_copy = pending_copy.is_some_and(|(copy_key, exp_digest)| {
                 copy_key == &key
                     && desc.characters <= MAX_WHOLE_BODY_UNITS
@@ -527,11 +659,7 @@ impl Reader {
             let Some(desc) = desc else {
                 return;
             };
-            let key = (
-                project_id.to_owned(),
-                target.mission_id().to_owned(),
-                selector,
-            );
+            let key = (project_id.to_owned(), mission_id.to_owned(), selector);
             out.push((key, desc.clone(), desc.characters.min(MAX_WHOLE_BODY_UNITS)));
         };
 
@@ -614,15 +742,24 @@ impl Reader {
                                 Some(&desc),
                             );
                         }
-                        if self.is_disclosure_open("report-artifact")
+                        if (self.is_disclosure_open("report-artifact")
+                            || task.role() == "comparator")
                             && let Some(desc) = report.body("artifact")
                         {
-                            push_paged(
-                                &mut out,
-                                "report-artifact",
-                                ContentSelector::report(report.id.clone(), "artifact"),
-                                Some(&desc),
-                            );
+                            if task.role() == "comparator" {
+                                push_whole(
+                                    &mut out,
+                                    ContentSelector::report(report.id.clone(), "artifact"),
+                                    Some(&desc),
+                                );
+                            } else {
+                                push_paged(
+                                    &mut out,
+                                    "report-artifact",
+                                    ContentSelector::report(report.id.clone(), "artifact"),
+                                    Some(&desc),
+                                );
+                            }
                         }
                     }
                     if self.is_disclosure_open("task-all-history") {
@@ -682,6 +819,7 @@ impl Reader {
                     }
                 }
             }
+            ReaderTarget::Playbook { .. } => {}
         }
         out
     }

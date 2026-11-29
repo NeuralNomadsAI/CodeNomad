@@ -1,13 +1,20 @@
 //! Theme primitives for the Missions right panel, detail header, briefing card, task rows, and reader.
+#[path = "missions_editor.rs"]
+mod editor;
 #[path = "missions_icons.rs"]
 mod icons;
 
 pub use crate::file_row_actions::icons::TRASH;
+pub use crate::git_panel::PLUS;
 pub use crate::shell::icons::{CONVERSATION, PENCIL};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
+pub use editor::{
+    compare_verdict_card, delete_confirm_card, editor_body, editor_card, editor_field_label,
+    playbook_chip, playbook_role_row, playbook_section,
+};
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, CHECK_CIRCLE, CIRCLE_DOT, COMPASS, FILE_TEXT, FLAG, HOURGLASS,
-    LINK_2, LOCK, PAUSE, PAUSE_CIRCLE, PLAY, SLASH_CIRCLE, SQUARE, X_CIRCLE,
+    ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK_CIRCLE, CIRCLE_DOT, COMPASS, FILE_TEXT, FLAG,
+    HOURGLASS, LINK_2, LOCK, PAUSE, PAUSE_CIRCLE, PLAY, SLASH_CIRCLE, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use rune::Icon as Glyph;
 
@@ -142,6 +149,7 @@ pub fn column() -> El {
 pub fn header_band(
     title: &str,
     count_label: Option<&str>,
+    create_button: El,
     refresh_button: El,
     selection_toolbar: El,
     search_field: El,
@@ -167,7 +175,10 @@ pub fn header_band(
     if let Some(count) = count_label {
         title_row = title_row.child(chip(count));
     }
-    title_row = title_row.child(row().remaining()).child(refresh_button);
+    title_row = title_row
+        .child(row().remaining())
+        .child(create_button)
+        .child(refresh_button);
     let selection_line = row()
         .full_width()
         .min_w(0.0)
@@ -599,14 +610,14 @@ pub fn inset_box() -> El {
 /// Compact inline detail bar sitting at the top of the unfolded mission children:
 /// top row holds the playbook template chip and overview eye trigger; lifecycle/briefing
 /// action icons sit directly beneath with minimal vertical gap.
-pub fn detail_bar(template_label: &str, actions: El, overview_button: Option<El>) -> El {
+pub fn detail_bar(template_chip: El, actions: El, overview_button: Option<El>) -> El {
     let t = tokens(dark());
     let mut top = row()
         .full_width()
         .min_w(0.0)
         .center_y()
         .gap(t.space(Space::Xs).px())
-        .child(chip(template_label));
+        .child(template_chip);
     if let Some(overview) = overview_button {
         top = top.child(row().remaining()).child(overview);
     }

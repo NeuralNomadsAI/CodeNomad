@@ -77,6 +77,7 @@ pub(crate) struct Panel {
     pub(super) observation: Observation,
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
+    pub(super) one_time: super::one_time::OneTimeController,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) expanded_tasks: HashSet<String>,
     row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
@@ -92,7 +93,7 @@ const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
     pub(crate) fn is_composing(&self) -> bool {
-        self.filter.is_composing() || self.calendars.is_composing()
+        self.filter.is_composing() || self.calendars.is_composing() || self.one_time.is_composing()
     }
 
     pub(crate) fn new(backend: Backend, project: Option<String>, reads: Reads, wake: Wake) -> Self {
@@ -124,6 +125,7 @@ impl Panel {
             observation: Observation::default(),
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
+            one_time: super::one_time::OneTimeController::default(),
             expanded_missions: HashSet::new(),
             expanded_tasks: HashSet::new(),
             row_activity_out,
@@ -185,6 +187,7 @@ impl Panel {
         self.detail.clear_lookup_cache();
         self.reader.invalidate();
         self.calendars.reset_for_rebind();
+        self.one_time.reset_for_rebind();
         if self.visible || self.reader.is_open() {
             self.refresh();
         }
@@ -266,6 +269,7 @@ impl Panel {
         self.detail.cancel();
         self.reader.suspend();
         self.calendars.cancel();
+        self.one_time.cancel_reads();
         self.cancel_probe();
     }
 
@@ -274,6 +278,7 @@ impl Panel {
             .take_auth_expired()
             .or_else(|| self.detail.take_auth_expired())
             .or_else(|| self.calendars.take_auth_expired())
+            .or_else(|| self.one_time.take_auth_expired())
     }
 
     #[cfg(test)]
@@ -351,6 +356,7 @@ impl Panel {
             self.observation.cancel();
             self.cancel_row_activities();
             self.calendars.cancel();
+            self.one_time.cancel_reads();
             for lane in &mut self.lanes {
                 if let Some((_, cancel)) = lane.active.take() {
                     cancel.cancel();
@@ -401,10 +407,123 @@ impl Panel {
             .confirm_delete(accept, &self.backend, &self.wake);
     }
 
+    pub(super) fn open_create_mission(&mut self) {
+        self.one_time
+            .open_create(&self.backend, &self.reads, &self.wake);
+        (self.wake)();
+    }
+
+    pub(super) fn open_edit_mission(&mut self, id: &str) {
+        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+            return;
+        };
+        let mission_title = title(summary).to_owned();
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| s.header.root.revision)
+            .unwrap_or(summary.revision)
+            .max(1);
+        let snap_root = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| &s.header.root);
+        let template = snap_root
+            .map(|r| r.template())
+            .unwrap_or(codenomad_client::missions::Template::Custom);
+        let task_mode = snap_root
+            .and_then(|r| r.task_mode())
+            .unwrap_or(codenomad_client::missions::TaskMode::Native);
+        let excerpt = snap_root
+            .map(|r| r.excerpt.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(summary.objective.as_str())
+            .to_owned();
+        let has_obj = snap_root.is_none_or(|r| r.body("objective").is_some());
+        let has_notes = snap_root.is_none_or(|r| r.body("notes").is_some_and(|b| b.characters > 0));
+        let project = self
+            .project
+            .clone()
+            .or_else(|| snap_root.map(|r| r.project_id().to_owned()))
+            .unwrap_or_default();
+        self.one_time.open_edit(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            &project,
+            id,
+            &mission_title,
+            revision,
+            template,
+            task_mode,
+            &excerpt,
+            has_obj && !project.is_empty(),
+            has_notes && !project.is_empty(),
+        );
+        (self.wake)();
+    }
+
+    pub(super) fn open_delete_mission(&mut self, id: &str) {
+        let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
+            return;
+        };
+        let mission_title = title(summary).to_owned();
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == id)
+            .map(|s| s.header.root.revision)
+            .unwrap_or(summary.revision)
+            .max(1);
+        self.one_time.open_delete(
+            &self.backend,
+            &self.reads,
+            &self.wake,
+            id,
+            &mission_title,
+            revision,
+        );
+        (self.wake)();
+    }
+
+    pub(super) fn open_playbook(
+        &mut self,
+        template: codenomad_client::missions::Template,
+        task_mode: codenomad_client::missions::TaskMode,
+        trigger: &str,
+    ) {
+        self.reader.set_return_focus(trigger.to_owned());
+        self.reader.open_playbook(template, task_mode);
+        (self.wake)();
+    }
+
+    pub(super) fn ensure_one_time_catalog(&mut self) {
+        self.one_time
+            .ensure_catalog(&self.backend, &self.reads, &self.wake);
+    }
+
+    pub(super) fn submit_one_time(&mut self) {
+        self.one_time.submit(&self.backend, &self.wake);
+    }
+
+    pub(super) fn reconcile_one_time_creation(&mut self) {
+        self.one_time.reconcile_creation(&self.backend, &self.wake);
+    }
+
+    pub(super) fn retry_cleanup(&mut self, cleanup: &Cleanup) {
+        self.one_time
+            .retry_cleanup(&self.backend, cleanup, &self.wake);
+    }
+
     pub(crate) fn invalidate(&mut self, change: Option<(&str, u64)>, now: f64) {
         if let Some((id, revision)) = change {
             if self.selected.as_deref() == Some(id)
-                || self.reader.target().is_some_and(|t| t.mission_id() == id)
+                || self.reader.target().and_then(|t| t.mission_id()) == Some(id)
             {
                 self.detail.observe(id, revision);
             }
@@ -717,7 +836,11 @@ impl Panel {
                         .map(|s| s.header.root.project_id())
                 })
                 .map(str::to_owned)
-            && let Some(target_id) = self.reader.target().map(|t| t.mission_id().to_owned())
+            && let Some(target_id) = self
+                .reader
+                .target()
+                .and_then(|t| t.mission_id())
+                .map(str::to_owned)
         {
             let revision = self
                 .summaries
@@ -854,6 +977,35 @@ impl Panel {
                 }
             }
         }
+        let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);
+        changed |= one_time_changed;
+        match one_time_effect {
+            super::one_time::PollEffect::None => {}
+            super::one_time::PollEffect::Created(id) => {
+                self.selected = Some(id.clone());
+                self.expanded_missions.insert(id);
+                self.refresh();
+            }
+            super::one_time::PollEffect::Updated => {
+                self.detail.refresh();
+                self.refresh();
+            }
+            super::one_time::PollEffect::Deleted(id) => {
+                self.summaries.retain(|row| row.id != id);
+                self.expanded_missions.remove(&id);
+                self.row_activities.remove(&id);
+                if self.selected.as_deref() == Some(id.as_str()) {
+                    self.selected = None;
+                    self.detail.clear();
+                    self.observation = Observation::default();
+                    self.reader.follow_selection(None);
+                }
+                self.refresh();
+            }
+            super::one_time::PollEffect::RefreshDirectory => {
+                self.refresh();
+            }
+        }
         let mut row_activity_settled = false;
         while let Ok((id, revision, epoch, result)) = self.row_activity_in.try_recv() {
             if self
@@ -987,6 +1139,10 @@ impl Panel {
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
         if key == "mission-toolbar-overview" {
             self.selected.is_some()
+        } else if key == "mission-detail-playbook" {
+            self.detail.snapshot.is_some()
+        } else if key == "mission-editor-playbook" {
+            self.one_time.is_open()
         } else if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
             self.shown_rows().any(|row| row.id == mission_id)
         } else if let Some(task_id) = key.strip_prefix("mission-task-eye-") {

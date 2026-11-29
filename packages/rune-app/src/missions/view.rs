@@ -129,7 +129,11 @@ pub(crate) fn panel_body<S: 'static>(
             )));
         }
     }
-    let mut body = theme::scroll().child(list);
+    let mut body = theme::scroll();
+    if let Some(editor_el) = super::one_time_view::view(ui, scoped.clone(), on_reader_open) {
+        body = body.child(editor_el);
+    }
+    body = body.child(list);
     if ui.covered(Kind::Summaries) && !shown {
         let empty = if ui.summaries.is_empty() {
             mtheme::empty_state(
@@ -205,6 +209,27 @@ pub(crate) fn panel_body<S: 'static>(
                     "status",
                 ));
             }
+            let retry_owner = scoped.clone();
+            let retry_item = (**cleanup).clone();
+            row = row.child(
+                layout::action_row().child(
+                    theme::button(
+                        t("missionsPanel.reader.retry"),
+                        Flat,
+                        ui.one_time.busy,
+                        move |state, tx| {
+                            if let Some(panel) = retry_owner.get(state).0 {
+                                panel.retry_cleanup(&retry_item);
+                                tx.instant();
+                            }
+                        },
+                    )
+                    .key(format!(
+                        "mission-cleanup-retry-{}-{}",
+                        cleanup.mission_id, cleanup.deletion_id
+                    )),
+                ),
+            );
             cleanups = cleanups.child(row);
         }
         body = body.child(cleanups);
@@ -223,9 +248,10 @@ pub(crate) fn panel_body<S: 'static>(
     if partial {
         field = field.description(t("missionsPanel.pages.searchLoaded"));
     }
+    let search_scoped = scoped.clone();
     let field = field
         .on_edit(move |s: &mut S| {
-            let (panel, fallback) = scoped.get(s);
+            let (panel, fallback) = search_scoped.get(s);
             panel.map_or(fallback, |panel| &mut panel.filter)
         })
         .build(&field_kit(layout::dark()))
@@ -235,6 +261,20 @@ pub(crate) fn panel_body<S: 'static>(
     } else {
         field
     };
+    let create_scoped = scoped.clone();
+    let create_btn = theme::icon_button(
+        &mtheme::PLUS,
+        t("missions.control.create"),
+        ui.one_time.busy,
+        None,
+        move |s, tx| {
+            if let Some(panel) = create_scoped.get(s).0 {
+                panel.open_create_mission();
+                tx.instant();
+            }
+        },
+    )
+    .key("missions-create");
     let refresh_btn = theme::icon_button(
         &mtheme::REFRESH_CW,
         t("missions.control.refresh"),
@@ -251,6 +291,8 @@ pub(crate) fn panel_body<S: 'static>(
     let toolbar_open = open_task.clone();
     let selection_toolbar = if let Some(selected_id) = ui.selected.clone() {
         let active_eye = ui.reader.is_overview_open(&selected_id);
+        let overview_id = selected_id.clone();
+        let overview_scoped = toolbar_scoped.clone();
         let overview_btn = mtheme::toolbar_icon_button(
             &mtheme::EYE,
             t("missionsPanel.overview"),
@@ -259,9 +301,9 @@ pub(crate) fn panel_body<S: 'static>(
             false,
             Some(active_eye),
             move |state, tx| {
-                if let Some(panel) = toolbar_scoped.get(state).0 {
+                if let Some(panel) = overview_scoped.get(state).0 {
                     let trigger = "mission-toolbar-overview";
-                    if panel.toggle_overview(&selected_id) {
+                    if panel.toggle_overview(&overview_id) {
                         panel
                             .reader
                             .set_return_focus(tx.focused().unwrap_or(trigger).to_owned());
@@ -301,6 +343,48 @@ pub(crate) fn panel_body<S: 'static>(
                 .key("mission-toolbar-open-conversation"),
             );
         }
+        let selected_active = ui
+            .summaries
+            .iter()
+            .find(|row| row.id == selected_id)
+            .is_some_and(|row| row.status == Status::Active);
+        let edit_id = selected_id.clone();
+        let edit_scoped = toolbar_scoped.clone();
+        bar = bar.child(
+            mtheme::toolbar_icon_button(
+                &mtheme::PENCIL,
+                t("missionsPanel.picker.edit"),
+                mtheme::ActionTone::Neutral,
+                ui.one_time.busy || !selected_active,
+                false,
+                None,
+                move |state, tx| {
+                    if let Some(panel) = edit_scoped.get(state).0 {
+                        panel.open_edit_mission(&edit_id);
+                        tx.instant();
+                    }
+                },
+            )
+            .key("mission-toolbar-edit"),
+        );
+        let delete_id = selected_id;
+        bar = bar.child(
+            mtheme::toolbar_icon_button(
+                &mtheme::TRASH,
+                t("missionsPanel.picker.delete"),
+                mtheme::ActionTone::Danger,
+                ui.one_time.busy,
+                false,
+                None,
+                move |state, tx| {
+                    if let Some(panel) = toolbar_scoped.get(state).0 {
+                        panel.open_delete_mission(&delete_id);
+                        tx.instant();
+                    }
+                },
+            )
+            .key("mission-toolbar-delete"),
+        );
         bar
     } else {
         mtheme::idle_action_bar::<S>(
@@ -320,6 +404,7 @@ pub(crate) fn panel_body<S: 'static>(
         .child(mtheme::header_band(
             heading,
             count_label.as_deref(),
+            create_btn,
             refresh_btn,
             selection_toolbar,
             field,
@@ -382,11 +467,24 @@ fn detail<S: 'static>(
         if !header.excerpt.is_empty() {
             result = result.description(&header.excerpt);
         }
-        result = result.child(mtheme::detail_bar(
-            template_label(header.template()),
-            actions,
-            None,
-        ));
+        let pb_tpl = header.template();
+        let pb_mode = header
+            .task_mode()
+            .unwrap_or(codenomad_client::missions::TaskMode::Native);
+        let pb_owner = owner.clone();
+        let pb_name = template_label(pb_tpl);
+        let pb_tooltip =
+            catalogue::format(locale(), "missions.playbook.title", &[("name", pb_name)]);
+        let template_chip = mtheme::playbook_chip(pb_name, &pb_tooltip, move |state, tx| {
+            if let Some(panel) = pb_owner.get(state).0 {
+                panel.open_playbook(pb_tpl, pb_mode, "mission-detail-playbook");
+                on_reader_open(state, tx);
+                tx.focus("mission-reader-close", tx.focus_visible());
+                tx.instant();
+            }
+        })
+        .key("mission-detail-playbook");
+        result = result.child(mtheme::detail_bar(template_chip, actions, None));
         if let Some(calendar) = ui
             .calendars
             .entries

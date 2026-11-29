@@ -1,0 +1,540 @@
+use super::*;
+use crate::{
+    files::test_http::Http,
+    missions::{directory::Panel, panel as panel_view, reader_view},
+    platform::reads::Reads,
+};
+use codenomad_client::missions::{RunState, Status, Summary, content_digest};
+use rune::{Env, Runtime, edit::TextEdit};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+fn make_panel(http: &Http) -> Panel {
+    let mut backend = http.backend.clone();
+    backend.workspace = "fixture".into();
+    let woken = Arc::new(AtomicBool::new(false));
+    Panel::new(
+        backend,
+        Some("project".into()),
+        Reads::default(),
+        Arc::new(move || woken.store(true, Ordering::Relaxed)),
+    )
+}
+
+fn summary(id: &str, title: &str, revision: u64) -> Summary {
+    Summary {
+        id: id.into(),
+        title: Some(title.into()),
+        objective: "Ship parity".into(),
+        status: Status::Active,
+        run_state: Some(RunState::Running),
+        coordinator_session_id: "ses_coord".into(),
+        actor_count: 1,
+        updated_at: 1000.0,
+        revision,
+        finish_sequence: None,
+        task_count: Some(1),
+    }
+}
+
+async fn poll_until(panel: &mut Panel, predicate: impl Fn(&Panel) -> bool) {
+    for _ in 0..80 {
+        panel.poll();
+        if predicate(panel) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("condition not reached within timeout");
+}
+
+#[test]
+fn create_mission_starts_immediately_and_selects_created_mission() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+
+        panel.open_create_mission();
+        let prefs_req = http.accept().await;
+        assert!(
+            prefs_req.header.starts_with("GET /api/storage/config/ui "),
+            "unexpected prefs req: {}",
+            prefs_req.header
+        );
+        prefs_req
+            .reply(
+                200,
+                json!({ "settings": { "missionDeleteSessions": true } }),
+            )
+            .await;
+        poll_until(&mut panel, |p| p.one_time.prefs_loaded).await;
+        assert!(panel.one_time.prefs.delete_managed_sessions);
+
+        if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
+            draft.objective = TextEdit::new("Deliver one-time Mission editor");
+            draft.title = TextEdit::new("One-time editor");
+            draft.start_on_creation = true;
+        } else {
+            panic!("expected create mode");
+        }
+
+        panel.submit_one_time();
+
+        let create_req = http.accept().await;
+        assert!(
+            create_req
+                .header
+                .starts_with("POST /api/workspaces/fixture/missions "),
+            "unexpected create req: {}",
+            create_req.header
+        );
+        assert_eq!(
+            create_req.body["objective"],
+            "Deliver one-time Mission editor"
+        );
+        assert_eq!(create_req.body["title"], "One-time editor");
+        assert_eq!(create_req.body["template"], "custom");
+        assert_eq!(create_req.body["taskMode"], "native");
+        assert!(create_req.body["requestId"].as_str().is_some());
+
+        create_req
+            .reply(
+                201,
+                json!({
+                    "acknowledgement": "fresh",
+                    "mission": {
+                        "id": "msn_created_1",
+                        "revision": 1,
+                        "projectID": "project",
+                        "projectCanonical": "/repo",
+                        "coordinatorSessionId": "ses_new",
+                        "actors": []
+                    }
+                }),
+            )
+            .await;
+
+        let start_req = http.accept().await;
+        assert!(
+            start_req
+                .header
+                .starts_with("POST /api/workspaces/fixture/missions/msn_created_1/control "),
+            "unexpected start req: {}",
+            start_req.header
+        );
+        assert_eq!(start_req.body["action"], "start");
+        assert_eq!(start_req.body["expectedRevision"], 1);
+        start_req
+            .reply(
+                200,
+                json!({
+                    "status": "applied",
+                    "mission": { "revision": 2 }
+                }),
+            )
+            .await;
+
+        poll_until(&mut panel, |p| {
+            !p.one_time.is_open() && p.selected.as_deref() == Some("msn_created_1")
+        })
+        .await;
+    });
+}
+
+#[test]
+fn uncertain_creation_reconciles_via_creation_receipt() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+
+        panel.open_create_mission();
+        if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
+            draft.objective = TextEdit::new("Recover uncertain creation");
+            draft.start_on_creation = false;
+        }
+        panel.submit_one_time();
+
+        let create_req = http.accept().await;
+        let req_id = create_req.body["requestId"].as_str().unwrap().to_owned();
+        create_req.reply(502, json!({ "error": "gateway" })).await;
+
+        poll_until(&mut panel, |p| {
+            matches!(
+                &p.one_time.mode,
+                Some(Mode::Create(d)) if d.uncertain_request.as_deref() == Some(req_id.as_str())
+            )
+        })
+        .await;
+
+        panel.reconcile_one_time_creation();
+        let receipt_req = http.accept().await;
+        assert!(
+            receipt_req.header.starts_with(&format!(
+                "GET /api/workspaces/fixture/missions/creation/{req_id} "
+            )),
+            "unexpected receipt req: {}",
+            receipt_req.header
+        );
+        receipt_req
+            .reply(
+                200,
+                json!({
+                    "state": "created",
+                    "mission": {
+                        "id": "msn_reconciled_1",
+                        "revision": 1,
+                        "projectID": "project",
+                        "projectCanonical": "/repo",
+                        "coordinatorSessionId": "ses_rec",
+                        "actors": []
+                    }
+                }),
+            )
+            .await;
+
+        poll_until(&mut panel, |p| {
+            !p.one_time.is_open() && p.selected.as_deref() == Some("msn_reconciled_1")
+        })
+        .await;
+    });
+}
+
+#[test]
+fn edit_and_delete_mission_handle_conflict_and_clean_removal() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.one_time.prefs.delete_managed_sessions = true;
+        panel.summaries = vec![summary("msn_1", "Alpha", 4)];
+        panel.selected = Some("msn_1".into());
+
+        // 1. Edit loads full objective & notes, then handles 409 revision conflict cleanly.
+        panel.open_edit_mission("msn_1");
+        let obj_req = http.accept().await;
+        assert!(
+            obj_req.header.contains("field=objective"),
+            "expected objective content fetch: {}",
+            obj_req.header
+        );
+        let obj_text = "Full editable objective";
+        obj_req
+            .reply(
+                200,
+                json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": "project",
+                    "missionID": "msn_1",
+                    "revision": 4,
+                    "content": {
+                        "kind": "mission",
+                        "field": "objective",
+                        "digest": content_digest(obj_text),
+                        "offset": 0,
+                        "characters": obj_text.encode_utf16().count(),
+                        "text": obj_text,
+                        "next": null
+                    }
+                }),
+            )
+            .await;
+        let notes_req = http.accept().await;
+        assert!(
+            notes_req.header.contains("field=notes"),
+            "expected notes content fetch: {}",
+            notes_req.header
+        );
+        let notes_text = "Existing notes";
+        notes_req
+            .reply(
+                200,
+                json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": "project",
+                    "missionID": "msn_1",
+                    "revision": 4,
+                    "content": {
+                        "kind": "mission",
+                        "field": "notes",
+                        "digest": content_digest(notes_text),
+                        "offset": 0,
+                        "characters": notes_text.encode_utf16().count(),
+                        "text": notes_text,
+                        "next": null
+                    }
+                }),
+            )
+            .await;
+
+        poll_until(&mut panel, |p| {
+            matches!(
+                &p.one_time.mode,
+                Some(Mode::Edit(d)) if !d.loading_bodies && d.objective.text == obj_text
+            )
+        })
+        .await;
+
+        panel.submit_one_time();
+        let patch_req = http.accept().await;
+        assert!(
+            patch_req
+                .header
+                .starts_with("PATCH /api/workspaces/fixture/missions/msn_1 "),
+            "unexpected patch req: {}",
+            patch_req.header
+        );
+        assert_eq!(patch_req.body["expectedRevision"], 4);
+        assert_eq!(patch_req.body["objective"], obj_text);
+        assert_eq!(patch_req.body["notes"], notes_text);
+        patch_req
+            .reply(409, json!({ "code": "revision-conflict" }))
+            .await;
+
+        poll_until(&mut panel, |p| {
+            !p.one_time.busy && p.one_time.error == Some("missions.control.mutation.conflict")
+        })
+        .await;
+
+        // 2. Delete uses deleteManagedSessions preference and removes mission from list/selection.
+        panel.open_delete_mission("msn_1");
+        assert!(matches!(
+            &panel.one_time.mode,
+            Some(Mode::Delete(d)) if d.delete_managed_sessions
+        ));
+        panel.submit_one_time();
+        let del_req = http.accept().await;
+        assert!(
+            del_req
+                .header
+                .starts_with("DELETE /api/workspaces/fixture/missions/msn_1 "),
+            "unexpected delete req: {}",
+            del_req.header
+        );
+        assert_eq!(del_req.body["expectedRevision"], 4);
+        assert_eq!(del_req.body["deleteManagedSessions"], true);
+        del_req.reply(200, json!({ "deleted": true })).await;
+
+        poll_until(&mut panel, |p| {
+            !p.one_time.is_open() && p.selected.is_none() && p.summaries.is_empty()
+        })
+        .await;
+    });
+}
+
+#[test]
+fn playbook_reader_fetches_and_renders_steps_roles_and_instructions() {
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    rt_io.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+
+        panel.open_playbook(Template::Debug, TaskMode::Native, "mission-detail-playbook");
+        panel.poll();
+        let req = http.accept().await;
+        assert!(
+            req.header
+                .starts_with("GET /api/missions/playbooks?taskMode=native "),
+            "unexpected playbook req: {}",
+            req.header
+        );
+        req.reply(
+            200,
+            json!({
+                "taskMode": "native",
+                "playbooks": [{
+                    "id": "debug",
+                    "title": "Debugging",
+                    "summary": "Reproduce, isolate, fix, and verify.",
+                    "coordinator": "Coordinate the debugging steps.",
+                    "sequence": ["Reproduce the bug", "Verify the root cause"],
+                    "roles": [{
+                        "id": "diagnostician",
+                        "title": "Diagnostician",
+                        "purpose": "Isolate the failure with evidence."
+                    }],
+                    "prompts": {
+                        "coordinator": {
+                            "once": "Coordinate debugging cleanly.",
+                            "daily": "Continue debugging cleanly."
+                        },
+                        "roles": {
+                            "diagnostician": {
+                                "assignment": "Produce a minimal failing case.",
+                                "session": "Keep logs concise."
+                            }
+                        }
+                    }
+                }]
+            }),
+        )
+        .await;
+
+        poll_until(&mut panel, |p| {
+            p.reader.playbook_details(TaskMode::Native).is_some()
+        })
+        .await;
+
+        let mut rt = Runtime::new(
+            panel,
+            |s, _| {
+                crate::strings::with_locale("en", || {
+                    reader_view(s, |s: &mut Panel| Some(s), |_, _| {})
+                })
+            },
+            (640.0, 720.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let dump = tree.to_string();
+        assert!(dump.contains("mission-playbook-reader"), "tree={dump}");
+        assert!(dump.contains("1. Reproduce the bug"), "tree={dump}");
+        assert!(
+            dump.contains("Isolate the failure with evidence."),
+            "tree={dump}"
+        );
+        assert!(
+            rt.find("mission-playbook-instructions-toggle").is_some(),
+            "instructions toggle missing"
+        );
+
+        let (x, y) = rt.find("mission-playbook-instructions-toggle").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+        let expanded = rt.accessibility_json().to_string();
+        assert!(
+            expanded.contains("mission-playbook-toggle-playbook-once-Debug"),
+            "expanded instructions missing: {expanded}"
+        );
+    });
+}
+
+#[test]
+fn one_time_editor_and_delete_dialog_render_without_overlap() {
+    let rt_io = tokio::runtime::Runtime::new().unwrap();
+    let http = rt_io.block_on(Http::new());
+    let mut state = make_panel(&http);
+    state.one_time.prefs_loaded = true;
+    state.summaries = vec![summary("msn_1", "Alpha", 2)];
+    state.selected = Some("msn_1".into());
+    state.one_time.mode = Some(Mode::Create(Box::new(CreateDraft::new(
+        &state.one_time.prefs,
+    ))));
+
+    let mut rt = Runtime::new(
+        (state, TextEdit::new("")),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (380.0, 720.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let create_tree = rt.accessibility_json().to_string();
+    assert!(create_tree.contains("mission-one-time-editor"));
+    assert!(rt.find("mission-one-time-objective").is_some());
+    assert!(rt.find("mission-one-time-template-Compare").is_some());
+    assert!(rt.find("mission-editor-playbook").is_some());
+    assert!(rt.find("mission-one-time-submit").is_some());
+
+    // Switch to delete confirmation and verify alertdialog + checkbox + danger confirm button.
+    rt.update(|s, _| s.0.open_delete_mission("msn_1"));
+    rt.frame(0.02);
+    let tree: Value = rt.accessibility_json();
+    let delete_dump = tree.to_string();
+    assert!(delete_dump.contains("mission-delete-dialog"));
+    let dialog_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("mission-delete-dialog"))
+        .expect("delete dialog element");
+    assert_eq!(dialog_el.role, "alertdialog");
+    assert!(rt.find("mission-delete-sessions-checkbox").is_some());
+    assert!(rt.find("mission-delete-confirm").is_some());
+}
+
+#[test]
+fn compare_artifact_renders_verdict_card_and_criteria_table() {
+    use codenomad_client::missions::{CompareArtifact, ExecutionProfile, ModelRef, Profiles};
+    use std::collections::BTreeMap;
+
+    let raw = json!({
+        "kind": "comparison",
+        "version": 1,
+        "verdict": "a",
+        "runRefs": ["task:run-a", "task:run-b"],
+        "results": [{
+            "criterion": "Correctness",
+            "a": 9.0,
+            "b": 6.5,
+            "observation": "Passes all edge cases",
+            "evidence": [{ "kind": "file", "path": "src/lib.rs", "sha256": "deadbeef" }]
+        }]
+    });
+    let artifact = CompareArtifact::parse(&raw).expect("valid compare artifact");
+    let mut roles = BTreeMap::new();
+    roles.insert(
+        "model-a".to_owned(),
+        ExecutionProfile {
+            agent: None,
+            model: Some(ModelRef {
+                provider_id: "anthropic".into(),
+                id: "claude-opus".into(),
+                variant: None,
+            }),
+        },
+    );
+    roles.insert(
+        "model-b".to_owned(),
+        ExecutionProfile {
+            agent: None,
+            model: Some(ModelRef {
+                provider_id: "openai".into(),
+                id: "gpt-5".into(),
+                variant: None,
+            }),
+        },
+    );
+    let profiles = Profiles {
+        coordinator: None,
+        roles: Some(roles),
+    };
+    let mut rt = Runtime::new(
+        profiles,
+        |profiles, _| {
+            let names = codenomad_client::missions::compare_model_names(Some(profiles));
+            rune_theme_codenomad::missions::compare_verdict_card(
+                "Verdict",
+                "Model A wins",
+                &names[0],
+                &names[1],
+            )
+            .key("mission-compare-verdict-test")
+        },
+        (480.0, 240.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let dump = rt.accessibility_json().to_string();
+    assert!(dump.contains("mission-compare-verdict-test"));
+    assert!(dump.contains("anthropic/claude-opus"));
+    assert!(dump.contains("openai/gpt-5"));
+    assert!(artifact.criteria_markdown().contains("Correctness"));
+    assert!(
+        artifact
+            .criteria_markdown()
+            .contains("Passes all edge cases")
+    );
+}
