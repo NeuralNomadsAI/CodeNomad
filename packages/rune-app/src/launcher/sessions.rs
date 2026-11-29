@@ -609,6 +609,8 @@ fn clear_conversation_only(s: &mut State) {
     s.status_usage.invalidate();
     s.history_detached = false;
     s.stream_offline = false;
+    s.cached_context_avail = None;
+    s.loading_from_connected_workspace = false;
     s.messages.clear();
     s.chat_title.clear();
     s.draft = TextEdit::new("");
@@ -675,6 +677,14 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
     if !unselected {
         return;
     }
+    if let Some(project_id) = s
+        .screen
+        .launcher()
+        .and_then(|l| l.project.as_ref())
+        .map(|p| p.id.clone())
+    {
+        s.session_snapshots.remove_session(&project_id, id);
+    }
     clear_conversation_only(s);
     s.files = None;
     s.show_launcher();
@@ -683,7 +693,7 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
         l.error = Some("rune.open_error");
     }
 }
-pub(super) fn bind(
+pub(crate) fn bind(
     s: &mut State,
     b: Backend,
     title: String,
@@ -722,6 +732,37 @@ fn bind_at(
 ) {
     let same_session =
         !s.screen.is_launcher() && crate::workspace::active_session(s) == Some(b.session.as_str());
+    let same_workspace = s
+        .transcript_display
+        .scope()
+        .is_some_and(|(base, ws, _)| base == b.base && ws == b.workspace);
+    let was_connected_workspace = !same_session
+        && same_workspace
+        && !s.screen.is_launcher()
+        && !s.stream_offline
+        && (matches!(s.phase, Phase::Ready | Phase::Streaming)
+            || (s.phase == Phase::Loading && s.loading_from_connected_workspace));
+    if !same_session
+        && !s.screen.is_launcher()
+        && !s.messages.is_empty()
+        && matches!(s.phase, Phase::Ready | Phase::Streaming)
+        && !s.history_error
+        && !s.history_detached
+        && let Some((out_base, out_ws, out_ses)) = s
+            .transcript_display
+            .scope()
+            .map(|(base, ws, ses)| (base.to_owned(), ws.to_owned(), ses.to_owned()))
+    {
+        let rows: Vec<_> = s
+            .messages
+            .iter()
+            .filter(|row| !s.composer.is_optimistic(&row.id))
+            .cloned()
+            .collect();
+        let avail = crate::shell::context_avail_tokens(s).or(s.cached_context_avail);
+        s.session_snapshots
+            .save(&out_base, &out_ws, &out_ses, &rows, s.can_older, avail);
+    }
     let should_adopt = adopt_recovered
         || s.screen
             .launcher_mut()
@@ -756,8 +797,17 @@ fn bind_at(
         crate::files::bind(s, &b);
         s.agent = None;
         s.attachments = Default::default();
-        s.messages.clear();
-        s.can_older = false;
+        if anchor.is_none()
+            && let Some(snapshot) = s.session_snapshots.get(&b.base, &b.workspace, &b.session)
+        {
+            s.messages = snapshot.messages;
+            s.can_older = snapshot.can_older;
+            s.cached_context_avail = snapshot.avail_tokens;
+        } else {
+            s.messages.clear();
+            s.can_older = false;
+            s.cached_context_avail = None;
+        }
     } else if let Some(agent) = &mut s.agent {
         if !agent.uses_connection(&b) {
             agent.reauthenticate(crate::agent::start(b.clone(), s.wake.clone()));
@@ -785,6 +835,7 @@ fn bind_at(
     if !(same_session && s.phase == Phase::Reconnecting) {
         s.phase = Phase::Loading;
     }
+    s.loading_from_connected_workspace = was_connected_workspace;
     crate::git::online(s, false);
     crate::git::connected_placed(s, &b, slug);
     crate::workspace::restore_files_mode(s);

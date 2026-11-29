@@ -230,8 +230,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+pub(crate) use panels::context_avail_tokens;
+
 fn connection(s: &State) -> &'static str {
     t(match s.phase {
+        Phase::Loading if s.loading_from_connected_workspace && !s.stream_offline => {
+            "instanceShell.connection.connected"
+        }
         Phase::Loading | Phase::Reconnecting | Phase::StreamDisconnected { .. } => {
             "instanceShell.connection.connecting"
         }

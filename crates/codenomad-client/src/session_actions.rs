@@ -294,7 +294,7 @@ mod tests {
                 None,
             ),
             (
-                "GET /workspaces/ws_1/instance/api/session?directory=%2Frepo&limit=200 HTTP/1.1",
+                "GET /workspaces/ws_1/instance/api/session?directory=%2Frepo&parentID=null&limit=200&order=desc HTTP/1.1",
                 None,
                 200,
                 Some(json!({

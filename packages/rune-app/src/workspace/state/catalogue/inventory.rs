@@ -6,7 +6,7 @@ use crate::{
 };
 use codenomad_client::{Receiver, git::Repository};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -61,13 +61,13 @@ pub(super) async fn load(
     let mut ids = HashSet::new();
     let mut id_epochs = HashMap::<String, u64>::new();
     let mut bytes = 0;
-    let mut scopes = vec![InventoryScope::NativeProject(&native)];
+    let mut scopes = VecDeque::from([InventoryScope::NativeProject(&native)]);
     if native != "global" {
-        scopes.push(InventoryScope::GlobalDirectory(directory));
+        scopes.push_back(InventoryScope::GlobalDirectory(directory));
     }
-    scopes.push(InventoryScope::Directory(directory));
-    for scope in scopes {
-        let mut scope = scope;
+    while let Some(initial_scope) = scopes.pop_front() {
+        let is_global_directory = matches!(initial_scope, InventoryScope::GlobalDirectory(_));
+        let mut scope = initial_scope;
         let mut consumed = HashSet::new();
         let mut cursor;
         loop {
@@ -79,7 +79,14 @@ pub(super) async fn load(
                 let epoch = presence_epoch
                     .fetch_add(1, Ordering::SeqCst)
                     .wrapping_add(1);
-                (backend.session_inventory(project, scope).await?, epoch)
+                match backend.session_inventory(project, scope).await {
+                    Ok(page) => (page, epoch),
+                    Err(_) if is_global_directory && consumed.is_empty() => {
+                        scopes.push_back(InventoryScope::Directory(directory));
+                        break;
+                    }
+                    Err(err) => return Err(err),
+                }
             };
             for member in next.members {
                 id_epochs

@@ -128,6 +128,248 @@ pub fn session_status_pill<S: 'static>(
     pill
 }
 
+/// Styled uppercase pill badge matching Solid `.status-indicator.session-status-list` for archived sessions.
+pub fn session_archived_pill(key: &str, label: &str, selected: bool) -> El {
+    let t = tokens(layout::dark());
+    let fg = t.color(if selected {
+        "text-primary"
+    } else {
+        "text-secondary"
+    });
+    let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
+    let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
+    row()
+        .key(key)
+        .role("status")
+        .label(label)
+        .help(label)
+        .center_y()
+        .min_h(19.0)
+        .gap(t.space(Space::Xs).px())
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(fg.alpha(0.08))
+        .border(1.0, fg.alpha(0.28))
+        .border_layout()
+        .child(rune::icon(&icons::ARCHIVE, 12.0).color(fg).a11y_hidden())
+        .child(text(label.to_uppercase()).font(font).color(fg))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectAllState {
+    None,
+    Partial,
+    All,
+}
+
+/// Square row selection checkbox shown at the left of each session row when the filter bar is active.
+pub fn row_checkbox<S: 'static>(
+    key: &str,
+    checked: bool,
+    label: &str,
+    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let (box_fill, box_border) = if checked {
+        (t.color("accent-primary"), t.color("accent-primary"))
+    } else {
+        (t.color("surface-control"), t.color("border-base"))
+    };
+    let indicator = rune::el()
+        .size(14.0, 14.0)
+        .center()
+        .radius(0.0)
+        .fill(box_fill)
+        .border(1.0, box_border)
+        .border_layout()
+        .child(
+            rune::icon(k.glyph.check, 10.0)
+                .color(t.color("text-on-accent"))
+                .opacity(if checked { 1.0 } else { 0.0 }),
+        )
+        .a11y_hidden();
+    let toggle = Rc::new(on_toggle);
+    let key_toggle = toggle.clone();
+    row()
+        .key(key)
+        .role("checkbox")
+        .checked(checked)
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
+        .center()
+        .hover(t.color("surface-hover"))
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("accent-primary"),
+        )
+        .child(indicator)
+        .on_press_tx(move |s, tx| toggle(s, tx))
+        .on_key(move |s: &mut S, key, tx| {
+            let activate =
+                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
+            if !activate || key.mods != rune::Mods::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                key_toggle(s, tx);
+            }
+            true
+        })
+}
+
+/// Search field + select-all button row matching Solid `session-list.tsx` filter bar header.
+pub fn search_input_row(input: El, select_all: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .child(input.grow(1.0).shrink().min_w(0.0))
+        .child(select_all)
+}
+
+/// Square tertiary icon button toggling selection of all visible sessions (`Square`/`MinusSquare`/`CheckSquare`).
+pub fn select_all_button<S: 'static>(
+    key: &str,
+    state: SelectAllState,
+    disabled: bool,
+    label: &str,
+    tooltip: &str,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let glyph = match state {
+        SelectAllState::None => &icons::SQUARE,
+        SelectAllState::Partial => &icons::MINUS_SQUARE,
+        SelectAllState::All => &icons::CHECK_SQUARE,
+    };
+    let ink = t.color(if disabled {
+        "text-muted"
+    } else if state == SelectAllState::None {
+        "text-secondary"
+    } else {
+        "text-primary"
+    });
+    let side = t.length(Length::ControlSmall).px();
+    let action = Rc::new(on_press);
+    let press = action.clone();
+    let mut btn = row()
+        .key(key)
+        .role("button")
+        .focusable(!disabled)
+        .disabled(disabled)
+        .label(label)
+        .help(tooltip)
+        .size(side, side)
+        .center()
+        .fill(t.color("surface-control"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .opacity(if disabled { 0.45 } else { 1.0 })
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("accent-primary"),
+        )
+        .child(rune::icon(glyph, MENU_ITEM_GLYPH).color(ink).a11y_hidden());
+    if !disabled {
+        btn = btn
+            .hover(t.color("surface-hover"))
+            .on_press_tx(move |s, tx| press(s, tx))
+            .on_key(enter_action(action));
+    }
+    btn
+}
+
+/// Native-style archive state selector (`Unarchived sessions` / `Archived sessions` / `All sessions`).
+#[allow(clippy::too_many_arguments)]
+pub fn archive_filter_select<S: 'static>(
+    labels: &[String],
+    current: Option<&str>,
+    aria_label: &str,
+    panel_width: f32,
+    open: bool,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
+    overlays: &mut Vec<El>,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let selector_w = crate::git_panel::selector_width(panel_width).max(160.0);
+    let mut trigger_kit = kit(dark).clone();
+    trigger_kit.c.bg_base = t.color("surface-control");
+    trigger_kit.c.text_base = t.color("text-secondary");
+    trigger_kit.c.icon_muted = t.color("text-muted");
+    trigger_kit.ty.ui_compact = t.text(TextRole::Small);
+
+    let trigger = rune_kit::Select::new("session-archive-filter", labels)
+        .current(current)
+        .label(aria_label)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .width(selector_w)
+        .open(open)
+        .step_closed(true)
+        .on_toggle(toggle)
+        .on_choose(choose.clone())
+        .trigger(&trigger_kit)
+        .has_popup(rune::HasPopup::Listbox)
+        .controls("session-archive-filter-content");
+
+    if open {
+        let mut menu_kit = kit(dark).clone();
+        menu_kit.c.layer_01 = t.color("surface-overlay");
+        menu_kit.c.text_base = t.color("text-primary");
+        menu_kit.ty.ui_compact = t.text(TextRole::Body);
+        let _ = rune_kit::Select::new("session-archive-filter", labels)
+            .current(current)
+            .label(aria_label)
+            .appearance(rune_kit::SelectAppearance::Field)
+            .width(selector_w)
+            .menu_width(selector_w)
+            .open(true)
+            .on_close(close)
+            .on_choose(choose)
+            .build(&menu_kit, overlays);
+    }
+
+    trigger
+}
+
+/// Bulk action row (`Delete {count}` + `Clear`) shown in the filter bar when sessions are selected.
+pub fn bulk_selection_bar<S: 'static>(
+    delete_label: &str,
+    delete_aria: &str,
+    clear_label: &str,
+    clear_aria: &str,
+    delete_disabled: bool,
+    on_delete: impl Fn(&mut S, &mut Tx) + 'static,
+    on_clear: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let delete_btn = crate::git_panel::tertiary_button(delete_label, delete_disabled, on_delete)
+        .key("session-bulk-delete")
+        .label(delete_aria);
+    let clear_btn = crate::git_panel::tertiary_button(clear_label, false, on_clear)
+        .key("session-selection-clear")
+        .label(clear_aria);
+    row()
+        .key("session-selection-actions")
+        .w_full()
+        .items_center()
+        .justify_end()
+        .gap(t.space(Space::Xs).px())
+        .child(delete_btn)
+        .child(clear_btn)
+}
+
 /// Centered session header cluster combining optional status pill (SH3) and heading.
 pub fn header_center(status: Option<El>, heading: El) -> El {
     let t = tokens(layout::dark());
@@ -324,7 +566,9 @@ pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
 #[derive(Default)]
 pub struct SessionRowSlots {
     pub depth: usize,
+    pub checkbox: Option<El>,
     pub expander: Option<El>,
+    pub archived_pill: Option<(El, &'static str)>,
     pub status_pill: Option<(El, &'static str)>,
     pub status_clearable: bool,
     pub favorite_pin: Option<El>,
@@ -515,6 +759,18 @@ pub fn session_row<S: 'static>(
                 .shrink()
                 .dir(Direction::Auto),
         );
+    let archived_el = if let Some((mut pill, archived_desc)) = slots.archived_pill {
+        if slots.status_pill.is_none() {
+            select_btn = select_btn.description(archived_desc);
+        }
+        if !disabled {
+            let archived_select = select.clone();
+            pill = pill.on_press_tx(move |s, tx| archived_select(s, tx));
+        }
+        Some(pill)
+    } else {
+        None
+    };
     let status_el = if let Some((mut pill, status_desc)) = slots.status_pill {
         select_btn = select_btn.description(status_desc);
         // Match Solid `session-list.tsx`: non-clearable status badges (e.g. Working)
@@ -547,8 +803,13 @@ pub fn session_row<S: 'static>(
         .min_h((min_h - pad_y * 2.0).max(0.0))
         .gap(t.space(Space::Xs).px())
         .items_center()
+        .children(slots.checkbox)
         .children(slots.expander)
         .child(select_btn);
+
+    if let Some(pill) = archived_el {
+        top = top.child(pill);
+    }
 
     if let Some(pill) = status_el {
         top = top.child(pill);

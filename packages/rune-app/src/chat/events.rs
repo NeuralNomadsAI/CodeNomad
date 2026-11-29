@@ -414,13 +414,18 @@ fn drain_chat(
                     temporary_retained,
                 } = &event
                 {
+                    s.session_snapshots.remove_workspace(workspace_id);
                     s.temporary
                         .queue_stopped(workspace_id.clone(), *deleted, *temporary_retained);
                 }
-                if matches!(
-                    event,
-                    codenomad_client::transport::WorkspaceEvent::SessionMoved { .. }
-                ) {
+                if let codenomad_client::transport::WorkspaceEvent::SessionMoved {
+                    workspace_id,
+                    session_id,
+                } = &event
+                {
+                    s.session_snapshots.remove_session(workspace_id, session_id);
+                    s.cached_context_avail = None;
+                    s.loading_from_connected_workspace = false;
                     s.composer.clear_optimistic(None);
                     s.status_permissions.online(false);
                     s.status_services.location_moved();
@@ -632,6 +637,10 @@ fn drain_chat(
                 } else {
                     Phase::Ready
                 };
+                s.loading_from_connected_workspace = false;
+                if crate::shell::context_avail_tokens(s).is_some() {
+                    s.cached_context_avail = None;
+                }
                 s.stream_offline = false;
             }
             Event::Older(page) => chat::reader::install_page(s, page, None),
@@ -646,6 +655,7 @@ fn drain_chat(
             }
             Event::Reconnecting | Event::ConnectionLost => {
                 let stream_lost = matches!(event, Event::ConnectionLost);
+                s.loading_from_connected_workspace = false;
                 let keep_stream_authority = matches!(
                     s.phase,
                     Phase::Ready | Phase::Streaming | Phase::StreamDisconnected { .. }
@@ -709,6 +719,15 @@ fn drain_chat(
                 if matches!(event, Event::SessionDeleted) {
                     session_deleted = true;
                 }
+                if let Some((_, ws, ses)) = s
+                    .transcript_display
+                    .scope()
+                    .map(|(b, w, s)| (b.to_owned(), w.to_owned(), s.to_owned()))
+                {
+                    s.session_snapshots.remove_session(&ws, &ses);
+                }
+                s.cached_context_avail = None;
+                s.loading_from_connected_workspace = false;
                 s.transcript_display.messages.invalidate_boundary();
                 chat::reader::cancel_page(s);
                 s.history_error = false;
@@ -729,6 +748,7 @@ fn drain_chat(
             }
             Event::WorkspaceMissing => {
                 s.stream_offline = true;
+                s.loading_from_connected_workspace = false;
                 s.conversation_stream_connected = false;
                 s.transcript_display.receipts.clear();
                 s.status_permissions.online(false);
@@ -765,6 +785,10 @@ fn drain_chat(
                     .note_content_layout_change();
                 composer::reconcile(s);
                 s.phase = Phase::Ready;
+                s.loading_from_connected_workspace = false;
+                if crate::shell::context_avail_tokens(s).is_some() {
+                    s.cached_context_avail = None;
+                }
                 s.stream_offline = false;
             }
             Event::Message(m) => {
@@ -1071,6 +1095,7 @@ fn drain_chat(
                 {
                     let running = s.reader.as_ref().and_then(chat::reader::Reader::running);
                     s.stream_offline = false;
+                    s.loading_from_connected_workspace = false;
                     s.phase = if running.unwrap_or(agent.running) {
                         Phase::Streaming
                     } else {
@@ -1080,9 +1105,12 @@ fn drain_chat(
             }
             Event::AuthenticationRequired(..) | Event::Failed => {
                 s.stream_offline = true;
+                s.loading_from_connected_workspace = false;
                 s.transcript_display.tool_clock.pause();
                 if matches!(&event, Event::AuthenticationRequired(..)) {
                     s.conversation_stream_connected = false;
+                    s.session_snapshots.clear();
+                    s.cached_context_avail = None;
                 }
                 s.transcript_display.receipts.clear();
                 s.transcript_display.children.clear();

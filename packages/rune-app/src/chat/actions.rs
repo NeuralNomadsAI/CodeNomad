@@ -260,6 +260,13 @@ impl Display {
         &self.active.reading
     }
 
+    pub(crate) fn scope(&self) -> Option<(&str, &str, &str)> {
+        self.workspace
+            .as_ref()
+            .filter(|_| !self.session.is_empty())
+            .map(|(server, workspace)| (server.as_str(), workspace.as_str(), self.session.as_str()))
+    }
+
     pub fn bind(&mut self, server: &str, workspace: &str, session: &str) {
         if !self
             .workspace

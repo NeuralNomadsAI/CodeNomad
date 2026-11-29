@@ -38,7 +38,12 @@ pub fn authorize_cursor(target: &mut Url, directory: &str) -> Result<Option<Curs
     }
     let foreign = || error(Status::FORBIDDEN, "Session list does not belong to workspace");
     let resolved = if let Some(scope) = value["directory"].as_str().filter(|s| !s.trim().is_empty()) {
-        if fields.contains_key("project") || fields.contains_key("subpath") {
+        let project_allowed = match fields.get("project") {
+            None => true,
+            Some(Value::String(project)) if project == "global" => true,
+            _ => false,
+        };
+        if !project_allowed || fields.contains_key("subpath") {
             return Err(bad());
         }
         if scope != directory {
@@ -92,12 +97,25 @@ mod tests {
         assert!(matches!(authorize_cursor(&mut req, "/owned").unwrap(), Some(CursorScope::Directory)));
         assert_eq!(req.query_pairs().count(), 1);
         assert_eq!(req.query_pairs().next().unwrap().0, "cursor");
+
+        let mut global_dir = target(
+            json!({"project":"global","directory":"/owned","anchor":{"id":"ses_x","time":15,"direction":"next"}}),
+        );
+        assert!(matches!(authorize_cursor(&mut global_dir, "/owned").unwrap(), Some(CursorScope::Directory)));
+        assert_eq!(global_dir.query_pairs().count(), 1);
+        assert_eq!(global_dir.query_pairs().next().unwrap().0, "cursor");
     }
 
     #[test]
     fn foreign_and_invalid_cursors_fail_before_dispatch() {
         let valid = json!({"directory":"/owned","anchor":{"id":"ses_x","time":15,"direction":"next"}});
         assert_eq!(authorize_cursor(&mut target(valid.clone()), "/other").unwrap_err().0, Status::FORBIDDEN);
+        let global_foreign =
+            json!({"project":"global","directory":"/owned","anchor":{"id":"ses_x","time":15,"direction":"next"}});
+        assert_eq!(authorize_cursor(&mut target(global_foreign), "/other").unwrap_err().0, Status::FORBIDDEN);
+        let non_global_with_dir =
+            json!({"project":"proj_1","directory":"/owned","anchor":{"id":"ses_x","time":15,"direction":"next"}});
+        assert_eq!(authorize_cursor(&mut target(non_global_with_dir), "/owned").unwrap_err().0, Status::BAD_REQUEST);
         let mut conflict = valid.clone();
         conflict["workspaceID"] = json!("workspace");
         assert_eq!(authorize_cursor(&mut target(conflict), "/owned").unwrap_err().0, Status::BAD_REQUEST);

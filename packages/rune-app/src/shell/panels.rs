@@ -475,7 +475,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     };
     let panel = |i: usize, width, floating| {
         let content = if i == 0 {
-            sidebar::view(s, touch, rtl, floating)
+            sidebar::view(s, width, touch, rtl, floating)
         } else {
             right_panel::view(s, width, touch, floating)
         };
@@ -812,13 +812,13 @@ fn header(
     if let Some(search) = crate::timeline::search::trigger(s) {
         actions.push(search);
     }
+    if let Some(preview_btn) = crate::preview::view::header_toggle(s) {
+        actions.push(preview_btn);
+    }
     if !compact_actions
         && let Some(filters) = crate::settings::transcript_filters::trigger(s, touch)
     {
         actions.push(filters);
-    }
-    if let Some(preview_btn) = crate::preview::view::header_toggle(s) {
-        actions.push(preview_btn);
     }
     actions.push(crate::files::view::toggle(s));
     actions.push(shell::connection_indicator(
@@ -830,6 +830,41 @@ fn header(
         actions.push(retry);
     }
     shell::header(reserve_left, reserve_right, touch, actions).key("session-header")
+}
+
+pub(crate) fn context_avail_tokens(s: &State) -> Option<u64> {
+    s.agent.as_ref().and_then(|agent| {
+        let current = agent.current.as_ref()?;
+        let provider = current["providerID"].as_str();
+        let id = current["id"].as_str();
+        let variant = current["variant"].as_str();
+        let from_catalog = provider.zip(id).and_then(|(provider, id)| {
+            let exact = agent.models.iter().find(|model| {
+                model.reference["providerID"].as_str() == Some(provider)
+                    && model.reference["id"].as_str() == Some(id)
+                    && model.reference["variant"].as_str() == variant
+            });
+            exact
+                .or_else(|| {
+                    agent.models.iter().find(|model| {
+                        model.reference["providerID"].as_str() == Some(provider)
+                            && model.reference["id"].as_str() == Some(id)
+                            && model.reference.get("variant").is_none()
+                    })
+                })
+                .and_then(|model| model.limit.and_then(|limit| limit.available()))
+        });
+        from_catalog.or_else(|| {
+            current["limit"]["input"]
+                .as_u64()
+                .filter(|limit| *limit > 0)
+                .or_else(|| {
+                    current["limit"]["context"]
+                        .as_u64()
+                        .filter(|limit| *limit > 0)
+                })
+        })
+    })
 }
 
 fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
@@ -851,38 +886,7 @@ fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
             })
             .find(|&tokens| tokens > 0)
             .unwrap_or(0);
-        let avail = s.agent.as_ref().and_then(|agent| {
-            let current = agent.current.as_ref()?;
-            let provider = current["providerID"].as_str();
-            let id = current["id"].as_str();
-            let variant = current["variant"].as_str();
-            let from_catalog = provider.zip(id).and_then(|(provider, id)| {
-                let exact = agent.models.iter().find(|model| {
-                    model.reference["providerID"].as_str() == Some(provider)
-                        && model.reference["id"].as_str() == Some(id)
-                        && model.reference["variant"].as_str() == variant
-                });
-                exact
-                    .or_else(|| {
-                        agent.models.iter().find(|model| {
-                            model.reference["providerID"].as_str() == Some(provider)
-                                && model.reference["id"].as_str() == Some(id)
-                                && model.reference.get("variant").is_none()
-                        })
-                    })
-                    .and_then(|model| model.limit.and_then(|limit| limit.available()))
-            });
-            from_catalog.or_else(|| {
-                current["limit"]["input"]
-                    .as_u64()
-                    .filter(|limit| *limit > 0)
-                    .or_else(|| {
-                        current["limit"]["context"]
-                            .as_u64()
-                            .filter(|limit| *limit > 0)
-                    })
-            })
-        });
+        let avail = context_avail_tokens(s).or(s.cached_context_avail);
         (used, avail)
     };
     let locale = strings::locale();
@@ -925,6 +929,9 @@ fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
 
 fn connection_dot(s: &State) -> shell::ServiceDot {
     match s.phase {
+        crate::Phase::Loading if s.loading_from_connected_workspace && !s.stream_offline => {
+            shell::ServiceDot::Ready
+        }
         crate::Phase::Ready | crate::Phase::Streaming => shell::ServiceDot::Ready,
         crate::Phase::Loading
         | crate::Phase::Reconnecting

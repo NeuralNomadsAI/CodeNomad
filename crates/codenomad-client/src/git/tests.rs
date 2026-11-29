@@ -61,7 +61,7 @@ fn owned_routes_pin_history_and_submit_each_mutation_once() {
             json!({"directory":"D:/repo","project":{"id":"global"}}),
         ),
         (
-            "GET /workspaces/w/instance/api/session?directory=D%3A%2Frepo&limit=200".into(),
+            "GET /workspaces/w/instance/api/session?directory=D%3A%2Frepo&parentID=null&limit=200&order=desc".into(),
             200,
             json!({"data":[],"cursor":{}}),
         ),

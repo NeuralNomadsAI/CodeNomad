@@ -20,6 +20,8 @@ mod search;
 pub(crate) mod server_add;
 mod sessions;
 #[cfg(test)]
+pub(crate) use sessions::bind as bind_for_test;
+#[cfg(test)]
 mod tests;
 pub(crate) mod view;
 mod visits;
@@ -707,6 +709,10 @@ pub(crate) fn parse_session_row_focus(focused: &str) -> Option<(&str, SessionRow
                     | "session-search"
                     | "session-search-toggle"
                     | "session-search-bar"
+                    | "session-select-all"
+                    | "session-bulk-delete"
+                    | "session-selection-clear"
+                    | "session-selection-actions"
                     | "session-title"
                     | "session-create"
                     | "session-create-form"
@@ -716,6 +722,9 @@ pub(crate) fn parse_session_row_focus(focused: &str) -> Option<(&str, SessionRow
             )
             || focused.starts_with("session-row-")
             || focused.starts_with("session-status-")
+            || focused.starts_with("session-archived-")
+            || focused.starts_with("session-select-")
+            || focused.starts_with("session-archive-filter")
             || focused.starts_with("session-actions-")
         {
             return None;

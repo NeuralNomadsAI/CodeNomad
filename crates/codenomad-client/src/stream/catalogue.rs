@@ -19,6 +19,8 @@ pub enum SessionActivityKind {
     Idle,
     Interrupted,
     Deleted,
+    Archived,
+    Unarchived,
     ResetWorkspace,
 }
 
@@ -466,6 +468,8 @@ impl Signals {
                 | "session.compaction.failed",
             ) => SessionActivityKind::Idle,
             Some("session.deleted" | "session.moved") => SessionActivityKind::Deleted,
+            Some("session.archived") => SessionActivityKind::Archived,
+            Some("session.unarchived") => SessionActivityKind::Unarchived,
             _ => return false,
         };
         let Some(session) = event["data"]["sessionID"]
@@ -1299,6 +1303,33 @@ mod tests {
                     workspace: "ws1".into(),
                     session: "ses_int1".into(),
                     kind: SessionActivityKind::Interrupted,
+                },
+            ]
+        );
+
+        watch.signals.observe(&json!({
+            "type": "instance.event",
+            "instanceId": "ws1",
+            "event": { "type": "session.archived", "data": { "sessionID": "ses_arch1" } }
+        }));
+        watch.signals.observe(&json!({
+            "type": "instance.event",
+            "instanceId": "ws1",
+            "event": { "type": "session.unarchived", "data": { "sessionID": "ses_arch1" } }
+        }));
+        let (_, arch_hints) = watch.take_session_activity();
+        assert_eq!(
+            Vec::from(arch_hints),
+            vec![
+                SessionActivityHint {
+                    workspace: "ws1".into(),
+                    session: "ses_arch1".into(),
+                    kind: SessionActivityKind::Archived,
+                },
+                SessionActivityHint {
+                    workspace: "ws1".into(),
+                    session: "ses_arch1".into(),
+                    kind: SessionActivityKind::Unarchived,
                 },
             ]
         );

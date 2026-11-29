@@ -491,12 +491,13 @@ fn observe_bound_tab(entry: &mut Entry, active: bool, s: &State, now: f64, keep_
 
 fn apply_hints(
     ui: &mut Ui,
-    s: &State,
+    s: &mut State,
     generation: u64,
     hints: VecDeque<SessionActivityHint>,
     now: f64,
     keep_unseen: bool,
-) {
+) -> bool {
+    let mut archive_changed = false;
     let active = ui.active;
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if entry.idle_markers.watch_generation != generation {
@@ -550,8 +551,23 @@ fn apply_hints(
                 }
                 SessionActivityKind::Deleted => {
                     entry.idle_markers.remove(&hint.session);
+                    s.session_snapshots.remove_session(&ws_id, &hint.session);
                     if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
                         conn.client.remove_session_node(&ws_id, &hint.session);
+                    }
+                }
+                SessionActivityKind::Archived => {
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_archived_flag(&ws_id, &hint.session, true);
+                        archive_changed = true;
+                    }
+                }
+                SessionActivityKind::Unarchived => {
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_archived_flag(&ws_id, &hint.session, false);
+                        archive_changed = true;
                     }
                 }
                 SessionActivityKind::ResetWorkspace => {
@@ -560,6 +576,7 @@ fn apply_hints(
             }
         }
     }
+    archive_changed
 }
 
 pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<SessionRowStatus> {
@@ -625,16 +642,15 @@ pub(crate) fn fixture_session_marker(
 
 pub(super) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
     let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
+    let mut changed = false;
     if let Some((generation, hints)) = s
         .screen
         .launcher()
         .and_then(|l| l.catalogue_watch.as_ref())
         .map(|watch| watch.take_session_activity())
     {
-        apply_hints(ui, s, generation, hints, now, keep_unseen);
+        changed |= apply_hints(ui, s, generation, hints, now, keep_unseen);
     }
-
-    let mut changed = false;
     let active_index = ui.active;
     let window_focused = s.notifications.main_window_focused();
     let has_pending_interruption = s.agent.as_ref().is_some_and(|a| !a.ids().is_empty());

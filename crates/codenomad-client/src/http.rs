@@ -16,6 +16,7 @@ pub const PROMPT_CONNECT_TIMEOUT: Duration = REQUEST_TIMEOUT;
 pub const PROMPT_IDLE_TIMEOUT: Duration = Duration::from_secs(330);
 const MAX_TRACKED_DROPS: usize = 64;
 const MAX_TRACKED_TIMESTAMPS: usize = 4096;
+const MAX_CHILD_SESSIONS: usize = 65_536;
 
 #[derive(Default)]
 struct MessageTimestamps {
@@ -608,18 +609,19 @@ impl Http {
     }
 
     /// Record authoritative native `time.archived` flags observed while decoding session pages.
-    /// Stores only archived sessions so large workspaces with thousands of unarchived sessions
-    /// never exhaust the cap and drop archived flags on later inventory pages.
+    /// Only archived sessions (`archived == true`) occupy capacity; unarchived sessions clear any
+    /// stale entry so thousands of active subsessions never evict or block archived root flags.
     pub(crate) fn record_archived_flags(
         &self,
         project_id: &str,
         entries: impl IntoIterator<Item = (String, bool)>,
     ) {
+        const MAX_ARCHIVED_FLAGS: usize = 65_536;
         let mut set = self.6.archived_sessions.lock().unwrap();
         for (session_id, archived) in entries {
             let key = (project_id.to_owned(), session_id);
             if archived {
-                if set.len() < 16_384 || set.contains(&key) {
+                if set.len() < MAX_ARCHIVED_FLAGS || set.contains(&key) {
                     set.insert(key);
                 }
             } else {
@@ -637,10 +639,11 @@ impl Http {
     }
 
     pub fn set_session_archived_flag(&self, project_id: &str, session_id: &str, archived: bool) {
+        const MAX_ARCHIVED_FLAGS: usize = 65_536;
         let mut set = self.6.archived_sessions.lock().unwrap();
         let key = (project_id.to_owned(), session_id.to_owned());
         if archived {
-            if set.len() < 16_384 || set.contains(&key) {
+            if set.len() < MAX_ARCHIVED_FLAGS || set.contains(&key) {
                 set.insert(key);
             }
         } else {
@@ -669,19 +672,27 @@ impl Http {
             .map(Vec::len)
             .sum();
         let by_parent = all.entry(project_id.to_owned()).or_default();
+        let mut touched = std::collections::HashSet::new();
         for child in children {
-            let siblings = by_parent.entry(child.parent_id.clone()).or_default();
+            let parent_id = child.parent_id.clone();
+            let siblings = by_parent.entry(parent_id.clone()).or_default();
             if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
                 existing.title = child.title;
                 existing.updated = existing.updated.max(child.updated);
+                touched.insert(parent_id);
             } else {
-                if total >= 4096 {
+                if total >= MAX_CHILD_SESSIONS {
                     continue;
                 }
                 siblings.push(child);
                 total += 1;
+                touched.insert(parent_id);
             }
-            siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
+        }
+        for parent_id in touched {
+            if let Some(siblings) = by_parent.get_mut(&parent_id) {
+                siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
+            }
         }
         by_parent.retain(|_, siblings| !siblings.is_empty());
     }
@@ -708,7 +719,7 @@ impl Http {
                 existing.title = child.title;
                 existing.updated = existing.updated.max(child.updated);
             } else {
-                if total >= 4096 {
+                if total >= MAX_CHILD_SESSIONS {
                     continue;
                 }
                 siblings.push(child);
@@ -1624,7 +1635,7 @@ fn archived_flags_ignore_unarchived_volume_and_preserve_archived_rows() {
 #[test]
 fn session_children_cap_update_rename_and_recursive_remove() {
     let http = Http::new().unwrap();
-    let initial: Vec<ChildSession> = (0..4096)
+    let initial: Vec<ChildSession> = (0..MAX_CHILD_SESSIONS)
         .map(|i| ChildSession {
             id: format!("c-{i}"),
             title: format!("Child {i}"),
@@ -1639,7 +1650,7 @@ fn session_children_cap_update_rename_and_recursive_remove() {
         })
         .collect();
     http.record_session_children("ws", initial);
-    // At the 4096 cap, brand-new children are skipped, but existing known children still update.
+    // At the MAX_CHILD_SESSIONS cap, brand-new children are skipped, but existing known children still update.
     http.record_session_children(
         "ws",
         [
@@ -1674,4 +1685,30 @@ fn session_children_cap_update_rename_and_recursive_remove() {
     http.remove_session_node("ws", "c-0");
     assert!(http.session_children("ws", "root").is_empty());
     assert!(http.session_children("ws", "c-0").is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn sh47_archived_flags_do_not_fill_capacity_with_unarchived_sessions() {
+    let http = Http::new().unwrap();
+    // Simulate >11k unarchived subsessions followed by archived roots: unarchived rows must not
+    // consume slots or prevent recording archived flags.
+    let active_batch: Vec<(String, bool)> = (0..12_000)
+        .map(|i| (format!("ses_sub_{i}"), false))
+        .collect();
+    http.record_archived_flags("ws", active_batch);
+    http.record_archived_flags(
+        "ws",
+        [
+            ("ses_arch_1".to_owned(), true),
+            ("ses_arch_2".to_owned(), true),
+        ],
+    );
+    assert!(http.is_session_archived("ws", "ses_arch_1"));
+    assert!(http.is_session_archived("ws", "ses_arch_2"));
+    assert!(!http.is_session_archived("ws", "ses_sub_0"));
+    // Unarchiving clears the stored flag cleanly.
+    http.record_archived_flags("ws", [("ses_arch_1".to_owned(), false)]);
+    assert!(!http.is_session_archived("ws", "ses_arch_1"));
+    assert!(http.is_session_archived("ws", "ses_arch_2"));
 }

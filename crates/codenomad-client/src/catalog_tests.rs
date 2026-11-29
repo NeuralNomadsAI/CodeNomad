@@ -585,19 +585,19 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
                 inventory.clone(),
             ),
             reply(
-                "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&search=Off+page",
+                "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc&search=Off+page",
                 None,
                 200,
                 json!({"data":[],"cursor":{}}),
             ),
             reply(
-                "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&search=Off+page",
+                "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&search=Off+page",
                 None,
                 200,
                 json!({"data":[],"cursor":{"next":"private-scope"}}),
             ),
             reply(
-                "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&cursor=private-scope",
+                "GET /workspaces/workspace/instance/api/session?cursor=private-scope&limit=200",
                 None,
                 200,
                 json!({"data":[session.clone()],"cursor":{}}),
@@ -721,7 +721,7 @@ fn only_confirmed_absence_or_departure_retires_a_session_visit() {
 #[test]
 fn malformed_catalogue_data_is_not_a_terminal_session_page() {
     run(async {
-        let route = "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200";
+        let route = "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&parentID=null&limit=200&order=desc";
         let server = Server::start(vec![
             reply(route, None, 200, json!({"data":[], "cursor":[]})),
             reply(
@@ -856,7 +856,7 @@ fn a_linked_session_requires_the_owned_proxy_placement() {
 #[test]
 fn linked_session_page_marks_403_as_location_unavailable() {
     run(async {
-        let route = "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200";
+        let route = "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&parentID=null&limit=200&order=desc";
         let server = Server::start(vec![
             reply(route, None, 503, json!({})),
             reply(
@@ -1123,5 +1123,74 @@ fn attest_server_reprobes_on_voluntary_stream_handoff_but_not_on_transport_drop(
         );
         detach.join().unwrap();
         worker.join().unwrap();
+    });
+}
+
+#[test]
+fn sh47_sessions_requests_root_only_desc_and_cursor_limit_continuations() {
+    run(async {
+        let server = Server::start(vec![
+            reply(
+                "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&parentID=null&limit=200&order=desc",
+                None,
+                200,
+                json!({
+                    "data": [
+                        {
+                            "id": "ses_arch_mission",
+                            "title": "Mission · Sync serveur Rust · dev",
+                            "parentID": null,
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 10, "updated": 300, "archived": 350}
+                        },
+                        {
+                            "id": "ses_active_mission",
+                            "title": "Mission · Sync serveur Rust · dev",
+                            "parentID": null,
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 10, "updated": 290}
+                        }
+                    ],
+                    "cursor": {"next": "page-2-cursor"}
+                }),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session?cursor=page-2-cursor&limit=200",
+                None,
+                200,
+                json!({
+                    "data": [
+                        {
+                            "id": "ses_backlog",
+                            "title": "backlog",
+                            "parentID": null,
+                            "location": {"directory": "/trial"},
+                            "time": {"created": 1, "updated": 100}
+                        }
+                    ],
+                    "cursor": {}
+                }),
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let page1 = backend.sessions(&project, None).await.unwrap();
+        assert_eq!(page1.rows.len(), 2);
+        assert_eq!(page1.next.as_deref(), Some("page-2-cursor"));
+        assert!(backend.is_session_archived(&project, "ses_arch_mission"));
+        assert!(!backend.is_session_archived(&project, "ses_active_mission"));
+
+        let page2 = backend
+            .sessions(&project, page1.next.as_deref())
+            .await
+            .unwrap();
+        assert_eq!(page2.rows.len(), 1);
+        assert_eq!(page2.rows[0].id, "ses_backlog");
+        assert!(page2.next.is_none());
+        assert!(!backend.is_session_archived(&project, "ses_backlog"));
     });
 }
