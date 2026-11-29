@@ -3,12 +3,13 @@
 .brand-logo {
   display: inline-flex;
   flex: none;
+  aspect-ratio: 200 / 230.94;
 }
 
 .brand-logo > img {
   display: block;
+  width: 100%;
   height: 100%;
-  width: auto;
 }
 
 .brand-logo > .brand-logo-on-dark,

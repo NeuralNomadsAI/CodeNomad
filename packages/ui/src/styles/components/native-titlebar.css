@@ -1,5 +1,3 @@
-.tab-bar-logo { flex: 0 0 auto; margin-inline: var(--space-xs); }
-
 .native-titlebar {
   display: flex;
   align-items: stretch;
