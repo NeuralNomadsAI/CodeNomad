@@ -8,6 +8,9 @@ pub(super) const MAX_LINE: usize = 1024 * 1024;
 pub(super) const SHUTDOWN: &[u8] = b"codenomad:shutdown\n";
 pub(super) const RENEW_PREFIX: &str = "CODENOMAD_MANAGED_SESSION:";
 pub(super) const OPENCODE_SERVICE_START: &str = "opencode.service.start";
+pub(super) const DEVELOPER_TARGETS: &str = "developer.targets";
+pub(super) const DEVELOPER_STATUS: &str = "developer.status";
+pub(super) const DEVELOPER_EXECUTE: &str = "developer.execute";
 pub(super) enum Line {
     Token(String),
     Ready(String),
@@ -22,6 +25,13 @@ pub(super) enum Line {
     },
     NativeServiceStart {
         id: String,
+        params: Value,
+        expires: Instant,
+        deadline: u64,
+    },
+    NativeDeveloper {
+        id: String,
+        method: String,
         params: Value,
         expires: Instant,
         deadline: u64,
@@ -113,6 +123,19 @@ pub(super) fn classify(line: &str) -> Line {
         if method == OPENCODE_SERVICE_START && now < deadline {
             return Line::NativeServiceStart {
                 id: id.to_owned(),
+                params: request.get("params").cloned().unwrap_or(Value::Null),
+                expires,
+                deadline,
+            };
+        }
+        if matches!(
+            method,
+            DEVELOPER_TARGETS | DEVELOPER_STATUS | DEVELOPER_EXECUTE
+        ) && now < deadline
+        {
+            return Line::NativeDeveloper {
+                id: id.to_owned(),
+                method: method.to_owned(),
                 params: request.get("params").cloned().unwrap_or(Value::Null),
                 expires,
                 deadline,

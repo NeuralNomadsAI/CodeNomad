@@ -20,6 +20,7 @@ use std::{
 };
 
 const MAX_CONCURRENT_SERVICE_STARTS: usize = 4;
+const MAX_CONCURRENT_DEVELOPER_REQUESTS: usize = 8;
 
 #[derive(Clone, Default)]
 pub struct Controller {
@@ -131,12 +132,23 @@ impl ChildHost {
                 writer_pending,
             );
         });
+        let native_identity = format!(
+            "rune:{}",
+            config::scope_suffix(&config.profile, &config.config_identity)
+        );
+        let run_id = codenomad_client::http::random_uuid_v4()
+            .unwrap_or_else(|_| format!("run-{}-{nonce}", std::process::id()));
+        let host_identity = Arc::new(crate::platform::automation::HostIdentity {
+            native_identity,
+            run_id,
+        });
         let reader_output = output.clone();
         let reader_authority = authority.clone();
         let reader_renewal = pending_renewal.clone();
         let reader_closed = stdout_closed.clone();
         let reader_shutdown = shutdown.clone();
         let active_service_starts = Arc::new(AtomicUsize::new(0));
+        let active_developer_requests = Arc::new(AtomicUsize::new(0));
         let replies = writer.clone();
         let stdout_thread = thread::spawn(move || {
             let result = protocol::pump(BufReader::new(stdout), |line| {
@@ -187,6 +199,27 @@ impl ChildHost {
                             expires,
                             deadline,
                             &active_service_starts,
+                            &reader_shutdown,
+                            &reader_authority,
+                            generation,
+                            &replies,
+                        );
+                    }
+                    protocol::Line::NativeDeveloper {
+                        id,
+                        method,
+                        params,
+                        expires,
+                        deadline,
+                    } => {
+                        dispatch_developer(
+                            id,
+                            method,
+                            params,
+                            expires,
+                            deadline,
+                            &host_identity,
+                            &active_developer_requests,
                             &reader_shutdown,
                             &reader_authority,
                             generation,
@@ -529,13 +562,13 @@ fn request_managed_session(
     outcome
 }
 
-struct ServiceStartPermit(Arc<AtomicUsize>);
+struct ConcurrencyPermit(Arc<AtomicUsize>);
 
-impl ServiceStartPermit {
-    fn try_acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
+impl ConcurrencyPermit {
+    fn try_acquire(active: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
         let mut current = active.load(Ordering::SeqCst);
         loop {
-            if current >= MAX_CONCURRENT_SERVICE_STARTS {
+            if current >= limit {
                 return None;
             }
             match active.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst)
@@ -547,7 +580,7 @@ impl ServiceStartPermit {
     }
 }
 
-impl Drop for ServiceStartPermit {
+impl Drop for ConcurrencyPermit {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
@@ -565,7 +598,7 @@ fn dispatch_service_start(
     generation: u64,
     replies: &mpsc::SyncSender<Control>,
 ) {
-    let Some(permit) = ServiceStartPermit::try_acquire(active) else {
+    let Some(permit) = ConcurrencyPermit::try_acquire(active, MAX_CONCURRENT_SERVICE_STARTS) else {
         let _ = replies.try_send(Control::Native {
             response: protocol::native_error(&id, "OpenCode service start failed"),
             expires,
@@ -604,6 +637,66 @@ fn dispatch_service_start(
     if spawn.is_err() {
         let _ = replies.try_send(Control::Native {
             response: protocol::native_error(&id, "OpenCode service start failed"),
+            expires,
+            deadline,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_developer(
+    id: String,
+    method: String,
+    params: serde_json::Value,
+    expires: Instant,
+    deadline: u64,
+    identity: &Arc<crate::platform::automation::HostIdentity>,
+    active: &Arc<AtomicUsize>,
+    shutdown: &Arc<AtomicBool>,
+    authority: &Arc<AtomicU64>,
+    generation: u64,
+    replies: &mpsc::SyncSender<Control>,
+) {
+    let Some(permit) = ConcurrencyPermit::try_acquire(active, MAX_CONCURRENT_DEVELOPER_REQUESTS)
+    else {
+        let _ = replies.try_send(Control::Native {
+            response: protocol::native_error(&id, "Too many concurrent native automation requests"),
+            expires,
+            deadline,
+        });
+        return;
+    };
+    let identity = identity.clone();
+    let shutdown = shutdown.clone();
+    let authority = authority.clone();
+    let worker_replies = replies.clone();
+    let worker_id = id.clone();
+    let spawn = thread::Builder::new()
+        .name("codenomad-developer-automation".into())
+        .spawn(move || {
+            let _permit = permit;
+            let is_cancelled = || {
+                shutdown.load(Ordering::SeqCst) || authority.load(Ordering::SeqCst) != generation
+            };
+            let result = crate::platform::automation::handle_native_request(
+                &method,
+                &params,
+                &identity,
+                expires,
+                &is_cancelled,
+            );
+            if !is_cancelled() {
+                let response = protocol::native_ok(&worker_id, result);
+                let _ = worker_replies.try_send(Control::Native {
+                    response,
+                    expires,
+                    deadline,
+                });
+            }
+        });
+    if spawn.is_err() {
+        let _ = replies.try_send(Control::Native {
+            response: protocol::native_error(&id, "Native automation worker unavailable"),
             expires,
             deadline,
         });

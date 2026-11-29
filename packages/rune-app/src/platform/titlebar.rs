@@ -18,6 +18,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         available(),
         locale(),
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    let app = crate::platform::automation::attach(app);
     #[cfg(target_os = "windows")]
     let app = {
         let delivery = crate::shell::notifications::native_delivery();
@@ -28,6 +30,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             s
         })
         .on_ready(move |window| {
+            crate::platform::automation::on_ready();
             let window = window.clone();
             handle.update(move |s, _| {
                 s.notifications.window = Some(window.clone());
@@ -35,6 +38,10 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             });
         })
     };
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
+    let app = app.on_ready(|_| {
+        crate::platform::automation::on_ready();
+    });
     #[cfg(target_arch = "wasm32")]
     let app = {
         let handle = app.handle();

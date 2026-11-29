@@ -492,6 +492,8 @@ fn run_app() {
         },
         |s, tx| {
             #[cfg(not(target_arch = "wasm32"))]
+            platform::automation::on_close();
+            #[cfg(not(target_arch = "wasm32"))]
             platform::launch::release(s);
             platform::wake_lock::release(s);
             settings::close(s);
