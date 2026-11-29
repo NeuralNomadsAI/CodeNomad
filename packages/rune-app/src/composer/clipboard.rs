@@ -15,12 +15,13 @@ pub fn physical(s: &mut State, event: &PhysicalInput, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    if (KeyEvent {
-        key: Key::Command('v'),
-        mods,
-    })
-    .edit_command()
-        != Some('v')
+    if !mods.primary()
+        || (KeyEvent {
+            key: Key::Command('v'),
+            mods,
+        })
+        .edit_command()
+            != Some('v')
     {
         return false;
     }
@@ -117,4 +118,203 @@ pub fn menu(
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Phase;
+    use rune::{Env, Mods, Runtime};
+
+    fn primary_mods() -> Mods {
+        Mods {
+            ctrl: !cfg!(target_os = "macos"),
+            cmd: true,
+            logo: cfg!(target_os = "macos"),
+            ..Mods::default()
+        }
+    }
+
+    fn key_v(mods: Mods, repeat: bool) -> PhysicalInput {
+        PhysicalInput::Key {
+            key: PhysicalKeyCode::KeyV,
+            mods,
+            pressed: true,
+            repeat,
+            text: None,
+            consumed_mods: Mods::default(),
+        }
+    }
+
+    fn ready_state() -> State {
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s
+    }
+
+    fn composer_runtime(clipboard_text: &str) -> Runtime<State> {
+        let mut rt = Runtime::new(
+            ready_state(),
+            crate::view,
+            (800.0, 600.0),
+            Env::new(false, 1.0),
+        );
+        let clipboard = rune::clipboard::memory();
+        clipboard.set_text(clipboard_text);
+        rt.use_clipboard(&clipboard);
+        rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("composer", false));
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn physical_rejects_unmodified_shift_altgr_and_ctrl_shift_v() {
+        let altgr = Mods {
+            ctrl: true,
+            alt: true,
+            cmd: !cfg!(target_os = "macos"),
+            ..Mods::default()
+        };
+        let ctrl_shift = Mods {
+            ctrl: true,
+            shift: true,
+            cmd: !cfg!(target_os = "macos"),
+            ..Mods::default()
+        };
+        let primary_shift = Mods {
+            shift: true,
+            ..primary_mods()
+        };
+        for mods in [
+            Mods::default(),
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+            altgr,
+            Mods { cmd: true, ..altgr },
+            ctrl_shift,
+            primary_shift,
+        ] {
+            let mut s = ready_state();
+            let mut tx = Tx::default();
+            assert!(
+                !physical(&mut s, &key_v(mods, false), &mut tx),
+                "unexpectedly matched {mods:?}"
+            );
+            assert!(
+                s.composer.device.clipboard.is_none(),
+                "unexpected clipboard request for {mods:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn physical_accepts_primary_v_and_requests_clipboard() {
+        let mut s = ready_state();
+        let mut tx = Tx::default();
+        assert!(physical(&mut s, &key_v(primary_mods(), false), &mut tx));
+        assert!(s.composer.device.clipboard.is_some());
+
+        let mut repeated = ready_state();
+        let mut repeat_tx = Tx::default();
+        assert!(physical(
+            &mut repeated,
+            &key_v(primary_mods(), true),
+            &mut repeat_tx
+        ));
+        assert!(repeated.composer.device.clipboard.is_none());
+    }
+
+    #[test]
+    fn typing_lowercase_and_uppercase_v_inserts_letters_without_pasting() {
+        let mut rt = composer_runtime("PASTED_CLIPBOARD");
+
+        let plain = Mods::default();
+        rt.physical_key_input(
+            key_v(plain, false),
+            KeyEvent {
+                key: Key::Text("v".into()),
+                mods: plain,
+            },
+            Some('v'),
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "v");
+        assert!(rt.state.composer.device.clipboard.is_none());
+
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        rt.physical_key_input(
+            key_v(shift, false),
+            KeyEvent {
+                key: Key::Text("V".into()),
+                mods: shift,
+            },
+            Some('v'),
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "vV");
+        assert!(rt.state.composer.device.clipboard.is_none());
+    }
+
+    #[test]
+    fn altgr_and_primary_shift_v_do_not_paste_but_primary_v_pastes_once() {
+        let mut rt = composer_runtime("PASTED_CLIPBOARD");
+
+        let altgr = Mods {
+            ctrl: true,
+            alt: true,
+            cmd: !cfg!(target_os = "macos"),
+            ..Mods::default()
+        };
+        rt.physical_key_input(
+            key_v(altgr, false),
+            KeyEvent {
+                key: Key::Command('v'),
+                mods: altgr,
+            },
+            Some('v'),
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "");
+        assert!(rt.state.composer.device.clipboard.is_none());
+
+        let primary_shift = Mods {
+            shift: true,
+            ..primary_mods()
+        };
+        rt.physical_key_input(
+            key_v(primary_shift, false),
+            KeyEvent {
+                key: Key::Command('v'),
+                mods: primary_shift,
+            },
+            Some('v'),
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "");
+        assert!(rt.state.composer.device.clipboard.is_none());
+
+        let primary = primary_mods();
+        rt.physical_key_input(
+            key_v(primary, false),
+            KeyEvent {
+                key: Key::Command('v'),
+                mods: primary,
+            },
+            Some('v'),
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        assert_eq!(rt.state.draft.text, "PASTED_CLIPBOARD");
+        assert!(rt.state.composer.device.clipboard.is_none());
+    }
 }
