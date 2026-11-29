@@ -150,10 +150,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
     });
     overlays.extend(super::media::preview(s));
     super::message_actions::overlays(s, &mut overlays);
-    let has_header = s.screen.launcher().is_some_and(|l| l.project.is_some())
-        || !s.chat_title.is_empty()
-        || s.files.is_some();
-    let has_controls = !has_header && crate::settings::transcript_filters::available(s);
+    let has_controls =
+        !crate::shell::header_mounted(s) && crate::settings::transcript_filters::available(s);
     let controls = if has_controls {
         crate::settings::transcript_filters::overlay(s, &mut overlays, cx.touch_controls(), 0.0);
         crate::settings::transcript_filters::trigger(s, cx.touch_controls()).map(|button| {

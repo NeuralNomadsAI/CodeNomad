@@ -30,7 +30,7 @@ fn failed_profile_open_keeps_file_draft_updates_blocked_until_hydration() {
     state.retry();
     state.start(Some(root), &documents, Arc::new(|| {}));
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let (_, drafts) = loop {
+    let (_, _, drafts) = loop {
         if let Some(loaded) = state.poll_load() {
             break loaded;
         }
@@ -63,8 +63,87 @@ fn corrupt_window_snapshot_does_not_hide_the_file_sidecar() {
     };
     assert!(state.read_error);
     assert!(loaded.0.is_none());
-    assert_eq!(loaded.1.unwrap().unwrap(), b"[]");
+    assert_eq!(loaded.2.unwrap().unwrap(), b"[]");
     drop(state);
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn panel_widths_persist_and_restore_even_when_session_restore_is_disabled() {
+    let parent = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
+    fs::create_dir(&parent).unwrap();
+    let root = parent.join("rune");
+    let owner = crate::platform::block_on(Store::open(root.clone())).unwrap();
+    crate::platform::block_on(owner.set_restore_enabled(false)).unwrap();
+    drop(owner);
+
+    let mut writer = Persistence::new();
+    writer.start(Some(root.clone()), &Documents::default(), Arc::new(|| {}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if writer.poll_load().is_some() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!writer.restore_enabled);
+    writer.save_panel_widths([Some(340), Some(582)], Arc::new(|| {}));
+    writer.flush_panel_widths([Some(340), Some(582)]);
+    drop(writer);
+
+    let mut reader = Persistence::new();
+    reader.start(Some(root), &Documents::default(), Arc::new(|| {}));
+    let (saved, widths, _) = loop {
+        if let Some(loaded) = reader.poll_load() {
+            break loaded;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert!(saved.is_none());
+    assert_eq!(widths, [Some(340), Some(582)]);
+    drop(reader);
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn panel_layout_takes_priority_over_state_json_when_restore_is_enabled() {
+    let parent = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
+    fs::create_dir(&parent).unwrap();
+    let root = parent.join("rune");
+    let store = crate::platform::block_on(Store::open(root.clone())).unwrap();
+    let snapshot = Snapshot {
+        revision: 1,
+        saved_at: 1,
+        tabs: vec![super::super::Tab::Blank],
+        active: Some(0),
+        panel_widths: [Some(310), Some(340)],
+        file_wrap: None,
+    };
+    crate::platform::block_on(store.save(super::super::encode(&snapshot).unwrap())).unwrap();
+    drop(store);
+
+    // Write a newer panel-layout.json right width (582) while state.json still holds 340.
+    crate::workspace::panel_layout::save_native(&root, [None, Some(582)]);
+
+    let mut reader = Persistence::new();
+    reader.start(Some(root), &Documents::default(), Arc::new(|| {}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let (saved, restored_widths, _) = loop {
+        if let Some(loaded) = reader.poll_load() {
+            break loaded;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let saved = saved.expect("state.json snapshot must load when restore is enabled");
+    assert_eq!(saved.panel_widths, [Some(310), Some(340)]);
+    // panel-layout.json (582) overrides state.json (340), while left side falls back to state.json (310).
+    let effective =
+        crate::workspace::panel_layout::merge_widths(restored_widths, saved.panel_widths);
+    assert_eq!(effective, [Some(310), Some(582)]);
+    drop(reader);
     fs::remove_dir_all(parent).unwrap();
 }
 

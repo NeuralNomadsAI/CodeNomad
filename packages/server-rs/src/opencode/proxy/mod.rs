@@ -14,6 +14,8 @@ mod m7_shell_tests;
 mod mutation;
 #[cfg(test)]
 mod p95_contracts_tests;
+#[cfg(test)]
+mod session_patch_tests;
 pub(crate) mod shells;
 #[cfg(test)]
 mod stack_tests;

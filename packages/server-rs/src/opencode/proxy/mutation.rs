@@ -171,7 +171,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && route.strip_prefix("/api/session/").and_then(|r| r.split_once("/inbox/")).is_some_and(|(sid, item)| {
             !sid.is_empty() && !sid.contains('/') && !item.is_empty() && !item.contains('/')
         });
-    let permissions_patch = session.is_some()
+    let session_patch = session.is_some()
         && head.method == Method::PATCH
         && route.strip_prefix("/api/session/").is_some_and(|r| !r.contains('/'));
     let mut root_permissions = None;
@@ -291,8 +291,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 &["messageID", "partID"]
             } else if background || head.method == Method::DELETE {
                 &[]
-            } else if permissions_patch {
-                &["permissions"]
+            } else if session_patch {
+                &["permissions", "title", "archived"]
             } else if inbox_patch {
                 &["delivery"]
             } else if route.ends_with("/agent") {
@@ -308,6 +308,21 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             };
             if !send_input && data.keys().any(|key| !fields.contains(&key.as_str())) {
                 return Ok(MutationOutcome::Early(unavailable()));
+            }
+            if session_patch {
+                if data.is_empty() {
+                    return Err(error(Status::BAD_REQUEST, "Session patch requires at least one field"));
+                }
+                if let Some(title) = data.get("title")
+                    && !title.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 4096)
+                {
+                    return Err(error(Status::BAD_REQUEST, "Invalid session title"));
+                }
+                if let Some(archived) = data.get("archived")
+                    && !archived.is_boolean()
+                {
+                    return Err(error(Status::BAD_REQUEST, "Invalid session archived flag"));
+                }
             }
             if inbox_patch
                 && let Some(delivery) = data.get("delivery")
@@ -351,7 +366,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             account_verified_locs.push(capture_account_location(app, workspace, opened.to_owned()).await?);
         }
     }
-    let rules_lock = if permissions_patch {
+    let lock_permissions =
+        session_patch && input.as_ref().and_then(Value::as_object).is_some_and(|obj| obj.contains_key("permissions"));
+    let rules_lock = if lock_permissions {
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "waiting for PATCH lock");
         let id = session.ok_or_else(upstream_error)?;

@@ -22,6 +22,17 @@ struct PromptTransport {
     idle_timeout: Duration,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildSession {
+    pub id: String,
+    pub title: String,
+    pub parent_id: String,
+    pub updated: u64,
+}
+
+type ChildSessionMap =
+    std::collections::HashMap<String, std::collections::HashMap<String, Vec<ChildSession>>>;
+
 type DropTable = Arc<Mutex<Vec<(String, u64, usize, bool, bool)>>>;
 struct CapabilityState {
     drop_generation: Arc<AtomicU64>,
@@ -32,6 +43,9 @@ struct CapabilityState {
     probe_seq: AtomicU64,
     stream_drop_epoch: AtomicU64,
     attested_drop_epoch: AtomicU64,
+    archived_sessions: Mutex<std::collections::HashMap<(String, String), bool>>,
+    session_children: Mutex<ChildSessionMap>,
+    workspace_names: Mutex<std::collections::HashMap<String, String>>,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
 }
@@ -223,6 +237,9 @@ impl Http {
                 probe_seq: AtomicU64::new(0),
                 stream_drop_epoch: AtomicU64::new(0),
                 attested_drop_epoch: AtomicU64::new(0),
+                archived_sessions: Mutex::new(std::collections::HashMap::new()),
+                session_children: Mutex::new(std::collections::HashMap::new()),
+                workspace_names: Mutex::new(std::collections::HashMap::new()),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
             }),
@@ -287,6 +304,150 @@ impl Http {
     }
     pub fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.1, &other.1)
+    }
+
+    /// Record authoritative native `time.archived` flags observed while decoding session pages.
+    pub(crate) fn record_archived_flags(
+        &self,
+        project_id: &str,
+        entries: impl IntoIterator<Item = (String, bool)>,
+    ) {
+        let mut map = self.6.archived_sessions.lock().unwrap();
+        for (session_id, archived) in entries {
+            if map.len() >= 4096 && !map.contains_key(&(project_id.to_owned(), session_id.clone()))
+            {
+                break;
+            }
+            map.insert((project_id.to_owned(), session_id), archived);
+        }
+    }
+
+    pub fn is_session_archived(&self, project_id: &str, session_id: &str) -> bool {
+        self.6
+            .archived_sessions
+            .lock()
+            .unwrap()
+            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn set_session_archived_flag(&self, project_id: &str, session_id: &str, archived: bool) {
+        let mut map = self.6.archived_sessions.lock().unwrap();
+        map.insert((project_id.to_owned(), session_id.to_owned()), archived);
+    }
+
+    pub fn remove_session_archived_flag(&self, project_id: &str, session_id: &str) {
+        self.6
+            .archived_sessions
+            .lock()
+            .unwrap()
+            .remove(&(project_id.to_owned(), session_id.to_owned()));
+    }
+
+    /// Record child sessions (`parentID != null`) observed while decoding session pages.
+    pub fn record_session_children(
+        &self,
+        project_id: &str,
+        children: impl IntoIterator<Item = ChildSession>,
+    ) {
+        let mut all = self.6.session_children.lock().unwrap();
+        let mut total: usize = all
+            .values()
+            .flat_map(|by_parent| by_parent.values())
+            .map(Vec::len)
+            .sum();
+        let by_parent = all.entry(project_id.to_owned()).or_default();
+        for child in children {
+            let siblings = by_parent.entry(child.parent_id.clone()).or_default();
+            if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
+                existing.title = child.title;
+                existing.updated = existing.updated.max(child.updated);
+            } else {
+                if total >= 4096 {
+                    continue;
+                }
+                siblings.push(child);
+                total += 1;
+            }
+            siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
+        }
+        by_parent.retain(|_, siblings| !siblings.is_empty());
+    }
+
+    pub fn session_children(&self, project_id: &str, parent_id: &str) -> Vec<ChildSession> {
+        self.6
+            .session_children
+            .lock()
+            .unwrap()
+            .get(project_id)
+            .and_then(|by_parent| by_parent.get(parent_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn has_session_children(&self, project_id: &str, parent_id: &str) -> bool {
+        self.6
+            .session_children
+            .lock()
+            .unwrap()
+            .get(project_id)
+            .and_then(|by_parent| by_parent.get(parent_id))
+            .is_some_and(|rows| !rows.is_empty())
+    }
+
+    pub fn rename_session_node(&self, project_id: &str, session_id: &str, title: &str) {
+        if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
+            for siblings in by_parent.values_mut() {
+                for row in siblings.iter_mut() {
+                    if row.id == session_id {
+                        row.title = title.to_owned();
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn remove_session_node(&self, project_id: &str, session_id: &str) {
+        if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
+            let mut queue = std::collections::VecDeque::from([session_id.to_owned()]);
+            let mut visited = std::collections::HashSet::new();
+            while let Some(id) = queue.pop_front() {
+                if !visited.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(children) = by_parent.remove(&id) {
+                    for child in children {
+                        queue.push_back(child.id);
+                    }
+                }
+            }
+            for siblings in by_parent.values_mut() {
+                siblings.retain(|row| !visited.contains(&row.id));
+            }
+            by_parent.retain(|_, siblings| !siblings.is_empty());
+        }
+    }
+
+    pub fn record_workspace_name(&self, workspace_id: &str, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut names = self.6.workspace_names.lock().unwrap();
+        if names.len() >= 256 && !names.contains_key(workspace_id) {
+            return;
+        }
+        names.insert(workspace_id.to_owned(), trimmed.to_owned());
+    }
+
+    pub fn workspace_name(&self, workspace_id: &str) -> Option<String> {
+        self.6
+            .workspace_names
+            .lock()
+            .unwrap()
+            .get(workspace_id)
+            .cloned()
     }
     pub(crate) fn sse_hub(&self) -> &Arc<crate::stream::Hub> {
         &self.7
@@ -1028,4 +1189,60 @@ fn watched_streams_cannot_evict_and_stale_capability_generation_is_discarded() {
     let _extra = http.track_stream("stream-extra");
     assert_eq!(http.transport_drops_sum(&["stream-healthy".to_owned()]), 0);
     drop((guards, watch_healthy));
+}
+
+#[cfg(test)]
+#[test]
+fn session_children_cap_update_rename_and_recursive_remove() {
+    let http = Http::new().unwrap();
+    let initial: Vec<ChildSession> = (0..4096)
+        .map(|i| ChildSession {
+            id: format!("c-{i}"),
+            title: format!("Child {i}"),
+            parent_id: if i == 0 {
+                "root".into()
+            } else if i == 1 {
+                "c-0".into()
+            } else {
+                "bulk".into()
+            },
+            updated: i as u64,
+        })
+        .collect();
+    http.record_session_children("ws", initial);
+    // At the 4096 cap, brand-new children are skipped, but existing known children still update.
+    http.record_session_children(
+        "ws",
+        [
+            ChildSession {
+                id: "overflow".into(),
+                title: "Should Skip".into(),
+                parent_id: "root".into(),
+                updated: 9999,
+            },
+            ChildSession {
+                id: "c-0".into(),
+                title: "Updated Root Child".into(),
+                parent_id: "root".into(),
+                updated: 5000,
+            },
+        ],
+    );
+    let root_kids = http.session_children("ws", "root");
+    assert_eq!(root_kids.len(), 1);
+    assert_eq!(root_kids[0].id, "c-0");
+    assert_eq!(root_kids[0].title, "Updated Root Child");
+    assert_eq!(root_kids[0].updated, 5000);
+
+    http.rename_session_node("ws", "c-0", "Renamed Child");
+    assert_eq!(
+        http.session_children("ws", "root")[0].title,
+        "Renamed Child"
+    );
+    assert_eq!(http.session_children("ws", "c-0").len(), 1);
+
+    // Removing c-0 recursively prunes its grandchild bucket `c-0 -> [c-1]`.
+    http.remove_session_node("ws", "c-0");
+    assert!(http.session_children("ws", "root").is_empty());
+    assert!(http.session_children("ws", "c-0").is_empty());
 }

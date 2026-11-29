@@ -73,8 +73,49 @@ impl Backend {
             _ => return Err("invalid session inventory scope".into()),
         };
         let value = read_json(request.send().await?.error_for_status()?).await?;
-        decode_page(&value)
+        let page = decode_page(&value)?;
+        record_page_archived(&self.client, &project.id, &value);
+        record_page_children(&self.client, &project.id, &page.members);
+        Ok(page)
     }
+}
+
+pub(super) fn record_page_children(
+    client: &crate::http::Http,
+    project_id: &str,
+    members: &[Member],
+) {
+    let children = members.iter().filter_map(|member| {
+        let parent_id = member.parent.as_ref()?;
+        if member.session.id.starts_with("ses_cn_schedule_")
+            || parent_id.starts_with("ses_cn_schedule_")
+            || parent_id == &member.session.id
+        {
+            return None;
+        }
+        Some(crate::http::ChildSession {
+            id: member.session.id.clone(),
+            title: member.session.title.clone(),
+            parent_id: parent_id.clone(),
+            updated: member.updated,
+        })
+    });
+    client.record_session_children(project_id, children);
+}
+
+pub(super) fn record_page_archived(client: &crate::http::Http, project_id: &str, value: &Value) {
+    let Some(rows) = value["data"].as_array() else {
+        return;
+    };
+    let entries = rows.iter().take(200).filter_map(|row| {
+        let id = row["id"].as_str().filter(|id| valid_id(id))?;
+        if !row["parentID"].is_null() || id.starts_with("ses_cn_schedule_") {
+            return None;
+        }
+        let archived = row["time"].get("archived").is_some_and(|v| !v.is_null());
+        Some((id.to_owned(), archived))
+    });
+    client.record_archived_flags(project_id, entries);
 }
 
 pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {

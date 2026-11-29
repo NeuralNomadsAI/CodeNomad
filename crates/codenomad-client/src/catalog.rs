@@ -311,7 +311,13 @@ impl Backend {
             .filter(|v| v.len() <= 128)
             .ok_or("invalid workspace inventory")?
             .iter()
-            .map(project)
+            .map(|item| {
+                let p = project(item)?;
+                if let Some(name) = item["name"].as_str() {
+                    self.client.record_workspace_name(&p.id, name);
+                }
+                Ok(p)
+            })
             .collect()
     }
     pub async fn open_project(&self, path: &str) -> Result<Project> {
@@ -395,14 +401,16 @@ impl Backend {
         let data = read_json(response.error_for_status()?).await?;
         let page = inventory::decode_page(&data)?;
         let mut sessions = vec![];
-        for member in page.members {
+        for member in &page.members {
             if !crate::server_path::same(&member.directory, directory) {
                 return Err("foreign session location".into());
             }
             if member.parent.is_none() && !member.session.id.starts_with("ses_cn_schedule_") {
-                sessions.push((member.updated, member.session));
+                sessions.push((member.updated, member.session.clone()));
             }
         }
+        inventory::record_page_archived(&self.client, &project.id, &data);
+        inventory::record_page_children(&self.client, &project.id, &page.members);
         sort_root_sessions(&mut sessions);
         Ok(Sessions {
             rows: sessions.into_iter().map(|(_, row)| row).collect(),

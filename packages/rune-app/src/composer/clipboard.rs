@@ -68,6 +68,33 @@ pub fn request(s: &mut State, tx: &mut Tx) {
     });
 }
 
+pub(crate) fn apply_edit_action(s: &mut State, action: &str, tx: &mut Tx) {
+    if !s.composer_active() || s.composer_editing_locked() {
+        return;
+    }
+    match action {
+        "paste" => {
+            tx.focus("composer", false);
+            request(s, tx);
+        }
+        "cut" | "copy" => {
+            let (a, b) = s.draft.range();
+            if a != b
+                && let Some(text) = s.draft.text.get(a..b)
+            {
+                crate::chat::tools::children::note_clipboard_write();
+                tx.copy(text);
+                if action == "cut" {
+                    s.draft.insert("");
+                    super::view::changed(s, tx);
+                }
+            }
+        }
+        "select-all" => s.draft.set_selection(0, s.draft.text.len()),
+        _ => {}
+    }
+}
+
 pub fn menu(
     s: &mut State,
     point: (f32, f32),
@@ -85,26 +112,8 @@ pub fn menu(
             if !s.current_scope(&scope) || s.composer.editing_locked() {
                 return;
             }
-            match action {
-                Some("paste") => {
-                    tx.focus("composer", false);
-                    request(s, tx);
-                }
-                Some("cut" | "copy") => {
-                    let (a, b) = s.draft.range();
-                    if a != b
-                        && let Some(text) = s.draft.text.get(a..b)
-                    {
-                        crate::chat::tools::children::note_clipboard_write();
-                        tx.copy(text);
-                        if action == Some("cut") {
-                            s.draft.insert("");
-                            super::view::changed(s, tx);
-                        }
-                    }
-                }
-                Some("select-all") => s.draft.set_selection(0, s.draft.text.len()),
-                _ => {}
+            if let Some(action) = action {
+                apply_edit_action(s, action, tx);
             }
         },
     );

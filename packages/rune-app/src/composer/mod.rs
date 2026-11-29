@@ -6,7 +6,7 @@ mod auto_session_tests;
 #[cfg(test)]
 mod chrome_tests;
 #[cfg(not(target_arch = "wasm32"))]
-mod clipboard;
+pub(crate) mod clipboard;
 pub(crate) mod command_receipts;
 pub(crate) mod device;
 pub(crate) mod draft;

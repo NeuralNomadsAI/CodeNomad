@@ -34,19 +34,36 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
     let Some(ui) = &s.workspace else {
         return rune::el();
     };
-    let titles: Vec<_> = ui
+    let conn = s.screen.launcher().and_then(|l| l.connection.as_ref());
+    let titles: Vec<(String, Option<&str>, bool, bool)> = ui
         .entries
         .iter()
         .map(|e| match &e.saved {
-            Tab::Blank => (strings::t("newTab.title"), None, true),
-            Tab::Workspace(w) => (
-                w.project_name
+            Tab::Blank => (strings::t("newTab.title").to_owned(), None, true, false),
+            Tab::Workspace(w) => {
+                let is_temp = w.temporary || e.project.as_ref().is_some_and(|p| p.temporary);
+                let label = w
+                    .project_name
                     .as_deref()
                     .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| path_basename(w.folder.as_str())),
-                Some(w.folder.as_str()),
-                false,
-            ),
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let pid = e
+                            .project
+                            .as_ref()
+                            .map(|p| p.id.as_str())
+                            .or(w.workspace_id.as_deref())?;
+                        conn?.client.workspace_name(pid)
+                    })
+                    .unwrap_or_else(|| {
+                        if is_temp {
+                            crate::shell::temporary::base_name()
+                        } else {
+                            path_basename(w.folder.as_str()).to_owned()
+                        }
+                    });
+                (label, Some(w.folder.as_str()), false, is_temp)
+            }
         })
         .collect();
     let keep_unseen = crate::settings::keep_unseen_subagent_idle_status(s);
@@ -55,10 +72,10 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         .iter()
         .zip(&titles)
         .enumerate()
-        .map(
-            |(index, (entry, (title, help, blank)))| rune_theme_codenomad::tabs::ProjectTab {
+        .map(|(index, (entry, (title, help, blank, temporary)))| {
+            rune_theme_codenomad::tabs::ProjectTab {
                 id: &entry.key,
-                title,
+                title: title.as_str(),
                 help: *help,
                 blank: *blank,
                 status: if index == ui.active && !s.screen.is_launcher() {
@@ -74,9 +91,9 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
                     fallback_status(entry, ui.clock, keep_unseen)
                 },
                 closable: !busy(s) && !close_blocked(s, index),
-                temporary: matches!(&entry.saved, Tab::Workspace(w) if w.temporary),
-            },
-        )
+                temporary: *temporary,
+            }
+        })
         .collect();
     let actions = crate::settings::entries(touch, skip_tab)
         .into_iter()

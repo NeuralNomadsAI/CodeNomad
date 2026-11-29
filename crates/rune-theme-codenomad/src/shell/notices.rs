@@ -1,4 +1,5 @@
 pub mod sidebar;
+pub mod worktrees;
 
 use crate::{
     Space, TextRole,

@@ -15,7 +15,9 @@ pub struct AttentionHint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionActivityKind {
     Working,
+    Compacting,
     Idle,
+    Interrupted,
     Deleted,
     ResetWorkspace,
 }
@@ -452,13 +454,14 @@ impl Signals {
 
     fn observe_session_activity(&self, workspace: &str, event: &Value) -> bool {
         let kind = match event["type"].as_str() {
-            Some(
-                "session.execution.started" | "session.step.started" | "session.compaction.started",
-            ) => SessionActivityKind::Working,
+            Some("session.execution.started" | "session.step.started") => {
+                SessionActivityKind::Working
+            }
+            Some("session.compaction.started") => SessionActivityKind::Compacting,
+            Some("session.execution.interrupted") => SessionActivityKind::Interrupted,
             Some(
                 "session.execution.succeeded"
                 | "session.execution.failed"
-                | "session.execution.interrupted"
                 | "session.compaction.ended"
                 | "session.compaction.failed",
             ) => SessionActivityKind::Idle,
@@ -1263,6 +1266,11 @@ mod tests {
             "instanceId": "ws1",
             "event": { "type": "session.compaction.failed", "data": { "sessionID": "ses_cmp2" } }
         }));
+        watch.signals.observe(&json!({
+            "type": "instance.event",
+            "instanceId": "ws1",
+            "event": { "type": "session.execution.interrupted", "data": { "sessionID": "ses_int1" } }
+        }));
         let (_, hints) = watch.take_session_activity();
         assert_eq!(
             Vec::from(hints),
@@ -1270,7 +1278,7 @@ mod tests {
                 SessionActivityHint {
                     workspace: "ws1".into(),
                     session: "ses_cmp1".into(),
-                    kind: SessionActivityKind::Working,
+                    kind: SessionActivityKind::Compacting,
                 },
                 SessionActivityHint {
                     workspace: "ws1".into(),
@@ -1280,12 +1288,17 @@ mod tests {
                 SessionActivityHint {
                     workspace: "ws1".into(),
                     session: "ses_cmp2".into(),
-                    kind: SessionActivityKind::Working,
+                    kind: SessionActivityKind::Compacting,
                 },
                 SessionActivityHint {
                     workspace: "ws1".into(),
                     session: "ses_cmp2".into(),
                     kind: SessionActivityKind::Idle,
+                },
+                SessionActivityHint {
+                    workspace: "ws1".into(),
+                    session: "ses_int1".into(),
+                    kind: SessionActivityKind::Interrupted,
                 },
             ]
         );

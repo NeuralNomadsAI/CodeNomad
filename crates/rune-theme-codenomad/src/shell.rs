@@ -171,7 +171,7 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
         (insets.leading, insets.trailing) = if rtl { (buttons, 0.0) } else { (0.0, buttons) };
     }
     cx.caption_color(t.color("text-primary"));
-    WindowTitlebar::from_insets(insets)
+    let mut bar = WindowTitlebar::from_insets(insets)
         .key("native-titlebar")
         .height(titlebar_height())
         .leading_padding(gutter)
@@ -182,16 +182,17 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
         } else {
             rune::Direction::Ltr
         })
-        .fill(t.color("surface-shade-strong"))
-        .leading(
+        .fill(t.color("surface-shade-strong"));
+    if !cfg!(target_os = "windows") {
+        bar = bar.leading(
             text(title)
                 .key("app-title")
                 .font(t.text(TextRole::Small))
                 .color(t.color("text-secondary"))
                 .truncate(),
-        )
-        .leading(menus)
-        .build(&kit(layout::dark()))
+        );
+    }
+    bar.leading(menus).build(&kit(layout::dark()))
 }
 
 pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx) + 'static) -> El {
@@ -202,6 +203,7 @@ pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx)
         .control_size(ControlSize::Small)
         .on_press_tx(move |s, tx| press(s, tx))
         .build(&kit(layout::dark()))
+        .preserve_focus_on_press(true)
         .on_key(enter_action(activate))
 }
 

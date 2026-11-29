@@ -1,0 +1,446 @@
+use super::*;
+use crate::{State, backend::Backend, gallery::shell::fixture, init, strings, workspace};
+use codenomad_client::{
+    Message,
+    git::{Repository, Worktree, Worktrees},
+};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+fn english(s: &State, cx: &mut Cx<State>) -> El {
+    strings::with_locale("en", || crate::view(s, cx))
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn primary_mods(shift: bool) -> Mods {
+    Mods {
+        ctrl: !cfg!(target_os = "macos"),
+        cmd: true,
+        logo: cfg!(target_os = "macos"),
+        shift,
+        alt: false,
+    }
+}
+
+fn send_key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    let event = KeyEvent { key, mods };
+    strings::with_locale("en", || {
+        rt.key(event.clone());
+    });
+    settle(rt);
+    rt.key_up(event);
+}
+
+fn click(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing key {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn mock_router(
+    handler: impl Fn(&str) -> (&'static str, String) + Send + 'static,
+    max_requests: usize,
+) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("http://{}/", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_bg = seen.clone();
+    let handle = thread::spawn(move || {
+        for _ in 0..max_requests {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let first_line = req.lines().next().unwrap_or("");
+            seen_bg.lock().unwrap().push(req.clone());
+            let (status, body) = handler(first_line);
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    (addr, seen, handle)
+}
+
+fn active_session_state(base: &str) -> State {
+    let mut s = init();
+    fixture(&mut s);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut backend = Backend::unauthenticated(base).unwrap();
+    backend.workspace = project.id.clone();
+    backend.session = "ses-1".into();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.connection = Some(backend.clone());
+    }
+    let mut ui = workspace::Ui::new();
+    ui.mark_ready();
+    s.workspace = Some(ui);
+    workspace::opened(&mut s, &project);
+    let _ = workspace::bound(&mut s, &backend);
+    s.composer.picker.bind(backend);
+    let agent_backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut agent = crate::agent::Ui::new(crate::agent::start(agent_backend, s.wake.clone()));
+    agent.fixture_ready();
+    s.agent = Some(agent);
+    s.messages = vec![
+        Arc::new(Message {
+            id: "msg-1".into(),
+            role: "user".into(),
+            completed: true,
+            body: "Please summarize the diff".into(),
+            usage: None,
+            parts: Vec::new(),
+        }),
+        Arc::new(Message {
+            id: "msg-2".into(),
+            role: "assistant".into(),
+            completed: true,
+            body: "Here is the summary.".into(),
+            usage: None,
+            parts: Vec::new(),
+        }),
+    ];
+    crate::shell::worktree_dialogs::fixture_worktrees(
+        &mut s,
+        Worktrees {
+            repository: Repository::Git,
+            trees: vec![
+                Worktree {
+                    slug: "root".into(),
+                    label: Some("main".into()),
+                    directory: "/repo".into(),
+                    service_directory: None,
+                    branch: Some("main".into()),
+                    head: None,
+                    missing: false,
+                },
+                Worktree {
+                    slug: "wt-1".into(),
+                    label: Some("wt-1".into()),
+                    directory: "/repo/.codenomad/worktrees/wt-1".into(),
+                    service_directory: None,
+                    branch: Some("wt-1".into()),
+                    head: None,
+                    missing: false,
+                },
+            ],
+        },
+    );
+    s
+}
+
+#[test]
+fn palette_registers_all_p0_solid_commands_categories_keywords_and_shortcuts() {
+    let s = active_session_state("http://127.0.0.1:9/");
+    let items = strings::with_locale("en", || commands::collect(&s));
+    let ids: Vec<&str> = items.iter().map(|item| item.id).collect();
+    for expected in [
+        "user-message-prev",
+        "user-message-next",
+        "compact",
+        "remove-session-tools-and-reasoning",
+        "undo",
+        "redo",
+        "create-worktree",
+        "delete-worktree",
+        "open-agent-selector",
+        "open-model-selector",
+        "open-variant-selector",
+        "open-help",
+        "open-sponsor",
+        "open-about",
+    ] {
+        assert!(
+            ids.contains(&expected),
+            "missing P0 command {expected} in palette items: {ids:?}"
+        );
+    }
+
+    // Category ordering matches Solid: Instance < Session < AgentModel < InputFocus < System.
+    let ordered = strings::with_locale("en", || commands::filter("", items.clone()));
+    let pos = |id: &str| ordered.iter().position(|item| item.id == id).unwrap();
+    assert!(pos("compact") < pos("open-agent-selector"));
+    assert!(pos("open-variant-selector") < pos("clear-input"));
+    assert!(pos("clear-input") < pos("open-about"));
+
+    // Slash keywords filter compact/undo/redo.
+    for (needle, expected_id) in [
+        ("/compact", "compact"),
+        ("/undo", "undo"),
+        ("/redo", "redo"),
+    ] {
+        let filtered = strings::with_locale("en", || commands::filter(needle, items.clone()));
+        assert!(
+            filtered.iter().any(|item| item.id == expected_id),
+            "query {needle} should match {expected_id}"
+        );
+    }
+
+    // Default shortcut badges are surfaced for selectors.
+    for id in [
+        "open-agent-selector",
+        "open-model-selector",
+        "open-variant-selector",
+    ] {
+        let item = items.iter().find(|i| i.id == id).unwrap();
+        let badge = item.shortcut(&s);
+        assert!(
+            badge.is_some(),
+            "selector command {id} should advertise its default shortcut badge"
+        );
+    }
+}
+
+#[test]
+fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dialogs() {
+    let s = active_session_state("http://127.0.0.1:9/");
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    rt.poll = Some(|s, now, tx| {
+        let mut changed = crate::shell::poll(s, tx);
+        changed |= strings::with_locale("en", || crate::shell::notifications::poll(s, tx));
+        changed |= strings::with_locale("en", || {
+            crate::shell::notifications::poll_app_notices(s, now, tx)
+        });
+        changed
+    });
+    settle(&mut rt);
+
+    // Ctrl+Shift+M opens the model/agent/variant picker.
+    assert!(!rt.state.agent.as_ref().unwrap().picker);
+    send_key(&mut rt, Key::Command('m'), primary_mods(true));
+    assert!(rt.state.agent.as_ref().unwrap().picker);
+
+    // Close picker and verify Ctrl+Shift+A and Ctrl+Shift+T also open it.
+    rt.state.agent.as_mut().unwrap().picker = false;
+    settle(&mut rt);
+    send_key(&mut rt, Key::Command('a'), primary_mods(true));
+    assert!(rt.state.agent.as_ref().unwrap().picker);
+
+    rt.state.agent.as_mut().unwrap().picker = false;
+    settle(&mut rt);
+    send_key(&mut rt, Key::Command('t'), primary_mods(true));
+    assert!(rt.state.agent.as_ref().unwrap().picker);
+
+    // Palette triggers Create Worktree dialog cleanly.
+    rt.state.agent.as_mut().unwrap().picker = false;
+    settle(&mut rt);
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    rt.paste("from current branch");
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(crate::shell::worktree_dialogs::is_open(&rt.state));
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(!crate::shell::worktree_dialogs::is_open(&rt.state));
+
+    // Palette triggers Open About (Preferences) cleanly and closes the palette.
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    rt.paste("About CodeNomad");
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    assert!(!is_open(&rt.state));
+}
+
+#[test]
+fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
+    let rev = "a".repeat(64);
+    let query_body = format!(
+        r#"{{"status":"page","scanned":2,"tools":1,"reasoning":1,"skipped":0,"hits":[],"candidates":[{{"messageID":"msg-2","revision":"{rev}","toolCount":1,"reasoningCount":1}}],"cursor":null}}"#
+    );
+    let pruned_body = format!(
+        r#"{{"results":[{{"messageID":"msg-2","result":{{"status":"pruned","messageID":"msg-2","removedCount":2,"revision":"{rev}"}}}}]}}"#
+    );
+    let (base, seen, _handle) = mock_router(
+        move |line| {
+            if line.contains("/compact ") {
+                ("200 OK", r#"{"ok":true}"#.into())
+            } else if line.contains("/revert/stage ") {
+                ("200 OK", r#"{"data":{"messageID":"msg-1"}}"#.into())
+            } else if line.starts_with("DELETE ") && line.contains("/revert ") {
+                ("204 No Content", String::new())
+            } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
+                ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
+            } else if line.contains("/session-history/query ") {
+                ("200 OK", query_body.clone())
+            } else if line.contains("/session-history/prune ") {
+                ("200 OK", pruned_body.clone())
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        16,
+    );
+    let mut s = active_session_state(&base);
+    // Keep launcher disconnected so reload_session doesn't fire extra test HTTP requests.
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    rt.poll = Some(|s, now, tx| {
+        let mut changed = crate::shell::poll(s, tx);
+        changed |= strings::with_locale("en", || crate::shell::notifications::poll(s, tx));
+        changed |= strings::with_locale("en", || {
+            crate::shell::notifications::poll_app_notices(s, now, tx)
+        });
+        changed
+    });
+    settle(&mut rt);
+
+    // 1. Compact
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    rt.paste("/compact");
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "compact timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // 2. Undo restores user prompt into composer draft
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    rt.paste("/undo");
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "undo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rt.state.draft.text, "Please summarize the diff");
+
+    // 3. Redo clears staged revert
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    rt.paste("/redo");
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "redo timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    // 4. Remove Session Tools and Reasoning opens confirm modal, then prunes on Confirm
+    send_key(&mut rt, Key::Command('p'), primary_mods(true));
+    rt.paste("Remove Session Tools");
+    settle(&mut rt);
+    send_key(&mut rt, Key::Enter, Mods::default());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !prune_confirm_open(&rt.state) {
+        assert!(
+            Instant::now() < deadline,
+            "prune confirm modal did not open"
+        );
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut rt);
+    assert!(rt.find(theme::PRUNE_DIALOG).is_some());
+    click(&mut rt, theme::PRUNE_CONFIRM);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() || prune_confirm_open(&rt.state) {
+        assert!(Instant::now() < deadline, "prune execution timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let reqs = seen.lock().unwrap().clone();
+    assert!(reqs.iter().any(|r| r.contains("/compact ")));
+    assert!(reqs.iter().any(|r| r.contains("/revert/stage ")));
+    assert!(
+        reqs.iter()
+            .any(|r| r.starts_with("DELETE ") && r.contains("/revert "))
+    );
+    assert!(reqs.iter().any(|r| r.contains("/session-history/query ")));
+    assert!(reqs.iter().any(|r| r.contains("/session-history/prune ")));
+}
+
+#[test]
+fn prune_scan_error_surfaces_failure_instead_of_empty() {
+    let (base, _seen, _handle) = mock_router(
+        |line| {
+            if line.contains("/session-history/query ") {
+                ("500 Internal Server Error", r#"{"error":"boom"}"#.into())
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        8,
+    );
+    let mut s = active_session_state(&base);
+    let notif_backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    crate::settings::notification_fixture_for(
+        &s,
+        notif_backend,
+        serde_json::json!({"settings": {
+            "notificationRouting": {"settings": {"screen": true, "history": true, "system": false}}
+        }}),
+    );
+    crate::settings::fixture_appearance(&mut s, "codenomad-light", "codenomad-dark", "auto");
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    rt.poll = Some(|s, now, tx| {
+        let mut changed = crate::shell::poll(s, tx);
+        changed |= strings::with_locale("en", || crate::shell::notifications::poll(s, tx));
+        changed |= strings::with_locale("en", || {
+            crate::shell::notifications::poll_app_notices(s, now, tx)
+        });
+        changed
+    });
+    settle(&mut rt);
+
+    rt.update(|s, tx| {
+        strings::with_locale("en", || {
+            run_remove_technical_parts(s, Some("command-palette-toggle".into()), tx);
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "prune scan error timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut rt);
+    assert!(!prune_confirm_open(&rt.state));
+    let failed_title = strings::with_locale("en", || {
+        strings::t("commands.removeSessionTechnicalParts.failed.title").to_owned()
+    });
+    let empty_title = strings::with_locale("en", || {
+        strings::t("commands.removeSessionTechnicalParts.empty.title").to_owned()
+    });
+    let elements = rt.elements();
+    let texts: Vec<&str> = elements
+        .iter()
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        texts.contains(&failed_title.as_str()),
+        "expected failure toast title {failed_title:?} in rendered elements"
+    );
+    assert!(
+        !texts.contains(&empty_title.as_str()),
+        "must not emit empty toast on 500 error"
+    );
+}

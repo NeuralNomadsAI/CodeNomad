@@ -40,6 +40,8 @@ pub(super) fn modal_open(s: &State) -> bool {
         || super::temporary::is_open(s)
         || super::directory_browser::is_open(s)
         || super::new_instance_launcher::is_open(s)
+        || super::session_actions::is_open(s)
+        || super::worktree_dialogs::is_open(s)
         || super::tab_rename::is_open(s)
         || super::command_palette::is_open(s)
         || notifications::history_open(s)
@@ -69,6 +71,8 @@ fn any_editor_composing(s: &State) -> bool {
     s.draft.is_composing()
         || super::directory_browser::is_composing(s)
         || super::new_instance_launcher::is_composing(s)
+        || super::session_actions::is_composing(s)
+        || super::worktree_dialogs::is_composing(s)
         || super::tab_rename::is_composing(s)
         || super::command_palette::is_composing(s)
         || s.files
@@ -179,8 +183,13 @@ enum Action {
     OpenAgentSelector,
     FocusModel,
     FocusVariant,
+    CompactSession,
+    RemoveSessionTechnicalParts,
+    UndoLastMessage,
+    RedoLastMessage,
     OpenHelp,
     OpenSponsor,
+    OpenAbout,
 }
 
 #[derive(Clone, Copy)]
@@ -300,11 +309,28 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 return Some(Action::FocusVariant);
             }
         }
+        if session_open {
+            if matches("compact") {
+                return Some(Action::CompactSession);
+            }
+            if matches("remove-session-tools-and-reasoning") {
+                return Some(Action::RemoveSessionTechnicalParts);
+            }
+            if matches("undo") {
+                return Some(Action::UndoLastMessage);
+            }
+            if matches("redo") {
+                return Some(Action::RedoLastMessage);
+            }
+        }
         if matches("open-help") {
             return Some(Action::OpenHelp);
         }
         if matches("open-sponsor") {
             return Some(Action::OpenSponsor);
+        }
+        if matches("open-about") {
+            return Some(Action::OpenAbout);
         }
         None
     }) else {
@@ -372,10 +398,45 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Action::FocusVariant => {
             crate::composer::view::open_thinking_selector(s, tx);
         }
+        Action::CompactSession => super::command_palette::run_compact(s, tx),
+        Action::RemoveSessionTechnicalParts => {
+            super::command_palette::run_remove_technical_parts(s, None, tx);
+        }
+        Action::UndoLastMessage => super::command_palette::run_undo(s, tx),
+        Action::RedoLastMessage => super::command_palette::run_redo(s, tx),
         Action::OpenHelp => open_help_page(s, tx, HelpPage::Home),
         Action::OpenSponsor => open_help_page(s, tx, HelpPage::Sponsor),
+        Action::OpenAbout => open_about(s),
     }
     true
+}
+
+pub(crate) fn open_model_or_agent_selector(s: &mut State, tx: &mut Tx) -> bool {
+    // Shortcut: Rune exposes unified model/agent/variant selection via `s.agent.picker`
+    // (`composer/` and `agent/` are outside this branch's scope). Upgrade to dedicated
+    // agent/variant triggers once `composer/` exposes them.
+    let Some(agent) = s.agent.as_mut() else {
+        return false;
+    };
+    if agent.busy {
+        return false;
+    }
+    if !agent.picker {
+        agent.toggle_picker();
+    }
+    tx.focus_when_shown("model-search/value/input", true);
+    tx.instant();
+    true
+}
+
+pub(crate) fn open_about(s: &mut State) {
+    // Shortcut: `settings/` is outside this branch's scope; upgrade to `settings::open_info(s)`
+    // once a direct About/Info tab entrypoint is exposed.
+    settings::open_preferences(s);
+}
+
+pub(crate) fn open_help_home(s: &mut State, tx: &mut Tx) {
+    open_help_page(s, tx, HelpPage::Home);
 }
 
 pub(crate) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
@@ -427,11 +488,7 @@ pub(super) fn select_session_index(s: &mut State, index: usize, tx: &mut Tx) {
     if !launcher::can_change_session(s) || s.screen.launcher().is_none_or(|l| l.pending) {
         return;
     }
-    let Some(target) = s
-        .screen
-        .launcher()
-        .and_then(|l| sidebar::visible_session_ids(l).into_iter().nth(index))
-    else {
+    let Some(target) = sidebar::visible_session_ids(s).into_iter().nth(index) else {
         return;
     };
     launcher::choose(s, target, tx);
@@ -441,9 +498,7 @@ pub(super) fn select_relative_session(s: &mut State, next: bool, tx: &mut Tx) {
     if !launcher::can_change_session(s) || s.screen.launcher().is_none_or(|l| l.pending) {
         return;
     }
-    let Some(ids) = s.screen.launcher().map(sidebar::visible_session_ids) else {
-        return;
-    };
+    let ids = sidebar::visible_session_ids(s);
     if ids.is_empty() {
         return;
     }

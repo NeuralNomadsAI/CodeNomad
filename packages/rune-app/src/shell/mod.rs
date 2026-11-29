@@ -7,8 +7,9 @@ mod panels;
 pub(crate) mod render;
 mod right_panel;
 pub(crate) mod right_panel_customize;
+pub(crate) mod session_actions;
 mod shortcuts;
-pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_sponsor_page};
+pub(crate) use shortcuts::{global_blocked as shortcut_blocked, open_help_home, open_sponsor_page};
 mod sidebar;
 pub(crate) mod status_automations;
 pub(crate) mod status_permissions;
@@ -19,6 +20,7 @@ pub(crate) mod temporary;
 #[cfg(target_arch = "wasm32")]
 mod web_orientation;
 pub(crate) mod workspace_open;
+pub(crate) mod worktree_dialogs;
 
 use crate::{Phase, Screen, State, components::button_tx, launcher_view, strings::t, workspace};
 use rune::{Cx, El, Tx, col, text};
@@ -27,7 +29,11 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
 };
 
-pub(crate) use panels::{Panels, toggle as toggle_panel};
+pub(crate) fn shortcut_blocked_for_menu(s: &State) -> bool {
+    shortcuts::modal_open(s) || shortcuts::authentication_required(s)
+}
+
+pub(crate) use panels::{Panels, header_mounted, toggle as toggle_panel};
 
 pub(crate) fn host_supports_remote_control(s: &State) -> bool {
     let backend = s
@@ -210,6 +216,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     changed |= directory_browser::poll(s, tx);
     changed |= new_instance_launcher::poll(s, tx);
+    changed |= worktree_dialogs::poll(s, tx);
+    changed |= command_palette::poll(s, tx);
     changed
 }
 
@@ -269,6 +277,8 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || temporary::handle_key(s, event, tx)
         || directory_browser::handle_key(s, event, tx)
         || new_instance_launcher::handle_key(s, event, tx)
+        || session_actions::handle_key(s, event, tx)
+        || worktree_dialogs::handle_key(s, event, tx)
         || tab_rename::handle_key(s, event, tx)
         || command_palette::handle_key(s, event, tx)
     {

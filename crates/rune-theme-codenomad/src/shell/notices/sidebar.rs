@@ -1,18 +1,208 @@
-//! Session sidebar header and row primitives aligned with Solid `session-list.tsx`.
+//! Session sidebar header, row actions, and session rename/delete dialogs aligned with Solid `session-list.tsx`.
 use crate::{
-    Length, Space, TextRole, attachment,
-    layout::{self, enter_action},
+    Length, Space, TextRole, kit,
+    layout::{self, Layout, enter_action},
     shell::icons,
     tokens,
 };
-use rune::{Color, Direction, El, Icon, TextStyle, Tx, row, text};
+use rune::{Color, Direction, El, Icon, KeyEvent, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
 
 const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
+const COMPACT_ROW_MIN_HEIGHT: f32 = 52.0;
 const INLINE_ACTION_TARGET: f32 = 22.0;
 const INLINE_ACTION_GLYPH: f32 = 12.0;
 const COMPACT_OVERFLOW_TARGET: f32 = 28.0;
 const MENU_ITEM_GLYPH: f32 = 14.0;
+const EXPANDER_SIZE: f32 = 20.0;
+const EXPANDER_GLYPH: f32 = 14.0;
+const TREE_STEP_PX: f32 = 16.0;
+
+pub const RENAME_DIALOG: &str = "session-rename-dialog";
+pub const RENAME_CANCEL: &str = "session-rename-cancel";
+pub const RENAME_CONFIRM: &str = "session-rename-confirm";
+pub const DELETE_DIALOG: &str = "session-delete-dialog";
+pub const DELETE_CANCEL: &str = "session-delete-cancel";
+pub const DELETE_CONFIRM: &str = "session-delete-confirm";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowActionTone {
+    Default,
+    Favorite,
+    Danger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionBadgeKind {
+    Working,
+    Compacting,
+    Idle,
+    Interrupted,
+    Permission,
+    Retrying,
+}
+
+impl SessionBadgeKind {
+    fn colors(self, t: &crate::Tokens) -> (Color, Color) {
+        match self {
+            Self::Working => (
+                t.color("session-status-working-fg"),
+                t.color("session-status-working-bg"),
+            ),
+            Self::Compacting => (
+                t.color("session-status-compacting-fg"),
+                t.color("session-status-compacting-bg"),
+            ),
+            Self::Idle => (
+                t.color("session-status-idle-fg"),
+                t.color("session-status-idle-bg"),
+            ),
+            Self::Interrupted => {
+                let fg = t.color("status-warning");
+                (fg, fg.alpha(0.12))
+            }
+            Self::Permission => (
+                t.color("session-status-permission-fg"),
+                t.color("session-status-permission-bg"),
+            ),
+            Self::Retrying => (t.color("status-error"), t.color("status-error-bg")),
+        }
+    }
+}
+
+pub type ClearAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+
+/// Styled uppercase pill badge matching Solid `.status-indicator.session-status.session-status-list`.
+pub fn session_status_pill<S: 'static>(
+    key: &str,
+    kind: SessionBadgeKind,
+    label: &str,
+    tooltip: Option<&str>,
+    clear_aria: Option<&str>,
+    on_clear: Option<ClearAction<S>>,
+) -> El {
+    let t = tokens(layout::dark());
+    let (fg, bg) = kind.colors(t);
+    let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
+    let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
+    let leading = if kind == SessionBadgeKind::Permission {
+        rune::icon(&icons::SHIELD_ALERT, 12.0)
+            .color(fg)
+            .a11y_hidden()
+    } else {
+        rune::el().size(6.0, 6.0).radius(3.0).fill(fg).a11y_hidden()
+    };
+    let mut pill = row()
+        .key(key)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .min_h(22.0)
+        .gap(t.space(Space::Xs).px())
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(bg)
+        .border(1.0, fg.alpha(0.28))
+        .border_layout()
+        .child(leading)
+        .child(text(label.to_uppercase()).font(font).color(fg));
+    if let Some(tip) = tooltip {
+        pill = pill.help(tip);
+    }
+    if let Some(clear) = on_clear {
+        let press = clear.clone();
+        let enter = Rc::new(move |s: &mut S, tx: &mut Tx| clear(s, tx));
+        pill = pill
+            .role("button")
+            .focusable(true)
+            .label(clear_aria.unwrap_or(label))
+            .hover(fg.alpha(0.22))
+            .focus_ring(
+                t.metric("windowIconFocus", "outlineWidth").px(),
+                -1.0,
+                t.color("accent-primary"),
+            )
+            .on_press_tx(move |s, tx| press(s, tx))
+            .on_key(enter_action(enter));
+    } else {
+        pill = pill.role("status").label(label);
+    }
+    pill
+}
+
+/// Centered session header cluster combining optional status pill (SH3) and heading.
+pub fn header_center(status: Option<El>, heading: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .gap(t.space(Space::Sm).px())
+        .children(status)
+        .child(heading)
+}
+
+/// Collapsible parent chevron matching Solid `SessionExpander`.
+pub fn row_expander<S: 'static>(
+    key: &str,
+    expanded: bool,
+    activity: Option<SessionBadgeKind>,
+    label: &str,
+    title: &str,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let color = activity
+        .map(|kind| kind.colors(t).0)
+        .unwrap_or_else(|| t.color("text-muted"));
+    let glyph = if expanded {
+        &icons::CHEVRON_DOWN
+    } else {
+        &icons::CHEVRON_RIGHT
+    };
+    let toggle = Rc::new(toggle);
+    let press = toggle.clone();
+    row()
+        .key(key)
+        .role("button")
+        .focusable(true)
+        .expanded(expanded)
+        .label(label)
+        .help(title)
+        .size(EXPANDER_SIZE, EXPANDER_SIZE)
+        .center()
+        .fill(Color::TRANSPARENT)
+        .hover(t.color("surface-hover"))
+        .focus_ring(
+            t.metric("windowIconFocus", "outlineWidth").px(),
+            -1.0,
+            t.color("accent-primary"),
+        )
+        .on_press_tx(move |s, tx| press(s, tx))
+        .on_key(enter_action(toggle))
+        .child(rune::icon(glyph, EXPANDER_GLYPH).color(color).a11y_hidden())
+}
+
+/// Empty alignment spacer for rows without children, matching `.session-item-expander--spacer`.
+pub fn row_expander_spacer() -> El {
+    rune::el().size(EXPANDER_SIZE, EXPANDER_SIZE).a11y_hidden()
+}
+
+/// Always-visible blue favorite star shown on favorite rows even outside hover (SH5).
+pub fn favorite_indicator(key: &str) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .key(key)
+        .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
+        .center()
+        .a11y_hidden()
+        .child(
+            rune::icon(&icons::STAR_FILLED, INLINE_ACTION_GLYPH)
+                .color(t.color("accent-primary"))
+                .a11y_hidden(),
+        )
+}
 
 /// Muted uppercase small-caps section heading matching `.session-sidebar-title`.
 pub fn title(label: &str) -> El {
@@ -37,17 +227,35 @@ pub fn menu_icon(icon: &'static Icon) -> El {
         .a11y_hidden()
 }
 
+/// Accent-tinted icon rendered inside `action_menu::Item` (e.g. active favorite star).
+pub fn menu_icon_accent(icon: &'static Icon) -> El {
+    let t = tokens(layout::dark());
+    rune::icon(icon, MENU_ITEM_GLYPH)
+        .color(t.color("accent-primary"))
+        .a11y_hidden()
+}
+
 /// Inline action button shown on docked desktop rows (active / hovered).
 pub fn row_action<S: 'static>(
     key: &str,
     icon: &'static Icon,
     label: &str,
     disabled: bool,
+    tone: RowActionTone,
     activate: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
     let activate = Rc::new(activate);
     let press = activate.clone();
+    let (ink, hover_bg, base_opacity) = match tone {
+        RowActionTone::Default => (t.color("text-primary"), t.color("surface-hover"), 0.65),
+        RowActionTone::Favorite => (t.color("accent-primary"), t.color("surface-hover"), 1.0),
+        RowActionTone::Danger => (
+            t.color("text-primary"),
+            t.color("status-error").alpha(0.12),
+            0.65,
+        ),
+    };
     let mut btn = row()
         .key(key)
         .role("button")
@@ -61,9 +269,9 @@ pub fn row_action<S: 'static>(
         .hover(if disabled {
             Color::TRANSPARENT
         } else {
-            t.color("surface-hover")
+            hover_bg
         })
-        .opacity(if disabled { 0.3 } else { 0.65 })
+        .opacity(if disabled { 0.3 } else { base_opacity })
         .focus_ring(
             t.metric("windowIconFocus", "outlineWidth").px(),
             -1.0,
@@ -71,7 +279,7 @@ pub fn row_action<S: 'static>(
         )
         .child(
             rune::icon(icon, INLINE_ACTION_GLYPH)
-                .color(t.color("text-primary"))
+                .color(ink)
                 .a11y_hidden(),
         );
     if !disabled {
@@ -82,10 +290,10 @@ pub fn row_action<S: 'static>(
     btn
 }
 
-/// Visible `…` trigger for the session row overflow action menu on phone / touch drawers.
-pub fn overflow_trigger(label: &str, touch: bool) -> El {
+/// Visible `…` trigger for the session row overflow action menu on phone / floating drawers.
+pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
     let t = tokens(layout::dark());
-    let side = if touch {
+    let side = if comfortable {
         t.length(Length::TouchTarget).px()
     } else {
         COMPACT_OVERFLOW_TARGET
@@ -112,6 +320,15 @@ pub fn overflow_trigger(label: &str, touch: bool) -> El {
         )
 }
 
+pub struct SessionRowSlots {
+    pub depth: usize,
+    pub expander: Option<El>,
+    pub status_pill: Option<(El, &'static str)>,
+    pub favorite_pin: Option<El>,
+    pub inline_actions: Vec<El>,
+    pub overflow_trigger: Option<El>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn session_row<S: 'static>(
     row_key: &str,
@@ -121,19 +338,24 @@ pub fn session_row<S: 'static>(
     disabled: bool,
     is_last: bool,
     is_subsession: bool,
-    touch: bool,
-    status_badge: Option<(&str, String)>,
-    inline_actions: Vec<El>,
-    overflow_trigger: Option<El>,
+    comfortable: bool,
+    slots: SessionRowSlots,
     select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
     let border_w = t.metric("tabActive", "borderBottomWidth").px();
-    let min_h = if touch {
-        t.length(Length::TouchTarget).px()
+    let min_h = if comfortable {
+        COMPACT_ROW_MIN_HEIGHT
     } else {
         DESKTOP_ROW_MIN_HEIGHT
     };
+    let pad_y = if comfortable {
+        t.space(Space::Sm).px()
+    } else {
+        t.space(Space::Xs).px()
+    };
+    let pad_x = t.space(Space::Sm).px();
+    let indent = pad_x + (slots.depth as f32) * TREE_STEP_PX;
     let glyph = if is_subsession {
         &icons::BOT
     } else {
@@ -174,7 +396,7 @@ pub fn session_row<S: 'static>(
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .min_h(min_h - t.space(Space::Xs).px() * 2.0)
+        .min_h((min_h - pad_y * 2.0).max(0.0))
         .items_center()
         .gap(t.space(Space::Sm).px())
         .focus_ring(
@@ -193,9 +415,9 @@ pub fn session_row<S: 'static>(
                 .shrink()
                 .dir(Direction::Auto),
         );
-    let status_el = if let Some((status, badge_key)) = status_badge {
-        select_btn = select_btn.description(status);
-        Some(attachment::status_badge(status).key(badge_key))
+    let status_el = if let Some((pill, status_desc)) = slots.status_pill {
+        select_btn = select_btn.description(status_desc);
+        Some(pill)
     } else {
         None
     };
@@ -205,14 +427,52 @@ pub fn session_row<S: 'static>(
             .on_key(enter_action(select));
     }
 
-    let mut inner = row()
+    let has_expander = slots.expander.is_some();
+    let mut top = row()
+        .w_full()
+        .min_w(0.0)
+        .min_h((min_h - pad_y * 2.0).max(0.0))
+        .gap(t.space(Space::Xs).px())
+        .items_center()
+        .children(slots.expander)
+        .child(select_btn);
+
+    if let Some(trigger) = slots.overflow_trigger {
+        if let Some(pin) = slots.favorite_pin {
+            top = top.child(pin);
+        }
+        top = top.child(trigger);
+    } else if !slots.inline_actions.is_empty() {
+        let actions = row()
+            .items_center()
+            .gap(t.space(Space::Xxs).px())
+            .children(slots.inline_actions)
+            .group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0);
+        if !reveal_actions && let Some(pin) = slots.favorite_pin {
+            let pinned = row()
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .justify_start()
+                .items_center()
+                .child(pin)
+                .group_opacity(1.0, 0.0);
+            top = top.child(row().items_center().child(pinned).child(actions));
+        } else {
+            top = top.child(actions);
+        }
+    } else if let Some(pin) = slots.favorite_pin {
+        top = top.child(pin);
+    }
+
+    let mut inner = col()
         .w_full()
         .min_w(0.0)
         .min_h(min_h)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .gap(t.space(Space::Xs).px())
-        .items_center()
+        .pl(indent)
+        .pr(pad_x)
+        .py(pad_y)
+        .gap(t.space(Space::Xxs).px())
         .hover_group()
         .fill(if selected {
             active_bg
@@ -224,24 +484,21 @@ pub fn session_row<S: 'static>(
         } else {
             t.color("surface-hover-overlay")
         })
-        .child(select_btn)
-        .children(status_el);
+        .child(top);
+
+    if let Some(pill) = status_el {
+        let pill_indent = if has_expander {
+            EXPANDER_SIZE + t.space(Space::Xs).px()
+        } else {
+            0.0
+        };
+        inner = inner.child(row().w_full().min_w(0.0).pl(pill_indent).child(pill));
+    }
 
     if selected {
         inner = inner
             .border(border_w, t.color("list-item-highlight-border"))
             .border_layout();
-    }
-
-    if let Some(trigger) = overflow_trigger {
-        inner = inner.child(trigger);
-    } else if !inline_actions.is_empty() {
-        let mut actions = row()
-            .items_center()
-            .gap(t.space(Space::Xxs).px())
-            .children(inline_actions);
-        actions = actions.group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0);
-        inner = inner.child(actions);
     }
 
     let mut wrapper = row()
@@ -256,4 +513,193 @@ pub fn session_row<S: 'static>(
             .border_layout();
     }
     wrapper
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rename_dialog<S: 'static>(
+    title: &str,
+    description: &str,
+    field_label: &str,
+    input: El,
+    close_control: El,
+    cancel_label: &str,
+    confirm_label: &str,
+    confirm_disabled: bool,
+    submitting: bool,
+    viewport: (f32, f32),
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let inset = t.space(Space::Md).px();
+    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
+    let width = (vw - inset * 2.0).clamp(0.0, 420.0);
+    let left = ((vw - width) / 2.0).max(inset);
+    let top = (vh * 0.16).clamp(inset, 128.0);
+    let on_cancel = Rc::new(on_cancel);
+    let cancel_btn_action = on_cancel.clone();
+    let dismiss_action = on_cancel;
+    let header = row()
+        .full_width()
+        .center_y()
+        .justify_between()
+        .pad(Space::Sm)
+        .separate(Space::Sm)
+        .fill(t.color("surface-chrome"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .border_layout()
+        .child(
+            text(title)
+                .text_role(TextRole::Label)
+                .color(t.color("text-primary"))
+                .role("heading")
+                .truncate(),
+        )
+        .child(close_control);
+    let on_confirm = Rc::new(on_confirm);
+    let confirm_press = on_confirm.clone();
+    let confirm_btn = rune_kit::Button::new(confirm_label)
+        .variant(rune_kit::ButtonVariant::Submit)
+        .disabled(confirm_disabled)
+        .on_press_tx(move |s, tx| confirm_press(s, tx))
+        .build(&k)
+        .on_key(enter_action(on_confirm))
+        .key(RENAME_CONFIRM);
+    let cancel_btn = layout::button_tx(cancel_label, submitting, move |s, tx| {
+        cancel_btn_action(s, tx)
+    })
+    .key(RENAME_CANCEL);
+    let body = col()
+        .full_width()
+        .pad(Space::Md)
+        .separate(Space::Sm)
+        .child(
+            text(description)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .wrap(),
+        )
+        .child(
+            text(field_label)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary")),
+        )
+        .child(input)
+        .child(
+            row()
+                .full_width()
+                .justify_end()
+                .separate(Space::Sm)
+                .child(cancel_btn)
+                .child(confirm_btn),
+        );
+    let surface = col()
+        .key(RENAME_DIALOG)
+        .role("dialog")
+        .label(title)
+        .w(width)
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(header)
+        .child(body);
+    k.elevate(surface, &k.elevation.overlay)
+        .pin(Some(left), Some(top), None, None)
+        .on_key(on_key)
+        .modal_tx(true, move |s, tx| dismiss_action(s, tx))
+        .raise()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn delete_dialog<S: 'static>(
+    title: &str,
+    message: &str,
+    detail: Option<&str>,
+    cancel_label: &str,
+    confirm_label: &str,
+    viewport: (f32, f32),
+    on_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = kit(dark);
+    let inset = t.space(Space::Md).px();
+    let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
+    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
+    let width = (vw - inset * 2.0).clamp(0.0, 440.0);
+    let left = ((vw - width) / 2.0).max(inset);
+    let top = (vh * 0.16).clamp(inset, 128.0);
+    let on_cancel = Rc::new(on_cancel);
+    let cancel_press = on_cancel.clone();
+    let on_confirm = Rc::new(on_confirm);
+    let confirm_press = on_confirm.clone();
+    let cancel_btn = layout::button_tx(cancel_label, false, move |s, tx| cancel_press(s, tx))
+        .key(DELETE_CANCEL)
+        .autofocus();
+    let confirm_btn = rune_kit::Button::new(confirm_label)
+        .variant(rune_kit::ButtonVariant::Danger)
+        .on_press_tx(move |s, tx| confirm_press(s, tx))
+        .build(&k)
+        .key(DELETE_CONFIRM)
+        .on_key(enter_action(on_confirm));
+    let header = row()
+        .full_width()
+        .center_y()
+        .justify_between()
+        .pad(Space::Sm)
+        .separate(Space::Sm)
+        .fill(t.color("surface-chrome"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .border_layout()
+        .child(
+            text(title)
+                .text_role(TextRole::Label)
+                .color(t.color("text-primary"))
+                .role("heading")
+                .truncate(),
+        );
+    let mut body = col().full_width().pad(Space::Md).separate(Space::Md).child(
+        text(message)
+            .text_role(TextRole::Small)
+            .color(t.color("text-secondary"))
+            .wrap(),
+    );
+    if let Some(detail) = detail.filter(|d| !d.is_empty()) {
+        body = body.child(
+            text(detail)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .wrap(),
+        );
+    }
+    let body = body.child(
+        row()
+            .full_width()
+            .justify_end()
+            .separate(Space::Sm)
+            .child(cancel_btn)
+            .child(confirm_btn),
+    );
+    // Solid opens the delete confirmation with dismissible: false, so outside clicks stay inert.
+    let surface = col()
+        .key(DELETE_DIALOG)
+        .role("alertdialog")
+        .label(title)
+        .w(width)
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(header)
+        .child(body);
+    k.elevate(surface, &k.elevation.overlay)
+        .pin(Some(left), Some(top), None, None)
+        .on_key(on_key)
+        .modal_tx(true, |_: &mut S, _: &mut Tx| {})
+        .raise()
 }

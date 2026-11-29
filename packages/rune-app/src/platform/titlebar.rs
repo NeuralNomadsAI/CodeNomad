@@ -102,8 +102,10 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
         .children(
             [
                 ("window.menu.file", Menu::File),
+                ("window.menu.edit", Menu::Edit),
                 ("window.menu.view", Menu::View),
                 ("window.menu.window", Menu::Window),
+                ("window.menu.help", Menu::Help),
             ]
             .map(|(key, menu)| {
                 let menu_look = menu_look.clone();
@@ -117,11 +119,38 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                                 workspace::can_new(s),
                                 false,
                             ),
+                            (
+                                "open-folder",
+                                "window.menu.native.openFolder",
+                                !crate::shell::shortcut_blocked_for_menu(s),
+                                false,
+                            ),
                             ("close", "window.menu.native.closeWindow", true, false),
                         ],
+                        Menu::Edit => {
+                            let composer_focused = s.composer_active()
+                                && !s.composer_editing_locked()
+                                && tx.focus_within("composer");
+                            let has_selection = composer_focused && !s.draft.selected().is_empty();
+                            let has_text = composer_focused && !s.draft.text.is_empty();
+                            vec![
+                                ("undo", "window.menu.native.undo", false, false),
+                                ("redo", "window.menu.native.redo", false, false),
+                                ("cut", "window.menu.native.cut", has_selection, false),
+                                ("copy", "window.menu.native.copy", has_selection, false),
+                                ("paste", "window.menu.native.paste", composer_focused, false),
+                                (
+                                    "select-all",
+                                    "window.menu.native.selectAll",
+                                    has_text,
+                                    false,
+                                ),
+                            ]
+                        }
                         Menu::View => {
                             let project = s.screen.launcher().is_some_and(|l| l.project.is_some());
                             vec![
+                                ("palette", "commandPalette.title", project, false),
                                 ("left", "window.menu.leftPanel", project, s.shell.visible(0)),
                                 (
                                     "right",
@@ -135,6 +164,11 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                         Menu::Window => vec![
                             ("minimize", "window.menu.native.minimize", true, false),
                             ("maximize", "window.menu.native.maximize", true, false),
+                        ],
+                        Menu::Help => vec![
+                            ("help", "window.menu.native.codenomadHelp", true, false),
+                            ("sponsor", "commands.openSponsor.label", true, false),
+                            ("about", "commands.openAbout.label", true, false),
                         ],
                     };
                     let items = items.into_iter().map(|(id, label, enabled, checked)| {
@@ -160,12 +194,33 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                             Some("minimize") => tx.minimize(),
                             Some("maximize") => tx.toggle_maximized(),
                             Some("new") if s.current_scope(&scope) => workspace::new_tab(s, tx),
+                            Some("open-folder") if s.current_scope(&scope) => {
+                                crate::launcher::browse(s, tx);
+                            }
+                            Some(action @ ("copy" | "cut" | "paste" | "select-all"))
+                                if s.current_scope(&scope) && tx.focus_within("composer") =>
+                            {
+                                crate::composer::clipboard::apply_edit_action(s, action, tx);
+                                tx.instant();
+                            }
+                            Some("palette") if s.current_scope(&scope) => {
+                                crate::shell::command_palette::toggle(s, tx);
+                            }
                             Some("left" | "right") if s.current_scope(&scope) => {
                                 crate::shell::toggle_panel(
                                     s,
                                     usize::from(choice == Some("right")),
                                     tx,
                                 );
+                            }
+                            Some("help") if s.current_scope(&scope) => {
+                                crate::shell::open_help_home(s, tx);
+                            }
+                            Some("sponsor") if s.current_scope(&scope) => {
+                                crate::shell::open_sponsor_page(s, tx);
+                            }
+                            Some("about") if s.current_scope(&scope) => {
+                                crate::settings::open_preferences(s);
                             }
                             _ => {}
                         },
@@ -181,8 +236,10 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
 #[derive(Clone, Copy)]
 enum Menu {
     File,
+    Edit,
     View,
     Window,
+    Help,
 }
 
 #[cfg(not(target_os = "windows"))]

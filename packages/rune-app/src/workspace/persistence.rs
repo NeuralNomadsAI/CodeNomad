@@ -1,4 +1,4 @@
-use super::{Snapshot, decode, encode_for_save};
+use super::{Snapshot, decode, encode_for_save, panel_layout};
 use crate::{
     files::document::store::Store as Documents,
     history::Result,
@@ -13,6 +13,7 @@ type Loaded = (
     Store,
     Option<bool>,
     Result<Option<Snapshot>>,
+    [Option<u16>; 2],
     Result<Option<Vec<u8>>>,
 );
 
@@ -32,6 +33,12 @@ pub(super) struct Persistence {
     pub file_draft_read_error: bool,
     pub partial: bool,
     pub store: Option<Store>,
+    #[cfg(not(target_arch = "wasm32"))]
+    layout_dir: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    panel_widths_pending: Option<[Option<u16>; 2]>,
+    #[cfg(not(target_arch = "wasm32"))]
+    saving_panel_widths: Option<Receiver<[Option<u16>; 2]>>,
     loaded: Option<Receiver<Result<Loaded>>>,
     retrying_file_drafts: Option<Receiver<Result<Option<Vec<u8>>>>>,
     saving: Option<Receiver<(u64, bool)>>,
@@ -66,6 +73,12 @@ impl Persistence {
             file_draft_read_error: false,
             partial: false,
             store: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            layout_dir: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            panel_widths_pending: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            saving_panel_widths: None,
             loaded: None,
             retrying_file_drafts: None,
             saving: None,
@@ -100,6 +113,10 @@ impl Persistence {
         let Some(directory) = directory else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.layout_dir = Some(directory.clone());
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = directory;
         let (out, input) = bounded(1);
@@ -107,6 +124,8 @@ impl Persistence {
         self.loading = true;
         crate::platform::spawn(async move {
             let result = async {
+                #[cfg(not(target_arch = "wasm32"))]
+                let layout_dir = directory.clone();
                 #[cfg(not(target_arch = "wasm32"))]
                 let store = Store::open(directory).await?;
                 #[cfg(target_arch = "wasm32")]
@@ -130,14 +149,31 @@ impl Persistence {
                         Err("invalid restore preference".into()),
                     ),
                 };
-                Ok((store, restore_enabled, snapshot, drafts))
+                #[cfg(not(target_arch = "wasm32"))]
+                let snapshot_widths = if restore_enabled == Some(true) {
+                    snapshot
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .map_or([None; 2], |s| s.panel_widths)
+                } else {
+                    [None; 2]
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let panel_widths =
+                    panel_layout::load_native_with_fallback(&layout_dir, snapshot_widths);
+                #[cfg(target_arch = "wasm32")]
+                let panel_widths = [None; 2];
+                Ok((store, restore_enabled, snapshot, panel_widths, drafts))
             }
             .await;
             let _ = out.send(result).await;
             wake();
         });
     }
-    pub fn poll_load(&mut self) -> Option<(Option<Snapshot>, Result<Option<Vec<u8>>>)> {
+    pub fn poll_load(
+        &mut self,
+    ) -> Option<(Option<Snapshot>, [Option<u16>; 2], Result<Option<Vec<u8>>>)> {
         if self.mutating {
             self.loaded = None;
             self.loading = false;
@@ -147,7 +183,7 @@ impl Persistence {
         self.loaded = None;
         self.loading = false;
         match result {
-            Ok((store, restore_enabled, snapshot, drafts)) => {
+            Ok((store, restore_enabled, snapshot, panel_widths, drafts)) => {
                 self.restore_read_error = restore_enabled.is_none();
                 let enabled = restore_enabled.unwrap_or(false);
                 self.restore_enabled = enabled;
@@ -157,10 +193,15 @@ impl Persistence {
                 } else {
                     None
                 };
+                let merged_widths = panel_layout::merge_widths(
+                    panel_widths,
+                    snapshot.as_ref().map_or([None; 2], |s| s.panel_widths),
+                );
                 self.saved = snapshot.as_ref().map_or(0, |s| s.revision);
                 self.store = Some(store);
                 Some((
                     snapshot,
+                    merged_widths,
                     if enabled || self.restore_read_error {
                         drafts
                     } else {
@@ -172,6 +213,63 @@ impl Persistence {
                 self.read_error = true;
                 None
             }
+        }
+    }
+    pub fn save_panel_widths(&mut self, widths: [Option<u16>; 2], wake: rune::Waker) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.layout_dir.is_none() || widths.iter().all(Option::is_none) {
+                return;
+            }
+            self.panel_widths_pending = Some(widths);
+            self.poll_panel_widths(wake);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (widths, wake);
+        }
+    }
+    pub fn poll_panel_widths(&mut self, wake: rune::Waker) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(rx) = &self.saving_panel_widths {
+                match rx.try_recv() {
+                    Ok(written) => {
+                        self.saving_panel_widths = None;
+                        if self.panel_widths_pending == Some(written) {
+                            self.panel_widths_pending = None;
+                        }
+                    }
+                    Err(TryRecvError::Empty) => return,
+                    Err(TryRecvError::Closed) => {
+                        self.saving_panel_widths = None;
+                    }
+                }
+            }
+            let (Some(dir), Some(widths)) = (self.layout_dir.clone(), self.panel_widths_pending)
+            else {
+                return;
+            };
+            let ticket = panel_layout::claim_save_ticket();
+            let (out, input) = bounded(1);
+            self.saving_panel_widths = Some(input);
+            crate::platform::spawn(async move {
+                panel_layout::save_native_with_ticket(&dir, widths, ticket);
+                let _ = out.send(widths).await;
+                wake();
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = wake;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn flush_panel_widths(&mut self, widths: [Option<u16>; 2]) {
+        let target = self
+            .panel_widths_pending
+            .take()
+            .or_else(|| widths.iter().any(Option::is_some).then_some(widths));
+        if let (Some(dir), Some(widths)) = (&self.layout_dir, target) {
+            panel_layout::save_native(dir, widths);
         }
     }
     pub fn dirty(&mut self, now: f64) {
@@ -263,6 +361,8 @@ impl Persistence {
         self.loading = true;
         let (out, input) = bounded(1);
         self.loaded = Some(input);
+        #[cfg(not(target_arch = "wasm32"))]
+        let layout_dir = self.layout_dir.clone();
         crate::platform::spawn(async move {
             let result = async {
                 let restore_enabled = store.restore_enabled().await.ok();
@@ -284,7 +384,24 @@ impl Persistence {
                         Err("invalid restore preference".into()),
                     ),
                 };
-                Ok((store, restore_enabled, snapshot, drafts))
+                #[cfg(not(target_arch = "wasm32"))]
+                let snapshot_widths = if restore_enabled == Some(true) {
+                    snapshot
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .map_or([None; 2], |s| s.panel_widths)
+                } else {
+                    [None; 2]
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let panel_widths = layout_dir
+                    .as_deref()
+                    .map(|dir| panel_layout::load_native_with_fallback(dir, snapshot_widths))
+                    .unwrap_or(snapshot_widths);
+                #[cfg(target_arch = "wasm32")]
+                let panel_widths = [None; 2];
+                Ok((store, restore_enabled, snapshot, panel_widths, drafts))
             }
             .await;
             let _ = out.send(result).await;
@@ -815,6 +932,8 @@ pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
         ui.openings.close();
         let stashed = s.temporary.stashed_for_snapshot();
         let snapshot = ui.snapshot_with_stashed(stashed);
+        #[cfg(not(target_arch = "wasm32"))]
+        ui.persistence.flush_panel_widths(snapshot.panel_widths);
         let drafts_saved = ui.persistence.flush_file_drafts(&s.documents);
         #[cfg(not(target_arch = "wasm32"))]
         {

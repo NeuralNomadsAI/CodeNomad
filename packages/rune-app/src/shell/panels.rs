@@ -34,6 +34,7 @@ pub struct Panels {
     pub(crate) pending_header_palette: bool,
     pub(crate) directory_browser: Box<super::directory_browser::Browser>,
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
+    pub(crate) worktree_dialogs: Box<super::worktree_dialogs::Host>,
     #[cfg(target_arch = "wasm32")]
     orientation_watch: Option<super::web_orientation::Watch>,
     #[cfg(target_arch = "wasm32")]
@@ -65,6 +66,7 @@ impl Default for Panels {
             pending_header_palette: false,
             directory_browser: Box::default(),
             new_instance_launcher: Box::default(),
+            worktree_dialogs: Box::default(),
             #[cfg(target_arch = "wasm32")]
             orientation_watch: None,
             #[cfg(target_arch = "wasm32")]
@@ -81,13 +83,20 @@ impl Panels {
         self.width
     }
 
-    pub fn restore_widths(&mut self, widths: [Option<u16>; 2]) {
+    pub fn restore_widths(&mut self, widths: [Option<u16>; 2]) -> bool {
+        let mut changed = false;
         for (i, width) in widths.into_iter().enumerate() {
             if let Some(width) = width {
-                self.preferred[i] = f32::from(width);
+                let clamped = f32::from(width)
+                    .clamp(PANEL_MIN[i], f32::from(crate::workspace::MAX_PANEL_WIDTH));
+                if (self.preferred[i] - clamped).abs() >= 0.5 {
+                    self.preferred[i] = clamped;
+                    changed = true;
+                }
                 self.right_width_initialized |= i == 1;
             }
         }
+        changed
     }
     fn wanted(&self) -> [bool; 2] {
         let default = !self.portrait && !(self.touch && self.started_portrait);
@@ -365,6 +374,7 @@ impl Panels {
         self.pending_header_palette = false;
         self.directory_browser.dismiss();
         self.new_instance_launcher.dismiss();
+        self.worktree_dialogs.dismiss();
     }
 
     pub fn dismiss_outside(s: &mut State, tx: &mut Tx) {
@@ -602,6 +612,72 @@ fn is_compact_mobile_at(s: &State, center_width: f32, touch: bool) -> bool {
     (center_width > 0.0 && center_width < 480.0) || (touch && s.shell.portrait)
 }
 
+pub(crate) fn header_mounted(s: &State) -> bool {
+    s.screen.launcher().is_some_and(|l| l.project.is_some())
+        || !s.chat_title.is_empty()
+        || s.files.is_some()
+}
+
+fn header_status_pill(s: &State) -> Option<El> {
+    if s.screen.is_launcher() {
+        return None;
+    }
+    use rune_theme_codenomad::shell::notices::sidebar::{SessionBadgeKind, session_status_pill};
+    let (kind, label) = if s.agent.as_ref().is_some_and(|a| !a.permissions.is_empty()) {
+        (
+            SessionBadgeKind::Permission,
+            strings::t("sessionList.status.needsPermission"),
+        )
+    } else if s.agent.as_ref().is_some_and(|a| !a.forms.is_empty()) {
+        (
+            SessionBadgeKind::Permission,
+            strings::t("sessionList.status.needsInput"),
+        )
+    } else if s.phase.reconnecting() {
+        (
+            SessionBadgeKind::Retrying,
+            strings::t("sessionList.status.retrying"),
+        )
+    } else if s.phase == crate::Phase::Streaming
+        || s.agent.as_ref().is_some_and(|a| a.online && a.running)
+    {
+        (
+            SessionBadgeKind::Working,
+            strings::t("sessionList.status.working"),
+        )
+    } else {
+        match crate::workspace::active_session(s)
+            .and_then(|id| crate::workspace::session_badge_state(s, id))
+        {
+            Some(crate::workspace::SessionRowStatus::Working) => (
+                SessionBadgeKind::Working,
+                strings::t("sessionList.status.working"),
+            ),
+            Some(crate::workspace::SessionRowStatus::Compacting) => (
+                SessionBadgeKind::Compacting,
+                strings::t("sessionList.status.compacting"),
+            ),
+            Some(crate::workspace::SessionRowStatus::Interrupted) => (
+                SessionBadgeKind::Interrupted,
+                strings::t("sessionList.status.interrupted"),
+            ),
+            Some(crate::workspace::SessionRowStatus::Idle) => (
+                SessionBadgeKind::Idle,
+                strings::t("sessionList.status.idle"),
+            ),
+            None => return None,
+        }
+    };
+    Some(session_status_pill::<State>(
+        "session-header-status",
+        kind,
+        label,
+        None,
+        None,
+        None,
+    ))
+}
+
 fn header(
     s: &State,
     project: bool,
@@ -700,14 +776,30 @@ fn header(
     let show_center_title = !left_open && !title.is_empty();
     let center_title =
         show_center_title.then(|| shell::panel_title(title).key("chat-title").role("heading"));
+    let status_pill = header_status_pill(s);
+    let compact_actions =
+        row_budget > 0.0 && (row_budget < 220.0 || (retry.is_some() && row_budget < 270.0));
     let mut actions = Vec::with_capacity(10);
     if let Some(meter) = meter {
         actions.push(meter);
     }
     actions.push(shell::spacer());
-    if let Some(heading) = center_title {
-        actions.push(heading);
-        actions.push(shell::spacer());
+    match (status_pill, center_title) {
+        (Some(pill), Some(heading)) => {
+            actions.push(
+                rune_theme_codenomad::shell::notices::sidebar::header_center(Some(pill), heading),
+            );
+            actions.push(shell::spacer());
+        }
+        (Some(pill), None) => {
+            actions.push(pill);
+            actions.push(shell::spacer());
+        }
+        (None, Some(heading)) => {
+            actions.push(heading);
+            actions.push(shell::spacer());
+        }
+        (None, None) => {}
     }
     if let Some(rename) = super::tab_rename::trigger(s, touch) {
         actions.push(rename);
@@ -716,7 +808,9 @@ fn header(
     if let Some(search) = crate::timeline::search::trigger(s) {
         actions.push(search);
     }
-    if let Some(filters) = crate::settings::transcript_filters::trigger(s, touch) {
+    if !compact_actions
+        && let Some(filters) = crate::settings::transcript_filters::trigger(s, touch)
+    {
         actions.push(filters);
     }
     actions.push(crate::files::view::toggle(s));

@@ -11,6 +11,9 @@ mod cleanup;
 pub(crate) use cleanup::{remove_cleaned_session, session_cleanup_protected};
 mod drafts;
 mod idle_markers;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use idle_markers::fixture_session_marker;
+pub(crate) use idle_markers::{SessionRowStatus, clear_session_badge, session_badge_state};
 mod notification;
 mod observation;
 mod panel_state;

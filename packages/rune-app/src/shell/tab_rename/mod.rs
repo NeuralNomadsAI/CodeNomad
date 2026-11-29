@@ -4,7 +4,7 @@ mod tests;
 use crate::{
     State,
     components::window_close_button::{WindowCloseState, close_button},
-    screen, settings,
+    screen,
     shell::shortcuts,
     strings::{locale, t, with_locale},
     workspace,
@@ -247,26 +247,6 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     false
-}
-
-pub(crate) fn trigger(s: &State, touch: bool) -> Option<El> {
-    can_rename_active(s).then(|| {
-        let label = t("instanceTab.actions.rename");
-        let help = settings::with_shortcut_label(s, label, "instance-rename");
-        theme::trigger(
-            label,
-            help,
-            is_open(s),
-            touch,
-            screen::action_tx(&s.input_scope, |s, tx| {
-                if is_open(s) {
-                    cancel(s, tx);
-                } else {
-                    open_active(s, tx);
-                }
-            }),
-        )
-    })
 }
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
