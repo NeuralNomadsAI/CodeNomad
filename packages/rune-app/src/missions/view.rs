@@ -591,6 +591,10 @@ fn detail<S: 'static>(
             conversation,
             Some(expanded),
             Some(on_toggle_expand),
+            Some((
+                snapshot.header.root.coordinator_session_id().to_owned(),
+                ui.observation.actor_states(),
+            )),
         ));
     }
     if detail.busy() || detail.snapshot.is_none() && !detail.failed {

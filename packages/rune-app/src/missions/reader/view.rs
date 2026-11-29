@@ -2,7 +2,8 @@ use super::{
     super::{
         detail::Snapshot,
         directory::{Panel, title},
-        task_rows::{role_label, task_status_meta},
+        graph::classify_row_state,
+        task_rows::role_label,
         view::{mission_status_and_tone, template_label},
     },
     BodyStatus, MAX_WHOLE_BODY_UNITS, ReaderTarget,
@@ -258,21 +259,29 @@ fn header_meta(
         ReaderTarget::Task {
             task_id, task_key, ..
         } => {
-            if let Some(task) = snapshot.and_then(|s| s.tasks.find_by_id_or_key(task_id, task_key))
+            if let Some(snap) = snapshot
+                && let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key)
             {
                 let heading = if task.title.is_empty() {
                     task.key.clone()
                 } else {
                     task.title.clone()
                 };
-                let (state_label, _, tone) = task_status_meta(task.status);
+                let coordinator = snap.header.root.coordinator_session_id();
+                let actors = panel.observation.actor_states();
+                let meta = classify_row_state(task, coordinator, Some(&actors), false).meta();
                 let role = role_label(task.role());
                 let subtitle = if role.is_empty() {
                     task.key.clone()
                 } else {
                     format!("{} · {role}", task.key)
                 };
-                (heading, state_label.to_owned(), tone, Some(subtitle))
+                (
+                    heading,
+                    meta.label.to_owned(),
+                    meta.badge_tone,
+                    Some(subtitle),
+                )
             } else {
                 (
                     task_key.clone(),
