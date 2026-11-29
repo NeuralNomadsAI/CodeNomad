@@ -2,7 +2,11 @@ use super::{
     AutomationBridge, HostIdentity, LiveDriver, PointerAction, UiTask, WindowDispatcher, keys,
     snapshot::{CapturedTree, RefStore, SnapshotOptions, render_snapshot},
 };
-use rune::{Env, Key, Mods, Runtime, TextEdit, TextStyle, col, el, text, text_input};
+use rune::{Env, Key, Mods, Runtime, TextEdit, col, text};
+use rune_theme_codenomad::{
+    Space, TextRole,
+    layout::{self, Layout},
+};
 use serde_json::json;
 use std::{
     sync::{
@@ -101,38 +105,33 @@ struct RealUiState {
 }
 
 fn real_ui_view(s: &RealUiState, _: &mut rune::Cx<RealUiState>) -> rune::El {
-    let style = TextStyle::new(14.0, 400.0);
     let mut list = col()
         .key("items-list")
-        .size(240.0, 80.0)
+        .full_width()
+        .remaining()
         .scroll(rune::ScrollSpec::default());
     for i in 0..20 {
-        list = list.child(text(format!("Row {i}")).font(style.clone()).h(24.0));
+        list = list.child(
+            text(format!("Row {i}"))
+                .text_role(TextRole::Body)
+                .pad(Space::Xs),
+        );
     }
     col()
-        .size(400.0, 300.0)
-        .child(text("Automation Fixture").font(style.clone()))
+        .full_width()
+        .full_height()
+        .child(text("Automation Fixture").text_role(TextRole::Body))
         .child(
-            text_input(&s.input, style.clone())
+            layout::input(&s.input)
                 .key("composer-field")
                 .label("Message composer")
-                .size(240.0, 36.0)
                 .on_edit(|st: &mut RealUiState| &mut st.input),
         )
         .child(
-            el().key("submit-btn")
-                .role("button")
-                .label("Send message")
-                .size(120.0, 32.0)
-                .focusable(true)
-                .on_key(|st: &mut RealUiState, ev, _| {
-                    if ev.key == Key::Enter {
-                        st.presses.push("enter".into());
-                        true
-                    } else {
-                        false
-                    }
-                }),
+            layout::button("Send message", false, |st: &mut RealUiState| {
+                st.presses.push("enter".into());
+            })
+            .key("submit-btn"),
         )
         .child(list)
 }
@@ -880,12 +879,10 @@ fn real_rune_runtime_multiline_type_never_fires_enter_submit_handler() {
             presses: Vec::new(),
         },
         |s: &RealUiState, _| {
-            let style = TextStyle::new(14.0, 400.0);
-            col().size(320.0, 120.0).child(
-                text_input(&s.input, style)
+            col().full_width().full_height().child(
+                layout::input(&s.input)
                     .key("single-line")
                     .label("Subject")
-                    .size(240.0, 36.0)
                     .on_edit(|st: &mut RealUiState| &mut st.input)
                     .on_key(|st: &mut RealUiState, ev, _| {
                         if ev.key == Key::Enter {
@@ -925,7 +922,12 @@ fn idle_on_frame_drawn_skips_capture_and_wakes_on_demand_after_mark_ready() {
     let identity = test_identity();
     let mut rt = Runtime::new(
         crate::init(),
-        |_: &crate::State, _| col().size(320.0, 120.0).child(text("Ready text")),
+        |_: &crate::State, _| {
+            col()
+                .full_width()
+                .full_height()
+                .child(text("Ready text").text_role(TextRole::Body))
+        },
         (320.0, 120.0),
         Env::new(true, 1.0),
     );
@@ -976,23 +978,24 @@ fn bridge_repeated_scroll_and_type_read_live_element_state_from_current_frame() 
     INPUT_DISABLED.store(false, Ordering::Release);
 
     fn live_view(_: &crate::State, _: &mut rune::Cx<crate::State>) -> rune::El {
-        let style = TextStyle::new(14.0, 400.0);
         let mut list = col()
             .key("live-scroll")
-            .size(240.0, 80.0)
+            .full_width()
+            .remaining()
             .scroll(rune::ScrollSpec::default());
         for i in 0..20 {
-            list = list.child(text(format!("Item {i}")).font(style.clone()).h(24.0));
+            list = list.child(
+                text(format!("Item {i}"))
+                    .text_role(TextRole::Body)
+                    .pad(Space::Xs),
+            );
         }
         let field = TextEdit::new("seed");
-        let mut input = text_input(&field, style)
-            .key("live-input")
-            .label("Prompt")
-            .size(200.0, 32.0);
+        let mut input = layout::input(&field).key("live-input").label("Prompt");
         if INPUT_DISABLED.load(Ordering::Acquire) {
             input = input.disabled(true);
         }
-        col().size(320.0, 200.0).child(input).child(list)
+        col().full_width().full_height().child(input).child(list)
     }
 
     struct LiveScrollHarness {
@@ -1455,21 +1458,19 @@ fn concurrent_type_actions_serialize_across_two_live_text_inputs() {
     }
 
     fn dual_view(s: &DualUiState, _: &mut rune::Cx<DualUiState>) -> rune::El {
-        let style = TextStyle::new(14.0, 400.0);
         col()
-            .size(360.0, 200.0)
+            .full_width()
+            .full_height()
             .child(
-                text_input(&s.first, style.clone())
+                layout::input(&s.first)
                     .key("field-alpha")
                     .label("Alpha input")
-                    .size(240.0, 34.0)
                     .on_edit(|st: &mut DualUiState| &mut st.first),
             )
             .child(
-                text_input(&s.second, style)
+                layout::input(&s.second)
                     .key("field-beta")
                     .label("Beta input")
-                    .size(240.0, 34.0)
                     .on_edit(|st: &mut DualUiState| &mut st.second),
             )
     }

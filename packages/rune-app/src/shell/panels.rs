@@ -801,9 +801,6 @@ fn header(
         }
         (None, None) => {}
     }
-    if let Some(rename) = super::tab_rename::trigger(s, touch) {
-        actions.push(rename);
-    }
     actions.push(super::command_palette::trigger(s, touch));
     if let Some(search) = crate::timeline::search::trigger(s) {
         actions.push(search);

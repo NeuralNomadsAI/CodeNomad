@@ -267,7 +267,7 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
         id,
         "open-agent-selector" | "open-model-selector" | "open-variant-selector"
     ) {
-        if !super::shortcuts::open_model_or_agent_selector(s, tx) {
+        if !super::shortcuts::open_selector(s, id, tx) {
             restore_focus(target, tx);
         }
     } else if id == "browse-directories"

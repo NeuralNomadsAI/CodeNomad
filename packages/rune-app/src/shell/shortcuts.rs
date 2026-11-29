@@ -411,22 +411,22 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn open_model_or_agent_selector(s: &mut State, tx: &mut Tx) -> bool {
-    // Shortcut: Rune exposes unified model/agent/variant selection via `s.agent.picker`
-    // (`composer/` and `agent/` are outside this branch's scope). Upgrade to dedicated
-    // agent/variant triggers once `composer/` exposes them.
-    let Some(agent) = s.agent.as_mut() else {
-        return false;
-    };
-    if agent.busy {
-        return false;
+pub(crate) fn open_selector(s: &mut State, id: &str, tx: &mut Tx) -> bool {
+    match id {
+        "open-agent-selector" => {
+            crate::composer::view::open_agent_selector(s, tx);
+            s.composer.agent_picker.is_some()
+        }
+        "open-variant-selector" => {
+            crate::composer::view::open_thinking_selector(s, tx);
+            s.composer.thinking_picker.is_some()
+        }
+        "open-model-selector" => {
+            crate::composer::view::open_model_selector(s, tx);
+            s.agent.as_ref().is_some_and(|agent| agent.picker)
+        }
+        _ => false,
     }
-    if !agent.picker {
-        agent.toggle_picker();
-    }
-    tx.focus_when_shown("model-search/value/input", true);
-    tx.instant();
-    true
 }
 
 pub(crate) fn open_about(s: &mut State) {

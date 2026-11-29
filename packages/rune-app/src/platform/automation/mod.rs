@@ -7,7 +7,8 @@ mod snapshot;
 mod tests;
 
 use crate::State;
-use rune::{App, AppHandle, Runtime, Tx};
+use rune::{Runtime, Tx};
+use rune_theme_codenomad::shell::{WindowApp, WindowFeed};
 use serde_json::{Value, json};
 use snapshot::{CapturedTree, RefStore, RefTarget};
 use std::{
@@ -144,7 +145,7 @@ pub(crate) trait WindowDispatcher: Send + Sync {
     fn dispatch(&self, f: UiTask) -> bool;
 }
 
-struct AppHandleDispatcher(AppHandle<State>);
+struct AppHandleDispatcher(WindowFeed<State>);
 
 impl WindowDispatcher for AppHandleDispatcher {
     fn dispatch(&self, f: UiTask) -> bool {
@@ -243,7 +244,7 @@ pub(crate) fn global() -> Arc<AutomationBridge> {
 ///
 /// Intentionally does not install `App::on_frame_encoded`, which in Rune activates per-frame
 /// monitor refresh-rate queries (`EnumDisplaySettingsExW` on Windows) even while idle.
-pub(crate) fn attach(app: App<State>) -> App<State> {
+pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     let bridge = global();
     let handle = app.handle();
     bridge.set_dispatcher(Arc::new(AppHandleDispatcher(handle)));

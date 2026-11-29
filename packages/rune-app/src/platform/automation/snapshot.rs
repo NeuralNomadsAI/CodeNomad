@@ -378,7 +378,7 @@ struct ViewNode {
     identity: String,
     target: RefTarget,
     children: Vec<ViewNode>,
-    size: usize,
+    node_count: usize,
     full: usize,
 }
 
@@ -494,7 +494,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
             identity: node.identity.clone(),
             target,
             children: Vec::new(),
-            size: 1,
+            node_count: 1,
             full: 0,
         }];
     }
@@ -560,7 +560,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
         identity: node.identity.clone(),
         target,
         children,
-        size: 1,
+        node_count: 1,
         full: 0,
     }]
 }
@@ -626,10 +626,10 @@ fn measure_forest(items: &mut [ViewNode], depth: usize) -> usize {
     let mut total = 0;
     for item in items.iter_mut() {
         let inside = measure_forest(&mut item.children, depth + 1);
-        item.size = 1 + inside;
+        item.node_count = 1 + inside;
         let child_full: usize = item.children.iter().map(|child| child.full).sum();
         item.full = own_cost(item, depth) + child_full;
-        total += item.size;
+        total += item.node_count;
     }
     total
 }
@@ -643,7 +643,7 @@ fn minimum(item: &ViewNode, depth: usize) -> usize {
         + if item.children.is_empty() {
             0
         } else {
-            utf16_len(&hidden_suffix(item.size - 1))
+            utf16_len(&hidden_suffix(item.node_count - 1))
         }
 }
 
@@ -769,7 +769,7 @@ fn render_view(
         emit_line(
             item,
             depth,
-            &hidden_suffix(item.size - 1),
+            &hidden_suffix(item.node_count - 1),
             refs,
             lines,
             shown,

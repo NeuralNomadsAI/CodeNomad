@@ -440,7 +440,7 @@ impl Backend {
             Err(_) => None,
         }
     }
-    pub async fn agent_catalog(
+    pub async fn prompt_agent_catalog(
         &self,
         directory: &str,
     ) -> Option<Vec<crate::prompt_catalogue::Named>> {
@@ -951,7 +951,7 @@ impl Backend {
         let is_child = !session["data"]["parentID"].is_null();
         let current_agent = session["data"]["agent"].as_str();
         let rows = self
-            .agent_catalog(directory)
+            .prompt_agent_catalog(directory)
             .await
             .ok_or("agent catalogue changed")?;
         let allowed = rows.iter().any(|entry| {

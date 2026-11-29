@@ -669,7 +669,7 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
             let _ = worktree_dialogs::open_delete(s, None, None, tx);
         }
         "open-agent-selector" | "open-model-selector" | "open-variant-selector" => {
-            let _ = shortcuts::open_model_or_agent_selector(s, tx);
+            let _ = shortcuts::open_selector(s, id, tx);
         }
         "clear-input" => crate::composer::menu::clear(s, tx),
         "toggle-left-panel" => crate::shell::toggle_panel(s, 0, tx),

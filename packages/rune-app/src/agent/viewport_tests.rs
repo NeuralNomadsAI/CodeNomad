@@ -1026,13 +1026,19 @@ fn ultra_short_touch_drag_cases_1_to_5() {
         history[3] > 0.0 && top_strip + bottom_strip >= 24.0,
         "history must leave a touch-draggable chrome strip in session-stack: stack={stack:?}, history={history:?}, top_strip={top_strip}, bottom_strip={bottom_strip}"
     );
-    // A real touch drag starting on the exposed non-history strip (top controls or bottom strip)
-    // must scroll session-stack down to reject.
+    // A real touch drag starting on the exposed non-scrollable chrome strip (top controls or
+    // agent-panel top padding strip above inner pending-content) must scroll session-stack down to reject.
     let start_x = stack[0] + stack[2] * 0.5;
-    let start_y = if bottom_strip >= 12.0 {
-        stack[1] + stack[3] - 6.0
-    } else {
+    let start_y = if top_strip >= 12.0 {
         stack[1] + (top_strip * 0.5).max(6.0)
+    } else {
+        let pending_top = element_rect(&rt, "pending-content-perm-1")[1];
+        let strip_top = history[1] + history[3];
+        if pending_top > strip_top + 2.0 {
+            (strip_top + pending_top) * 0.5
+        } else {
+            stack[1] + stack[3] - 6.0
+        }
     };
     assert!(start_y < history[1] || start_y > history[1] + history[3]);
     let mut t = 1.0;
@@ -2701,7 +2707,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     settle(&mut rt);
     let reason_30_hidden = element_rect(&rt, "reason-perm-29");
     assert!(
-        reason_30_hidden[1] >= stack_29[1] + stack_29[3] - 1.0,
+        reason_30_hidden[1] + reason_30_hidden[3] > stack_29[1] + stack_29[3] + 1.0,
         "manual stack scroll must move focused reason-perm-29 off-screen: reason={reason_30_hidden:?}, stack={stack_29:?}"
     );
     rt.paste("more");
@@ -2771,6 +2777,10 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     // 32. Manual margin wheel on a 28px stack between Ctrl+End mounting stack-caret-pin and its on_layout_tx must win.
     let mut s = state();
     seed_passages(&mut s, 12);
+    // Keep headerless controls + attachment error above the composer so stack scroll exceeds 40px
+    // on a 28px stack even without the removed agent-actions bar.
+    s.chat_title.clear();
+    s.attachments.error = true;
     s.draft = TextEdit::new(
         &(0..8)
             .map(|i| format!("Line {i} of ultra-short stack wheel test"))

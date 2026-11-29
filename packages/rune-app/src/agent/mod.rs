@@ -581,7 +581,7 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
                     w();
                 }
                 CatalogJob::Agents(directory, generation) => {
-                    let agents = b.agent_catalog(&directory).await;
+                    let agents = b.prompt_agent_catalog(&directory).await;
                     if o.send(Result::AgentCatalog(agents, directory, generation))
                         .await
                         .is_err()

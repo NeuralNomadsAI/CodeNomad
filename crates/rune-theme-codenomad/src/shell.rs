@@ -103,6 +103,8 @@ fn titlebar_height() -> f32 {
     tokens(layout::dark()).length(Length::Chrome).px()
 }
 
+/// A desktop window application configured by the theme layer.
+pub type WindowApp<S> = rune::App<S>;
 /// A producer can update an owning window independently of its next paint.
 pub type WindowFeed<S> = rune::AppHandle<S>;
 pub use rune::CloseResponse;

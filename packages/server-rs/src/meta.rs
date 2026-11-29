@@ -184,10 +184,12 @@ mod tests {
         }
 
         // Required ported route families are declared; unported/refused families stay undeclared.
-        for required in ["workspace-clone", "previews", "integrations", "history-search", "opencode-admin"] {
+        for required in
+            ["workspace-clone", "background-shells", "previews", "integrations", "history-search", "opencode-admin"]
+        {
             assert!(unique.contains(required), "missing capability {required} in {caps:?}");
         }
-        for undeclared in ["speech", "force-worktree-delete", "session-goals", "background-shells"] {
+        for undeclared in ["speech", "force-worktree-delete", "session-goals"] {
             assert!(!unique.contains(undeclared), "unported/refused capability {undeclared} must remain undeclared");
         }
 
@@ -361,13 +363,11 @@ mod tests {
         assert_eq!(save_ok.status(), reqwest::StatusCode::OK);
 
         // Confirm unported routes hit the sentinel fallback and force-worktree-delete is refused,
-        // matching why `speech`, `session-goals`, `background-shells`, and `force-worktree-delete` stay undeclared.
+        // matching why `speech`, `session-goals`, and `force-worktree-delete` stay undeclared.
         let live_speech = client.post(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
         assert_eq!(live_speech.status(), reqwest::StatusCode::IM_A_TEAPOT);
         let goals = client.get(format!("{base}/api/workspaces/missing/sessions/ses_1/goal")).send().await.unwrap();
         assert_eq!(goals.status(), reqwest::StatusCode::IM_A_TEAPOT);
-        let bg_shells = client.get(format!("{base}/api/workspaces/missing/background-shells")).send().await.unwrap();
-        assert_eq!(bg_shells.status(), reqwest::StatusCode::IM_A_TEAPOT);
         let force_delete =
             client.delete(format!("{base}/api/workspaces/missing/worktrees/wt-1?force=true")).send().await.unwrap();
         assert_eq!(force_delete.status(), reqwest::StatusCode::BAD_REQUEST);

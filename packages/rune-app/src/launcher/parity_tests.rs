@@ -714,3 +714,78 @@ fn clone_dialog_allows_escape_while_cloning_and_handles_non_ascii_urls() {
     let _ = std::net::TcpStream::connect(addr);
     let _ = server.join();
 }
+
+#[test]
+fn codenomad_rs_meta_workspace_clone_enables_clone_repository_button() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind codenomad-rs meta server");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let server = thread::spawn(move || {
+        while !stop_srv.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            // Mirror `packages/server-rs/src/meta.rs::document` capabilities (without temporary-workspaces).
+            let payload = if first.starts_with("GET /api/meta") {
+                r#"{"serverId":"srv-rs-wave1","apiContract":1,"capabilities":["workspaces","events","workspace-files","workspace-git","linked-worktrees","workspace-clone","history-search","background-shells","config-files","previews","sidecars","service-usage","provider-usage","plugin-controls","integrations","websearch-settings","image-settings","remote-control","opencode-admin","settings-atomic-patches","conversation-permissions","missions"]}"#
+            } else {
+                "[]"
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = bounded(1);
+    platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed");
+            break;
+        }
+        assert!(Instant::now() < deadline, "attest_server timeout");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    strings::with_locale("fr", || {
+        let mut s = base_home_state();
+        s.screen.launcher_mut().unwrap().connection = Some(backend.clone());
+        settings::fixture_state(&mut s, serde_json::json!({ "locale": "fr" }));
+        let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(false, 1.0));
+        rt.on_key = Some(|s, event, tx| strings::with_locale("fr", || shell::keys(s, event, tx)));
+        settle(&mut rt);
+
+        assert!(clone::host_supports_clone(&rt.state));
+        assert!(
+            rt.find("new-temporary-tab").is_none(),
+            "temporary button must stay hidden when temporary-workspaces is undeclared"
+        );
+        assert!(
+            rt.find(clone::CLONE_BUTTON_KEY).is_some(),
+            "Cloner un dépôt must mount when codenomad-rs declares workspace-clone"
+        );
+        click(&mut rt, clone::CLONE_BUTTON_KEY);
+        assert!(clone::is_open(&rt.state));
+    });
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}

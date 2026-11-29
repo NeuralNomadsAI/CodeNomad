@@ -223,24 +223,28 @@ fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dia
     });
     settle(&mut rt);
 
-    // Ctrl+Shift+M opens the model/agent/variant picker.
+    // Ctrl+Shift+M opens the model picker.
     assert!(!rt.state.agent.as_ref().unwrap().picker);
     send_key(&mut rt, Key::Command('m'), primary_mods(true));
     assert!(rt.state.agent.as_ref().unwrap().picker);
 
-    // Close picker and verify Ctrl+Shift+A and Ctrl+Shift+T also open it.
-    rt.state.agent.as_mut().unwrap().picker = false;
+    // Close picker and verify Ctrl+Shift+A opens the dedicated agent selector
+    // and Ctrl+Shift+T opens the dedicated thinking/variant selector.
+    if let Some(agent) = rt.state.agent.as_mut() {
+        agent.picker = false;
+        agent.fixture_ready();
+    }
     settle(&mut rt);
     send_key(&mut rt, Key::Command('a'), primary_mods(true));
-    assert!(rt.state.agent.as_ref().unwrap().picker);
+    assert!(rt.state.composer.agent_picker.is_some());
 
-    rt.state.agent.as_mut().unwrap().picker = false;
+    rt.state.composer.agent_picker = None;
     settle(&mut rt);
     send_key(&mut rt, Key::Command('t'), primary_mods(true));
-    assert!(rt.state.agent.as_ref().unwrap().picker);
+    assert!(rt.state.composer.thinking_picker.is_some());
 
     // Palette triggers Create Worktree dialog cleanly.
-    rt.state.agent.as_mut().unwrap().picker = false;
+    rt.state.composer.thinking_picker = None;
     settle(&mut rt);
     send_key(&mut rt, Key::Command('p'), primary_mods(true));
     rt.paste("from current branch");
