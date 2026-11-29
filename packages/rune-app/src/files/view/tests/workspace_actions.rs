@@ -321,8 +321,45 @@ fn loopback_desktop_bind_enables_french_folder_and_file_actions_while_remote_hid
             rt.frame(0.025);
         }
 
-        // Clicking and pressing Enter/ArrowRight on root `.git` selects it cleanly as a
-        // non-expandable folder leaf without dispatching a failing `list(".git")` request.
+        // FG13: root `.git` renders the same collapsed folder chevron as `.github`, while
+        // clicking or pressing Enter/ArrowRight selects it without dispatching `list(".git")`.
+        let elements = rt.elements();
+        let git_chevron = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("chevron") && el.path.contains("/file-row-.git/"))
+            .expect("missing .git chevron");
+        let github_chevron = elements
+            .iter()
+            .find(|el| {
+                el.key.as_deref() == Some("chevron") && el.path.contains("/file-row-.github/")
+            })
+            .expect("missing .github chevron");
+        assert!(
+            (git_chevron.rect[2] - github_chevron.rect[2]).abs() <= 0.5
+                && (git_chevron.rect[3] - github_chevron.rect[3]).abs() <= 0.5
+                && git_chevron.rect[3] >= 10.0,
+            "FG13: .git chevron ({:?}) must match .github folder chevron ({:?})",
+            git_chevron.rect,
+            github_chevron.rect
+        );
+        assert_eq!(
+            git_chevron.text_color, github_chevron.text_color,
+            "FG13: .git chevron ink must match folder chevron ink"
+        );
+        let git_expanded = rt
+            .accessibility_tree()
+            .nodes
+            .into_iter()
+            .find(|(_, node)| node.author_id() == Some("file-row-.git"))
+            .expect("missing file-row-.git")
+            .1
+            .is_expanded();
+        assert_eq!(
+            git_expanded,
+            Some(false),
+            "FG13: .git folder row must expose collapsed aria-expanded=false like Solid"
+        );
+
         click(&mut rt, "file-row-.git");
         rt.update(|s, tx| {
             let ui = s.files.as_mut().unwrap();

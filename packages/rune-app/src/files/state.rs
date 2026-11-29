@@ -11,8 +11,8 @@ use std::{
 
 const MAX_TRACKED_PATHS: usize = 1024;
 
-/// Root `.git` is listed in Workspace for Solid parity, while server-rs audit I7 blocks
-/// listing or reading inside `.git`. Keep it a non-expandable folder leaf in the tree.
+/// Root `.git` is listed as a collapsed folder in Workspace for Solid parity, while server-rs
+/// audit I7 blocks listing or reading inside `.git`, so toggle/load stay no-ops for it.
 pub(crate) fn is_protected_git_path(path: &str) -> bool {
     path == ".git" || cfg!(any(windows, target_os = "macos")) && path.eq_ignore_ascii_case(".git")
 }
@@ -145,9 +145,8 @@ impl Tree {
     pub fn rows(&self) -> Vec<Row<'_>> {
         fn visit<'a>(state: &'a Snapshot, path: &'a str, depth: usize, rows: &mut Vec<Row<'a>>) {
             for entry in state.directories.get(path).into_iter().flatten() {
-                let expanded = (entry.kind == EntryKind::Directory
-                    && !is_protected_git_path(&entry.path))
-                .then(|| state.expanded.contains(&entry.path));
+                let expanded = (entry.kind == EntryKind::Directory)
+                    .then(|| state.expanded.contains(&entry.path));
                 rows.push(Row {
                     entry,
                     parent: path,

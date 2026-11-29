@@ -335,14 +335,19 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             .find(|el| el.key.as_deref() == Some("git-section-unstaged"))
             .expect("unstaged section header");
         assert!(staged_section.rect[1] < unstaged_section.rect[1]);
+        let commit_box = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("git-commit-box"))
+            .expect("git-commit-box");
+        let expected_inner_w = commit_box.rect[2] - 16.0;
         for bulk_key in ["git-bulk-staged", "git-bulk-unstaged"] {
             let bulk = elements
                 .iter()
                 .find(|el| el.key.as_deref() == Some(bulk_key))
                 .unwrap_or_else(|| panic!("missing {bulk_key}"));
             assert!(
-                bulk.rect[2] > 200.0,
-                "{bulk_key} must span full section width (got {})",
+                (bulk.rect[2] - expected_inner_w).abs() <= 2.0,
+                "FG11: {bulk_key} must stand alone across full commit-box inner width ({expected_inner_w}), got {}",
                 bulk.rect[2]
             );
             assert_eq!(
@@ -357,20 +362,30 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             );
         }
         assert!(
+            elements.iter().all(|el| {
+                !matches!(
+                    el.key.as_deref(),
+                    Some("git-bulk-discard-staged" | "git-bulk-discard-unstaged")
+                )
+            }),
+            "FG11: stage/unstage action bar must not render an extra trailing discard button"
+        );
+        let secondary_ink = kit(dark).c.text_muted;
+        let accent_ink = kit(dark).c.text_accent;
+        assert!(
             elements.iter().any(|el| {
                 el.key.as_deref() == Some("git-stage-action-verb")
-                    && el.text_color == Some(kit(dark).c.text_base)
+                    && el.text_color == Some(secondary_ink)
             }),
-            "bulk stage/unstage verb must use primary text ink in dark={dark}"
+            "FG12: stage/unstage verb must use secondary muted ink in dark={dark}"
         );
         assert!(
             elements.iter().any(|el| {
                 el.key.as_deref() == Some("git-stage-action-path")
-                    && el.text_color.is_some_and(|ink| {
-                        ink != kit(dark).c.text_base && ink != kit(dark).c.text_muted
-                    })
+                    && el.text_color == Some(secondary_ink)
+                    && el.text_color != Some(accent_ink)
             }),
-            "single-file stage/unstage path must use accented ink distinct from body/muted in dark={dark}"
+            "FG12: single-file stage/unstage path must use secondary muted ink (not blue accent) in dark={dark}"
         );
 
         let tree = rt.accessibility_json();
@@ -934,5 +949,65 @@ fn worktree_picker_handles_150_worktrees_single_border_and_history_subject_size(
     assert!(
         json.contains("wt-149 · feat/branch-149"),
         "missing 150th worktree option"
+    );
+}
+
+#[test]
+fn commit_row_without_refs_matches_solid_56px_height() {
+    let mut s = crate::init();
+    let mut owner = sample_ui(Repository::Git);
+    owner.mode = Mode::History;
+    owner.accept(
+        Lane::History,
+        Value::History(
+            Page {
+                head: Some("1111111111111111".into()),
+                commits: vec![
+                    Commit {
+                        id: "1111111111111111".into(),
+                        subject: "fix: short commit".into(),
+                        author: "Developer".into(),
+                        date: "2026-11-29T10:00:00Z".into(),
+                        refs: String::new(),
+                    },
+                    Commit {
+                        id: "2222222222222222".into(),
+                        subject: "fix: tagged commit".into(),
+                        author: "Developer".into(),
+                        date: "2026-11-29T09:00:00Z".into(),
+                        refs: "HEAD -> dev".into(),
+                    },
+                ],
+                has_more: false,
+            },
+            false,
+        ),
+    );
+    s.git.owner = Some(owner);
+
+    let mut rt = Runtime::new(s, render_panel, (420.0, 640.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let plain = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("git-commit-1111111111111111"))
+        .expect("plain commit row");
+    let tagged = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("git-commit-2222222222222222"))
+        .expect("tagged commit row");
+
+    // Solid: 8px top + 8px bottom + 1px border + 18px subject + 4px gap + 16.5px meta = 55.5px (~56px).
+    assert!(
+        (plain.rect[3] - 55.5).abs() <= 1.0,
+        "FG14: single-line commit row without refs must be ~56px (55.5px), got {}",
+        plain.rect[3]
+    );
+    // With refs: adds 16.5px refs line + 4px gap = 76.0px.
+    assert!(
+        (tagged.rect[3] - 76.0).abs() <= 1.0,
+        "commit row with refs must include refs height (~76px), got {}",
+        tagged.rect[3]
     );
 }

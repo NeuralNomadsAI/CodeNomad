@@ -136,12 +136,6 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 .map(|row| row.id.path.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            let discard_target = first.id.clone();
-            let discard_label = if actions.len() == 1 {
-                format!("{} · {}", discard_label(), discard_target.path)
-            } else {
-                format!("{} · {}", discard_label(), file_count(actions.len()))
-            };
             let stage_btn = theme::stage_action_button(
                 action_label,
                 single_path.as_deref(),
@@ -150,44 +144,36 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
             )
             .key(format!("git-bulk-{}", section.key()));
-            let discard_btn = theme::header_icon_button(
-                &theme::UNDO_2,
-                discard_label,
-                !ui.can_change_index(),
-                None,
-                handler(s, move |ui, tx| {
-                    ui.request_discard(&discard_target, tx.focused())
-                }),
-            )
-            .key(format!("git-bulk-discard-{}", section.key()));
-            group = group.child(theme::bulk_action_row(stage_btn, discard_btn));
+            group = group.child(stage_btn);
         }
     }
-    let amend_label = match ui.head_commit_id() {
-        Some(head) => {
-            let short: String = head.chars().take(7).collect();
-            format!(
-                "{} · {}",
-                t("missions.models.replace"),
-                catalogue::format(
-                    locale(),
-                    "instanceServiceStatus.plugins.sources.commit",
-                    &[("commit", short.as_str())],
+    if ui.changes.section(Section::Staged).count() > 0 || ui.changes.amend {
+        let amend_label = match ui.head_commit_id() {
+            Some(head) => {
+                let short: String = head.chars().take(7).collect();
+                format!(
+                    "{} · {}",
+                    t("missions.models.replace"),
+                    catalogue::format(
+                        locale(),
+                        "instanceServiceStatus.plugins.sources.commit",
+                        &[("commit", short.as_str())],
+                    )
                 )
+            }
+            None => t("missions.models.replace").to_owned(),
+        };
+        let amend_disabled = !ui.can_change_index() || (!ui.changes.amend && !ui.has_head_commit());
+        group = group.child(
+            theme::amend_toggle(
+                amend_label,
+                ui.changes.amend,
+                amend_disabled,
+                handler(s, |ui, _| ui.toggle_amend()),
             )
-        }
-        None => t("missions.models.replace").to_owned(),
-    };
-    let amend_disabled = !ui.can_change_index() || (!ui.changes.amend && !ui.has_head_commit());
-    group = group.child(
-        theme::amend_toggle(
-            amend_label,
-            ui.changes.amend,
-            amend_disabled,
-            handler(s, |ui, _| ui.toggle_amend()),
-        )
-        .key("git-commit-amend"),
-    );
+            .key("git-commit-amend"),
+        );
+    }
     let label = t("instanceShell.gitChanges.commit.placeholder");
     let submit_label = t(if ui.requests.mutation == Some(MutationKind::Commit) {
         "instanceShell.gitChanges.commit.submitting"

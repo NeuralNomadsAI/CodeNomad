@@ -311,10 +311,11 @@ pub fn stage_action_button<S: 'static>(
         Some(path) => format!("{action} · {path}"),
         None => action.clone(),
     };
+    let ink = t.color("text-secondary");
     let mut verb = text(action)
         .key("git-stage-action-verb")
         .text_role(TextRole::Small)
-        .color(t.color("text-primary"))
+        .color(ink)
         .truncate()
         .content_direction()
         .a11y_hidden();
@@ -333,14 +334,14 @@ pub fn stage_action_button<S: 'static>(
             .child(
                 text(" · ")
                     .text_role(TextRole::Small)
-                    .color(t.color("text-muted"))
+                    .color(ink)
                     .a11y_hidden(),
             )
             .child(
                 text(path)
                     .key("git-stage-action-path")
                     .text_role(TextRole::Small)
-                    .color(t.color("accent-primary"))
+                    .color(ink)
                     .truncate()
                     .shrink()
                     .min_w(0.0)
@@ -904,15 +905,6 @@ pub fn changes(additions: u64, deletions: u64) -> El {
         )
 }
 
-pub fn bulk_action_row(stage: El, discard: El) -> El {
-    row()
-        .full_width()
-        .items_center()
-        .separate(Space::Xs)
-        .child(col().remaining().shrink().min_w(0.0).child(stage))
-        .child(discard)
-}
-
 pub fn amend_toggle<S: 'static>(
     label: impl Into<String>,
     checked: bool,
@@ -1287,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn stage_action_button_renders_primary_verb_and_accent_path_with_border() {
+    fn stage_action_button_renders_secondary_verb_and_path_with_border() {
         for dark in [false, true] {
             let mut rt = rune::Runtime::new(
                 dark,
@@ -1341,19 +1333,20 @@ mod tests {
                 .expect("action verb");
             assert_eq!(
                 verb.text_color,
-                Some(t.color("text-primary")),
-                "stage action verb must use primary ink in dark={dark}"
+                Some(t.color("text-secondary")),
+                "stage action verb must use secondary ink in dark={dark}"
             );
 
             let path = elements
                 .iter()
                 .find(|el| el.key.as_deref() == Some("git-stage-action-path"))
-                .expect("accented file path");
+                .expect("muted file path");
             assert_eq!(
                 path.text_color,
-                Some(t.color("accent-primary")),
-                "stage action file path must use accent ink in dark={dark}"
+                Some(t.color("text-secondary")),
+                "stage action file path must use muted/secondary ink (not blue accent) in dark={dark}"
             );
+            assert_ne!(path.text_color, Some(t.color("accent-primary")));
 
             let disabled_btn = elements
                 .iter()
