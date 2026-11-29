@@ -58,6 +58,7 @@ fn button(s: &State, id: &str, label: &str, f: impl Fn(&mut State, &mut Tx) + 's
 pub(crate) const HOST: &str = "history-search-host";
 const WINDOW: &str = "history-search";
 pub(super) const BODY: &str = "history-search-body";
+pub(super) const RESULTS: &str = "history-search-results";
 
 fn drag(s: &mut State, gesture: search::WindowDrag, tx: &mut Tx) {
     let model = state(s);
@@ -119,7 +120,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             super::clear_selection(s);
             let model = state(s);
             model.ranked = ranked;
-            model.reset();
+            model.reset_for_new_search();
         }
     });
     let drag_scope = scope.clone();
@@ -137,7 +138,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             super::clear_selection(s);
             let model = state(s);
             model.technical = !model.technical;
-            model.reset();
+            model.reset_for_new_search();
         }),
     )
     .key("history-search-technical");
@@ -323,7 +324,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                         s,
                         "history-search-fresh",
                         "history.searchFresh",
-                        |s, _| state(s).reset(),
+                        |s, _| state(s).reset_for_new_search(),
                     )),
             )
         }
@@ -395,68 +396,91 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             }
             let terms = if model.ranked {
                 search::terms(&model.text)
+            } else if !model.text.is_empty() {
+                vec![model.text.clone()]
             } else {
                 Vec::new()
             };
             let launch = s.screen.launcher();
             let groups = group_starts(&page.hits);
-            frame = frame.child(
-                search::results().children(page.hits.iter().enumerate().flat_map(|(i, hit)| {
-                    let group = format!("history-result-group-{}", groups[i]);
-                    let header = (model.ranked && groups[i] == i)
-                        .then(|| {
-                            let untitled = t("sessionList.session.untitled");
-                            let (title, slug) = match model.labels.get(&hit.session) {
-                                Some(Some((title, slug))) => (title.as_str(), Some(slug.as_str())),
-                                Some(None) => (t("history.sessionUnavailable"), None),
-                                None => (
-                                    launch
-                                        .and_then(|l| {
-                                            l.sessions.iter().find(|r| r.id == hit.session)
-                                        })
-                                        .map_or(untitled, |row| row.title.as_str()),
-                                    None,
-                                ),
-                            };
-                            let title = if title.is_empty() { untitled } else { title };
-                            let worktree =
-                                slug.and_then(|slug| crate::git::history_worktree(s, slug));
-                            let label = worktree
-                                .as_ref()
-                                .map_or_else(|| title.to_owned(), |wt| format!("{title} · {wt}"));
-                            layout::action_row()
-                                .role("heading")
-                                .label(label)
-                                .child(git_panel::clipped(title, TextRole::Label).remaining())
-                                .children(worktree.map(|wt| {
-                                    let tip = catalogue::format(
-                                        locale(),
-                                        "sessionList.worktree.tooltip",
-                                        &[("worktree", wt)],
-                                    );
-                                    attachment::status_badge(wt)
-                                        .role("note")
-                                        .key(format!("history-result-worktree-{}", groups[i]))
-                                        .help(tip)
-                                }))
+            if !page.hits.is_empty() {
+                let results_scroll = model.results_scroll.0.clone();
+                frame = frame.child(
+                    search::results()
+                        .key(RESULTS)
+                        .drawn_rect_into(&model.results_frame.0)
+                        .on_scroll_offset(move |at| {
+                            results_scroll.set((at, None));
                         })
-                        .map(|header| header.key(group.clone()));
-                    let kind = t(match hit.kind {
-                        Kind::Text => "history.text",
-                        Kind::Tool => "history.tool",
-                        Kind::Reasoning => "history.reasoning",
-                    });
-                    let key = format!("history-hit-{}-{}", hit.session, hit.message);
-                    let id = hit.clone();
-                    let activate = move |s: &mut State, tx: &mut Tx| {
-                        if state(s).page().and_then(|p| p.hits.get(i)) == Some(&id) {
-                            select(s, i, tx);
-                        }
-                    };
-                    let click = screen::action_tx(&s.input_scope, activate.clone());
-                    let keyboard = screen::action_tx(&s.input_scope, activate);
-                    let result =
-                        search::result_button(&hit.excerpt, &terms, model.selected == Some(i))
+                        .children(page.hits.iter().enumerate().flat_map(|(i, hit)| {
+                            let group = format!("history-result-group-{}", groups[i]);
+                            let header = (model.ranked && groups[i] == i)
+                                .then(|| {
+                                    let untitled = t("sessionList.session.untitled");
+                                    let (title, slug) = match model.labels.get(&hit.session) {
+                                        Some(Some((title, slug))) => {
+                                            (title.as_str(), Some(slug.as_str()))
+                                        }
+                                        Some(None) => (t("history.sessionUnavailable"), None),
+                                        None => (
+                                            launch
+                                                .and_then(|l| {
+                                                    l.sessions.iter().find(|r| r.id == hit.session)
+                                                })
+                                                .map_or(untitled, |row| row.title.as_str()),
+                                            None,
+                                        ),
+                                    };
+                                    let title = if title.is_empty() { untitled } else { title };
+                                    let worktree =
+                                        slug.and_then(|slug| crate::git::history_worktree(s, slug));
+                                    let label = worktree.as_ref().map_or_else(
+                                        || title.to_owned(),
+                                        |wt| format!("{title} · {wt}"),
+                                    );
+                                    layout::action_row()
+                                        .role("heading")
+                                        .label(label)
+                                        .child(
+                                            git_panel::clipped(title, TextRole::Label).remaining(),
+                                        )
+                                        .children(worktree.map(|wt| {
+                                            let tip = catalogue::format(
+                                                locale(),
+                                                "sessionList.worktree.tooltip",
+                                                &[("worktree", wt)],
+                                            );
+                                            attachment::status_badge(wt)
+                                                .role("note")
+                                                .key(format!(
+                                                    "history-result-worktree-{}",
+                                                    groups[i]
+                                                ))
+                                                .help(tip)
+                                        }))
+                                })
+                                .map(|header| header.key(group.clone()));
+                            let kind = t(match hit.kind {
+                                Kind::Text => "history.text",
+                                Kind::Tool => "history.tool",
+                                Kind::Reasoning => "history.reasoning",
+                            });
+                            let key = format!("history-hit-{}-{}", hit.session, hit.message);
+                            let id = hit.clone();
+                            let activate = move |s: &mut State, tx: &mut Tx| {
+                                if state(s).page().and_then(|p| p.hits.get(i)) == Some(&id) {
+                                    select(s, i, tx);
+                                }
+                            };
+                            let click = screen::action_tx(&s.input_scope, activate.clone());
+                            let keyboard = screen::action_tx(&s.input_scope, activate);
+                            let result = search::result_button(
+                                kind,
+                                &hit.excerpt,
+                                &terms,
+                                model.ranked,
+                                model.selected == Some(i),
+                            )
                             .on_press_tx(click)
                             .on_key(move |s, event, tx| {
                                 if event.key != rune::Key::Enter {
@@ -466,13 +490,14 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                                 true
                             })
                             .key(key);
-                    header.into_iter().chain(std::iter::once(if model.ranked {
-                        result.described_by(group)
-                    } else {
-                        result.description_static(kind)
-                    }))
-                })),
-            );
+                            header.into_iter().chain(std::iter::once(if model.ranked {
+                                result.described_by(group)
+                            } else {
+                                result
+                            }))
+                        })),
+                );
+            }
             if let Some(hit) = model.selected.and_then(|index| page.hits.get(index))
                 && s.transcript_display
                     .timeline
@@ -482,23 +507,28 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
             {
                 frame = frame.child(preview(s, model, hit, &terms));
             }
-            if !pending && let Some(cursor) = &page.cursor {
+            if let Some(cursor) = &page.cursor {
                 let cursor = cursor.clone();
-                frame = frame.child(button(
-                    s,
-                    "history-search-more",
-                    if model.ranked {
-                        "history.furtherBack"
-                    } else {
-                        "history.more"
-                    },
-                    move |s, tx| {
-                        super::clear_selection(s);
-                        state(s).cursor = Some(cursor.clone());
-                        state(s).run();
-                        tx.scroll_to_y(BODY, 0.);
-                    },
-                ));
+                frame = frame.child(
+                    layout::button_tx(
+                        t(if model.ranked {
+                            "history.furtherBack"
+                        } else {
+                            "history.more"
+                        }),
+                        pending,
+                        screen::action_tx(&s.input_scope, move |s, tx| {
+                            super::clear_selection(s);
+                            let model = state(s);
+                            model.auto_placed = None;
+                            model.cursor = Some(cursor.clone());
+                            model.run();
+                            tx.scroll_to_y(RESULTS, 0.);
+                            tx.scroll_to_y(BODY, 0.);
+                        }),
+                    )
+                    .key("history-search-more"),
+                );
             }
             if page.hits.is_empty() && !pending && !model.error {
                 frame = frame.child(search::status_banner(
@@ -550,7 +580,7 @@ fn preview(
     let age = data
         .and_then(|data| data.created)
         .map(|created| super::preview::age(created, crate::platform::storage::unix_millis()));
-    let body = search::results()
+    let body = search::preview_blocks()
         .children(model.preview.pending().then(|| {
             settings::stats::caption(t("messageSection.search.searching"))
                 .role("status")
@@ -565,7 +595,7 @@ fn preview(
         }))
         .children(
             super::preview::blocks(hit, data.map_or(&[], |data| data.blocks.as_slice()))
-                .map(|block| search::excerpt(block, terms)),
+                .map(|block| search::excerpt(block, terms, model.ranked)),
         );
     let disabled = model.destination.is_some();
     let keyboard = screen::action_tx(&s.input_scope, super::open_result);

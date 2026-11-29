@@ -177,24 +177,44 @@ fn ranked_ranges(text: &str, terms: &[String], limit: usize) -> Vec<Range<usize>
     ranges
 }
 
-pub fn excerpt(text: &str, terms: &[String]) -> El {
+pub fn normalize_excerpt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_ascii_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+pub fn excerpt(text: &str, terms: &[String], ranked: bool) -> El {
+    let query = (!terms.is_empty()).then_some(Query {
+        terms,
+        ranked,
+        active: false,
+        claimed: None,
+    });
     ink(
-        rune::text(text).wrap(),
+        rune::text(text).w_full().min_w(0.0).wrap_anywhere(),
         text,
-        Some(Query {
-            terms,
-            ranked: true,
-            active: false,
-            claimed: None,
-        }),
+        query,
     )
 }
 
-pub fn result_button(text: &str, terms: &[String], selected: bool) -> El {
+pub fn result_button(kind: &str, text: &str, terms: &[String], ranked: bool, selected: bool) -> El {
     let t = tokens(layout::dark());
-    rune::row()
+    let normalized = normalize_excerpt(text);
+    let label = if normalized.is_empty() {
+        kind.to_owned()
+    } else {
+        format!("{kind} {normalized}")
+    };
+    rune::col()
         .w_full()
+        .min_w(0.0)
         .pad(Space::Sm)
+        .gap(t.space(Space::Xs).px())
         .hover(t.color("surface-hover-overlay"))
         .fill(if selected {
             t.color("surface-hover-overlay")
@@ -203,11 +223,21 @@ pub fn result_button(text: &str, terms: &[String], selected: bool) -> El {
         })
         .role("button")
         .focusable(true)
-        .label(text)
-        .child(excerpt(text, terms).a11y_hidden())
+        .label(label)
+        .child(
+            rune::text(kind)
+                .w_full()
+                .min_w(0.0)
+                .text_role(crate::TextRole::Small)
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+        .child(excerpt(&normalized, terms, ranked).a11y_hidden())
 }
 
 const POPOVER_MAX_WIDTH: f32 = 608.0; // Solid message-section.css:297 max-width: 38rem.
+const RESULTS_MAX_HEIGHT: f32 = 288.0; // Solid history-search.css:11 max-height: 18rem.
+const PREVIEW_MAX_HEIGHT: f32 = 256.0; // Solid history-search.css:111 max-height: 16rem.
 
 static CHEVRON_UP: rune::Icon = rune::Icon {
     name: "lucide-chevron-up",
@@ -499,7 +529,25 @@ pub fn announce(tx: &mut rune::Tx, hint: String) {
 }
 
 pub fn results() -> El {
-    rune::col().w_full()
+    rune::col()
+        .w_full()
+        .min_w(0.0)
+        .shrink()
+        .max_h(RESULTS_MAX_HEIGHT)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+}
+
+pub fn preview_blocks() -> El {
+    rune::col()
+        .w_full()
+        .min_w(0.0)
+        .shrink()
+        .max_h(PREVIEW_MAX_HEIGHT)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
 }
 
 pub fn preview(
@@ -554,4 +602,33 @@ fn unicode_terms_highlight_complete_words_without_rewriting_the_excerpt() {
         claimed: None,
     };
     assert_eq!(literal.ranges("Ο ΛΟΓΟΣ", 4).len(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn normalize_excerpt_collapses_newlines_tabs_and_extra_spaces() {
+    assert_eq!(
+        normalize_excerpt("  first line\r\n\tsecond   line\n  terminal\u{00a0}: hit  "),
+        "first line second line terminal\u{00a0}: hit"
+    );
+    assert_eq!(normalize_excerpt("   \n\t  "), "");
+}
+
+#[cfg(test)]
+#[test]
+fn literal_query_highlights_phrase_on_normalized_excerpt() {
+    let normalized = normalize_excerpt("Open the\n  Terminal\tpanel now");
+    let phrase = vec!["terminal".to_string()];
+    let query = Query {
+        terms: &phrase,
+        ranked: false,
+        active: false,
+        claimed: None,
+    };
+    let found: Vec<&str> = query
+        .ranges(&normalized, 8)
+        .into_iter()
+        .map(|r| &normalized[r])
+        .collect();
+    assert_eq!(found, ["Terminal"]);
 }

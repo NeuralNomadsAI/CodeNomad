@@ -30,9 +30,10 @@ type Destination = (
     Row,
 );
 
-enum Message {
-    Progress(Page),
-    Complete(Result<Ranked>),
+struct Flight {
+    _cancel: Sender<()>,
+    progress: std::sync::Arc<std::sync::Mutex<Option<Page>>>,
+    complete: Receiver<Result<Ranked>>,
 }
 
 struct Frame(rune_theme_codenomad::layout::DrawnRect);
@@ -58,6 +59,8 @@ pub(super) struct Search {
     frame: Frame,
     body_frame: Frame,
     body_scroll: BodyScroll,
+    results_frame: Frame,
+    results_scroll: BodyScroll,
     position: Option<[f32; 2]>,
     drag: Option<([f32; 2], Option<[f32; 2]>)>,
     technical: bool,
@@ -65,8 +68,9 @@ pub(super) struct Search {
     cursor: Option<String>,
     results: Option<Ranked>,
     error: bool,
-    flight: Option<(Sender<()>, Receiver<Message>)>,
+    flight: Option<Flight>,
     selected: Option<usize>,
+    auto_placed: Option<(String, String, u64)>,
     destination: Option<(Sender<()>, Receiver<Result<Destination>>)>,
     open_error: bool,
     labels: labels::Labels,
@@ -81,13 +85,17 @@ pub(super) fn covers_point(s: &State, x: f32, y: f32) -> bool {
     rw > 0.0 && rh > 0.0 && x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
 }
 
-pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> bool {
-    if !covers_point(s, x, y) {
-        return false;
-    }
-    let model = &s.transcript_display.timeline.search;
-    let [bx, by, bw, bh] = model.body_frame.0.get();
-    let (pos, target) = model.body_scroll.0.get();
+fn scroll_rect(
+    rect: [f32; 4],
+    scroll: &BodyScroll,
+    key: &'static str,
+    x: f32,
+    y: f32,
+    dy: f32,
+    tx: &mut Tx,
+) -> bool {
+    let [bx, by, bw, bh] = rect;
+    let (pos, target) = scroll.0.get();
     if dy != 0.0
         && pos.max[1] > 0.0
         && bw > 0.0
@@ -97,9 +105,38 @@ pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> 
         && y >= by
         && y <= by + bh
     {
-        let next = (target.unwrap_or(pos.offset[1]) - dy).clamp(0.0, pos.max[1].max(0.0));
-        model.body_scroll.0.set((pos, Some(next)));
-        tx.scroll_to_instant(view::BODY, pos.offset[0], next);
+        let current = target.unwrap_or(pos.offset[1]);
+        let next = (current - dy).clamp(0.0, pos.max[1].max(0.0));
+        if (next - current).abs() > f32::EPSILON {
+            scroll.0.set((pos, Some(next)));
+            tx.scroll_to_instant(key, pos.offset[0], next);
+            return true;
+        }
+    }
+    false
+}
+
+fn clip_rect(inner: [f32; 4], outer: [f32; 4]) -> [f32; 4] {
+    let x0 = inner[0].max(outer[0]);
+    let y0 = inner[1].max(outer[1]);
+    let x1 = (inner[0] + inner[2]).min(outer[0] + outer[2]);
+    let y1 = (inner[1] + inner[3]).min(outer[1] + outer[3]);
+    if x1 > x0 && y1 > y0 {
+        [x0, y0, x1 - x0, y1 - y0]
+    } else {
+        [0.0; 4]
+    }
+}
+
+pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> bool {
+    if !covers_point(s, x, y) {
+        return false;
+    }
+    let model = &s.transcript_display.timeline.search;
+    let body = model.body_frame.0.get();
+    let results = clip_rect(model.results_frame.0.get(), body);
+    if !scroll_rect(results, &model.results_scroll, view::RESULTS, x, y, dy, tx) {
+        scroll_rect(body, &model.body_scroll, view::BODY, x, y, dy, tx);
     }
     true
 }
@@ -160,9 +197,13 @@ pub(super) fn deliver_result(s: &mut State) {
     let model = state(s);
     model.open = true;
     let (signal, _cancelled) = bounded(1);
-    let (out, events) = bounded(1);
-    let _ = out.try_send(Message::Complete(Ok(Ranked::Unsupported)));
-    model.flight = Some((signal, events));
+    let (out, complete) = bounded(1);
+    let _ = out.try_send(Ok(Ranked::Unsupported));
+    model.flight = Some(Flight {
+        _cancel: signal,
+        progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        complete,
+    });
 }
 
 #[cfg(test)]
@@ -201,14 +242,8 @@ pub(super) fn set_position(s: &mut State, pos: [f32; 2]) {
 
 #[cfg(test)]
 pub(super) fn body_scroll_offset(s: &State) -> f32 {
-    s.transcript_display
-        .timeline
-        .search
-        .body_scroll
-        .0
-        .get()
-        .0
-        .offset[1]
+    let search = &s.transcript_display.timeline.search;
+    search.body_scroll.0.get().0.offset[1] + search.results_scroll.0.get().0.offset[1]
 }
 
 pub(crate) fn close(s: &mut State) {
@@ -224,9 +259,16 @@ pub(crate) fn invalidate(s: &mut State) {
     }
 }
 
+fn set_highlight(s: &mut State, next: Option<crate::chat::search_hit::SearchHit>) {
+    if next.is_some() || s.transcript_display.search_highlight.is_some() {
+        s.revision += 1;
+    }
+    s.transcript_display.search_highlight = next;
+}
+
 fn clear_selection(s: &mut State) {
     super::navigation::cancel_search(s);
-    s.transcript_display.search_highlight = None;
+    set_highlight(s, None);
 }
 
 fn clear_query(s: &mut State, tx: &mut Tx) {
@@ -235,6 +277,7 @@ fn clear_query(s: &mut State, tx: &mut Tx) {
     model.query = TextEdit::new("");
     model.query.focused = true;
     model.text.clear();
+    model.auto_placed = None;
     model.reset();
     model.due = None;
     tx.focus_when_shown(FOCUS, true);
@@ -248,6 +291,7 @@ fn query_changed(s: &mut State, tx: &mut Tx) {
         if !was_short && let Some(hint) = model.minimum_hint() {
             rune_theme_codenomad::timeline::search::announce(tx, hint);
         }
+        model.auto_placed = None;
         model.reset();
         let due = tx.clock() + DEBOUNCE;
         model.due = Some(due);
@@ -336,6 +380,10 @@ impl Search {
         })
     }
 
+    fn reset_for_new_search(&mut self) {
+        self.auto_placed = None;
+        self.reset();
+    }
     fn reset(&mut self) {
         self.labels = Default::default();
         self.cursor = None;
@@ -344,6 +392,8 @@ impl Search {
     fn run(&mut self) {
         self.flight = None;
         self.results = None;
+        self.results_frame.0.set([0.0; 4]);
+        self.results_scroll.0.set(Default::default());
         self.labels.update(Vec::new());
         self.preview = Default::default();
         self.selected = None;
@@ -384,7 +434,7 @@ pub(crate) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
                     close(s);
                     crate::launcher::bind_search(s, backend, title, &slug, hit.message.clone(), tx);
                     hit.restore_pending = true;
-                    s.transcript_display.search_highlight = Some(hit);
+                    set_highlight(s, Some(hit));
                 }
                 Landing::Filtered => super::navigation::refuse_filtered(s),
                 Landing::Missing => state(s).open_error = true,
@@ -423,8 +473,14 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             let technical = model.technical;
             let cursor = model.cursor.clone();
             let (cancel, cancelled) = bounded(1);
-            let (out, events) = bounded(2);
-            model.flight = Some((cancel, events));
+            let progress = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let progress_tx = progress.clone();
+            let (out, complete) = bounded(1);
+            model.flight = Some(Flight {
+                _cancel: cancel,
+                progress,
+                complete,
+            });
             changed = true;
             platform::spawn(async move {
                 let Some(_permit) = reads.background(&cancelled).await else {
@@ -438,9 +494,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     } else {
                         backend
                             .search_history(&text, technical, cursor.as_deref(), |page| {
-                                if out.try_send(Message::Progress(page.clone())).is_ok() {
-                                    wake();
+                                if let Ok(mut slot) = progress_tx.lock() {
+                                    *slot = Some(page.clone());
                                 }
+                                wake();
                             })
                             .await
                             .map(|page| Ranked::Ranked {
@@ -453,39 +510,47 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     }
                 };
                 if let Some(result) = platform::reads::cancellable(&cancelled, work).await
-                    && out.send(Message::Complete(result)).await.is_ok()
+                    && out.send(result).await.is_ok()
                 {
                     wake();
                 }
             });
         }
     }
-    while let Some(event) = model
+    if let Some(page) = model
         .flight
         .as_ref()
-        .and_then(|(_, events)| events.try_recv().ok())
+        .and_then(|flight| flight.progress.lock().ok()?.take())
     {
         changed = true;
-        match event {
-            Message::Progress(page) => {
-                model.results = Some(Ranked::Ranked {
-                    version: 1,
-                    capped: false,
-                    examined_before: 0,
-                    exclusions: Vec::new(),
-                    page,
-                })
+        model.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page,
+        });
+    }
+    let mut settled = false;
+    if let Some(result) = model
+        .flight
+        .as_ref()
+        .and_then(|flight| flight.complete.try_recv().ok())
+    {
+        changed = true;
+        model.flight = None;
+        match result {
+            Ok(result) => {
+                model.results = Some(result);
+                settled = true;
             }
-            Message::Complete(result) => {
-                model.flight = None;
-                match result {
-                    Ok(result) => model.results = Some(result),
-                    Err(_) => model.error = true,
-                }
-            }
+            Err(_) => model.error = true,
         }
     }
-    if changed && model.ranked {
+    if settled && model.selected.is_none() {
+        auto_select_resident_first(s, tx);
+    }
+    if changed && state(s).ranked {
         let model = &mut s.transcript_display.timeline.search;
         let ids = model
             .page()
@@ -496,6 +561,49 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         model.labels.update(ids);
     }
     changed | labels::poll(s) | preview::poll(s)
+}
+
+fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
+    let first = {
+        let model = &s.transcript_display.timeline.search;
+        if model.query.text.trim() != model.text {
+            return;
+        }
+        model.page().and_then(|page| page.hits.first()).cloned()
+    };
+    let Some(hit) = first else {
+        return;
+    };
+    let placed_key = (hit.session.clone(), hit.message.clone(), hit.part);
+    if s.transcript_display.timeline.search.auto_placed.as_ref() == Some(&placed_key) {
+        return;
+    }
+    if !s
+        .transcript_display
+        .timeline
+        .backend
+        .as_ref()
+        .is_some_and(|b| b.session == hit.session)
+    {
+        return;
+    }
+    let candidate = {
+        let model = &s.transcript_display.timeline.search;
+        crate::chat::search_hit::SearchHit::new(&hit, &model.text, model.ranked)
+    };
+    let visible = crate::chat::anchors::visible_rows(s);
+    let infer = if s.history_detached { &[] } else { visible };
+    let Some(row) = visible.iter().find(|row| row.id == hit.message) else {
+        return;
+    };
+    let steps = crate::chat::anchors::steps(s, &row.id);
+    if matches!(
+        candidate.landing(s, infer, row, steps),
+        Landing::Visible(..)
+    ) {
+        state(s).auto_placed = Some(placed_key);
+        select(s, 0, tx);
+    }
 }
 
 fn move_match(s: &mut State, tx: &mut Tx, next: bool) {
@@ -531,12 +639,11 @@ fn select(s: &mut State, index: usize, tx: &mut Tx) {
             .as_ref()
             .is_some_and(|b| b.session == hit.session)
         {
-            let model = state(s);
-            s.transcript_display.search_highlight = Some(crate::chat::search_hit::SearchHit::new(
-                &hit,
-                &model.text,
-                model.ranked,
-            ));
+            let highlight = {
+                let model = state(s);
+                crate::chat::search_hit::SearchHit::new(&hit, &model.text, model.ranked)
+            };
+            set_highlight(s, Some(highlight));
             super::navigation::seek_message(s, &hit.message, tx);
             state(s).preview = Default::default();
         } else {

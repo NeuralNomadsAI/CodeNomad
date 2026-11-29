@@ -278,16 +278,30 @@ fn the_short_search_body_scrolls_to_its_cursor_without_moving_the_toolbar() {
         rt.frame(0.016);
     }
     let toolbar = rt.presented("history-search-close").unwrap().0;
-    let [x, y, w, h] = rt.presented("history-search-body").unwrap().0;
+    let [_, by, _, bh] = rt.presented("history-search-body").unwrap().0;
+    let [rx, ry, rw, rh] = rt.presented("history-search-results").unwrap().0;
+    let last_hit = |rt: &Runtime<State>| rt.presented("history-hit-here-hit-19").unwrap().0;
     let more = |rt: &Runtime<State>| rt.presented("history-search-more").unwrap().0;
-    assert!(more(&rt)[1] >= y + h);
-    rt.wheel(x + w / 2., y + h / 2., -3500.);
+    assert!(
+        last_hit(&rt)[1] >= ry + rh,
+        "20th hit must start below the bounded results viewport"
+    );
+    let [_, top, _, height] = more(&rt);
+    assert!(
+        top >= by && top + height <= by + bh + 1.,
+        "pagination button must remain visible at the bottom of the search body"
+    );
+    rt.wheel(rx + rw / 2., ry + rh / 2., -3500.);
     for _ in 0..12 {
         rt.frame(0.016);
     }
-    let [left, top, width, height] = more(&rt);
-    assert!(top >= y && top + height <= y + h + 1.);
+    let [_, hit_top, _, hit_height] = last_hit(&rt);
+    assert!(
+        hit_top >= ry && hit_top + hit_height <= ry + rh + 1.,
+        "wheeling the bounded results list must scroll the last hit into view"
+    );
     assert_eq!(rt.presented("history-search-close").unwrap().0, toolbar);
+    let [left, top, width, height] = more(&rt);
     rt.pointer_down(left + width / 2., top + height / 2.);
     rt.pointer_up(left + width / 2., top + height / 2.);
     rt.frame(0.016);
@@ -334,11 +348,13 @@ fn keyboard_opens_the_search_and_query_edits_revoke_obsolete_results() {
         model.text = "obsolete".into();
         model.query = TextEdit::new("Été");
         let (signal, cancelled) = bounded(1);
-        let (out, events) = bounded(1);
-        model.flight = Some((signal, events));
-        out.try_send(Message::Complete(Ok(Ranked::Unsupported)))
-            .ok()
-            .unwrap();
+        let (out, complete) = bounded(1);
+        model.flight = Some(Flight {
+            _cancel: signal,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        out.try_send(Ok(Ranked::Unsupported)).ok().unwrap();
         query_changed(s, tx);
         poll(s, tx.clock(), tx);
         assert!(cancelled.is_closed() && state(s).results.is_none());
@@ -353,4 +369,375 @@ fn keyboard_opens_the_search_and_query_edits_revoke_obsolete_results() {
         ));
         assert!(!is_open(s));
     });
+}
+
+#[test]
+fn progressive_batches_render_incrementally_while_searching_indicator_stays_visible() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (cancel, _cancelled) = bounded(1);
+    let (done_tx, complete) = bounded(1);
+    {
+        let m = state(&mut s);
+        m.open = true;
+        m.query = TextEdit::new("terminal");
+        m.text = "terminal".into();
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: progress.clone(),
+            complete,
+        });
+    }
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    assert!(rt.find("history-search-searching").is_some());
+
+    // Batch 1 arrives while the search is still running.
+    *progress.lock().unwrap() = Some(Page {
+        hits: vec![hit("here", "m-0", Kind::Text, 0)],
+        cursor: Some("c1".into()),
+        scanned: 1024,
+        skipped: 0,
+    });
+    rt.update(|s, tx| assert!(poll(s, 0.5, tx)));
+    for _ in 0..6 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.find("history-search-searching").is_some(),
+        "searching indicator must remain visible while streaming incremental batches"
+    );
+    assert!(
+        rt.find("history-hit-here-m-0").is_some(),
+        "arrived hits must render before the search finishes"
+    );
+    let [mx, my, mw, mh] = rt
+        .presented("history-search-more")
+        .expect("more button renders disabled while pending with cursor")
+        .0;
+    rt.pointer_down(mx + mw / 2.0, my + mh / 2.0);
+    rt.pointer_up(mx + mw / 2.0, my + mh / 2.0);
+    rt.frame(0.016);
+    assert!(
+        state(&mut rt.state).cursor.is_none(),
+        "disabled pagination button must ignore clicks while search is still pending"
+    );
+
+    // Two fast progress batches arrive before the next poll; latest batch wins without dropping.
+    *progress.lock().unwrap() = Some(Page {
+        hits: vec![
+            hit("here", "m-0", Kind::Text, 0),
+            hit("here", "m-1", Kind::Text, 0),
+        ],
+        cursor: Some("c2".into()),
+        scanned: 2048,
+        skipped: 0,
+    });
+    *progress.lock().unwrap() = Some(Page {
+        hits: vec![
+            hit("here", "m-0", Kind::Text, 0),
+            hit("here", "m-1", Kind::Text, 0),
+            hit("here", "m-2", Kind::Text, 0),
+        ],
+        cursor: Some("c3".into()),
+        scanned: 3072,
+        skipped: 0,
+    });
+    rt.update(|s, tx| assert!(poll(s, 0.6, tx)));
+    for _ in 0..6 {
+        rt.frame(0.016);
+    }
+    assert!(rt.find("history-search-searching").is_some());
+    assert!(rt.find("history-hit-here-m-2").is_some());
+    assert_eq!(state(&mut rt.state).page().unwrap().scanned, 3072);
+
+    // Final completion clears the searching indicator and enables the pagination button.
+    done_tx
+        .try_send(Ok(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: vec![
+                    hit("here", "m-0", Kind::Text, 0),
+                    hit("here", "m-1", Kind::Text, 0),
+                    hit("here", "m-2", Kind::Text, 0),
+                    hit("here", "m-3", Kind::Text, 0),
+                ],
+                cursor: Some("c4".into()),
+                scanned: 4096,
+                skipped: 0,
+            },
+        }))
+        .unwrap();
+    rt.update(|s, tx| assert!(poll(s, 0.7, tx)));
+    for _ in 0..6 {
+        rt.frame(0.016);
+    }
+    assert!(rt.find("history-search-searching").is_none());
+    assert!(rt.find("history-hit-here-m-3").is_some());
+    let [mx, my, mw, mh] = rt
+        .presented("history-search-more")
+        .expect("more button present after settling")
+        .0;
+    rt.pointer_down(mx + mw / 2.0, my + mh / 2.0);
+    rt.pointer_up(mx + mw / 2.0, my + mh / 2.0);
+    rt.frame(0.016);
+    assert_eq!(state(&mut rt.state).cursor.as_deref(), Some("c4"));
+}
+
+#[test]
+fn clicking_a_resident_search_hit_highlights_the_term_in_transcript() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let user_row: Row = crate::history::decode_message(&serde_json::json!({
+        "id": "m-user",
+        "type": "user",
+        "text": "Open the terminal pane please"
+    }))
+    .unwrap()
+    .into();
+    let assistant_row: Row = crate::history::decode_message(&serde_json::json!({
+        "id": "m-assistant",
+        "type": "assistant",
+        "time": {"completed": 1},
+        "content": [{"type": "text", "text": "The terminal output is ready."}]
+    }))
+    .unwrap()
+    .into();
+    s.messages = vec![user_row, assistant_row];
+    s.phase = crate::Phase::Ready;
+    s.revision += 1;
+
+    let combined_view = |s: &State, cx: &mut Cx<State>| {
+        rune_theme_codenomad::layout::render(cx, |cx| crate::chat::view::chat_view(s, cx))
+    };
+
+    let mut rt = Runtime::new(s, combined_view, (900.0, 600.0), Env::new(true, 1.0));
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    assert!(rt.find("history-search-match").is_none());
+
+    // Open search with two resident hits and no selection yet.
+    rt.update(|s, _| {
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("terminal");
+        m.text = "terminal".into();
+        m.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: vec![
+                    Hit {
+                        session: "here".into(),
+                        message: "m-user".into(),
+                        role: "user".into(),
+                        part: 0,
+                        kind: Kind::Text,
+                        excerpt: "Open the terminal pane please".into(),
+                    },
+                    Hit {
+                        session: "here".into(),
+                        message: "m-assistant".into(),
+                        role: "assistant".into(),
+                        part: 0,
+                        kind: Kind::Text,
+                        excerpt: "The terminal output is ready.".into(),
+                    },
+                ],
+                cursor: None,
+                scanned: 2,
+                skipped: 0,
+            },
+        });
+    });
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+
+    // Clicking the first resident hit must bump s.revision and paint the yellow highlight in the transcript.
+    let rev_before = rt.state.revision;
+    let [hx, hy, hw, hh] = rt
+        .presented("history-hit-here-m-user")
+        .expect("first search hit mounted")
+        .0;
+    rt.pointer_down(hx + hw / 2.0, hy + hh / 2.0);
+    rt.pointer_up(hx + hw / 2.0, hy + hh / 2.0);
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    assert!(
+        rt.state.revision > rev_before,
+        "selecting a resident hit must increment s.revision so virtual rows rebuild"
+    );
+    let first_match = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-match"))
+        .expect("active yellow highlight must appear in resident user message");
+    assert!(
+        first_match.path.contains("/m-user/"),
+        "highlight must belong to m-user, got {}",
+        first_match.path
+    );
+
+    // Clicking the second resident hit moves the highlight to the assistant message.
+    let [hx2, hy2, hw2, hh2] = rt
+        .presented("history-hit-here-m-assistant")
+        .expect("second search hit mounted")
+        .0;
+    rt.pointer_down(hx2 + hw2 / 2.0, hy2 + hh2 / 2.0);
+    rt.pointer_up(hx2 + hw2 / 2.0, hy2 + hh2 / 2.0);
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    let second_match = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("history-search-match"))
+        .expect("active yellow highlight must move to resident assistant message");
+    assert!(
+        second_match.path.contains("/m-assistant/"),
+        "highlight must belong to m-assistant, got {}",
+        second_match.path
+    );
+
+    // Closing search clears the highlight from the virtualized transcript as well.
+    let rev_before_close = rt.state.revision;
+    rt.update(|s, _| close(s));
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    assert!(rt.state.revision > rev_before_close);
+    assert!(
+        rt.find("history-search-match").is_none(),
+        "closing search must remove the transcript highlight"
+    );
+}
+
+#[test]
+fn resident_first_hit_auto_selects_once_and_invalidate_does_not_rejump() {
+    let mut s = crate::init();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "here".into();
+    super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
+    s.transcript_display.timeline.online = true;
+    let user_row: Row = crate::history::decode_message(&serde_json::json!({
+        "id": "m-user",
+        "type": "user",
+        "text": "Open the terminal pane please"
+    }))
+    .unwrap()
+    .into();
+    s.messages = vec![user_row];
+    s.phase = crate::Phase::Ready;
+    s.revision += 1;
+
+    let combined_view = |s: &State, cx: &mut Cx<State>| {
+        rune_theme_codenomad::layout::render(cx, |cx| crate::chat::view::chat_view(s, cx))
+    };
+
+    let make_complete = || Ranked::Ranked {
+        version: 1,
+        capped: false,
+        examined_before: 0,
+        exclusions: Vec::new(),
+        page: Page {
+            hits: vec![Hit {
+                session: "here".into(),
+                message: "m-user".into(),
+                role: "user".into(),
+                part: 0,
+                kind: Kind::Text,
+                excerpt: "Open the terminal pane please".into(),
+            }],
+            cursor: None,
+            scanned: 1,
+            skipped: 0,
+        },
+    };
+
+    let mut rt = Runtime::new(s, combined_view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("terminal");
+        m.text = "terminal".into();
+        let (cancel, _cancelled) = bounded(1);
+        let (done_tx, complete) = bounded(1);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        done_tx.try_send(Ok(make_complete())).unwrap();
+        assert!(poll(s, 0.5, tx));
+    });
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+    assert!(
+        rt.find("history-search-match").is_some(),
+        "settling on a resident first hit must auto-highlight it once"
+    );
+
+    // After history invalidation / reconnect, completing the same query must NOT jump again.
+    rt.update(|s, tx| {
+        invalidate(s);
+        let m = state(s);
+        m.due = None;
+        let (cancel, _cancelled) = bounded(1);
+        let (done_tx, complete) = bounded(1);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        done_tx.try_send(Ok(make_complete())).unwrap();
+        assert!(poll(s, 1.0, tx));
+    });
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    assert_eq!(
+        state(&mut rt.state).selected,
+        None,
+        "invalidate must preserve auto_placed so reconnect does not yank the reader back"
+    );
+    assert!(rt.find("history-search-match").is_none());
+
+    // Changing the query clears auto_placed so a fresh query highlights its resident first hit again.
+    rt.update(|s, tx| {
+        state(s).query = TextEdit::new("pane");
+        query_changed(s, tx);
+        let m = state(s);
+        m.due = None;
+        let (cancel, _cancelled) = bounded(1);
+        let (done_tx, complete) = bounded(1);
+        m.flight = Some(Flight {
+            _cancel: cancel,
+            progress: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            complete,
+        });
+        done_tx.try_send(Ok(make_complete())).unwrap();
+        assert!(poll(s, 1.5, tx));
+    });
+    for _ in 0..12 {
+        rt.frame(0.016);
+    }
+    assert_eq!(state(&mut rt.state).selected, Some(0));
+    assert!(rt.find("history-search-match").is_some());
 }
