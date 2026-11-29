@@ -514,3 +514,203 @@ fn disconnected_modal_shows_details_blocks_escape_and_closes_instance_tab() {
         );
     });
 }
+
+#[test]
+fn disconnected_modal_never_strands_user_when_close_is_busy_or_blocked() {
+    strings::with_locale("fr", || {
+        let mut s = base_home_state();
+        settings::fixture_config(
+            &mut s,
+            "http://127.0.0.1:9/",
+            serde_json::json!({ "locale": "fr" }),
+        );
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "fr",
+                "recentFolders": [
+                    { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
+                ]
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(false, 1.0));
+        rt.on_key = Some(|s, event, tx| strings::with_locale("fr", || shell::keys(s, event, tx)));
+        rt.update(|s, tx| {
+            let tab_key = workspace::open_tab_for_folder(s, "/Users/alice/work/alpha").unwrap();
+            workspace::select(s, &tab_key, tx);
+        });
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            let tab_key = workspace::open_tab_for_folder(s, "/Users/alice/work/alpha");
+            // Simulate a transient busy launcher so close_ordinary returns early.
+            if let Some(l) = s.screen.launcher_mut() {
+                l.pending = true;
+            }
+            disconnected::show(
+                s,
+                "p-alpha".into(),
+                tab_key,
+                Some("/Users/alice/work/alpha".into()),
+                None,
+                tx,
+            );
+        });
+        settle(&mut rt);
+        assert!(disconnected::is_open(&rt.state));
+
+        // Clicking "Fermer l'instance" must dismiss the modal immediately (never strand the user).
+        click(&mut rt, dialogs::DISCONNECTED_CLOSE_BUTTON);
+        assert!(
+            !disconnected::is_open(&rt.state),
+            "disconnected modal must dismiss even when close_ordinary is transiently busy"
+        );
+        // Tab is still open while busy, then closes once busy clears and poll runs.
+        assert!(workspace::open_tab_for_folder(&rt.state, "/Users/alice/work/alpha").is_some());
+        rt.update(|s, tx| {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.pending = false;
+            }
+            disconnected::poll(s, tx);
+        });
+        settle(&mut rt);
+        assert!(
+            workspace::open_tab_for_folder(&rt.state, "/Users/alice/work/alpha").is_none(),
+            "deferred disconnected tab close must complete once busy clears"
+        );
+    });
+}
+
+#[test]
+fn clone_dialog_allows_escape_while_cloning_and_handles_non_ascii_urls() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow clone test server");
+    let addr = listener.local_addr().unwrap();
+    let release = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let release_srv = release.clone();
+    let stop_srv = stop.clone();
+    let server = thread::spawn(move || {
+        while !stop_srv.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            let (status, body) = if first.starts_with("GET /api/meta") {
+                (
+                    "200 OK",
+                    r#"{"serverId":"srv-clone","apiContract":1,"capabilities":["workspaces","temporary-workspaces","workspace-clone"]}"#,
+                )
+            } else if first.starts_with("POST /api/workspaces/clone") {
+                let wait_until = Instant::now() + Duration::from_secs(5);
+                while !release_srv.load(Ordering::SeqCst) && Instant::now() < wait_until {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                ("409 Conflict", r#"{"error":"Clone rejected"}"#)
+            } else {
+                ("200 OK", "[]")
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = bounded(1);
+    platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed");
+            break;
+        }
+        assert!(Instant::now() < deadline, "attest_server timeout");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    strings::with_locale("fr", || {
+        let mut s = base_home_state();
+        s.screen.launcher_mut().unwrap().connection = Some(backend.clone());
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "fr",
+                "recentFolders": [
+                    { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
+                ]
+            }),
+        );
+        let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(false, 1.0));
+        rt.on_key = Some(|s, event, tx| strings::with_locale("fr", || shell::keys(s, event, tx)));
+        settle(&mut rt);
+
+        click(&mut rt, clone::CLONE_BUTTON_KEY);
+        assert!(clone::is_open(&rt.state));
+
+        // Accented URL must never panic and suggests the accented repository folder name.
+        rt.update(|s, tx| {
+            clone::set_repository_url_for_test(s, "https://host/org/dépôt");
+            tx.instant();
+        });
+        settle(&mut rt);
+
+        // Start in-flight clone, then press Escape: dialog hides without locking the window.
+        click(&mut rt, dialogs::CLONE_SUBMIT_BUTTON);
+        send_key(&mut rt, Key::Escape, Mods::default());
+        assert!(
+            !clone::is_open(&rt.state),
+            "Escape must hide the clone dialog while a clone is running"
+        );
+
+        // Release server error response while dialog is hidden, then poll and reopen.
+        release.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            settle(&mut rt);
+            rt.update(|s, tx| {
+                clone::open(s, tx);
+            });
+            settle(&mut rt);
+            if rt
+                .elements()
+                .iter()
+                .any(|n| n.role == "alert" && n.text.as_deref() == Some("Clone rejected"))
+            {
+                break;
+            }
+            send_key(&mut rt, Key::Escape, Mods::default());
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|n| n.role == "alert" && n.text.as_deref() == Some("Clone rejected")),
+            "background clone error must be preserved when reopening the clone dialog"
+        );
+    });
+
+    release.store(true, Ordering::SeqCst);
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}

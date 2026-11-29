@@ -111,12 +111,26 @@ fn workspace_runtime(with_temporary_capability: bool) -> Runtime<State> {
                 temporary: false,
             },
             Project {
+                id: "project-server-only".into(),
+                path: "/repos/unregistered-server-only".into(),
+                temporary: false,
+            },
+            Project {
                 id: "project-tmp".into(),
                 path: "/tmp/temp-session".into(),
                 temporary: true,
             },
         ];
     }
+    crate::settings::fixture_state(
+        &mut s,
+        serde_json::json!({
+            "locale": "en",
+            "recentFolders": [
+                { "path": "/repos/gamma", "lastAccessed": 1_700_000_000_000u64 }
+            ]
+        }),
+    );
     let mut ui = workspace::Ui::new();
     ui.fixture_ready();
     s.workspace = Some(ui);

@@ -46,6 +46,7 @@ pub(crate) struct CloneState {
     destination_edited: bool,
     cleanup: bool,
     error: Option<String>,
+    preserve_error_on_reopen: bool,
     generation: u64,
     in_flight: Option<InFlightClone>,
     return_focus: Option<String>,
@@ -63,6 +64,7 @@ impl CloneState {
         self.destination_edited = false;
         self.cleanup = false;
         self.error = None;
+        self.preserve_error_on_reopen = false;
         self.in_flight = None;
         self.return_focus = None;
         self.generation = self.generation.wrapping_add(1);
@@ -75,6 +77,7 @@ impl CloneState {
         self.destination_edited = false;
         self.cleanup = false;
         self.error = None;
+        self.preserve_error_on_reopen = false;
     }
 }
 
@@ -96,17 +99,20 @@ pub(crate) fn repository_folder_name(repository_url: &str) -> String {
         source
     };
     let mut path = without_query.trim_end_matches(['/', '\\']);
-    if path.len() >= 5 {
-        let tail = &path[path.len() - 5..];
-        if (tail.starts_with('/') || tail.starts_with('\\'))
-            && tail[1..].eq_ignore_ascii_case(".git")
-        {
-            path = path[..path.len() - 5].trim_end_matches(['/', '\\']);
-        }
+    // Compare ASCII bytes before slicing so non-ASCII URLs (e.g. `dépôt`) never split a char.
+    let bytes = path.as_bytes();
+    if bytes.len() >= 5
+        && matches!(bytes[bytes.len() - 5], b'/' | b'\\')
+        && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".git")
+    {
+        path = path[..bytes.len() - 5].trim_end_matches(['/', '\\']);
     }
     let last = path.rsplit(['/', '\\', ':']).next().unwrap_or("");
-    let stripped = if last.len() >= 4 && last[last.len() - 4..].eq_ignore_ascii_case(".git") {
-        &last[..last.len() - 4]
+    let last_bytes = last.as_bytes();
+    let stripped = if last_bytes.len() >= 4
+        && last_bytes[last_bytes.len() - 4..].eq_ignore_ascii_case(b".git")
+    {
+        &last[..last_bytes.len() - 4]
     } else {
         last
     };
@@ -141,14 +147,17 @@ pub(crate) fn parent_directory(path: &str) -> String {
             format!("{path}{sep}")
         };
     }
-    let mut trimmed = path;
-    while trimmed.len() > 1 && trimmed.ends_with(['/', '\\']) {
-        let prev = trimmed.as_bytes()[trimmed.len() - 2];
-        if matches!(prev, b'/' | b'\\' | b':') {
-            break;
-        }
-        trimmed = &trimmed[..trimmed.len() - 1];
-    }
+    // Strip a trailing separator run only when preceded by a non-separator, non-colon character,
+    // matching Solid's `path.replace(/(?<=[^\\/:])[\\/]+$/, "")`.
+    let without_trailing = path.trim_end_matches(['/', '\\']);
+    let trimmed = if !without_trailing.is_empty()
+        && !without_trailing.ends_with(':')
+        && without_trailing.len() < path.len()
+    {
+        without_trailing
+    } else {
+        path
+    };
     let index = match (trimmed.rfind('/'), trimmed.rfind('\\')) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (a, b) => a.or(b),
@@ -284,9 +293,13 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) -> bool {
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    l.clone.reset_form();
+    if l.clone.in_flight.is_none() && !l.clone.preserve_error_on_reopen {
+        l.clone.reset_form();
+    }
+    l.clone.preserve_error_on_reopen = false;
     l.clone.open = true;
     l.clone.browsing_destination = false;
+    l.clone.browsing_scope = None;
     l.clone.scope = Some(scope);
     l.clone.return_focus = return_focus;
     tx.focus_when_shown(dialogs::CLONE_REPO_FIELD, true);
@@ -298,11 +311,15 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    if !l.clone.open || l.clone.in_flight.is_some() {
+    if !l.clone.open {
         return;
     }
     l.clone.open = false;
     l.clone.browsing_destination = false;
+    l.clone.browsing_scope = None;
+    if l.clone.in_flight.is_none() {
+        l.clone.preserve_error_on_reopen = false;
+    }
     let return_focus = l.clone.return_focus.take();
     if let Some(target) = return_focus {
         tx.return_focus(target, tx.focus_visible());
@@ -474,12 +491,9 @@ async fn send_clone_request(
         .body(body)
         .send()
         .await
-        .map_err(|err| CloneError::Message(err.to_string()))?;
+        .map_err(|_| CloneError::Fallback)?;
     let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|err| CloneError::Message(err.to_string()))?;
+    let text = response.text().await.map_err(|_| CloneError::Fallback)?;
     if status.as_u16() == 401 {
         return Err(CloneError::Unauthorized(backend.clone()));
     }
@@ -536,7 +550,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         if same_scope {
-            tx.focus_when_shown(dialogs::CLONE_BROWSE_BUTTON, true);
+            tx.focus_when_shown(dialogs::CLONE_DEST_FIELD, true);
         }
         changed = true;
     }
@@ -578,13 +592,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Err(CloneError::Message(message)) => {
                 if let Some(l) = s.screen.launcher_mut() {
                     l.clone.error = Some(message);
+                    if !l.clone.open {
+                        l.clone.preserve_error_on_reopen = true;
+                    }
                 }
             }
             Err(CloneError::Fallback) => {
                 let loc = crate::settings::app_locale(s);
-                let message = with_locale(loc, || t("rune.open_error").to_owned());
+                let message = with_locale(loc, || t("alertDialog.fallbackTitle.error").to_owned());
                 if let Some(l) = s.screen.launcher_mut() {
                     l.clone.error = Some(message);
+                    if !l.clone.open {
+                        l.clone.preserve_error_on_reopen = true;
+                    }
                 }
             }
         }
@@ -742,11 +762,23 @@ mod tests {
             "my-project"
         );
         assert_eq!(repository_folder_name("/srv/repos/app/.git"), "app");
+        assert_eq!(repository_folder_name("https://host/org/dépôt"), "dépôt");
+        assert_eq!(
+            repository_folder_name("https://host/org/dépôt.git"),
+            "dépôt"
+        );
+        assert_eq!(
+            repository_folder_name("https://host/org/dépôt/.git"),
+            "dépôt"
+        );
+        assert_eq!(repository_folder_name("https://host/org/ôabc"), "ôabc");
         assert_eq!(repository_folder_name(".."), "");
         assert_eq!(repository_folder_name("."), "");
 
         assert_eq!(parent_directory(r"D:\CodeNomad"), r"D:\");
         assert_eq!(parent_directory(r"D:\work\CodeNomad\"), r"D:\work");
+        assert_eq!(parent_directory("a//"), "");
+        assert_eq!(parent_directory("a/b//"), "a");
         assert_eq!(
             parent_directory("/Users/alice/work/app/"),
             "/Users/alice/work"

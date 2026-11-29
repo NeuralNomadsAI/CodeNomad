@@ -19,11 +19,14 @@ struct DisconnectedInstance {
 #[derive(Default)]
 pub(crate) struct DisconnectedState {
     active: Option<DisconnectedInstance>,
+    /// Deferred close queued only if `close_ordinary` was skipped by a transient busy flag.
+    pending_close: Option<(String, u64)>,
 }
 
 impl DisconnectedState {
     pub(crate) fn clear(&mut self) {
         self.active = None;
+        self.pending_close = None;
     }
 }
 
@@ -84,11 +87,51 @@ pub(crate) fn clear_for_workspace(s: &mut State, workspace_id: &str) {
     }
 }
 
+fn transient_close_busy(s: &State) -> bool {
+    s.status_permissions.settling()
+        || s.transcript_display.messages.pending()
+        || s.temporary.in_flight()
+        || s.screen.launcher().is_some_and(|l| l.pending)
+        || !workspace::input_ready(s)
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let pending = s
+        .screen
+        .launcher()
+        .and_then(|l| l.disconnected.pending_close.clone());
+    let Some((tab_key, connection_generation)) = pending else {
+        return false;
+    };
+    let same_connection = s
+        .screen
+        .launcher()
+        .is_some_and(|l| l.connection_generation == connection_generation);
+    if !same_connection {
+        if let Some(l) = s.screen.launcher_mut() {
+            l.disconnected.pending_close = None;
+        }
+        return false;
+    }
+    if transient_close_busy(s) {
+        return false;
+    }
+    if let Some(l) = s.screen.launcher_mut() {
+        l.disconnected.pending_close = None;
+    }
+    if !s.documents.has_tab_edits(&tab_key) {
+        workspace::close_ordinary(s, &tab_key, tx);
+        tx.instant();
+        return true;
+    }
+    false
+}
+
 pub(crate) fn close_instance(s: &mut State, tx: &mut Tx) {
     let Some(entry) = s
         .screen
-        .launcher()
-        .and_then(|l| l.disconnected.active.clone())
+        .launcher_mut()
+        .and_then(|l| l.disconnected.active.take())
     else {
         return;
     };
@@ -108,14 +151,17 @@ pub(crate) fn close_instance(s: &mut State, tx: &mut Tx) {
             .folder
             .as_deref()
             .is_some_and(|folder| workspace::open_tab_for_folder(s, folder).is_some());
-        if had_tab && still_open {
-            // Keep the modal visible if close_ordinary was blocked/busy so the user is never stranded.
-            tx.instant();
-            return;
+        // Never keep an undismissable modal up when close_ordinary is blocked (e.g. unsaved
+        // editor edits or drafts): always restore window control, and queue a one-shot retry
+        // only when a transient busy flag deferred the close.
+        if had_tab
+            && still_open
+            && !s.documents.has_tab_edits(&tab_key)
+            && transient_close_busy(s)
+            && let Some(l) = s.screen.launcher_mut()
+        {
+            l.disconnected.pending_close = Some((tab_key, entry.connection_generation));
         }
-    }
-    if let Some(l) = s.screen.launcher_mut() {
-        l.disconnected.active = None;
     }
     tx.instant();
 }

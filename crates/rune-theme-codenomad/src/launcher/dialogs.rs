@@ -249,7 +249,7 @@ pub fn clone_dialog<S: 'static>(
     );
 
     let backdrop: Option<Rc<dyn Fn(&mut S, &mut Tx)>> =
-        (!busy).then(|| cancel_action as Rc<dyn Fn(&mut S, &mut Tx)>);
+        Some(cancel_action as Rc<dyn Fn(&mut S, &mut Tx)>);
     centered_modal(
         CLONE_DIALOG,
         "dialog",

@@ -739,8 +739,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if menu_unavailable && recent_menu_open(s) {
         dismiss_recent_menu(s, tx);
     }
-    let menu_changed =
-        rune_theme_codenomad::launcher::menu::poll(s, recent_menu_state, tx) | clone::poll(s, tx);
+    let menu_changed = rune_theme_codenomad::launcher::menu::poll(s, recent_menu_state, tx)
+        | clone::poll(s, tx)
+        | disconnected::poll(s, tx);
     let save_outcome = s.screen.launcher_mut().and_then(|l| {
         let (generation, rx) = l.recent_save_job.as_ref()?;
         let outcome = rx.try_recv().ok()?;
