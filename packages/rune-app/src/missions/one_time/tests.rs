@@ -75,6 +75,10 @@ fn create_mission_starts_immediately_and_selects_created_mission() {
         assert!(panel.one_time.prefs.delete_managed_sessions);
 
         if let Some(Mode::Create(draft)) = &mut panel.one_time.mode {
+            assert!(
+                !draft.start_on_creation,
+                "start_on_creation must default to false like Legacy"
+            );
             draft.objective = TextEdit::new("Deliver one-time Mission editor");
             draft.title = TextEdit::new("One-time editor");
             draft.start_on_creation = true;
@@ -172,6 +176,7 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
         })
         .await;
 
+        // First receipt returns "unknown": draft remains uncertain.
         panel.reconcile_one_time_creation();
         let receipt_req = http.accept().await;
         assert!(
@@ -182,9 +187,54 @@ fn uncertain_creation_reconciles_via_creation_receipt() {
             receipt_req.header
         );
         receipt_req
+            .reply(200, json!({ "requestId": req_id, "state": "unknown" }))
+            .await;
+        poll_until(&mut panel, |p| !p.one_time.busy).await;
+        assert!(matches!(
+            &panel.one_time.mode,
+            Some(Mode::Create(d)) if d.uncertain_request.as_deref() == Some(req_id.as_str())
+        ));
+
+        // Second receipt returns "rejected": uncertain hold clears and rotates requestId.
+        panel.reconcile_one_time_creation();
+        let rejected_req = http.accept().await;
+        rejected_req
+            .reply(200, json!({ "requestId": req_id, "state": "rejected" }))
+            .await;
+        poll_until(&mut panel, |p| {
+            !p.one_time.busy
+                && matches!(&p.one_time.mode, Some(Mode::Create(d)) if d.uncertain_request.is_none())
+        })
+        .await;
+
+        // Re-submit -> 502 uncertain -> receipt returns "created" with matching requestId.
+        panel.submit_one_time();
+        let retry_create = http.accept().await;
+        let retry_req_id = retry_create.body["requestId"].as_str().unwrap().to_owned();
+        assert_ne!(retry_req_id, req_id);
+        retry_create.reply(502, json!({ "error": "gateway" })).await;
+        poll_until(&mut panel, |p| {
+            matches!(
+                &p.one_time.mode,
+                Some(Mode::Create(d)) if d.uncertain_request.as_deref() == Some(retry_req_id.as_str())
+            )
+        })
+        .await;
+
+        panel.reconcile_one_time_creation();
+        let created_req = http.accept().await;
+        assert!(
+            created_req.header.starts_with(&format!(
+                "GET /api/workspaces/fixture/missions/creation/{retry_req_id} "
+            )),
+            "unexpected receipt req: {}",
+            created_req.header
+        );
+        created_req
             .reply(
                 200,
                 json!({
+                    "requestId": retry_req_id,
                     "state": "created",
                     "mission": {
                         "id": "msn_reconciled_1",
@@ -514,7 +564,11 @@ fn compare_artifact_renders_verdict_card_and_criteria_table() {
     let mut rt = Runtime::new(
         profiles,
         |profiles, _| {
-            let names = codenomad_client::missions::compare_model_names(Some(profiles));
+            let names = codenomad_client::missions::compare_model_names(
+                Some(profiles),
+                "Model A",
+                "Model B",
+            );
             rune_theme_codenomad::missions::compare_verdict_card(
                 "Verdict",
                 "Model A wins",
@@ -537,4 +591,118 @@ fn compare_artifact_renders_verdict_card_and_criteria_table() {
             .criteria_markdown()
             .contains("Passes all edge cases")
     );
+}
+
+#[test]
+fn edit_blocks_save_until_complete_bodies_load_and_recovers_after_failure_or_hide() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let http = Http::new().await;
+        let mut panel = make_panel(&http);
+        panel.one_time.prefs_loaded = true;
+        panel.summaries = vec![summary("msn_safe", "Safe Edit", 7)];
+        panel.selected = Some("msn_safe".into());
+
+        // 1. Missing project fails closed and refuses to submit PATCH.
+        let mut backend_no_project = http.backend.clone();
+        backend_no_project.workspace = "fixture".into();
+        let mut no_proj_panel = Panel::new(
+            backend_no_project,
+            None,
+            Reads::default(),
+            Arc::new(|| {}),
+        );
+        no_proj_panel.one_time.prefs_loaded = true;
+        no_proj_panel.summaries = vec![summary("msn_safe", "Safe Edit", 7)];
+        no_proj_panel.selected = Some("msn_safe".into());
+        no_proj_panel.open_edit_mission("msn_safe");
+        assert!(matches!(
+            &no_proj_panel.one_time.mode,
+            Some(Mode::Edit(d)) if !d.bodies_ready && d.load_failed && d.objective.text.is_empty()
+        ));
+        no_proj_panel.submit_one_time();
+        assert!(!no_proj_panel.one_time.busy);
+
+        // 2. Refused objective content fails closed (never treats Refused as Ok(None)).
+        panel.open_edit_mission("msn_safe");
+        let refused_req = http.accept().await;
+        assert!(refused_req.header.contains("field=objective"));
+        refused_req
+            .reply(
+                200,
+                json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": "project",
+                    "missionID": "msn_safe",
+                    "revision": 7,
+                    "refused": "content-changed"
+                }),
+            )
+            .await;
+        poll_until(&mut panel, |p| {
+            matches!(&p.one_time.mode, Some(Mode::Edit(d)) if !d.loading_bodies && d.load_failed && d.load_changed && !d.bodies_ready)
+        })
+        .await;
+        panel.submit_one_time();
+        assert!(!panel.one_time.busy);
+
+        // 3. Retry succeeds when objective returns complete text and notes returns content-not-found.
+        panel.reload_edit_mission();
+        let obj_req = http.accept().await;
+        let full_obj = "Complete mission objective body";
+        obj_req
+            .reply(
+                200,
+                json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": "project",
+                    "missionID": "msn_safe",
+                    "revision": 7,
+                    "content": {
+                        "kind": "mission",
+                        "field": "objective",
+                        "digest": content_digest(full_obj),
+                        "offset": 0,
+                        "characters": full_obj.encode_utf16().count(),
+                        "text": full_obj,
+                        "next": null
+                    }
+                }),
+            )
+            .await;
+        let notes_req = http.accept().await;
+        notes_req
+            .reply(
+                200,
+                json!({
+                    "available": true,
+                    "version": 1,
+                    "projectID": "project",
+                    "missionID": "msn_safe",
+                    "revision": 7,
+                    "refused": "content-not-found"
+                }),
+            )
+            .await;
+        poll_until(&mut panel, |p| {
+            matches!(
+                &p.one_time.mode,
+                Some(Mode::Edit(d)) if d.bodies_ready && !d.load_failed && d.objective.text == full_obj && d.notes.text.is_empty()
+            )
+        })
+        .await;
+
+        // 4. Hiding panel while edit bodies load cancels cleanly and flags reload without sticking.
+        panel.fixture_set_visible(true);
+        panel.open_edit_mission("msn_safe");
+        let cancelled_req = http.accept().await;
+        panel.show(false);
+        assert!(matches!(
+            &panel.one_time.mode,
+            Some(Mode::Edit(d)) if !d.loading_bodies && !d.bodies_ready && d.needs_reload
+        ));
+        drop(cancelled_req);
+    });
 }

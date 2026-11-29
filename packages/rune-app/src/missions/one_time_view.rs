@@ -73,23 +73,26 @@ fn create_view<S: 'static>(
     .key("mission-one-time-close");
 
     let obj_owner = owner.clone();
-    let objective_field = layout::textarea(&draft.objective)
-        .label(t("missions.create.objective"))
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = obj_owner.get(state);
-            panel
-                .and_then(|p| match &mut p.one_time.mode {
-                    Some(Mode::Create(d)) => Some(&mut d.objective),
-                    _ => None,
-                })
-                .unwrap_or(fallback)
-        })
-        .build(&field_kit(dark))
-        .key("mission-one-time-objective");
+    let objective_field =
+        mtheme::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
+            .label(t("missions.create.objective"))
+            .disabled(locked)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = obj_owner.get(state);
+                panel
+                    .and_then(|p| match &mut p.one_time.mode {
+                        Some(Mode::Create(d)) => Some(&mut d.objective),
+                        _ => None,
+                    })
+                    .unwrap_or(fallback)
+            })
+            .build(&field_kit(dark))
+            .key("mission-one-time-objective");
 
     let title_owner = owner.clone();
-    let title_field = layout::hinted_field(&draft.title, t("missions.create.title"))
+    let title_field = layout::field(&draft.title)
         .label(t("missions.create.title"))
+        .disabled(locked)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = title_owner.get(state);
             panel
@@ -105,6 +108,7 @@ fn create_view<S: 'static>(
     let notes_owner = owner.clone();
     let notes_field = layout::textarea(&draft.notes)
         .label(t("missions.control.notes"))
+        .disabled(locked)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = notes_owner.get(state);
             panel
@@ -504,7 +508,7 @@ fn edit_view<S: 'static>(
 ) -> El {
     let ctrl = &ui.one_time;
     let busy = ctrl.busy;
-    let locked = busy || draft.loading_bodies;
+    let locked = busy || !draft.bodies_ready || draft.loading_bodies || draft.load_failed;
     let dark = layout::dark();
 
     let close_owner = owner.clone();
@@ -525,23 +529,26 @@ fn edit_view<S: 'static>(
     .key("mission-one-time-close");
 
     let obj_owner = owner.clone();
-    let objective_field = layout::textarea(&draft.objective)
-        .label(t("missions.create.objective"))
-        .on_edit(move |state: &mut S| {
-            let (panel, fallback) = obj_owner.get(state);
-            panel
-                .and_then(|p| match &mut p.one_time.mode {
-                    Some(Mode::Edit(d)) => Some(&mut d.objective),
-                    _ => None,
-                })
-                .unwrap_or(fallback)
-        })
-        .build(&field_kit(dark))
-        .key("mission-one-time-objective");
+    let objective_field =
+        mtheme::hinted_textarea(&draft.objective, t("missions.create.objectivePlaceholder"))
+            .label(t("missions.create.objective"))
+            .disabled(locked)
+            .on_edit(move |state: &mut S| {
+                let (panel, fallback) = obj_owner.get(state);
+                panel
+                    .and_then(|p| match &mut p.one_time.mode {
+                        Some(Mode::Edit(d)) => Some(&mut d.objective),
+                        _ => None,
+                    })
+                    .unwrap_or(fallback)
+            })
+            .build(&field_kit(dark))
+            .key("mission-one-time-objective");
 
     let notes_owner = owner.clone();
     let notes_field = layout::textarea(&draft.notes)
         .label(t("missions.control.notes"))
+        .disabled(locked)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = notes_owner.get(state);
             panel
@@ -578,11 +585,12 @@ fn edit_view<S: 'static>(
     if draft.loading_bodies {
         body = body.child(theme::note(t("missions.control.reader.loading"), "status"));
     } else if draft.load_failed {
-        body = body.child(mtheme::callout(
-            t("missions.control.reader.unavailable"),
-            CalloutTone::Warning,
-            "alert",
-        ));
+        let msg_key = if draft.load_changed {
+            "missions.control.reader.changed"
+        } else {
+            "missions.control.reader.unavailable"
+        };
+        body = body.child(mtheme::callout(t(msg_key), CalloutTone::Warning, "alert"));
     }
 
     body = body
@@ -603,14 +611,32 @@ fn edit_view<S: 'static>(
         body = body.child(mtheme::callout(t(note_key), CalloutTone::Info, "status"));
     }
 
+    let mut footer = layout::action_row();
+    if (draft.load_failed || draft.conflict) && !draft.loading_bodies {
+        let retry_owner = owner.clone();
+        footer = footer.child(
+            theme::button(
+                t("missionsPanel.reader.retry"),
+                Flat,
+                busy,
+                move |state: &mut S, tx| {
+                    if let Some(panel) = retry_owner.get(state).0 {
+                        panel.reload_edit_mission();
+                        tx.instant();
+                    }
+                },
+            )
+            .key("mission-one-time-edit-retry"),
+        );
+    }
     let submit_owner = owner.clone();
     let cancel_owner = owner;
-    let footer = layout::action_row()
+    footer = footer
         .child(
             theme::button(
                 t("missions.control.save"),
                 Submit,
-                locked || draft.objective.text.trim().is_empty(),
+                locked || draft.conflict || draft.objective.text.trim().is_empty(),
                 move |state: &mut S, tx| {
                     if let Some(panel) = submit_owner.get(state).0 {
                         panel.submit_one_time();
@@ -645,7 +671,8 @@ fn edit_view<S: 'static>(
 fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Scoped<S>) -> El {
     let ctrl = &ui.one_time;
     let busy = ctrl.busy;
-    let checkbox_locked = busy || draft.attempted;
+    let waiting_prefs = ctrl.prefs_loading && !draft.attempted;
+    let checkbox_locked = busy || draft.attempted || waiting_prefs;
     let delete_label = t("missions.preferences.deleteSessions");
 
     let check_owner = owner.clone();
@@ -657,6 +684,7 @@ fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Scoped<S>) ->
             if let Some(panel) = check_owner.get(state).0
                 && let Some(Mode::Delete(d)) = &mut panel.one_time.mode
                 && !d.attempted
+                && !panel.one_time.prefs_loading
             {
                 d.delete_managed_sessions = !d.delete_managed_sessions;
             }
@@ -675,6 +703,9 @@ fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Scoped<S>) ->
                 .wrap_anywhere(),
         );
 
+    if waiting_prefs {
+        card = card.child(theme::note(t("missions.control.form.loading"), "status"));
+    }
     if let Some(err_key) = ctrl.error {
         card = card.child(
             mtheme::callout(t(err_key), CalloutTone::Danger, "alert").key("mission-delete-error"),
@@ -693,7 +724,7 @@ fn delete_view<S: 'static>(ui: &Panel, draft: &DeleteDraft, owner: Scoped<S>) ->
                     &mtheme::TRASH,
                     t("missions.control.delete"),
                     ActionTone::Danger,
-                    busy,
+                    busy || waiting_prefs,
                     false,
                     move |state: &mut S, tx| {
                         if let Some(panel) = confirm_owner.get(state).0 {

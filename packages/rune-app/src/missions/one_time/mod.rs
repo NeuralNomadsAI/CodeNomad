@@ -7,11 +7,12 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     missions::{
-        Cleanup, ContentOutcome, ContentSelector, CreateMissionOutcome, CreateMissionRequest,
-        CreatedMission, CreationReceipt, DeleteMissionOutcome, DeleteMissionRequest,
-        ExecutionProfile, LifecycleAction, LifecycleRequest, MISSION_NOTES_MAX,
-        MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MissionPreferencesSnapshot, ModelRef, Profiles,
-        TaskMode, Template, UpdateMissionOutcome, UpdateMissionRequest, request_id,
+        Cleanup, ContentOutcome, ContentRefusal, ContentSelector, CreateMissionOutcome,
+        CreateMissionRequest, CreatedMission, CreationReceipt, DeleteMissionOutcome,
+        DeleteMissionRequest, ExecutionProfile, LifecycleAction, LifecycleRequest,
+        MISSION_NOTES_MAX, MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MissionPreferencesSnapshot,
+        ModelRef, Profiles, TaskMode, Template, UpdateMissionOutcome, UpdateMissionRequest,
+        request_id,
     },
     settings::missions::{
         MissionCatalog, MissionExecution, MissionModelRef, MissionProfiles, MissionTaskMode,
@@ -57,7 +58,7 @@ impl CreateDraft {
             profiles_custom: false,
             task_mode_custom: false,
             profiles_open: false,
-            start_on_creation: true,
+            start_on_creation: false,
             coordinator_goal: false,
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
@@ -199,6 +200,7 @@ impl CreateDraft {
 }
 
 pub(super) struct EditDraft {
+    pub(super) project_id: String,
     pub(super) mission_id: String,
     pub(super) title: String,
     pub(super) expected_revision: u64,
@@ -206,8 +208,15 @@ pub(super) struct EditDraft {
     pub(super) task_mode: TaskMode,
     pub(super) objective: TextEdit,
     pub(super) notes: TextEdit,
+    pub(super) fetch_objective: bool,
+    pub(super) fetch_notes: bool,
+    pub(super) notes_allow_not_found: bool,
+    pub(super) bodies_ready: bool,
     pub(super) loading_bodies: bool,
     pub(super) load_failed: bool,
+    pub(super) load_changed: bool,
+    pub(super) needs_reload: bool,
+    pub(super) conflict: bool,
     pub(super) request_id: String,
     pub(super) last_payload: Option<String>,
     pub(super) validation_error: Option<&'static str>,
@@ -278,14 +287,19 @@ pub(super) enum PollEffect {
     RefreshDirectory,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReadFieldError {
+    Failed,
+    Changed,
+    AuthExpired,
+}
+
 enum Event {
     PrefsLoaded(Result<MissionPreferencesSnapshot, ()>),
     CatalogLoaded(Result<MissionCatalog, ()>),
     EditBodiesLoaded {
         mission_id: String,
-        objective: Option<String>,
-        notes: Option<String>,
-        failed: bool,
+        result: Result<(Option<String>, Option<String>), ReadFieldError>,
     },
     CreateDone {
         serial: u64,
@@ -324,6 +338,7 @@ pub(super) struct OneTimeController {
     pub(super) catalog_failed: bool,
     pub(super) prefs: MissionPreferencesSnapshot,
     pub(super) prefs_loaded: bool,
+    pub(super) prefs_loading: bool,
     active_mutation: Option<u64>,
     read_cancel: Option<CancelToken>,
     catalog_cancel: Option<CancelToken>,
@@ -347,6 +362,7 @@ impl Default for OneTimeController {
             catalog_failed: false,
             prefs: MissionPreferencesSnapshot::default(),
             prefs_loaded: false,
+            prefs_loading: false,
             active_mutation: None,
             read_cancel: None,
             catalog_cancel: None,
@@ -376,6 +392,12 @@ impl OneTimeController {
     pub(super) fn cancel_reads(&mut self) {
         if let Some(cancel) = self.read_cancel.take() {
             cancel.cancel();
+            if let Some(Mode::Edit(draft)) = &mut self.mode
+                && draft.loading_bodies
+            {
+                draft.loading_bodies = false;
+                draft.needs_reload = true;
+            }
         }
         if let Some(cancel) = self.catalog_cancel.take() {
             cancel.cancel();
@@ -383,6 +405,65 @@ impl OneTimeController {
         }
         if let Some(cancel) = self.prefs_cancel.take() {
             cancel.cancel();
+            self.prefs_loading = false;
+        }
+    }
+
+    pub(super) fn resume_reads(
+        &mut self,
+        backend: &Backend,
+        reads: &Reads,
+        wake: &Wake,
+        project_hint: Option<&str>,
+    ) {
+        if self.mode.is_none() {
+            return;
+        }
+        if !self.prefs_loaded && !self.prefs_loading {
+            self.load_prefs(backend, reads, wake);
+        }
+        match &mut self.mode {
+            Some(Mode::Create(draft)) => {
+                if draft.profiles_open
+                    && self.catalog.is_none()
+                    && !self.catalog_loading
+                    && !self.catalog_failed
+                {
+                    self.ensure_catalog(backend, reads, wake);
+                }
+            }
+            Some(Mode::Edit(draft)) => {
+                if !draft.bodies_ready && !draft.loading_bodies && draft.needs_reload {
+                    if draft.project_id.is_empty()
+                        && let Some(hint) = project_hint
+                        && !hint.is_empty()
+                    {
+                        draft.project_id = hint.to_owned();
+                    }
+                    if !draft.project_id.is_empty() {
+                        draft.needs_reload = false;
+                        draft.loading_bodies = true;
+                        draft.load_failed = false;
+                        draft.load_changed = false;
+                        let project = draft.project_id.clone();
+                        let mid = draft.mission_id.clone();
+                        let fetch_obj = draft.fetch_objective;
+                        let fetch_notes = draft.fetch_notes;
+                        let allow_nf = draft.notes_allow_not_found;
+                        self.load_edit_bodies(
+                            backend,
+                            reads,
+                            wake,
+                            &project,
+                            &mid,
+                            fetch_obj,
+                            fetch_notes,
+                            allow_nf,
+                        );
+                    }
+                }
+            }
+            Some(Mode::Delete(_)) | None => {}
         }
     }
 
@@ -391,6 +472,7 @@ impl OneTimeController {
         self.catalog = None;
         self.catalog_failed = false;
         self.prefs_loaded = false;
+        self.prefs_loading = false;
     }
 
     pub(super) fn close(&mut self) {
@@ -428,9 +510,9 @@ impl OneTimeController {
         revision: u64,
         template: Template,
         task_mode: TaskMode,
-        excerpt: &str,
-        has_objective_body: bool,
-        has_notes_body: bool,
+        fetch_objective: bool,
+        fetch_notes: bool,
+        notes_allow_not_found: bool,
     ) {
         if self.busy {
             return;
@@ -438,17 +520,28 @@ impl OneTimeController {
         self.cancel_reads();
         self.error = None;
         self.status_note = None;
-        let loading_bodies = has_objective_body || has_notes_body;
+        let needs_fetch = fetch_objective || fetch_notes;
+        let missing_project = needs_fetch && project_id.is_empty();
+        let loading_bodies = needs_fetch && !missing_project;
+        let bodies_ready = !needs_fetch;
         let draft = EditDraft {
+            project_id: project_id.to_owned(),
             mission_id: mission_id.to_owned(),
             title: title.to_owned(),
             expected_revision: revision,
             template,
             task_mode,
-            objective: TextEdit::new(excerpt),
+            objective: TextEdit::new(""),
             notes: TextEdit::new(""),
+            fetch_objective,
+            fetch_notes,
+            notes_allow_not_found,
+            bodies_ready,
             loading_bodies,
-            load_failed: false,
+            load_failed: missing_project,
+            load_changed: false,
+            needs_reload: false,
+            conflict: false,
             request_id: request_id().unwrap_or_else(|_| "req-edit".into()),
             last_payload: None,
             validation_error: None,
@@ -461,10 +554,74 @@ impl OneTimeController {
                 wake,
                 project_id,
                 mission_id,
-                has_objective_body,
-                has_notes_body,
+                fetch_objective,
+                fetch_notes,
+                notes_allow_not_found,
             );
         }
+    }
+
+    pub(super) fn retry_edit_bodies(
+        &mut self,
+        backend: &Backend,
+        reads: &Reads,
+        wake: &Wake,
+        project_hint: Option<&str>,
+        revision_hint: Option<u64>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(Mode::Edit(draft)) = &mut self.mode else {
+            return;
+        };
+        if draft.loading_bodies {
+            return;
+        }
+        if let Some(hint) = project_hint
+            && !hint.is_empty()
+        {
+            draft.project_id = hint.to_owned();
+        }
+        if let Some(rev) = revision_hint
+            && rev > draft.expected_revision
+        {
+            draft.expected_revision = rev;
+            draft.last_payload = None;
+            if let Ok(fresh) = request_id() {
+                draft.request_id = fresh;
+            }
+        }
+        if draft.project_id.is_empty() {
+            draft.bodies_ready = false;
+            draft.load_failed = true;
+            return;
+        }
+        let project = draft.project_id.clone();
+        let mid = draft.mission_id.clone();
+        let fetch_obj = true;
+        let fetch_notes = true;
+        let allow_nf = true;
+        draft.fetch_objective = fetch_obj;
+        draft.fetch_notes = fetch_notes;
+        draft.notes_allow_not_found = allow_nf;
+        draft.bodies_ready = false;
+        draft.loading_bodies = true;
+        draft.load_failed = false;
+        draft.load_changed = false;
+        draft.needs_reload = false;
+        draft.conflict = false;
+        self.error = None;
+        self.load_edit_bodies(
+            backend,
+            reads,
+            wake,
+            &project,
+            &mid,
+            fetch_obj,
+            fetch_notes,
+            allow_nf,
+        );
     }
 
     pub(super) fn open_delete(
@@ -525,16 +682,16 @@ impl OneTimeController {
         });
     }
 
-    fn load_prefs(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
+    fn load_prefs(&mut self, backend: &Backend, _reads: &Reads, wake: &Wake) {
+        self.prefs_loading = true;
         let (cancel, signal) = CancelToken::new();
         self.prefs_cancel = Some(cancel);
         let backend = backend.clone();
-        let reads = reads.clone();
         let out = self.out.clone();
         let wake = wake.clone();
         platform::spawn(async move {
             let result = signal
-                .with_background(&reads, async {
+                .run(async {
                     backend
                         .read_mission_preferences_snapshot()
                         .await
@@ -560,6 +717,7 @@ impl OneTimeController {
         mission_id: &str,
         fetch_objective: bool,
         fetch_notes: bool,
+        notes_allow_not_found: bool,
     ) {
         let (cancel, signal) = CancelToken::new();
         self.read_cancel = Some(cancel);
@@ -572,28 +730,34 @@ impl OneTimeController {
             let outcome = signal
                 .run(async {
                     let objective = if fetch_objective {
-                        read_whole_field(&backend, &project, &mid, "objective").await
+                        Some(read_whole_field(&backend, &project, &mid, "objective", false).await?)
                     } else {
-                        Ok(None)
+                        None
                     };
                     let notes = if fetch_notes {
-                        read_whole_field(&backend, &project, &mid, "notes").await
+                        Some(
+                            read_whole_field(
+                                &backend,
+                                &project,
+                                &mid,
+                                "notes",
+                                notes_allow_not_found,
+                            )
+                            .await?,
+                        )
                     } else {
-                        Ok(None)
+                        None
                     };
-                    (objective, notes)
+                    Ok((objective, notes))
                 })
                 .await;
-            if let Some((objective, notes)) = outcome
+            if let Some(result) = outcome
                 && !signal.is_cancelled()
             {
-                let failed = objective.is_err() || notes.is_err();
                 let _ = out
                     .send(Event::EditBodiesLoaded {
                         mission_id: mid,
-                        objective: objective.ok().flatten(),
-                        notes: notes.ok().flatten(),
-                        failed,
+                        result,
                     })
                     .await;
                 wake();
@@ -655,7 +819,7 @@ impl OneTimeController {
                 });
             }
             Some(Mode::Edit(draft)) => {
-                if draft.loading_bodies {
+                if !draft.bodies_ready || draft.loading_bodies || draft.load_failed {
                     return;
                 }
                 draft.validation_error = None;
@@ -685,6 +849,9 @@ impl OneTimeController {
                 });
             }
             Some(Mode::Delete(draft)) => {
+                if self.prefs_loading && !draft.attempted {
+                    return;
+                }
                 draft.attempted = true;
                 let request = DeleteMissionRequest {
                     request_id: draft.request_id.clone(),
@@ -742,7 +909,7 @@ impl OneTimeController {
             let outcome = backend
                 .mission_creation_receipt(&req_id)
                 .await
-                .unwrap_or(CreationReceipt::Uncertain);
+                .unwrap_or(CreationReceipt::Unknown);
             let _ = out.send(Event::ReceiptDone { serial, outcome }).await;
             wake();
         });
@@ -787,6 +954,8 @@ impl OneTimeController {
             match ev {
                 Event::PrefsLoaded(result) => {
                     self.prefs_cancel = None;
+                    self.prefs_loading = false;
+                    changed = true;
                     if let Ok(prefs) = result {
                         self.prefs = prefs;
                         self.prefs_loaded = true;
@@ -808,7 +977,6 @@ impl OneTimeController {
                             }
                             _ => {}
                         }
-                        changed = true;
                     }
                 }
                 Event::CatalogLoaded(result) => {
@@ -825,23 +993,41 @@ impl OneTimeController {
                     }
                     changed = true;
                 }
-                Event::EditBodiesLoaded {
-                    mission_id,
-                    objective,
-                    notes,
-                    failed,
-                } => {
+                Event::EditBodiesLoaded { mission_id, result } => {
                     self.read_cancel = None;
                     if let Some(Mode::Edit(draft)) = &mut self.mode
                         && draft.mission_id == mission_id
                     {
                         draft.loading_bodies = false;
-                        draft.load_failed = failed;
-                        if let Some(obj) = objective {
-                            draft.objective = TextEdit::new(&obj);
-                        }
-                        if let Some(n) = notes {
-                            draft.notes = TextEdit::new(&n);
+                        draft.needs_reload = false;
+                        match result {
+                            Ok((objective, notes)) => {
+                                if let Some(obj) = objective {
+                                    draft.objective = TextEdit::new(&obj);
+                                }
+                                if let Some(n) = notes {
+                                    draft.notes = TextEdit::new(&n);
+                                }
+                                draft.bodies_ready = true;
+                                draft.load_failed = false;
+                                draft.load_changed = false;
+                            }
+                            Err(ReadFieldError::AuthExpired) => {
+                                self.auth_expired = Some(backend.clone());
+                                draft.bodies_ready = false;
+                                draft.load_failed = true;
+                                draft.load_changed = false;
+                            }
+                            Err(ReadFieldError::Changed) => {
+                                draft.bodies_ready = false;
+                                draft.load_failed = true;
+                                draft.load_changed = true;
+                            }
+                            Err(ReadFieldError::Failed) => {
+                                draft.bodies_ready = false;
+                                draft.load_failed = true;
+                                draft.load_changed = false;
+                            }
                         }
                         changed = true;
                     }
@@ -893,19 +1079,20 @@ impl OneTimeController {
                             self.error = None;
                             effect = PollEffect::Created(created.id);
                         }
-                        CreationReceipt::Missing => {
+                        CreationReceipt::Rejected => {
                             if let Some(Mode::Create(draft)) = &mut self.mode {
                                 draft.uncertain_request = None;
+                                draft.last_payload = None;
+                                if let Ok(fresh) = request_id() {
+                                    draft.request_id = fresh;
+                                }
                             }
-                            self.error = None;
-                        }
-                        CreationReceipt::Pending => {
-                            self.status_note = Some("missions.control.mutation.pending");
+                            self.error = Some("missions.control.mutation.error");
                         }
                         CreationReceipt::AuthExpired => {
                             self.auth_expired = Some(backend.clone());
                         }
-                        CreationReceipt::Uncertain => {
+                        CreationReceipt::Unknown => {
                             self.error = Some("missions.control.run.error");
                         }
                     }
@@ -925,7 +1112,11 @@ impl OneTimeController {
                             effect = PollEffect::Updated;
                         }
                         UpdateMissionOutcome::Conflict => {
+                            if let Some(Mode::Edit(draft)) = &mut self.mode {
+                                draft.conflict = true;
+                            }
                             self.error = Some("missions.control.mutation.conflict");
+                            effect = PollEffect::RefreshDirectory;
                         }
                         UpdateMissionOutcome::RequestConflict => {
                             self.error = Some("missions.control.mutation.requestConflict");
@@ -1003,12 +1194,14 @@ async fn read_whole_field(
     project: &str,
     mission: &str,
     field: &str,
-) -> Result<Option<String>, ()> {
+    allow_not_found: bool,
+) -> Result<String, ReadFieldError> {
+    const MAX_SLICES: usize = 64;
     let selector = ContentSelector::mission(field);
     let mut offset = 0u64;
     let mut expected_digest: Option<String> = None;
     let mut out = String::new();
-    for _ in 0..8 {
+    for _ in 0..MAX_SLICES {
         match backend
             .mission_content(
                 project,
@@ -1026,14 +1219,23 @@ async fn read_whole_field(
                 out.push_str(&slice.text);
                 match slice.next {
                     Some(next) if next > offset => offset = next,
-                    _ => return Ok(Some(out)),
+                    Some(_) => return Err(ReadFieldError::Failed),
+                    None => return Ok(out),
                 }
             }
-            Ok(ContentOutcome::Refused { .. }) => return Ok(None),
-            Ok(ContentOutcome::AuthExpired) | Err(_) => return Err(()),
+            Ok(ContentOutcome::Refused {
+                refusal: ContentRefusal::ContentNotFound,
+                ..
+            }) if allow_not_found && offset == 0 => return Ok(String::new()),
+            Ok(ContentOutcome::Refused {
+                refusal: ContentRefusal::ContentChanged,
+                ..
+            }) => return Err(ReadFieldError::Changed),
+            Ok(ContentOutcome::Refused { .. }) | Err(_) => return Err(ReadFieldError::Failed),
+            Ok(ContentOutcome::AuthExpired) => return Err(ReadFieldError::AuthExpired),
         }
     }
-    Ok(Some(out))
+    Err(ReadFieldError::Failed)
 }
 
 fn create_error_key(code: Option<&str>) -> &'static str {

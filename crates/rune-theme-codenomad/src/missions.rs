@@ -10,7 +10,7 @@ pub use crate::shell::icons::{CONVERSATION, PENCIL};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use editor::{
     compare_verdict_card, delete_confirm_card, editor_body, editor_card, editor_field_label,
-    playbook_chip, playbook_role_row, playbook_section,
+    hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
 };
 pub use icons::{
     ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK_CIRCLE, CIRCLE_DOT, COMPASS, FILE_TEXT, FLAG,

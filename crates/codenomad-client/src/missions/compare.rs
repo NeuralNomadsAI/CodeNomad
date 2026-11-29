@@ -124,7 +124,11 @@ impl CompareArtifact {
     }
 }
 
-pub fn compare_model_names(profiles: Option<&Profiles>) -> [String; 2] {
+pub fn compare_model_names(
+    profiles: Option<&Profiles>,
+    fallback_a: &str,
+    fallback_b: &str,
+) -> [String; 2] {
     let name_for = |role: &str, fallback: &str| {
         profiles
             .and_then(|p| p.roles.as_ref())
@@ -136,7 +140,10 @@ pub fn compare_model_names(profiles: Option<&Profiles>) -> [String; 2] {
             })
             .unwrap_or_else(|| fallback.to_owned())
     };
-    [name_for("model-a", "A"), name_for("model-b", "B")]
+    [
+        name_for("model-a", fallback_a),
+        name_for("model-b", fallback_b),
+    ]
 }
 
 fn format_score(score: f64) -> String {
@@ -228,11 +235,15 @@ mod tests {
             ])),
         };
         assert_eq!(
-            compare_model_names(Some(&profiles)),
+            compare_model_names(Some(&profiles), "Model A", "Model B"),
             [
                 "anthropic/claude-opus (high)".to_owned(),
                 "openai/gpt-5".to_owned()
             ]
+        );
+        assert_eq!(
+            compare_model_names(None, "Model A", "Model B"),
+            ["Model A".to_owned(), "Model B".to_owned()]
         );
     }
 

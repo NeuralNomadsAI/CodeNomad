@@ -282,6 +282,11 @@ impl Panel {
     }
 
     #[cfg(test)]
+    pub(super) fn fixture_set_visible(&mut self, visible: bool) {
+        self.visible = visible;
+    }
+
+    #[cfg(test)]
     pub(crate) fn fixture_ready_with_lookup(
         &mut self,
         header: codenomad_client::missions::MapHeader,
@@ -346,6 +351,12 @@ impl Panel {
         self.visible = show;
         if show {
             self.refresh();
+            self.one_time.resume_reads(
+                &self.backend,
+                &self.reads,
+                &self.wake,
+                self.project.as_deref(),
+            );
         } else {
             self.mark_panel_flights(!self.reader.is_open(), true, false);
             if !self.reader.is_open() {
@@ -438,13 +449,13 @@ impl Panel {
         let task_mode = snap_root
             .and_then(|r| r.task_mode())
             .unwrap_or(codenomad_client::missions::TaskMode::Native);
-        let excerpt = snap_root
-            .map(|r| r.excerpt.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(summary.objective.as_str())
-            .to_owned();
-        let has_obj = snap_root.is_none_or(|r| r.body("objective").is_some());
-        let has_notes = snap_root.is_none_or(|r| r.body("notes").is_some_and(|b| b.characters > 0));
+        let fetch_obj = snap_root
+            .and_then(|r| r.body("objective"))
+            .is_none_or(|b| b.characters > 0);
+        let notes_known_empty =
+            snap_root.is_some_and(|r| r.body("notes").is_none_or(|b| b.characters == 0));
+        let fetch_notes = !notes_known_empty;
+        let notes_allow_not_found = snap_root.is_none();
         let project = self
             .project
             .clone()
@@ -460,10 +471,39 @@ impl Panel {
             revision,
             template,
             task_mode,
-            &excerpt,
-            has_obj && !project.is_empty(),
-            has_notes && !project.is_empty(),
+            fetch_obj,
+            fetch_notes,
+            notes_allow_not_found,
         );
+        (self.wake)();
+    }
+
+    pub(super) fn reload_edit_mission(&mut self) {
+        let mission_id = match &self.one_time.mode {
+            Some(super::one_time::Mode::Edit(draft)) => draft.mission_id.clone(),
+            _ => return,
+        };
+        let revision = self
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|s| s.header.root.id == mission_id)
+            .map(|s| s.header.root.revision)
+            .or_else(|| {
+                self.summaries
+                    .iter()
+                    .find(|row| row.id == mission_id)
+                    .map(|row| row.revision)
+            });
+        let project = self.project.as_deref().or_else(|| {
+            self.detail
+                .snapshot
+                .as_ref()
+                .filter(|s| s.header.root.id == mission_id)
+                .map(|s| s.header.root.project_id())
+        });
+        self.one_time
+            .retry_edit_bodies(&self.backend, &self.reads, &self.wake, project, revision);
         (self.wake)();
     }
 

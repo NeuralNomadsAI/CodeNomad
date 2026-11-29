@@ -107,10 +107,9 @@ pub enum CreateMissionOutcome {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CreationReceipt {
-    Pending,
     Created(CreatedMission),
-    Missing,
-    Uncertain,
+    Rejected,
+    Unknown,
     AuthExpired,
 }
 
@@ -311,20 +310,26 @@ pub(crate) fn settle_create(status: StatusCode, body: &Value) -> CreateMissionOu
     CreateMissionOutcome::Uncertain
 }
 
-pub(crate) fn settle_creation_receipt(status: StatusCode, body: &Value) -> CreationReceipt {
+pub(crate) fn settle_creation_receipt(
+    expected_request_id: &str,
+    status: StatusCode,
+    body: &Value,
+) -> CreationReceipt {
     if status == StatusCode::UNAUTHORIZED {
         return CreationReceipt::AuthExpired;
     }
     if !status.is_success() {
-        return CreationReceipt::Uncertain;
+        return CreationReceipt::Unknown;
+    }
+    if body.get("requestId").and_then(Value::as_str) != Some(expected_request_id) {
+        return CreationReceipt::Unknown;
     }
     match body.get("state").and_then(Value::as_str) {
-        Some("pending") => CreationReceipt::Pending,
         Some("created") => parse_created_mission(body)
             .map(CreationReceipt::Created)
-            .unwrap_or(CreationReceipt::Uncertain),
-        Some("missing") => CreationReceipt::Missing,
-        _ => CreationReceipt::Uncertain,
+            .unwrap_or(CreationReceipt::Unknown),
+        Some("rejected") => CreationReceipt::Rejected,
+        Some("unknown") | _ => CreationReceipt::Unknown,
     }
 }
 
@@ -452,13 +457,13 @@ impl Backend {
         let url = workspace_missions_url(self, &["creation", request_id])?;
         let response = self.client.get(url).timeout(READ_TIMEOUT).send().await;
         let Ok(response) = response else {
-            return Ok(CreationReceipt::Uncertain);
+            return Ok(CreationReceipt::Unknown);
         };
         let status = response.status();
         let body = read_json_limited(response, MAX_RESPONSE_BYTES)
             .await
             .unwrap_or(Value::Null);
-        Ok(settle_creation_receipt(status, &body))
+        Ok(settle_creation_receipt(request_id, status, &body))
     }
 
     pub async fn update_mission(
@@ -652,5 +657,46 @@ mod tests {
         }));
         assert!(prefs.delete_managed_sessions);
         assert!(prefs.defaults_valid);
+
+        assert_eq!(
+            settle_creation_receipt(
+                "req-1",
+                StatusCode::OK,
+                &json!({"requestId": "req-1", "state": "unknown"})
+            ),
+            CreationReceipt::Unknown
+        );
+        assert_eq!(
+            settle_creation_receipt(
+                "req-1",
+                StatusCode::OK,
+                &json!({"requestId": "req-1", "state": "rejected"})
+            ),
+            CreationReceipt::Rejected
+        );
+        assert_eq!(
+            settle_creation_receipt(
+                "req-1",
+                StatusCode::OK,
+                &json!({"requestId": "req-other", "state": "rejected"})
+            ),
+            CreationReceipt::Unknown
+        );
+        assert!(matches!(
+            settle_creation_receipt(
+                "req-1",
+                StatusCode::OK,
+                &json!({
+                    "requestId": "req-1",
+                    "state": "created",
+                    "mission": { "id": "msn_9", "revision": 1 }
+                })
+            ),
+            CreationReceipt::Created(CreatedMission { id, .. }) if id == "msn_9"
+        ));
+        assert_eq!(
+            settle_creation_receipt("req-1", StatusCode::UNAUTHORIZED, &Value::Null),
+            CreationReceipt::AuthExpired
+        );
     }
 }

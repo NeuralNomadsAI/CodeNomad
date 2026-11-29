@@ -1,7 +1,10 @@
 //! Compare mission verdict & criterion scores report renderer,
 //! matching `packages/ui/src/components/mission-comparison-report.tsx`.
 use super::{sections::local_section, view::Scoped};
-use crate::{missions::directory::Panel, strings::t};
+use crate::{
+    missions::{directory::Panel, task_rows::role_label},
+    strings::t,
+};
 use codenomad_client::missions::{CompareArtifact, Profiles, compare_model_names};
 use rune::El;
 use rune_theme_codenomad::{Space, layout::Layout, missions as mtheme};
@@ -13,7 +16,9 @@ pub(super) fn render_compare_artifact<S: 'static>(
     artifact: &CompareArtifact,
     profiles: Option<&Profiles>,
 ) -> El {
-    let models = compare_model_names(profiles);
+    let fallback_a = role_label("model-a");
+    let fallback_b = role_label("model-b");
+    let models = compare_model_names(profiles, &fallback_a, &fallback_b);
     let verdict_card = mtheme::compare_verdict_card(
         t("missions.compare.verdict"),
         t(artifact.verdict.label_key()),
