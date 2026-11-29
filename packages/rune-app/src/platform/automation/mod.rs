@@ -37,6 +37,7 @@ const SNAPSHOT_WAIT_TIMEOUT: Duration = Duration::from_millis(600);
 const FRESH_REDRAW_GRACE: Duration = Duration::from_millis(40);
 const UI_DISPATCH_TIMEOUT: Duration = Duration::from_millis(600);
 const LIVE_ACTION_TIMEOUT: Duration = Duration::from_millis(2_500);
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_DIAGNOSTIC_LOGS: usize = 32;
 const MAX_DIAGNOSTIC_TEXT: usize = 512;
 const TASK_PENDING: u8 = 0;
@@ -703,14 +704,16 @@ impl AutomationBridge {
         if cancelled() || Instant::now() >= expires {
             return Err("Native request expired before execution".to_owned());
         }
-        let _demand = self.hold_inspect_demand();
+        // Screenshot capture reads GPU pixels via `AutomationCompositor` and never reads the
+        // accessibility tree, so do not hold `inspect_demand` (avoids serializing a large tree
+        // on the UI thread before the readback completes).
         let (tx, rx) = mpsc::sync_channel(1);
         self.live_channel.install_screenshot(tx)?;
         if let Err(err) = self.wake_compositor_frame() {
             self.live_channel.clear_pending_screenshot();
             return Err(err);
         }
-        let deadline = expires.min(Instant::now() + LIVE_ACTION_TIMEOUT);
+        let deadline = expires.min(Instant::now() + SCREENSHOT_TIMEOUT);
         let result = wait_live_reply(
             &rx,
             deadline,
@@ -728,6 +731,9 @@ impl AutomationBridge {
     /// request actively demands it; otherwise mark any previously captured tree stale via a
     /// lock-free fast path so normal desktop usage pays zero accessibility serialization cost.
     pub(crate) fn on_frame_drawn(&self, rt: &Runtime<State>) {
+        // Drain screenshot GPU readback first so PNG encoding starts immediately without waiting
+        // on accessibility JSON serialization when another automation call holds inspect demand.
+        self.live_channel.complete_screenshot_readback();
         if self.inspect_demand.load(Ordering::Acquire) > 0 {
             let focused_key = rt.presented_focus_key().map(str::to_owned);
             self.publish_accessibility_frame(&rt.accessibility_json(), focused_key);

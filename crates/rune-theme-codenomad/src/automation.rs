@@ -247,6 +247,30 @@ impl LiveChannel {
         self.live_pending.load(Ordering::Acquire) || self.screenshot_pending.load(Ordering::Acquire)
     }
 
+    /// Complete any armed GPU screenshot readback right after the frame's command buffer has been
+    /// submitted, without waiting on accessibility tree serialization.
+    ///
+    /// Returns after a single atomic load when idle (no mutex lock on normal frames).
+    pub fn complete_screenshot_readback(&self) {
+        if !self.screenshot_pending.load(Ordering::Acquire) {
+            return;
+        }
+        let readback = {
+            let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+            let readback = guard.armed_readback.take();
+            if guard.screenshot_request.is_none() && guard.armed_readback.is_none() {
+                self.screenshot_pending.store(false, Ordering::Release);
+            }
+            if guard.completed_jobs.is_empty() && guard.armed_readback.is_none() {
+                self.settled_pending.store(false, Ordering::Release);
+            }
+            readback
+        };
+        if let Some(readback) = readback {
+            readback.complete();
+        }
+    }
+
     /// Complete any settled jobs and GPU screenshot readback after the post-action frame has been
     /// submitted, presented, and its accessibility tree published.
     ///
@@ -451,7 +475,9 @@ fn arm_frame_screenshot<S: 'static>(
     let format = f.ui.format();
     let format_debug = format!("{format:?}");
     let offscreen = Offscreen::with_format(f.device, width, height, format);
-    f.ui.draw(f.encoder, &offscreen.view, f.rt.clear_color());
+    // Draw the full frame directly into the offscreen target, bypassing any partial-damage
+    // state armed on the swapchain pass if a screenshot request arrived mid-frame.
+    f.ui.draw_timed(f.encoder, &offscreen.view, f.rt.clear_color(), None);
     offscreen.copy(f.encoder);
     let device = f.device.clone();
     Some(ArmedReadback {
@@ -1237,6 +1263,29 @@ mod tests {
             job_rx.try_recv().expect("abort reply"),
             Err("window closed".to_owned())
         );
+
+        // `complete_screenshot_readback` drains an armed screenshot independently of settled
+        // pointer jobs so screenshots never wait behind accessibility tree serialization.
+        let (readback_tx, readback_rx) = mpsc::sync_channel(1);
+        {
+            let mut guard = channel.slot.lock().unwrap();
+            guard.armed_readback = Some(ArmedReadback {
+                width: 1,
+                height: 1,
+                format_debug: "Rgba8Unorm".into(),
+                read_pixels: Box::new(|| vec![0x11, 0x22, 0x33, 0xff]),
+                reply: readback_tx,
+            });
+            channel.screenshot_pending.store(true, Ordering::Release);
+            channel.settled_pending.store(true, Ordering::Release);
+        }
+        channel.complete_screenshot_readback();
+        assert!(!channel.has_live_work());
+        let png = readback_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("screenshot channel")
+            .expect("valid png");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 
     #[test]

@@ -2219,4 +2219,10 @@ fn changes_panel_keyboard_shift_enter_and_escape_manage_bulk_selection() {
 
     let owner = rt.state.git.owner.as_ref().unwrap();
     assert_eq!(owner.changes.action_rows(Section::Unstaged).len(), 1);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .all(|el| el.key.as_deref() != Some("git-bulk-unstaged")),
+        "FG32: clearing bulk selection back to 1 row must hide git-bulk-unstaged"
+    );
 }

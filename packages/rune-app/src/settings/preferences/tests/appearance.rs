@@ -242,3 +242,53 @@ fn failed_contrast_write_cannot_mask_the_next_gesture_even_after_reselecting() {
         }
     });
 }
+
+#[test]
+fn rune_theme_override_switches_effective_dark_in_memory_without_writing_preferences() {
+    assert_eq!(parse_theme_override("light"), Some(false));
+    assert_eq!(parse_theme_override("LIGHT"), Some(false));
+    assert_eq!(parse_theme_override("  Light  "), Some(false));
+    assert_eq!(parse_theme_override("dark"), Some(true));
+    assert_eq!(parse_theme_override("DARK"), Some(true));
+    assert_eq!(parse_theme_override("  Dark\n"), Some(true));
+    assert_eq!(parse_theme_override(""), None);
+    assert_eq!(parse_theme_override("system"), None);
+    assert_eq!(parse_theme_override("auto"), None);
+    assert_eq!(parse_theme_override("sepia"), None);
+
+    let mut prefs = Preferences::default();
+    prefs.state.snapshot = Some(json!({"appearancePreferences": {"mode": "dark"}}));
+    assert_eq!(prefs.mode(), "dark");
+    assert!(prefs.dark_with_override(false, None));
+    assert!(
+        !prefs.dark_with_override(true, parse_theme_override("light")),
+        "RUNE_THEME_OVERRIDE=light must resolve light even when saved mode and OS are dark"
+    );
+    assert!(
+        prefs.dark_with_override(false, parse_theme_override("DARK")),
+        "RUNE_THEME_OVERRIDE=DARK must resolve dark even when OS is light"
+    );
+    assert!(
+        prefs.dark_with_override(false, parse_theme_override("unknown")),
+        "invalid RUNE_THEME_OVERRIDE must fall back to saved mode"
+    );
+
+    prefs.state.snapshot = Some(json!({"appearancePreferences": {"mode": "light"}}));
+    assert!(!prefs.dark_with_override(true, None));
+    assert!(
+        prefs.dark_with_override(false, parse_theme_override("dark")),
+        "RUNE_THEME_OVERRIDE=dark must resolve dark even when saved mode is light"
+    );
+
+    prefs.state.snapshot = Some(json!({"appearancePreferences": {"mode": "system"}}));
+    assert!(prefs.dark_with_override(true, None));
+    assert!(!prefs.dark_with_override(false, None));
+    assert!(!prefs.dark_with_override(true, parse_theme_override("light")));
+    assert!(prefs.dark_with_override(false, parse_theme_override("dark")));
+
+    // Effective override is strictly in-memory: saved mode and pending PATCH state stay untouched.
+    assert_eq!(prefs.mode(), "system");
+    assert_eq!(prefs.mode_display(), "system");
+    assert_eq!(prefs.state.requested(Choice::Mode), None);
+    assert!(!prefs.poll());
+}

@@ -1719,3 +1719,111 @@ fn concurrent_type_actions_serialize_across_two_live_text_inputs() {
         "\"NeverAppears\" did not appear within 250 ms"
     );
 }
+
+#[test]
+fn sh46_live_screenshot_skips_inspect_demand_and_avoids_a11y_serialization() {
+    use std::sync::atomic::AtomicUsize;
+
+    let bridge = Arc::new(AutomationBridge::default());
+    bridge.install_compositor_driver();
+    bridge.mark_ready("win-shot-1".into(), "doc-shot-1".into());
+    let identity = test_identity();
+
+    let saw_zero_demand = Arc::new(AtomicBool::new(false));
+    let saw_live_work = Arc::new(AtomicBool::new(false));
+    let frames_drawn = Arc::new(AtomicUsize::new(0));
+    let saw_zero_worker = saw_zero_demand.clone();
+    let saw_live_worker = saw_live_work.clone();
+    let frames_worker = frames_drawn.clone();
+    let worker_bridge = bridge.clone();
+
+    struct ScreenshotDispatcher {
+        tx: Mutex<Option<mpsc::Sender<UiTask>>>,
+        worker: Mutex<Option<thread::JoinHandle<()>>>,
+    }
+    impl Drop for ScreenshotDispatcher {
+        fn drop(&mut self) {
+            self.tx.lock().unwrap().take();
+            if let Some(worker) = self.worker.lock().unwrap().take() {
+                let _ = worker.join();
+            }
+        }
+    }
+    impl WindowDispatcher for ScreenshotDispatcher {
+        fn dispatch(&self, f: UiTask) -> bool {
+            self.tx
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|tx| tx.send(f).is_ok())
+        }
+    }
+
+    let (tx, rx) = mpsc::channel::<UiTask>();
+    let worker = thread::spawn(move || {
+        let mut rt = Runtime::new(
+            crate::init(),
+            |_s: &crate::State, _| {
+                let mut list = col().full_width().full_height();
+                for i in 0..48 {
+                    list = list.child(text(format!("Subsession {i}")).text_role(TextRole::Body));
+                }
+                list
+            },
+            (320.0, 480.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        while let Ok(task) = rx.recv() {
+            let changed = rt.update_if(task);
+            if changed {
+                if worker_bridge.inspect_demand.load(Ordering::Acquire) == 0 {
+                    saw_zero_worker.store(true, Ordering::Release);
+                }
+                if worker_bridge.live_channel.has_live_work() {
+                    saw_live_worker.store(true, Ordering::Release);
+                }
+                rt.frame(0.0);
+                // Complete the headless frame hook, then release the waiting screenshot call
+                // cleanly (GPU readback PNG completion itself is tested in `rune-theme-codenomad`).
+                worker_bridge.on_frame_drawn(&rt);
+                worker_bridge.live_channel.abort_all("headless-complete");
+                frames_worker.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
+    let dispatcher = Arc::new(ScreenshotDispatcher {
+        tx: Mutex::new(Some(tx)),
+        worker: Mutex::new(Some(worker)),
+    });
+    bridge.set_dispatcher(dispatcher);
+    let before_gen = bridge.frame_generation();
+    let res = bridge.handle_request(
+        "developer.execute",
+        &json!({
+            "runId": "run-test-1",
+            "windowId": "main",
+            "windowInstance": "win-shot-1",
+            "document": "doc-shot-1",
+            "command": { "action": "screenshot" }
+        }),
+        &identity,
+        future(),
+        &never_cancelled,
+    );
+    assert_eq!(res["error"], "headless-complete");
+    assert!(
+        saw_live_work.load(Ordering::Acquire),
+        "SH46 capture_live_screenshot must mark live_channel active before compositor frame"
+    );
+    assert!(
+        saw_zero_demand.load(Ordering::Acquire),
+        "SH46 capture_live_screenshot must not raise inspect_demand"
+    );
+    assert_eq!(
+        bridge.frame_generation(),
+        before_gen,
+        "SH46 on_frame_drawn during screenshot must not serialize accessibility JSON when inspect_demand is 0"
+    );
+    assert_eq!(frames_drawn.load(Ordering::Relaxed), 1);
+}

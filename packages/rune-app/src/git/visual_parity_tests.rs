@@ -339,36 +339,64 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             .iter()
             .find(|el| el.key.as_deref() == Some("git-commit-box"))
             .expect("git-commit-box");
-        let expected_inner_w = commit_box.rect[2] - 16.0;
-        for bulk_key in ["git-bulk-staged", "git-bulk-unstaged"] {
-            let bulk = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some(bulk_key))
-                .unwrap_or_else(|| panic!("missing {bulk_key}"));
+        // FG32: single-file selection in each section must NOT render a big stage/unstage
+        // action bar above the commit input (matching Solid FilesPanel.tsx).
+        for bulk_key in [
+            "git-bulk-staged",
+            "git-bulk-unstaged",
+            "git-stage-action-path",
+            "git-bulk-discard-staged",
+            "git-bulk-discard-unstaged",
+        ] {
             assert!(
-                (bulk.rect[2] - expected_inner_w).abs() <= 2.0,
-                "FG11: {bulk_key} must stand alone across full commit-box inner width ({expected_inner_w}), got {}",
-                bulk.rect[2]
-            );
-            assert_eq!(
-                bulk.fill,
-                kit(dark).c.page,
-                "{bulk_key} must sit on --surface-canvas in dark={dark}"
-            );
-            assert_eq!(
-                bulk.border_color,
-                Some(kit(dark).c.border_base),
-                "{bulk_key} must carry 1px --border-base in dark={dark}"
+                elements
+                    .iter()
+                    .all(|el| el.key.as_deref() != Some(bulk_key)),
+                "FG32: single-row selection must not render {bulk_key} in dark={dark}"
             );
         }
+
+        // Selecting 2+ rows in a section mounts the full-width multi-selection bulk bar
+        // with secondary muted ink and no trailing discard button.
+        rt.update(|s, _| {
+            let owner = s.git.owner.as_mut().unwrap();
+            owner.changes.bulk.insert(changes::Id {
+                section: Section::Unstaged,
+                path: "src/untracked.rs".into(),
+            });
+        });
+        settle(&mut rt);
+        let elements = rt.elements();
+        let expected_inner_w = commit_box.rect[2] - 16.0;
+        let bulk = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("git-bulk-unstaged"))
+            .expect("missing git-bulk-unstaged for multi-selection");
+        assert!(
+            (bulk.rect[2] - expected_inner_w).abs() <= 2.0,
+            "FG11: git-bulk-unstaged must stand alone across full commit-box inner width ({expected_inner_w}), got {}",
+            bulk.rect[2]
+        );
+        assert_eq!(
+            bulk.fill,
+            kit(dark).c.page,
+            "git-bulk-unstaged must sit on --surface-canvas in dark={dark}"
+        );
+        assert_eq!(
+            bulk.border_color,
+            Some(kit(dark).c.border_base),
+            "git-bulk-unstaged must carry 1px --border-base in dark={dark}"
+        );
         assert!(
             elements.iter().all(|el| {
                 !matches!(
                     el.key.as_deref(),
-                    Some("git-bulk-discard-staged" | "git-bulk-discard-unstaged")
+                    Some(
+                        "git-bulk-staged" | "git-bulk-discard-staged" | "git-bulk-discard-unstaged"
+                    )
                 )
             }),
-            "FG11: stage/unstage action bar must not render an extra trailing discard button"
+            "FG32/FG11: single staged row stays hidden and bulk bar has no trailing discard button"
         );
         let secondary_ink = kit(dark).c.text_muted;
         let accent_ink = kit(dark).c.text_accent;
@@ -376,16 +404,9 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             elements.iter().any(|el| {
                 el.key.as_deref() == Some("git-stage-action-verb")
                     && el.text_color == Some(secondary_ink)
-            }),
-            "FG12: stage/unstage verb must use secondary muted ink in dark={dark}"
-        );
-        assert!(
-            elements.iter().any(|el| {
-                el.key.as_deref() == Some("git-stage-action-path")
-                    && el.text_color == Some(secondary_ink)
                     && el.text_color != Some(accent_ink)
             }),
-            "FG12: single-file stage/unstage path must use secondary muted ink (not blue accent) in dark={dark}"
+            "FG12: multi-selection bulk verb must use secondary muted ink in dark={dark}"
         );
 
         let tree = rt.accessibility_json();
