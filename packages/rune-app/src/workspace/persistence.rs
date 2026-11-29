@@ -250,10 +250,11 @@ impl Persistence {
             else {
                 return;
             };
+            let ticket = panel_layout::claim_save_ticket();
             let (out, input) = bounded(1);
             self.saving_panel_widths = Some(input);
             crate::platform::spawn(async move {
-                panel_layout::save_native(&dir, widths);
+                panel_layout::save_native_with_ticket(&dir, widths, ticket);
                 let _ = out.send(widths).await;
                 wake();
             });

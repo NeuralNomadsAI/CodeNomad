@@ -418,7 +418,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             "create-worktree",
             t("instanceShell.worktree.create.fromCurrentBranch"),
             Some(t("instanceShell.worktree.create.description")),
-            "worktree, branch, create, new",
+            t("instanceShell.worktree.create.action"),
             Category::Session,
             None,
             !worktree_dialogs::can_create(s),
@@ -427,25 +427,16 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             "delete-worktree",
             t("instanceShell.worktree.delete.action"),
             Some(t("instanceShell.worktree.delete.description")),
-            "worktree, branch, delete, remove",
+            t("instanceShell.worktree.delete.action"),
             Category::Session,
             None,
             !worktree_dialogs::can_delete(s),
         ));
     }
 
-    // Agent & Model commands
+    // Agent & Model commands (Solid order: Model, Variant, Agent)
     if session_open {
         let can_open_selector = s.agent.as_ref().is_some_and(|a| !a.busy);
-        items.push(static_item(
-            "open-agent-selector",
-            t("commands.openAgentSelector.label"),
-            None,
-            t("commands.openAgentSelector.keywords"),
-            Category::AgentModel,
-            Some("open-agent-selector"),
-            !can_open_selector,
-        ));
         items.push(static_item(
             "open-model-selector",
             t("commands.openModelSelector.label"),
@@ -462,6 +453,15 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("commands.selectModelVariant.keywords"),
             Category::AgentModel,
             Some("focus-variant"),
+            !can_open_selector,
+        ));
+        items.push(static_item(
+            "open-agent-selector",
+            t("commands.openAgentSelector.label"),
+            None,
+            t("commands.openAgentSelector.keywords"),
+            Category::AgentModel,
+            Some("open-agent-selector"),
             !can_open_selector,
         ));
     }
@@ -520,6 +520,17 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
+    if crate::platform::titlebar::available() {
+        items.push(static_item(
+            "toggle-fullscreen",
+            t("window.menu.native.fullScreen"),
+            None,
+            "",
+            Category::System,
+            None,
+            false,
+        ));
+    }
     items.push(static_item(
         "open-help",
         t("commands.openHelp.label"),
@@ -547,17 +558,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
         Some("open-about"),
         false,
     ));
-    if crate::platform::titlebar::available() {
-        items.push(static_item(
-            "toggle-fullscreen",
-            t("window.menu.native.fullScreen"),
-            None,
-            "",
-            Category::System,
-            None,
-            false,
-        ));
-    }
 
     items
 }

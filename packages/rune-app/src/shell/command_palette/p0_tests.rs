@@ -213,7 +213,14 @@ fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dia
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.on_key =
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
-    rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+    rt.poll = Some(|s, now, tx| {
+        let mut changed = crate::shell::poll(s, tx);
+        changed |= strings::with_locale("en", || crate::shell::notifications::poll(s, tx));
+        changed |= strings::with_locale("en", || {
+            crate::shell::notifications::poll_app_notices(s, now, tx)
+        });
+        changed
+    });
     settle(&mut rt);
 
     // Ctrl+Shift+M opens the model/agent/variant picker.
@@ -254,11 +261,12 @@ fn global_hotkeys_and_palette_open_model_agent_variant_selector_and_worktree_dia
 #[test]
 fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     let rev = "a".repeat(64);
-    let preview_body = format!(
-        r#"{{"status":"preview","liveMutation":true,"revision":"{rev}","parts":[{{"index":0,"type":"tool"}},{{"index":1,"type":"reasoning"}}]}}"#
+    let query_body = format!(
+        r#"{{"status":"page","scanned":2,"tools":1,"reasoning":1,"skipped":0,"hits":[],"candidates":[{{"messageID":"msg-2","revision":"{rev}","toolCount":1,"reasoningCount":1}}],"cursor":null}}"#
     );
-    let pruned_body =
-        format!(r#"{{"status":"pruned","messageID":"msg-2","removedCount":2,"revision":"{rev}"}}"#);
+    let pruned_body = format!(
+        r#"{{"results":[{{"messageID":"msg-2","result":{{"status":"pruned","messageID":"msg-2","removedCount":2,"revision":"{rev}"}}}}]}}"#
+    );
     let (base, seen, _handle) = mock_router(
         move |line| {
             if line.contains("/compact ") {
@@ -269,9 +277,9 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
                 ("204 No Content", String::new())
             } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
                 ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
-            } else if line.contains("/session-pruning/preview ") {
-                ("200 OK", preview_body.clone())
-            } else if line.contains("/session-pruning/prune ") {
+            } else if line.contains("/session-history/query ") {
+                ("200 OK", query_body.clone())
+            } else if line.contains("/session-history/prune ") {
                 ("200 OK", pruned_body.clone())
             } else {
                 ("200 OK", r#"{}"#.into())
@@ -285,7 +293,14 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
     rt.on_key =
         Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
-    rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+    rt.poll = Some(|s, now, tx| {
+        let mut changed = crate::shell::poll(s, tx);
+        changed |= strings::with_locale("en", || crate::shell::notifications::poll(s, tx));
+        changed |= strings::with_locale("en", || {
+            crate::shell::notifications::poll_app_notices(s, now, tx)
+        });
+        changed
+    });
     settle(&mut rt);
 
     // 1. Compact
@@ -356,6 +371,76 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
         reqs.iter()
             .any(|r| r.starts_with("DELETE ") && r.contains("/revert "))
     );
-    assert!(reqs.iter().any(|r| r.contains("/session-pruning/preview ")));
-    assert!(reqs.iter().any(|r| r.contains("/session-pruning/prune ")));
+    assert!(reqs.iter().any(|r| r.contains("/session-history/query ")));
+    assert!(reqs.iter().any(|r| r.contains("/session-history/prune ")));
+}
+
+#[test]
+fn prune_scan_error_surfaces_failure_instead_of_empty() {
+    let (base, _seen, _handle) = mock_router(
+        |line| {
+            if line.contains("/session-history/query ") {
+                ("500 Internal Server Error", r#"{"error":"boom"}"#.into())
+            } else {
+                ("200 OK", r#"{}"#.into())
+            }
+        },
+        8,
+    );
+    let mut s = active_session_state(&base);
+    let notif_backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+    crate::settings::notification_fixture_for(
+        &s,
+        notif_backend,
+        serde_json::json!({"settings": {
+            "notificationRouting": {"settings": {"screen": true, "history": true, "system": false}}
+        }}),
+    );
+    crate::settings::fixture_appearance(&mut s, "codenomad-light", "codenomad-dark", "auto");
+    s.workspace = None;
+    let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    rt.poll = Some(|s, now, tx| {
+        let mut changed = crate::shell::poll(s, tx);
+        changed |= strings::with_locale("en", || crate::shell::notifications::poll(s, tx));
+        changed |= strings::with_locale("en", || {
+            crate::shell::notifications::poll_app_notices(s, now, tx)
+        });
+        changed
+    });
+    settle(&mut rt);
+
+    rt.update(|s, tx| {
+        strings::with_locale("en", || {
+            run_remove_technical_parts(s, Some("command-palette-toggle".into()), tx);
+        });
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rt.state.command_palette.actions.busy() {
+        assert!(Instant::now() < deadline, "prune scan error timed out");
+        rt.frame(1.0 / 60.0);
+        thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut rt);
+    assert!(!prune_confirm_open(&rt.state));
+    let failed_title = strings::with_locale("en", || {
+        strings::t("commands.removeSessionTechnicalParts.failed.title").to_owned()
+    });
+    let empty_title = strings::with_locale("en", || {
+        strings::t("commands.removeSessionTechnicalParts.empty.title").to_owned()
+    });
+    let elements = rt.elements();
+    let texts: Vec<&str> = elements
+        .iter()
+        .filter_map(|el| el.text.as_deref())
+        .collect();
+    assert!(
+        texts.contains(&failed_title.as_str()),
+        "expected failure toast title {failed_title:?} in rendered elements"
+    );
+    assert!(
+        !texts.contains(&empty_title.as_str()),
+        "must not emit empty toast on 500 error"
+    );
 }

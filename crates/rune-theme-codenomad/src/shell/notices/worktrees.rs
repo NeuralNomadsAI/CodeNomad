@@ -286,6 +286,7 @@ pub fn delete_dialog<S: 'static>(
     description: &str,
     target_summary: &str,
     options: &[WorktreeOption<'_>],
+    can_force: bool,
     force: bool,
     force_label: &str,
     error: Option<DeleteErrorView<'_>>,
@@ -355,6 +356,7 @@ pub fn delete_dialog<S: 'static>(
 
     if options.len() > 1 {
         let mut list = col()
+            .role("listbox")
             .full_width()
             .max_h(140.0)
             .border(1.0, t.color("border-base"))
@@ -403,13 +405,17 @@ pub fn delete_dialog<S: 'static>(
         body = body.child(list);
     }
 
-    let force_checkbox = rune_kit::Checkbox::new(force)
-        .label(force_label)
-        .disabled(submitting)
-        .on_toggle(on_toggle_force)
-        .build(&k)
-        .key(DELETE_FORCE);
-    body = body.child(force_checkbox);
+    if can_force {
+        let force_checkbox = rune_kit::Checkbox::new(force)
+            .label(force_label)
+            .disabled(submitting)
+            .on_toggle(on_toggle_force)
+            .build(&k)
+            .key(DELETE_FORCE);
+        body = body.child(force_checkbox);
+    } else {
+        let _ = (force, force_label, on_toggle_force);
+    }
 
     if let Some(err) = error {
         let copy_raw =

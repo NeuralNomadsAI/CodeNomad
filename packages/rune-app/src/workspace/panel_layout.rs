@@ -5,7 +5,9 @@
 //! width for a side yet, seeds once (read-only) from the newest Solid `client-state.json`.
 use super::{MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
 use rune_theme_codenomad::shell::PANEL_MIN;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use serde_json::{Map, json};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
@@ -42,6 +44,7 @@ fn parse_width_value(value: Option<&Value>, side: usize) -> Option<u16> {
     Some(parsed.round() as u16)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn widths_from_layout_map(layout: &Map<String, Value>) -> [Option<u16>; 2] {
     [
         parse_width_value(layout.get(PANEL_WIDTH_KEYS[0]), 0),
@@ -51,6 +54,7 @@ fn widths_from_layout_map(layout: &Map<String, Value>) -> [Option<u16>; 2] {
 
 /// Extract left/right panel widths from either a v1/layout-only JSON file (`layout.*`) or
 /// a Solid v3 `client-state.json` (`windows[activeWindowId].snapshot.layout.*`).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_panel_widths(bytes: &[u8]) -> [Option<u16>; 2] {
     let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
         return [None; 2];
@@ -88,6 +92,7 @@ pub(crate) fn parse_panel_widths(bytes: &[u8]) -> [Option<u16>; 2] {
     [None; 2]
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn encode_panel_widths(widths: [Option<u16>; 2]) -> Vec<u8> {
     let mut layout = Map::new();
     for (side, key) in PANEL_WIDTH_KEYS.iter().enumerate() {
@@ -146,12 +151,29 @@ fn solid_scopes_root() -> Option<PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn default_solid_client_state_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home) = home {
+        let root = PathBuf::from(home).join(".codenomad").join("client-state");
+        paths.push(root.join("v3").join("client-state.json"));
+        paths.push(root.join("v2").join("client-state.json"));
+    }
+    paths
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn read_solid_panel_widths_in(scopes_root: &Path) -> [Option<u16>; 2] {
     let Ok(entries) = fs::read_dir(scopes_root) else {
         return [None; 2];
     };
     let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with("trial-") || name_str.starts_with("compare-") {
+            continue;
+        }
         let path = entry.path().join("client-state").join("client-state.json");
         if let Ok(meta) = fs::symlink_metadata(&path)
             && meta.is_file()
@@ -195,32 +217,56 @@ pub(crate) fn load_native_with_fallback(
     let own = read_bounded(&directory.join(PANEL_LAYOUT_FILE), MAX_LAYOUT_BYTES)
         .map(|bytes| parse_panel_widths(&bytes))
         .unwrap_or([None; 2]);
-    let merged = merge_widths(own, snapshot_fallback);
+    let mut merged = merge_widths(own, snapshot_fallback);
     if merged[0].is_some() && merged[1].is_some() {
         return merged;
     }
-    if allow_solid_seed()
-        && let Some(scopes_root) = solid_scopes_root()
-    {
-        return merge_widths(merged, read_solid_panel_widths_in(&scopes_root));
+    if allow_solid_seed() {
+        if let Some(scopes_root) = solid_scopes_root() {
+            merged = merge_widths(merged, read_solid_panel_widths_in(&scopes_root));
+        }
+        if merged[0].is_none() || merged[1].is_none() {
+            for path in default_solid_client_state_paths() {
+                if let Some(bytes) = read_bounded(&path, MAX_SOLID_CLIENT_STATE_BYTES) {
+                    merged = merge_widths(merged, parse_panel_widths(&bytes));
+                    if merged[0].is_some() && merged[1].is_some() {
+                        break;
+                    }
+                }
+            }
+        }
     }
     merged
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn claim_save_ticket() -> u64 {
+    SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_native(directory: &Path, widths: [Option<u16>; 2]) {
+    let ticket = claim_save_ticket();
+    save_native_with_ticket(directory, widths, ticket);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_native_with_ticket(directory: &Path, widths: [Option<u16>; 2], ticket: u64) {
     let bytes = encode_panel_widths(widths);
     if bytes.is_empty() || bytes.len() > MAX_LAYOUT_BYTES {
         return;
     }
     let _ = fs::create_dir_all(directory);
-    let seq = SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = directory.join(format!(
-        "{PANEL_LAYOUT_FILE}.{}.{seq}.tmp",
+        "{PANEL_LAYOUT_FILE}.{}.{ticket}.tmp",
         std::process::id()
     ));
     let dst = directory.join(PANEL_LAYOUT_FILE);
-    if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &dst).is_err() {
+    if fs::write(&tmp, &bytes).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return;
+    }
+    if SAVE_SEQ.load(Ordering::Acquire) != ticket || fs::rename(&tmp, &dst).is_err() {
         let _ = fs::remove_file(&tmp);
     }
 }

@@ -649,9 +649,13 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
                             workspace_id: workspace_id.clone(),
                         },
                     );
+                    crate::shell::worktree_dialogs::on_worktrees_changed(s, workspace_id);
                     delivered = true;
                 } else if !matches!(event, WorkspaceEvent::NativeStreamStatus { .. }) {
                     crate::git::event(s, event);
+                    if let WorkspaceEvent::WorktreesChanged { workspace_id } = event {
+                        crate::shell::worktree_dialogs::on_worktrees_changed(s, workspace_id);
+                    }
                     delivered = true;
                 }
             }

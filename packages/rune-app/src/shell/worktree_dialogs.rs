@@ -15,6 +15,7 @@ use crate::{
 use codenomad_client::{
     Receiver, TryRecvError, bounded,
     git::{Repository, Worktree, Worktrees},
+    runtime::Instant as RuntimeInstant,
     session_actions::is_unauthorized,
     transport::WorkspaceEvent,
     worktrees::{
@@ -27,7 +28,9 @@ use rune_theme_codenomad::{
     catalogue, field_kit, layout,
     shell::notices::worktrees::{self as theme, DeleteErrorView, WorktreeOption},
 };
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration as StdDuration};
+
+const INVENTORY_RETRY_BACKOFF: StdDuration = StdDuration::from_secs(5);
 
 const CREATE_INPUT_KEY: &str = "worktree-create-input";
 const CREATE_FOCUS: &str = "worktree-create-input/value/input";
@@ -39,10 +42,11 @@ struct CreateDialog {
     backend: Backend,
     workspace_id: String,
     from_slug: String,
+    from_label: String,
     input: TextEdit,
     submitting: bool,
     error: Option<String>,
-    flight: Option<Receiver<Result<(CreatedWorktree, bool), WorktreeActionError>>>,
+    flight: Option<Receiver<Result<(CreatedWorktree, String), (WorktreeActionError, bool)>>>,
     return_focus: Option<String>,
     close_control: WindowCloseState,
 }
@@ -52,6 +56,7 @@ struct DeleteDialog {
     backend: Backend,
     workspace_id: String,
     selected_slug: String,
+    can_force: bool,
     force: bool,
     submitting: bool,
     error: Option<WorktreeActionError>,
@@ -65,6 +70,7 @@ pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
     inventory: Option<Worktrees>,
     inventory_attempted: bool,
+    inventory_retry_at: Option<RuntimeInstant>,
     inventory_read: Option<(Backend, Receiver<Result<Worktrees, bool>>)>,
     create: Option<Box<CreateDialog>>,
     delete: Option<Box<DeleteDialog>>,
@@ -81,6 +87,7 @@ impl Host {
         self.scope_key = next;
         self.inventory = None;
         self.inventory_attempted = false;
+        self.inventory_retry_at = None;
         self.inventory_read = None;
         self.create = None;
         self.delete = None;
@@ -99,6 +106,30 @@ impl Host {
             .filter(|tree| tree.slug != "root")
             .collect()
     }
+
+    fn label_for_slug(&self, slug: &str) -> String {
+        self.inventory
+            .as_ref()
+            .and_then(|inv| inv.trees.iter().find(|tree| tree.slug == slug))
+            .map(tree_display_label)
+            .unwrap_or_else(|| slug.to_owned())
+    }
+}
+
+fn can_force_delete(backend: &Backend) -> bool {
+    backend.client.supports("force-worktree-delete")
+}
+
+pub(crate) fn on_worktrees_changed(s: &mut State, workspace_id: &str) {
+    let Some((backend, project, _)) = active_scope(s) else {
+        return;
+    };
+    if project.id != workspace_id {
+        return;
+    }
+    s.shell.worktree_dialogs.inventory_attempted = false;
+    s.shell.worktree_dialogs.inventory_retry_at = None;
+    start_inventory_read(s, backend, true);
 }
 
 fn active_scope(s: &State) -> Option<(Backend, Project, u64)> {
@@ -272,14 +303,17 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
         return false;
     };
     let from_slug = crate::git::placement(s).unwrap_or("root").to_owned();
+    let from_label = s.shell.worktree_dialogs.label_for_slug(&from_slug);
     let scope = s.input_scope.clone();
     let mut input = TextEdit::new("");
     input.focused = true;
+    start_inventory_read(s, backend.clone(), true);
     s.shell.worktree_dialogs.create = Some(Box::new(CreateDialog {
         scope,
         backend,
         workspace_id: project.id,
         from_slug,
+        from_label,
         input,
         submitting: false,
         error: None,
@@ -324,12 +358,14 @@ pub(crate) fn open_delete(
         })
         .unwrap_or_else(|| removable[0].clone());
     let scope = s.input_scope.clone();
+    let can_force = can_force_delete(&backend);
     start_inventory_read(s, backend.clone(), true);
     s.shell.worktree_dialogs.delete = Some(Box::new(DeleteDialog {
         scope,
         backend,
         workspace_id: project.id,
         selected_slug,
+        can_force,
         force: false,
         submitting: false,
         error: None,
@@ -404,14 +440,24 @@ fn submit_create(s: &mut State, tx: &mut Tx) {
     platform::spawn(async move {
         let result = match backend.create_worktree(&slug, &from_slug).await {
             Ok(created) => {
-                let moved = if !backend.session.is_empty() {
-                    backend.place_session(&created.slug).await.is_ok()
+                if !backend.session.is_empty() {
+                    match backend.place_session(&created.slug).await {
+                        Ok(_) => Ok((created, slug)),
+                        Err(err) => Err((
+                            WorktreeActionError {
+                                status: None,
+                                code: None,
+                                message: err.to_string(),
+                                unauthorized: is_unauthorized(err.as_ref()),
+                            },
+                            true,
+                        )),
+                    }
                 } else {
-                    false
-                };
-                Ok((created, moved))
+                    Ok((created, slug))
+                }
             }
-            Err(err) => Err(err),
+            Err(err) => Err((err, false)),
         };
         let _ = done_tx.send(result).await;
         wake();
@@ -434,7 +480,7 @@ fn confirm_delete(s: &mut State, tx: &mut Tx) {
         return;
     };
     let slug = dialog.selected_slug.clone();
-    let force = dialog.force;
+    let force = dialog.can_force && dialog.force;
     let backend = dialog.backend.clone();
     dialog.submitting = true;
     dialog.error = None;
@@ -456,7 +502,13 @@ fn copy_delete_error(s: &mut State, sanitized: bool, tx: &mut Tx) {
         .delete
         .as_ref()
         .and_then(|d| d.error.as_ref())
-        .map(|err| err.message.clone())
+        .map(|err| {
+            if err.message.trim().is_empty() {
+                t("instanceShell.worktree.delete.error.fallback").to_owned()
+            } else {
+                err.message.clone()
+            }
+        })
     else {
         return;
     };
@@ -483,11 +535,18 @@ fn copy_delete_error(s: &mut State, sanitized: bool, tx: &mut Tx) {
     notifications::emit(s, Category::Copy, None, t(key));
 }
 
-fn cause_and_next_step_keys(kind: WorktreeDeleteErrorKind) -> (&'static str, &'static str) {
+fn cause_and_next_step_keys(
+    kind: WorktreeDeleteErrorKind,
+    can_force: bool,
+) -> (&'static str, &'static str) {
     match kind {
         WorktreeDeleteErrorKind::LocalChanges => (
             "instanceShell.worktree.delete.error.cause.localChanges",
-            "instanceShell.worktree.delete.error.nextStep.localChanges",
+            if can_force {
+                "instanceShell.worktree.delete.error.nextStep.localChanges"
+            } else {
+                "instanceShell.worktree.delete.error.nextStep.unknown"
+            },
         ),
         WorktreeDeleteErrorKind::InUse => (
             "instanceShell.worktree.delete.error.cause.inUse",
@@ -519,6 +578,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    let should_retry_inventory = s
+        .shell
+        .worktree_dialogs
+        .inventory_retry_at
+        .is_some_and(|at| RuntimeInstant::now() >= at);
+    if should_retry_inventory {
+        s.shell.worktree_dialogs.inventory_retry_at = None;
+        s.shell.worktree_dialogs.inventory_attempted = false;
+    }
+
     if let Some((backend, _, _)) = &active
         && s.git.owner.is_some()
         && !s.shell.worktree_dialogs.inventory_attempted
@@ -531,27 +600,23 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match rx.try_recv() {
             Ok(Ok(worktrees)) => {
                 let updated = s.shell.worktree_dialogs.inventory.as_ref() != Some(&worktrees);
+                s.shell.worktree_dialogs.inventory_retry_at = None;
                 s.shell.worktree_dialogs.inventory = Some(worktrees);
+                let removable: Vec<String> = s
+                    .shell
+                    .worktree_dialogs
+                    .removable_trees()
+                    .into_iter()
+                    .map(|tree| tree.slug.clone())
+                    .collect();
                 if let Some(delete_dialog) = s.shell.worktree_dialogs.delete.as_mut() {
-                    let removable: Vec<String> = s
-                        .shell
-                        .worktree_dialogs
-                        .inventory
-                        .as_ref()
-                        .map(|inv| {
-                            inv.trees
-                                .iter()
-                                .filter(|tree| tree.slug != "root")
-                                .map(|tree| tree.slug.clone())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !removable
+                    if removable.is_empty() {
+                        delete_dialog.selected_slug.clear();
+                    } else if !removable
                         .iter()
                         .any(|slug| slug == &delete_dialog.selected_slug)
-                        && let Some(first) = removable.first()
                     {
-                        delete_dialog.selected_slug = first.clone();
+                        delete_dialog.selected_slug = removable[0].clone();
                     }
                 }
                 changed |= updated;
@@ -559,12 +624,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Err(unauthorized)) => {
                 if unauthorized {
                     handle_unauthorized(s, &backend);
+                } else {
+                    s.shell.worktree_dialogs.inventory_retry_at =
+                        Some(RuntimeInstant::now() + INVENTORY_RETRY_BACKOFF);
                 }
             }
             Err(TryRecvError::Empty) => {
                 s.shell.worktree_dialogs.inventory_read = Some((backend, rx));
             }
-            Err(TryRecvError::Closed) => {}
+            Err(TryRecvError::Closed) => {
+                s.shell.worktree_dialogs.inventory_retry_at =
+                    Some(RuntimeInstant::now() + INVENTORY_RETRY_BACKOFF);
+            }
         }
     }
 
@@ -591,18 +662,26 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Closed) => {
                 dialog.flight = None;
-                Some(Err(WorktreeActionError {
-                    status: None,
-                    code: None,
-                    message: String::new(),
-                    unauthorized: false,
-                }))
+                Some(Err((
+                    WorktreeActionError {
+                        status: None,
+                        code: None,
+                        message: String::new(),
+                        unauthorized: false,
+                    },
+                    false,
+                )))
             }
         }
     }) {
         changed = true;
         match flight_result {
-            Ok((created, _moved)) => {
+            Ok((created, entered_name)) => {
+                let display_name = created
+                    .branch
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(entered_name.as_str());
                 let done = s.shell.worktree_dialogs.create.take();
                 if let Some(dialog) = done {
                     refresh_after_mutation(s, &dialog.workspace_id);
@@ -615,17 +694,26 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     let message = catalogue::format(
                         loc,
                         "instanceShell.worktree.create.success",
-                        &[("slug", &created.slug)],
+                        &[("slug", display_name)],
                     );
                     notifications::emit(s, Category::Settings, None, message);
                 });
             }
-            Err(err) => {
+            Err((err, created_on_disk)) => {
+                let workspace_id = s
+                    .shell
+                    .worktree_dialogs
+                    .create
+                    .as_ref()
+                    .map(|d| d.workspace_id.clone());
                 if err.unauthorized {
                     if let Some(dialog) = s.shell.worktree_dialogs.create.take() {
                         handle_unauthorized(s, &dialog.backend);
                     }
                 } else {
+                    if created_on_disk && let Some(workspace_id) = workspace_id {
+                        refresh_after_mutation(s, &workspace_id);
+                    }
                     let loc = crate::settings::app_locale(s);
                     let display = with_locale(loc, || {
                         if err.is_nested_folder_unavailable() {
@@ -667,6 +755,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
         match flight_result {
             Ok(slug) => {
+                let display_name = s.shell.worktree_dialogs.label_for_slug(&slug);
                 let done = s.shell.worktree_dialogs.delete.take();
                 if let Some(dialog) = done {
                     refresh_after_mutation(s, &dialog.workspace_id);
@@ -679,7 +768,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     let message = catalogue::format(
                         loc,
                         "instanceShell.worktree.delete.success",
-                        &[("slug", &slug)],
+                        &[("slug", &display_name)],
                     );
                     notifications::emit(s, Category::Settings, None, message);
                 });
@@ -695,12 +784,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     if let Some(dialog) = s.shell.worktree_dialogs.delete.take() {
                         handle_unauthorized(s, &dialog.backend);
                     }
-                } else if let Some(dialog) = s.shell.worktree_dialogs.delete.as_mut() {
-                    dialog.submitting = false;
-                    dialog.error = Some(err);
-                }
-                if let Some(workspace_id) = workspace_id {
-                    refresh_after_mutation(s, &workspace_id);
+                } else {
+                    if let Some(dialog) = s.shell.worktree_dialogs.delete.as_mut() {
+                        dialog.submitting = false;
+                        dialog.error = Some(err);
+                    }
+                    if let Some(workspace_id) = workspace_id {
+                        refresh_after_mutation(s, &workspace_id);
+                    }
                 }
             }
         }
@@ -747,10 +838,17 @@ pub(crate) fn sidebar_bar(s: &State, touch: bool) -> Option<El> {
     let (current_label, current_tooltip) = current_worktree_label(s);
     let create_disabled = !can_create(s);
     let delete_disabled = !can_delete(s);
+    let create_label = t("instanceShell.worktree.create");
+    let create_label = create_label
+        .strip_prefix("+ ")
+        .or_else(|| create_label.strip_prefix('+'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(create_label);
     Some(theme::sidebar_bar(
         &current_label,
         &current_tooltip,
-        t("instanceShell.worktree.create"),
+        create_label,
         t("instanceShell.worktree.delete.action"),
         create_disabled,
         delete_disabled,
@@ -831,7 +929,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
         let source_summary = catalogue::format(
             render_locale,
             "sessionList.worktree.tooltip",
-            &[("worktree", &dialog.from_slug)],
+            &[("worktree", &dialog.from_label)],
         );
         return Some(theme::create_dialog(
             t("instanceShell.worktree.create.fromCurrentBranch"),
@@ -875,13 +973,18 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 selected: *slug == dialog.selected_slug,
             })
             .collect();
+        let selected_label = s
+            .shell
+            .worktree_dialogs
+            .label_for_slug(&dialog.selected_slug);
         let target_summary = catalogue::format(
             render_locale,
             "instanceShell.worktree.delete.target",
-            &[("slug", &dialog.selected_slug)],
+            &[("slug", &selected_label)],
         );
         let error_view = dialog.error.as_ref().map(|err| {
-            let (cause_key, next_key) = cause_and_next_step_keys(err.delete_kind());
+            let (cause_key, next_key) =
+                cause_and_next_step_keys(err.delete_kind(), dialog.can_force);
             let raw = if err.message.trim().is_empty() {
                 t("instanceShell.worktree.delete.error.fallback")
             } else {
@@ -926,6 +1029,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             t("instanceShell.worktree.delete.description"),
             &target_summary,
             &options,
+            dialog.can_force,
             dialog.force,
             t("instanceShell.worktree.delete.force"),
             error_view,
@@ -951,6 +1055,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             },
             screen::action(&scope, |s| {
                 if let Some(d) = s.shell.worktree_dialogs.delete.as_mut()
+                    && d.can_force
                     && !d.submitting
                 {
                     d.force = !d.force;
@@ -1109,7 +1214,8 @@ mod tests {
                 } else if line.starts_with("POST ") && line.contains("/worktree ") {
                     (
                         "200 OK",
-                        r#"{"worktreeSlug":"wt-new","movedSessionIds":["ses-1"]}"#.into(),
+                        r#"{"worktreeSlug":"wt-new","rootSessionId":"ses-1","sessionIds":["ses-1"]}"#
+                            .into(),
                     )
                 } else if line.contains("/worktrees") {
                     (
@@ -1205,8 +1311,11 @@ mod tests {
 
         click(&mut rt, theme::SIDEBAR_DELETE);
         assert!(rt.find(theme::DELETE_DIALOG).is_some());
-        // Force checkbox MUST default to unchecked, and root MUST never be selected.
+        // Without `force-worktree-delete` capability, Force checkbox must stay hidden and unchecked,
+        // and root MUST never be selected.
+        assert!(rt.find(theme::DELETE_FORCE).is_none());
         let dlg = rt.state.shell.worktree_dialogs.delete.as_ref().unwrap();
+        assert!(!dlg.can_force);
         assert!(!dlg.force);
         assert_eq!(dlg.selected_slug, "feat-wt");
 

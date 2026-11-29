@@ -108,6 +108,46 @@ fn panel_widths_persist_and_restore_even_when_session_restore_is_disabled() {
 }
 
 #[test]
+fn panel_layout_takes_priority_over_state_json_when_restore_is_enabled() {
+    let parent = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
+    fs::create_dir(&parent).unwrap();
+    let root = parent.join("rune");
+    let store = crate::platform::block_on(Store::open(root.clone())).unwrap();
+    let snapshot = Snapshot {
+        revision: 1,
+        saved_at: 1,
+        tabs: vec![super::super::Tab::Blank],
+        active: Some(0),
+        panel_widths: [Some(310), Some(340)],
+        file_wrap: None,
+    };
+    crate::platform::block_on(store.save(super::super::encode(&snapshot).unwrap())).unwrap();
+    drop(store);
+
+    // Write a newer panel-layout.json right width (582) while state.json still holds 340.
+    crate::workspace::panel_layout::save_native(&root, [None, Some(582)]);
+
+    let mut reader = Persistence::new();
+    reader.start(Some(root), &Documents::default(), Arc::new(|| {}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let (saved, restored_widths, _) = loop {
+        if let Some(loaded) = reader.poll_load() {
+            break loaded;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let saved = saved.expect("state.json snapshot must load when restore is enabled");
+    assert_eq!(saved.panel_widths, [Some(310), Some(340)]);
+    // panel-layout.json (582) overrides state.json (340), while left side falls back to state.json (310).
+    let effective =
+        crate::workspace::panel_layout::merge_widths(restored_widths, saved.panel_widths);
+    assert_eq!(effective, [Some(310), Some(582)]);
+    drop(reader);
+    fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
 fn write_failure_stays_dirty_without_automatic_retries() {
     let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/rune-state-tests");
     fs::create_dir_all(&parent).unwrap();

@@ -25,7 +25,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             ui.hydrate(saved);
             s.shell.file_wrap = ui.file_wrap.unwrap_or(false);
         }
-        let widths = super::super::panel_layout::merge_widths(ui.panel_widths, restored_widths);
+        let widths = super::super::panel_layout::merge_widths(restored_widths, ui.panel_widths);
         ui.panel_widths = widths;
         changed |= s.shell.restore_widths(widths);
     }
@@ -51,7 +51,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 s.shell.file_wrap = wrap;
             }
             let browser_widths = super::super::panel_layout::load_browser();
-            let widths = super::super::panel_layout::merge_widths(ui.panel_widths, browser_widths);
+            let widths = super::super::panel_layout::merge_widths(browser_widths, ui.panel_widths);
             ui.panel_widths = widths;
             changed |= s.shell.restore_widths(widths);
         }

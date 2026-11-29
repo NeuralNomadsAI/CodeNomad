@@ -7,8 +7,38 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
 const DEADLINE: Duration = Duration::from_secs(15);
+const COMPACT_DEADLINE: Duration = Duration::from_secs(60);
+const BATCH_PRUNE_DEADLINE: Duration = Duration::from_secs(30);
+const MAX_PRUNE_PAGES: usize = 512;
 const RECORD_LIMIT: usize = 256 * 1024;
 const LIST_LIMIT: usize = 24 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionPruneCandidate {
+    pub message_id: String,
+    pub revision: String,
+    pub tool_count: u64,
+    pub reasoning_count: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionPrunePlan {
+    pub candidates: Vec<SessionPruneCandidate>,
+    pub tool_count: usize,
+    pub reasoning_count: usize,
+    pub skipped: usize,
+}
+
+#[derive(Debug)]
+pub struct PruneBlocked(pub String);
+
+impl std::fmt::Display for PruneBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PruneBlocked {}
 
 #[derive(Debug)]
 pub struct PruneUnavailable;
@@ -111,17 +141,13 @@ impl Backend {
     }
 
     pub async fn compact_session(&self) -> Result<()> {
-        let response = self
-            .client
+        self.client
             .post(format!("{}/compact", self.action_session()?))
-            .timeout(DEADLINE)
+            .timeout(COMPACT_DEADLINE)
             .json(&json!({}))
             .send()
             .await?
             .error_for_status()?;
-        if !response.status().is_success() {
-            return Err("unexpected compact receipt".into());
-        }
         Ok(())
     }
 
@@ -300,6 +326,147 @@ impl Backend {
             return Err("pruning not confirmed".into());
         }
         Ok(())
+    }
+
+    /// Walk `POST /api/workspaces/:id/session-history/query` (`purpose: "prune"`) across the
+    /// entire session to plan technical-part pruning, matching Solid's `planSessionTechnicalPartDeletion`.
+    pub async fn plan_session_prune(&self) -> Result<SessionPrunePlan> {
+        self.action_session()?;
+        let url = format!(
+            "{}api/workspaces/{}/session-history/query",
+            self.base, self.workspace
+        );
+        let mut candidates = Vec::new();
+        let mut tool_count = 0usize;
+        let mut reasoning_count = 0usize;
+        let mut skipped = 0usize;
+        let mut cursor: Option<String> = None;
+        let mut seen_cursors = HashSet::new();
+        for _ in 0..MAX_PRUNE_PAGES {
+            let mut body = json!({
+                "sessionID": self.session,
+                "purpose": "prune",
+                "query": "",
+                "includeTechnical": true,
+            });
+            if let Some(c) = &cursor {
+                body["cursor"] = Value::String(c.clone());
+            }
+            let response = self
+                .client
+                .post(&url)
+                .timeout(DEADLINE)
+                .json(&body)
+                .send()
+                .await?;
+            let reply = read_json_limited(prune_response(response)?, RECORD_LIMIT).await?;
+            match reply["status"].as_str() {
+                Some("page") => {
+                    skipped =
+                        skipped.saturating_add(reply["skipped"].as_u64().unwrap_or(0) as usize);
+                    if let Some(items) = reply["candidates"].as_array() {
+                        for item in items {
+                            let message_id = item["messageID"]
+                                .as_str()
+                                .filter(|id| valid_id(id))
+                                .ok_or("invalid prune candidate message id")?;
+                            let rev = revision(item).ok_or("invalid prune candidate revision")?;
+                            let tools = item["toolCount"].as_u64().unwrap_or(0);
+                            let reasoning = item["reasoningCount"].as_u64().unwrap_or(0);
+                            if tools + reasoning > 0 {
+                                tool_count = tool_count.saturating_add(tools as usize);
+                                reasoning_count =
+                                    reasoning_count.saturating_add(reasoning as usize);
+                                candidates.push(SessionPruneCandidate {
+                                    message_id: message_id.to_owned(),
+                                    revision: rev.to_owned(),
+                                    tool_count: tools,
+                                    reasoning_count: reasoning,
+                                });
+                            }
+                        }
+                    }
+                    let next = reply["cursor"]
+                        .as_str()
+                        .filter(|c| !c.is_empty())
+                        .map(str::to_owned);
+                    match next {
+                        Some(next_cursor) => {
+                            if !seen_cursors.insert(next_cursor.clone()) {
+                                return Err(PruneBlocked("conflict".into()).into());
+                            }
+                            cursor = Some(next_cursor);
+                        }
+                        None => {
+                            return Ok(SessionPrunePlan {
+                                candidates,
+                                tool_count,
+                                reasoning_count,
+                                skipped,
+                            });
+                        }
+                    }
+                }
+                Some("blocked") => {
+                    let reason = reply["reason"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("unavailable");
+                    return Err(PruneBlocked(reason.to_owned()).into());
+                }
+                _ => return Err("unexpected session prune plan response".into()),
+            }
+        }
+        Err(PruneBlocked("conflict".into()).into())
+    }
+
+    /// Execute `POST /api/workspaces/:id/session-history/prune` in chunks of 16 candidates,
+    /// returning blocked reason codes for any messages that could not be pruned.
+    pub async fn execute_session_prune(
+        &self,
+        candidates: &[SessionPruneCandidate],
+    ) -> Result<Vec<String>> {
+        self.action_session()?;
+        let url = format!(
+            "{}api/workspaces/{}/session-history/prune",
+            self.base, self.workspace
+        );
+        let mut blocked_reasons = Vec::new();
+        for chunk in candidates.chunks(16) {
+            let payload: Vec<Value> = chunk
+                .iter()
+                .map(|c| {
+                    json!({
+                        "messageID": c.message_id,
+                        "revision": c.revision,
+                        "toolCount": c.tool_count,
+                        "reasoningCount": c.reasoning_count,
+                    })
+                })
+                .collect();
+            let response = self
+                .client
+                .post(&url)
+                .timeout(BATCH_PRUNE_DEADLINE)
+                .json(&json!({ "sessionID": self.session, "candidates": payload }))
+                .send()
+                .await?;
+            let reply = read_json_limited(prune_response(response)?, RECORD_LIMIT).await?;
+            let results = reply["results"]
+                .as_array()
+                .ok_or("invalid batch prune response")?;
+            for entry in results {
+                let res = &entry["result"];
+                if res["status"].as_str() == Some("blocked") {
+                    let reason = res["reason"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("unavailable");
+                    blocked_reasons.push(reason.to_owned());
+                }
+            }
+        }
+        Ok(blocked_reasons)
     }
 }
 

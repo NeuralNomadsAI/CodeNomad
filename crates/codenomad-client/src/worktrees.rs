@@ -10,6 +10,7 @@ use std::fmt;
 
 const RESPONSE_LIMIT: usize = 64 * 1024;
 const ERROR_LIMIT: usize = 16 * 1024;
+const MUTATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatedWorktree {
@@ -86,6 +87,7 @@ pub fn classify_delete_error(message: &str) -> WorktreeDeleteErrorKind {
     if normalized.contains("modified or untracked files")
         || normalized.contains("contains modified")
         || normalized.contains("contains untracked")
+        || normalized.contains("uncommitted changes")
         || normalized.contains("use --force to delete it")
     {
         return WorktreeDeleteErrorKind::LocalChanges;
@@ -137,14 +139,22 @@ pub fn sanitize_error_message(input: &str) -> String {
             }
             continue;
         }
-        // Redact Unix home paths `/Users/<name>` or `/home/<name>`.
+        // Redact Unix/Windows user segments (`/Users/<name>`, `/home/<name>`, `\Users\<name>`, `Users/<name>`).
         let rest: String = chars[i..].iter().take(7).collect();
-        if rest.starts_with("/Users/") || rest.starts_with("/home/") {
-            let prefix_len = if rest.starts_with("/Users/") { 7 } else { 6 };
+        if rest.starts_with("/Users/")
+            || rest.starts_with("/home/")
+            || rest.starts_with("\\Users\\")
+            || rest.starts_with("Users/")
+        {
+            let prefix_len = if rest.starts_with("/Users/") || rest.starts_with("\\Users\\") {
+                7
+            } else {
+                6
+            };
             out.push_str(&rest[..prefix_len]);
             out.push_str("[user]");
             i += prefix_len;
-            while i < chars.len() && !matches!(chars[i], '/' | '\r' | '\n' | '"' | '\'') {
+            while i < chars.len() && !matches!(chars[i], '/' | '\\' | '\r' | '\n' | '"' | '\'') {
                 i += 1;
             }
             continue;
@@ -236,6 +246,7 @@ impl Backend {
         let response = self
             .client
             .post(url)
+            .timeout(MUTATION_TIMEOUT)
             .json(&json!({ "slug": trimmed, "fromSlug": source }))
             .send()
             .await
@@ -299,6 +310,7 @@ impl Backend {
         let response = self
             .client
             .delete(url)
+            .timeout(MUTATION_TIMEOUT)
             .send()
             .await
             .map_err(|err| WorktreeActionError {
@@ -419,6 +431,14 @@ mod tests {
         assert!(req2.starts_with("DELETE /api/workspaces/ws_1/worktrees/wt-1?force=true "));
         assert_eq!(err.delete_kind(), WorktreeDeleteErrorKind::LocalChanges);
         assert!(sanitize_error_message(&err.message).contains("[path]"));
+        assert_eq!(
+            classify_delete_error("Worktree has uncommitted changes"),
+            WorktreeDeleteErrorKind::LocalChanges
+        );
+        assert_eq!(
+            sanitize_error_message(r"locked at \Users\alice\repo and Users/bob/work"),
+            r"locked at \Users\[user]\repo and Users/[user]/work"
+        );
 
         let root_err = rt.block_on(b2.delete_worktree("root", false)).unwrap_err();
         assert_eq!(root_err.code.as_deref(), Some("invalid_request"));
