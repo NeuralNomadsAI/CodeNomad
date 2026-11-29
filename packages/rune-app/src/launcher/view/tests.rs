@@ -363,6 +363,15 @@ fn connected_home_state() -> State {
         l.project = Some(open_project.clone());
     }
     workspace::opened(&mut s, &open_project);
+    settings::fixture_state(
+        &mut s,
+        serde_json::json!({
+            "recentFolders": [
+                { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 },
+                { "path": "/Users/alice/work/beta", "lastAccessed": 4000 }
+            ]
+        }),
+    );
     let mut rt = Runtime::new(s, crate::view, (1040.0, 720.0), Env::new(false, 1.0));
     rt.update(workspace::new_tab);
     rt.state
@@ -922,7 +931,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
             let name = find_el("project-p-alpha-name");
             let meta = find_el("project-p-alpha-meta");
             let path = find_el("project-p-alpha-path");
-            assert!(path.truncate, "recent path must enable head truncation");
+            assert!(path.truncate, "recent path must enable end truncation");
             let expected_prefix = format!("{} ·", t("folderSelection.browseMenu.thisComputer"));
             let meta_prefix = format!("{}/", meta.path);
             assert!(

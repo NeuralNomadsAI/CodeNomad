@@ -163,11 +163,15 @@ impl Host {
     }
 }
 
-pub(crate) fn is_open(s: &State) -> bool {
+fn close_dialog_open(s: &State) -> bool {
     s.temporary
         .dialog
         .as_ref()
         .is_some_and(|dialog| s.current_scope(&dialog.scope))
+}
+
+pub(crate) fn is_open(s: &State) -> bool {
+    close_dialog_open(s) || launcher::clone::is_open(s) || launcher::disconnected::is_open(s)
 }
 
 pub(crate) fn dismiss_for_tab(s: &mut State, tab_key: &str) {
@@ -498,14 +502,14 @@ fn close_dialog_with_focus(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn cancel(s: &mut State, tx: &mut Tx) {
-    if !is_open(s) || s.temporary.in_flight() {
+    if !close_dialog_open(s) || s.temporary.in_flight() {
         return;
     }
     close_dialog_with_focus(s, tx);
 }
 
 fn choose_keep(s: &mut State, tx: &mut Tx) {
-    if !is_open(s) || s.temporary.in_flight() {
+    if !close_dialog_open(s) || s.temporary.in_flight() {
         return;
     }
     let Some(tab_key) = s.temporary.dialog.as_ref().map(|d| d.tab_key.clone()) else {
@@ -520,7 +524,7 @@ fn choose_keep(s: &mut State, tx: &mut Tx) {
 }
 
 fn choose_discard(s: &mut State, tx: &mut Tx) {
-    if !is_open(s) || s.temporary.in_flight() {
+    if !close_dialog_open(s) || s.temporary.in_flight() {
         return;
     }
     let Some(dialog) = s.temporary.dialog.take() else {
@@ -598,7 +602,13 @@ fn start_discard(
 }
 
 pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !is_open(s) || blocked_by_higher_modal(s) {
+    if launcher::disconnected::handle_key(s, event, tx) {
+        return true;
+    }
+    if launcher::clone::handle_key(s, event, tx) {
+        return true;
+    }
+    if !close_dialog_open(s) || blocked_by_higher_modal(s) {
         return false;
     }
     if event.key == Key::Escape && event.mods == Mods::default() {
@@ -620,45 +630,55 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-pub(crate) fn overlay(s: &State) -> Option<El> {
-    if !is_open(s) || blocked_by_higher_modal(s) {
-        return None;
+pub(crate) fn overlay(s: &State) -> Vec<El> {
+    let mut layers = Vec::new();
+    if close_dialog_open(s)
+        && !blocked_by_higher_modal(s)
+        && let Some(dialog) = s.temporary.dialog.as_ref()
+    {
+        let scope = dialog.scope.clone();
+        let render_locale = locale();
+        let close_control = close_button(
+            &dialog.close_control,
+            theme::CLOSE,
+            layout::dark(),
+            None,
+            |s: &mut State| {
+                &mut s
+                    .temporary
+                    .dialog
+                    .as_mut()
+                    .expect("temporary close dialog open")
+                    .close_control
+            },
+            screen::action_tx(&scope, cancel),
+        );
+        let key_scope = scope.clone();
+        layers.push(theme::dialog(
+            t("temporaryInstance.close.title"),
+            t("temporaryInstance.close.message"),
+            close_control,
+            t("temporaryInstance.close.cancel"),
+            t("temporaryInstance.close.keep"),
+            t("temporaryInstance.close.discard"),
+            s.temporary.in_flight(),
+            s.temporary.viewport,
+            move |s: &mut State, event, tx| {
+                s.current_scope(&key_scope)
+                    && with_locale(render_locale, || handle_key(s, event, tx))
+            },
+            screen::action_tx(&scope, cancel),
+            screen::action_tx(&scope, choose_keep),
+            screen::action_tx(&scope, choose_discard),
+        ));
     }
-    let dialog = s.temporary.dialog.as_ref()?;
-    let scope = dialog.scope.clone();
-    let render_locale = locale();
-    let close_control = close_button(
-        &dialog.close_control,
-        theme::CLOSE,
-        layout::dark(),
-        None,
-        |s: &mut State| {
-            &mut s
-                .temporary
-                .dialog
-                .as_mut()
-                .expect("temporary close dialog open")
-                .close_control
-        },
-        screen::action_tx(&scope, cancel),
-    );
-    let key_scope = scope.clone();
-    Some(theme::dialog(
-        t("temporaryInstance.close.title"),
-        t("temporaryInstance.close.message"),
-        close_control,
-        t("temporaryInstance.close.cancel"),
-        t("temporaryInstance.close.keep"),
-        t("temporaryInstance.close.discard"),
-        s.temporary.in_flight(),
-        s.temporary.viewport,
-        move |s: &mut State, event, tx| {
-            s.current_scope(&key_scope) && with_locale(render_locale, || handle_key(s, event, tx))
-        },
-        screen::action_tx(&scope, cancel),
-        screen::action_tx(&scope, choose_keep),
-        screen::action_tx(&scope, choose_discard),
-    ))
+    if let Some(clone) = launcher::clone::overlay(s, s.temporary.viewport) {
+        layers.push(clone);
+    }
+    if let Some(disconnected) = launcher::disconnected::overlay(s, s.temporary.viewport) {
+        layers.push(disconnected);
+    }
+    layers
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {

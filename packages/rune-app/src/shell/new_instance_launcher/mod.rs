@@ -230,19 +230,37 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             }
         }
     }
-    if let Some(l) = s.screen.launcher() {
-        for project in &l.projects {
-            if project.temporary || project.path.trim().is_empty() {
-                continue;
-            }
-            let key = directory_browser::normalize_folder_key(&project.path);
-            if seen.insert(key) {
-                entries.push(RecentEntry {
-                    label: codenomad_client::server_path_basename(&project.path).to_owned(),
-                    path: project.path.clone(),
-                    open_tab_index: None,
-                });
-            }
+    let launcher = s.screen.launcher();
+    for (folder, _last_accessed, saved_name) in crate::settings::recent_folders(s) {
+        if folder.trim().is_empty() {
+            continue;
+        }
+        if launcher.is_some_and(|l| {
+            l.removed_recents
+                .iter()
+                .any(|removed| codenomad_client::same_server_path(removed, &folder))
+        }) {
+            continue;
+        }
+        let key = directory_browser::normalize_folder_key(&folder);
+        if seen.insert(key) {
+            let custom_name = launcher.and_then(|l| {
+                l.custom_names
+                    .iter()
+                    .find(|(p, _)| codenomad_client::same_server_path(p, &folder))
+                    .map(|(_, name)| name.as_str())
+            });
+            let label = custom_name
+                .or(saved_name.as_deref())
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| codenomad_client::server_path_basename(&folder))
+                .to_owned();
+            entries.push(RecentEntry {
+                label,
+                path: folder,
+                open_tab_index: None,
+            });
         }
     }
     entries
