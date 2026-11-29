@@ -626,6 +626,7 @@ pub async fn adopt_configured_binary(app: &Shared) {
 
 pub fn routes() -> Router<Shared> {
     Router::new()
+        .route("/api/workspaces/{id}/background-shells", get(proxy::shells::workspace_inventory))
         .route("/workspaces/{id}/instance", any(proxy::relay))
         .route("/workspaces/{id}/instance/{*route}", any(proxy::relay))
         .route("/api/opencode/service", post(service_action::handle))

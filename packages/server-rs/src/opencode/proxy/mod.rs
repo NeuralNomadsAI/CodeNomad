@@ -13,6 +13,9 @@ mod inbox_tests;
 mod m7_shell_tests;
 mod mutation;
 #[cfg(test)]
+mod p95_contracts_tests;
+pub(crate) mod shells;
+#[cfg(test)]
 mod stack_tests;
 
 pub use guards::verify_mutation;
@@ -357,6 +360,22 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         return Err(error(Status::BAD_REQUEST, "Location does not belong to workspace"));
     }
     let requested = requested_dirs.first().cloned();
+    if guards::is_background_shell_route(route, &head.method) {
+        return Ok(PreparedRelay::Response(
+            shells::handle(
+                &app,
+                &workspace,
+                &endpoint,
+                &principal,
+                &head,
+                route,
+                opened,
+                &requested_dirs,
+                parsed_location_context.as_ref(),
+            )
+            .await?,
+        ));
+    }
     let prompt_query = if send_input && let Some(raw) = &requested {
         if let Some(translated) = translated_directories.get(raw) {
             Some(translated.clone())

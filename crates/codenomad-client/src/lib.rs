@@ -6,14 +6,18 @@
 
 pub mod agent_api;
 mod agent_permissions;
+pub mod agents;
 pub mod attachments;
 pub mod backend;
+pub mod background_shells;
 pub mod blank_session_cleanup;
+pub mod btw;
 pub mod catalog;
 pub mod content;
 pub mod files;
 pub mod folders;
 pub mod git;
+pub mod git_ops;
 pub mod history;
 pub mod http;
 pub mod inbox;
