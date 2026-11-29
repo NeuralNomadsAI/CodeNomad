@@ -705,7 +705,17 @@ fn bulk_discard_confirms_all_selected_paths_in_one_request() {
         });
         settle(&mut rt);
 
-        click(&mut rt, "git-bulk-discard-unstaged");
+        let tree = rt.accessibility_json();
+        assert!(
+            find_node(&tree, "git-bulk-discard-unstaged").is_none(),
+            "FG11: stage action line must not render a trailing discard button"
+        );
+        assert!(
+            find_node(&tree, "git-bulk-discard-staged").is_none(),
+            "FG11: unstage action line must not render a trailing discard button"
+        );
+
+        click(&mut rt, "git-row-unstaged:discard:a.rs");
         assert_eq!(
             rt.state
                 .git

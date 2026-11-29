@@ -4,13 +4,41 @@ use codenomad_client::git::{Commit, Details};
 use rune::{Env, Runtime};
 
 #[test]
-fn amend_toggle_prefills_latest_commit_clears_untouched_on_uncheck_and_disables_on_unborn_repo() {
+fn amend_toggle_hidden_without_staged_prefills_when_staged_and_disables_on_unborn_repo() {
     let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678".to_owned();
-    let state = make_state(
+    // FG10: when nothing is staged and amend is OFF, the amend checkbox is not rendered.
+    let unstaged_only = make_state(
         dummy_backend(),
         std::sync::Arc::new(|| {}),
         Some(head.clone()),
         vec![modified("src/lib.rs", false, true)],
+        vec![Commit {
+            id: head.clone(),
+            subject: "feat: initial commit".into(),
+            author: "Dev".into(),
+            date: "2026-11-29T00:00:00Z".into(),
+            refs: "HEAD -> main".into(),
+        }],
+    );
+    let mut rt = Runtime::new(
+        unstaged_only,
+        render_panel,
+        (420.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    settle(&mut rt);
+    let tree = rt.accessibility_json();
+    assert!(
+        find_node(&tree, "git-commit-amend").is_none(),
+        "FG10: amend checkbox must not appear when nothing is staged"
+    );
+
+    // With at least one staged change, the amend checkbox appears and pre-fills HEAD's subject.
+    let state = make_state(
+        dummy_backend(),
+        std::sync::Arc::new(|| {}),
+        Some(head.clone()),
+        vec![modified("src/lib.rs", true, false)],
         vec![Commit {
             id: head,
             subject: "feat: initial commit".into(),
@@ -22,10 +50,10 @@ fn amend_toggle_prefills_latest_commit_clears_untouched_on_uncheck_and_disables_
     let mut rt = Runtime::new(state, render_panel, (420.0, 640.0), Env::new(true, 1.0));
     settle(&mut rt);
 
-    // Without staged files and amend OFF, commit is disabled.
+    // Without a commit message and amend OFF, commit is disabled.
     assert!(!rt.state.git.owner.as_ref().unwrap().can_commit());
 
-    // Toggling Amend ON pre-fills the last commit subject and enables commit without staged files.
+    // Toggling Amend ON pre-fills the last commit subject and enables commit.
     click(&mut rt, "git-commit-amend");
     let owner = rt.state.git.owner.as_ref().unwrap();
     assert!(owner.changes.amend);
@@ -62,18 +90,41 @@ fn amend_toggle_prefills_latest_commit_clears_untouched_on_uncheck_and_disables_
         rt.state.git.owner.as_ref().unwrap().changes.draft.text,
         "fix: keep my draft"
     );
+    // If staged changes are later cleared while Amend is ON, the checked box remains visible so
+    // the user can still turn it off, then disappears once unchecked.
+    rt.update(|s, _| {
+        let owner = s.git.owner.as_mut().unwrap();
+        owner.accept(
+            Lane::Changes,
+            Value::Changes(
+                vec![modified("src/lib.rs", false, true)],
+                None,
+                owner.index_revision,
+            ),
+        );
+    });
+    settle(&mut rt);
+    assert!(
+        find_node(&rt.accessibility_json(), "git-commit-amend").is_some(),
+        "active amend toggle must stay visible until unchecked"
+    );
     click(&mut rt, "git-commit-amend");
     assert_eq!(
         rt.state.git.owner.as_ref().unwrap().changes.draft.text,
         "fix: keep my draft"
     );
+    assert!(
+        find_node(&rt.accessibility_json(), "git-commit-amend").is_none(),
+        "amend toggle hides again once unchecked with 0 staged files"
+    );
 
-    // Unborn repository (head: None, no commits): amend checkbox is disabled and has no hardcoded "HEAD".
+    // Unborn repository (head: None, no commits) with a staged file: amend checkbox is disabled
+    // and has no hardcoded "HEAD".
     let unborn = make_state(
         dummy_backend(),
         std::sync::Arc::new(|| {}),
         None,
-        vec![modified("src/lib.rs", false, true)],
+        vec![modified("src/lib.rs", true, false)],
         vec![],
     );
     let mut rt = Runtime::new(unborn, render_panel, (420.0, 640.0), Env::new(true, 1.0));
@@ -285,7 +336,7 @@ fn amend_submit_uses_dedicated_route_and_fails_closed_on_404() {
             http.backend.clone(),
             wake,
             Some(head.clone()),
-            vec![],
+            vec![modified("src/lib.rs", true, false)],
             vec![Commit {
                 id: head.clone(),
                 subject: "old subject".into(),

@@ -33,17 +33,15 @@ pub(super) fn view(s: &State, ui: &Ui) -> El {
         let short = id.chars().take(7).collect::<String>();
         let key = format!("git-commit-{id}");
         let name = format!("{subject} · {author} · {short}");
-        let content = col()
+        let mut content = col()
             .full_width()
             .separate(Space::Xs)
-            .child(theme::history_subject(subject))
-            .child(if refs.is_empty() {
-                el()
-            } else {
-                let tooltip = refs.clone();
-                theme::history_refs(refs).literal_direction().help(tooltip)
-            })
-            .child(theme::history_meta(author, short));
+            .child(theme::history_subject(subject));
+        if !refs.is_empty() {
+            let tooltip = refs.clone();
+            content = content.child(theme::history_refs(refs).literal_direction().help(tooltip));
+        }
+        let content = content.child(theme::history_meta(author, short));
         body = body.child(
             theme::history_row(
                 name,
