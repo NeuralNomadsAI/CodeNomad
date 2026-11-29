@@ -408,6 +408,22 @@ pub fn discover_installation(root: &Path) -> Option<HexInstallation> {
     })
 }
 
+/// Returns `true` only when `path`'s mtime is safely past coarse filesystem timestamp ticks
+/// (e.g. Windows NTFS ~15.6 ms ticks and 1 s filesystems), preventing racily-clean cache hits
+/// on same-size in-place tampering within the same clock tick.
+fn stamp_safe_to_cache(path: &Path) -> bool {
+    const SAFE_AGE: std::time::Duration = std::time::Duration::from_secs(2);
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    let Ok(modified) = meta.modified() else {
+        return false;
+    };
+    std::time::SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age >= SAFE_AGE)
+}
+
 /// Cryptographically verifies every pinned artifact (SHA-256) and, on macOS,
 /// runs `codesign --verify --deep --strict` + `Info.plist` version verification,
 /// caching each verified `(PathBuf, FileStamp)` in-process so unchanged files are checked once.
@@ -421,11 +437,13 @@ pub fn verify_installation_integrity(install: &HexInstallation) -> Result<(), ()
         if before.len() != spec.bytes {
             return Err(());
         }
-        let already_ok = cache
-            .lock()
-            .unwrap()
-            .get(path)
-            .is_some_and(|&(stamp, sha)| stamp == before && sha == spec.sha256);
+        let cacheable = stamp_safe_to_cache(path);
+        let already_ok = cacheable
+            && cache
+                .lock()
+                .unwrap()
+                .get(path)
+                .is_some_and(|&(stamp, sha)| stamp == before && sha == spec.sha256);
         if already_ok {
             continue;
         }
@@ -434,10 +452,12 @@ pub fn verify_installation_integrity(install: &HexInstallation) -> Result<(), ()
         if after != before || digest != spec.sha256 {
             return Err(());
         }
-        cache
-            .lock()
-            .unwrap()
-            .insert(path.clone(), (after, spec.sha256));
+        if cacheable && stamp_safe_to_cache(path) {
+            cache
+                .lock()
+                .unwrap()
+                .insert(path.clone(), (after, spec.sha256));
+        }
     }
 
     #[cfg(target_os = "macos")]
