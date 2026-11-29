@@ -73,7 +73,13 @@ fn developer_automation_methods_classify_and_fence_expiry() {
         .unwrap()
         .as_millis() as u64;
     let future_deadline = now_ms + 30_000;
-    for method in ["developer.targets", "developer.status", "developer.execute"] {
+    for method in [
+        "developer.targets",
+        "developer.status",
+        "developer.execute",
+        "developer.restartScope",
+        "developer.reconnect",
+    ] {
         let line = format!(
             r#"CODENOMAD_NATIVE_REQUEST:{{"v":1,"id":"dev-1","method":"{method}","params":{{"secret":"DO_NOT_REFLECT"}},"deadline":{future_deadline}}}"#
         );

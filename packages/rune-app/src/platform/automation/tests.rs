@@ -514,7 +514,7 @@ fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract()
     );
     assert_eq!(stale_target["stage"], "target");
 
-    // Pointer click and screenshot fail cleanly naming missing rune capabilities.
+    // Without an attached live driver, pointer click and screenshot fail cleanly.
     let click = bridge.handle_request(
         "developer.execute",
         &json!({
@@ -532,7 +532,7 @@ fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract()
         click["error"]
             .as_str()
             .unwrap()
-            .contains("Rune live pointer injection")
+            .contains("live window driver is not attached")
     );
 
     let screenshot = bridge.handle_request(
@@ -552,7 +552,7 @@ fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract()
         screenshot["error"]
             .as_str()
             .unwrap()
-            .contains("anomalyco/rune#1005")
+            .contains("live window driver is not attached")
     );
 
     // Closing the window marks status starting again.
@@ -652,13 +652,22 @@ fn custom_live_driver_extension_point_plugs_click_and_screenshot_cleanly() {
         clicked: AtomicBool,
     }
     impl LiveDriver for FakeDriver {
-        fn inject_pointer(&self, action: &PointerAction) -> Result<(), String> {
+        fn inject_pointer(
+            &self,
+            action: &PointerAction,
+            _expires: Instant,
+            _cancelled: &(dyn Fn() -> bool + Sync),
+        ) -> Result<(), String> {
             if matches!(action, PointerAction::Click { .. }) {
                 self.clicked.store(true, Ordering::SeqCst);
             }
             Ok(())
         }
-        fn capture_png(&self) -> Result<Vec<u8>, String> {
+        fn capture_png(
+            &self,
+            _expires: Instant,
+            _cancelled: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Vec<u8>, String> {
             Ok(vec![0x89, b'P', b'N', b'G'])
         }
     }

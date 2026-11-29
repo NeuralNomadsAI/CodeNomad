@@ -21,6 +21,10 @@ pub(crate) struct RefTarget {
     pub(crate) editable: bool,
     pub(crate) disabled: bool,
     pub(crate) read_only: bool,
+    pub(crate) expanded: Option<bool>,
+    pub(crate) multiselectable: bool,
+    pub(crate) in_modal: bool,
+    pub(crate) controls: Vec<String>,
     pub(crate) scroll: Option<[f32; 3]>,
     pub(crate) scroll_ancestor_key: Option<(String, [f32; 3], bool)>,
     pub(crate) bounds: Option<[f32; 4]>,
@@ -79,7 +83,7 @@ impl CapturedTree {
     pub(crate) fn from_accessibility_json(value: &Value) -> Option<Self> {
         let mut key_counts = HashMap::new();
         count_keys(value, &mut key_counts);
-        let root = RawNode::parse(value, &[], None, &key_counts)?;
+        let root = RawNode::parse(value, &[], None, false, &key_counts)?;
         let mut text_parts = Vec::new();
         root.collect_searchable_text(&mut text_parts);
         let normalized_text = normalize(&text_parts.join(" "));
@@ -92,6 +96,35 @@ impl CapturedTree {
     /// Find the nearest unambiguous scrollable node with a key (preferring one with `max_y > 0`).
     pub(crate) fn first_scrollable_key(&self) -> Option<(String, [f32; 3])> {
         self.root.first_scrollable_key()
+    }
+
+    /// Centre point `[x, y]` of the first scrollable container (preferring one with `max_y > 0`),
+    /// used when `scroll` omits `ref`.
+    pub(crate) fn first_scrollable_center(&self) -> Option<[f32; 2]> {
+        self.root.first_scrollable_center()
+    }
+
+    /// Find the listbox (or menu) owned by a select/combobox trigger, or the topmost open modal
+    /// listbox when `controls` is absent.
+    pub(crate) fn find_select_listbox(&self, trigger: &RefTarget) -> Option<&RawNode> {
+        if trigger.role == "listbox" {
+            return self.root.find_by_identity(&trigger.identity);
+        }
+        for control_key in &trigger.controls {
+            if let Some(node) = self.root.find_by_key(control_key)
+                && matches!(node.role.as_str(), "listbox" | "menu")
+            {
+                return Some(node);
+            }
+        }
+        let mut listboxes = Vec::new();
+        self.root.collect_listboxes(&mut listboxes);
+        listboxes
+            .iter()
+            .rev()
+            .copied()
+            .find(|node| node.in_modal)
+            .or_else(|| listboxes.last().copied())
     }
 
     pub(crate) fn contains_text(&self, needle: &str) -> bool {
@@ -149,6 +182,8 @@ pub(crate) struct RawNode {
     pub(crate) level: Option<u64>,
     pub(crate) states: Vec<String>,
     pub(crate) actions: Vec<String>,
+    pub(crate) controls: Vec<String>,
+    pub(crate) in_modal: bool,
     pub(crate) scroll: Option<[f32; 3]>,
     pub(crate) scroll_ancestor_key: Option<(String, [f32; 3], bool)>,
     pub(crate) bounds: Option<[f32; 4]>,
@@ -160,6 +195,7 @@ impl RawNode {
         value: &Value,
         path: &[usize],
         inherited_scroller: Option<(String, [f32; 3], bool)>,
+        inherited_modal: bool,
         key_counts: &HashMap<String, usize>,
     ) -> Option<Self> {
         let obj = value.as_object()?;
@@ -204,6 +240,8 @@ impl RawNode {
         let level = obj.get("level").and_then(Value::as_u64);
         let states = string_list(obj.get("states"));
         let actions = string_list(obj.get("actions"));
+        let controls = string_list(obj.get("controls"));
+        let in_modal = inherited_modal || states.iter().any(|state| state == "modal");
         let scroll = parse_f32_3(obj.get("scroll"));
         let bounds = parse_f32_4(obj.get("bounds"));
 
@@ -217,9 +255,13 @@ impl RawNode {
             let mut child_path = path.to_vec();
             for (index, child) in list.iter().enumerate() {
                 child_path.push(index);
-                if let Some(parsed) =
-                    RawNode::parse(child, &child_path, next_scroller.clone(), key_counts)
-                {
+                if let Some(parsed) = RawNode::parse(
+                    child,
+                    &child_path,
+                    next_scroller.clone(),
+                    in_modal,
+                    key_counts,
+                ) {
                     children.push(parsed);
                 }
                 child_path.pop();
@@ -238,6 +280,8 @@ impl RawNode {
             level,
             states,
             actions,
+            controls,
+            in_modal,
             scroll,
             scroll_ancestor_key: inherited_scroller,
             bounds,
@@ -251,6 +295,72 @@ impl RawNode {
         }
         for child in &self.children {
             if let Some(found) = child.find_by_identity(identity) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn find_by_key(&self, key: &str) -> Option<&RawNode> {
+        if self.key.as_deref() == Some(key) {
+            return Some(self);
+        }
+        for child in &self.children {
+            if let Some(found) = child.find_by_key(key) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn collect_listboxes<'a>(&'a self, out: &mut Vec<&'a RawNode>) {
+        if matches!(self.role.as_str(), "listbox" | "menu") {
+            out.push(self);
+        }
+        for child in &self.children {
+            child.collect_listboxes(out);
+        }
+    }
+
+    pub(crate) fn collect_options(&self, out: &mut Vec<RefTarget>) {
+        if matches!(
+            self.role.as_str(),
+            "option" | "menuitem" | "menuitemradio" | "menuitemcheckbox"
+        ) {
+            let mut target = self.to_ref_target();
+            if target.ref_id.is_empty() {
+                target.ref_id = if !target.name.is_empty() {
+                    format!("option {}", quote(&target.name))
+                } else {
+                    target.role.clone()
+                };
+            }
+            out.push(target);
+            return;
+        }
+        for child in &self.children {
+            child.collect_options(out);
+        }
+    }
+
+    fn first_scrollable_center(&self) -> Option<[f32; 2]> {
+        self.first_scrollable_center_matching(|[_, _, max_y]| max_y > 0.0)
+            .or_else(|| self.first_scrollable_center_matching(|_| true))
+    }
+
+    fn first_scrollable_center_matching(
+        &self,
+        pred: impl Fn([f32; 3]) -> bool + Copy,
+    ) -> Option<[f32; 2]> {
+        if let (Some(scroll), Some([x, y, w, h])) = (self.scroll, self.bounds)
+            && pred(scroll)
+            && w > 0.0
+            && h > 0.0
+        {
+            return Some([x + w * 0.5, y + h * 0.5]);
+        }
+        for child in &self.children {
+            if let Some(found) = child.first_scrollable_center_matching(pred) {
                 return Some(found);
             }
         }
@@ -335,6 +445,14 @@ impl RawNode {
             || self.states.iter().any(|state| state == "focused");
         let disabled = self.states.iter().any(|state| state == "disabled");
         let read_only = self.states.iter().any(|state| state == "read-only");
+        let expanded = if self.states.iter().any(|state| state == "expanded") {
+            Some(true)
+        } else if self.states.iter().any(|state| state == "collapsed") {
+            Some(false)
+        } else {
+            None
+        };
+        let multiselectable = self.states.iter().any(|state| state == "multiselectable");
         RefTarget {
             ref_id: String::new(),
             identity: self.identity.clone(),
@@ -347,6 +465,10 @@ impl RawNode {
             editable,
             disabled,
             read_only,
+            expanded,
+            multiselectable,
+            in_modal: self.in_modal,
+            controls: self.controls.clone(),
             scroll: self.scroll,
             scroll_ancestor_key: self.scroll_ancestor_key.clone(),
             bounds: self.bounds,
