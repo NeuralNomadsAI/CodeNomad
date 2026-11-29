@@ -58,8 +58,12 @@ for (const mode of ["desktop", "web", "phone"]) {
       const blank = page.locator('[data-tab-kind="blank"]')
       const blankId = await blank.getAttribute("data-tab-id")
       assert.ok(blankId)
-      const logo = page.locator(mode === "desktop" ? ".native-titlebar-brand img" : ".tab-bar-logo img").first()
-      assert.equal(await logo.evaluate(el => !!el.closest("a, button")), false)
+      if (mode === "desktop") {
+        const logo = page.locator(".native-titlebar-brand img").first()
+        assert.equal(await logo.evaluate(el => !!el.closest("a, button")), false)
+      } else {
+        assert.equal(await page.locator(".tab-bar-logo").count(), 0)
+      }
       const actions = page.locator(".tab-bar-actions")
       for (const name of ["Open settings", "Remote connect"]) {
         assert.ok(await actions.getByRole("button", { name, exact: true }).isVisible())

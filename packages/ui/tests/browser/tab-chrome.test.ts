@@ -102,26 +102,18 @@ async function checkFittingTabs(page: Page, label: string) {
   await page.evaluate(() => (window as any).tabFixture.count(9))
 }
 
-test("the browser brand fits beside project tabs without adding a row", async () => {
+test("the browser tab bar omits the brand logo and keeps a single row", async () => {
   const page = await browser.newPage({ viewport: { width: 434, height: 800 } })
   try {
     await prepare(page)
-    const logo = page.locator(".tab-bar-logo")
-    await logo.waitFor()
+    assert.equal(await page.locator(".tab-bar-logo").count(), 0)
     for (const dir of ["ltr", "rtl"]) {
       await page.evaluate(dir => { document.dir = dir }, dir)
-      const layout = await logo.evaluate(element => {
-        const bar = element.closest(".tab-bar-instance")!
+      const extraHeight = await page.locator(".tab-bar-instance").evaluate(bar => {
         const row = bar.querySelector(".tab-container")!.getBoundingClientRect()
-        const strip = bar.querySelector(".tab-scroll-frame")!.getBoundingClientRect()
-        const brand = element.getBoundingClientRect()
-        return {
-          extraHeight: bar.getBoundingClientRect().height - row.height,
-          overlapsVertically: brand.bottom > strip.top && brand.top < strip.bottom,
-          beside: document.dir === "rtl" ? brand.left >= strip.right : brand.right <= strip.left,
-        }
+        return bar.getBoundingClientRect().height - row.height
       })
-      assert.deepEqual(layout, { extraHeight: 0, overlapsVertically: true, beside: true }, dir)
+      assert.equal(extraHeight, 0, dir)
     }
   } finally { await page.close() }
 })
