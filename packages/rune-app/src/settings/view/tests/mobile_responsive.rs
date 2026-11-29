@@ -308,3 +308,106 @@ fn settings_open_remote_public_entrypoint_is_callable_and_safe() {
     assert!(woken.load(std::sync::atomic::Ordering::SeqCst));
     crate::settings::close(&mut app);
 }
+
+#[test]
+fn mobile_stacks_picker_rows_full_width_while_keeping_checkboxes_horizontal_and_desktop_side_by_side()
+ {
+    fn bounds_by_key(tree: &serde_json::Value, key: &str) -> [f64; 4] {
+        fn find<'a>(n: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if n.get("key").and_then(|v| v.as_str()) == Some(key) {
+                return Some(n);
+            }
+            n.get("children")?
+                .as_array()?
+                .iter()
+                .find_map(|c| find(c, key))
+        }
+        let arr = find(tree, key).unwrap_or_else(|| panic!("expected node key={key}"))["bounds"]
+            .as_array()
+            .unwrap();
+        [
+            arr[0].as_f64().unwrap(),
+            arr[1].as_f64().unwrap(),
+            arr[2].as_f64().unwrap(),
+            arr[3].as_f64().unwrap(),
+        ]
+    }
+
+    fn bounds_by_role_name(tree: &serde_json::Value, role: &str, name: &str) -> [f64; 4] {
+        fn find<'a>(
+            n: &'a serde_json::Value,
+            role: &str,
+            name: &str,
+        ) -> Option<&'a serde_json::Value> {
+            if n.get("role").and_then(|v| v.as_str()) == Some(role)
+                && n.get("name").and_then(|v| v.as_str()) == Some(name)
+            {
+                return Some(n);
+            }
+            n.get("children")?
+                .as_array()?
+                .iter()
+                .find_map(|c| find(c, role, name))
+        }
+        let arr = find(tree, role, name)
+            .unwrap_or_else(|| panic!("expected node role={role} name={name}"))["bounds"]
+            .as_array()
+            .unwrap();
+        [
+            arr[0].as_f64().unwrap(),
+            arr[1].as_f64().unwrap(),
+            arr[2].as_f64().unwrap(),
+            arr[3].as_f64().unwrap(),
+        ]
+    }
+
+    // Mobile 411x914 (French): pickers stack below their labels at full width; checkboxes stay horizontal.
+    let mobile = fixture_runtime_locale((411.0, 914.0), true, "fr");
+    let mobile_tree = mobile.accessibility_json();
+    let perm_label = bounds_by_role_name(
+        &mobile_tree,
+        "label",
+        "Permissions des nouvelles conversations",
+    );
+    let perm_picker = bounds_by_key(&mobile_tree, "new-conversation-permissions-trigger");
+    assert!(
+        perm_picker[1] >= perm_label[1] + perm_label[3] - 0.5,
+        "mobile permissions picker must stack below its label: label={perm_label:?} picker={perm_picker:?}"
+    );
+    assert!(
+        perm_picker[2] >= 350.0,
+        "mobile permissions picker must span full card width: {perm_picker:?}"
+    );
+
+    let locale_label = bounds_by_role_name(&mobile_tree, "label", "Langue");
+    let locale_picker = bounds_by_key(&mobile_tree, "locale-trigger");
+    assert!(
+        locale_picker[0] > locale_label[0] + locale_label[2] - 1.0,
+        "mobile language picker stays horizontal beside its label like Legacy: label={locale_label:?} picker={locale_picker:?}"
+    );
+
+    let timeline_label = bounds_by_role_name(
+        &mobile_tree,
+        "label",
+        "Afficher la chronologie des messages",
+    );
+    let timeline_box = bounds_by_key(&mobile_tree, "behavior-showMessageTimeline");
+    assert!(
+        timeline_box[0] > timeline_label[0] + timeline_label[2] - 1.0,
+        "mobile checkbox must remain beside its label on the right: label={timeline_label:?} box={timeline_box:?}"
+    );
+
+    // Desktop 1100x760 (French): pickers remain side-by-side on the same row.
+    let desktop = fixture_runtime_locale((1100.0, 760.0), true, "fr");
+    let desktop_tree = desktop.accessibility_json();
+    let d_perm_label = bounds_by_role_name(
+        &desktop_tree,
+        "label",
+        "Permissions des nouvelles conversations",
+    );
+    let d_perm_picker = bounds_by_key(&desktop_tree, "new-conversation-permissions-trigger");
+    assert!(
+        d_perm_picker[0] > d_perm_label[0] + d_perm_label[2],
+        "desktop permissions picker must sit to the right of its label: label={d_perm_label:?} picker={d_perm_picker:?}"
+    );
+}

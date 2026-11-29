@@ -547,7 +547,7 @@ impl State {
                         select(s, ids[pos].clone());
                     }
                 });
-        let picker = chrome::build_picker(picker, layers);
+        let picker = chrome::build_stacked_picker(picker, layers);
 
         let mut card = col()
             .role("region")

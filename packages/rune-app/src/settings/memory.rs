@@ -32,6 +32,8 @@ pub(super) struct Setting {
     review: review::Review,
     owner_gen: u64,
     prompt_token: Arc<AtomicU64>,
+    #[cfg(any(test, feature = "test-support"))]
+    fixture: bool,
 }
 
 impl Setting {
@@ -180,6 +182,32 @@ impl Setting {
             && !self.busy()
             && !self.failed
             && self.review.cleanup_current(intent)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture_project_badges(&mut self) {
+        self.visible = true;
+        self.online = true;
+        self.current = Some(true);
+        self.refresh = false;
+        self.failed = false;
+        self.fixture = true;
+        self.review.fixture_project_badges();
+    }
+
+    fn fixture_enabled(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.fixture
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            false
+        }
+    }
+
+    pub fn dismiss_overlay(&mut self) -> bool {
+        self.review.dismiss_overlay()
     }
 
     pub fn cancel_cleanup_confirmation(&mut self) -> bool {
@@ -340,9 +368,11 @@ impl Setting {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn view<S: 'static>(
     prefs: &Preferences,
     help: &super::ExternalLink,
+    layers: &mut Vec<El>,
     apply: impl Fn(&mut S, Option<bool>) + Clone + 'static,
     help_link: fn(&mut S) -> Option<&mut super::ExternalLink>,
     open: impl Fn(&mut S, review::Edit) + Clone + 'static,
@@ -394,20 +424,25 @@ pub(super) fn view<S: 'static>(
                     .then(|| chrome::palette::save_error(t("commands.openHelp.failed"))),
             )
             .children(
-                (setting.current == Some(true) && prefs.can_retry()).then(|| {
-                    setting.review.view(
-                        prefs.provider_target.as_ref(),
-                        setting.busy(),
-                        open,
-                        review_action,
-                    )
-                }),
+                (setting.current == Some(true) && (prefs.can_retry() || setting.fixture_enabled()))
+                    .then(|| {
+                        setting.review.view(
+                            prefs.provider_target.as_ref(),
+                            setting.busy(),
+                            layers,
+                            open,
+                            review_action,
+                        )
+                    }),
             ),
     )
 }
 
 pub(super) fn review_action(prefs: &mut Preferences, action: review::Action) -> bool {
-    if prefs.can_retry() && prefs.memory.visible && prefs.memory.current == Some(true) {
+    if (prefs.can_retry() || prefs.memory.fixture_enabled())
+        && prefs.memory.visible
+        && prefs.memory.current == Some(true)
+    {
         if matches!(
             action,
             review::Action::Tidy | review::Action::ConfirmTidy(..)

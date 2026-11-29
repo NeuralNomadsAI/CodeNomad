@@ -24,7 +24,7 @@ pub(super) fn view<S: 'static>(
     } else {
         info.into()
     };
-    let controls = chrome::segments(
+    let controls = chrome::theme_segments(
         name,
         &[
             t("settings.appearance.palette.auto"),

@@ -3,8 +3,8 @@ use super::{
     transcript_preset::{PRESETS, Row},
 };
 use crate::strings::{locale, t};
-use rune::{El, col, text};
-use rune_theme_codenomad::{Space, TextRole, catalogue, layout::Layout, settings as chrome};
+use rune::{El, col};
+use rune_theme_codenomad::{Space, catalogue, layout::Layout, settings as chrome};
 
 const MODES: [&str; 3] = ["hidden", "collapsed", "expanded"];
 
@@ -101,11 +101,7 @@ pub(super) fn content<S: 'static>(
     let controls = col()
         .full_width()
         .separate(Space::Sm)
-        .child(
-            text(presets_title)
-                .text_role(TextRole::Title)
-                .role("heading"),
-        )
+        .child(chrome::card_title(presets_title))
         .child(chrome::preset_buttons(
             presets_title,
             &labels,

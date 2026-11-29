@@ -70,7 +70,7 @@ pub(super) fn view<S: 'static>(
         ))
     };
     let supported = permission != Permission::Unsupported;
-    let heading = |label: &str| text(label).text_role(TextRole::Title).role("heading");
+    let heading = chrome::card_title;
     let mut table = col()
         .role("table")
         .label(t("settings.notifications.routing.caption"))

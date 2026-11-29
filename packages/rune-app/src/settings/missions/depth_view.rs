@@ -156,7 +156,7 @@ impl State {
                 choose(s, values[pos].clone());
             }
         });
-        let picker = chrome::build_picker(picker, layers).busy(locked);
+        let picker = chrome::build_stacked_picker(picker, layers).busy(locked);
 
         let details = self.details();
         let info = chrome::info_tip(
@@ -170,7 +170,7 @@ impl State {
         let mut card = col()
             .full_width()
             .separate(Space::Sm)
-            .child(chrome::setting_row_with_info(
+            .child(chrome::picker_row(
                 t("missions.depth.label"),
                 Some(info),
                 picker,

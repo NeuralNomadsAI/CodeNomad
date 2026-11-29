@@ -1936,6 +1936,55 @@ impl Preferences {
             .or_else(|| self.palette(dark))
     }
 
+    pub(super) fn multi_backend(&self) -> bool {
+        match self
+            .saved(Owner::Config)
+            .and_then(|config| config.get("settings"))
+            .and_then(|settings| settings.get("multiBackend"))
+        {
+            None => true,
+            Some(serde_json::Value::Bool(enabled)) => *enabled,
+            Some(_) => false,
+        }
+    }
+
+    pub(super) fn apply_remote_servers_snapshot(&mut self, value: serde_json::Value) {
+        self.state.snapshot = Some(value);
+        self.invalidate_from_sse(Owner::State);
+    }
+
+    pub(super) fn invalidate_remote_servers(&mut self) {
+        self.invalidate_from_sse(Owner::State);
+    }
+
+    pub(super) fn remote_servers(
+        &self,
+    ) -> Vec<codenomad_client::settings::servers::RemoteServerProfile> {
+        self.saved(Owner::State).map_or_else(Vec::new, |state| {
+            codenomad_client::settings::servers::parse_profiles(state)
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fixture_servers(&mut self, locale: &str) {
+        self.config.snapshot = Some(json!({"settings":{"locale":locale,"multiBackend":true}}));
+        self.state.snapshot = Some(json!({
+            "appearancePreferences":{"mode":"system","light":{"scheme":{"id":"light"}},"dark":{"scheme":{"id":"classic"}}},
+            "remoteServers":[
+                {"id":"srv-studio","name":"Studio","baseUrl":"https://studio.local:9899","skipTlsVerify":false},
+                {"id":"srv-build","name":"Buildbox","baseUrl":"http://127.0.0.1:9899","skipTlsVerify":false,"ssh":{"host":"build.lan"}}
+            ]
+        }));
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_multi_backend_disabled(&mut self, locale: &str) {
+        self.config.snapshot = Some(json!({"settings":{"locale":locale,"multiBackend":false}}));
+        self.state.snapshot = Some(
+            json!({"appearancePreferences":{"mode":"system","light":{"scheme":{"id":"light"}},"dark":{"scheme":{"id":"classic"}}}}),
+        );
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn fixture(&mut self) {
         self.fixture_locale("en");
@@ -1947,6 +1996,13 @@ impl Preferences {
         self.state.snapshot = Some(
             json!({"appearancePreferences":{"mode":"system","light":{"scheme":{"id":"light"}},"dark":{"scheme":{"id":"classic"}}}}),
         );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn fixture_opencode(&mut self, locale: &str) {
+        self.fixture_locale(locale);
+        self.show_server = true;
+        self.server.snapshot = Some(json!({"logLevel":"DEBUG"}));
     }
 
     #[cfg(test)]

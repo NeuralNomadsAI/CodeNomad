@@ -37,8 +37,10 @@ async fn read(State(app): State<Shared>, channel: Option<Extension<tls::Channel>
         caps.push(json!("temporary-workspaces"));
     }
     if channel.is_some() {
-        // SideCar content stays host-only: the direct HTTPS opt-in is not served here.
+        // SideCar content and remote-server management stay host-local in server-rs.
         (meta["localRequest"], meta["sidecarsAllowed"]) = (json!(false), json!(false));
+        (meta["serversUsable"], meta["serversManageable"], meta["secretEntryAllowed"]) =
+            (json!(false), json!(false), json!(false));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
         }
@@ -59,9 +61,11 @@ pub fn document(
         "workspace-files",
         "workspace-git",
         "linked-worktrees",
+        "workspace-clone",
         "history-search",
         "background-shells",
         "config-files",
+        "previews",
         "sidecars",
         "service-usage",
         "provider-usage",
@@ -82,7 +86,7 @@ pub fn document(
         "localUrl": format!("http://127.0.0.1:{port}"), "localPort": port, "host": "127.0.0.1",
         "listeningMode": "local", "hostLabel": "127.0.0.1", "eventsUrl": "/api/events", "workspaceRoot": root,
         "addresses": [], "localRequest": true, "sidecarsAllowed": true,
-        "serversUsable": false, "serversManageable": false, "secretEntryAllowed": false,
+        "serversUsable": true, "serversManageable": true, "secretEntryAllowed": true,
         "system": { "platform": if cfg!(windows) { "win32" } else { std::env::consts::OS },
             "arch": if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH } },
         "serverVersion": config::VERSION, "ui": ui
@@ -179,11 +183,13 @@ mod tests {
             assert!(CONTRACT_CAPABILITIES.contains(cap), "undeclared contract capability: {cap}");
         }
 
-        // Required ported route families are declared; `speech` stays undeclared (no live conversation route).
-        for required in ["integrations", "history-search", "opencode-admin"] {
+        // Required ported route families are declared; unported/refused families stay undeclared.
+        for required in ["workspace-clone", "previews", "integrations", "history-search", "opencode-admin"] {
             assert!(unique.contains(required), "missing capability {required} in {caps:?}");
         }
-        assert!(!unique.contains("speech"), "speech must remain undeclared while live conversation is unported");
+        for undeclared in ["speech", "force-worktree-delete", "session-goals", "background-shells"] {
+            assert!(!unique.contains(undeclared), "unported/refused capability {undeclared} must remain undeclared");
+        }
 
         // Build the real route tree mounted in `main.rs` with a sentinel 418 fallback so any
         // unmounted route returns 418 while mounted route families execute their real handlers.
@@ -230,16 +236,19 @@ mod tests {
             .merge(crate::integrations::routes())
             .merge(crate::sessions::routes(shutdown))
             .merge(crate::events::routes())
+            .merge(crate::previews::routes())
             .merge(crate::sidecars::routes())
             .merge(crate::speech::routes())
             .merge(crate::usage::routes())
             .merge(crate::provider_usage::routes())
             .merge(crate::opencode::routes())
             .merge(crate::opencode::install::routes())
+            .merge(crate::auth::routes())
             .merge(crate::auth::local_routes())
             .merge(crate::auth::remote_routes())
             .fallback(|| async { axum::http::StatusCode::IM_A_TEAPOT })
             .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
+            .layer(axum::Extension(Some(crate::auth::Principal(tokio_util::sync::CancellationToken::new()))))
             .with_state(app);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -255,9 +264,11 @@ mod tests {
             ("workspace-files", reqwest::Method::GET, "/api/workspaces/missing/files"),
             ("workspace-git", reqwest::Method::GET, "/api/workspaces/missing/git-branches"),
             ("linked-worktrees", reqwest::Method::GET, "/api/workspaces/missing/worktrees"),
+            ("workspace-clone", reqwest::Method::POST, "/api/workspaces/clone"),
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("background-shells", reqwest::Method::GET, "/api/workspaces/missing/background-shells?directory=/x"),
             ("config-files", reqwest::Method::GET, "/api/config-files"),
+            ("previews", reqwest::Method::POST, "/api/previews"),
             ("sidecars", reqwest::Method::GET, "/api/sidecars"),
             ("service-usage", reqwest::Method::GET, "/api/workspaces/missing/service-usage"),
             ("provider-usage", reqwest::Method::GET, "/api/usage/openai"),
@@ -299,9 +310,246 @@ mod tests {
             .unwrap();
         assert_eq!(update_probe.status(), reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
 
-        // Confirm unported live speech route hits the sentinel fallback (explaining why `speech` is undeclared).
+        // Confirm remote-servers routes deny missing Origin (403) and succeed locally with default config (200).
+        let remote_probe_denied =
+            client.post(format!("{base}/api/remote-servers/probe")).json(&json!({})).send().await.unwrap();
+        assert_eq!(remote_probe_denied.status(), reqwest::StatusCode::FORBIDDEN);
+        let remote_probe_ok = client
+            .post(format!("{base}/api/remote-servers/probe"))
+            .header(reqwest::header::ORIGIN, &base)
+            .json(&json!({ "baseUrl": base, "skipTlsVerify": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(remote_probe_ok.status(), reqwest::StatusCode::OK);
+        let probe_json: Value = remote_probe_ok.json().await.unwrap();
+        assert_eq!(probe_json["ok"], json!(true));
+        assert_eq!(probe_json["reachable"], json!(true));
+
+        let ssh_probe = client
+            .get(format!("{base}/api/remote-servers/ssh-hosts"))
+            .header(reqwest::header::ORIGIN, &base)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ssh_probe.status(), reqwest::StatusCode::OK);
+        let forget_ok = client
+            .post(format!("{base}/api/remote-servers/srv_missing/forget"))
+            .header(reqwest::header::ORIGIN, &base)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forget_ok.status(), reqwest::StatusCode::OK);
+
+        // Confirm local remoteServers state patch works on default config (matching meta.serversManageable == true).
+        let save_ok = client
+            .patch(format!("{base}/api/storage/state/ui"))
+            .json(&json!({
+                "remoteServers": [{
+                    "id": "srv_local_test",
+                    "name": "Local Test",
+                    "baseUrl": base,
+                    "skipTlsVerify": false,
+                    "createdAt": "2026-11-29T00:00:00.000Z",
+                    "updatedAt": "2026-11-29T00:00:00.000Z"
+                }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_ok.status(), reqwest::StatusCode::OK);
+
+        // Confirm unported routes hit the sentinel fallback and force-worktree-delete is refused,
+        // matching why `speech`, `session-goals`, `background-shells`, and `force-worktree-delete` stay undeclared.
         let live_speech = client.post(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
         assert_eq!(live_speech.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        let goals = client.get(format!("{base}/api/workspaces/missing/sessions/ses_1/goal")).send().await.unwrap();
+        assert_eq!(goals.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        let bg_shells = client.get(format!("{base}/api/workspaces/missing/background-shells")).send().await.unwrap();
+        assert_eq!(bg_shells.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        let force_delete =
+            client.delete(format!("{base}/api/workspaces/missing/worktrees/wt-1?force=true")).send().await.unwrap();
+        assert_eq!(force_delete.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn remote_tls_channel_denies_remote_server_management_and_advertises_false() {
+        let dir = std::env::temp_dir().join(format!("codenomad-rs-meta-tls-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.yaml"), "ui:\n  settings:\n    multiBackend: true\n").unwrap();
+        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({})).unwrap();
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = std::sync::Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            doc,
+            crate::opencode::Native::connect("opencode").unwrap(),
+            std::path::PathBuf::new(),
+            None,
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+        let channel = tls::Channel {
+            origin: "https://remote.example".into(),
+            origins: std::sync::Arc::from([]),
+            ingress: false,
+            socket: tokio_util::sync::CancellationToken::new(),
+            principal: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        };
+        let router = Router::new()
+            .merge(routes())
+            .merge(crate::settings::routes())
+            .merge(crate::previews::routes())
+            .layer(axum::Extension(channel))
+            .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
+            .with_state(app);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let base = format!("http://{addr}");
+
+        let meta_doc: Value = client.get(format!("{base}/api/meta")).send().await.unwrap().json().await.unwrap();
+        let remote_caps: Vec<&str> =
+            meta_doc["capabilities"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(remote_caps.contains(&"workspace-clone"), "remote /api/meta must advertise workspace-clone");
+        assert!(remote_caps.contains(&"previews"), "remote /api/meta must advertise previews");
+        assert_eq!(meta_doc["localRequest"], json!(false));
+        assert_eq!(meta_doc["sidecarsAllowed"], json!(false));
+        assert_eq!(meta_doc["previewsUnavailable"], json!(true));
+        assert_eq!(meta_doc["serversUsable"], json!(false));
+        assert_eq!(meta_doc["serversManageable"], json!(false));
+        assert_eq!(meta_doc["secretEntryAllowed"], json!(false));
+
+        let probe_resp = client
+            .post(format!("{base}/api/remote-servers/probe"))
+            .header(reqwest::header::ORIGIN, "https://remote.example")
+            .json(&json!({ "baseUrl": "http://127.0.0.1:9899" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(probe_resp.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let ssh_resp = client
+            .get(format!("{base}/api/remote-servers/ssh-hosts"))
+            .header(reqwest::header::ORIGIN, "https://remote.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ssh_resp.status(), reqwest::StatusCode::FORBIDDEN);
+
+        let save_tls_denied = client
+            .patch(format!("{base}/api/storage/state/ui"))
+            .json(&json!({ "remoteServers": [] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_tls_denied.status(), reqwest::StatusCode::NOT_IMPLEMENTED);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_meta_advertises_servers_capabilities_for_local_ui() {
+        let root = std::env::temp_dir();
+        let doc = document(Some(Uuid::new_v4()), 9899, &root, None, json!({})).unwrap();
+        let caps: Vec<&str> = doc["capabilities"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(caps.contains(&"workspace-clone"));
+        assert!(caps.contains(&"previews"));
+        assert!(doc.get("previewsUnavailable").is_none());
+        assert_eq!(doc["localRequest"], json!(true));
+        assert_eq!(doc["serversUsable"], json!(true));
+        assert_eq!(doc["serversManageable"], json!(true));
+        assert_eq!(doc["secretEntryAllowed"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn remote_tls_meta_clears_previews_unavailable_when_devices_allow_previews() {
+        let dir = std::env::temp_dir().join(format!("codenomad-rs-meta-previews-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let origin = "https://remote.example".to_owned();
+        let devices = crate::auth::devices::open_for_test(&dir, origin.clone(), vec![origin.clone()]);
+        let doc = document(Some(Uuid::new_v4()), 9899, &dir, None, json!({})).unwrap();
+        let auth = crate::auth::Auth::new(crate::auth::Settings {
+            username: "opencode".into(),
+            password: None,
+            file: None,
+            cookie: "cn".into(),
+            token: false,
+            skip: true,
+            managed_local: false,
+            idle: std::time::Duration::from_secs(60),
+            absolute: std::time::Duration::from_secs(60),
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let settings = crate::settings::Settings::new(crate::settings::document::Location::resolve(
+            dir.join("config.yaml").to_str().unwrap(),
+        ));
+        let app = std::sync::Arc::new(crate::App::new(
+            auth,
+            0,
+            dir.clone(),
+            dir.clone(),
+            false,
+            settings,
+            doc,
+            crate::opencode::Native::connect("opencode").unwrap(),
+            std::path::PathBuf::new(),
+            Some(devices),
+            crate::files::watch::Watches::new(tx),
+            None,
+        ));
+        let channel = tls::Channel {
+            origin,
+            origins: std::sync::Arc::from([]),
+            ingress: false,
+            socket: tokio_util::sync::CancellationToken::new(),
+            principal: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        };
+        let router = Router::new()
+            .merge(routes())
+            .layer(axum::Extension(channel))
+            .layer(axum::Extension(crate::auth::Principal(tokio_util::sync::CancellationToken::new())))
+            .with_state(app);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let meta_doc: Value = client.get(format!("http://{addr}/api/meta")).send().await.unwrap().json().await.unwrap();
+        let caps: Vec<&str> = meta_doc["capabilities"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(caps.contains(&"workspace-clone"));
+        assert!(caps.contains(&"previews"));
+        assert_eq!(meta_doc["localRequest"], json!(false));
+        assert!(
+            meta_doc.get("previewsUnavailable").is_none(),
+            "remote TLS /api/meta must omit previewsUnavailable when devices allow remote previews: {meta_doc}"
+        );
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

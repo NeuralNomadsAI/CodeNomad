@@ -702,7 +702,7 @@ impl Controls {
         let saving = self.busy(&prefs);
         let mode = t("settings.appearance.palette.mode");
         let mode_shared = shared.clone();
-        let segments = chrome::segments(
+        let segments = chrome::theme_segments(
             mode,
             &MODES.map(|(_, label)| t(label)),
             MODES.iter().position(|(id, _)| *id == prefs.mode_display()),
@@ -1164,22 +1164,43 @@ impl Controls {
         }
         // Pick callbacks run outside the scoped render.
         let locale = crate::strings::locale();
-        let control = match picker {
-            Picker::Locale => chrome::language_picker(picker.key(), label, options),
-            Picker::Palette(_) => chrome::palette_picker(picker.key(), label, options),
-        }
-        .current(current)
-        .disabled(disabled)
-        .open(self.picker.get() == Some(picker))
-        .on_toggle(move |s: &mut S| access(s).toggle_picker(picker))
-        .on_close(move |s: &mut S| access(s).picker.set(None))
-        .on_choose(move |s: &mut S, value, _| {
-            if access(s).picker.get() == Some(picker) {
-                access(s).picker.set(None);
-                crate::strings::with_locale(locale, || choose.clone()(s, value));
+        let trigger = match picker {
+            Picker::Locale => {
+                let open = self.picker.get() == Some(picker);
+                chrome::build_language_picker(
+                    picker.key(),
+                    label,
+                    options,
+                    current,
+                    open,
+                    disabled,
+                    layers,
+                    move |s: &mut S| access(s).toggle_picker(picker),
+                    move |s: &mut S| access(s).picker.set(None),
+                    move |s: &mut S, value| {
+                        if access(s).picker.get() == Some(picker) {
+                            access(s).picker.set(None);
+                            crate::strings::with_locale(locale, || choose.clone()(s, value));
+                        }
+                    },
+                )
             }
-        });
-        let trigger = chrome::build_picker(control, layers);
+            Picker::Palette(_) => {
+                let control = chrome::palette_picker(picker.key(), label, options)
+                    .current(current)
+                    .disabled(disabled)
+                    .open(self.picker.get() == Some(picker))
+                    .on_toggle(move |s: &mut S| access(s).toggle_picker(picker))
+                    .on_close(move |s: &mut S| access(s).picker.set(None))
+                    .on_choose(move |s: &mut S, value, _| {
+                        if access(s).picker.get() == Some(picker) {
+                            access(s).picker.set(None);
+                            crate::strings::with_locale(locale, || choose.clone()(s, value));
+                        }
+                    });
+                chrome::build_picker(control, layers)
+            }
+        };
         // The browser mirror exposes the select trigger as a button without its native value.
         #[cfg(target_arch = "wasm32")]
         let trigger = trigger.description(current.unwrap_or(""));

@@ -178,7 +178,6 @@ pub(crate) fn close_request(
 pub(crate) fn close(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        #[cfg(target_os = "windows")]
         crate::platform::preferences_placement::closed();
         s.notifications.preferences_focused.set(false);
         s.settings.shared.borrow_mut().hide_opencode();

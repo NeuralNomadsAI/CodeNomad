@@ -18,6 +18,9 @@ use std::sync::{
 #[derive(Clone)]
 pub(in crate::settings) enum Action {
     Scope(Scope),
+    ToggleScopePicker,
+    CloseScopePicker,
+    ToggleTidyHelp,
     Fold,
     Retry,
     Write(Edit, Option<Fields>),
@@ -86,6 +89,8 @@ impl Default for TidyState {
 #[derive(Default)]
 pub(super) struct Review {
     scope: Option<Scope>,
+    scope_open: bool,
+    tidy_help_open: bool,
     expanded: bool,
     key: Option<Key>,
     snapshot: Option<List>,
@@ -191,6 +196,8 @@ impl Review {
     pub fn suspend(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
         self.cleanup_token.fetch_add(1, Ordering::SeqCst);
+        self.scope_open = false;
+        self.tidy_help_open = false;
         self.key = None;
         self.snapshot = None;
         self.flight = None;
@@ -201,6 +208,66 @@ impl Review {
         self.tidy = None;
         self.cleanup = None;
         self.mark_active_tidy_interrupted();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture_project_badges(&mut self) {
+        use codenomad_client::settings::memory::{Entry, Kind, List, Scope, timestamp};
+        let baseline = timestamp("2026-06-01T00:00:00Z").unwrap_or(0);
+        let owner = ServerOwner::fixture();
+        self.scope = Some(Scope::Project);
+        self.key = Some(Key {
+            owner: owner.clone(),
+            scope: Scope::Project,
+            context: Some(("ws-bench".into(), Some("D:/CodeNomad".into()))),
+        });
+        self.seen
+            .seed_baseline(owner.seen_key(), "project:ws-bench", baseline);
+        self.snapshot = Some(List {
+            scope_key: "project:ws-bench".into(),
+            observed_at: "2026-06-05T00:00:00Z".into(),
+            cleanup_directory: Some("D:/CodeNomad".into()),
+            cleanup_writable: true,
+            entries: vec![
+                Entry {
+                    id: "mem-new".into(),
+                    title: "New entry".into(),
+                    kind: Kind::Fact,
+                    text: "Fresh project note".into(),
+                    created: "2026-06-04T12:00:00Z".into(),
+                    updated: "2026-06-04T12:00:00Z".into(),
+                    revision: "a".repeat(64),
+                    flagged: false,
+                },
+                Entry {
+                    id: "mem-mod".into(),
+                    title: "Modified entry".into(),
+                    kind: Kind::Preference,
+                    text: "Updated project preference".into(),
+                    created: "2026-05-01T12:00:00Z".into(),
+                    updated: "2026-06-03T12:00:00Z".into(),
+                    revision: "b".repeat(64),
+                    flagged: false,
+                },
+                Entry {
+                    id: "mem-flag".into(),
+                    title: "Flagged entry".into(),
+                    kind: Kind::Reference,
+                    text: "Needs review".into(),
+                    created: "2026-05-01T12:00:00Z".into(),
+                    updated: "2026-05-02T12:00:00Z".into(),
+                    revision: "c".repeat(64),
+                    flagged: true,
+                },
+            ],
+        });
+    }
+
+    pub fn dismiss_overlay(&mut self) -> bool {
+        let closed = self.scope_open || self.tidy_help_open;
+        self.scope_open = false;
+        self.tidy_help_open = false;
+        closed
     }
 
     pub fn invalidate(&mut self) {
@@ -214,7 +281,22 @@ impl Review {
         prefs_authority: &Arc<AtomicU64>,
     ) {
         match action {
+            Action::ToggleScopePicker => {
+                if !self.writing() {
+                    self.scope_open = !self.scope_open;
+                    self.tidy_help_open = false;
+                }
+            }
+            Action::CloseScopePicker => {
+                self.scope_open = false;
+            }
+            Action::ToggleTidyHelp => {
+                self.tidy_help_open = !self.tidy_help_open;
+                self.scope_open = false;
+            }
             Action::Fold => {
+                self.scope_open = false;
+                self.tidy_help_open = false;
                 self.expanded = !self.expanded;
                 if let Some((key, list)) = self.key.as_ref().zip(self.snapshot.as_ref()) {
                     self.seen.observe(key.owner.seen_key(), list, self.expanded);
@@ -226,6 +308,9 @@ impl Review {
             {
                 self.suspend();
                 self.scope = Some(scope);
+            }
+            Action::Scope(_) => {
+                self.scope_open = false;
             }
             Action::Retry => self.invalidate(),
             Action::Write(edit, fields) if !self.writing() && self.writable(&edit) => {
@@ -785,46 +870,66 @@ impl Review {
         &self,
         project: Option<&Target>,
         setting_busy: bool,
+        layers: &mut Vec<El>,
         open: impl Fn(&mut S, Edit) + Clone + 'static,
         act: impl Fn(&mut S, Action) + Clone + 'static,
     ) -> El {
         let scope = self.scope(project);
-        let choose = act.clone();
-        let scopes = if project.is_some() || scope == Scope::Project {
-            chrome::segments(
-                t("settings.memory.scope"),
-                &[t("settings.memory.global"), t("settings.memory.project")],
-                Some(usize::from(scope == Scope::Project)),
-                false,
-                move |s, i| {
-                    choose(
-                        s,
-                        Action::Scope(if i == 0 {
-                            Scope::Global
-                        } else {
-                            Scope::Project
-                        }),
-                    )
-                },
-            )
-        } else {
-            text(t("settings.memory.global"))
+        let global_label = t("settings.memory.global");
+        let project_label = t("settings.memory.project");
+        let current_scope_label = match scope {
+            Scope::Global => global_label,
+            Scope::Project => project_label,
         };
+        let options: Vec<&str> = if project.is_some() || scope == Scope::Project {
+            vec![global_label, project_label]
+        } else {
+            vec![global_label]
+        };
+        let toggle_scope = act.clone();
+        let close_scope = act.clone();
+        let choose_scope = act.clone();
+        let scope_picker = chrome::build_picker(
+            chrome::picker("memory-scope", t("settings.memory.scope"), &options)
+                .current(Some(current_scope_label))
+                .disabled(self.writing())
+                .open(self.scope_open && !self.writing())
+                .on_toggle(move |s: &mut S| toggle_scope(s, Action::ToggleScopePicker))
+                .on_close(move |s: &mut S| close_scope(s, Action::CloseScopePicker))
+                .on_choose(move |s: &mut S, value, _| {
+                    let chosen = if value == project_label {
+                        Scope::Project
+                    } else {
+                        Scope::Global
+                    };
+                    choose_scope(s, Action::Scope(chosen));
+                }),
+            layers,
+        );
         let tidy = act.clone();
+        let toggle_tidy_help = act.clone();
+        let tidy_label = t("settings.memory.tidy");
+        let tidy_info = t("settings.memory.tidyInfo");
         let mut panel = col()
             .full_width()
             .separate(Space::Sm)
             .child(
                 layout::action_row()
-                    .child(scopes)
-                    .children(project.map(|_| {
-                        layout::button(
-                            t("settings.memory.tidy"),
+                    .child(scope_picker)
+                    .child(
+                        chrome::secondary_action(
+                            tidy_label,
                             setting_busy || !self.can_tidy(project),
                             move |s| tidy(s, Action::Tidy),
                         )
-                        .help(t("settings.memory.tidyInfo"))
-                    })),
+                        .key("memory-tidy-button"),
+                    )
+                    .child(
+                        chrome::info_tip(tidy_label, tidy_info, self.tidy_help_open, move |s| {
+                            toggle_tidy_help(s, Action::ToggleTidyHelp)
+                        })
+                        .key("memory-tidy-info"),
+                    ),
             )
             .children(
                 (self.tidy_state[scope_slot(scope)] == TidyState::Failed)
@@ -878,22 +983,25 @@ impl Review {
         let count = t("settings.memory.count")
             .replace("{count}", &list.entries.len().to_string())
             .replace("{limit}", &scope.limit().to_string());
-        let mut label = format!("{} {count}", t("settings.memory.entries"));
+        let mut a11y_label = format!("{} {count}", t("settings.memory.entries"));
+        let mut badges: Vec<(&'static str, bool)> = Vec::new();
         if let Some(key) = &self.key {
-            for badge in [
-                "settings.memory.new",
-                "settings.memory.modified",
-                "settings.memory.flagged",
+            for (badge_key, warning) in [
+                ("settings.memory.new", false),
+                ("settings.memory.modified", false),
+                ("settings.memory.flagged", true),
             ] {
                 if list.entries.iter().any(|entry| {
-                    if badge == "settings.memory.flagged" {
+                    if badge_key == "settings.memory.flagged" {
                         entry.flagged
                     } else {
-                        self.seen.badge(key.owner.seen_key(), list, entry) == Some(badge)
+                        self.seen.badge(key.owner.seen_key(), list, entry) == Some(badge_key)
                     }
                 }) {
-                    label.push(' ');
-                    label.push_str(t(badge));
+                    let badge_text = t(badge_key);
+                    badges.push((badge_text, warning));
+                    a11y_label.push(' ');
+                    a11y_label.push_str(badge_text);
                 }
             }
         }
@@ -925,17 +1033,27 @@ impl Review {
                         .children(
                             self.seen
                                 .badge(key.owner.seen_key(), list, entry)
-                                .map(|badge| text(t(badge)).text_role(TextRole::Small)),
+                                .map(|badge| chrome::memory_badge(t(badge), false)),
                         )
-                        .children(entry.flagged.then(|| {
-                            text(t("settings.memory.flagged")).text_role(TextRole::Small)
-                        })),
+                        .children(
+                            entry
+                                .flagged
+                                .then(|| chrome::memory_badge(t("settings.memory.flagged"), true)),
+                        ),
                 );
             }
         }
-        panel.child(chrome::disclosure(&label, self.expanded, rows, move |s| {
-            act(s, Action::Fold)
-        }))
+        panel.child(
+            chrome::disclosure_with_badges(
+                &a11y_label,
+                &count,
+                &badges,
+                self.expanded,
+                rows,
+                move |s| act(s, Action::Fold),
+            )
+            .key("memory-entries-disclosure"),
+        )
     }
 }
 

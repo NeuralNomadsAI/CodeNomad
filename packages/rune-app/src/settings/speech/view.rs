@@ -239,7 +239,7 @@ impl Speech {
             .position(|&m| m == mode)
             .unwrap_or(0);
         let mode_open = self.open_picker == Some(Picker::PlaybackMode) && !fields_disabled;
-        let mode_picker = chrome::build_picker(
+        let mode_picker = chrome::build_stacked_picker(
             chrome::picker(
                 "speech-playback-mode",
                 t("settings.speech.playbackMode.title"),
@@ -290,7 +290,7 @@ impl Speech {
             .position(|&f| f == format)
             .unwrap_or(0);
         let fmt_open = self.open_picker == Some(Picker::TtsFormat) && !fields_disabled;
-        let fmt_picker = chrome::build_picker(
+        let fmt_picker = chrome::build_stacked_picker(
             chrome::picker(
                 "speech-tts-format",
                 t("settings.speech.ttsFormat.title"),
@@ -386,13 +386,13 @@ impl Speech {
                     t("settings.speech.provider.title"),
                     text(self.provider_label()).wrap(),
                 ),
-                chrome::setting_row_with_info(
+                chrome::picker_row(
                     t("settings.speech.playbackMode.title"),
                     Some(mode_info),
                     mode_picker,
                 ),
                 chrome::field_row(t("settings.speech.ttsVoice.title"), None, voice_field),
-                chrome::setting_row(t("settings.speech.ttsFormat.title"), fmt_picker),
+                chrome::picker_row(t("settings.speech.ttsFormat.title"), None, fmt_picker),
             ]));
 
         if streaming_incompatible {
@@ -684,7 +684,7 @@ struct DirectionSpec<'a> {
 }
 
 fn card_header(title: &'static str, status: &'static str) -> El {
-    chrome::setting_row_with_info(title, None, text(status).role("status"))
+    chrome::card_header(title, Some(status))
 }
 
 #[allow(clippy::too_many_arguments)]

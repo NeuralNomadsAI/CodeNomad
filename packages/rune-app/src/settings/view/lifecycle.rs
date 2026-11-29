@@ -196,17 +196,23 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                         s.section == Section::Voice && s.confirm_close.is_none() && !s.closing,
                     )
                 });
-                let integrations_changed = prefs.window_wake.clone().is_some_and(|wake| {
-                    s.integrations.poll(
-                        prefs.provider_target.as_ref().filter(|_| prefs.can_retry()),
-                        s.section == Section::Integrations
-                            && s.confirm_close.is_none()
-                            && !s.closing,
+                let data_profiles_changed = prefs.window_wake.clone().is_some_and(|wake| {
+                    s.data_profiles.poll(
+                        s.section == Section::General && s.confirm_close.is_none() && !s.closing,
                         &wake,
-                        now,
-                        tx,
                     )
                 });
+                let leave_servers = s.section == Section::Servers
+                    && (!prefs.multi_backend() || s.host_support.servers_unsupported(&prefs));
+                if leave_servers {
+                    s.servers.close();
+                    s.section = Section::General;
+                    prefs.memory.show(true);
+                }
+                let servers_changed = s.servers.poll(
+                    &mut prefs,
+                    s.section == Section::Servers && s.confirm_close.is_none() && !s.closing,
+                ) | leave_servers;
                 drop(prefs);
                 let providers_changed =
                     if s.section == Section::Providers && s.confirm_close.is_none() && !s.closing {
@@ -233,7 +239,8 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     | stats_changed
                     | missions_changed
                     | speech_changed
-                    | integrations_changed
+                    | data_profiles_changed
+                    | servers_changed
                     | providers_changed
                     | editor_changed
                     | environment
@@ -252,9 +259,13 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
             } else if s.memory_editor.shown() {
                 s.memory_editor.dismiss();
+            } else if s.section == Section::General
+                && (s.shared.borrow_mut().memory.dismiss_overlay()
+                    || s.data_profiles.dismiss_overlay())
+            {
             } else if s.section == Section::Missions && s.missions.cancel_confirm() {
             } else if s.section == Section::Voice && s.speech.cancel_overlays() {
-            } else if s.section == Section::Integrations && s.integrations.dismiss_overlay() {
+            } else if s.section == Section::Servers && s.servers.dismiss_overlay() {
             } else {
                 let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
                 if !cancelled {
@@ -309,10 +320,37 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     .fixture_locale(crate::strings::locale());
                 s.section = Section::Remote;
             }),
+            ("servers", |s| {
+                s.shared
+                    .borrow_mut()
+                    .fixture_servers(crate::strings::locale());
+                s.servers.fixture();
+                s.section = Section::Servers;
+            }),
+            ("general-bench", |s| {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.fixture_servers(crate::strings::locale());
+                prefs.provider_target = Some(super::providers::Target::fixture_online());
+                prefs.memory.fixture_project_badges();
+                drop(prefs);
+                s.servers.fixture();
+                s.data_profiles.fixture_dev(false);
+                s.section = Section::General;
+            }),
+            ("general-profiles-open", |s| {
+                let mut prefs = s.shared.borrow_mut();
+                prefs.fixture_servers(crate::strings::locale());
+                prefs.provider_target = Some(super::providers::Target::fixture_online());
+                prefs.memory.fixture_project_badges();
+                drop(prefs);
+                s.servers.fixture();
+                s.data_profiles.fixture_dev(true);
+                s.section = Section::General;
+            }),
             ("opencode", |s| {
                 s.shared
                     .borrow_mut()
-                    .fixture_locale(crate::strings::locale());
+                    .fixture_opencode(crate::strings::locale());
                 s.section = Section::OpenCode;
                 s.opencode.fixture();
             }),
@@ -357,7 +395,6 @@ pub(in crate::settings) fn focus(s: &mut Window, focused: bool, _: &mut rune::Tx
 
 pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {
     s.focused.set(false);
-    #[cfg(target_os = "windows")]
     crate::platform::preferences_placement::closed();
     {
         let mut prefs = s.shared.borrow_mut();

@@ -4,9 +4,12 @@ mod behavior;
 mod config_files;
 mod contrast;
 mod conversation;
+#[cfg(not(target_arch = "wasm32"))]
+mod data_profiles;
 mod general;
 mod host_support;
 mod info;
+#[allow(dead_code)]
 mod integrations;
 mod memory;
 mod missions;
@@ -18,6 +21,7 @@ mod preferences;
 mod providers;
 mod remote;
 mod responsive;
+mod servers;
 mod speech;
 pub(crate) mod startup_state;
 mod stats;
@@ -134,7 +138,7 @@ impl ServerOwner {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fixture() -> Self {
         Self {
             client_id: "fixture".into(),

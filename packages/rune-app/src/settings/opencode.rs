@@ -209,8 +209,9 @@ pub(super) fn view<S: 'static>(
         .separate(Space::Sm)
         .child(chrome::card_header(
             t("settings.opencode.update.title"),
-            header_status,
-        ));
+            None,
+        ))
+        .children(header_status.map(chrome::setting_status_title));
     if status.failed {
         card = card.child(chrome::palette::save_error(t(
             "settings.opencode.setup.serviceError",
@@ -374,6 +375,20 @@ fn opencode_status_card_renders_header_and_error_in_both_themes() {
         status: Status,
         prefs: Preferences,
     }
+    fn find_role_name<'a>(
+        node: &'a serde_json::Value,
+        role: &str,
+        name: &str,
+    ) -> Option<&'a serde_json::Value> {
+        if node["role"].as_str() == Some(role) && node["name"].as_str() == Some(name) {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find_role_name(child, role, name))
+    }
+
     for dark in [false, true] {
         let mut prefs = Preferences::default();
         prefs.fixture();
@@ -404,9 +419,31 @@ fn opencode_status_card_renders_header_and_error_in_both_themes() {
             rune::Env::new(dark, 1.0),
         );
         rt.frame(0.02);
-        let tree = rt.accessibility_json().to_string();
+        let tree_val = rt.accessibility_json();
+        let tree = tree_val.to_string();
         assert!(tree.contains("\"role\":\"heading\""), "dark={dark}");
         assert!(tree.contains("\"role\":\"status\""), "dark={dark}");
         assert!(tree.contains("\"role\":\"alert\""), "dark={dark}");
+        let (expected_title, expected_status) = crate::strings::with_locale("en", || {
+            (
+                t("settings.opencode.update.title"),
+                t("settings.opencode.setup.disconnected"),
+            )
+        });
+        let heading_bounds = find_role_name(&tree_val, "heading", expected_title)
+            .expect("OpenCode card heading")["bounds"]
+            .as_array()
+            .unwrap();
+        let status_bounds = find_role_name(&tree_val, "status", expected_status)
+            .expect("OpenCode disconnected status")["bounds"]
+            .as_array()
+            .unwrap();
+        let heading_bottom =
+            heading_bounds[1].as_f64().unwrap() + heading_bounds[3].as_f64().unwrap();
+        let status_top = status_bounds[1].as_f64().unwrap();
+        assert!(
+            status_top >= heading_bottom - 0.5,
+            "OpenCode status line must render below the heading (dark={dark}): heading={heading_bounds:?} status={status_bounds:?}"
+        );
     }
 }

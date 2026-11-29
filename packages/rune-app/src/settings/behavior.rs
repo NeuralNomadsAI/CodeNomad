@@ -91,7 +91,7 @@ impl General {
         };
         let press = toggle.clone();
         let choose = shared.clone();
-        let trigger = chrome::build_picker(
+        let trigger = chrome::build_stacked_picker(
             chrome::stepping_picker(KEY, title, &labels)
                 .current(current.map(|index| labels[index]))
                 .disabled(unavailable)
@@ -129,7 +129,7 @@ impl General {
         })
         .key("behavior-help-newConversationPermissions");
         let mut rows: Vec<El> = BEFORE_PERMISSIONS.into_iter().map(&toggle_row).collect();
-        rows.push(chrome::setting_row_with_info(title, Some(info), trigger));
+        rows.push(chrome::picker_row(title, Some(info), trigger));
         rows.push(toggle_row(GeneralToggle::FollowUpBehavior));
         if native {
             rows.push(toggle_row(GeneralToggle::KeepComputerAwake));

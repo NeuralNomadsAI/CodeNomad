@@ -268,7 +268,6 @@ pub struct Store {
     files: std::sync::Arc<Files>,
     state_lock: std::sync::Arc<std::sync::Mutex<()>>,
     file_drafts_lock: std::sync::Arc<std::sync::Mutex<()>>,
-    #[cfg(target_os = "windows")]
     preferences_frame_lock: std::sync::Arc<std::sync::Mutex<()>>,
     staged: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     file_drafts_queue: std::sync::Arc<std::sync::Mutex<FileDraftQueue>>,
@@ -307,13 +306,11 @@ impl Store {
         })
         .await?
     }
-    #[cfg(target_os = "windows")]
     pub(crate) fn preferences_frame(&self) -> Option<Vec<u8>> {
         let _guard = self.preferences_frame_lock.lock().ok()?;
         self.files.load_file("preferences.json", 512).ok().flatten()
     }
 
-    #[cfg(target_os = "windows")]
     pub(crate) fn save_preferences_frame(&self, bytes: &[u8]) -> Result<()> {
         let _guard = self
             .preferences_frame_lock
@@ -339,7 +336,6 @@ impl Store {
             files: std::sync::Arc::new(files),
             state_lock: Default::default(),
             file_drafts_lock: Default::default(),
-            #[cfg(target_os = "windows")]
             preferences_frame_lock: Default::default(),
             staged: Default::default(),
             file_drafts_queue: Default::default(),

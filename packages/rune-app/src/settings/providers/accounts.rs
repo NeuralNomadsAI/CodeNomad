@@ -123,13 +123,17 @@ fn accounts_controls<S: 'static>(
         }
     });
 
-    let trigger = chrome::build_picker(select, layers).help(t("settings.accounts.global"));
+    let trigger = chrome::build_stacked_picker(select, layers).help(t("settings.accounts.global"));
     let mut section = col()
         .full_width()
         .separate(Space::Xs)
         .role("group")
         .label(t("settings.accounts.title"))
-        .child(chrome::setting_row(t("settings.accounts.current"), trigger));
+        .child(chrome::picker_row(
+            t("settings.accounts.current"),
+            None,
+            trigger,
+        ));
 
     let mut actions = layout::action_row();
     let mut has_actions = false;

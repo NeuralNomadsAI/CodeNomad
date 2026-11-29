@@ -1,6 +1,7 @@
 use super::*;
 mod mobile_responsive;
 mod palettes_startup;
+mod real_bench_pr1_pr5;
 use rune::{Env, Runtime};
 use serde_json::Value;
 
@@ -1135,5 +1136,80 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
     assert!(
         b2_narrow[1] > b0_narrow[1] + b0_narrow[3] * 0.5,
         "narrow Chat container (<672px) must fold presets into a 2×2 grid: {b0_narrow:?} vs {b2_narrow:?}"
+    );
+}
+
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[test]
+fn initial_gallery_connect_shows_loading_until_real_failure() {
+    let expected_loading = crate::strings::with_locale("en", || t("rune.loading"));
+    let expected_error = crate::strings::with_locale("en", || t("rune.connect_error"));
+    let (tx, rx) = codenomad_client::bounded(1);
+    let mut state = Window::gallery_init();
+    state.gallery_connect = Some(rx);
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    crate::strings::with_locale("en", || rt.frame(0.0));
+    let loading_tree = rt.accessibility_json().to_string();
+    assert!(
+        loading_tree.contains("\"role\":\"status\"") && loading_tree.contains(expected_loading),
+        "initial pending connect must render a loading status: {loading_tree}"
+    );
+    assert!(
+        !loading_tree.contains("\"role\":\"alert\""),
+        "initial pending connect must not show a false connection error alert: {loading_tree}"
+    );
+
+    // Once the initial connection attempt genuinely fails (None), poll_gallery_backend reports
+    // a redraw and the next frame surfaces the connection error alert.
+    crate::platform::block_on(async {
+        let _ = tx.send(None).await;
+    });
+    assert!(rt.state.poll_gallery_backend());
+    crate::strings::with_locale("en", || rt.frame(0.02));
+    let failed_tree = rt.accessibility_json().to_string();
+    assert!(
+        failed_tree.contains("\"role\":\"alert\"") && failed_tree.contains(expected_error),
+        "real initial connect failure must surface the connection error alert: {failed_tree}"
+    );
+}
+
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[test]
+fn closed_gallery_channel_and_unverified_config_files_surface_error_alert() {
+    let expected_error = crate::strings::with_locale("en", || t("rune.connect_error"));
+    let (tx, rx) = codenomad_client::bounded(1);
+    drop(tx);
+    let mut state = Window::gallery_init();
+    state.gallery_connect = Some(rx);
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    crate::strings::with_locale("en", || rt.frame(0.0));
+    assert!(
+        rt.state.poll_gallery_backend(),
+        "dropped gallery sender must settle loading state"
+    );
+    crate::strings::with_locale("en", || rt.frame(0.02));
+    let failed_tree = rt.accessibility_json().to_string();
+    assert!(
+        failed_tree.contains("\"role\":\"alert\"") && failed_tree.contains(expected_error),
+        "closed gallery channel must surface connect error: {failed_tree}"
+    );
+
+    // Non-gallery ConfigFiles with an unverified backend must surface connect_error, not Loading.
+    let mut unverified = Window::default();
+    unverified.section = Section::ConfigFiles;
+    {
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.client.require_attestation();
+        assert!(!crate::settings::ServerOwner::backend_verified(&backend));
+        let mut prefs = unverified.shared.borrow_mut();
+        prefs.fixture_locale("en");
+        prefs.backend = Some(backend);
+    }
+    let mut cfg_rt = Runtime::new(unverified, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    cfg_rt.frame(0.0);
+    let cfg_tree = cfg_rt.accessibility_json().to_string();
+    assert!(
+        cfg_tree.contains("\"role\":\"alert\"") && cfg_tree.contains(expected_error),
+        "unverified backend in ConfigFiles must not mask connect_error behind loading: {cfg_tree}"
     );
 }

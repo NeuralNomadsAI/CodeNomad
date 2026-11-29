@@ -37,6 +37,30 @@ pub(super) struct Target {
 }
 
 impl Target {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture_online() -> Self {
+        Self {
+            backend: Backend::unauthenticated("http://127.0.0.1:9/").unwrap(),
+            workspace: "ws-bench".into(),
+            session: None,
+            owned_tab: true,
+            revision: 0,
+            mission_catalog: 0,
+            location_epoch: 0,
+            observed: None,
+            observed_location_revision: 0,
+            observed_upstream_healthy: true,
+            authority: 0,
+            native_authority: 0,
+            online: true,
+            native_online: true,
+            stats: [0, 0],
+            stats_status: None,
+            integrations: 0,
+            integrations_session: 0,
+        }
+    }
+
     pub fn capture(s: &State) -> Option<Self> {
         let (backend, workspace, session, owned_tab, observed, host_online, native_online) =
             if let Some(l) = s.screen.launcher() {

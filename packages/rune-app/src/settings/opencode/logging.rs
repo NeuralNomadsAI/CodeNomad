@@ -43,7 +43,7 @@ impl Logging {
         };
         let press = toggle.clone();
         let (choose, retry) = (shared.clone(), shared.clone());
-        let trigger = chrome::build_picker(
+        let trigger = chrome::build_stacked_picker(
             chrome::stepping_picker(KEY, title, &labels)
                 .current(current)
                 .disabled(!prefs.log_level_available())
@@ -79,7 +79,7 @@ impl Logging {
                         && tx.focused() == Some("opencode-log-level-trigger")
                         && toggle(s)
                 })
-                .child(chrome::setting_row(title, trigger))
+                .child(chrome::picker_row(title, None, trigger))
                 .children(prefs.log_level_failed().map(|error| {
                     layout::action_row()
                         .child(chrome::palette::save_error(t(error)))
