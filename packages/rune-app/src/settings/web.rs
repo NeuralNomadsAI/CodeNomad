@@ -47,6 +47,7 @@ pub(super) struct Panel {
     notification_info: Option<super::notification_routing::Destination>,
     confirm_config_close: bool,
     confirm_palette_close: bool,
+    confirm_memory_close: bool,
     stats: super::stats::Dashboard,
     opencode: opencode::Status,
     logging: opencode::logging::Logging,
@@ -213,6 +214,10 @@ impl Panel {
         }
         if self.confirm_config_close && !self.config_files.dirty() {
             self.confirm_config_close = false;
+            palette_settled = true;
+        }
+        if self.confirm_memory_close && !self.memory_editor.has_unsaved() {
+            self.confirm_memory_close = false;
             palette_settled = true;
         }
         if let Some((epoch, _)) = self.after_palette_save
@@ -410,7 +415,7 @@ fn open_section(s: &mut State, requested: Section) {
         (allowed, defer)
     };
     let target = resolve_requested_section(requested, allowed);
-    if target != panel.section && panel.config_files.busy() {
+    if target != panel.section && (panel.config_files.busy() || panel.memory_editor.busy()) {
         open_panel(s);
         return;
     }
@@ -440,7 +445,7 @@ fn open_section(s: &mut State, requested: Section) {
 
 fn close(s: &mut State) {
     let panel = &mut s.settings.web;
-    if panel.config_files.busy() {
+    if panel.config_files.busy() || panel.memory_editor.busy() {
         return;
     }
     if panel.general.dismiss_overlay() {
@@ -451,7 +456,7 @@ fn close(s: &mut State) {
 }
 
 fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
-    if panel.config_files.busy() {
+    if panel.config_files.busy() || panel.memory_editor.busy() {
         return;
     }
     panel.general.settle_save(prefs);
@@ -467,6 +472,10 @@ fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
         panel.confirm_palette_close = true;
         return;
     }
+    if panel.memory_editor.has_unsaved() {
+        panel.confirm_memory_close = true;
+        return;
+    }
     close_panel(panel, prefs);
 }
 
@@ -476,6 +485,7 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.deferred_open = None;
     panel.confirm_config_close = false;
     panel.confirm_palette_close = false;
+    panel.confirm_memory_close = false;
     panel.pending_section = None;
     panel.after_palette_save = None;
     prefs.set_palette_preview(None);
@@ -511,6 +521,7 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     }
     prefs.provider_target = None;
     prefs.memory.show(false);
+    panel.memory_editor.close();
     panel.memory_help.clear();
     panel.transcript_picker = None;
 }
@@ -974,6 +985,17 @@ pub(super) fn view(
                 }
             },
         ));
+    } else if panel.confirm_memory_close && panel.memory_editor.has_unsaved() {
+        layers.push(super::config_files::confirm_discard(
+            |s: &mut State, accept, _| {
+                s.settings.web.confirm_memory_close = false;
+                if accept {
+                    s.settings.web.memory_editor.close();
+                    let mut prefs = s.settings.shared.borrow_mut();
+                    request_close_panel(&mut s.settings.web, &mut prefs);
+                }
+            },
+        ));
     } else if let Some(next_section) = panel
         .pending_section
         .filter(|&next| palette_dirty && panel.can_open_section(prefs, next))
@@ -1082,7 +1104,7 @@ fn select_web_section(s: &mut State, section: Section, tx: Option<&mut rune::Tx>
     {
         return;
     }
-    if section != panel.section && panel.config_files.busy() {
+    if section != panel.section && (panel.config_files.busy() || panel.memory_editor.busy()) {
         return;
     }
     panel.deferred_open = None;
@@ -1118,6 +1140,10 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     }
     if panel.confirm_palette_close {
         panel.confirm_palette_close = false;
+        return true;
+    }
+    if panel.confirm_memory_close {
+        panel.confirm_memory_close = false;
         return true;
     }
     if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
@@ -1196,6 +1222,9 @@ fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Sectio
     panel.advanced_help = None;
     panel.notification_info = None;
     panel.behavior.close();
+    if panel.section != Section::General && !panel.memory_editor.has_unsaved() {
+        panel.memory_editor.close();
+    }
     panel.memory_help.clear();
     prefs.memory.show(panel.section == Section::General);
 }

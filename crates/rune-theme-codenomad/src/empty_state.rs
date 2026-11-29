@@ -48,7 +48,7 @@ pub fn brand_logo(logo_alt: &str, size: f32) -> El {
         .label(logo_alt)
 }
 
-pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
+pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool, viewport_height: Option<f32>) -> El {
     let t = tokens(dark());
     let semibold = t.number("font-weight-semibold").px();
     let regular = t.number("font-weight-regular").px();
@@ -60,6 +60,8 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
     let title_size = t.number("font-size-xl").px();
     let title_line = (title_size * t.number("line-height-tight").px()).ceil();
     let title_style = TextStyle::new(title_size, regular).lh(title_line);
+    let compact_height =
+        narrow && viewport_height.is_some_and(|h| h.is_finite() && h > 0.0 && h < 360.0);
     let (logo_size, brand_size, brand_line) = if narrow {
         (
             LOGO_SIZE_NARROW,
@@ -73,10 +75,20 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
     let code_line = (CODE_FONT_SIZE * t.number("line-height-tight").px()).ceil();
     let code_style = TextStyle::new(CODE_FONT_SIZE, regular).lh(code_line).mono();
 
+    let header_pb = if compact_height { Space::Md } else { Space::Xl };
+    let title_pb = if compact_height { Space::Sm } else { Space::Md };
+    let description_pb = if compact_height { Space::Md } else { Space::Lg };
+    let pad_x = t.space(Space::Xl).px() * 2.0;
+    let pad_y = if compact_height {
+        t.space(Space::Md).px()
+    } else {
+        pad_x
+    };
+
     let header = col()
         .items_center()
         .gap(t.space(Space::Md).px())
-        .pb(t.space(Space::Xl).px())
+        .pb(t.space(header_pb).px())
         .child(brand_logo(copy.logo_alt, logo_size))
         .child(
             text(copy.brand_title)
@@ -89,6 +101,8 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
 
     let attach_tip = row()
         .key("branded-empty-tip-attach")
+        .w_full()
+        .min_w(0.0)
         .items_center()
         .justify_center()
         .flex_wrap()
@@ -112,6 +126,7 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
     let tips = col()
         .key("branded-empty-tips")
         .w_full()
+        .min_w(0.0)
         .items_center()
         .gap(t.space(Space::Sm).px())
         .child(
@@ -135,6 +150,7 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
     let content = col()
         .key("branded-empty-content")
         .w_full()
+        .min_w(0.0)
         .max_w(CONTENT_MAX_WIDTH)
         .items_center()
         .child(header)
@@ -145,7 +161,7 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
                 .color(primary)
                 .wrap()
                 .align(Align::Center)
-                .pb(t.space(Space::Md).px()),
+                .pb(t.space(title_pb).px()),
         )
         .child(
             text(copy.description)
@@ -154,14 +170,16 @@ pub fn branded(copy: EmptyStateCopy<'_>, narrow: bool) -> El {
                 .color(muted)
                 .wrap()
                 .align(Align::Center)
-                .pb(t.space(Space::Lg).px()),
+                .pb(t.space(description_pb).px()),
         )
         .child(tips);
 
     col()
         .key("branded-empty-state")
         .w_full()
+        .min_w(0.0)
         .items_center()
-        .padding(t.space(Space::Xl).px() * 2.0)
+        .px(pad_x)
+        .py(pad_y)
         .child(content)
 }

@@ -107,6 +107,7 @@ pub fn modal_dialog<S: 'static>(
         .role("dialog")
         .label(title)
         .full_width()
+        .min_h(0.0)
         .max_w(520.0)
         .fill(theme.color("surface-overlay"))
         .border(1.0, theme.color("border-base"))
@@ -114,6 +115,8 @@ pub fn modal_dialog<S: 'static>(
         .child(
             col()
                 .full_width()
+                .min_h(0.0)
+                .shrink()
                 .max_h(560.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
@@ -131,6 +134,7 @@ pub fn modal_dialog<S: 'static>(
         .absolute(0.0, 0.0)
         .full_width()
         .full_height()
+        .pad(Space::Sm)
         .center()
         .fill(crate::kit(dark).c.scrim)
         .child(dialog)
@@ -401,11 +405,12 @@ pub fn compact_bar<S: 'static>(
 
     let toggle_click = on_toggle.clone();
     let toggle_key = on_toggle;
-    let trigger_inner = row()
+    let mut trigger_inner = row()
         .key("settings-section-picker-trigger")
         .role("combobox")
         .label(nav_label)
         .a11y_value(current_label)
+        .has_popup(rune::HasPopup::Listbox)
         .expanded(open)
         .focusable(true)
         .grow(1.0)
@@ -465,6 +470,9 @@ pub fn compact_bar<S: 'static>(
                 _ => false,
             }
         });
+    if open {
+        trigger_inner = trigger_inner.controls("settings-section-picker-list");
+    }
     let trigger = trigger_inner.focus_ring(2.0, 2.0, kit.c.border_focus);
 
     if open {
@@ -544,6 +552,8 @@ pub fn compact_bar<S: 'static>(
         let popover = col()
             .key("settings-section-picker-popover")
             .w(280.0)
+            .min_h(0.0)
+            .shrink()
             .max_h(440.0)
             .fill(t.color("surface-overlay"))
             .border(1.0, t.color("border-base"))
@@ -1929,7 +1939,7 @@ fn discreet_info_button<S: 'static>(
         .on_press_tx(move |s, tx| click(s, tx))
         .on_key(layout::enter_action(action));
     if let Some(open) = open {
-        btn = btn.help_open(open);
+        btn = btn.help_open(open).expanded(open);
     }
     btn.focus_ring(2.0, 1.0, kit.c.border_focus)
 }
@@ -1974,12 +1984,19 @@ pub fn primary_action_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    rune_kit::Button::new(label)
+    let action = std::rc::Rc::new(press);
+    let click = action.clone();
+    let button = rune_kit::Button::new(label)
         .variant(rune_kit::ButtonVariant::Submit)
         .disabled(disabled)
-        .on_press_tx(press)
+        .on_press_tx(move |s, tx| click(s, tx))
         .build(&crate::kit(layout::dark()))
-        .motion(rune::Spring::NONE)
+        .motion(rune::Spring::NONE);
+    if disabled {
+        button
+    } else {
+        button.on_key(layout::enter_action(action))
+    }
 }
 
 /// T1-bis secondary action button for settings rows: regular weight (400), compact label size,

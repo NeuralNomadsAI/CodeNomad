@@ -7,13 +7,17 @@ use rune_theme_codenomad::{
 
 const NARROW_EMPTY_WIDTH: f32 = 768.0;
 
-fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool) -> El {
+fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool, viewport_key: &str) -> El {
     let width = cx
         .layout_size("session-stack")
         .map(|size| size[0])
         .filter(|w| w.is_finite() && *w > 0.0)
         .unwrap_or_else(|| s.shell.width());
     let narrow = width > 0.0 && width < NARROW_EMPTY_WIDTH;
+    let viewport_height = cx
+        .layout_size(viewport_key)
+        .map(|size| size[1])
+        .filter(|h| h.is_finite() && *h > 0.0);
     empty_state::branded(
         EmptyStateCopy {
             logo_alt: t("messageSection.empty.logoAlt"),
@@ -29,6 +33,7 @@ fn branded_empty_state(s: &State, cx: &Cx<State>, no_session: bool) -> El {
             tip_attach_files_prefix: t("messageSection.empty.tips.attachFilesPrefix"),
         },
         narrow,
+        viewport_height,
     )
 }
 
@@ -88,7 +93,12 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
                 .key("no-session-empty-viewport")
                 .role("region")
                 .label(t("settings.voice.conversation.title"))
-                .child(branded_empty_state(s, cx, true)),
+                .child(branded_empty_state(
+                    s,
+                    cx,
+                    true,
+                    "no-session-empty-viewport",
+                )),
         )
         .child(composer::view::view(s, layout, caret_pins, None, more));
     layout::with_overlays(body, overlays)
@@ -205,7 +215,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .drawn_rect_into(&s.tool_diff_preferences.history_bounds)
                         .children(super::receipts::session(s))
                         .child(transcript::rows(s))
-                        .children(empty.then(|| branded_empty_state(s, cx, false))),
+                        .children(empty.then(|| branded_empty_state(s, cx, false, "history"))),
                 );
                 crate::timeline::view(
                     s,

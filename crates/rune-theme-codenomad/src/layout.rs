@@ -423,6 +423,28 @@ pub fn suggestion_list<S: 'static>(
 pub fn with_overlays(base: El, layers: Vec<El>) -> El {
     rune_kit::root(base, layers)
 }
+/// Stable web root keeping the shell and its embedded modal at one Rune path while clearing an
+/// overlaying soft keyboard reported via `visualViewport`.
+pub fn web_root(body: El, modal: Option<El>, keyboard_inset: f32) -> El {
+    let bottom = if keyboard_inset.is_finite() && keyboard_inset > 0.0 {
+        keyboard_inset
+    } else {
+        0.0
+    };
+    rune::col()
+        .key("web-root")
+        .w_full()
+        .h_full()
+        .pb(bottom)
+        .child(
+            rune::el()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(body)
+                .children(modal),
+        )
+}
 /// Keeps `body` clear of a phone's status bar, cutout, navigation bar and keyboard, over a
 /// surface that still reaches the screen's edges. A desktop window has no insets.
 pub fn safe_area<S>(cx: &rune::Cx<S>, body: El) -> El {
