@@ -31,7 +31,7 @@ pub fn apply_tool_event(
 ) -> ToolEventOutcome {
     let call_id = data["id"].as_str().unwrap_or_default();
     let idx = if let Some(msg) = message_id {
-        rows.iter().position(|r| r.id == msg)
+        rows.iter().rposition(|r| r.id == msg)
     } else if !call_id.is_empty() {
         rows.iter().rposition(|r| {
             r.role == "assistant"

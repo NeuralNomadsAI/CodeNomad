@@ -1666,6 +1666,16 @@ impl Ui {
         let Some(store) = &self.persistence.store else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if stashed.is_none() {
+            if self.persistence.suppresses_snapshot(self.revision) {
+                store.stage(&[], &[]);
+            } else {
+                store.stage_pending();
+            }
+            self.staged_revision = Some(self.revision);
+            return;
+        }
         let mut records: Vec<_> = self
             .entries
             .iter()

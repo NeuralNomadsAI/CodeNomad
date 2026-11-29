@@ -96,7 +96,15 @@ pub fn rows(s: &State, touch: bool) -> El {
         },
     )
     .key("rows")
-    .virtual_rows_version((s.revision, touch))
+    .virtual_rows_version((
+        s.transcript_display.row_keys_version(
+            s.revision,
+            visible.len(),
+            pending.len(),
+            &s.input_scope,
+        ),
+        touch,
+    ))
 }
 
 #[cfg(test)]

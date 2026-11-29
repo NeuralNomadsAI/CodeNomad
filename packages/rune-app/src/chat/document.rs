@@ -297,19 +297,33 @@ fn prose_for(
             .transcript_display
             .diagram_search_overrides(search_id, &group);
         let local_stamp = (local.sentinel_ready, std::mem::take(&mut local.stamp));
+        let throttled_stream = streaming && units > TOOL_LIMIT;
+        let highlight_code = units
+            <= if streaming {
+                TOOL_LIMIT
+            } else {
+                HIGHLIGHT_LIMIT
+            };
         let stamp = (
-            version,
-            steps,
-            std::rc::Rc::as_ptr(&scope) as usize,
-            active_locale,
-            layout::appearance_key(),
-            &unwrapped,
-            search_id,
-            prose_query.map(|q| (q.terms, q.ranked, q.active)),
-            &diagram_sources,
-            &search_overrides,
-            &local_stamp,
-            (!streaming).then_some(shown),
+            (
+                throttled_stream.then_some(version),
+                streaming,
+                truncated,
+                highlight_code,
+                steps,
+                std::rc::Rc::as_ptr(&scope) as usize,
+                active_locale,
+            ),
+            (
+                &unwrapped,
+                search_id,
+                prose_query.map(|q| (q.terms, q.ranked, q.active)),
+                query.filter(|q| q.active).map(|q| (q.terms, q.ranked)),
+                &diagram_sources,
+                &search_overrides,
+                &local_stamp,
+                (!throttled_stream).then_some(shown),
+            ),
         );
         let build = || {
             let diagram_sources = diagram_sources.clone();
@@ -327,12 +341,7 @@ fn prose_for(
                 shown,
                 streaming,
                 truncated,
-                units
-                    <= if streaming {
-                        TOOL_LIMIT
-                    } else {
-                        HIGHLIGHT_LIMIT
-                    },
+                highlight_code,
                 prose_query,
                 links::on_open(link_scope.clone()),
                 links::on_menu(link_scope, active_locale),
@@ -436,11 +445,7 @@ fn prose_for(
                 image_frame,
             )
         };
-        if units > TOOL_LIMIT {
-            markdown::hold_frame(memo_key, stamp, build)
-        } else {
-            build()
-        }
+        markdown::hold_frame(memo_key, stamp, build)
     })
 }
 

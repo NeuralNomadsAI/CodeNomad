@@ -33,7 +33,7 @@ pub enum ReasoningEvent {
 }
 
 pub fn apply_window(rows: &mut [crate::history::Row], id: &str, event: &ReasoningEvent) -> TextFit {
-    let Some(index) = rows.iter().position(|row| row.id == id) else {
+    let Some(index) = rows.iter().rposition(|row| row.id == id) else {
         return TextFit::Repair;
     };
     let outside: usize = rows

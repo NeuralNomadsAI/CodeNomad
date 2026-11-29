@@ -431,92 +431,131 @@ fn reasoning_card(
     expanded: bool,
     toggle: impl Fn(&mut State) + 'static,
 ) -> El {
-    let claimed = std::cell::Cell::new(false);
-    let query = super::search_hit::query(
-        s,
-        message,
-        codenomad_client::search::Kind::Reasoning,
-        part.part_index,
-    )
-    .map(|q| Query {
-        claimed: Some(&claimed),
-        ..q
-    });
-    let summary = parse_summary(&part.text);
-    let (retained, total) = body_totals(part, &summary);
-    let has_body = !summary.body.is_empty() || total > retained;
-    let open = has_body && expanded;
-    let title_el = transcript::part_header_title(match summary.title {
-        Some(title) => {
-            let shown = bounded_prefix(title, document::search_limit_for(s, fragment, query));
-            rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
-        }
-        None => text(t("messageBlock.reasoning.thoughtsFallback")),
-    });
-    let timing = part
-        .created
-        .map(|start| (start, part.completed))
-        .filter(|(_, end)| {
-            end.is_some() || (!message_completed && s.phase == crate::Phase::Streaming)
-        });
-    let meta = super::tools::duration::view(s, fragment, timing, title_el);
-    let mut card_actions = Vec::new();
-    let copy_text = part.text.trim().to_owned();
-    if !copy_text.is_empty() {
-        card_actions.push(
-            transcript::copy_action(
-                t("messageBlock.reasoning.copyAriaLabel"),
-                screen::action_tx(&s.input_scope, move |s, tx| {
-                    s.transcript_display.children.cancel_copy();
-                    tx.copy(copy_text.as_str());
-                }),
-            )
-            .key(format!("copy-{fragment}")),
-        );
-    }
-    if message_completed && part.part_index.is_some() && message_actions::has_backend(s) {
-        let target = message_actions::reasoning_target(message, part);
-        card_actions.push(
-            transcript::delete_button(
-                t("messagePart.actions.delete"),
-                !message_actions::can_delete_parts(s),
-                screen::action(&s.input_scope, move |s| {
-                    message_actions::delete_parts(s, vec![target.clone()]);
-                }),
-            )
-            .key(format!("delete-{fragment}")),
-        );
-    }
+    let display = &s.transcript_display;
+    let streaming = !message_completed && s.phase == crate::Phase::Streaming;
+    let throttled = part.provenance != TextProvenance::Closed && part.units > document::TOOL_LIMIT;
+    let live_tick = (part.created.is_some() && part.completed.is_none() && streaming)
+        .then(|| (display.tool_clock.epoch(), display.tool_clock.generation()));
+    let body_steps = display.steps(&format!("{fragment}-body"));
+    let search_hit = display
+        .search_highlight
+        .as_ref()
+        .filter(|hit| hit.message == message);
     let reveal_actions = touch || reasoning_header_focused(s, &toggle_key, fragment);
-    let header = transcript::reasoning_header(
-        toggle_key,
-        t("messageBlock.reasoning.thinkingLabel"),
-        meta,
-        agent_meta,
-        card_actions,
-        reveal_actions,
-        open,
-        !has_body,
-        screen::action(&s.input_scope, move |s| {
-            if has_body {
-                toggle(s);
+    let stamp = (
+        (
+            &toggle_key,
+            card_key.as_deref(),
+            expanded,
+            message_completed,
+            streaming,
+            s.history_detached,
+            part.part_index,
+            part.provenance == TextProvenance::Closed,
+            part.created,
+            part.completed,
+            (!throttled).then_some((part.units, part.retained_units)),
+        ),
+        (
+            throttled.then_some(display.stream_version()),
+            throttled.then(|| parse_summary(&part.text).title),
+            (!throttled).then_some(part.text.as_str()),
+            live_tick,
+            body_steps,
+            display.search_revealed(fragment),
+            search_hit,
+            message_actions::has_backend(s),
+            message_actions::can_delete_parts(s),
+            std::rc::Rc::as_ptr(&s.input_scope) as usize,
+            locale(),
+        ),
+        (agent_meta, reveal_actions),
+    );
+    let card = markdown::hold_frame(format!("memo-reasoning-{fragment}"), stamp, || {
+        let claimed = std::cell::Cell::new(false);
+        let query = super::search_hit::query(
+            s,
+            message,
+            codenomad_client::search::Kind::Reasoning,
+            part.part_index,
+        )
+        .map(|q| Query {
+            claimed: Some(&claimed),
+            ..q
+        });
+        let summary = parse_summary(&part.text);
+        let (retained, total) = body_totals(part, &summary);
+        let has_body = !summary.body.is_empty() || total > retained;
+        let open = has_body && expanded;
+        let title_el = transcript::part_header_title(match summary.title {
+            Some(title) => {
+                let shown = bounded_prefix(title, document::search_limit_for(s, fragment, query));
+                rune_theme_codenomad::timeline::search::ink(text(shown), shown, query)
             }
-        }),
-    );
-    let card = transcript::reasoning_card(
-        header,
-        open.then(|| {
-            body(
-                s,
-                message,
-                fragment,
-                part,
-                summary.body,
-                (retained, total),
-                query,
-            )
-        }),
-    );
+            None => text(t("messageBlock.reasoning.thoughtsFallback")),
+        });
+        let timing = part
+            .created
+            .map(|start| (start, part.completed))
+            .filter(|(_, end)| end.is_some() || streaming);
+        let meta = super::tools::duration::view(s, fragment, timing, title_el);
+        let mut card_actions = Vec::new();
+        let copy_text = part.text.trim().to_owned();
+        if !copy_text.is_empty() {
+            card_actions.push(
+                transcript::copy_action(
+                    t("messageBlock.reasoning.copyAriaLabel"),
+                    screen::action_tx(&s.input_scope, move |s, tx| {
+                        s.transcript_display.children.cancel_copy();
+                        tx.copy(copy_text.as_str());
+                    }),
+                )
+                .key(format!("copy-{fragment}")),
+            );
+        }
+        if message_completed && part.part_index.is_some() && message_actions::has_backend(s) {
+            let target = message_actions::reasoning_target(message, part);
+            card_actions.push(
+                transcript::delete_button(
+                    t("messagePart.actions.delete"),
+                    !message_actions::can_delete_parts(s),
+                    screen::action(&s.input_scope, move |s| {
+                        message_actions::delete_parts(s, vec![target.clone()]);
+                    }),
+                )
+                .key(format!("delete-{fragment}")),
+            );
+        }
+        let header = transcript::reasoning_header(
+            toggle_key.clone(),
+            t("messageBlock.reasoning.thinkingLabel"),
+            meta,
+            agent_meta,
+            card_actions,
+            reveal_actions,
+            open,
+            !has_body,
+            screen::action(&s.input_scope, move |s| {
+                if has_body {
+                    toggle(s);
+                }
+            }),
+        );
+        transcript::reasoning_card(
+            header,
+            open.then(|| {
+                body(
+                    s,
+                    message,
+                    fragment,
+                    part,
+                    summary.body,
+                    (retained, total),
+                    query,
+                )
+            }),
+        )
+    });
     match card_key {
         Some(key) => card.key(key),
         None => card,

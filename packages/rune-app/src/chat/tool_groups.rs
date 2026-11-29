@@ -16,7 +16,9 @@ use rune::{El, col};
 use rune_theme_codenomad::{Space, catalogue, layout::Layout, transcript};
 use std::{
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
+    sync::Arc,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,65 @@ pub(super) struct Chunk {
     pub(super) first: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct CacheKey {
+    groups_revision: u64,
+    rows_ptr: usize,
+    rows_len: usize,
+    first_row: Option<usize>,
+    last_row: Option<usize>,
+    at_tail: bool,
+    visibility_mask: u32,
+    revealed_revision: u64,
+    search_hit_id: Option<u64>,
+    waiting_fingerprint: u64,
+}
+
+fn waiting_fingerprint(s: &State) -> u64 {
+    let Some(agent) = &s.agent else {
+        return 0;
+    };
+    let mut hasher = DefaultHasher::new();
+    let mut infer_websearch = false;
+    for req in &agent.permissions {
+        if let Some(target) = &req.tool {
+            1u8.hash(&mut hasher);
+            target.message.hash(&mut hasher);
+            target.call.hash(&mut hasher);
+        }
+    }
+    for req in &agent.forms {
+        if let Some(target) = &req.tool {
+            2u8.hash(&mut hasher);
+            target.message.hash(&mut hasher);
+            target.call.hash(&mut hasher);
+        } else if req.infer_websearch {
+            infer_websearch = true;
+        }
+    }
+    infer_websearch.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn cache_key(s: &State, rows: &[Row], at_tail: bool) -> CacheKey {
+    CacheKey {
+        groups_revision: s.transcript_display.groups_revision(s.revision),
+        rows_ptr: rows.as_ptr() as usize,
+        rows_len: rows.len(),
+        first_row: rows.first().map(|r| Arc::as_ptr(r) as usize),
+        last_row: rows.last().map(|r| Arc::as_ptr(r) as usize),
+        at_tail,
+        visibility_mask: crate::settings::transcript_visibility_mask(s),
+        revealed_revision: s.transcript_display.revealed_revision(),
+        search_hit_id: s
+            .transcript_display
+            .search_highlight
+            .as_ref()
+            .map(|hit| hit.id),
+        waiting_fingerprint: waiting_fingerprint(s),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Groups {
     chunks: HashMap<(usize, usize), Chunk>,
@@ -73,13 +134,18 @@ pub(super) struct Groups {
 }
 
 impl Groups {
-    pub(super) fn project(s: &State) -> Self {
-        Self::project_with_steps(
-            s,
-            s.transcript_display.messages.visible(&s.messages),
-            !s.history_detached,
-            None,
-        )
+    pub(super) fn project(s: &State) -> Rc<Self> {
+        let rows = s.transcript_display.messages.visible(&s.messages);
+        let at_tail = !s.history_detached;
+        let key = cache_key(s, rows, at_tail);
+        if let Some((cached_key, cached)) = s.transcript_display.groups_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return cached.clone();
+        }
+        let projected = Rc::new(Self::project_with_steps(s, rows, at_tail, None));
+        *s.transcript_display.groups_cache.borrow_mut() = Some((key, projected.clone()));
+        projected
     }
 
     pub(super) fn project_with_steps(
@@ -311,7 +377,11 @@ impl Groups {
             return Some(chunk);
         }
         let rows = s.transcript_display.messages.visible(&s.messages);
-        let (row, current) = rows.iter().enumerate().find(|(_, row)| row.id == message)?;
+        let (row, current) = rows
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, row)| row.id == message)?;
         let part = current.parts.iter().position(|part| match part {
             Part::Tool(tool) => {
                 tools::visible(s, message, tool) && tools::tool_key(message, &tool.id) == key
@@ -693,4 +763,85 @@ fn cross_message_technical_groups_collect_all_members_case_insensitively() {
     assert_eq!(sh.summary.count, 2);
     assert!(sh.summary.running_shell);
     assert_eq!(sh.summary.members.len(), 2);
+}
+
+#[cfg(test)]
+#[test]
+fn groups_project_caches_across_neutral_deltas_and_invalidates_on_structural_changes() {
+    use codenomad_client::{
+        bounded,
+        content::{ReasoningEvent, TextEvent},
+        transport::Event,
+    };
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "toolGroupVisibility": "collapsed",
+            "showThinkingBlocks": true
+        }),
+    );
+    s.messages = vec![
+        crate::history::decode_message(&json!({
+            "id": "m0",
+            "type": "assistant",
+            "content": [
+                {"type": "reasoning", "text": "**Investigating**\n\nInitial thought"},
+                {"type": "text", "text": "Initial answer"}
+            ]
+        }))
+        .unwrap()
+        .into(),
+    ];
+    let (tx, rx) = bounded(16);
+    s.incoming = Some(rx);
+
+    let g0 = Groups::project(&s);
+    assert!(
+        g0.get(0, 0).is_some(),
+        "visible reasoning part must be projected into Groups"
+    );
+    let g1 = Groups::project(&s);
+    assert!(Rc::ptr_eq(&g0, &g1), "repeated calls must reuse Rc<Groups>");
+
+    // Group-neutral streaming deltas (existing non-empty text, same reasoning title & visibility)
+    // must keep the cached Rc<Groups> without recomputing.
+    tx.try_send(Event::Text(
+        "m0".into(),
+        TextEvent::Delta {
+            ordinal: Some(0),
+            text: " more prose".into(),
+        },
+    ))
+    .unwrap();
+    tx.try_send(Event::Reasoning(
+        "m0".into(),
+        ReasoningEvent::Delta {
+            ordinal: 0,
+            text: " more detail".into(),
+        },
+    ))
+    .unwrap();
+    assert!(crate::chat::events::poll_chat(&mut s, 16));
+    let g2 = Groups::project(&s);
+    assert!(
+        Rc::ptr_eq(&g0, &g2),
+        "group-neutral streaming deltas must hit the Groups::project cache"
+    );
+
+    // Changing transcript visibility settings must invalidate the cache.
+    crate::settings::fixture_transcript(
+        &mut s,
+        json!({
+            "toolGroupVisibility": "hidden",
+            "showThinkingBlocks": true
+        }),
+    );
+    let g3 = Groups::project(&s);
+    assert!(
+        !Rc::ptr_eq(&g0, &g3),
+        "changing transcript visibility mask must invalidate Groups::project cache"
+    );
 }

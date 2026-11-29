@@ -587,12 +587,20 @@ impl Preferences {
             p.follow_stack_caret.set(None);
             return (held_pins, None);
         }
-        // Keep Rune's caret_watch active while focused so caret geometry is fresh on resize and edits.
-        let caret = layout::caret_rect(cx, "composer");
         let sig = draft_sig(&s.draft);
         let armed = p.reveal_composer_caret;
+        if !scroll_stack {
+            p.last_draft_sig.set(Some(sig));
+            p.follow_stack_caret.set(None);
+            if !armed {
+                return (held_pins, None);
+            }
+        }
         let prev_sig = p.last_draft_sig.get();
         let sig_changed = prev_sig != Some(sig);
+        // Keep Rune's caret_watch active only while armed or scrolling the stack so normal
+        // desktop typing does not force a second commit on every horizontal caret advance.
+        let caret = layout::caret_rect(cx, "composer");
         let Some(caret) = caret else {
             let needs_reveal = match (
                 layout::window_layout(cx, "composer"),
@@ -625,13 +633,7 @@ impl Preferences {
             }
             return (held_pins, None);
         };
-        if !scroll_stack {
-            p.last_draft_sig.set(Some(sig));
-            p.follow_stack_caret.set(None);
-            if !armed {
-                return (held_pins, None);
-            }
-        } else if !armed && !sig_changed && p.follow_stack_caret.get().is_none() {
+        if scroll_stack && !armed && !sig_changed && p.follow_stack_caret.get().is_none() {
             return (held_pins, None);
         }
         let Some(bounds) = layout::window_layout(cx, "composer") else {

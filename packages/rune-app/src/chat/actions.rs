@@ -45,6 +45,14 @@ pub struct Display {
     pub(crate) queue: super::queue::Queue,
     focused_key: Option<String>,
     task_focus_pinned: std::cell::Cell<bool>,
+    pub(super) groups_cache: RefCell<
+        Option<(
+            super::tool_groups::CacheKey,
+            std::rc::Rc<super::tool_groups::Groups>,
+        )>,
+    >,
+    in_place_row_updates: u64,
+    in_place_group_neutral_deltas: u64,
     #[cfg(test)]
     pub(crate) task_row_builds: std::cell::Cell<usize>,
 }
@@ -64,6 +72,7 @@ struct SessionDisplay {
     expansion: HashMap<String, (u64, bool)>,
     group_search_collapsed: (u64, HashSet<String>),
     revealed: HashMap<String, usize>,
+    revealed_revision: u64,
     task_revealed: HashMap<String, usize>,
     task_mount_gen: HashMap<String, u64>,
     task_anchors: VecDeque<(String, TaskStepsState)>,
@@ -242,6 +251,7 @@ impl Display {
         self.active.task_anchors.clear();
         self.focused_key = None;
         self.task_focus_pinned.set(false);
+        self.groups_cache.get_mut().take();
     }
     pub(crate) fn reading_mut(&mut self) -> &mut super::reading::Reading {
         &mut self.active.reading
@@ -282,6 +292,7 @@ impl Display {
             self.diffs = Default::default();
             self.focused_key = None;
             self.task_focus_pinned.set(false);
+            self.groups_cache.get_mut().take();
         }
     }
 
@@ -439,6 +450,37 @@ impl Display {
 
     pub fn steps(&self, key: &str) -> usize {
         self.active.revealed.get(key).copied().unwrap_or_default()
+    }
+
+    pub(super) fn revealed_revision(&self) -> u64 {
+        self.active.revealed_revision
+    }
+
+    pub(super) fn note_in_place_row_update(&mut self) {
+        self.in_place_row_updates = self.in_place_row_updates.wrapping_add(1);
+    }
+
+    pub(super) fn note_group_neutral_delta(&mut self) {
+        self.in_place_group_neutral_deltas = self.in_place_group_neutral_deltas.wrapping_add(1);
+    }
+
+    pub(super) fn groups_revision(&self, revision: u64) -> u64 {
+        revision.wrapping_sub(self.in_place_group_neutral_deltas)
+    }
+
+    pub(super) fn row_keys_version(
+        &self,
+        revision: u64,
+        visible_len: usize,
+        pending_len: usize,
+        scope: &std::rc::Rc<()>,
+    ) -> (usize, usize, u64, usize) {
+        (
+            visible_len,
+            pending_len,
+            revision.wrapping_sub(self.in_place_row_updates),
+            std::rc::Rc::as_ptr(scope) as usize,
+        )
     }
 
     pub(super) fn focused_key(&self) -> Option<&str> {
@@ -648,6 +690,8 @@ impl Display {
         stream.pending = false;
         stream.due = now + RENDER_INTERVAL;
         stream.version += 1;
+        s.transcript_display.note_in_place_row_update();
+        s.transcript_display.note_group_neutral_delta();
         s.revision += 1;
         true
     }
@@ -726,6 +770,11 @@ impl Display {
             .entry(key.into())
             .or_default();
         *steps = steps.saturating_add(1);
+        s.transcript_display.active.revealed_revision = s
+            .transcript_display
+            .active
+            .revealed_revision
+            .wrapping_add(1);
         if key.starts_with("parts-gap-") {
             crate::timeline::structure_changed(s);
         }
