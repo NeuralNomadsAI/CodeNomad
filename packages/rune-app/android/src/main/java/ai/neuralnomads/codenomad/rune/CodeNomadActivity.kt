@@ -4,15 +4,74 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.view.ViewGroup
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import dev.rune.RuneActivity
 
 /**
- * CodeNomad host activity extending [RuneActivity] to handle on-demand QR pairing scans via
- * Rune's handle-based pick bridge without requesting camera permission at app startup.
+ * CodeNomad host activity extending [RuneActivity] to handle:
+ * - on-demand QR pairing scans via Rune's handle-based pick bridge without requesting camera
+ *   permission at app startup;
+ * - native [android.webkit.WebView] overlays for session Web Previews and SideCars.
  */
 class CodeNomadActivity : RuneActivity() {
 
     private var pendingQrRequestId: Long? = null
+    private var webViewHost: WebViewHost? = null
+    private var webViewBackCallback: Any? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val contentRoot = findViewById<ViewGroup>(android.R.id.content)
+        if (contentRoot != null) {
+            val host = WebViewHost(this, contentRoot)
+            host.attachNative()
+            webViewHost = host
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val cb = OnBackInvokedCallback {
+                if (webViewHost?.tryGoBack() == true) {
+                    return@OnBackInvokedCallback
+                }
+                if (!runeView.handleBack()) {
+                    onUnhandledBack()
+                }
+            }
+            webViewBackCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webViewHost?.onResume()
+    }
+
+    override fun onPause() {
+        webViewHost?.onPause()
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        webViewHost?.updateDensity()
+    }
+
+    @Suppress("DEPRECATION")
+    @Deprecated("Matches RuneActivity.onBackPressed for API < 33 fallback.")
+    override fun onBackPressed() {
+        if (webViewHost?.tryGoBack() == true) {
+            return
+        }
+        super.onBackPressed()
+    }
 
     override fun launchDocumentPicker(requestId: Long, intent: Intent) {
         if (intent.action == Intent.ACTION_OPEN_DOCUMENT && intent.type == QR_PAIRING_MIME) {
@@ -106,6 +165,14 @@ class CodeNomadActivity : RuneActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            (webViewBackCallback as? OnBackInvokedCallback)?.let { cb ->
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            }
+            webViewBackCallback = null
+        }
+        webViewHost?.destroyAndDetach()
+        webViewHost = null
         pendingQrRequestId = null
         QrResultProvider.clear()
         super.onDestroy()

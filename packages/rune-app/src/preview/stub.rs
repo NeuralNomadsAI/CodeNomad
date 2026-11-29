@@ -1,4 +1,4 @@
-//! Non-Windows desktop fallback (Tranche 2 will attach macOS WKWebView and Linux WebKitGTK).
+//! Non-desktop native fallback (e.g. Android without embedded WebView).
 use crate::backend::Backend;
 use rune::WindowHandle;
 
