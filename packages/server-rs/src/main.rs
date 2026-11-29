@@ -136,7 +136,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta())?;
+    let meta = meta::document(server_id, port, &root, tls.as_ref(), launch.ui.meta(), launch.host_locked)?;
     let positional = launch.binary.to_string_lossy();
     let binary = if !positional.is_empty() {
         opencode::launch::resolve(&positional)

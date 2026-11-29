@@ -208,17 +208,20 @@ impl Native {
         if self.is_pinned() {
             return;
         }
-        let mut guard = self.inner.lifecycle.write().unwrap();
-        let Some(lifecycle) = guard.as_mut() else {
-            return;
-        };
-        if lifecycle.binary == binary {
-            return;
+        {
+            let mut guard = self.inner.lifecycle.write().unwrap();
+            let Some(lifecycle) = guard.as_mut() else {
+                return;
+            };
+            if lifecycle.binary == binary {
+                return;
+            }
+            lifecycle.binary = binary.to_owned();
+            let mut validated = self.inner.validated.lock().unwrap();
+            self.inner.generation.fetch_add(1, Ordering::SeqCst);
+            *validated = None;
         }
-        lifecycle.binary = binary.to_owned();
-        let mut validated = self.inner.validated.lock().unwrap();
-        self.inner.generation.fetch_add(1, Ordering::SeqCst);
-        *validated = None;
+        self.inner.retired.notify_waiters();
     }
 
     /// Retires client authority for the current shared connection without stopping the daemon,
@@ -872,3 +875,51 @@ pub async fn session_directory(app: &App, id: &str) -> Result<String, Error> {
 
 #[cfg(test)]
 mod service_tests;
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+
+    fn test_endpoint() -> Arc<Endpoint> {
+        Arc::new(Endpoint {
+            url: Url::parse("http://127.0.0.1:4096").unwrap(),
+            password: "pw".into(),
+            version: "2.5.0".into(),
+            pid: 1234,
+        })
+    }
+
+    #[tokio::test]
+    async fn adopt_binary_wakes_wait_retired_immediately() {
+        let native = Arc::new(Native::connect("fake-a").unwrap());
+        let endpoint = test_endpoint();
+        *native.inner.endpoint.write().unwrap() = Some(endpoint.clone());
+        *native.inner.validated.lock().unwrap() = Some(Instant::now());
+        assert!(native.current(&endpoint));
+
+        let waiter = {
+            let native = native.clone();
+            let endpoint = endpoint.clone();
+            tokio::spawn(async move {
+                native.wait_retired(&endpoint).await;
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished(), "wait_retired must stay pending before adopt_binary");
+
+        // Same binary is a no-op and must not retire or wake the current connection.
+        native.adopt_binary("fake-a");
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished(), "same-binary adopt_binary must stay a no-op");
+        assert!(native.current(&endpoint));
+
+        // Adopting a new binary invalidates the endpoint and wakes `wait_retired` immediately.
+        native.adopt_binary("fake-b");
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("adopt_binary must wake wait_retired immediately")
+            .unwrap();
+        assert!(!native.current(&endpoint));
+        assert_eq!(native.inner.lifecycle.read().unwrap().as_ref().map(|l| l.binary.as_str()), Some("fake-b"));
+    }
+}

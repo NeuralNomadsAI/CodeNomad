@@ -27,6 +27,8 @@ pub struct Launch {
     pub unrestricted: bool,
     /// The selected OpenCode executable; empty for the default installation.
     pub binary: PathBuf,
+    /// `CODENOMAD_LOCKED_HOST`: administrator-locked listening address (`listeningLocked`).
+    pub host_locked: bool,
     pub http: Bind,
     pub https: Option<crate::auth::tls::Settings>,
     pub auth: crate::auth::Settings,

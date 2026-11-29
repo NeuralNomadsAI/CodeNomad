@@ -56,6 +56,7 @@ pub fn positional(args: &[String]) -> Result<host::Launch, Box<dyn std::error::E
         unrestricted: host::cli::switch("CLI_UNRESTRICTED_ROOT")?,
         data,
         binary: binary.into(),
+        host_locked: false,
         http: host::Bind { ip: [127, 0, 0, 1].into(), port: port.parse()?, fallback: false },
         https,
         auth,

@@ -103,14 +103,15 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     if !remote_control.is_empty() && remote_control.trim().to_lowercase() != "disabled" {
         return Err("CODENOMAD_REMOTE_CONTROL accepts only \"disabled\"".into());
     }
-    let locked = env::var("CODENOMAD_LOCKED_HOST").unwrap_or_default();
-    if !locked.is_empty() && locked.trim().is_empty() {
-        return Err("CODENOMAD_LOCKED_HOST must be an address".into());
-    }
-    let host = if locked.is_empty() {
-        resolve_host(&value("host").unwrap_or_default(), "--host")?
-    } else {
-        resolve_host(&locked, "CODENOMAD_LOCKED_HOST")?
+    let locked = match env::var_os("CODENOMAD_LOCKED_HOST") {
+        None => String::new(),
+        Some(raw) => raw.into_string().map_err(|_| "CODENOMAD_LOCKED_HOST must be an address".to_owned())?,
+    };
+    let locked_host = parse_locked_host(&locked)?;
+    let host_locked = locked_host.is_some();
+    let host = match locked_host {
+        Some(locked) => locked,
+        None => resolve_host(&value("host").unwrap_or_default(), "--host")?,
     };
     let enabled = |name: &str, default: &str| {
         matches!(
@@ -180,12 +181,24 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         unrestricted,
         // No saved selection is read yet: the default OpenCode installation.
         binary: PathBuf::new(),
+        host_locked,
         http: Bind { ip: http_ip, port: if http { http_port } else { 0 }, fallback: !(http && explicit("http-port")) },
         https,
         auth,
         ui,
         serve: true,
     })))
+}
+
+/// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
+fn parse_locked_host(locked: &str) -> Result<Option<String>, String> {
+    if locked.is_empty() {
+        return Ok(None);
+    }
+    if locked.trim().is_empty() {
+        return Err("CODENOMAD_LOCKED_HOST must be an address".into());
+    }
+    resolve_host(locked, "CODENOMAD_LOCKED_HOST").map(Some)
 }
 
 /// `parseBooleanSwitchEnv`: switches without a value read their variable strictly.
@@ -355,5 +368,10 @@ mod tests {
         assert!(serves(&[]) && serves(&["serve".into()]) && serves(&["--host".into()]) && !serves(&["root".into()]));
         assert_eq!(parse_port(""), Ok(0));
         assert_eq!(resolve_host("  ", "--host"), Ok("127.0.0.1".into()));
+        assert_eq!(parse_locked_host(""), Ok(None));
+        assert_eq!(parse_locked_host(" \t ").err().as_deref(), Some("CODENOMAD_LOCKED_HOST must be an address"));
+        assert_eq!(parse_locked_host(" LOCALHOST "), Ok(Some("127.0.0.1".into())));
+        assert_eq!(parse_locked_host("10.20.0.7"), Ok(Some("10.20.0.7".into())));
+        assert!(parse_locked_host("fe80::1%eth0").unwrap_err().contains("CODENOMAD_LOCKED_HOST"));
     }
 }

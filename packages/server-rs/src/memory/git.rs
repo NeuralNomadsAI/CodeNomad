@@ -89,6 +89,7 @@ async fn failure(e: GitError) -> MemoryError {
     }
 }
 
+#[derive(Clone)]
 pub struct MemoryGit {
     pub directory: PathBuf,
 }

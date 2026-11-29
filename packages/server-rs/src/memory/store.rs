@@ -139,6 +139,7 @@ fn temporary_name(name: &str) -> bool {
     }
 }
 
+#[derive(Clone)]
 pub struct Store {
     pub base: PathBuf,
     pub directory: PathBuf,
@@ -187,20 +188,22 @@ impl Store {
             return Ok(vec![]);
         }
         let ns = namespace.clone();
-        self.locked(cancel, async move { self.read_scope(&ns, cancel) }).await
+        self.locked(cancel, move |store, cancel| async move { store.read_scope(&ns, cancel.as_ref()) }).await
     }
 
     /// A cleanup capability snapshot: probes host ACLs without changing entries or history.
     pub async fn cleanup_writable(&self, namespace: &Namespace, cancel: Option<&CancellationToken>) -> bool {
-        let probe = async {
-            if !regular_directory(&self.directory)? || self.git.symbolic_head().await? != "refs/heads/main" {
+        let ns = namespace.clone();
+        self.locked(cancel, move |store, cancel| async move {
+            let cancel = cancel.as_ref();
+            if !regular_directory(&store.directory)? || store.git.symbolic_head().await? != "refs/heads/main" {
                 return Ok(false);
             }
-            let scope = self.scope_dir(&Self::scope_path(namespace)?);
-            let git = self.directory.join(".git");
+            let scope = store.scope_dir(&Self::scope_path(&ns)?);
+            let git = store.directory.join(".git");
             for directory in [
                 scope.clone(),
-                self.directory.clone(),
+                store.directory.clone(),
                 git.clone(),
                 git.join("objects"),
                 git.join("refs"),
@@ -215,14 +218,15 @@ impl Store {
                 fs::remove_file(&probe).map_err(|_| abort())?;
             }
             let mut files = vec![git.join("index"), git.join("refs").join("heads").join("main")];
-            files.extend(self.read_scope(namespace, cancel)?.iter().map(|e| scope.join(format!("{}.md", e.id))));
+            files.extend(store.read_scope(&ns, cancel)?.iter().map(|e| scope.join(format!("{}.md", e.id))));
             for file in files {
                 check(cancel)?;
                 fs::OpenOptions::new().read(true).write(true).open(&file).map_err(|_| abort())?;
             }
             Ok(true)
-        };
-        self.locked(cancel, probe).await.unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// `mutate(namespace, decide)`: the decision and its commit share the repository lock.
@@ -233,16 +237,18 @@ impl Store {
         decide: F,
     ) -> Result<T>
     where
-        F: FnOnce(Vec<Entry>) -> Fut,
-        Fut: std::future::Future<Output = Result<Mutation<T>>>,
+        T: Send + 'static,
+        F: FnOnce(Vec<Entry>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<Mutation<T>>> + Send + 'static,
     {
         check(cancel)?;
         let scope = Self::scope_path(namespace)?;
         private_dir(&self.base, true).map_err(|_| unreadable("Memory directory is unavailable"))?;
         regular_directory(&self.base)?;
         let ns = namespace.clone();
-        self.locked(cancel, async move {
-            let entries = self.read_scope(&ns, cancel)?;
+        self.locked(cancel, move |store, cancel| async move {
+            let cancel = cancel.as_ref();
+            let entries = store.read_scope(&ns, cancel)?;
             check(cancel)?;
             let mutation = decide(entries.clone()).await?;
             check(cancel)?;
@@ -264,11 +270,11 @@ impl Store {
             if entries.iter().any(|e| e.id != id && e.id.to_lowercase() == id.to_lowercase()) {
                 return Err(fail(Code::Conflict, "Memory entry filename conflicts"));
             }
-            self.git.initialize().await?;
+            store.git.initialize().await?;
             check(cancel)?;
             let file = format!("{scope}/{id}.md");
             let transaction = uuid::Uuid::new_v4().to_string();
-            self.ensure_scope(&scope)?;
+            store.ensure_scope(&scope)?;
             check(cancel)?;
             let journal = ordered_json(&[
                 ("version", json!(1)),
@@ -277,8 +283,8 @@ impl Store {
                 ("content", content.as_ref().map_or(Value::Null, |c| json!(c))),
             ]);
             // Atomic journal publication admits the durable transaction.
-            atomic_write(&self.journal(), &journal, cancel)?;
-            self.finish(&transaction, &file, content.as_deref(), true).await?;
+            atomic_write(&store.journal(), &journal, cancel)?;
+            store.finish(&transaction, &file, content.as_deref(), true).await?;
             Ok(result)
         })
         .await
@@ -401,21 +407,31 @@ impl Store {
         self.finish(&id, &file, content.as_deref(), false).await
     }
 
-    /// `locked`: the repository lock, then journal recovery, then the action.
-    async fn locked<T>(
-        &self,
-        cancel: Option<&CancellationToken>,
-        action: impl std::future::Future<Output = Result<T>>,
-    ) -> Result<T> {
-        let guard = lock::acquire(&self.directory, cancel).await?;
-        let outcome = async {
-            check(cancel)?;
-            self.recover().await?;
-            check(cancel)?;
-            action.await
-        }
-        .await;
-        guard.release().await?;
-        outcome
+    /// `locked`: the repository lock, then journal recovery, then the action,
+    /// detached in its own task so caller cancellation or timeout (such as `sync`'s
+    /// 2 s budget or an HTTP disconnect) never drops a live lock guard or kills Git
+    /// mid-transaction (`kill_on_drop(true)` in `memory::git::execute`).
+    async fn locked<T, F, Fut>(&self, cancel: Option<&CancellationToken>, action: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store, Option<CancellationToken>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T>> + Send + 'static,
+    {
+        let store = self.clone();
+        let cancel = cancel.cloned();
+        tokio::spawn(async move {
+            let guard = lock::acquire(&store.directory, cancel.as_ref()).await?;
+            let outcome = async {
+                check(cancel.as_ref())?;
+                store.recover().await?;
+                check(cancel.as_ref())?;
+                action(store.clone(), cancel.clone()).await
+            }
+            .await;
+            guard.release().await?;
+            outcome
+        })
+        .await
+        .unwrap_or_else(|_| Err(fail(Code::Unreadable, "Memory operation failed")))
     }
 }

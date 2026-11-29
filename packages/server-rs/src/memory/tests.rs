@@ -8,7 +8,10 @@ use super::model::{self, Code, Entry, Scope};
 use super::store::{Mutation, Namespace, Store};
 use super::{identity, lock, routes, rules, service, text, yaml};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn entry(id: &str, title: &str, text: &str) -> Entry {
     Entry {
@@ -599,5 +602,185 @@ async fn concurrent_decisions_are_serialized_without_losing_entries() {
         store.list(&Namespace::Global, None).await.unwrap().into_iter().map(|e| e.text).collect();
     seen.sort();
     assert_eq!(seen, ["seen 0", "seen 1", "seen 2"]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn dropped_operation_handler_completes_git_transaction_without_orphan_lock() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("detach-op");
+    let config_path = base.join("config.yaml");
+    fs::write(&config_path, "server:\n  memoryEnabled: true\n").unwrap();
+
+    // Seed one global entry so UI `save` can perform a real Git-backed edit transaction.
+    let store = Store::new(&base);
+    let initial = store
+        .mutate(&Namespace::Global, None, |_| async {
+            Ok(Mutation::Save(entry("note-1", "Original", "before disconnect"), ()))
+        })
+        .await;
+    initial.unwrap();
+    let original = store.list(&Namespace::Global, None).await.unwrap().into_iter().next().unwrap();
+    let rev = model::revision(&original);
+
+    // Build an App pointed at `base` (isolated from host OpenCode).
+    let auth = crate::auth::Auth::new(crate::auth::Settings {
+        username: "fixture".into(),
+        password: None,
+        file: None,
+        cookie: "cn".into(),
+        token: false,
+        managed_local: false,
+        skip: true,
+        idle: std::time::Duration::from_secs(60),
+        absolute: std::time::Duration::from_secs(60),
+    })
+    .unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let settings =
+        crate::settings::Settings::new(crate::settings::document::Location::resolve(config_path.to_str().unwrap()));
+    let native = crate::opencode::Native::connect("unused-memory-stub").unwrap();
+    let app = std::sync::Arc::new(crate::App::new(
+        auth,
+        0,
+        base.clone(),
+        base.clone(),
+        false,
+        settings,
+        json!({}),
+        native,
+        PathBuf::new(),
+        None,
+        crate::files::watch::Watches::new(tx),
+        None,
+    ));
+
+    // Hold the memory repository lock so the HTTP handler reaches its detached `tokio::spawn`
+    // task and queues behind the lock before we simulate client disconnect by aborting the handler.
+    let held = lock::acquire(&store.directory, None).await.unwrap();
+    let body = axum::body::Bytes::from(
+        json!({
+            "operation": {
+                "action": "save",
+                "scope": "global",
+                "id": original.id,
+                "revision": rev,
+                "content": { "title": "Updated", "type": "fact", "text": "after disconnect" }
+            }
+        })
+        .to_string(),
+    );
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+    let principal = crate::auth::Principal(tokio_util::sync::CancellationToken::new());
+    let handler = tokio::spawn(routes::operation(
+        axum::extract::State(app.clone()),
+        axum::Extension(principal),
+        None,
+        headers,
+        body,
+    ));
+
+    // Wait until the detached task publishes its lock candidate, proving `tokio::spawn` started.
+    let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting = fs::read_dir(&base)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("memory.lock.")));
+        if waiting {
+            break;
+        }
+        assert!(std::time::Instant::now() < wait_deadline, "detached operation must queue for lock");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    // Abort the HTTP handler future (client disconnect) and release our lock.
+    handler.abort();
+    let _ = handler.await;
+    held.release().await.unwrap();
+
+    // The detached Git transaction must still finish cleanly with zero orphan locks/journals.
+    let commit_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Ok(entries) = store.list(&Namespace::Global, None).await
+            && entries.iter().any(|e| e.text == "after disconnect")
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < commit_deadline, "detached memory Git mutation never completed");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_no_orphan_memory_locks(&base, &store.directory);
+    let _ = fs::remove_dir_all(&base);
+}
+
+fn assert_no_orphan_memory_locks(base: &Path, memory_dir: &Path) {
+    assert!(!base.join("memory.lock").exists(), "memory.lock must be released");
+    assert!(!memory_dir.join(".transaction.json").exists(), ".transaction.json must be removed");
+    let git_dir = memory_dir.join(".git");
+    assert!(!git_dir.join("index.lock").exists(), "no orphan index.lock");
+    assert!(!git_dir.join("refs").join("heads").join("main.lock").exists(), "no orphan refs/heads/main.lock");
+    let orphan_index = fs::read_dir(&git_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("memory-index-")));
+    assert!(!orphan_index, "no orphan memory-index-* files");
+}
+
+#[tokio::test]
+async fn timed_out_read_completes_journal_recovery_without_orphan_lock() {
+    let _git = crate::git::test_git_serial().await;
+    let base = temp("detach-recover");
+    let store = Store::new(&base);
+    store
+        .mutate(&Namespace::Global, None, |_| async { Ok(Mutation::Save(entry("kept", "Kept", "k"), ())) })
+        .await
+        .unwrap();
+
+    // Plant an uncommitted journal (simulating a crash right after journal publication).
+    let pending = yaml::encode_entry(&entry("recovered", "Recovered", "after timeout")).unwrap();
+    let journal = super::store::ordered_json(&[
+        ("version", json!(1)),
+        ("id", json!(uuid::Uuid::new_v4().to_string())),
+        ("file", json!("global/recovered.md")),
+        ("content", json!(pending)),
+    ]);
+    fs::write(store.directory.join(".transaction.json"), journal).unwrap();
+
+    // Hold the repository lock, poll `store.list` under a timeout (like `routes::sync`'s 2 s budget)
+    // until the detached `Store::locked` task queues behind the lock, then drop the caller future
+    // by exiting the inner block before releasing the lock.
+    let held = lock::acquire(&store.directory, None).await.unwrap();
+    {
+        let mut list_fut = std::pin::pin!(store.list(&Namespace::Global, None));
+        let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let step = tokio::time::timeout(std::time::Duration::from_millis(10), list_fut.as_mut()).await;
+            assert!(step.is_err(), "store.list must stay blocked while lock is held");
+            let waiting = fs::read_dir(&base)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("memory.lock.")));
+            if waiting {
+                break;
+            }
+            assert!(std::time::Instant::now() < wait_deadline, "detached read must queue for lock");
+        }
+    }
+    held.release().await.unwrap();
+
+    // The detached `Store::locked` task must finish journal recovery and Git commit cleanly.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if !store.directory.join(".transaction.json").exists() && !base.join("memory.lock").exists() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "detached journal recovery never completed");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_no_orphan_memory_locks(&base, &store.directory);
+    let ids: Vec<String> = store.list(&Namespace::Global, None).await.unwrap().into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, ["kept", "recovered"]);
     let _ = fs::remove_dir_all(&base);
 }

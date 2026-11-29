@@ -28,8 +28,9 @@ pub struct Spec {
     pub verbatim: bool,
 }
 
-/// Never inherited by the shared daemon: its storage roots, the desktop host's profile and
-/// backend hand-offs, and this backend's own `CNRS_*` settings (its password among them).
+/// Never inherited by the shared daemon: its storage roots, the desktop host's profile,
+/// fixture process-tree markers (`CODENOMAD_FIXTURE_TREE_*`) and backend hand-offs, and
+/// this backend's own `CNRS_*` settings (its password among them).
 const DAEMON_EXCLUDED: &[&str] = &[
     "OPENCODE_DB",
     "XDG_STATE_HOME",
@@ -44,6 +45,13 @@ const DAEMON_EXCLUDED: &[&str] = &[
     "ELECTRON_NO_ASAR",
 ];
 
+fn is_daemon_excluded(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("CNRS_")
+        || upper.starts_with("CODENOMAD_FIXTURE_TREE_")
+        || DAEMON_EXCLUDED.contains(&upper.as_str())
+}
+
 /// `daemonProcessEnvironment` without configured overrides.
 pub fn daemon_environment() -> Vec<(String, String)> {
     daemon_environment_with_overrides(None).expect("host environment without overrides is always valid")
@@ -51,21 +59,25 @@ pub fn daemon_environment() -> Vec<(String, String)> {
 
 /// `daemonProcessEnvironment(serviceStartupEnvironment())` (`host-opencode-service.ts:51-57`,
 /// `manager.ts:1183-1214`): backend environment merged with profile `server.environmentVariables`,
-/// omitting internal storage/profile/auth variables and preserving backend `NODE_EXTRA_CA_CERTS`.
+/// omitting internal storage/profile/auth/process-tree variables and preserving backend `NODE_EXTRA_CA_CERTS`.
 pub fn daemon_environment_with_overrides(
     overrides: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<Vec<(String, String)>, String> {
+    daemon_environment_from_iter(env::vars(), overrides, env::var("NODE_EXTRA_CA_CERTS").ok())
+}
+
+fn daemon_environment_from_iter(
+    base: impl IntoIterator<Item = (String, String)>,
+    overrides: Option<&serde_json::Map<String, serde_json::Value>>,
+    node_extra_ca_certs: Option<String>,
+) -> Result<Vec<(String, String)>, String> {
     use std::collections::BTreeMap;
 
-    let excluded = |key: &str| {
-        let upper = key.to_ascii_uppercase();
-        upper.starts_with("CNRS_") || DAEMON_EXCLUDED.contains(&upper.as_str())
-    };
     let map_key = |key: &str| if cfg!(windows) { key.to_ascii_uppercase() } else { key.to_owned() };
 
     let mut merged: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for (key, value) in env::vars() {
-        if !excluded(&key) {
+    for (key, value) in base {
+        if !is_daemon_excluded(&key) {
             merged.insert(map_key(&key), (key, value));
         }
     }
@@ -82,13 +94,13 @@ pub fn daemon_environment_with_overrides(
                     if key.is_empty() { "(empty)" } else { key }
                 ));
             }
-            if excluded(key) {
+            if is_daemon_excluded(key) {
                 continue;
             }
             merged.insert(map_key(key), (key.clone(), val.to_owned()));
         }
     }
-    if let Ok(ca) = env::var("NODE_EXTRA_CA_CERTS") {
+    if let Some(ca) = node_extra_ca_certs {
         merged.retain(|_, (k, _)| !k.eq_ignore_ascii_case("NODE_EXTRA_CA_CERTS"));
         merged.insert(map_key("NODE_EXTRA_CA_CERTS"), ("NODE_EXTRA_CA_CERTS".into(), ca));
     }
@@ -326,9 +338,35 @@ mod tests {
         let kept = daemon_environment();
         for (key, _) in &kept {
             let key = key.to_ascii_uppercase();
-            assert!(!DAEMON_EXCLUDED.contains(&key.as_str()) && !key.starts_with("CNRS_"), "{key}");
+            assert!(
+                !DAEMON_EXCLUDED.contains(&key.as_str())
+                    && !key.starts_with("CNRS_")
+                    && !key.starts_with("CODENOMAD_FIXTURE_TREE_"),
+                "{key}"
+            );
         }
         assert!(kept.iter().any(|(k, _)| k.eq_ignore_ascii_case("PATH")));
+    }
+
+    #[test]
+    fn the_daemon_never_inherits_fixture_tree_markers() {
+        let base = vec![
+            ("PATH".into(), "/usr/bin".into()),
+            ("CODENOMAD_FIXTURE_TREE_1234_0".into(), "1".into()),
+            ("codenomad_fixture_tree_99_1".into(), "1".into()),
+            ("CNRS_TEST_SECRET".into(), "secret".into()),
+            ("SAFE_USER_VAR".into(), "ok".into()),
+        ];
+        let mut overrides = serde_json::Map::new();
+        overrides.insert("CODENOMAD_FIXTURE_TREE_42_2".into(), serde_json::json!("1"));
+        overrides.insert("EXTRA_VAR".into(), serde_json::json!("kept"));
+
+        let env = daemon_environment_from_iter(base, Some(&overrides), None).unwrap();
+        assert!(!env.iter().any(|(k, _)| k.to_ascii_uppercase().starts_with("CODENOMAD_FIXTURE_TREE_")));
+        assert!(!env.iter().any(|(k, _)| k.to_ascii_uppercase().starts_with("CNRS_")));
+        assert!(env.iter().any(|(k, v)| k == "PATH" && v == "/usr/bin"));
+        assert!(env.iter().any(|(k, v)| k == "SAFE_USER_VAR" && v == "ok"));
+        assert!(env.iter().any(|(k, v)| k == "EXTRA_VAR" && v == "kept"));
     }
 
     #[cfg(windows)]
