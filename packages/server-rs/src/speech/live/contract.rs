@@ -1,0 +1,293 @@
+//! Wire contract and strict message validation for `/api/speech/conversation/live`,
+//! matching `packages/server/src/speech/live-voice-contract.ts` and `live-voice-messages.ts`.
+use serde_json::{Map, Value, json};
+
+use super::super::config::{VoiceConversationProvider, js_trim};
+
+pub const LIVE_VOICE_PATH: &str = "/api/speech/conversation/live";
+pub const LIVE_VOICE_CLIENT_BYTES: usize = 32 * 1024;
+pub const LIVE_VOICE_PROVIDER_BYTES: usize = 256 * 1024;
+pub const LIVE_VOICE_OUTPUT_RATE: u32 = 24_000;
+pub const LIVE_VOICE_TRACKED_IDS: usize = 32;
+pub const LIVE_VOICE_IDLE_MS: u64 = 2 * 60_000;
+pub const LIVE_VOICE_ABSOLUTE_MS: u64 = 8 * 60_000;
+pub const LIVE_VOICE_ESTABLISH_MS: u64 = 10_000;
+pub const LIVE_VOICE_MAX_CALLS: usize = 256;
+pub const LIVE_VOICE_TOOL_NAMES: [&str; 4] =
+    ["send_to_agent", "get_session_status", "get_last_reply", "get_recent_errors"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveVoiceEngine {
+    GeminiLive,
+    OpenAiRealtime,
+}
+
+impl LiveVoiceEngine {
+    pub fn from_query(query: Option<&str>) -> Option<Self> {
+        match query? {
+            "engine=gemini-live" => Some(Self::GeminiLive),
+            "engine=openai-realtime" => Some(Self::OpenAiRealtime),
+            _ => None,
+        }
+    }
+
+    pub fn input_rate(self) -> u32 {
+        match self {
+            Self::GeminiLive => 16_000,
+            Self::OpenAiRealtime => 24_000,
+        }
+    }
+
+    pub fn provider(self) -> VoiceConversationProvider {
+        match self {
+            Self::GeminiLive => VoiceConversationProvider::GeminiLive,
+            Self::OpenAiRealtime => VoiceConversationProvider::OpenAiRealtime,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveVoiceEndReason {
+    Stopped,
+    Connection,
+    Unconfigured,
+    Busy,
+    SetupTimeout,
+    Idle,
+    Duration,
+    Limit,
+    InvalidMessage,
+    ProviderError,
+    ProviderDisconnected,
+    Revoked,
+}
+
+impl LiveVoiceEndReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Connection => "connection",
+            Self::Unconfigured => "unconfigured",
+            Self::Busy => "busy",
+            Self::SetupTimeout => "setup-timeout",
+            Self::Idle => "idle",
+            Self::Duration => "duration",
+            Self::Limit => "limit",
+            Self::InvalidMessage => "invalid-message",
+            Self::ProviderError => "provider-error",
+            Self::ProviderDisconnected => "provider-disconnected",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    pub fn close_code(self) -> u16 {
+        if matches!(self, Self::Stopped) { 1000 } else { 4000 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveVoiceContext {
+    pub project: String,
+    pub branch: String,
+    pub worktree: String,
+    pub title: String,
+    pub status: &'static str,
+}
+
+impl LiveVoiceContext {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "project": self.project,
+            "branch": self.branch,
+            "worktree": self.worktree,
+            "title": self.title,
+            "status": self.status,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveVoiceTool {
+    SendToAgent { text: String },
+    GetSessionStatus,
+    GetLastReply,
+    GetRecentErrors,
+}
+
+impl LiveVoiceTool {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::SendToAgent { .. } => "send_to_agent",
+            Self::GetSessionStatus => "get_session_status",
+            Self::GetLastReply => "get_last_reply",
+            Self::GetRecentErrors => "get_recent_errors",
+        }
+    }
+
+    pub fn arguments_json(&self) -> Value {
+        match self {
+            Self::SendToAgent { text } => json!({ "text": text }),
+            Self::GetSessionStatus | Self::GetLastReply | Self::GetRecentErrors => json!({}),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveVoiceClientMessage {
+    Start { context: LiveVoiceContext },
+    Audio { pcm: String },
+    AudioEnd,
+    Interrupt { response_id: String },
+    Truncate { item_id: String, content_index: u32, audio_end_ms: u64 },
+    ToolResult { id: String, output: String },
+    Stop,
+}
+
+pub fn valid_identifier(value: Option<&Value>) -> Option<&str> {
+    let s = value?.as_str()?;
+    (!s.is_empty()
+        && s.len() <= 128
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-')))
+    .then_some(s)
+}
+
+pub fn keys_match(obj: &Map<String, Value>, expected: &[&str]) -> bool {
+    obj.len() == expected.len() && expected.iter().all(|k| obj.contains_key(*k))
+}
+
+pub fn transcript_text(value: Option<&Value>) -> Option<&str> {
+    let s = value?.as_str()?;
+    (!s.is_empty() && s.len() <= 24 * 1024).then_some(s)
+}
+
+/// Inspect strict canonical base64 framing and even byte count (16-bit PCM).
+pub fn pcm_bytes(value: Option<&Value>) -> usize {
+    let Some(s) = value.and_then(Value::as_str) else {
+        return 0;
+    };
+    pcm_bytes_str(s)
+}
+
+pub fn pcm_bytes_str(s: &str) -> usize {
+    if s.is_empty() || s.len() % 4 != 0 {
+        return 0;
+    }
+    let trimmed = s.trim_end_matches('=');
+    let padding = s.len() - trimmed.len();
+    if padding > 2 || trimmed.is_empty() {
+        return 0;
+    }
+    if !trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')) {
+        return 0;
+    }
+    let bytes = (s.len() / 4) * 3 - padding;
+    if bytes % 2 == 0 { bytes } else { 0 }
+}
+
+pub fn read_live_voice_tool(name: Option<&Value>, args: Option<&Value>) -> Option<LiveVoiceTool> {
+    let name = name?.as_str()?;
+    let obj = args?.as_object()?;
+    match name {
+        "send_to_agent" => {
+            if !keys_match(obj, &["text"]) {
+                return None;
+            }
+            let text = obj.get("text")?.as_str()?;
+            if js_trim(text).is_empty() || text.len() > 4096 {
+                return None;
+            }
+            Some(LiveVoiceTool::SendToAgent { text: text.to_owned() })
+        }
+        "get_session_status" if obj.is_empty() => Some(LiveVoiceTool::GetSessionStatus),
+        "get_last_reply" if obj.is_empty() => Some(LiveVoiceTool::GetLastReply),
+        "get_recent_errors" if obj.is_empty() => Some(LiveVoiceTool::GetRecentErrors),
+        _ => None,
+    }
+}
+
+pub fn read_object(bytes: &[u8]) -> Option<Map<String, Value>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    match serde_json::from_str::<Value>(text).ok()? {
+        Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+fn bounded_text(value: Option<&Value>, max_bytes: usize) -> Option<String> {
+    let s = value?.as_str()?;
+    (!js_trim(s).is_empty() && s.len() <= max_bytes).then(|| s.to_owned())
+}
+
+fn json_u64_int(value: Option<&Value>) -> Option<u64> {
+    let v = value?;
+    if let Some(u) = v.as_u64() {
+        return Some(u);
+    }
+    let f = v.as_f64()?;
+    if f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f <= (u64::MAX as f64) { Some(f as u64) } else { None }
+}
+
+pub fn read_client_message(obj: &Map<String, Value>) -> Option<LiveVoiceClientMessage> {
+    match obj.get("type")?.as_str()? {
+        "start" => {
+            if !keys_match(obj, &["type", "context"]) {
+                return None;
+            }
+            let ctx = obj.get("context")?.as_object()?;
+            if !keys_match(ctx, &["project", "branch", "worktree", "title", "status"]) {
+                return None;
+            }
+            let label = |key: &str| {
+                ctx.get(key).and_then(Value::as_str).filter(|s| s.encode_utf16().count() <= 256).map(str::to_owned)
+            };
+            let status = match ctx.get("status")?.as_str()? {
+                "running" => "running",
+                "idle" => "idle",
+                "waiting_permission" => "waiting_permission",
+                "waiting_question" => "waiting_question",
+                _ => return None,
+            };
+            Some(LiveVoiceClientMessage::Start {
+                context: LiveVoiceContext {
+                    project: label("project")?,
+                    branch: label("branch")?,
+                    worktree: label("worktree")?,
+                    title: label("title")?,
+                    status,
+                },
+            })
+        }
+        "stop" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::Stop),
+        "audio-end" => keys_match(obj, &["type"]).then_some(LiveVoiceClientMessage::AudioEnd),
+        "audio" => {
+            if !keys_match(obj, &["type", "pcm"]) || pcm_bytes(obj.get("pcm")) == 0 {
+                return None;
+            }
+            Some(LiveVoiceClientMessage::Audio { pcm: obj.get("pcm")?.as_str()?.to_owned() })
+        }
+        "interrupt" => {
+            if !keys_match(obj, &["type", "responseId"]) {
+                return None;
+            }
+            Some(LiveVoiceClientMessage::Interrupt { response_id: valid_identifier(obj.get("responseId"))?.to_owned() })
+        }
+        "truncate" => {
+            if !keys_match(obj, &["type", "itemId", "contentIndex", "audioEndMs"]) {
+                return None;
+            }
+            let item_id = valid_identifier(obj.get("itemId"))?.to_owned();
+            let content_index = json_u64_int(obj.get("contentIndex")).filter(|v| *v <= 32)? as u32;
+            let audio_end_ms = json_u64_int(obj.get("audioEndMs")).filter(|v| *v <= LIVE_VOICE_ABSOLUTE_MS)?;
+            Some(LiveVoiceClientMessage::Truncate { item_id, content_index, audio_end_ms })
+        }
+        "tool-result" => {
+            if !keys_match(obj, &["type", "id", "output"]) {
+                return None;
+            }
+            let id = valid_identifier(obj.get("id"))?.to_owned();
+            let output = bounded_text(obj.get("output"), 16 * 1024)?;
+            Some(LiveVoiceClientMessage::ToolResult { id, output })
+        }
+        _ => None,
+    }
+}

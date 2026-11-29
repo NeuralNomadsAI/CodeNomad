@@ -366,6 +366,89 @@ pub(super) fn write_desktop_consent(settings: &Settings, engine: &str) -> Result
     Ok(Some(LIVE_VOICE_NOTICE_VERSION))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VoiceConversationProvider {
+    GeminiLive,
+    OpenAiRealtime,
+}
+
+impl VoiceConversationProvider {
+    pub(super) fn config_key(self) -> &'static str {
+        match self {
+            Self::GeminiLive => "geminiLive",
+            Self::OpenAiRealtime => "openaiRealtime",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct VoiceConversationProviderSettings {
+    pub provider: VoiceConversationProvider,
+    pub api_key: String,
+    pub model: String,
+    pub voice: Option<String>,
+}
+
+fn vc_trimmed(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).map(js_trim)
+}
+
+fn vc_valid_api_key(value: Option<&Value>) -> Option<String> {
+    vc_trimmed(value)
+        .filter(|s| !s.is_empty() && s.len() <= 4096 && s.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+        .map(str::to_owned)
+}
+
+fn vc_valid_model(value: Option<&Value>) -> Option<String> {
+    vc_trimmed(value)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 256
+                && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+        })
+        .map(str::to_owned)
+}
+
+fn vc_valid_voice(value: Option<&Value>) -> Result<Option<String>, ()> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(other) => vc_trimmed(Some(other))
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.as_bytes()[0].is_ascii_alphanumeric()
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            })
+            .map(|s| Some(s.to_owned()))
+            .ok_or(()),
+    }
+}
+
+pub(super) fn resolve_voice_conversation_provider(
+    settings: &Settings,
+    provider: VoiceConversationProvider,
+) -> Option<VoiceConversationProviderSettings> {
+    let server = settings.owner(Kind::Config, "server");
+    let raw = server.get("voiceConversation")?.as_object()?.get(provider.config_key())?.as_object()?;
+    if !raw.keys().all(|k| matches!(k.as_str(), "apiKey" | "model" | "voice")) {
+        return None;
+    }
+    let api_key = vc_valid_api_key(raw.get("apiKey"))?;
+    let model = vc_valid_model(raw.get("model"))?;
+    let voice = vc_valid_voice(raw.get("voice")).ok()?;
+    Some(VoiceConversationProviderSettings { provider, api_key, model, voice })
+}
+
+pub(super) fn voice_conversation_capabilities(settings: &Settings) -> Value {
+    let gemini = resolve_voice_conversation_provider(settings, VoiceConversationProvider::GeminiLive).is_some();
+    let openai = resolve_voice_conversation_provider(settings, VoiceConversationProvider::OpenAiRealtime).is_some();
+    json!({
+        "geminiLive": { "configured": gemini },
+        "openaiRealtime": { "configured": openai },
+    })
+}
+
 pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<Value, ()> {
     let server = settings.owner(Kind::Config, "server");
     let speech = parse_server_speech(&server).map_err(|_| ())?;
@@ -409,8 +492,7 @@ pub(super) fn capabilities_json(settings: &Settings, is_local: bool) -> Result<V
             out.insert("ttsBaseUrl".into(), json!(url));
         }
     }
-    // Omit `voiceConversation` while the live voice WebSocket `/api/speech/conversation/live`
-    // is not served here: the UI treats absence as unsupported instead of attempting a doomed upgrade.
+    out.insert("voiceConversation".into(), voice_conversation_capabilities(settings));
     if desktop_engine {
         let mut consent = Map::new();
         for engine in ["gemini-live", "openai-realtime"] {

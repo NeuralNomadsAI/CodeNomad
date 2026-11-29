@@ -64,6 +64,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("POST",r"^/api/workspaces/[^/]+/integrations/[^/]+/(?:install|attach|detach|install-host)$"),
     ("GET POST",r"^/api/sidecars$"),
     ("GET",r"^/api/speech/capabilities$"),
+    ("GET",r"^/api/speech/conversation/live$"),
     ("POST",r"^/api/speech/(?:transcribe|synthesize/stream)$"),
     ("POST",r"^/api/previews$"),
     ("DELETE",r"^/api/previews/[^/]+$"),
@@ -223,12 +224,13 @@ async fn admit_inner(
     if path.starts_with("/previews/") {
         return crate::previews::admit_remote(&app, req).await;
     }
+    let live_voice_upgrade = path == "/api/speech/conversation/live" && *req.method() == Method::GET;
     if !only(header::ORIGIN)
         || !only(header::REFERER)
         || !only(header::CONTENT_TYPE)
         || !only(axum::http::HeaderName::from_static("x-codenomad-server-pairing"))
         || !only(axum::http::HeaderName::from_static("x-codenomad-server-request"))
-        || h.contains_key(header::UPGRADE)
+        || (h.contains_key(header::UPGRADE) && !live_voice_upgrade)
     {
         return reply(Status::FORBIDDEN, "Cross-origin request rejected");
     }
@@ -416,8 +418,11 @@ async fn admit_inner(
         return cors(r, supplied);
     };
     let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
-    if (browser_only_cleanup || browser_only_calendars || remote_logout) && paired_server {
+    if (browser_only_cleanup || browser_only_calendars || remote_logout || live_voice_upgrade) && paired_server {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
+    }
+    if live_voice_upgrade && (server || !origin_ok) {
+        return cors(reply(Status::FORBIDDEN, "Cross-origin request rejected"), None);
     }
     {
         let mut socket = channel.principal.lock().unwrap();
@@ -457,6 +462,9 @@ async fn admit_inner(
         _=principal.cancelled()=>return reply(Status::UNAUTHORIZED,"This device is not paired"),
         response=dispatch=>response,
     };
+    if response.status() == Status::SWITCHING_PROTOCOLS {
+        return response;
+    }
     let (parts, body) = response.into_parts();
     let body = axum::body::Body::from_stream(body.into_data_stream().take_until(principal.cancelled_owned()));
     cors(Response::from_parts(parts, body), supplied)

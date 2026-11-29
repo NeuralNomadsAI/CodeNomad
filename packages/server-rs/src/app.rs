@@ -73,6 +73,7 @@ pub struct App {
     pub integration_attachments: crate::integrations::attachments::SessionQueue,
     pub temporary_workspaces: Option<crate::temporary_workspaces::TemporaryFolderRegistry>,
     pub service_activation: crate::opencode::service_action::Activation,
+    pub live_voice: crate::speech::live::LiveVoiceGateway,
 }
 
 #[derive(Default)]
@@ -144,6 +145,7 @@ impl App {
             integration_attachments: Default::default(),
             temporary_workspaces,
             service_activation: Default::default(),
+            live_voice: Default::default(),
             bridge_token: mission_bridge.clone().or_else(crate::automation::new_token),
             human_answer: Default::default(),
             automation_pins: Default::default(),

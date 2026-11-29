@@ -520,6 +520,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tokio-util",
  "uuid",
  "windows-sys 0.61.2",
