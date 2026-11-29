@@ -138,9 +138,6 @@ pub fn task_rail_gutter(key: String, rail: &RowRail, rtl: bool) -> El {
                         .opacity(STROKE_OPACITY),
                 );
             }
-            if cursor <= DASH_STRIDE {
-                break;
-            }
             cursor -= DASH_STRIDE;
         }
         let sx = mirror_x(width, STUB_LANE, STROKE_WIDTH, rtl);

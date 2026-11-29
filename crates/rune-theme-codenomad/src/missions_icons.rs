@@ -61,12 +61,6 @@ pub static LOCK: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g>"#,
 };
 
-pub static SLASH_CIRCLE: Icon = Icon {
-    name: "lucide-ban",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></g>"#,
-};
-
 pub static LINK_2: Icon = Icon {
     name: "lucide-link-2",
     view: 24.0,

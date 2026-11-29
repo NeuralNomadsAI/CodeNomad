@@ -1,7 +1,10 @@
 //! Cached per-row left dependency rail (`mission-graph.tsx` / `mission-graph.css` parity)
 //! and task row state classification (`mission-task-tree.tsx` / `mission-task-tree.css`).
 use crate::strings::t;
-use codenomad_client::missions::{ActorState, Task, TaskStatus};
+use codenomad_client::{
+    history::valid_id,
+    missions::{ActorState, Task, TaskStatus},
+};
 use rune_theme_codenomad::{
     catalogue,
     missions::{
@@ -148,30 +151,28 @@ pub(super) fn classify_node_state(
 
 /// Mirror `missionTaskRowState` in `packages/ui/src/components/mission-task-tree.tsx`:
 /// an open question (`asked`) takes precedence, followed by the declared non-coordinator actor's
-/// observed activity, falling back to the task's owned conversation activity.
+/// observed activity, or else the task's owned conversation (`report.session_id`) when no actor is
+/// declared (`target = actor ?? conversation`). Shared by task rows and the Mission Reader header.
 pub(super) fn classify_row_state(
     task: &Task,
     coordinator_session_id: &str,
     activities: Option<&HashMap<String, ActorState>>,
-    conversation: Option<&str>,
     asked: bool,
 ) -> GraphNodeState {
     if asked {
         return GraphNodeState::Input;
     }
-    let actor = task
+    let target = task
         .actor_session_id()
-        .filter(|id| *id != coordinator_session_id);
-    let observed = actor
+        .filter(|id| *id != coordinator_session_id && valid_id(id))
+        .or_else(|| {
+            task.report()
+                .map(|report| report.session_id.as_str())
+                .filter(|id| *id != coordinator_session_id && valid_id(id))
+        });
+    let activity = target
         .and_then(|id| activities?.get(id).copied())
         .filter(|state| *state != ActorState::Unknown);
-    let activity = observed.or_else(|| {
-        let fallback = conversation.filter(|id| *id != coordinator_session_id)?;
-        activities?
-            .get(fallback)
-            .copied()
-            .filter(|state| *state != ActorState::Unknown)
-    });
     classify_node_state(task, activity)
 }
 
@@ -223,71 +224,6 @@ pub(super) fn omitted_text(
         parts.push(catalogue::format(lang, key, &[("count", &count)]));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-/// Iterative Tarjan SCC in O(V + E): marks only genuine cycle members (SCC size > 1) and
-/// self-loops, never innocent downstream acyclic tasks.
-#[cfg(test)]
-pub(super) fn cycle_members(out_deps: &[Vec<usize>], self_loop: &[bool]) -> Vec<bool> {
-    let n = out_deps.len();
-    let mut index = vec![usize::MAX; n];
-    let mut lowlink = vec![0usize; n];
-    let mut on_stack = vec![false; n];
-    let mut scc_stack = Vec::new();
-    let mut call_stack: Vec<(usize, usize)> = Vec::new();
-    let mut in_cycle = self_loop.to_vec();
-    let mut next_index = 0usize;
-
-    for start in 0..n {
-        if index[start] != usize::MAX {
-            continue;
-        }
-        index[start] = next_index;
-        lowlink[start] = next_index;
-        next_index += 1;
-        scc_stack.push(start);
-        on_stack[start] = true;
-        call_stack.push((start, 0));
-
-        while let Some((v, edge_pos)) = call_stack.last_mut() {
-            let v = *v;
-            if *edge_pos < out_deps[v].len() {
-                let w = out_deps[v][*edge_pos];
-                *edge_pos += 1;
-                if index[w] == usize::MAX {
-                    index[w] = next_index;
-                    lowlink[w] = next_index;
-                    next_index += 1;
-                    scc_stack.push(w);
-                    on_stack[w] = true;
-                    call_stack.push((w, 0));
-                } else if on_stack[w] {
-                    lowlink[v] = lowlink[v].min(index[w]);
-                }
-            } else {
-                call_stack.pop();
-                if lowlink[v] == index[v] {
-                    let mut members = Vec::new();
-                    while let Some(w) = scc_stack.pop() {
-                        on_stack[w] = false;
-                        members.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    if members.len() > 1 {
-                        for member in members {
-                            in_cycle[member] = true;
-                        }
-                    }
-                }
-                if let Some((parent, _)) = call_stack.last() {
-                    lowlink[*parent] = lowlink[*parent].min(lowlink[v]);
-                }
-            }
-        }
-    }
-    in_cycle
 }
 
 /// Build the cached `mission-graph.tsx` left dependency rail layout in O(n * lanes) for all

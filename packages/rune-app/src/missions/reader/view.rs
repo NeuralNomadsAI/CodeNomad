@@ -269,11 +269,7 @@ fn header_meta(
                 };
                 let coordinator = snap.header.root.coordinator_session_id();
                 let actors = panel.observation.actor_states();
-                let conv = task
-                    .report()
-                    .map(|report| report.session_id.as_str())
-                    .filter(|id| *id != coordinator);
-                let meta = classify_row_state(task, coordinator, Some(&actors), conv, false).meta();
+                let meta = classify_row_state(task, coordinator, Some(&actors), false).meta();
                 let role = role_label(task.role());
                 let subtitle = if role.is_empty() {
                     task.key.clone()

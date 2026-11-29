@@ -275,17 +275,9 @@ impl TaskRows {
         let title = title(task);
         let coordinator = actor_states.map_or("", |(coordinator, _)| coordinator.as_str());
         let activities = actor_states.map(|(_, map)| map.as_ref());
-        let conversation = action
-            .as_ref()
-            .map(|(session_id, _)| session_id.as_str())
-            .or_else(|| {
-                task.report()
-                    .map(|report| report.session_id.as_str())
-                    .filter(|id| *id != coordinator && valid_id(id))
-            });
         // Rune's missions panel does not yet receive workspace question sets from shell/agent;
         // pass `asked = false` until mission question routing is wired into `Panel`.
-        let node_state = classify_row_state(task, coordinator, activities, conversation, false);
+        let node_state = classify_row_state(task, coordinator, activities, false);
         let meta = node_state.meta();
         let active = on_open.is_some() && open_task_id == Some(task.id.as_str());
         let role = role_label(task.role());

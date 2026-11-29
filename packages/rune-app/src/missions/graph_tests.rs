@@ -3,7 +3,7 @@
 use super::{
     graph::{
         GraphNodeState, MAX_RAIL_LANES, build_rail_layout, classify_node_state, classify_row_state,
-        cycle_members, omitted_text,
+        omitted_text,
     },
     observation::Observation,
     task_rows::TaskRows,
@@ -211,18 +211,9 @@ fn omitted_dependencies_dependents_and_self_loop_match_solid_parity() {
 }
 
 #[test]
-fn tarjan_scc_marks_only_true_cycle_members_and_cyclic_rail_is_bounded() {
-    // Graph: 0 -> 1 -> 2 -> 1 (cycle {1, 2}), 2 -> 3 (acyclic downstream), 4 -> 4 (self-loop).
-    let out = vec![vec![1], vec![2], vec![1, 3], vec![], vec![]];
-    let self_loops = vec![false, false, false, false, true];
-    let in_cycle = cycle_members(&out, &self_loops);
-    assert!(!in_cycle[0], "upstream node is not in cycle");
-    assert!(in_cycle[1], "cycle member 1");
-    assert!(in_cycle[2], "cycle member 2");
-    assert!(!in_cycle[3], "downstream acyclic node is NOT in cycle");
-    assert!(in_cycle[4], "self-loop is in cycle");
-
-    // Verify `build_rail_layout` stays bounded and connects backward cycle edges cleanly.
+fn cyclic_graph_rail_stays_bounded_and_connects_backward_edges() {
+    // Verify `build_rail_layout` stays bounded and connects cyclic backward edges cleanly
+    // without hanging or losing downstream task links.
     let layout = rail_for(vec![
         plain_task("t0", "up", "Up", "completed", &[], 0, 1),
         plain_task("t1", "c1", "C1", "blocked", &["up", "c2"], 1, 1),
@@ -337,11 +328,11 @@ fn row_state_classification_icons_and_mark_tones_match_solid_css_verbatim() {
     // 1. Open question (`asked = true`) always wins first -> Input.
     let ready = plain_task("t-ready", "ready", "Ready", "ready", &[], 0, 0);
     assert_eq!(
-        classify_row_state(&ready, "ses-coord", Some(&actors), None, true),
+        classify_row_state(&ready, "ses-coord", Some(&actors), true),
         GraphNodeState::Input
     );
 
-    // 2. Declared actor overrides conversation; coordinator session is never treated as worker.
+    // 2. Coordinator session is never treated as worker; falls back to task status.
     let coord_task = build_task(TaskSpec {
         id: "t-coord",
         key: "coord",
@@ -357,11 +348,11 @@ fn row_state_classification_icons_and_mark_tones_match_solid_css_verbatim() {
         report_session_id: None,
     });
     assert_eq!(
-        classify_row_state(&coord_task, "ses-coord", Some(&actors), None, false),
+        classify_row_state(&coord_task, "ses-coord", Some(&actors), false),
         GraphNodeState::Assigned
     );
 
-    // 3. Natively delegated task with no declared actor falls back to its owned conversation.
+    // 3. Natively delegated task with no declared actor falls back to its report conversation.
     let native_task = build_task(TaskSpec {
         id: "t-native",
         key: "native",
@@ -377,17 +368,12 @@ fn row_state_classification_icons_and_mark_tones_match_solid_css_verbatim() {
         report_session_id: Some("ses-conv"),
     });
     assert_eq!(
-        classify_row_state(
-            &native_task,
-            "ses-coord",
-            Some(&actors),
-            Some("ses-conv"),
-            false
-        ),
+        classify_row_state(&native_task, "ses-coord", Some(&actors), false),
         GraphNodeState::Active
     );
 
-    // 4. ActorState::Unknown falls back to conversation activity.
+    // 4. Exact Solid `target = actor ?? conversation`: when a declared actor exists but has
+    // ActorState::Unknown (or is unobserved), NEVER fall back to a different report session.
     let unknown_actor = build_task(TaskSpec {
         id: "t-unk",
         key: "unk",
@@ -400,17 +386,11 @@ fn row_state_classification_icons_and_mark_tones_match_solid_css_verbatim() {
         report_count: 0,
         replaced_by: None,
         actor_session_id: Some("ses-unknown"),
-        report_session_id: None,
+        report_session_id: Some("ses-conv"),
     });
     assert_eq!(
-        classify_row_state(
-            &unknown_actor,
-            "ses-coord",
-            Some(&actors),
-            Some("ses-conv"),
-            false
-        ),
-        GraphNodeState::Active
+        classify_row_state(&unknown_actor, "ses-coord", Some(&actors), false),
+        GraphNodeState::Assigned
     );
 
     // 5. All 9 states: exact Solid `mission-task-tree.tsx` ICONS and `mission-task-tree.css` tones.
