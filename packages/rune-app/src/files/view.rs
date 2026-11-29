@@ -121,6 +121,110 @@ fn document_link(s: &State) -> impl Fn(&mut State, &str, &mut rune::Tx) + 'stati
         }
     }
 }
+const COPY_FEEDBACK_SECONDS: f64 = 2.0;
+
+pub(super) fn is_find_shortcut(key: &rune::KeyEvent) -> bool {
+    let is_f = match &key.key {
+        rune::Key::Command(ch) => ch.eq_ignore_ascii_case(&'f'),
+        rune::Key::Text(ch) => ch.eq_ignore_ascii_case("f"),
+        _ => false,
+    };
+    is_f && key.mods.primary() && !key.mods.alt && !key.mods.shift
+}
+
+fn scroll_to_match(ui: &super::Ui, offset: usize, dark: bool, tx: &mut rune::Tx) {
+    let y = super::search::FileSearch::scroll_y_for_offset(
+        &ui.document.edit().text,
+        offset,
+        theme::source_font(dark).line_px(),
+    );
+    let scroll_key = if ui.document.editable() {
+        format!("file-source-scroll-{}", ui.document.scope())
+    } else {
+        "file-source-scroll".to_owned()
+    };
+    tx.scroll_to_y(&scroll_key, y);
+}
+
+pub(super) fn open_search(ui: &mut super::Ui, tx: &mut rune::Tx) {
+    if !matches!(ui.document_kind(), Some(Kind::Text(_))) {
+        return;
+    }
+    if !ui.presentation.source {
+        ui.presentation.source = true;
+        ui.pictures.suspend();
+    }
+    let revision = ui.document.revision();
+    let text = ui.document.edit().text.clone();
+    ui.presentation.search.open(&text, revision, tx);
+    if let Some(offset) = ui.presentation.search.active_offset() {
+        scroll_to_match(ui, offset, layout::dark(), tx);
+    }
+}
+
+pub(crate) fn attach_path_to_composer(
+    s: &mut State,
+    directory: &str,
+    path: &str,
+    folder: bool,
+    tx: &mut rune::Tx,
+) {
+    if s.screen.is_launcher() {
+        return;
+    }
+    let trimmed = path.trim_start_matches("./").trim_end_matches('/');
+    let normalized = if trimmed.is_empty() || trimmed == "." {
+        "./".to_owned()
+    } else {
+        format!("./{trimmed}")
+    };
+    let dir_seps = if directory.starts_with('/') {
+        &['/'][..]
+    } else {
+        &['/', '\\'][..]
+    };
+    let base = directory.trim_end_matches(dir_seps);
+    let absolute = if trimmed.is_empty() || trimmed == "." {
+        format!("{base}/")
+    } else {
+        format!("{base}/{trimmed}")
+    };
+    let attachment = match codenomad_client::server_file_uri(&absolute) {
+        Ok(uri) => {
+            let label = trimmed.rsplit('/').next().unwrap_or(trimmed);
+            crate::composer::draft::Attachment::Project {
+                name: if folder {
+                    format!("{label}/")
+                } else {
+                    label.to_owned()
+                },
+                path: normalized.clone(),
+                uri,
+                directory: folder,
+            }
+        }
+        Err(_) => crate::composer::draft::Attachment::Path(normalized.clone()),
+    };
+    let end = s.draft.text.len();
+    s.draft.set_selection(end, end);
+    s.composer.draft.attach_for(&s.draft, attachment);
+    let needs_space = s
+        .draft
+        .text
+        .chars()
+        .last()
+        .is_some_and(|ch| !ch.is_whitespace());
+    let prefix = if needs_space { " " } else { "" };
+    let token = if folder && trimmed != "." && !trimmed.is_empty() {
+        format!("{prefix}@{trimmed}/ ")
+    } else {
+        format!("{prefix}@{normalized} ")
+    };
+    s.draft.insert(&token);
+    crate::workspace::draft_changed(s, tx);
+    tx.focus("composer", false);
+}
+
 pub(crate) fn reader(s: &State) -> El {
     layout::with_source_palette(|| reader_content(s))
 }
@@ -199,6 +303,7 @@ fn reader_content(s: &State) -> El {
                             if ui.presentation.source {
                                 ui.pictures.suspend();
                             } else {
+                                ui.presentation.search.open = false;
                                 tx.scroll_to_y(
                                     "file-rendered-scroll",
                                     ui.presentation.rendered_scroll.get(),
@@ -208,9 +313,67 @@ fn reader_content(s: &State) -> El {
                     ));
                 }
                 let source = ui.presentation.source || format == Format::Source;
+                let highlights =
+                    (source && ui.presentation.search.open).then(|| theme::SearchHighlights {
+                        ranges: ui.presentation.search.ranges(),
+                        active: ui.presentation.search.active_index(),
+                    });
+                let copied = ui.presentation.is_copied(ui.clock());
+                let field = if source {
+                    editor::source(s, ui, &target.path, view_width, highlights, &mut actions)
+                } else {
+                    None
+                };
+                actions.push(
+                    theme::search_button(
+                        dark,
+                        t("messageSection.search.count.empty"),
+                        ui.presentation.search.open,
+                        document_action_tx(s, |ui, tx| {
+                            if ui.presentation.search.open {
+                                ui.presentation.search.close(tx);
+                            } else {
+                                open_search(ui, tx);
+                            }
+                        }),
+                    )
+                    .key("file-search-toggle"),
+                );
+                actions.push(
+                    theme::copy_button(
+                        dark,
+                        t(if copied {
+                            "markdown.codeBlock.copy.copied"
+                        } else {
+                            "markdown.codeBlock.copy.label"
+                        }),
+                        copied,
+                        document_action_tx(s, |ui, tx| {
+                            tx.copy(&ui.document.edit().text);
+                            ui.presentation.copied_until = Some(ui.clock() + COPY_FEEDBACK_SECONDS);
+                            tx.wake_after(std::time::Duration::from_secs_f64(
+                                COPY_FEEDBACK_SECONDS,
+                            ));
+                        }),
+                    )
+                    .key("file-copy-content"),
+                );
+                if !s.screen.is_launcher() {
+                    let attach_dir = target.directory.clone();
+                    let attach_path = target.path.clone();
+                    actions.push(
+                        theme::attach_button(
+                            dark,
+                            t("instanceShell.gitChanges.actions.insertContext"),
+                            document_state_action_tx(s, move |s, tx| {
+                                attach_path_to_composer(s, &attach_dir, &attach_path, false, tx);
+                            }),
+                        )
+                        .key("file-attach-composer"),
+                    );
+                }
                 if source {
                     let wrap = crate::workspace::file_wrap(s);
-                    let field = editor::source(s, ui, &target.path, view_width, &mut actions);
                     actions.push(
                         theme::wrap_button(
                             dark,
@@ -229,12 +392,13 @@ fn reader_content(s: &State) -> El {
                     field.unwrap_or_else(|| {
                         theme::source_view(
                             dark,
-                            theme::source(
+                            theme::source_with_highlights(
                                 dark,
                                 &target.path,
                                 text,
                                 wrap,
                                 view_width.map(|width| theme::source_width(dark, width)),
+                                highlights,
                             ),
                             wrap,
                         )
@@ -341,16 +505,94 @@ fn reader_content(s: &State) -> El {
                 .or_else(|| save_error.map(|error| super::errors::format_save_error(&error))),
         }
     };
+    let search_bar =
+        (ui.presentation.search.open && matches!(kind, Some(Kind::Text(_)))).then(|| {
+            let count_label = if ui.presentation.search.query_empty() {
+                String::new()
+            } else if ui.presentation.search.count() == 0 {
+                t("messageSection.search.count.none").to_owned()
+            } else {
+                let current = ui.presentation.search.active_index().unwrap_or(0) + 1;
+                let total = ui.presentation.search.count();
+                t("messageSection.search.count.matches")
+                    .replace("{current}", &current.to_string())
+                    .replace("{total}", &total.to_string())
+            };
+            let input_scope = s.input_scope.clone();
+            theme::search_bar(
+                dark,
+                &ui.presentation.search.query,
+                t("messageSection.search.count.empty"),
+                &count_label,
+                ui.presentation.search.count() > 0,
+                t("messageSection.search.previousAriaLabel"),
+                t("messageSection.search.nextAriaLabel"),
+                t("messageSection.search.closeAriaLabel"),
+                move |s: &mut State| -> &mut rune::TextEdit {
+                    if s.current_scope(&input_scope)
+                        && let Some(ui) = &mut s.files
+                        && ui.document.scope() == scope
+                    {
+                        return &mut ui.presentation.search.query;
+                    }
+                    s.rejected_edit = rune::TextEdit::new("");
+                    &mut s.rejected_edit
+                },
+                document_action_tx(s, move |ui, tx| {
+                    let revision = ui.document.revision();
+                    let text = ui.document.edit().text.clone();
+                    if let Some(offset) = ui.presentation.search.on_query_changed(&text, revision) {
+                        scroll_to_match(ui, offset, dark, tx);
+                    }
+                }),
+                document_action_tx(s, move |ui, tx| {
+                    let revision = ui.document.revision();
+                    let text = ui.document.edit().text.clone();
+                    if let Some(offset) = ui.presentation.search.step(&text, revision, -1) {
+                        scroll_to_match(ui, offset, dark, tx);
+                    }
+                }),
+                document_action_tx(s, move |ui, tx| {
+                    let revision = ui.document.revision();
+                    let text = ui.document.edit().text.clone();
+                    if let Some(offset) = ui.presentation.search.step(&text, revision, 1) {
+                        scroll_to_match(ui, offset, dark, tx);
+                    }
+                }),
+                document_action_tx(s, |ui, tx| ui.presentation.search.close(tx)),
+            )
+        });
+    let key_open_search = document_action_tx(s, open_search);
+    let key_close_search = document_action_tx(s, |ui, tx| ui.presentation.search.close(tx));
     theme::surface(dark)
         .key(format!("file-reader-{scope}"))
         .role("region")
         .label(t("filesPanel.viewer"))
+        .on_key(move |s: &mut State, key, tx| {
+            if is_find_shortcut(key) {
+                if !tx.key_repeat() {
+                    key_open_search(s, tx);
+                }
+                return true;
+            }
+            if key.key == rune::Key::Escape
+                && key.mods == rune::Mods::default()
+                && s.files
+                    .as_ref()
+                    .is_some_and(|ui| ui.presentation.search.open)
+            {
+                key_close_search(s, tx);
+                return true;
+            }
+            false
+        })
         .child(theme::header(
             &target.path,
             &target.directory,
             status.as_deref(),
             actions,
         ))
+        .children(search_bar)
         .children(error.map(|message| {
             rune::col()
                 .full_width()

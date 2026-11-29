@@ -5,6 +5,7 @@ mod markdown_images;
 mod presentation;
 pub mod reader;
 pub mod request;
+pub mod search;
 pub mod state;
 mod ui;
 pub(crate) mod view;

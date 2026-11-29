@@ -101,10 +101,12 @@ fn text_diff(
         3
     };
     let mut file = FileDiff::from_texts_with_context(path, &old, &new, context);
+    rune_theme_codenomad::git_diff::refine_word_changes(&mut file);
     if hide && !old.is_empty() && !new.is_empty() {
         let (a, b) = (trimmed(&old), trimmed(&new));
         if a != old || b != new {
-            let canonical = FileDiff::from_texts_with_context(path, &a, &b, context);
+            let mut canonical = FileDiff::from_texts_with_context(path, &a, &b, context);
+            rune_theme_codenomad::git_diff::refine_word_changes(&mut canonical);
             file.hunks = canonical.hunks;
             let olds: Vec<_> = old.lines().collect();
             let news: Vec<_> = new.lines().collect();

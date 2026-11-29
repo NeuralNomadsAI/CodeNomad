@@ -10,7 +10,20 @@ pub(super) fn view(s: &State, ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El 
             if let Some(ui) = &mut s.git.owner {
                 ui.body_bounds = bounds;
             }
-        }));
+        }))
+        .on_key({
+            let scope = s.input_scope.clone();
+            move |s: &mut State, key, _| {
+                if key.key == rune::Key::Escape
+                    && key.mods == rune::Mods::default()
+                    && s.current_scope(&scope)
+                    && let Some(ui) = &mut s.git.owner
+                {
+                    return ui.changes.clear_bulk();
+                }
+                false
+            }
+        });
     let status = ui.requests.slot(Lane::Changes);
     if ui.changes.count() == 0 && (ui.loading() || ui.changes.ready() && status.error.is_none()) {
         let (key, label) = if ui.loading() {

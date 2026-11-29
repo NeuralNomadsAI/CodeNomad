@@ -212,13 +212,27 @@ impl Changes {
                 .map(|row| row.id.clone())
                 .collect();
             let position = |id: &Id| visible.iter().position(|other| other == id);
-            if let (Some(a), Some(b)) = (self.anchor.as_ref().and_then(position), position(&id)) {
+            let anchor = self.anchor.clone().or_else(|| self.current.clone());
+            if let (Some(anchor_id), Some(b)) = (anchor, position(&id))
+                && let Some(a) = position(&anchor_id)
+            {
                 self.bulk
                     .extend(visible[a.min(b)..=a.max(b)].iter().cloned());
+                self.anchor = Some(anchor_id);
             } else {
                 self.bulk.insert(id.clone());
+                if self.anchor.is_none() {
+                    self.anchor = Some(id.clone());
+                }
             }
         } else if toggle {
+            if self.bulk.is_empty()
+                && let Some(current) = self.current.clone()
+                && current != id
+                && self.find(&current).is_some()
+            {
+                self.bulk.insert(current);
+            }
             if !self.bulk.remove(&id) {
                 self.bulk.insert(id.clone());
             }
@@ -230,6 +244,16 @@ impl Changes {
         }
         self.pins.insert(id);
         self.pins.extend(self.bulk.iter().cloned());
+    }
+
+    pub fn clear_bulk(&mut self) -> bool {
+        if self.bulk.is_empty() {
+            return false;
+        }
+        self.selection_revision = self.selection_revision.wrapping_add(1);
+        self.bulk.clear();
+        self.anchor = self.current.clone();
+        true
     }
 
     pub fn finish_bulk(&mut self, revision: u64) {

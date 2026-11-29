@@ -1349,6 +1349,89 @@ fn closing_git_preview_restores_scrolled_up_reading_position() {
 }
 
 #[test]
+fn shift_and_ctrl_selection_preserve_initial_anchor_and_clear_on_escape() {
+    let mut changes = Changes::default();
+    let entries = vec![
+        change("a.rs", false, false, 10),
+        change("b.rs", false, false, 2),
+        change("c.rs", false, false, 1),
+    ];
+    assert!(changes.replace(entries, true));
+    // Initial auto-selection picks the most-changed file (a.rs) with no explicit click yet.
+    let a = Id {
+        section: Section::Unstaged,
+        path: "a.rs".into(),
+    };
+    let b = Id {
+        section: Section::Unstaged,
+        path: "b.rs".into(),
+    };
+    let c = Id {
+        section: Section::Unstaged,
+        path: "c.rs".into(),
+    };
+    assert_eq!(changes.current.as_ref(), Some(&a));
+
+    // Shift-clicking c.rs immediately selects the full range a..=c using current as anchor.
+    changes.select(c.clone(), false, true);
+    assert!(changes.is_selected(&a));
+    assert!(changes.is_selected(&b));
+    assert!(changes.is_selected(&c));
+    assert_eq!(changes.paths(&c), vec!["a.rs", "b.rs", "c.rs"]);
+
+    // Escape / clear_bulk returns to single selection on current.
+    assert!(changes.clear_bulk());
+    assert!(!changes.clear_bulk());
+    assert!(changes.is_selected(&a));
+    assert!(!changes.is_selected(&b));
+    assert!(!changes.is_selected(&c));
+
+    // Ctrl-clicking c.rs from single selection on a.rs keeps a.rs AND adds c.rs.
+    changes.select(c.clone(), true, false);
+    assert!(changes.is_selected(&a));
+    assert!(!changes.is_selected(&b));
+    assert!(changes.is_selected(&c));
+    assert_eq!(changes.paths(&a), vec!["a.rs", "c.rs"]);
+}
+
+#[test]
+fn word_diff_in_reader_preserves_disjoint_segments_with_and_without_whitespace_hiding() {
+    use codenomad_client::git::Diff;
+    use rune::ImageCache;
+    use rune_theme_codenomad::git_diff::LineKind;
+
+    let cache = ImageCache::new(std::sync::Arc::new(|| {}));
+    for hide in [false, true] {
+        let mut reader = diff::Reader::default();
+        let _ = reader.replace(
+            Diff::Text {
+                before: "    fn alpha(x: i32) -> i32 { x + 1 }\n".into(),
+                after: "    fn beta(x: i32) -> i32 { x + 2 }\n".into(),
+            },
+            "src/lib.rs",
+            hide,
+            &cache,
+        );
+        let file = reader.state.files().first().expect("diff file");
+        let lines = &file.hunks[0].lines;
+        let removed = lines.iter().find(|l| l.kind == LineKind::Removed).unwrap();
+        let added = lines.iter().find(|l| l.kind == LineKind::Added).unwrap();
+        let old_parts: Vec<&str> = removed
+            .changes
+            .iter()
+            .map(|r| &removed.text[r.clone()])
+            .collect();
+        let new_parts: Vec<&str> = added
+            .changes
+            .iter()
+            .map(|r| &added.text[r.clone()])
+            .collect();
+        assert_eq!(old_parts, vec!["alpha", "1"], "hide={hide}");
+        assert_eq!(new_parts, vec!["beta", "2"], "hide={hide}");
+    }
+}
+
+#[test]
 fn inactive_tab_git_preview_close_does_not_scroll_active_tab_and_session_moved_closes_preview() {
     use codenomad_client::git::Diff;
     use rune::{Env, ImageCache, Runtime};

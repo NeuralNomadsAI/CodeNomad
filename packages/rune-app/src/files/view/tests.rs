@@ -9,6 +9,7 @@ mod editor;
 mod markdown;
 mod reading;
 mod resize;
+mod search_and_copy;
 mod server;
 mod tree;
 mod visual;

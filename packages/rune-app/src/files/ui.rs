@@ -526,6 +526,9 @@ impl Ui {
         }
         false
     }
+    pub(super) fn clock(&self) -> f64 {
+        self.clock
+    }
     pub(crate) fn next_wake(&self) -> Option<f64> {
         if self.stopped {
             return None;
@@ -534,10 +537,11 @@ impl Ui {
         let refresh = (self.active && self.tree_visible() && self.online)
             .then_some(self.due)
             .flatten();
-        match (pending, refresh) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let copied = self.presentation.copied_until;
+        [pending, refresh, copied]
+            .into_iter()
+            .flatten()
+            .reduce(f64::min)
     }
     pub fn poll(&mut self, now: f64) -> bool {
         self.clock = now;
@@ -606,6 +610,20 @@ impl Ui {
         changed |= self
             .presentation
             .sync(&self.reader, self.document.revision());
+        if self
+            .presentation
+            .copied_until
+            .is_some_and(|until| now >= until)
+        {
+            self.presentation.copied_until = None;
+            changed = true;
+        }
+        if self.presentation.search.open {
+            changed |= self
+                .presentation
+                .search
+                .sync(&self.document.edit().text, self.document.revision());
+        }
         let markdown = self.document_kind()
             == Some(super::presentation::Kind::Text(
                 super::document::Format::Markdown,

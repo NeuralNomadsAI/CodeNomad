@@ -114,6 +114,34 @@ pub(crate) fn reader(s: &State) -> El {
                 .key("git-diff-wrap"),
             );
     }
+    if !s.screen.is_launcher()
+        && let Some(directory) = ui.tree().map(|tree| {
+            tree.service_directory
+                .as_ref()
+                .unwrap_or(&tree.directory)
+                .clone()
+        })
+    {
+        let attach_path = path.clone();
+        header = header.child(
+            theme::header_icon_button(
+                &theme::PAPERCLIP,
+                t("instanceShell.gitChanges.actions.insertContext"),
+                false,
+                None,
+                run(s, move |s, tx| {
+                    crate::files::view::attach_path_to_composer(
+                        s,
+                        &directory,
+                        &attach_path,
+                        false,
+                        tx,
+                    );
+                }),
+            )
+            .key("git-diff-attach"),
+        );
+    }
     header = header.child(
         theme::diff_close_button(
             t("gitPanel.backChat"),

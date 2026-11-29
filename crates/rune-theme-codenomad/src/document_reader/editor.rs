@@ -30,6 +30,18 @@ pub fn field(
     wrap: bool,
     viewport_width: Option<f32>,
 ) -> TextArea {
+    field_with_highlights(dark, path, edit, label, wrap, viewport_width, None)
+}
+
+pub fn field_with_highlights(
+    dark: bool,
+    path: &str,
+    edit: &TextEdit,
+    label: &str,
+    wrap: bool,
+    viewport_width: Option<f32>,
+    highlights: Option<SearchHighlights<'_>>,
+) -> TextArea {
     let m = metrics(dark);
     let viewport_width = viewport_width.map(|width| drawing_width(dark, &edit.text, width));
     let available = if wrap {
@@ -47,7 +59,7 @@ pub fn field(
         .width(available)
         .spellcheck(false)
         .wrap_anywhere()
-        .spans(source_spans(dark, path, &edit.text))
+        .spans(source_spans(dark, path, &edit.text, highlights))
 }
 
 pub fn editor_view(

@@ -18,6 +18,8 @@ pub struct Presentation {
     code_revision: u64,
     pub image: Option<rune::Image>,
     pub kind: Option<Kind>,
+    pub search: super::search::FileSearch,
+    pub copied_until: Option<f64>,
     cache: rune::ImageCache,
     receipt: u64,
     ready: bool,
@@ -31,6 +33,8 @@ impl Presentation {
             code_revision: 0,
             image: None,
             kind: None,
+            search: Default::default(),
+            copied_until: None,
             cache: rune::ImageCache::new(wake),
             receipt: 0,
             ready: false,
@@ -43,8 +47,13 @@ impl Presentation {
         self.code_revision = 0;
         self.image = None;
         self.kind = None;
+        self.search.reset();
+        self.copied_until = None;
         self.receipt = 0;
         self.ready = false;
+    }
+    pub fn is_copied(&self, now: f64) -> bool {
+        self.copied_until.is_some_and(|until| now < until)
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.image

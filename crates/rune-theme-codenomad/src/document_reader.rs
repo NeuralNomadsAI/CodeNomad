@@ -6,7 +6,13 @@ use rune_kit::{Markdown, MarkdownStyle, syntax};
 
 pub mod editor;
 mod toolbar;
-pub use toolbar::wrap_button;
+pub use toolbar::{PAPERCLIP, attach_button, copy_button, search_bar, search_button, wrap_button};
+
+#[derive(Clone, Copy)]
+pub struct SearchHighlights<'a> {
+    pub ranges: &'a [std::ops::Range<usize>],
+    pub active: Option<usize>,
+}
 
 pub fn surface(dark: bool) -> El {
     rune::col()
@@ -152,27 +158,112 @@ fn focus_scroll(dark: bool, viewport: El) -> El {
         t.color("focus-ring-color"),
     )
 }
-fn source_spans(dark: bool, path: &str, text: &str) -> Vec<rune::Span> {
+fn source_spans(
+    dark: bool,
+    path: &str,
+    text: &str,
+    highlights: Option<SearchHighlights<'_>>,
+) -> Vec<rune::Span> {
     let t = tokens(dark);
-    syntax::highlight(syntax::lang_for_path(path), text)
-        .into_iter()
-        .filter_map(|(range, paint)| {
-            use syntax::Syntax::*;
-            let role = match paint {
-                syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
-                syntax::Paint::Kind(Keyword | Type) => "accent-primary",
-                syntax::Paint::Kind(String) => "status-success",
-                syntax::Paint::Kind(Number | Attribute) => "status-warning",
-                _ => return None,
-            };
-            let mut span = rune::Span::new(range.start, range.end);
-            span.color = Some(t.color(role));
-            Some(span)
-        })
-        .collect()
+    let syntax: Vec<(std::ops::Range<usize>, rune::Color)> =
+        syntax::highlight(syntax::lang_for_path(path), text)
+            .into_iter()
+            .filter_map(|(range, paint)| {
+                use syntax::Syntax::*;
+                let role = match paint {
+                    syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
+                    syntax::Paint::Kind(Keyword | Type) => "accent-primary",
+                    syntax::Paint::Kind(String) => "status-success",
+                    syntax::Paint::Kind(Number | Attribute) => "status-warning",
+                    _ => return None,
+                };
+                Some((range.clone(), t.color(role)))
+            })
+            .collect();
+    layer_search_spans(dark, text.len(), &syntax, highlights)
 }
+
+fn layer_search_spans(
+    dark: bool,
+    len: usize,
+    syntax: &[(std::ops::Range<usize>, rune::Color)],
+    highlights: Option<SearchHighlights<'_>>,
+) -> Vec<rune::Span> {
+    let Some(highlights) = highlights.filter(|h| !h.ranges.is_empty()) else {
+        return syntax
+            .iter()
+            .map(|(range, color)| {
+                let mut span = rune::Span::new(range.start, range.end);
+                span.color = Some(*color);
+                span
+            })
+            .collect();
+    };
+    let t = tokens(dark);
+    let match_bg = t
+        .color("status-warning")
+        .alpha(if dark { 0.26 } else { 0.22 });
+    let active_bg = t
+        .color("accent-primary")
+        .alpha(if dark { 0.44 } else { 0.34 });
+    let mut cuts: Vec<usize> = syntax
+        .iter()
+        .flat_map(|(r, _)| [r.start, r.end])
+        .chain(highlights.ranges.iter().flat_map(|r| [r.start, r.end]))
+        .filter(|&c| c <= len)
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out: Vec<rune::Span> = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let color = syntax
+            .get(syntax.partition_point(|(r, _)| r.end <= a))
+            .filter(|(r, _)| r.start <= a)
+            .map(|(_, c)| *c);
+        let match_idx = highlights.ranges.partition_point(|r| r.end <= a);
+        let bg = highlights
+            .ranges
+            .get(match_idx)
+            .filter(|r| r.start <= a)
+            .map(|_| {
+                if highlights.active == Some(match_idx) {
+                    active_bg
+                } else {
+                    match_bg
+                }
+            });
+        if color.is_none() && bg.is_none() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.end as usize == a && last.color == color && last.bg == bg => {
+                last.end = b as u32;
+            }
+            _ => {
+                let mut span = rune::Span::new(a, b);
+                span.color = color;
+                span.bg = bg;
+                out.push(span);
+            }
+        }
+    }
+    out
+}
+
 pub fn source(dark: bool, path: &str, text: &str, wrap: bool, view_width: Option<f32>) -> El {
-    let source = rune::rich(text, source_spans(dark, path, text))
+    source_with_highlights(dark, path, text, wrap, view_width, None)
+}
+
+pub fn source_with_highlights(
+    dark: bool,
+    path: &str,
+    text: &str,
+    wrap: bool,
+    view_width: Option<f32>,
+    highlights: Option<SearchHighlights<'_>>,
+) -> El {
+    let source = rune::rich(text, source_spans(dark, path, text, highlights))
         .key("file-source-text")
         .selectable(true)
         .literal_direction()
@@ -499,5 +590,51 @@ mod mermaid_tests {
         let key_a = with_resolved(Some(custom_a), || gutter_palette_key(true));
         let key_b = with_resolved(Some(custom_b), || gutter_palette_key(true));
         assert_ne!(key_a, key_b);
+    }
+
+    #[test]
+    fn search_highlights_layer_backgrounds_without_dropping_syntax_colors() {
+        let fg = tokens(true).color("accent-primary");
+        let syntax = vec![(0..6, fg)];
+        let ranges = vec![3..9, 12..17];
+        let spans = layer_search_spans(
+            true,
+            22,
+            &syntax,
+            Some(SearchHighlights {
+                ranges: &ranges,
+                active: Some(1),
+            }),
+        );
+        let outside = spans
+            .iter()
+            .find(|s| s.start == 0 && s.end == 3)
+            .expect("syntax outside match");
+        assert_eq!(outside.color, Some(fg));
+        assert_eq!(outside.bg, None);
+
+        let overlap = spans
+            .iter()
+            .find(|s| s.start == 3 && s.end == 6)
+            .expect("syntax overlapping inactive match");
+        assert_eq!(overlap.color, Some(fg));
+        assert!(overlap.bg.is_some());
+
+        let tail = spans
+            .iter()
+            .find(|s| s.start == 6 && s.end == 9)
+            .expect("plain text inside inactive match");
+        assert_eq!(tail.color, None);
+        assert_eq!(tail.bg, overlap.bg);
+
+        let active = spans
+            .iter()
+            .find(|s| s.start == 12 && s.end == 17)
+            .expect("active match span");
+        assert!(active.bg.is_some());
+        assert_ne!(
+            active.bg, overlap.bg,
+            "active match background must differ from inactive matches"
+        );
     }
 }

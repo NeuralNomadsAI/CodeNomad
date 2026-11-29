@@ -9,6 +9,7 @@ use std::{cell::Cell, rc::Rc};
 mod controls;
 pub use controls::*;
 
+pub use crate::document_reader::PAPERCLIP;
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 #[path = "git_panel_icons.rs"]
 mod icons;
@@ -451,7 +452,7 @@ pub fn file_item<S: 'static>(
             .on_key(move |s: &mut S, key, tx| {
                 let activate = key.key == rune::Key::Enter
                     || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
-                if !activate || key.mods != rune::Mods::default() {
+                if !activate || key.mods.alt {
                     return false;
                 }
                 if !tx.key_repeat() {
