@@ -3,7 +3,13 @@ use super::barrier::{self, Kind};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
     Receiver, Sender, bounded,
-    plugins::{self, ActionError, ActivationResult, RemovalTarget, Scope, Snapshot},
+    plugins::{
+        self, ActionError, ActivationControl, ActivationResult, ConfigScope, RemovalTarget,
+        RuntimeSource, Scope, Snapshot,
+    },
+    settings::integrations::{
+        self, ConfiguredSourceRef, IntegrationScope, IntegrationView, IntegrationsSnapshot,
+    },
 };
 use rune::TextEdit;
 use std::collections::{HashMap, HashSet};
@@ -105,6 +111,10 @@ pub(crate) struct PluginsPanel {
     pub(super) add_error: Option<String>,
     pub(super) add_info_open: bool,
     pub(super) open_info_key: Option<String>,
+    pub(super) open_overflow_key: Option<String>,
+    pub(super) integrations: Option<IntegrationsSnapshot>,
+    integrations_dirty: bool,
+    integrations_read: Option<(Sender<()>, Receiver<Option<IntegrationsSnapshot>>)>,
     pub(super) confirm_remove: Option<ConfirmRemove>,
 }
 
@@ -112,7 +122,7 @@ impl Default for PluginsPanel {
     fn default() -> Self {
         Self {
             observer: barrier::next_observer(),
-            expanded: false,
+            expanded: true,
             backend: None,
             online: false,
             visible: false,
@@ -145,6 +155,10 @@ impl Default for PluginsPanel {
             add_error: None,
             add_info_open: false,
             open_info_key: None,
+            open_overflow_key: None,
+            integrations: None,
+            integrations_dirty: true,
+            integrations_read: None,
             confirm_remove: None,
         }
     }
@@ -225,7 +239,9 @@ impl PluginsPanel {
         self.location_unconfirmed = true;
         self.location_epoch = self.location_epoch.wrapping_add(1);
         self.read = None;
+        self.integrations_read = None;
         self.dirty = true;
+        self.integrations_dirty = true;
         self.revoke_consent();
         if let Some(backend) = &mut self.backend
             && !backend.session.is_empty()
@@ -268,6 +284,7 @@ impl PluginsPanel {
         });
         if matches {
             self.dirty = true;
+            self.integrations_dirty = true;
             self.revoke_consent();
         }
     }
@@ -277,10 +294,13 @@ impl PluginsPanel {
             self.visible = visible;
             if visible {
                 self.dirty = true;
+                self.integrations_dirty = true;
             } else {
                 self.read = None;
+                self.integrations_read = None;
                 self.add_info_open = false;
                 self.open_info_key = None;
+                self.open_overflow_key = None;
                 self.revoke_consent();
             }
         }
@@ -290,10 +310,13 @@ impl PluginsPanel {
         self.expanded = !self.expanded;
         self.add_info_open = false;
         self.open_info_key = None;
+        self.open_overflow_key = None;
         if self.expanded {
             self.dirty = true;
+            self.integrations_dirty = true;
         } else {
             self.read = None;
+            self.integrations_read = None;
             self.revoke_consent();
         }
     }
@@ -306,6 +329,38 @@ impl PluginsPanel {
         }
     }
 
+    pub(super) fn toggle_overflow(&mut self, key: String) {
+        if self.open_overflow_key.as_deref() == Some(key.as_str()) {
+            self.open_overflow_key = None;
+        } else {
+            self.open_overflow_key = Some(key);
+        }
+    }
+
+    pub(super) fn recognized_integration_for_control<'a>(
+        &'a self,
+        snap: &Snapshot,
+        control: &ActivationControl,
+    ) -> Option<&'a IntegrationView> {
+        let integrations = self.integrations.as_ref()?;
+        integrations
+            .integrations
+            .iter()
+            .find(|entry| !entry.ambiguous && integration_matches_control(snap, entry, control))
+    }
+
+    pub(super) fn recognized_integration_for_target<'a>(
+        &'a self,
+        snap: &Snapshot,
+        target: &str,
+    ) -> Option<&'a IntegrationView> {
+        let integrations = self.integrations.as_ref()?;
+        integrations
+            .integrations
+            .iter()
+            .find(|entry| !entry.ambiguous && integration_matches_target(snap, entry, target))
+    }
+
     pub(super) fn request_refresh(&mut self) {
         if !self.online || self.reading() || self.write_active {
             return;
@@ -313,6 +368,7 @@ impl PluginsPanel {
         self.failed = false;
         self.feedback_error = None;
         self.dirty = true;
+        self.integrations_dirty = true;
         self.revoke_consent();
     }
 
@@ -349,7 +405,7 @@ impl PluginsPanel {
         }
         self.add_open = false;
         self.feedback_error = None;
-        let return_focus = Some(tx.focused().map(str::to_owned).unwrap_or(trigger_key));
+        let return_focus = Some(trigger_key);
         self.confirm_remove = Some(ConfirmRemove {
             removal,
             opened_at: self.clock,
@@ -823,6 +879,7 @@ impl PluginsPanel {
                                     }
                                 }
                                 self.snapshot = Some(snap);
+                                self.integrations_dirty = true;
                                 self.unsupported = false;
                                 self.failed = false;
                                 if !active && live_gen == read_gen {
@@ -897,6 +954,51 @@ impl PluginsPanel {
                     if out.send(outcome).await.is_ok() {
                         wake();
                     }
+                }
+            });
+            changed = true;
+        }
+
+        if let Some((_, rx)) = &self.integrations_read
+            && let Ok(outcome) = rx.try_recv()
+        {
+            self.integrations_read = None;
+            if let Some(snap) = outcome {
+                self.integrations = Some(snap);
+            }
+            changed = true;
+        }
+
+        if self.integrations_dirty
+            && self.visible
+            && self.expanded
+            && self.online
+            && self.integrations_read.is_none()
+            && let Some(backend) = self.backend.clone()
+            && backend.client.supports("integrations")
+            && let Some(dir) = self.snapshot.as_ref().map(|s| s.directory.clone())
+        {
+            self.integrations_dirty = false;
+            let (cancel, cancelled) = bounded(1);
+            let (out, rx) = bounded(1);
+            self.integrations_read = Some((cancel, rx));
+            let (reads, wake) = (reads.clone(), wake.clone());
+            let workspace = backend.workspace.clone();
+            platform::spawn(async move {
+                let Some(_slot) = reads.background(&cancelled).await else {
+                    return;
+                };
+                let Some(loaded) = platform::reads::cancellable(
+                    &cancelled,
+                    integrations::load(&backend, &workspace, &dir),
+                )
+                .await
+                else {
+                    return;
+                };
+                if cancelled.try_recv().is_err() {
+                    let _ = out.send(loaded.ok()).await;
+                    wake();
                 }
             });
             changed = true;
@@ -1061,6 +1163,7 @@ impl PluginsPanel {
                 i += 1;
             }
         }
+
         changed
     }
 
@@ -1107,6 +1210,109 @@ impl PluginsPanel {
             }
         });
     }
+}
+
+fn scope_matches(config_scope: ConfigScope, int_scope: IntegrationScope) -> bool {
+    matches!(
+        (config_scope, int_scope),
+        (ConfigScope::Global, IntegrationScope::Global)
+            | (ConfigScope::Project, IntegrationScope::Project)
+    )
+}
+
+fn ref_correlates(
+    snap: &Snapshot,
+    scope: ConfigScope,
+    path: Option<&str>,
+    entry_index: u64,
+    refs: &[ConfiguredSourceRef],
+) -> bool {
+    refs.iter().any(|assoc| {
+        scope_matches(scope, assoc.scope)
+            && u64::try_from(assoc.entry_index).ok() == Some(entry_index)
+            && assoc
+                .expected_revision
+                .as_deref()
+                .is_some_and(|rev| !rev.is_empty())
+            && snap.targets.iter().any(|target| {
+                scope_matches(
+                    match target.scope {
+                        Scope::Global => ConfigScope::Global,
+                        Scope::Project => ConfigScope::Project,
+                    },
+                    assoc.scope,
+                ) && Some(target.path.as_str()) == path
+                    && target.expected_revision.as_deref() == assoc.expected_revision.as_deref()
+            })
+    })
+}
+
+fn integration_matches_control(
+    snap: &Snapshot,
+    entry: &IntegrationView,
+    control: &ActivationControl,
+) -> bool {
+    let mut ids = HashSet::new();
+    let mut matched_sources = false;
+    for source in &snap.configured_sources {
+        if ref_correlates(
+            snap,
+            source.scope,
+            source.path.as_deref(),
+            source.entry_index,
+            &entry.configured_sources,
+        ) {
+            matched_sources = true;
+            if let Some(pid) = &source.plugin_id {
+                ids.insert(pid.as_str());
+            }
+        }
+    }
+    for rule in &snap.configured_rules {
+        if ref_correlates(
+            snap,
+            rule.scope,
+            rule.path.as_deref(),
+            rule.entry_index,
+            &entry.configured_rules,
+        ) {
+            ids.insert(rule.selector.as_str());
+        }
+    }
+    if ids.len() == 1 {
+        return ids.contains(control.id.as_str());
+    }
+    if !ids.is_empty() || matched_sources {
+        return false;
+    }
+    if let Some(runtime_id) = entry.plugin.runtime_id.as_deref() {
+        let matches: Vec<_> = snap
+            .runtime
+            .iter()
+            .filter(|rt| rt.id.as_deref() == Some(runtime_id))
+            .collect();
+        if matches.len() == 1 {
+            return control.id == runtime_id
+                && control
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|rt| rt.key == matches[0].key);
+        }
+    }
+    false
+}
+
+fn integration_matches_target(snap: &Snapshot, entry: &IntegrationView, target: &str) -> bool {
+    snap.configured_sources.iter().any(|source| {
+        source.target == target
+            && ref_correlates(
+                snap,
+                source.scope,
+                source.path.as_deref(),
+                source.entry_index,
+                &entry.configured_sources,
+            )
+    })
 }
 
 fn package_targets(snap: &Snapshot) -> Vec<&str> {

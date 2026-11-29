@@ -1041,6 +1041,14 @@ fn string(value: &Value, max: usize) -> Result<String> {
         .map(str::to_string)
         .ok_or_else(|| "invalid control string".into())
 }
+fn model_cost(raw: &Value) -> Value {
+    let entry = raw.get(0).unwrap_or(raw);
+    json!({
+        "input": entry["input"].as_f64().unwrap_or(0.0),
+        "output": entry["output"].as_f64().unwrap_or(0.0),
+    })
+}
+
 fn limit_u64(value: &Value) -> Option<u64> {
     if let Some(n) = value.as_u64() {
         return Some(n);
@@ -1074,7 +1082,7 @@ pub fn models(value: &Value) -> Result<Vec<Model>> {
         if id.is_empty() || provider.is_empty() {
             return Err("empty model identity".into());
         }
-        let cost = &row["cost"][0];
+        let cost = model_cost(&row["cost"]);
         let included = cost["input"].as_f64() == Some(0.0) && cost["output"].as_f64() == Some(0.0);
         let limit = decode_model_limit(&row["limit"]);
         out.push(Model {

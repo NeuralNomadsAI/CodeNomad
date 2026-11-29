@@ -41,6 +41,7 @@ fn status_exposes_the_folded_mode_and_keyboard_controls_in_both_themes() {
             backend: Some(platform::block_on(Backend::connect("http://127.0.0.1:9/", "")).unwrap()),
             visible: true,
             online: true,
+            expanded: false,
             confirmed: Some(Snapshot {
                 mode: Mode::Supervised,
                 root: None,
@@ -429,4 +430,87 @@ fn permission_view_uses_info_tip_status_badge_and_semantic_error_tone_in_both_th
             assert_eq!(confirm_badge.radius, ref_badge.radius);
         });
     }
+}
+
+#[test]
+fn clicking_permission_segment_switches_between_autonomous_and_supervised() {
+    use rune::{Env, Runtime};
+
+    fn render(s: &State, cx: &mut rune::Cx<State>) -> El {
+        layout::render(cx, |_| {
+            crate::strings::with_locale("en", || col().full_width().children(view(s)))
+        })
+    }
+
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session = "ses_child".into();
+        let mut s = crate::init();
+        s.show_chat();
+        s.status_permissions = Box::new(Permissions {
+            backend: Some(backend),
+            visible: true,
+            online: true,
+            expanded: true,
+            confirmed: Some(Snapshot {
+                mode: Mode::Autonomous,
+                root: None,
+            }),
+            ..Permissions::default()
+        });
+
+        let mut rt = Runtime::new(s, render, (320.0, 220.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.update(|s, tx| crate::shell::toggle_panel(s, 1, tx));
+        rt.frame(0.01);
+        assert!(rt.state.shell.visible(1));
+        let supervised = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("segment1"))
+            .expect("Supervised segment");
+        let [x, y, w, h] = supervised.target;
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state
+                .status_permissions
+                .write
+                .as_ref()
+                .map(|(mode, _)| *mode),
+            Some(Mode::Supervised)
+        );
+        let put = request(&http, "PUT").await;
+        assert_eq!(put.body, json!({"mode":"supervised"}));
+        put.reply(200, json!({"mode":"supervised"})).await;
+
+        rt.state.status_permissions.write = None;
+        rt.state.status_permissions.confirmed = Some(Snapshot {
+            mode: Mode::Supervised,
+            root: None,
+        });
+        rt.frame(0.03);
+        let autonomous = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("segment0"))
+            .expect("Autonomous segment");
+        let [x, y, w, h] = autonomous.target;
+        rt.pointer_down(x + w * 0.5, y + h * 0.5);
+        rt.pointer_up(x + w * 0.5, y + h * 0.5);
+        rt.frame(0.04);
+        assert_eq!(
+            rt.state
+                .status_permissions
+                .write
+                .as_ref()
+                .map(|(mode, _)| *mode),
+            Some(Mode::Autonomous)
+        );
+        let put = request(&http, "PUT").await;
+        assert_eq!(put.body, json!({"mode":"autonomous"}));
+        put.reply(200, json!({"mode":"autonomous"})).await;
+    });
 }

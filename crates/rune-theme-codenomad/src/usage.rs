@@ -11,8 +11,8 @@ use std::rc::Rc;
 const CHIP_HEIGHT: f32 = 22.0;
 const CHEVRON_SIZE: f32 = 12.0;
 
-fn chip_height(theme: &Tokens) -> f32 {
-    (theme.text(TextRole::Label).line_px() + theme.space(Space::Xs).px() * 2.0).max(CHIP_HEIGHT)
+fn chip_height(_theme: &Tokens) -> f32 {
+    CHIP_HEIGHT
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -23,28 +23,7 @@ pub struct Metric<'a> {
 }
 
 pub fn metric(label: &str, value: &str, full: &str) -> El {
-    let theme = tokens(layout::dark());
-    let caption = format!("{label}: {full}");
-    row()
-        .min_h(chip_height(theme))
-        .items_center()
-        .gap(theme.space(Space::Xs).px())
-        .px(theme.space(Space::Sm).px())
-        .py(theme.space(Space::Xs).px())
-        .radius(theme.length(Length::ChipRadius).px())
-        .border(1.0, theme.color("border-base"))
-        .label(caption.clone())
-        .help(caption)
-        .child(
-            text(label)
-                .text_role(TextRole::Label)
-                .color(theme.color("text-muted")),
-        )
-        .child(
-            text(value)
-                .text_role(TextRole::Label)
-                .color(theme.color("text-primary")),
-        )
+    crate::status_panel::token_metric_chip(label, value, full)
 }
 
 fn metrics_caption(items: &[Metric<'_>]) -> String {

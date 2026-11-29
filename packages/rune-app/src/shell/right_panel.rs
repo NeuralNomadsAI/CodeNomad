@@ -1,40 +1,235 @@
-use super::connection;
 use crate::{
-    State,
+    State, screen,
     strings::t,
     workspace::{self, RightPanelTab},
 };
-use rune::{El, col, text};
-use rune_theme_codenomad::{Space, layout::Layout, shell};
+use rune::{El, Tx, col};
+use rune_theme_codenomad::{Space, layout::Layout, settings, shell, status_panel};
+
+use super::right_panel_customize::{
+    self, CORE_STATUS_SECTION_IDS, SECTION_MCP, SECTION_PERMISSIONS, SECTION_PLUGINS,
+    SECTION_PROVIDER_USAGE, SECTION_TOKENS,
+};
+
+const TOKENS_INFO_KEY: &str = "tokens";
+
+pub(super) fn section_info_tip(
+    s: &State,
+    button_key: &'static str,
+    info_id: &'static str,
+    label: &str,
+    help: &str,
+) -> El {
+    settings::info_tip(
+        label,
+        help,
+        s.status_services.open_info == Some(info_id),
+        screen::action(&s.input_scope, move |s| {
+            s.status_services.open_info = if s.status_services.open_info == Some(info_id) {
+                None
+            } else {
+                Some(info_id)
+            };
+        }),
+    )
+    .key(button_key)
+}
+
+pub(super) fn close_info_tip(s: &mut State, info_id: &'static str) {
+    if s.status_services.open_info == Some(info_id) {
+        s.status_services.open_info = None;
+    }
+}
+
+fn section_id_from_key(section_key: &'static str) -> &'static str {
+    match section_key {
+        "status-tokens" => SECTION_TOKENS,
+        "status-permissions" => SECTION_PERMISSIONS,
+        "status-provider-usage" | "status-usage" => SECTION_PROVIDER_USAGE,
+        "status-mcp" => SECTION_MCP,
+        "status-plugins" => SECTION_PLUGINS,
+        other => other.strip_prefix("status-").unwrap_or(other),
+    }
+}
+
+pub(super) fn status_section(
+    s: &State,
+    section_key: &'static str,
+    title: &str,
+    expanded: bool,
+    info: Option<El>,
+    body: Option<El>,
+    toggle: impl Fn(&mut State) + 'static,
+) -> El {
+    let section_id = section_id_from_key(section_key);
+    let dragging = s.status_services.customize.dragging_section == Some(section_id);
+    let grip_label = t("instanceShell.rightPanel.customize.dragToReorder");
+    let scope_drag = s.input_scope.clone();
+    let scope_key = s.input_scope.clone();
+
+    let mut section = col()
+        .key(section_key)
+        .full_width()
+        .separate(Space::Xs)
+        .child(status_panel::status_section_header(
+            section_id,
+            title,
+            expanded,
+            None,
+            None,
+            info,
+            grip_label,
+            dragging,
+            move |s: &mut State, _tx: &mut Tx| toggle(s),
+            move |s: &mut State, drag: status_panel::SectionDrag, _tx: &mut Tx| {
+                if s.current_scope(&scope_drag) {
+                    let available = available_section_ids(s);
+                    let displayed =
+                        right_panel_customize::current().ordered_visible_sections(&available);
+                    s.status_services
+                        .customize
+                        .handle_section_drag(section_id, &displayed, drag);
+                }
+            },
+            move |s: &mut State, delta: i8, _tx: &mut Tx| {
+                if s.current_scope(&scope_key) {
+                    let available = available_section_ids(s);
+                    let displayed =
+                        right_panel_customize::current().ordered_visible_sections(&available);
+                    right_panel_customize::mutate(|cfg| {
+                        cfg.move_status_section(&displayed, section_id, delta)
+                    });
+                }
+            },
+        ));
+    if expanded && let Some(body) = body {
+        section = section.child(body);
+    }
+    section
+}
+
+fn available_section_ids(s: &State) -> Vec<&'static str> {
+    let attached = project_status_attached(s);
+    let show_tokens = attached || (!s.screen.is_launcher() && s.agent.is_some());
+    let show_empty_permissions =
+        attached && s.screen.is_launcher() && status_supports(s, "conversation-permissions");
+    let mut ids = Vec::with_capacity(CORE_STATUS_SECTION_IDS.len());
+    if show_tokens {
+        ids.push(SECTION_TOKENS);
+    }
+    if super::status_permissions::view_in_panel(s, show_empty_permissions).is_some() {
+        ids.push(SECTION_PERMISSIONS);
+    }
+    if super::status_usage::section(s).is_some() {
+        ids.push(SECTION_PROVIDER_USAGE);
+    }
+    if super::status_services::view_mcp(s).is_some() {
+        ids.push(SECTION_MCP);
+    }
+    if super::status_services::view_plugins(s).is_some() {
+        ids.push(SECTION_PLUGINS);
+    }
+    ids
+}
+
+pub(super) fn effective_active_tab(s: &State) -> RightPanelTab {
+    let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
+    if workspace::mission_supported(s) {
+        available_tabs.push(RightPanelTab::Missions);
+    }
+    let visible_tabs = right_panel_customize::current().ordered_visible_tabs(&available_tabs);
+    let chosen = workspace::right_panel_tab(s);
+    if visible_tabs.contains(&chosen) {
+        chosen
+    } else {
+        visible_tabs
+            .first()
+            .copied()
+            .unwrap_or(RightPanelTab::Status)
+    }
+}
+
+fn project_status_attached(s: &State) -> bool {
+    s.status_services.attached() || s.status_usage.attached()
+}
+
+fn status_supports(s: &State, capability: &str) -> bool {
+    s.status_services.supports(capability)
+        || s.status_usage.supports(capability)
+        || s.screen
+            .launcher()
+            .and_then(|launcher| launcher.connection.as_ref())
+            .is_some_and(|backend| backend.client.supports(capability))
+}
+
+fn tokens_section(s: &State) -> El {
+    let expanded = s.status_services.tokens_expanded;
+    let title = t("instanceShell.rightPanel.sections.tokens");
+    let heading = if expanded {
+        title.to_owned()
+    } else if let Some(summary) = crate::chat::usage::session_summary(s) {
+        format!("{title} · {summary}")
+    } else {
+        title.to_owned()
+    };
+    let info = section_info_tip(
+        s,
+        "status-tokens-info",
+        TOKENS_INFO_KEY,
+        title,
+        t("instanceShell.rightPanel.sections.tokens.tooltip"),
+    );
+    let body = expanded.then(|| crate::chat::usage::session(s)).flatten();
+    status_section(
+        s,
+        "status-tokens",
+        &heading,
+        expanded,
+        Some(info),
+        body,
+        screen::action(&s.input_scope, |s| {
+            s.status_services.tokens_expanded = !s.status_services.tokens_expanded;
+            close_info_tip(s, TOKENS_INFO_KEY);
+        }),
+    )
+}
 
 pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
-    let label = t("instanceShell.rightPanel.tabs.status");
-    let names = [
-        label,
-        t("instanceShell.rightPanel.tabs.files"),
-        t("instanceShell.rightPanel.tabs.missions"),
-    ];
-    let tabs = [
-        RightPanelTab::Status,
-        RightPanelTab::Files,
-        RightPanelTab::Missions,
-    ];
-    let rows = if workspace::mission_supported(s) {
-        3
-    } else {
-        2
-    };
+    let config = right_panel_customize::current();
+    let mut available_tabs = vec![RightPanelTab::Status, RightPanelTab::Files];
+    if workspace::mission_supported(s) {
+        available_tabs.push(RightPanelTab::Missions);
+    }
+    let visible_tabs = config.ordered_visible_tabs(&available_tabs);
     let chosen = workspace::right_panel_tab(s);
+    let active_tab = if visible_tabs.contains(&chosen) {
+        chosen
+    } else {
+        visible_tabs
+            .first()
+            .copied()
+            .unwrap_or(RightPanelTab::Status)
+    };
+    let tab_labels: Vec<&'static str> = visible_tabs
+        .iter()
+        .copied()
+        .map(right_panel_customize::tab_label)
+        .collect();
+    let tabs_for_click = visible_tabs.clone();
     let picker = shell::panel_tabs(
         t("instanceShell.rightPanel.tabs.ariaLabel"),
-        &names[..rows],
-        tabs.iter().position(|tab| *tab == chosen).unwrap_or(0),
+        &tab_labels,
+        visible_tabs
+            .iter()
+            .position(|tab| *tab == active_tab)
+            .unwrap_or(0),
         {
             let owner = s.input_scope.clone();
-            move |s: &mut State, index, tx: &mut rune::Tx| {
+            move |s: &mut State, index, tx: &mut Tx| {
                 if s.current_scope(&owner)
-                    && let Some(tab) = tabs.get(index).copied()
+                    && let Some(tab) = tabs_for_click.get(index).copied()
                 {
+                    s.status_services.customize.popover_open = false;
                     workspace::set_right_panel_tab(s, tab);
                     tx.instant();
                 }
@@ -42,12 +237,67 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         },
     )
     .key("right-panel-tabs");
+
+    let scope_customize = s.input_scope.clone();
+    let customize_btn = status_panel::customize_trigger(
+        t("instanceShell.rightPanel.customize.toggle"),
+        s.status_services.customize.popover_open,
+        touch,
+        move |s: &mut State, _tx: &mut Tx| {
+            if s.current_scope(&scope_customize) {
+                s.status_services.customize.popover_open =
+                    !s.status_services.customize.popover_open;
+            }
+        },
+    );
+
+    let attached = project_status_attached(s);
+    let show_tokens = attached || (!s.screen.is_launcher() && s.agent.is_some());
+    let show_empty_permissions =
+        attached && s.screen.is_launcher() && status_supports(s, "conversation-permissions");
+
+    let mut section_entries: Vec<(&'static str, El)> = Vec::new();
+    if show_tokens {
+        section_entries.push((SECTION_TOKENS, tokens_section(s)));
+    }
+    if let Some(el) = super::status_permissions::view_in_panel(s, show_empty_permissions) {
+        section_entries.push((SECTION_PERMISSIONS, el));
+    }
+    if let Some(el) = super::status_usage::section(s) {
+        section_entries.push((SECTION_PROVIDER_USAGE, el));
+    }
+    if let Some(el) = super::status_services::view_mcp(s) {
+        section_entries.push((SECTION_MCP, el));
+    }
+    if let Some(el) = super::status_services::view_plugins(s) {
+        section_entries.push((SECTION_PLUGINS, el));
+    }
+
+    let available_section_ids: Vec<&'static str> =
+        section_entries.iter().map(|(id, _)| *id).collect();
+    let visible_section_ids = config.ordered_visible_sections(&available_section_ids);
+
+    let mut ordered_sections = Vec::with_capacity(visible_section_ids.len());
+    for wanted in visible_section_ids {
+        if let Some(pos) = section_entries.iter().position(|(id, _)| *id == wanted) {
+            ordered_sections.push(section_entries.remove(pos).1);
+        }
+    }
+
+    let popover = right_panel_customize::popover_view(s, &available_tabs, &available_section_ids);
+
     crate::chat::reading::track_other_scroller_hover(
         col()
             .full_width()
             .full_height()
-            .child(shell::right_panel_header(floating, true, touch, picker))
-            .child(match chosen {
+            .child(status_panel::right_panel_header(
+                floating,
+                true,
+                touch,
+                customize_btn,
+                picker,
+            ))
+            .child(match active_tab {
                 RightPanelTab::Files => {
                     crate::git::panel(s, width, crate::files::tree(s, width, touch)).remaining()
                 }
@@ -62,19 +312,232 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .on_scroll_offset(move |at| {
                             status_scroll.set((at.offset[1], at.max[1]));
                         })
+                        .children(super::status_automations::view(s))
                         .child(
                             col()
                                 .full_width()
                                 .pad(Space::Md)
                                 .separate(Space::Sm)
-                                .child(text(connection(s)))
-                                .children(crate::chat::usage::session(s))
-                                .children(super::status_permissions::view(s))
-                                .children(super::status_usage::section(s))
-                                .children(super::status_services::view(s)),
+                                .children(ordered_sections),
                         )
                 }
-            }),
+            })
+            .children(popover),
         crate::chat::reading::HOVER_RIGHT_PANEL,
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::content::Usage;
+    use crate::files::test_http::Http;
+    use crate::platform;
+    use codenomad_client::{
+        agent_api::Model,
+        automations::{AutomationAction, AutomationStatus, AutomationTrigger, SessionAutomation},
+    };
+    use rune::{Env, Runtime};
+    use rune_theme_codenomad::layout;
+    use serde_json::json;
+
+    #[test]
+    fn status_tab_omits_background_shells_stub_and_collapses_tokens_with_summary() {
+        right_panel_customize::reset();
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.show_chat();
+            s.status_services.attach(Some(&http.backend));
+            s.status_usage.bind(&http.backend);
+            s.agent = Some(crate::agent::Ui::new(crate::agent::start(
+                http.backend.clone(),
+                s.wake.clone(),
+            )));
+
+            let render = |s: &State, cx: &mut rune::Cx<State>| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("en", || view(s, 360.0, false, false))
+                })
+            };
+            let mut rt = Runtime::new(s, render, (360.0, 640.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+
+            let elements = rt.elements();
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-tokens"))
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-session-usage"))
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("right-panel-customize-toggle")),
+                "ST6: customize button must render in right-panel header"
+            );
+            assert!(
+                !elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-background-processes")),
+                "Status tab must not render a fake background-shells load error without a reader"
+            );
+
+            rt.update(|s, tx| {
+                s.status_services.tokens_expanded = false;
+                tx.instant();
+            });
+            rt.frame(1.0);
+            let folded_a11y = rt.accessibility_json().to_string();
+            assert!(
+                !folded_a11y.contains("status-session-usage"),
+                "collapsed Tokens section must hide session usage body: {folded_a11y}"
+            );
+            assert!(
+                folded_a11y.contains("Tokens · "),
+                "collapsed Tokens header should show the inline summary: {folded_a11y}"
+            );
+        });
+    }
+
+    #[test]
+    fn status_tab_renders_automations_included_cost_and_respects_custom_order_and_hidden_mcp() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.show_chat();
+            s.status_services.bind(&http.backend);
+            s.status_usage.bind(&http.backend);
+            let mut agent =
+                crate::agent::Ui::new(crate::agent::start(http.backend.clone(), s.wake.clone()));
+            agent.models = vec![Model {
+                reference: json!({"id": "gemini-4-neon", "providerID": "agy-agent"}),
+                label: "agy-agent · Gemini 4 Neon".into(),
+                included: true,
+                limit: None,
+            }];
+            agent.current = Some(json!({"id": "gemini-4-neon", "providerID": "agy-agent"}));
+            agent.usage = Some(Usage {
+                input: 669_000,
+                output: 31_000,
+                reasoning: 32_000,
+                cache_read: 0,
+                cache_write: 0,
+                cost: 0.0,
+            });
+            s.agent = Some(agent);
+
+            // ST1: live + done automations
+            s.status_services.automations.items = vec![
+                SessionAutomation {
+                    id: "aut_live_1".into(),
+                    name: "Veille Rune Android".into(),
+                    status: AutomationStatus::Active,
+                    trigger: AutomationTrigger::Every {
+                        every: "15 minutes".into(),
+                        tz: None,
+                    },
+                    tz: "Europe/Paris".into(),
+                    action: AutomationAction::Prompt {
+                        prompt: "Check".into(),
+                        target_session: None,
+                        target_subagent: None,
+                    },
+                    run_count: 36,
+                    next_due_at: None,
+                    last_run_at: None,
+                    last_outcome: None,
+                    last_output: None,
+                    expires: None,
+                    state_json: None,
+                    created_at: 1000.0,
+                    updated_at: 2000.0,
+                },
+                SessionAutomation {
+                    id: "aut_done_1".into(),
+                    name: "Ancienne veille".into(),
+                    status: AutomationStatus::Done,
+                    trigger: AutomationTrigger::At {
+                        at: "in 5 minutes".into(),
+                        tz: None,
+                    },
+                    tz: "Europe/Paris".into(),
+                    action: AutomationAction::Prompt {
+                        prompt: "Done".into(),
+                        target_session: None,
+                        target_subagent: None,
+                    },
+                    run_count: 1,
+                    next_due_at: None,
+                    last_run_at: Some(1500.0),
+                    last_outcome: None,
+                    last_output: None,
+                    expires: None,
+                    state_json: None,
+                    created_at: 1000.0,
+                    updated_at: 1500.0,
+                },
+            ];
+
+            // ST5: custom section order (plugins before tokens) and MCP hidden
+            right_panel_customize::set_for_test(
+                right_panel_customize::RightPanelCustomization::parse(
+                    r#"{"statusSectionOrder":["plugins","tokens"],"hiddenStatusSectionIds":["mcp"]}"#,
+                ),
+            );
+
+            let render = |s: &State, cx: &mut rune::Cx<State>| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("fr", || view(s, 360.0, false, false))
+                })
+            };
+            let mut rt = Runtime::new(s, render, (360.0, 760.0), Env::new(true, 1.0));
+            rt.frame(0.0);
+
+            let a11y = rt.accessibility_json().to_string();
+            assert!(
+                a11y.contains("Veille Rune Android"),
+                "ST1: active automation must render: {a11y}"
+            );
+            assert!(
+                a11y.contains("Terminées (1)"),
+                "ST1: collapsible done toggle must render: {a11y}"
+            );
+            assert!(
+                a11y.contains("Inclus"),
+                "ST3: subscription model cost must render Inclus: {a11y}"
+            );
+
+            let elements = rt.elements();
+            assert!(
+                !elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-mcp")),
+                "ST5: hidden MCP section must not render"
+            );
+            let plugins_idx = elements
+                .iter()
+                .position(|el| el.key.as_deref() == Some("status-plugins"))
+                .expect("plugins section");
+            let tokens_idx = elements
+                .iter()
+                .position(|el| el.key.as_deref() == Some("status-tokens"))
+                .expect("tokens section");
+            assert!(
+                plugins_idx < tokens_idx,
+                "ST5: customized order must place plugins before tokens in tree order: {plugins_idx} vs {tokens_idx}"
+            );
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some("status-grip-plugins")),
+                "ST5: section header must expose drag/reorder grip handle"
+            );
+            right_panel_customize::reset();
+        });
+    }
 }

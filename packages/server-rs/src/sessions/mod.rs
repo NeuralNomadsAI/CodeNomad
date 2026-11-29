@@ -1,5 +1,6 @@
 //! Session-scoped reads beside the relay: pending requests, permission receipts,
 //! favorites and history navigation, each checked against the workspace's locations.
+pub mod automations;
 pub mod cleanup;
 pub mod contracts;
 pub mod favorites;
@@ -17,7 +18,7 @@ use axum::{
     Extension, Json, Router,
     http::StatusCode as Status,
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -34,6 +35,10 @@ pub fn routes(shutdown: CancellationToken) -> Router<Shared> {
         .route("/api/workspaces/{id}/session-favorites", get(favorites::list))
         .route("/api/workspaces/{id}/session-favorites/{session}", put(favorites::update))
         .route("/api/workspaces/{id}/session-cleanup/{session}", post(cleanup::route))
+        .route("/api/workspaces/{id}/sessions/{session}/automations", get(automations::list))
+        .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/pause", post(automations::pause))
+        .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}/resume", post(automations::resume))
+        .route("/api/workspaces/{id}/sessions/{session}/automations/{automation}", delete(automations::delete))
         .route("/api/workspaces/{id}/sessions/{session}/permission-receipts", get(receipts::list))
         .route(
             "/api/workspaces/{id}/sessions/{session}/permission-mode",

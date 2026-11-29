@@ -4,12 +4,13 @@ use codenomad_client::{
     provider_usage::{Usage, Watch},
 };
 use rune::{El, Tx};
-use rune_theme_codenomad::{git_panel, settings};
+use rune_theme_codenomad::git_panel;
 
 pub(crate) mod date;
 mod view;
 
-#[derive(Default)]
+const USAGE_INFO_KEY: &str = "provider-usage";
+
 pub(crate) struct Panel {
     backend: Option<Backend>,
     model: Option<(String, String, String)>,
@@ -25,7 +26,36 @@ pub(crate) struct Panel {
     failed: bool,
 }
 
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            backend: None,
+            model: None,
+            expanded: true,
+            console_info_open: false,
+            watch: None,
+            authority: (0, false, 0),
+            due: None,
+            scheduled_wake: None,
+            trailing: false,
+            read: None,
+            usage: None,
+            failed: false,
+        }
+    }
+}
+
 impl Panel {
+    pub(super) fn attached(&self) -> bool {
+        self.backend.is_some()
+    }
+
+    pub(super) fn supports(&self, capability: &str) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(|backend| backend.client.supports(capability))
+    }
+
     pub(crate) fn attach(&mut self) {
         *self = Self {
             expanded: self.expanded,
@@ -221,18 +251,27 @@ pub(super) fn section(s: &State) -> Option<El> {
         };
         git_panel::note(t(key), "status").key("status-usage-empty")
     };
-    Some(
-        settings::disclosure(
-            t("providerUsage.title"),
-            panel.expanded,
-            body,
-            screen::action(&s.input_scope, |s| {
-                s.status_usage.expanded = !s.status_usage.expanded;
-                s.status_usage.console_info_open = false;
-            }),
-        )
-        .key("status-provider-usage"),
-    )
+    let title = t("providerUsage.title");
+    let info = super::right_panel::section_info_tip(
+        s,
+        "status-usage-info",
+        USAGE_INFO_KEY,
+        title,
+        t("providerUsage.tooltip"),
+    );
+    Some(super::right_panel::status_section(
+        s,
+        "status-provider-usage",
+        title,
+        panel.expanded,
+        Some(info),
+        panel.expanded.then_some(body),
+        screen::action(&s.input_scope, |s| {
+            s.status_usage.expanded = !s.status_usage.expanded;
+            s.status_usage.console_info_open = false;
+            super::right_panel::close_info_tip(s, USAGE_INFO_KEY);
+        }),
+    ))
 }
 
 #[cfg(test)]

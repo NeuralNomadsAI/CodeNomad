@@ -243,14 +243,23 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 assert_eq!(find("mcp-load-error").text_color, ref_error.text_color);
                 assert_eq!(find("mcp-switch-docs-server").role, "switch");
 
-                // Plugins scope labels use muted ink.
-                assert_eq!(
-                    find("plugins-scope-global").text_color,
-                    ref_title.text_color
+                // Plugins scope labels use muted ink and remain visible beside the refresh action.
+                let refresh = find("plugins-refresh");
+                let scope_global = find("plugins-scope-global");
+                let scope_project = find("plugins-scope-project");
+                assert_eq!(scope_global.text_color, ref_title.text_color);
+                assert_eq!(scope_project.text_color, ref_title.text_color);
+                assert!(
+                    scope_global.target[2] > 0.0 && scope_project.target[2] > 0.0,
+                    "scope labels must not collapse to zero width: global={:?} project={:?}",
+                    scope_global.target,
+                    scope_project.target
                 );
-                assert_eq!(
-                    find("plugins-scope-project").text_color,
-                    ref_title.text_color
+                assert!(
+                    scope_global.target[0] >= refresh.target[0] + refresh.target[2]
+                        && scope_project.target[0]
+                            >= scope_global.target[0] + scope_global.target[2],
+                    "scope labels must sit to the right of plugins-refresh without overlap"
                 );
 
                 // Plugins cards (control, failed runtime, pending source, attention, add form)
@@ -311,7 +320,255 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 // Plugin scope switches expose switch role.
                 assert_eq!(find("plugin-switch-acme-plugin-global").role, "switch");
                 assert_eq!(find("plugin-switch-acme-plugin-project").role, "switch");
+                // ST4: compact overflow trigger (`…`) replaces sprawling inline package/remove buttons.
+                assert_eq!(find("plugin-actions-ctrl:acme-plugin").role, "button");
+                assert!(
+                    nodes
+                        .iter()
+                        .all(|n| n.key.as_deref() != Some("plugin-pkg-@acme/plugin")),
+                    "package action must stay inside overflow menu when closed"
+                );
             });
         }
+    });
+}
+
+#[test]
+fn plugins_view_displays_integration_name_state_line_and_green_switches() {
+    crate::platform::block_on(async {
+        use codenomad_client::settings::integrations::{
+            CatalogState, CatalogStatus, HostState, HostStatus, IntegrationApp, IntegrationFamily,
+            IntegrationPlugin, IntegrationScope, IntegrationStatus, IntegrationView,
+            IntegrationsSnapshot, PluginRuntime, RuntimeState as IntState,
+        };
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.session_directory = Some("/repo/app".into());
+
+        let mut s = crate::init();
+        s.status_services.bind(&backend);
+        s.status_services.online(true);
+        s.status_services.plugins.expanded = true;
+        s.status_services.plugins.snapshot = Some(codenomad_client::plugins::Snapshot {
+            directory: "/repo/app".into(),
+            controls_available: true,
+            targets: vec![
+                codenomad_client::plugins::ControlTarget {
+                    scope: codenomad_client::plugins::Scope::Global,
+                    path: "/home/u/.config/opencode/opencode.json".into(),
+                    exists: true,
+                    expected_revision: Some("rev-1".into()),
+                },
+                codenomad_client::plugins::ControlTarget {
+                    scope: codenomad_client::plugins::Scope::Project,
+                    path: "/repo/app/opencode.json".into(),
+                    exists: true,
+                    expected_revision: None,
+                },
+            ],
+            runtime: vec![codenomad_client::plugins::RuntimeEntry {
+                key: "neuralnomads.blender".into(),
+                managed_by_codenomad: false,
+                id: Some("neuralnomads.blender".into()),
+                source: codenomad_client::plugins::RuntimeSource::Package {
+                    target: "git+https://github.com/NeuralNomadsAI/opencode-integrations#blender"
+                        .into(),
+                    version: Some("0.5.0".into()),
+                    revision: None,
+                    outdated: false,
+                    updating: false,
+                },
+                gui_feature: false,
+                state: codenomad_client::plugins::RuntimeState::Active,
+            }],
+            configured_rules: Vec::new(),
+            configured_sources: vec![codenomad_client::plugins::ConfiguredSource {
+                target: "git+https://github.com/NeuralNomadsAI/opencode-integrations#affinity"
+                    .into(),
+                scope: codenomad_client::plugins::ConfigScope::Global,
+                path: Some("/home/u/.config/opencode/opencode.json".into()),
+                entry_index: 0,
+                plugin_id: Some("neuralnomads.affinity".into()),
+                managed_by_codenomad: false,
+                expected_revision: Some("rev-1".into()),
+            }],
+            controls: vec![
+                codenomad_client::plugins::ActivationControl {
+                    id: "neuralnomads.affinity".into(),
+                    managed_by_codenomad: false,
+                    builtin: false,
+                    orphan: false,
+                    effective: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    global: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    project: codenomad_client::plugins::ScopeRuleState::Default,
+                    controlling_rule: None,
+                    runtime: None,
+                },
+                codenomad_client::plugins::ActivationControl {
+                    id: "neuralnomads.godot".into(),
+                    managed_by_codenomad: false,
+                    builtin: false,
+                    orphan: false,
+                    effective: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    global: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    project: codenomad_client::plugins::ScopeRuleState::Default,
+                    controlling_rule: None,
+                    runtime: None,
+                },
+                codenomad_client::plugins::ActivationControl {
+                    id: "neuralnomads.blender".into(),
+                    managed_by_codenomad: false,
+                    builtin: false,
+                    orphan: false,
+                    effective: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    global: codenomad_client::plugins::ScopeRuleState::Enabled,
+                    project: codenomad_client::plugins::ScopeRuleState::Default,
+                    controlling_rule: None,
+                    runtime: Some(codenomad_client::plugins::RuntimeEntry {
+                        key: "neuralnomads.blender".into(),
+                        managed_by_codenomad: false,
+                        id: Some("neuralnomads.blender".into()),
+                        source: codenomad_client::plugins::RuntimeSource::Package {
+                            target:
+                                "git+https://github.com/NeuralNomadsAI/opencode-integrations#blender"
+                                    .into(),
+                            version: Some("0.5.0".into()),
+                            revision: None,
+                            outdated: false,
+                            updating: false,
+                        },
+                        gui_feature: false,
+                        state: codenomad_client::plugins::RuntimeState::Active,
+                    }),
+                },
+            ],
+        });
+        s.status_services.plugins.integrations = Some(IntegrationsSnapshot {
+            directory: "/repo/app".into(),
+            catalog_state: CatalogState::Fresh,
+            fetched_at: None,
+            ambiguous_sources: Vec::new(),
+            integrations: vec![
+                IntegrationView {
+                    id: "blender".into(),
+                    display_name: "OpenCode for Blender".into(),
+                    family: IntegrationFamily::Native,
+                    summary: Default::default(),
+                    app: IntegrationApp {
+                        name: "Blender".into(),
+                        versions: None,
+                    },
+                    docs: Some("https://github.com/NeuralNomadsAI/opencode-integrations/tree/main/integrations/blender".into()),
+                    catalog_status: CatalogStatus::Stable,
+                    configured: true,
+                    plugin: IntegrationPlugin {
+                        declared: true,
+                        runtime: Some(PluginRuntime::Loaded),
+                        runtime_id: Some("neuralnomads.blender".into()),
+                    },
+                    ambiguous: false,
+                    scopes: vec![IntegrationScope::Global],
+                    configured_sources: Vec::new(),
+                    configured_rules: Vec::new(),
+                    version: Some("0.5.0".into()),
+                    outdated: false,
+                    state: IntState::Ok,
+                    status: Some(IntegrationStatus {
+                        version: "0.5.0".into(),
+                        host: Some(HostStatus {
+                            state: HostState::Unknown,
+                            part_version: None,
+                            expected_range: None,
+                            app_version: None,
+                            action: None,
+                        }),
+                        connection: None,
+                        notices: Vec::new(),
+                    }),
+                },
+                IntegrationView {
+                    id: "affinity".into(),
+                    display_name: "OpenCode for Affinity".into(),
+                    family: IntegrationFamily::Native,
+                    summary: Default::default(),
+                    app: IntegrationApp {
+                        name: "Affinity".into(),
+                        versions: None,
+                    },
+                    docs: None,
+                    catalog_status: CatalogStatus::Preview,
+                    configured: true,
+                    plugin: IntegrationPlugin {
+                        declared: true,
+                        runtime: None,
+                        runtime_id: Some("neuralnomads.affinity".into()),
+                    },
+                    ambiguous: false,
+                    scopes: vec![IntegrationScope::Global],
+                    configured_sources: vec![
+                        codenomad_client::settings::integrations::ConfiguredSourceRef {
+                            scope: IntegrationScope::Global,
+                            entry_index: 0,
+                            expected_revision: Some("rev-1".into()),
+                        },
+                    ],
+                    configured_rules: Vec::new(),
+                    version: None,
+                    outdated: false,
+                    state: IntState::Inactive,
+                    status: None,
+                },
+                IntegrationView {
+                    id: "godot".into(),
+                    display_name: "OpenCode for Godot".into(),
+                    family: IntegrationFamily::Native,
+                    summary: Default::default(),
+                    app: IntegrationApp {
+                        name: "Godot".into(),
+                        versions: None,
+                    },
+                    docs: None,
+                    catalog_status: CatalogStatus::Preview,
+                    configured: true,
+                    plugin: IntegrationPlugin {
+                        declared: true,
+                        runtime: None,
+                        runtime_id: Some("neuralnomads.godot".into()),
+                    },
+                    ambiguous: false,
+                    scopes: vec![IntegrationScope::Global],
+                    configured_sources: Vec::new(),
+                    configured_rules: Vec::new(),
+                    version: None,
+                    outdated: false,
+                    state: IntState::Inactive,
+                    status: None,
+                },
+            ],
+        });
+
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| {
+                layout::render(cx, |_| {
+                    crate::strings::with_locale("fr", || col().full_width().children(view(s)))
+                })
+            },
+            (360.0, 640.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("OpenCode for Blender"), "{a11y}");
+        assert!(a11y.contains("Blender fermé"), "{a11y}");
+        assert!(a11y.contains("OpenCode for Affinity"), "{a11y}");
+        assert!(a11y.contains("Non chargée"), "{a11y}");
+        assert!(
+            !a11y.contains("OpenCode for Godot"),
+            "uncorrelated integration must not be guessed by name: {a11y}"
+        );
+        assert!(a11y.contains("neuralnomads.godot"), "{a11y}");
+        assert!(a11y.contains("GLOBAL"), "{a11y}");
+        assert!(a11y.contains("PROJET"), "{a11y}");
     });
 }
