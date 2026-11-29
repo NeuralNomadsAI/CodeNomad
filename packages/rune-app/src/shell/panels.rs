@@ -581,33 +581,6 @@ fn header_status_pill(s: &State) -> Option<El> {
     ))
 }
 
-fn header_connection_status(s: &State) -> El {
-    use rune_theme_codenomad::shell::notices::sidebar::{
-        ConnectionTone, header_connection_indicator,
-    };
-    if let Some(warning) = connection_warning(s) {
-        if s.phase == crate::Phase::Failed {
-            return warning;
-        }
-        #[cfg(target_arch = "wasm32")]
-        if s.phase == crate::Phase::RestoreFailed {
-            return warning;
-        }
-    }
-    let tone = match s.phase {
-        crate::Phase::Ready | crate::Phase::Streaming => ConnectionTone::Connected,
-        crate::Phase::Loading
-        | crate::Phase::Reconnecting
-        | crate::Phase::StreamDisconnected { .. } => ConnectionTone::Connecting,
-        crate::Phase::Failed => ConnectionTone::Disconnected,
-        #[cfg(target_arch = "wasm32")]
-        crate::Phase::WorkspaceMissing => ConnectionTone::Connecting,
-        #[cfg(target_arch = "wasm32")]
-        crate::Phase::RestoreFailed => ConnectionTone::Disconnected,
-    };
-    header_connection_indicator(connection(s), tone)
-}
-
 fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El {
     let title = if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {
@@ -671,10 +644,9 @@ fn header(s: &State, project: bool, docked: [Option<f32>; 2], touch: bool) -> El
     actions.push(shell::spacer());
     match (status_pill, center_title) {
         (Some(pill), Some(heading)) => {
-            actions.push(rune_theme_codenomad::shell::notices::sidebar::header_center(
-                Some(pill),
-                heading,
-            ));
+            actions.push(
+                rune_theme_codenomad::shell::notices::sidebar::header_center(Some(pill), heading),
+            );
             actions.push(shell::spacer());
         }
         (Some(pill), None) => {

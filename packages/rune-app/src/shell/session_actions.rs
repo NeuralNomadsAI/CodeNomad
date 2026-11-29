@@ -2,7 +2,7 @@
 use crate::{
     State,
     backend::Backend,
-    catalog::Project,
+    catalog::{Project, Sessions},
     components::window_close_button::{WindowCloseState, scoped_close_button},
     launcher, platform, screen,
     shell::{
@@ -19,7 +19,28 @@ use codenomad_client::{
 };
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use rune_theme_codenomad::{catalogue, field_kit, layout, shell::notices::sidebar as theme};
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
+
+const MAX_AUTO_PAGES: usize = 32;
+const MAX_AUTO_BYTES: usize = 16 * 1024 * 1024;
+
+type AutoPageFlight = (
+    String,
+    u64,
+    String,
+    Backend,
+    Receiver<Result<Sessions, bool>>,
+);
+
+fn cursor_fingerprint(cursor: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    cursor.hash(&mut hasher);
+    hasher.finish()
+}
 
 const RENAME_INPUT_KEY: &str = "session-rename-input";
 const RENAME_FOCUS: &str = "session-rename-input/value/input";
@@ -73,6 +94,10 @@ pub(crate) struct Host {
     focused_row: Option<String>,
     expanded: HashSet<String>,
     last_active_session: Option<String>,
+    auto_page: Option<AutoPageFlight>,
+    auto_page_seen_cursors: HashSet<u64>,
+    auto_page_count: usize,
+    auto_page_halted: bool,
     viewport: (f32, f32),
 }
 
@@ -96,6 +121,10 @@ impl Host {
         self.delete_confirm = None;
         self.expanded.clear();
         self.last_active_session = None;
+        self.auto_page = None;
+        self.auto_page_seen_cursors.clear();
+        self.auto_page_count = 0;
+        self.auto_page_halted = false;
     }
 
     fn apply_favorites(&mut self, snap: SessionFavoritesSnapshot) -> bool {
@@ -191,6 +220,10 @@ pub(crate) fn is_expanded(s: &State, session_id: &str) -> bool {
     s.session_actions.expanded.contains(session_id)
 }
 
+pub(crate) fn is_auto_paging(s: &State) -> bool {
+    s.session_actions.auto_page.is_some()
+}
+
 pub(crate) fn toggle_expanded(s: &mut State, session_id: String, tx: &mut Tx) {
     if !s.session_actions.expanded.remove(&session_id) {
         s.session_actions.expanded.insert(session_id);
@@ -239,10 +272,13 @@ fn find_ancestor_path(
 
 fn expand_ancestors_for_active(s: &mut State) -> bool {
     let active = workspace::active_session(s).map(str::to_owned);
+    if active.is_none() {
+        s.session_actions.last_active_session = None;
+        return false;
+    }
     if s.session_actions.last_active_session == active {
         return false;
     }
-    s.session_actions.last_active_session = active.clone();
     let Some(target_id) = active else {
         return false;
     };
@@ -259,6 +295,7 @@ fn expand_ancestors_for_active(s: &mut State) -> bool {
         .map(|row| row.id.clone())
         .collect();
     if roots.iter().any(|id| id == &target_id) {
+        s.session_actions.last_active_session = Some(target_id);
         return false;
     }
     let mut visited = HashSet::new();
@@ -276,6 +313,11 @@ fn expand_ancestors_for_active(s: &mut State) -> bool {
             break;
         }
     }
+    if path.is_empty() {
+        // Leave `last_active_session` unlatched so a later background page can still expand it.
+        return false;
+    }
+    s.session_actions.last_active_session = Some(target_id);
     let mut changed = false;
     for ancestor in path {
         changed |= s.session_actions.expanded.insert(ancestor);
@@ -627,10 +669,10 @@ fn apply_deleted_session(
         backend.client.remove_session_node(&project.id, session_id);
     }
     let active = workspace::active_session(s) == Some(session_id);
+    let visible = super::sidebar::visible_session_ids(s);
     let mut fallback = None;
     let mut focus_fallback = None;
     if let Some(l) = s.screen.launcher_mut() {
-        let visible = super::sidebar::visible_session_ids(l);
         if let Some(pos) = visible.iter().position(|id| id == session_id) {
             let neighbor = visible
                 .iter()
@@ -659,10 +701,9 @@ fn apply_deleted_session(
         }
     }
     if active {
-        let mut switched = false;
-        if let Some(next_id) = fallback {
+        let switched = if let Some(next_id) = fallback {
             launcher::choose(s, next_id.clone(), tx);
-            switched = s.screen.launcher().is_some_and(|l| l.pending);
+            let mut switched = s.screen.launcher().is_some_and(|l| l.pending);
             if !switched {
                 detach_deleted_active_session(s, session_id);
                 if s.screen.launcher().is_some_and(|l| !l.pending) {
@@ -670,9 +711,10 @@ fn apply_deleted_session(
                     switched = s.screen.launcher().is_some_and(|l| l.pending);
                 }
             }
+            switched
         } else {
-            switched = launcher::close_session(s, tx);
-        }
+            launcher::close_session(s, tx)
+        };
         if !switched && workspace::active_session(s) == Some(session_id) {
             detach_deleted_active_session(s, session_id);
         }
@@ -932,28 +974,135 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             true,
         );
     }
+    // SH9: non-blocking background pagination (never sets `l.pending` or locks the sidebar).
+    let page_outcome = s
+        .session_actions
+        .auto_page
+        .as_ref()
+        .map(|(_, _, _, _, rx)| rx.try_recv());
+    if let Some(outcome) = page_outcome {
+        match outcome {
+            Ok(Ok(page)) => {
+                if let Some((pid, gen_id, cursor, _, _)) = s.session_actions.auto_page.take() {
+                    let scope_matches =
+                        active_scope(s).is_some_and(|(_, p, g)| p.id == pid && g == gen_id);
+                    if scope_matches
+                        && let Some(l) = s.screen.launcher_mut()
+                        && l.next.as_deref() == Some(cursor.as_str())
+                    {
+                        let mut existing: HashSet<String> =
+                            l.sessions.iter().map(|r| r.id.clone()).collect();
+                        let mut bytes: usize =
+                            l.sessions.iter().map(|r| r.id.len() + r.title.len()).sum();
+                        for row in page.rows {
+                            let row_bytes = row.id.len() + row.title.len();
+                            if bytes.saturating_add(row_bytes) > MAX_AUTO_BYTES {
+                                s.session_actions.auto_page_halted = true;
+                                break;
+                            }
+                            if existing.insert(row.id.clone()) {
+                                bytes = bytes.saturating_add(row_bytes);
+                                l.sessions.push(row);
+                            }
+                        }
+                        s.session_actions.auto_page_count += 1;
+                        if let Some(next) = page.next {
+                            let fp = cursor_fingerprint(&next);
+                            if s.session_actions.auto_page_seen_cursors.contains(&fp)
+                                || s.session_actions.auto_page_count >= MAX_AUTO_PAGES
+                                || bytes >= MAX_AUTO_BYTES
+                            {
+                                l.next = None;
+                                s.session_actions.auto_page_halted = true;
+                            } else {
+                                l.next = Some(next);
+                            }
+                        } else {
+                            l.next = None;
+                            s.session_actions.auto_page_seen_cursors.clear();
+                            s.session_actions.auto_page_count = 0;
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            Ok(Err(true)) => {
+                let backend = s.session_actions.auto_page.take().map(|(_, _, _, b, _)| b);
+                s.session_actions.auto_page_halted = true;
+                unauthorized_backend = unauthorized_backend.or(backend);
+                changed = true;
+            }
+            Ok(Err(false)) | Err(TryRecvError::Closed) => {
+                // Keep all already-loaded rows usable; stop background paging on error.
+                s.session_actions.auto_page = None;
+                s.session_actions.auto_page_halted = true;
+                changed = true;
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
+    if s.session_actions.auto_page.is_none()
+        && s.screen.launcher().is_some_and(|l| l.next.is_none())
+    {
+        s.session_actions.auto_page_halted = false;
+        s.session_actions.auto_page_seen_cursors.clear();
+        s.session_actions.auto_page_count = 0;
+    }
+
+    if s.session_actions.auto_page.is_none()
+        && !s.session_actions.auto_page_halted
+        && workspace::input_ready(s)
+        && let Some((backend, project, generation)) = active_scope(s)
+        && let Some((cursor, bytes)) = s.screen.launcher().and_then(|l| {
+            (!l.pending
+                && !l.authentication_required
+                && l.error.is_none()
+                && !l.sessions.is_empty()
+                && l.can_page()
+                && !(l.show_search && !l.search.text.trim().is_empty()))
+            .then(|| {
+                let cursor = l.next.clone()?;
+                let bytes: usize = l.sessions.iter().map(|r| r.id.len() + r.title.len()).sum();
+                Some((cursor, bytes))
+            })
+            .flatten()
+        })
+    {
+        let fp = cursor_fingerprint(&cursor);
+        if s.session_actions.auto_page_count >= MAX_AUTO_PAGES
+            || bytes >= MAX_AUTO_BYTES
+            || !s.session_actions.auto_page_seen_cursors.insert(fp)
+        {
+            if let Some(l) = s.screen.launcher_mut() {
+                l.next = None;
+            }
+            s.session_actions.auto_page_halted = true;
+        } else {
+            let (done_tx, done_rx) = bounded(1);
+            let req_backend = backend.clone();
+            let req_project = project.clone();
+            let req_cursor = cursor.clone();
+            let wake = s.wake.clone();
+            platform::spawn(async move {
+                let result = req_backend
+                    .sessions(&req_project, Some(&req_cursor))
+                    .await
+                    .map_err(|err| is_unauthorized(err.as_ref()));
+                let _ = done_tx.send(result).await;
+                wake();
+            });
+            s.session_actions.auto_page = Some((project.id, generation, cursor, backend, done_rx));
+            changed = true;
+        }
+    }
+
     if let Some(backend) = unauthorized_backend {
         handle_unauthorized(s, &backend);
     }
 
     // SH7: expand ancestor rows when navigating directly to a sub-session.
     changed |= expand_ancestors_for_active(s);
-
-    // SH9: continuously drain remaining session pages without a manual "More sessions" gate.
-    let should_auto_page = workspace::input_ready(s)
-        && s.screen.launcher().is_some_and(|l| {
-            !l.pending
-                && !l.authentication_required
-                && l.error.is_none()
-                && !l.sessions.is_empty()
-                && l.next.is_some()
-                && l.can_page()
-                && !(l.show_search && !l.search.text.trim().is_empty())
-        });
-    if should_auto_page {
-        launcher::list(s, true);
-        changed = true;
-    }
 
     changed
 }

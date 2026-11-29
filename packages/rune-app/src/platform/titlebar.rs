@@ -121,18 +121,17 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                             ("close", "window.menu.native.closeWindow", true, false),
                         ],
                         Menu::Edit => {
-                            let in_chat = !s.screen.is_launcher() && !s.composer.editing_locked();
-                            let has_selection = in_chat && {
-                                let (a, b) = s.draft.range();
-                                a != b
-                            };
-                            let has_text = in_chat && !s.draft.text.is_empty();
+                            let composer_focused = !s.screen.is_launcher()
+                                && !s.composer.editing_locked()
+                                && tx.focused() == Some("input");
+                            let has_selection = composer_focused && !s.draft.selected().is_empty();
+                            let has_text = composer_focused && !s.draft.text.is_empty();
                             vec![
                                 ("undo", "window.menu.native.undo", false, false),
                                 ("redo", "window.menu.native.redo", false, false),
                                 ("cut", "window.menu.native.cut", has_selection, false),
                                 ("copy", "window.menu.native.copy", has_selection, false),
-                                ("paste", "window.menu.native.paste", in_chat, false),
+                                ("paste", "window.menu.native.paste", composer_focused, false),
                                 (
                                     "select-all",
                                     "window.menu.native.selectAll",
@@ -191,29 +190,37 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                             Some("open-folder") if s.current_scope(&scope) => {
                                 crate::launcher::browse(s, tx);
                             }
-                            Some("copy") if s.current_scope(&scope) => {
-                                let (a, b) = s.draft.range();
-                                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                                if lo < hi && hi <= s.draft.text.len() {
-                                    tx.copy(s.draft.text[lo..hi].to_owned());
+                            Some("copy")
+                                if s.current_scope(&scope) && tx.focused() == Some("input") =>
+                            {
+                                let selected = s.draft.selected();
+                                if !selected.is_empty() {
+                                    tx.copy(selected.to_owned());
                                 }
                             }
-                            Some("cut") if s.current_scope(&scope) => {
-                                let (a, b) = s.draft.range();
-                                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                                if lo < hi && hi <= s.draft.text.len() {
-                                    tx.copy(s.draft.text[lo..hi].to_owned());
-                                    s.draft.text.replace_range(lo..hi, "");
-                                    s.draft.set_selection(lo, lo);
+                            Some("cut")
+                                if s.current_scope(&scope)
+                                    && !s.composer.editing_locked()
+                                    && tx.focused() == Some("input") =>
+                            {
+                                let selected = s.draft.selected();
+                                if !selected.is_empty() {
+                                    tx.copy(selected.to_owned());
+                                    s.draft.insert("");
                                     tx.instant();
                                 }
                             }
-                            Some("paste") if s.current_scope(&scope) => {
+                            Some("paste")
+                                if s.current_scope(&scope)
+                                    && !s.composer.editing_locked()
+                                    && tx.focused() == Some("input") =>
+                            {
                                 let paste_scope = scope.clone();
                                 tx.read_clipboard(move |s: &mut State, content, tx| {
                                     if !s.current_scope(&paste_scope)
                                         || s.screen.is_launcher()
                                         || s.composer.editing_locked()
+                                        || tx.focused() != Some("input")
                                     {
                                         return;
                                     }
@@ -223,7 +230,9 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                                     }
                                 });
                             }
-                            Some("select-all") if s.current_scope(&scope) => {
+                            Some("select-all")
+                                if s.current_scope(&scope) && tx.focused() == Some("input") =>
+                            {
                                 let len = s.draft.text.len();
                                 s.draft.set_selection(0, len);
                                 tx.instant();
@@ -238,9 +247,15 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                                     tx,
                                 );
                             }
-                            Some("help") => crate::shell::open_help_home(s, tx),
-                            Some("sponsor") => crate::shell::open_sponsor_page(s, tx),
-                            Some("about") => crate::settings::open_preferences(s),
+                            Some("help") if s.current_scope(&scope) => {
+                                crate::shell::open_help_home(s, tx);
+                            }
+                            Some("sponsor") if s.current_scope(&scope) => {
+                                crate::shell::open_sponsor_page(s, tx);
+                            }
+                            Some("about") if s.current_scope(&scope) => {
+                                crate::settings::open_preferences(s);
+                            }
                             _ => {}
                         },
                     );

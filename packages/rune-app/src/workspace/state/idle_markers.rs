@@ -550,6 +550,9 @@ fn apply_hints(
                 }
                 SessionActivityKind::Deleted => {
                     entry.idle_markers.remove(&hint.session);
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client.remove_session_node(&ws_id, &hint.session);
+                    }
                 }
                 SessionActivityKind::ResetWorkspace => {
                     entry.idle_markers.reset_working_on_reconnect();

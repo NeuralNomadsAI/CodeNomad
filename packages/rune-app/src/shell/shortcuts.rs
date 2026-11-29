@@ -408,11 +408,7 @@ pub(super) fn select_session_index(s: &mut State, index: usize, tx: &mut Tx) {
     if !launcher::can_change_session(s) || s.screen.launcher().is_none_or(|l| l.pending) {
         return;
     }
-    let Some(target) = s
-        .screen
-        .launcher()
-        .and_then(|l| sidebar::visible_session_ids(l).into_iter().nth(index))
-    else {
+    let Some(target) = sidebar::visible_session_ids(s).into_iter().nth(index) else {
         return;
     };
     launcher::choose(s, target, tx);
@@ -422,9 +418,7 @@ pub(super) fn select_relative_session(s: &mut State, next: bool, tx: &mut Tx) {
     if !launcher::can_change_session(s) || s.screen.launcher().is_none_or(|l| l.pending) {
         return;
     }
-    let Some(ids) = s.screen.launcher().map(sidebar::visible_session_ids) else {
-        return;
-    };
+    let ids = sidebar::visible_session_ids(s);
     if ids.is_empty() {
         return;
     }

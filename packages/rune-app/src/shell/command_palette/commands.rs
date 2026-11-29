@@ -317,10 +317,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             Some("cleanup-blank-sessions"),
             !super::super::blank_cleanup::can_start(s),
         ));
-        if s.screen
-            .launcher()
-            .is_some_and(|l| sidebar::visible_session_ids(l).len() > 1)
-        {
+        if sidebar::visible_session_ids(s).len() > 1 {
             items.push(static_item(
                 "next-session",
                 t("commands.nextSession.label"),

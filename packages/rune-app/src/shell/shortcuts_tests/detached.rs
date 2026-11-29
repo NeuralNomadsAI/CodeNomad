@@ -998,10 +998,12 @@ fn message_actions_guards_unsupported_multi_overrides_and_shadowed_tooltips() {
             ];
             l.show_search = true;
             l.search = TextEdit::new(" Alpha ");
-            assert_eq!(
-                crate::shell::sidebar::visible_session_ids(l),
-                vec!["s1".to_string()]
-            );
+        }
+        assert_eq!(
+            crate::shell::sidebar::visible_session_ids(&rt.state),
+            vec!["s1".to_string()]
+        );
+        if let Some(l) = rt.state.screen.launcher_mut() {
             l.show_search = false;
             l.search = TextEdit::new("");
         }

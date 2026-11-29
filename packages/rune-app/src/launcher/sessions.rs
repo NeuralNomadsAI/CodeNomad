@@ -187,53 +187,11 @@ pub fn list(s: &mut State, more: bool) {
     l.listing = true;
     let cursor = if more { l.next.clone() } else { None };
     l.job("rune.list_error", async move {
-        if cursor.is_some() {
-            return Ok(Reply::Listed(
-                p.id.clone(),
-                b.sessions(&p, cursor.as_deref()).await?,
-                cursor,
-            ));
-        }
-        // SH9: load continuous pages automatically instead of stopping after a single page
-        // (e.g. ~20 roots when the first 200 native rows are mostly subagents).
-        let mut rows = Vec::new();
-        let mut seen_ids = HashSet::new();
-        let mut seen_cursors = HashSet::new();
-        let mut bytes = 0usize;
-        let mut next_cursor: Option<String> = None;
-        let mut pages = 0usize;
-        loop {
-            let page = b.sessions(&p, next_cursor.as_deref()).await?;
-            pages += 1;
-            for row in page.rows {
-                if seen_ids.insert(row.id.clone()) {
-                    bytes = bytes.saturating_add(row.id.len() + row.title.len());
-                    rows.push(row);
-                }
-            }
-            let Some(next) = page.next else {
-                return Ok(Reply::Listed(
-                    p.id.clone(),
-                    Sessions { rows, next: None },
-                    None,
-                ));
-            };
-            let hash = cursor_hash(&next);
-            if pages >= MAX_SESSION_PAGES
-                || bytes >= MAX_SESSION_TEXT_BYTES
-                || !seen_cursors.insert(hash)
-            {
-                return Ok(Reply::Listed(
-                    p.id.clone(),
-                    Sessions {
-                        rows,
-                        next: Some(next),
-                    },
-                    None,
-                ));
-            }
-            next_cursor = Some(next);
-        }
+        Ok(Reply::Listed(
+            p.id.clone(),
+            b.sessions(&p, cursor.as_deref()).await?,
+            cursor,
+        ))
     });
 }
 pub fn create_blank(s: &mut State) {

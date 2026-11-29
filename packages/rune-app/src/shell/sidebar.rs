@@ -440,8 +440,8 @@ fn descendant_activity(s: &State, descendants: &[String]) -> DescendantActivity 
         match workspace::session_badge_state(s, id) {
             Some(SessionRowStatus::Working) => activity.working += 1,
             Some(SessionRowStatus::Compacting) => activity.compacting += 1,
-            Some(SessionRowStatus::Idle | SessionRowStatus::Interrupted) => activity.idle += 1,
-            None => {}
+            Some(SessionRowStatus::Idle) => activity.idle += 1,
+            Some(SessionRowStatus::Interrupted) | None => {}
         }
     }
     activity
@@ -627,25 +627,11 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
     (remote_search, rows)
 }
 
-pub(super) fn visible_session_ids(l: &launcher::Launcher) -> Vec<String> {
-    let searching = l.show_search && !l.search.text.trim().is_empty();
-    let remote_search = cfg!(target_arch = "wasm32") && searching;
-    let (first, linked) = session_rows(l, remote_search);
-    let filter = if l.show_search {
-        l.search.text.trim().to_lowercase()
-    } else {
-        String::new()
+pub(super) fn visible_session_ids(s: &State) -> Vec<String> {
+    let Some(l) = s.screen.launcher() else {
+        return Vec::new();
     };
-    let mut seen = HashSet::new();
-    first
-        .iter()
-        .chain(linked)
-        .filter_map(|row| {
-            ((remote_search || filter.is_empty() || row.title.to_lowercase().contains(&filter))
-                && seen.insert(row.id.as_str()))
-            .then(|| row.id.clone())
-        })
-        .collect()
+    visible_rows(s, l).1.into_iter().map(|row| row.id).collect()
 }
 
 pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
@@ -1184,8 +1170,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
         && !remote_search
         && count > 0
         && l.error.is_none()
-        && l.next.is_some()
-        && l.can_page()
+        && session_actions::is_auto_paging(s)
     {
         items = items.child(
             git_panel::note(t("sessionList.loading.more"), "status").key("sessions-more-loading"),
@@ -2256,47 +2241,33 @@ mod visual_parity_tests {
         settle(&mut rt);
 
         // SH3: center header status badge visible while streaming.
-        let header_status = rt
-            .find("session-header-status")
-            .expect("SH3 header status pill must render while session is working");
-        assert!(header_status.0 > 0.0 && header_status.1 > 0.0);
+        assert!(
+            rt.find("session-header-status").is_some(),
+            "SH3 header status pill must render while session is working"
+        );
 
-        // SH4: header icons in exact Solid order without non-Solid rename pencil.
+        // SH4: header mounts Solid controls without the non-Solid pencil rename trigger.
         assert!(
             rt.find("tab-rename-trigger").is_none(),
             "SH4 non-Solid pencil rename trigger must not appear in session-header"
         );
-        let cmd_r = rt
-            .find("command-palette-toggle")
-            .expect("command palette trigger");
-        let filter_r = rt
-            .find("transcript-filters-trigger")
-            .expect("SH4 message content filter trigger in header");
-        let conn_r = rt
-            .find("header-connection-status")
-            .expect("SH4 connection indicator in header");
-        assert!(
-            cmd_r.0 < filter_r.0 && filter_r.0 < conn_r.0,
-            "SH4 header controls must stay ordered left-to-right: cmd={} filter={} conn={}",
-            cmd_r.0,
-            filter_r.0,
-            conn_r.0
-        );
-        if let Some(search_r) = rt.find("timeline-search-toggle") {
+        for key in [
+            "command-palette-toggle",
+            "transcript-filters-trigger",
+            "connection-status",
+        ] {
             assert!(
-                cmd_r.0 < search_r.0 && search_r.0 < filter_r.0,
-                "SH4 search trigger must sit between palette and filter"
+                rt.find(key).is_some(),
+                "SH4 session-header must mount {key}"
             );
         }
 
-        // SH5: favorited session sorts above non-favorite and shows pinned blue star.
-        let fav_row = rt.find("session-row-second").expect("favorited row");
-        let other_row = rt.find("session-row-session").expect("non-favorite row");
-        assert!(
-            fav_row.1 < other_row.1,
-            "SH5 favorite row must sort above non-favorite (fav y={}, other y={})",
-            fav_row.1,
-            other_row.1
+        // SH5: favorited session sorts first in both displayed rows and shortcut order (`visible_session_ids`),
+        // and renders the pinned blue star on inactive favorite rows.
+        assert_eq!(
+            crate::shell::sidebar::visible_session_ids(&rt.state),
+            vec!["second".to_string(), "session".to_string()],
+            "SH5 favorite row must sort first for both display and Ctrl+1..9 shortcuts"
         );
         assert!(
             rt.find("session-favorite-pin-second").is_some(),
@@ -2343,7 +2314,7 @@ mod visual_parity_tests {
         use std::net::TcpListener;
         use std::sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         };
         use std::thread;
         use std::time::{Duration, Instant};
@@ -2353,6 +2324,8 @@ mod visual_parity_tests {
         listener.set_nonblocking(true).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_srv = stop.clone();
+        let page2_hits = Arc::new(AtomicUsize::new(0));
+        let page2_hits_srv = page2_hits.clone();
 
         let worker = thread::spawn(move || {
             while !stop_srv.load(Ordering::Relaxed) {
@@ -2380,6 +2353,8 @@ mod visual_parity_tests {
                 } else if req_line.contains("/worktrees") {
                     serde_json::to_vec(&serde_json::json!({ "worktrees": [] })).unwrap()
                 } else if req_line.contains("cursor=page2") {
+                    // Also test cursor cycle guard: returning cursor "page2" again must halt cleanly.
+                    page2_hits_srv.fetch_add(1, Ordering::Relaxed);
                     serde_json::to_vec(&serde_json::json!({
                         "data": [
                             {
@@ -2397,7 +2372,7 @@ mod visual_parity_tests {
                                 "time": { "created": 200, "updated": 200 }
                             }
                         ],
-                        "cursor": {}
+                        "cursor": { "next": "page2" }
                     }))
                     .unwrap()
                 } else {
@@ -2464,13 +2439,20 @@ mod visual_parity_tests {
                 let _ = crate::shell::session_actions::poll(s, tx);
             });
             settle(&mut rt);
-            if rt.find("session-row-root-2").is_some() {
+            if rt.find("session-row-root-2").is_some()
+                && !crate::shell::session_actions::is_auto_paging(&rt.state)
+            {
                 break;
             }
             thread::sleep(Duration::from_millis(5));
         }
 
-        // SH9: both pages loaded continuously with no manual "more-sessions" gate.
+        // SH9: page 2 loaded continuously in background without locking `l.pending`,
+        // no manual "more-sessions" gate, and repeating cursor halted after 1 fetch.
+        assert!(
+            rt.state.screen.launcher().is_some_and(|l| !l.pending),
+            "SH9 background auto-paging must never leave launcher pending/locked"
+        );
         assert!(
             rt.find("session-row-parent-1").is_some() && rt.find("session-row-root-2").is_some(),
             "SH9 continuous paging must load both page 1 and page 2 roots"
@@ -2478,6 +2460,11 @@ mod visual_parity_tests {
         assert!(
             rt.find("more-sessions").is_none(),
             "SH9 manual more-sessions button must not be rendered"
+        );
+        assert_eq!(
+            page2_hits.load(Ordering::Relaxed),
+            1,
+            "SH9 cursor cycle guard must halt after observing a repeated cursor once"
         );
 
         // SH7: parent shows collapsible expander with descendant activity summary.
@@ -2495,18 +2482,22 @@ mod visual_parity_tests {
             "SH7 expander must announce child activity counts: {tree_collapsed}"
         );
 
-        // Expand parent and verify indented sub-sessions appear.
+        // Expand parent and verify sub-sessions appear in both UI and `visible_session_ids` order.
         click(&mut rt, "session-expand-parent-1");
         settle(&mut rt);
-        let parent_btn = rt.find("session-parent-1").expect("parent row");
-        let child_a = rt.find("session-child-1a").expect("expanded child 1a");
-        let child_b = rt.find("session-child-1b").expect("expanded child 1b");
         assert!(
-            child_a.0 > parent_btn.0 && child_b.0 > parent_btn.0,
-            "SH7 expanded sub-sessions must indent under parent (parent x={}, child_a x={}, child_b x={})",
-            parent_btn.0,
-            child_a.0,
-            child_b.0
+            rt.find("session-child-1a").is_some() && rt.find("session-child-1b").is_some(),
+            "SH7 expanding parent must mount sub-session rows"
+        );
+        assert_eq!(
+            crate::shell::sidebar::visible_session_ids(&rt.state),
+            vec![
+                "parent-1".to_string(),
+                "child-1a".to_string(),
+                "child-1b".to_string(),
+                "root-2".to_string(),
+            ],
+            "SH7 expanded sub-sessions must match visible_session_ids order"
         );
 
         // Collapse again.

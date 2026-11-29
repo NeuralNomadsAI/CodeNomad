@@ -365,13 +365,14 @@ impl Http {
                 existing.updated = existing.updated.max(child.updated);
             } else {
                 if total >= 4096 {
-                    break;
+                    continue;
                 }
                 siblings.push(child);
                 total += 1;
             }
             siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
         }
+        by_parent.retain(|_, siblings| !siblings.is_empty());
     }
 
     pub fn session_children(&self, project_id: &str, parent_id: &str) -> Vec<ChildSession> {
@@ -409,9 +410,20 @@ impl Http {
 
     pub fn remove_session_node(&self, project_id: &str, session_id: &str) {
         if let Some(by_parent) = self.6.session_children.lock().unwrap().get_mut(project_id) {
-            by_parent.remove(session_id);
+            let mut queue = std::collections::VecDeque::from([session_id.to_owned()]);
+            let mut visited = std::collections::HashSet::new();
+            while let Some(id) = queue.pop_front() {
+                if !visited.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(children) = by_parent.remove(&id) {
+                    for child in children {
+                        queue.push_back(child.id);
+                    }
+                }
+            }
             for siblings in by_parent.values_mut() {
-                siblings.retain(|row| row.id != session_id);
+                siblings.retain(|row| !visited.contains(&row.id));
             }
             by_parent.retain(|_, siblings| !siblings.is_empty());
         }
@@ -1177,4 +1189,60 @@ fn watched_streams_cannot_evict_and_stale_capability_generation_is_discarded() {
     let _extra = http.track_stream("stream-extra");
     assert_eq!(http.transport_drops_sum(&["stream-healthy".to_owned()]), 0);
     drop((guards, watch_healthy));
+}
+
+#[cfg(test)]
+#[test]
+fn session_children_cap_update_rename_and_recursive_remove() {
+    let http = Http::new().unwrap();
+    let initial: Vec<ChildSession> = (0..4096)
+        .map(|i| ChildSession {
+            id: format!("c-{i}"),
+            title: format!("Child {i}"),
+            parent_id: if i == 0 {
+                "root".into()
+            } else if i == 1 {
+                "c-0".into()
+            } else {
+                "bulk".into()
+            },
+            updated: i as u64,
+        })
+        .collect();
+    http.record_session_children("ws", initial);
+    // At the 4096 cap, brand-new children are skipped, but existing known children still update.
+    http.record_session_children(
+        "ws",
+        [
+            ChildSession {
+                id: "overflow".into(),
+                title: "Should Skip".into(),
+                parent_id: "root".into(),
+                updated: 9999,
+            },
+            ChildSession {
+                id: "c-0".into(),
+                title: "Updated Root Child".into(),
+                parent_id: "root".into(),
+                updated: 5000,
+            },
+        ],
+    );
+    let root_kids = http.session_children("ws", "root");
+    assert_eq!(root_kids.len(), 1);
+    assert_eq!(root_kids[0].id, "c-0");
+    assert_eq!(root_kids[0].title, "Updated Root Child");
+    assert_eq!(root_kids[0].updated, 5000);
+
+    http.rename_session_node("ws", "c-0", "Renamed Child");
+    assert_eq!(
+        http.session_children("ws", "root")[0].title,
+        "Renamed Child"
+    );
+    assert_eq!(http.session_children("ws", "c-0").len(), 1);
+
+    // Removing c-0 recursively prunes its grandchild bucket `c-0 -> [c-1]`.
+    http.remove_session_node("ws", "c-0");
+    assert!(http.session_children("ws", "root").is_empty());
+    assert!(http.session_children("ws", "c-0").is_empty());
 }

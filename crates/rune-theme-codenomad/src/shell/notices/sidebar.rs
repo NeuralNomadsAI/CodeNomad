@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
 const COMPACT_ROW_MIN_HEIGHT: f32 = 52.0;
-const INLINE_ACTION_TARGET: f32 = 20.0;
+const INLINE_ACTION_TARGET: f32 = 22.0;
 const INLINE_ACTION_GLYPH: f32 = 12.0;
 const COMPACT_OVERFLOW_TARGET: f32 = 28.0;
 const MENU_ITEM_GLYPH: f32 = 14.0;
@@ -70,12 +70,7 @@ impl SessionBadgeKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionTone {
-    Connected,
-    Connecting,
-    Disconnected,
-}
+pub type ClearAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 /// Styled uppercase pill badge matching Solid `.status-indicator.session-status.session-status-list`.
 pub fn session_status_pill<S: 'static>(
@@ -84,10 +79,10 @@ pub fn session_status_pill<S: 'static>(
     label: &str,
     tooltip: Option<&str>,
     clear_aria: Option<&str>,
-    on_clear: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
+    on_clear: Option<ClearAction<S>>,
 ) -> El {
     let t = tokens(layout::dark());
-    let (fg, bg) = kind.colors(&t);
+    let (fg, bg) = kind.colors(t);
     let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
     let font = TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
     let leading = if kind == SessionBadgeKind::Permission {
@@ -136,36 +131,6 @@ pub fn session_status_pill<S: 'static>(
     pill
 }
 
-/// Header connection dot + status text matching Solid `.connection-status-meta .status-indicator`.
-pub fn header_connection_indicator(label: &str, tone: ConnectionTone) -> El {
-    let t = tokens(layout::dark());
-    let dot_color = match tone {
-        ConnectionTone::Connected => t.color("status-success"),
-        ConnectionTone::Connecting => t.color("status-warning"),
-        ConnectionTone::Disconnected => t.color("status-error"),
-    };
-    row()
-        .key("header-connection-status")
-        .role("status")
-        .label(label)
-        .help(label)
-        .center_y()
-        .shrink()
-        .gap(t.space(Space::Xs).px())
-        .child(
-            rune::el()
-                .size(8.0, 8.0)
-                .radius(4.0)
-                .fill(dot_color)
-                .a11y_hidden(),
-        )
-        .child(
-            text(label)
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-secondary")),
-        )
-}
-
 /// Centered session header cluster combining optional status pill (SH3) and heading.
 pub fn header_center(status: Option<El>, heading: El) -> El {
     let t = tokens(layout::dark());
@@ -189,7 +154,7 @@ pub fn row_expander<S: 'static>(
 ) -> El {
     let t = tokens(layout::dark());
     let color = activity
-        .map(|kind| kind.colors(&t).0)
+        .map(|kind| kind.colors(t).0)
         .unwrap_or_else(|| t.color("text-muted"));
     let glyph = if expanded {
         &icons::CHEVRON_DOWN
@@ -488,7 +453,7 @@ pub fn session_row<S: 'static>(
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .justify_end()
+                .justify_start()
                 .items_center()
                 .child(pin)
                 .group_opacity(1.0, 0.0);

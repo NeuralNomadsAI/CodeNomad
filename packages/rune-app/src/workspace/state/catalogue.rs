@@ -371,10 +371,18 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     let mut first = backend.sessions(&project, None).await.ok()?;
                     let mut seen: HashSet<String> =
                         first.rows.iter().map(|row| row.id.clone()).collect();
+                    let mut bytes: usize = first
+                        .rows
+                        .iter()
+                        .map(|row| row.id.len() + row.title.len())
+                        .sum();
                     let mut cursors = HashSet::new();
                     let mut pages = 1usize;
                     while let Some(cursor) = first.next.take() {
-                        if pages >= 20 || !cursors.insert(cursor.clone()) {
+                        if pages >= 20
+                            || bytes >= 8 * 1024 * 1024
+                            || !cursors.insert(cursor.clone())
+                        {
                             first.next = Some(cursor);
                             break;
                         }
@@ -383,6 +391,8 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                                 pages += 1;
                                 for row in next_page.rows {
                                     if seen.insert(row.id.clone()) {
+                                        bytes =
+                                            bytes.saturating_add(row.id.len() + row.title.len());
                                         first.rows.push(row);
                                     }
                                 }
