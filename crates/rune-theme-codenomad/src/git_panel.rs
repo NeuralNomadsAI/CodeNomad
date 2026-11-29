@@ -668,6 +668,7 @@ pub fn diff_body<S: 'static>(
     // inner content and clip it above the viewport until rune-kit exposes a headerless option.
     const KIT_FILE_HEADER_H: f32 = 44.0;
     let kit = crate::kit(dark());
+    let locale = crate::catalogue::render_locale(|| "en");
     let code_font = rune::TextStyle {
         size: 12.0,
         line_height: 18.0,
@@ -676,7 +677,8 @@ pub fn diff_body<S: 'static>(
     let view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
         .code_font(code_font)
-        .file_header(|_, _, _| rune::el());
+        .file_header(|_, _, _| rune::el())
+        .labels(crate::git_diff::diff_labels(locale));
     let view = match comment {
         Some(comment) => view.on_comment(move |s, lines, tx| comment(s, lines, tx)),
         None => view,

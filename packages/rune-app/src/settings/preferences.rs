@@ -17,9 +17,31 @@ use serde_json::Value;
 use serde_json::json;
 
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
+
+const THEME_OVERRIDE_ENV: &str = "RUNE_THEME_OVERRIDE";
+
+pub(super) fn parse_theme_override(raw: &str) -> Option<bool> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("dark") {
+        Some(true)
+    } else if trimmed.eq_ignore_ascii_case("light") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn env_theme_override() -> Option<bool> {
+    static OVERRIDE: OnceLock<Option<bool>> = OnceLock::new();
+    *OVERRIDE.get_or_init(|| {
+        platform::setting(THEME_OVERRIDE_ENV)
+            .as_deref()
+            .and_then(parse_theme_override)
+    })
+}
 
 #[derive(Default)]
 pub(super) struct Preferences {
@@ -1581,6 +1603,17 @@ impl Preferences {
     }
 
     pub(super) fn dark(&self, system_dark: bool) -> bool {
+        self.dark_with_override(system_dark, env_theme_override())
+    }
+
+    pub(super) fn dark_with_override(
+        &self,
+        system_dark: bool,
+        override_dark: Option<bool>,
+    ) -> bool {
+        if let Some(dark) = override_dark {
+            return dark;
+        }
         match self.mode() {
             "light" => false,
             "dark" => true,

@@ -418,10 +418,15 @@ impl DescendantActivity {
     }
 }
 
-fn descendant_activity(s: &State, descendants: &[String]) -> DescendantActivity {
+fn descendant_activity(
+    s: &State,
+    parent_archived: bool,
+    descendants: &[(String, bool)],
+) -> DescendantActivity {
     let active = workspace::active_session(s);
     let mut activity = DescendantActivity::default();
-    for id in descendants {
+    for (id, descendant_archived) in descendants {
+        let archived = parent_archived || *descendant_archived;
         if active == Some(id.as_str()) {
             if s.agent
                 .as_ref()
@@ -441,8 +446,8 @@ fn descendant_activity(s: &State, descendants: &[String]) -> DescendantActivity 
         match workspace::session_badge_state(s, id) {
             Some(SessionRowStatus::Working) => activity.working += 1,
             Some(SessionRowStatus::Compacting) => activity.compacting += 1,
-            Some(SessionRowStatus::Idle) => activity.idle += 1,
-            Some(SessionRowStatus::Interrupted) | None => {}
+            Some(SessionRowStatus::Idle) if !archived => activity.idle += 1,
+            Some(SessionRowStatus::Idle | SessionRowStatus::Interrupted) | None => {}
         }
     }
     activity
@@ -455,7 +460,22 @@ struct VisibleRow {
     is_subsession: bool,
     has_children: bool,
     expanded: bool,
-    descendants: Vec<String>,
+    parent_archived: bool,
+    descendants: Vec<(String, bool)>,
+}
+
+struct ProjectedNode {
+    id: String,
+    title: String,
+    depth: usize,
+    is_subsession: bool,
+    archived: bool,
+    branch_live: bool,
+    self_match: bool,
+    child_match: bool,
+    subtree_matches_filter: bool,
+    children: Vec<ProjectedNode>,
+    descendants: Vec<(String, bool)>,
 }
 
 fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
@@ -468,164 +488,12 @@ fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
     )
 }
 
-fn branch_is_live(
-    s: &State,
-    backend: &Backend,
-    project: &Project,
-    id: &str,
-    selected_id: Option<&str>,
-    depth: usize,
-    visited: &mut HashSet<String>,
-) -> bool {
-    if node_is_live(s, id, selected_id) {
-        return true;
-    }
-    if depth >= MAX_TREE_DEPTH || !visited.insert(id.to_owned()) {
-        return false;
-    }
-    backend
-        .session_children(project, id)
-        .into_iter()
-        .any(|child| {
-            branch_is_live(
-                s,
-                backend,
-                project,
-                &child.id,
-                selected_id,
-                depth + 1,
-                visited,
-            )
-        })
-}
-
-/// Match Solid `projectUnarchivedSessionThreads`: exclude archived child branches unless
-/// they contain the active session or live running work, so parents with only archived
-/// subsessions do not render a spurious expand chevron (SH18).
-fn visible_children(
-    s: &State,
-    backend: &Backend,
-    project: &Project,
-    parent_id: &str,
-    inherited_archived: bool,
-    selected_id: Option<&str>,
-    depth: usize,
-) -> Vec<(codenomad_client::http::ChildSession, bool)> {
-    if depth >= MAX_TREE_DEPTH {
-        return Vec::new();
-    }
-    backend
-        .session_children(project, parent_id)
-        .into_iter()
-        .filter_map(|child| {
-            let archived = inherited_archived || backend.is_session_archived(project, &child.id);
-            if archived {
-                let mut seen = HashSet::new();
-                if !branch_is_live(
-                    s,
-                    backend,
-                    project,
-                    &child.id,
-                    selected_id,
-                    depth + 1,
-                    &mut seen,
-                ) {
-                    return None;
-                }
-            }
-            Some((child, archived))
-        })
-        .collect()
-}
-
-fn collect_descendant_ids(
-    s: &State,
-    backend: &Backend,
-    project: &Project,
-    parent_id: &str,
-    inherited_archived: bool,
-    selected_id: Option<&str>,
-    depth: usize,
-    visited: &mut HashSet<String>,
-    out: &mut Vec<String>,
-) {
-    if depth >= MAX_TREE_DEPTH {
-        return;
-    }
-    for (child, child_archived) in visible_children(
-        s,
-        backend,
-        project,
-        parent_id,
-        inherited_archived,
-        selected_id,
-        depth,
-    ) {
-        if !visited.insert(child.id.clone()) {
-            continue;
-        }
-        out.push(child.id.clone());
-        collect_descendant_ids(
-            s,
-            backend,
-            project,
-            &child.id,
-            child_archived,
-            selected_id,
-            depth + 1,
-            visited,
-            out,
-        );
-    }
-}
-
-fn descendant_matches_filter(
-    s: &State,
-    backend: &Backend,
-    project: &Project,
-    parent_id: &str,
-    inherited_archived: bool,
-    selected_id: Option<&str>,
-    filter: &str,
-    depth: usize,
-    visited: &mut HashSet<String>,
-) -> bool {
-    if depth >= MAX_TREE_DEPTH {
-        return false;
-    }
-    for (child, child_archived) in visible_children(
-        s,
-        backend,
-        project,
-        parent_id,
-        inherited_archived,
-        selected_id,
-        depth,
-    ) {
-        if !visited.insert(child.id.clone()) {
-            continue;
-        }
-        if child.title.to_lowercase().contains(filter)
-            || descendant_matches_filter(
-                s,
-                backend,
-                project,
-                &child.id,
-                child_archived,
-                selected_id,
-                filter,
-                depth + 1,
-                visited,
-            )
-        {
-            return true;
-        }
-    }
-    false
-}
-
+/// Single-pass bottom-up tree projection matching Solid `projectUnarchivedSessionThreads`:
+/// excludes archived child branches unless they contain the active session or live running work,
+/// propagates archived state from roots into descendants (SH45), and avoids repeated mutex-locking
+/// subtree walks when many subsessions are unfolded (SH46).
 #[allow(clippy::too_many_arguments)]
-fn push_tree_node(
+fn project_node(
     s: &State,
     backend: Option<&Backend>,
     project: Option<&Project>,
@@ -637,90 +505,98 @@ fn push_tree_node(
     selected_id: Option<&str>,
     filter: &str,
     remote_search: bool,
-    emitted: &mut HashSet<String>,
-    out: &mut Vec<VisibleRow>,
-) {
-    if !emitted.insert(id.clone()) {
-        return;
+    active_path: &mut HashSet<String>,
+) -> Option<ProjectedNode> {
+    if !active_path.insert(id.clone()) {
+        return None;
     }
-    let children = match (backend, project) {
-        (Some(backend), Some(project)) if depth < MAX_TREE_DEPTH => visible_children(
-            s,
-            backend,
-            project,
-            &id,
-            inherited_archived,
-            selected_id,
-            depth,
-        ),
-        _ => Vec::new(),
-    };
-    let has_children = !children.is_empty();
-    let mut descendants = Vec::new();
-    if let (Some(backend), Some(project)) = (backend, project)
-        && has_children
-    {
-        let mut seen = HashSet::from([id.clone()]);
-        collect_descendant_ids(
-            s,
-            backend,
-            project,
-            &id,
-            inherited_archived,
-            selected_id,
-            depth,
-            &mut seen,
-            &mut descendants,
-        );
-    }
-    let child_match = !remote_search
-        && !filter.is_empty()
-        && has_children
-        && backend.zip(project).is_some_and(|(backend, project)| {
-            let mut seen = HashSet::from([id.clone()]);
-            descendant_matches_filter(
-                s,
-                backend,
-                project,
-                &id,
-                inherited_archived,
-                selected_id,
-                filter,
-                depth,
-                &mut seen,
-            )
-        });
+    let archived = inherited_archived
+        || backend
+            .zip(project)
+            .is_some_and(|(backend, project)| backend.is_session_archived(project, &id));
+    let mut branch_live = node_is_live(s, &id, selected_id);
     let self_match = remote_search || filter.is_empty() || title.to_lowercase().contains(filter);
-    if !self_match && !child_match {
-        return;
-    }
-    let expanded = has_children && (session_actions::is_expanded(s, &id) || child_match);
-    out.push(VisibleRow {
-        id: id.clone(),
-        title,
-        depth,
-        is_subsession,
-        has_children,
-        expanded,
-        descendants,
-    });
-    if expanded {
-        for (child, child_archived) in children {
-            push_tree_node(
+    let mut children = Vec::new();
+    let mut descendants = Vec::new();
+    if depth < MAX_TREE_DEPTH
+        && let (Some(backend), Some(project)) = (backend, project)
+    {
+        for child in backend.session_children(project, &id) {
+            if let Some(projected) = project_node(
                 s,
-                backend,
-                project,
+                Some(backend),
+                Some(project),
                 child.id,
                 child.title,
                 depth + 1,
                 true,
-                child_archived,
+                archived,
                 selected_id,
-                if self_match { "" } else { filter },
+                filter,
                 remote_search,
-                emitted,
-                out,
-            );
+                active_path,
+            ) {
+                branch_live |= projected.branch_live;
+                descendants.push((projected.id.clone(), projected.archived));
+                descendants.extend(projected.descendants.iter().cloned());
+                children.push(projected);
+            }
+        }
+    }
+    active_path.remove(&id);
+    if is_subsession && archived && !branch_live {
+        return None;
+    }
+    let child_match = !remote_search
+        && !filter.is_empty()
+        && children.iter().any(|child| child.subtree_matches_filter);
+    let subtree_matches_filter = self_match || child_match;
+    Some(ProjectedNode {
+        id,
+        title,
+        depth,
+        is_subsession,
+        archived,
+        branch_live,
+        self_match,
+        child_match,
+        subtree_matches_filter,
+        children,
+        descendants,
+    })
+}
+
+fn flatten_projected_node(
+    s: &State,
+    node: ProjectedNode,
+    parent_matched: bool,
+    filter_active: bool,
+    emitted: &mut HashSet<String>,
+    out: &mut Vec<VisibleRow>,
+) {
+    if !parent_matched && filter_active && !node.subtree_matches_filter {
+        return;
+    }
+    if !emitted.insert(node.id.clone()) {
+        return;
+    }
+    let has_children = !node.children.is_empty();
+    let auto_expand = !parent_matched && node.child_match;
+    let expanded = has_children && (session_actions::is_expanded(s, &node.id) || auto_expand);
+    out.push(VisibleRow {
+        id: node.id,
+        title: node.title,
+        depth: node.depth,
+        is_subsession: node.is_subsession,
+        has_children,
+        expanded,
+        parent_archived: node.archived,
+        descendants: node.descendants,
+    });
+    if expanded {
+        let next_parent_matched = parent_matched || node.self_match;
+        for child in node.children {
+            flatten_projected_node(s, child, next_parent_matched, filter_active, emitted, out);
         }
     }
 }
@@ -745,6 +621,7 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
     } else {
         String::new()
     };
+    let filter_active = !remote_search && !filter.is_empty();
     let mut seen_roots = HashSet::new();
     let mut favorites = Vec::new();
     let mut others = Vec::new();
@@ -762,10 +639,11 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
     let project = l.project.as_ref();
     let selected_id = workspace::active_session(s);
     let mut emitted = HashSet::new();
+    let mut active_path = HashSet::new();
     let mut rows = Vec::with_capacity(favorites.len() + others.len());
     for row in favorites.into_iter().chain(others) {
         let root_archived = session_actions::is_archived(s, &row.id);
-        push_tree_node(
+        if let Some(projected) = project_node(
             s,
             backend,
             project,
@@ -777,9 +655,10 @@ fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>) {
             selected_id,
             &filter,
             remote_search,
-            &mut emitted,
-            &mut rows,
-        );
+            &mut active_path,
+        ) {
+            flatten_projected_node(s, projected, false, filter_active, &mut emitted, &mut rows);
+        }
     }
     (remote_search, rows)
 }
@@ -991,7 +870,7 @@ pub fn view(s: &State, touch: bool, rtl: bool, floating: bool) -> El {
                     None => (None, false),
                 };
             let expander = if entry.has_children {
-                let activity = descendant_activity(s, &entry.descendants);
+                let activity = descendant_activity(s, entry.parent_archived, &entry.descendants);
                 let base_aria = catalogue::format(
                     render_locale,
                     if entry.expanded {
@@ -3841,5 +3720,156 @@ mod visual_parity_tests {
         rt.pointer_down(copy_x, copy_y);
         rt.pointer_up(copy_x, copy_y);
         settle(&mut rt);
+    }
+
+    #[test]
+    fn sh45_sh46_subsession_tree_root_archive_propagation_activity_and_many_unfolded_rows() {
+        let mut state = ready_project_state();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let project = state.screen.launcher().unwrap().project.clone().unwrap();
+
+        // Build a parent with 42 unarchived subsessions (2 working, 1 idle, 39 quiet)
+        // plus nested grandchildren, and an archived root with one idle child + one working child.
+        let mut children = Vec::new();
+        for i in 0..42 {
+            let id = format!("m12-sub-{i}");
+            children.push(codenomad_client::http::ChildSession {
+                id: id.clone(),
+                title: format!("Worker {i}"),
+                parent_id: "m12".into(),
+                updated: 1_000 + i as u64,
+            });
+            if i < 6 {
+                children.push(codenomad_client::http::ChildSession {
+                    id: format!("m12-grand-{i}"),
+                    title: format!("Grandchild {i}"),
+                    parent_id: id,
+                    updated: 2_000 + i as u64,
+                });
+            }
+        }
+        children.push(codenomad_client::http::ChildSession {
+            id: "arch-idle-child".into(),
+            title: "Archived root idle child".into(),
+            parent_id: "arch-root".into(),
+            updated: 500,
+        });
+        children.push(codenomad_client::http::ChildSession {
+            id: "arch-live-child".into(),
+            title: "Archived root live child".into(),
+            parent_id: "arch-root".into(),
+            updated: 501,
+        });
+        children.push(codenomad_client::http::ChildSession {
+            id: "arch-live-idle-grand".into(),
+            title: "Archived branch idle grandchild".into(),
+            parent_id: "arch-live-child".into(),
+            updated: 502,
+        });
+        backend.replace_session_children(&project, children);
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "arch-root", true);
+
+        workspace::fixture_session_marker(
+            &mut state,
+            "m12-sub-0",
+            Some("m12"),
+            workspace::SessionRowStatus::Working,
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "m12-sub-1",
+            Some("m12"),
+            workspace::SessionRowStatus::Working,
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "m12-sub-2",
+            Some("m12"),
+            workspace::SessionRowStatus::Idle,
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "arch-idle-child",
+            Some("arch-root"),
+            workspace::SessionRowStatus::Idle,
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "arch-live-child",
+            Some("arch-root"),
+            workspace::SessionRowStatus::Working,
+        );
+        workspace::fixture_session_marker(
+            &mut state,
+            "arch-live-idle-grand",
+            Some("arch-live-child"),
+            workspace::SessionRowStatus::Idle,
+        );
+
+        {
+            let l = state.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            l.sessions = vec![
+                Session {
+                    id: "m12".into(),
+                    title: "M#12 · portage vers Rune".into(),
+                },
+                Session {
+                    id: "arch-root".into(),
+                    title: "Archived parent".into(),
+                },
+            ];
+        }
+
+        let mut rt = Runtime::new(state, english, (1280.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        // Before expanding, chevron activity summary counts active/badged descendants (2 working, 1 idle),
+        // matching Solid `countDescendantActivity`, while archived root excludes idle on archived branches.
+        let tree_collapsed = rt.accessibility_json();
+        let m12_exp =
+            find_node(&tree_collapsed, "session-expand-m12").expect("m12 expander must be mounted");
+        let m12_label = m12_exp["name"].as_str().unwrap_or_default();
+        assert!(
+            m12_label.contains("2 subsessions working") && m12_label.contains("1 subsession idle"),
+            "SH45 chevron must summarize active descendants (2 subsessions working, 1 subsession idle), got: {m12_label}"
+        );
+
+        let arch_exp = find_node(&tree_collapsed, "session-expand-arch-root")
+            .expect("archived root with a working child remains expandable");
+        let arch_label = arch_exp["name"].as_str().unwrap_or_default();
+        assert!(
+            arch_label.contains("1 subsession working") && !arch_label.contains("idle"),
+            "SH45 archived root must propagate archived status and exclude idle counts, got: {arch_label}"
+        );
+
+        // Expand arch-root first (before m12 unfolds 42 rows above it and scrolls it off-screen),
+        // then expand m12. Archived root hides its non-live idle child (`arch-idle-child`) and
+        // idle grandchild (`arch-live-idle-grand`), keeping only the live working child.
+        click(&mut rt, "session-expand-arch-root");
+        settle(&mut rt);
+        click(&mut rt, "session-expand-m12");
+        settle(&mut rt);
+
+        let visible_ids = crate::shell::sidebar::visible_session_ids(&rt.state);
+        assert!(
+            visible_ids.contains(&"m12-sub-0".to_string())
+                && visible_ids.contains(&"m12-sub-41".to_string()),
+            "unfolding m12 must project all 42 unarchived subsessions"
+        );
+        assert!(
+            visible_ids.contains(&"arch-live-child".to_string()),
+            "archived root must keep live working child visible"
+        );
+        assert!(
+            !visible_ids.contains(&"arch-idle-child".to_string()),
+            "SH45 archived root must hide non-live idle child"
+        );
+        assert!(
+            !visible_ids.contains(&"arch-live-idle-grand".to_string()),
+            "SH45 archived root must propagate archived status to grandchildren"
+        );
     }
 }

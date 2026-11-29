@@ -114,23 +114,18 @@ fn commit_box(s: &State, ui: &Ui) -> El {
         .label(t("gitPanel.actions"));
     for section in SECTIONS {
         let actions = ui.changes.action_rows(section);
-        if let Some(first) = actions.first() {
+        if actions.len() > 1
+            && let Some(first) = actions.first()
+        {
             let target = first.id.clone();
-            let (action_label, single_path) = if actions.len() == 1 {
-                (stage_label(section).to_owned(), Some(target.path.clone()))
-            } else {
-                (
-                    numbered(
-                        if section == Section::Staged {
-                            "instanceShell.gitChanges.actions.unstageSelected"
-                        } else {
-                            "instanceShell.gitChanges.actions.stageSelected"
-                        },
-                        actions.len(),
-                    ),
-                    None,
-                )
-            };
+            let action_label = numbered(
+                if section == Section::Staged {
+                    "instanceShell.gitChanges.actions.unstageSelected"
+                } else {
+                    "instanceShell.gitChanges.actions.stageSelected"
+                },
+                actions.len(),
+            );
             let help = actions
                 .iter()
                 .map(|row| row.id.path.as_str())
@@ -138,7 +133,7 @@ fn commit_box(s: &State, ui: &Ui) -> El {
                 .join("\n");
             let stage_btn = theme::stage_action_button(
                 action_label,
-                single_path.as_deref(),
+                None,
                 Some(help),
                 !ui.can_change_index(),
                 handler(s, move |ui, tx| ui.move_paths(&target, tx.focused())),
