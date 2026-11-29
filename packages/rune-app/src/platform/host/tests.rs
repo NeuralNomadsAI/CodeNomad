@@ -44,7 +44,7 @@ fn local_readiness_refuses_foreign_and_credential_endpoints() {
 
 #[test]
 fn native_capability_denial_correlates_without_reflecting_params() {
-    let line = r#"CODENOMAD_NATIVE_REQUEST:{"v":1,"id":"owned-request","method":"developer.status","params":{"password":"SECRET"},"deadline":9999999999999}"#;
+    let line = r#"CODENOMAD_NATIVE_REQUEST:{"v":1,"id":"owned-request","method":"developer.unsupported","params":{"password":"SECRET"},"deadline":9999999999999}"#;
     let protocol::Line::Native {
         response, expires, ..
     } = protocol::classify(line)
@@ -64,6 +64,43 @@ fn native_capability_denial_correlates_without_reflecting_params() {
     assert_eq!(value["id"], "owned-request");
     assert_eq!(value["ok"], false);
     assert_eq!(value["error"]["code"], "native_error");
+}
+
+#[test]
+fn developer_automation_methods_classify_and_fence_expiry() {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let future_deadline = now_ms + 30_000;
+    for method in ["developer.targets", "developer.status", "developer.execute"] {
+        let line = format!(
+            r#"CODENOMAD_NATIVE_REQUEST:{{"v":1,"id":"dev-1","method":"{method}","params":{{"secret":"DO_NOT_REFLECT"}},"deadline":{future_deadline}}}"#
+        );
+        assert!(matches!(
+            protocol::classify(&line),
+            protocol::Line::NativeDeveloper { ref id, method: ref m, deadline, .. }
+                if id == "dev-1" && m == method && deadline == future_deadline
+        ));
+    }
+
+    let expired = r#"CODENOMAD_NATIVE_REQUEST:{"v":1,"id":"dev-exp","method":"developer.execute","params":{"secret":"TOP_SECRET"},"deadline":1}"#;
+    let protocol::Line::Native { response, .. } = protocol::classify(expired) else {
+        panic!("Expected immediate expiry refusal");
+    };
+    assert!(!response.contains("TOP_SECRET"));
+    let parsed: serde_json::Value = serde_json::from_str(
+        response
+            .trim()
+            .strip_prefix("CODENOMAD_NATIVE_RESPONSE:")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(
+        parsed["error"]["message"],
+        "Native request expired before execution"
+    );
 }
 
 #[test]

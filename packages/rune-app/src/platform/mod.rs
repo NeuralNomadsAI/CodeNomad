@@ -1,4 +1,6 @@
 //! Platform boundary for task execution, connection defaults and local file picking.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod automation;
 pub(crate) mod collation;
 mod connection;
 #[cfg(not(target_arch = "wasm32"))]
