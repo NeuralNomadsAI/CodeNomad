@@ -177,3 +177,86 @@ fn stats_view_renders_metrics_and_error_alert_in_both_themes() {
         assert!(rt.find("stats-refresh").is_some(), "dark={dark}");
     }
 }
+
+#[test]
+fn stats_view_renders_model_and_daily_activity_bar_charts_across_themes_and_viewports() {
+    let build_rich = || {
+        let mut rich: Snapshot = serde_json::from_value(json!({
+            "scope": "service",
+            "stats": {
+                "range": {"from": 1_760_000_000_000u64, "to": 1_762_592_000_000u64},
+                "sessions": 18, "subagents": 7, "prompts": 94, "steps": 310,
+                "tokens": {"input": 420_000, "output": 92_000, "reasoning": 45_000, "cache": {"read": 1_200_000, "write": 88_000}},
+                "cost": 4.82, "activeDays": 12, "streak": 5,
+                "models": [
+                    {
+                        "model": {"providerID": "anthropic", "id": "claude-opus-4-1", "variant": "high"},
+                        "steps": 180,
+                        "tokens": {"input": 260_000, "output": 58_000, "reasoning": 30_000, "cache": {"read": 800_000, "write": 50_000}},
+                        "cost": 3.40
+                    },
+                    {
+                        "model": {"providerID": "google", "id": "gemini-4-neon"},
+                        "steps": 130,
+                        "tokens": {"input": 160_000, "output": 34_000, "reasoning": 15_000, "cache": {"read": 400_000, "write": 38_000}},
+                        "cost": 1.42
+                    }
+                ],
+                "activity": [
+                    {"date": "2026-11-26", "steps": 65},
+                    {"date": "2026-11-27", "steps": 145},
+                    {"date": "2026-11-28", "steps": 100}
+                ]
+            }
+        }))
+        .unwrap();
+        rich.proof = proof("owner", Some("root"), "live");
+        rich
+    };
+
+    for dark in [false, true] {
+        for (width, height) in [(1280.0, 800.0), (411.0, 914.0)] {
+            let mut dashboard = Dashboard::default();
+            dashboard.scope = Some(("owner".into(), "ws-1".into()));
+            dashboard.days = Some(30);
+            dashboard.snapshot = Some(build_rich());
+            let mut rt = rune::Runtime::new(
+                (dark, dashboard),
+                |(dark, stats), cx| {
+                    rune_theme_codenomad::settings::render(cx, *dark, None, |cx| {
+                        crate::strings::with_locale("en", || {
+                            let mut layers = Vec::new();
+                            let body = view::view(cx, stats, &mut layers, |s| Some(&mut s.1));
+                            rune_theme_codenomad::layout::with_overlays(body, layers)
+                        })
+                    })
+                },
+                (width, height),
+                rune::Env::new(dark, 1.0),
+            );
+            rt.frame(0.02);
+            let elements = rt.elements();
+            let model_bars = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("stats-model-bars"))
+                .expect("model bar chart");
+            let activity_chart = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("stats-activity-chart"))
+                .expect("daily activity bar chart");
+            assert!(
+                model_bars.rect[0] + model_bars.rect[2] <= width + 1.0,
+                "model bars overflow at {width}: {:?}",
+                model_bars.rect
+            );
+            assert!(
+                activity_chart.rect[0] + activity_chart.rect[2] <= width + 1.0,
+                "activity chart overflow at {width}: {:?}",
+                activity_chart.rect
+            );
+            let tree = rt.accessibility_json().to_string();
+            assert!(tree.contains("anthropic/claude-opus-4-1 · high · Steps: 180"));
+            assert!(tree.contains("2026-11-27 · Steps: 145"));
+        }
+    }
+}

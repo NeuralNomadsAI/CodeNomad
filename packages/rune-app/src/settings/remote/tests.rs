@@ -1003,3 +1003,77 @@ fn count_text(tree: &Value, needle: &str) -> usize {
         children.iter().map(|c| count_text(c, needle)).sum()
     })
 }
+
+#[test]
+fn pairing_card_renders_scannable_qr_image_in_both_themes() {
+    platform::block_on(async {
+        let url = "https://codenomad-a1b2c3d4.opentunnel.xyz/remote-pair#abcdefghijklmnopqrstuv";
+        let expires = future_expiry();
+        let expires_srv = expires.clone();
+        let server = MockServer::start(move |method, path, _| match (method, path) {
+            ("POST", "/api/remote-control/pairings") => (
+                200,
+                "application/json",
+                json!({ "url": url, "expiresAt": expires_srv }).to_string(),
+            ),
+            _ => (404, "application/json", json!({}).to_string()),
+        })
+        .await;
+        let backend = Backend::unauthenticated(&server.base).unwrap();
+        let pairing = remote::pairing(&backend, None, "https://codenomad-a1b2c3d4.opentunnel.xyz")
+            .await
+            .unwrap();
+
+        struct QrHarness {
+            dark: bool,
+            shared: Rc<RefCell<Preferences>>,
+            pairing: Pairing,
+            copy: pairing_view::Copy,
+        }
+        for dark in [false, true] {
+            let shared = Rc::new(RefCell::new(Preferences::default()));
+            shared.borrow_mut().fixture_locale("en");
+            let mut rt = Runtime::new(
+                QrHarness {
+                    dark,
+                    shared,
+                    pairing: pairing.clone(),
+                    copy: pairing_view::Copy::default(),
+                },
+                |s, cx| {
+                    rune_theme_codenomad::settings::render(cx, s.dark, None, |_| {
+                        crate::strings::with_locale("en", || {
+                            pairing_view::view(
+                                &s.pairing,
+                                &s.copy,
+                                false,
+                                &s.shared,
+                                |_: &mut QrHarness| None,
+                            )
+                        })
+                    })
+                },
+                (720.0, 640.0),
+                Env::new(dark, 1.0),
+            );
+            rt.frame(0.02);
+            let qr_node = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("remote-control-qr"))
+                .expect("QR element");
+            assert!(
+                (qr_node.rect[2] - 180.0).abs() <= 1.0 && (qr_node.rect[3] - 180.0).abs() <= 1.0,
+                "unexpected QR size: {:?}",
+                qr_node.rect
+            );
+            let tree = rt.accessibility_json().to_string();
+            assert!(tree.contains("\"role\":\"image\""), "dark={dark}: {tree}");
+            assert!(
+                tree.contains("Remote Control pairing QR code"),
+                "dark={dark}"
+            );
+            assert!(tree.contains(url), "dark={dark}");
+        }
+    });
+}

@@ -1,0 +1,257 @@
+//! OpenCode service status metadata and lifecycle actions (`GET /api/opencode/update`,
+//! `POST /api/opencode/service` for Connect, Restart, and Reload configuration).
+use crate::backend::Backend;
+use codenomad_client::{backend::read_json, history::Result, settings::OpenCodeStatus};
+use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SetupExtras {
+    pub(super) raw_state: String,
+    pub(super) service_state: Option<String>,
+    pub(super) can_restart: bool,
+    pub(super) can_reload: bool,
+    pub(super) incompatibility_reason: Option<String>,
+}
+
+impl SetupExtras {
+    pub(super) fn is_connected(&self) -> bool {
+        matches!(
+            self.service_state.as_deref(),
+            Some("ready" | "restart_available")
+        )
+    }
+
+    pub(super) fn can_connect(&self) -> bool {
+        self.raw_state == "ready"
+            && !self.is_connected()
+            && !matches!(
+                self.service_state.as_deref(),
+                Some("restart_required" | "incompatible")
+            )
+    }
+
+    pub(super) fn prominent_restart(&self) -> bool {
+        self.can_restart
+            && matches!(
+                self.service_state.as_deref(),
+                Some("restart_required" | "restart_available")
+            )
+    }
+
+    pub(super) fn needs_manual(&self, status: &OpenCodeStatus) -> bool {
+        !status.can_upgrade
+            && (status.update_available
+                || self.raw_state == "missing"
+                || self.raw_state == "update_required"
+                || self.service_state.as_deref() == Some("incompatible"))
+    }
+
+    pub(super) fn incompatibility_alert_key(&self) -> Option<&'static str> {
+        match self.incompatibility_reason.as_deref() {
+            Some("canonical_api") => Some("settings.opencode.setup.canonical_api"),
+            Some("session_environment") => Some("settings.opencode.setup.session_environment"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ServiceAction {
+    Connect,
+    Restart,
+    Reload,
+}
+
+impl ServiceAction {
+    pub(super) fn progress_key(self) -> &'static str {
+        match self {
+            Self::Connect => "settings.opencode.setup.progress.start",
+            Self::Restart => "settings.opencode.setup.progress.restart",
+            Self::Reload => "settings.opencode.setup.progress.reload",
+        }
+    }
+
+    fn payload(self) -> Value {
+        match self {
+            Self::Connect => json!({ "restart": false }),
+            Self::Restart => json!({ "restart": true }),
+            Self::Reload => json!({ "reload": true }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConfirmKind {
+    RestartTroubleshooting,
+    ReloadConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Feedback {
+    Checked,
+    Reloaded,
+}
+
+impl Feedback {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Checked => "settings.opencode.setup.checked",
+            Self::Reloaded => "settings.opencode.setup.reloaded",
+        }
+    }
+}
+
+pub(super) struct ParsedStatus {
+    pub(super) status: OpenCodeStatus,
+    pub(super) extras: SetupExtras,
+}
+
+pub(super) fn parse_status(data: Value) -> Result<ParsedStatus> {
+    let text = |name: &str| {
+        data[name]
+            .as_str()
+            .filter(|value| {
+                !value.is_empty() && value.len() <= 256 && !value.contains(char::is_control)
+            })
+            .map(str::to_owned)
+    };
+    let raw_state = data["state"].as_str().ok_or("Invalid OpenCode status")?;
+    let service = data["serviceState"].as_str();
+    let state = match (raw_state, service) {
+        (_, Some("ready" | "restart_available")) => "connected",
+        (_, Some("error")) => "serviceError",
+        (_, Some("restart_required" | "incompatible")) => "update_required",
+        ("ready", _) => "disconnected",
+        ("missing", _) => "missing",
+        ("update_required", _) => "update_required",
+        ("error", _) => "error",
+        _ => return Err("Invalid OpenCode status".into()),
+    };
+    let status = OpenCodeStatus {
+        state,
+        restart: match service {
+            Some("restart_available") => Some("settings.opencode.setup.restartAvailable"),
+            Some("restart_required") => Some("settings.opencode.setup.restartRequired"),
+            _ => None,
+        },
+        current: text("currentVersion"),
+        running: text("daemonVersion"),
+        minimum: text("minimumVersion"),
+        recommended: text("recommendedVersion"),
+        latest: text("latestVersion"),
+        update_available: data["updateAvailable"] == true,
+        check_failed: data["checkError"] == "update_check_failed",
+        can_upgrade: data["canUpgrade"] == true && data["legacyReplacement"].is_null(),
+        needs_shared_installation: data["needsSharedInstallation"] == true,
+        foreign_installation: data["foreignInstallation"].is_object()
+            && data["installationSource"] != "managed",
+        has_installation_source: data["installationSource"]
+            .as_str()
+            .is_some_and(|source| !source.is_empty()),
+        binary_path: data["binaryPath"]
+            .as_str()
+            .filter(|p| !p.is_empty() && p.len() <= 32768 && !p.contains(char::is_control))
+            .map(str::to_owned),
+    };
+    let extras = SetupExtras {
+        raw_state: raw_state.to_owned(),
+        service_state: text("serviceState"),
+        can_restart: data["canRestart"] == true,
+        can_reload: data["canReload"] == true,
+        incompatibility_reason: text("incompatibilityReason"),
+    };
+    Ok(ParsedStatus { status, extras })
+}
+
+pub(super) async fn fetch_status(backend: &Backend, recheck: bool) -> Result<ParsedStatus> {
+    let mut request = backend
+        .client
+        .get(format!("{}api/opencode/update", backend.base));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        request = request.timeout(Duration::from_secs(120));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        request = request.fetch_cache_no_store();
+    }
+    if recheck {
+        request = request.query(&[("recheck", "1")]);
+    }
+    let response = request.send().await?.error_for_status()?;
+    parse_status(read_json(response).await?)
+}
+
+pub(super) async fn run_service_action(
+    backend: &Backend,
+    action: ServiceAction,
+) -> Result<ParsedStatus> {
+    let request = backend
+        .client
+        .post(format!("{}api/opencode/service", backend.base))
+        .json(&action.payload());
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = request.timeout(Duration::from_secs(120));
+    let response = request.send().await?.error_for_status()?;
+    parse_status(read_json(response).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_connect_restart_reload_and_incompatibility_flags() {
+        let disconnected = parse_status(json!({
+            "state": "ready",
+            "serviceState": "stopped",
+            "currentVersion": "2.4.2",
+            "minimumVersion": "2.2.3",
+            "recommendedVersion": "2.4.2",
+            "canRestart": false,
+            "canReload": false
+        }))
+        .unwrap();
+        assert_eq!(disconnected.status.state, "disconnected");
+        assert!(disconnected.extras.can_connect());
+        assert!(!disconnected.extras.is_connected());
+        assert!(!disconnected.extras.prominent_restart());
+
+        let connected = parse_status(json!({
+            "state": "ready",
+            "serviceState": "restart_available",
+            "currentVersion": "2.4.2",
+            "daemonVersion": "2.4.0",
+            "minimumVersion": "2.2.3",
+            "recommendedVersion": "2.4.2",
+            "canRestart": true,
+            "canReload": true
+        }))
+        .unwrap();
+        assert_eq!(connected.status.state, "connected");
+        assert!(connected.extras.is_connected());
+        assert!(!connected.extras.can_connect());
+        assert!(connected.extras.prominent_restart());
+        assert!(connected.extras.can_restart);
+        assert!(connected.extras.can_reload);
+
+        let incompatible = parse_status(json!({
+            "state": "ready",
+            "serviceState": "incompatible",
+            "currentVersion": "2.4.2",
+            "daemonVersion": "2.1.0",
+            "minimumVersion": "2.2.3",
+            "incompatibilityReason": "canonical_api",
+            "canRestart": true
+        }))
+        .unwrap();
+        assert!(!incompatible.extras.can_connect());
+        assert_eq!(
+            incompatible.extras.incompatibility_alert_key(),
+            Some("settings.opencode.setup.canonical_api")
+        );
+        assert!(incompatible.extras.needs_manual(&incompatible.status));
+    }
+}

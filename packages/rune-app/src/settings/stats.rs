@@ -60,6 +60,8 @@ pub(super) struct Dashboard {
     restore: bool,
     zone: Option<String>,
     visibility: dates::Visibility,
+    #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+    gallery_backend: Option<(crate::backend::Backend, String)>,
 }
 
 impl Dashboard {
@@ -72,7 +74,13 @@ impl Dashboard {
 
     pub fn suspend(&mut self) {
         self.stop();
+        #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+        let gallery_backend = self.gallery_backend.take();
         *self = Self::default();
+        #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+        {
+            self.gallery_backend = gallery_backend;
+        }
     }
 
     fn invalidate(&mut self, due: f64) {
@@ -123,6 +131,20 @@ impl Dashboard {
         }
     }
 
+    #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+    fn gallery_source(&mut self) -> Option<(crate::backend::Backend, String)> {
+        let base = crate::platform::setting("RUNE_BACKEND")?;
+        let workspace = crate::platform::setting("RUNE_STATS_WORKSPACE")?;
+        let matches = self.gallery_backend.as_ref().is_some_and(|(backend, ws)| {
+            backend.base.trim_end_matches('/') == base.trim_end_matches('/') && ws == &workspace
+        });
+        if !matches {
+            let backend = crate::backend::Backend::unauthenticated(&base).ok()?;
+            self.gallery_backend = Some((backend, workspace));
+        }
+        self.gallery_backend.clone()
+    }
+
     fn update(
         &mut self,
         target: Option<&Target>,
@@ -131,23 +153,45 @@ impl Dashboard {
         now: f64,
         tx: &mut rune::Tx,
     ) -> bool {
-        let Some(target) = target.filter(|_| active) else {
+        let resolved = if !active {
+            None
+        } else if let Some(target) = target {
+            let (backend, workspace, authority, hints) = target.stats_source();
+            let native = target.stats_status();
+            let online = target.online() && native.is_none_or(|(online, _)| online);
+            Some((
+                backend.clone(),
+                workspace.to_owned(),
+                authority,
+                hints,
+                online,
+                native,
+            ))
+        } else {
+            #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+            {
+                self.gallery_source()
+                    .map(|(backend, workspace)| (backend, workspace, 0, [0, 0], true, None))
+            }
+            #[cfg(not(all(feature = "test-support", not(target_arch = "wasm32"))))]
+            {
+                None
+            }
+        };
+        let Some((backend, workspace, authority, hints, online, native)) = resolved else {
             let changed = self.scope.is_some();
             if changed {
                 self.suspend();
             }
             return changed;
         };
-        let (backend, workspace, authority, hints) = target.stats_source();
-        let scope = (backend.base.clone(), workspace.to_owned());
+        let scope = (backend.base.clone(), workspace.clone());
         let new_scope = self.scope.as_ref() != Some(&scope);
         if new_scope {
             self.suspend();
             self.scope = Some(scope);
             self.restore = true;
         }
-        let native = target.stats_status();
-        let online = target.online() && native.is_none_or(|(online, _)| online);
         let transport = (backend.client_id.clone(), authority, online, native);
         let changed = self.transport.as_ref() != Some(&transport);
         if changed {
@@ -188,7 +232,7 @@ impl Dashboard {
             if due <= now {
                 self.stop();
                 self.due = None;
-                self.start(backend, workspace, wake);
+                self.start(&backend, &workspace, wake);
                 paint = true;
             } else {
                 tx.wake_after(Duration::from_secs_f64(due - now));
