@@ -884,7 +884,7 @@ fn desktop_launch_isolated_install_dir_round_trip() {
                      printf 'Local Connection URL : http://127.0.0.1:{port}\\n'\n\
                      while IFS= read -r line; do\n\
                        if [ \"$line\" = \"codenomad:shutdown\" ]; then\n\
-                         printf 'CODENOMAD_SHUTDOWN_COMPLETE:true\\n'\n\
+                         printf 'CODENOMAD_SHUTDOWN_STATUS:complete\\n'\n\
                          exit 0\n\
                        fi\n\
                      done\n\
@@ -1001,6 +1001,96 @@ fn desktop_profile_lease_enforces_exclusivity_releases_on_drop_and_isolates_prof
         std::os::unix::fs::symlink(&target, &lock_path).unwrap();
         assert!(super::lease::acquire(&cfg_default_a).is_err());
     }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn service_start_strips_family_tree_markers_from_request_env() {
+    let root = fresh_root("service-start-env");
+    fs::create_dir_all(&root).unwrap();
+    let params = serde_json::json!({
+        "file": "opencode",
+        "args": ["service", "start"],
+        "cwd": root.to_string_lossy(),
+        "env": {
+            "PATH": "/usr/bin",
+            "OPENCODE_PROFILE": "default",
+            "CODENOMAD_FIXTURE_TREE_1234_1": "987654321",
+            "codenomad_fixture_tree_5678_2": "1"
+        },
+        "windowsVerbatimArguments": false
+    });
+    let request = service_start::Request::parse(params).expect("valid service start request");
+    let command = service_start::build_command(&request);
+    let envs: std::collections::BTreeMap<String, Option<String>> = command
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|val| val.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        envs.get("PATH").and_then(|v| v.as_deref()),
+        Some("/usr/bin")
+    );
+    assert_eq!(
+        envs.get("OPENCODE_PROFILE").and_then(|v| v.as_deref()),
+        Some("default")
+    );
+    assert!(
+        !envs
+            .keys()
+            .any(|k| codenomad_host_process::is_family_marker_env(k)),
+        "service_start must never forward CODENOMAD_FIXTURE_TREE_* markers: {envs:?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn standalone_state_directory_isolates_remote_backends_from_local_desktop_profile() {
+    let root = fresh_root("standalone-state");
+    let home = root.join("home");
+    let local_data = root.join("local-data");
+    let install_dir = root.join("install");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&local_data).unwrap();
+    fs::create_dir_all(&install_dir).unwrap();
+    let server = install_dir.join(if cfg!(windows) {
+        "codenomad-rs.exe"
+    } else {
+        "codenomad-rs"
+    });
+    fs::write(&server, b"stub-server").unwrap();
+
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("USERPROFILE".into(), home.clone().into_os_string());
+    env.insert("HOME".into(), home.clone().into_os_string());
+    env.insert("LOCALAPPDATA".into(), local_data.clone().into_os_string());
+    env.insert("XDG_DATA_HOME".into(), local_data.clone().into_os_string());
+
+    let local_cfg = LaunchConfig::desktop_with_env(server, &home, &env).unwrap();
+    let local_dir = local_cfg.state_directory().expect("local desktop dir");
+    let remote_a =
+        config::standalone_state_directory_with_env("http://192.168.1.20:3000/", &env).unwrap();
+    let remote_a_norm =
+        config::standalone_state_directory_with_env("HTTP://192.168.1.20:3000", &env).unwrap();
+    let remote_b =
+        config::standalone_state_directory_with_env("http://192.168.1.21:3000/", &env).unwrap();
+
+    assert_eq!(remote_a, remote_a_norm);
+    assert_ne!(remote_a, local_dir);
+    assert_ne!(remote_a, remote_b);
+    assert!(
+        remote_a
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("remote-"))
+    );
+    assert!(remote_a.parent().unwrap().is_dir());
+    assert!(config::standalone_state_directory_with_env("   ", &env).is_none());
 
     let _ = fs::remove_dir_all(&root);
 }

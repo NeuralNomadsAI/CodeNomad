@@ -449,7 +449,7 @@ pub(crate) fn init_startup_handoff() -> bool {
 }
 
 /// True only when this process started with a validated scoped automation relaunch handoff.
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "android"))]
 pub(crate) fn has_valid_relaunch_handoff() -> bool {
     lock_recover(&global().previous_restart).is_some()
 }

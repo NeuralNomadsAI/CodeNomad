@@ -1,4 +1,4 @@
-use super::{MAX_BYTES, native::Files};
+use super::{MAX_BYTES, native::Files, suppress_unbacked_warning_for};
 use std::{fs, path::PathBuf};
 
 struct Root(PathBuf);
@@ -231,4 +231,43 @@ fn pre_rename_staleness_cancels_publication_and_removes_temp_file() {
     );
     // Only state.lock and workspace-file-drafts.json remain; the temporary file is removed.
     assert_eq!(fs::read_dir(root.0.join("rune")).unwrap().count(), 2);
+}
+
+#[test]
+fn dropping_files_unlocks_immediately_even_with_cloned_lock_descriptor() {
+    let root = Root::new();
+    let dir = root.0.join("rune");
+    let first = Files::open(dir.clone()).unwrap();
+    // Simulate a concurrent Unix fork holding a duplicate of the lock descriptor before exec.
+    #[cfg(unix)]
+    let _dup_before_exec = first.clone_lock_for_test();
+    assert!(Files::open(dir.clone()).is_err());
+    drop(first);
+    let reopened = Files::open(dir).expect("Drop must explicitly unlock before closing");
+    assert_eq!(reopened.load().unwrap(), None);
+}
+
+#[test]
+fn unbacked_warning_suppresses_android_trial_headless_and_qualification_only() {
+    assert!(suppress_unbacked_warning_for(true, false, &[], None));
+    assert!(suppress_unbacked_warning_for(false, true, &[], None));
+    assert!(suppress_unbacked_warning_for(
+        false,
+        false,
+        &[],
+        Some("trial-bench")
+    ));
+    assert!(suppress_unbacked_warning_for(
+        false,
+        false,
+        &[String::from("--probe-launcher")],
+        None
+    ));
+    assert!(!suppress_unbacked_warning_for(
+        false,
+        false,
+        &[],
+        Some("stable")
+    ));
+    assert!(!suppress_unbacked_warning_for(false, false, &[], None));
 }

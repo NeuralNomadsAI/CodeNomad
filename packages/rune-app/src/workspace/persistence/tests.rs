@@ -660,3 +660,85 @@ fn web_pagehide_keeps_records_when_session_storage_quota_fails_after_clear() {
     ));
     assert!(disabled_store.items.is_empty());
 }
+
+#[test]
+fn unbacked_native_window_surfaces_save_warning_and_refuses_silent_flush() {
+    let mut state = crate::init();
+    state.screen =
+        crate::Screen::Launcher(Box::new(crate::launcher::Launcher::new(Arc::new(|| {}))));
+    let backend = crate::backend::Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:43210/".into(),
+        workspace: String::new(),
+        session: String::new(),
+        client_id: "attached-window".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    {
+        let launcher = state.screen.launcher_mut().unwrap();
+        launcher.connection = Some(backend);
+        #[cfg(not(target_os = "android"))]
+        launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
+    }
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::connected(&mut state);
+
+    assert_eq!(
+        crate::workspace::status(&state),
+        Some("rune.save_error"),
+        "unbacked native window must warn that tabs and drafts are not saved"
+    );
+    assert!(
+        !state.documents.file_draft_updates_blocked(),
+        "unbacked native window must keep tracking live file drafts for closing recovery"
+    );
+    let ui = state.workspace.as_mut().unwrap();
+    assert!(!ui.can_retry_persistence());
+    let snapshot = ui.snapshot();
+    assert!(
+        !ui.persistence.flush(&snapshot),
+        "flush without a backing store must never report success"
+    );
+    // Retrying does not clear the warning while no backing store exists.
+    ui.persistence.retry();
+    assert_eq!(crate::workspace::status(&state), Some("rune.save_error"));
+}
+
+#[test]
+fn ephemeral_owned_trial_server_does_not_surface_false_save_warning() {
+    let mut state = crate::init();
+    state.screen =
+        crate::Screen::Launcher(Box::new(crate::launcher::Launcher::new(Arc::new(|| {}))));
+    let backend = crate::backend::Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: "http://127.0.0.1:43211/".into(),
+        workspace: String::new(),
+        session: String::new(),
+        client_id: "trial-window".into(),
+        session_directory: None,
+        fresh_mode: false,
+    };
+    {
+        let launcher = state.screen.launcher_mut().unwrap();
+        launcher.connection = Some(backend);
+        // Ephemeral trial host: owned server with no state directory.
+        launcher.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+            crate::platform::ManagedRenewal::Denied
+        }));
+    }
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::connected(&mut state);
+
+    assert_eq!(
+        crate::workspace::status(&state),
+        None,
+        "ephemeral trial host must not raise a false save warning"
+    );
+    let ui = state.workspace.as_mut().unwrap();
+    let snapshot = ui.snapshot();
+    assert!(
+        ui.persistence.flush(&snapshot),
+        "ephemeral trial host still releases workspace records on close"
+    );
+}

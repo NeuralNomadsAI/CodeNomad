@@ -194,7 +194,7 @@ pub(super) fn fenced_response(response: String, expires: Instant, deadline: u64)
     let id = value["id"].as_str().unwrap_or_default();
     native_error(id, "Native request expired before execution")
 }
-pub(super) fn loopback_url(raw: &str) -> bool {
+pub(crate) fn loopback_url(raw: &str) -> bool {
     reqwest::Url::parse(raw).is_ok_and(|url| {
         url.scheme() == "http"
             && url.host_str() == Some("127.0.0.1")

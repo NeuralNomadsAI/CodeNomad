@@ -116,6 +116,45 @@ pub(crate) fn configured_directory() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn suppress_unbacked_warning_for(
+    android: bool,
+    headless: bool,
+    args: &[String],
+    profile: Option<&str>,
+) -> bool {
+    android
+        || headless
+        || profile.is_some_and(|profile| profile.starts_with("trial-"))
+        || args
+            .iter()
+            .any(|arg| crate::platform::launch::is_qualification_arg(arg))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn suppress_unbacked_warning() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Ignore inherited CI `trial-*` profiles during `cargo test` so unit tests can exercise the
+    // unbacked warning deterministically regardless of runner environment variables.
+    let profile = (!cfg!(test))
+        .then(|| crate::platform::setting("CODENOMAD_PROFILE"))
+        .flatten();
+    suppress_unbacked_warning_for(
+        cfg!(target_os = "android"),
+        rune_theme_codenomad::shell::is_headless(),
+        &args,
+        profile.as_deref(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::PathBuf> {
+    if cfg!(any(test, feature = "test-support")) || suppress_unbacked_warning() {
+        return None;
+    }
+    crate::host::standalone_state_directory(backend_base)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::Store;

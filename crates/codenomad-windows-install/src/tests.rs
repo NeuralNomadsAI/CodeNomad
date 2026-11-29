@@ -358,3 +358,77 @@ fn a_copy_started_through_a_junction_is_seen_running() {
     std::fs::remove_dir(&junction).unwrap();
     assert_eq!(seen, [copy.id()]);
 }
+
+#[test]
+fn short_and_long_spellings_and_extended_prefixes_match_for_shortcuts_and_processes() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows::core::PCWSTR;
+
+    let s = Scratch::new();
+    let long_root = s.dir.join("CodeNomad Long Install Folder Name");
+    std::fs::create_dir_all(&long_root).unwrap();
+    let long_exe = long_root.join(EXE);
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    std::fs::copy(system.join("ping.exe"), &long_exe).unwrap();
+
+    // Query the volume's 8.3 short spelling when enabled; always also test `\\?\` prefix and
+    // non-existent child fallback.
+    let wide: Vec<u16> = long_root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), None) };
+    let short_root = if needed > 0 {
+        let mut buf = vec![0u16; needed as usize];
+        let written = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) };
+        assert!(written > 0 && (written as usize) < buf.len());
+        PathBuf::from(std::ffi::OsString::from_wide(&buf[..written as usize]))
+    } else {
+        long_root.clone()
+    };
+
+    let extended_long = PathBuf::from(format!(r"\\?\{}", root::real_plain(&long_root)));
+    assert!(same_path(&short_root, &long_root));
+    assert!(same_path(&extended_long, &short_root));
+    assert!(same_path(
+        &short_root.join("not-created-yet").join(EXE),
+        &long_root.join("not-created-yet").join(EXE)
+    ));
+    assert!(!same_path(
+        &short_root.join("not-created-yet").join(EXE),
+        &long_root.join("other-missing").join(EXE)
+    ));
+
+    // Register through the short path, then take over from a second folder: the shortcut Shell
+    // resolves to the long path must still be recognized as this install's own shortcut.
+    register_in(&s.product, &short_root, &s.links()).unwrap();
+    assert!(same_path(
+        &shortcut::target_of(&s.link()).unwrap(),
+        &short_root.join(EXE)
+    ));
+    let moved = s.dir.join("moved-after-short");
+    std::fs::create_dir_all(&moved).unwrap();
+    std::fs::write(moved.join(EXE), b"").unwrap();
+    register_in(&s.product, &moved, &s.links()).unwrap();
+    assert!(same_path(
+        &shortcut::target_of(&s.link()).unwrap(),
+        &moved.join(EXE)
+    ));
+
+    // A copy launched via the 8.3 short path must still be detected under the long root (and
+    // vice versa).
+    let mut copy = std::process::Command::new(short_root.join(EXE))
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .unwrap();
+    let seen_from_long = running_under(&long_root);
+    let seen_from_short = running_under(&short_root);
+    copy.kill().ok();
+    copy.wait().ok();
+    assert_eq!(seen_from_long, [copy.id()]);
+    assert_eq!(seen_from_short, [copy.id()]);
+}

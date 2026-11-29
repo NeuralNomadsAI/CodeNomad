@@ -522,6 +522,37 @@ impl Http {
         Ok(Self::from_parts(client, prompt, jar))
     }
 
+    /// Extract a loopback session cookie value for local desktop second-window handoff.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn session_cookie(&self, address: &str, name: &str) -> Option<String> {
+        let valid_token = |token: &str| {
+            !token.is_empty()
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        };
+        if !valid_token(name) {
+            return None;
+        }
+        let base = endpoint(address).ok()?;
+        let url = reqwest::Url::parse(&base).ok()?;
+        if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") || url.port().is_none() {
+            return None;
+        }
+        let header = self.6.cookies.cookies(&url)?;
+        let text = header.to_str().ok()?;
+        for pair in text.split(';') {
+            let Some((k, v)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if k.trim() == name {
+                let value = v.trim();
+                return valid_token(value).then(|| value.to_owned());
+            }
+        }
+        None
+    }
+
     /// Return the session cookies stored for `url`'s origin so native child views (e.g. SideCars)
     /// can authenticate against the exact owning CodeNomad server without leaking to other origins.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1565,6 +1596,22 @@ fn session_cookie_helper_validates_tokens_and_formats_uuid_v4() {
         assert!(
             http.cookies_for(&format!("http://127.0.0.1:{other_port}/sidecars/docs/"))
                 .is_empty()
+        );
+        assert_eq!(
+            http.session_cookie(&format!("http://127.0.0.1:{port}/"), "codenomad_session_42")
+                .as_deref(),
+            Some("renewed_cookie_value_1234567890123456789012")
+        );
+        assert_eq!(
+            http.session_cookie(
+                &format!("http://127.0.0.1:{other_port}/"),
+                "codenomad_session_42"
+            ),
+            None
+        );
+        assert_eq!(
+            http.session_cookie("http://example.com:3000/", "codenomad_session_42"),
+            None
         );
         let res = http
             .get(format!("http://127.0.0.1:{port}/api/meta"))

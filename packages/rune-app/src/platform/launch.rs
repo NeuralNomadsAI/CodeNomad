@@ -1,25 +1,138 @@
-//! Windows profile-scoped second-launch coordination for `focusExistingWindowOnSecondLaunch`.
+//! Desktop profile-scoped second-launch coordination for `focusExistingWindowOnSecondLaunch`
+//! and same-profile second-window attachment.
 //!
 //! New launches (without `--new-window`) ask the current owner for their scope whether to focus
-//! its window (`FOCUS <pid>`) or open independently (`OPEN`). Every live desktop window in the
-//! scope—including `--new-window` windows—runs a zero-CPU takeover coordinator after `on_ready`
-//! so a surviving window takes over focus ownership if the primary window closes.
+//! its window (`FOCUS <pid>`), attach to its live local server (`ATTACH ...`), or open
+//! independently (`OPEN`). Desktop-managed launches (`BootPlan::Desktop`) reserve coordinator
+//! ownership strictly to the process holding `DesktopLease`; non-desktop scopes run a takeover
+//! coordinator after `on_ready` so a surviving window can take over focus handling.
 use crate::State;
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "android"))]
+use codenomad_host_process::{AttachState, AttachTarget, SecondLaunch};
+#[cfg(not(target_os = "android"))]
 use std::sync::{
-    Arc,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Default)]
 pub(crate) struct Host {
-    #[cfg(target_os = "windows")]
-    focus_existing: Arc<AtomicBool>,
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "android"))]
     coordinator: Option<codenomad_host_process::LaunchCoordinator>,
+    #[cfg(not(target_os = "android"))]
+    takeover_attempted: bool,
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(not(target_os = "android"))]
+fn pending_attach_slot() -> &'static Mutex<Option<AttachTarget>> {
+    static PENDING: OnceLock<Mutex<Option<AttachTarget>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(not(target_os = "android"))]
+fn owner_attach_slot() -> &'static Arc<Mutex<AttachState>> {
+    static OWNER: OnceLock<Arc<Mutex<AttachState>>> = OnceLock::new();
+    OWNER.get_or_init(|| Arc::new(Mutex::new(AttachState::Inactive)))
+}
+
+#[cfg(not(target_os = "android"))]
+fn owner_focus_slot() -> &'static Arc<AtomicBool> {
+    static FOCUS: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    FOCUS.get_or_init(|| Arc::new(AtomicBool::new(false)))
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_managed_slot() -> &'static AtomicBool {
+    static DESKTOP_MANAGED: OnceLock<AtomicBool> = OnceLock::new();
+    DESKTOP_MANAGED.get_or_init(|| AtomicBool::new(false))
+}
+
+/// Marks this process as governed by `BootPlan::Desktop`. Desktop-managed windows only hold a
+/// `LaunchCoordinator` while owning `DesktopLease` (`claim_desktop_owner`); failed boots,
+/// attached secondary windows, and windows that later disconnect never take over the profile
+/// coordinator.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn mark_desktop_managed() {
+    desktop_managed_slot().store(true, Ordering::Release);
+}
+
+#[cfg(not(target_os = "android"))]
+fn window_handle_slot() -> &'static Mutex<Option<rune::WindowHandle>> {
+    static WINDOW: OnceLock<Mutex<Option<rune::WindowHandle>>> = OnceLock::new();
+    WINDOW.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(not(target_os = "android"))]
+fn owner_coordinator_slot() -> &'static Mutex<Option<codenomad_host_process::LaunchCoordinator>> {
+    static COORD: OnceLock<Mutex<Option<codenomad_host_process::LaunchCoordinator>>> =
+        OnceLock::new();
+    COORD.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(not(target_os = "android"))]
+fn focus_registered_window() {
+    let window = window_handle_slot()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone());
+    if let Some(window) = window {
+        window.open();
+        window.focus();
+    }
+}
+
+/// Immediately claims the scope coordinator as `Booting` when this process acquires `DesktopLease`,
+/// preventing concurrent second launches from stealing coordinator ownership with `Inactive`.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn claim_desktop_owner(scope_id: Option<&str>) {
+    set_owner_attach(AttachState::Booting);
+    if cfg!(any(test, feature = "test-support")) {
+        return;
+    }
+    let Some(scope_id) = scope_id else {
+        return;
+    };
+    if let Ok(mut slot) = owner_coordinator_slot().lock()
+        && slot.is_none()
+    {
+        *slot = codenomad_host_process::LaunchCoordinator::start_with_attach(
+            scope_id,
+            Arc::clone(owner_focus_slot()),
+            Arc::clone(owner_attach_slot()),
+            focus_registered_window,
+        );
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn release_desktop_owner() {
+    set_owner_attach(AttachState::Inactive);
+    if let Ok(mut slot) = owner_coordinator_slot().lock() {
+        *slot = None;
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn set_owner_attach(state: AttachState) {
+    if let Ok(mut slot) = owner_attach_slot().lock() {
+        *slot = state;
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn take_pending_attach() -> Option<AttachTarget> {
+    pending_attach_slot().lock().ok()?.take()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn current_attach_scope() -> Option<String> {
+    if cfg!(any(test, feature = "test-support")) {
+        return None;
+    }
+    current_scope_id(true)
+}
+
+#[cfg(any(not(target_os = "android"), test))]
 fn fnv1a_128(fields: &[(&str, &str)]) -> u128 {
     let mut hash = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d_u128;
     const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
@@ -41,7 +154,7 @@ fn fnv1a_128(fields: &[(&str, &str)]) -> u128 {
 }
 
 /// Pure lexical Windows-style path normalization (never depends on filesystem existence).
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 fn normalize_lexical_path(raw: &str) -> String {
     let trimmed = raw.trim().replace('\\', "/");
     let (unc, body) = if trimmed
@@ -85,7 +198,7 @@ fn normalize_lexical_path(raw: &str) -> String {
     out.to_ascii_lowercase()
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 fn normalize_backend_token(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
     if let Some((scheme, rest)) = trimmed.split_once("://") {
@@ -103,16 +216,19 @@ fn normalize_backend_token(raw: &str) -> String {
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
-fn is_qualification_arg(arg: &str) -> bool {
+pub(crate) fn is_qualification_arg(arg: &str) -> bool {
     arg == "--test-support-info"
         || arg == "--scene"
         || arg.starts_with("--scene=")
+        || arg == "--snap"
+        || arg.starts_with("--snap=")
+        || arg == "--tree"
+        || arg.starts_with("--tree=")
         || arg.starts_with("--probe-")
         || arg.starts_with("--gallery-")
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 fn is_drive_relative(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     bytes.len() >= 2
@@ -121,7 +237,7 @@ fn is_drive_relative(raw: &str) -> bool {
         && !matches!(bytes.get(2), Some(b'/' | b'\\'))
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 fn is_absolute_lexical(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     let drive = bytes.len() >= 3
@@ -136,7 +252,7 @@ fn is_absolute_lexical(raw: &str) -> bool {
 /// Normalizes `CLI_CONFIG` using the same directory/`config.json` -> `config.yaml` and default-path
 /// collapse rules as `host::config::resolve_desktop_config_path`, returning `None` when a relative
 /// or tilde path cannot be anchored lexically.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 fn normalize_cli_config(raw: &str, cwd: Option<&str>, home: Option<&str>) -> Option<String> {
     let value = raw.trim();
     if value.is_empty() {
@@ -187,7 +303,7 @@ fn normalize_cli_config(raw: &str, cwd: Option<&str>, home: Option<&str>) -> Opt
     Some(normalized)
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 #[derive(Default)]
 struct ScopeInputs<'a> {
     args: &'a [String],
@@ -208,7 +324,7 @@ struct ScopeInputs<'a> {
 /// Resolves the collision-free scope identifier for launch coordination.
 /// `allow_new_window` is `false` for pre-launch handoff (`--new-window` bypasses focusing an
 /// existing window) and `true` for window ownership so surviving `--new-window` windows take over.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
 fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
     if input.headless || input.disabled || input.direct_scoped {
         return None;
@@ -278,7 +394,7 @@ fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
     Some(format!("s{digest:032x}"))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "android"))]
 fn current_scope_id(allow_new_window: bool) -> Option<String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let direct_scoped = ["RUNE_BACKEND", "RUNE_WORKSPACE", "RUNE_SESSION"]
@@ -318,74 +434,141 @@ fn current_scope_id(allow_new_window: bool) -> Option<String> {
     })
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "android"), test))]
+fn is_attached_secondary_window(s: &State) -> bool {
+    s.screen
+        .launcher()
+        .is_some_and(|l| l.local_connection() && !l.has_owned_server())
+}
+
+#[cfg(any(not(target_os = "android"), test))]
 pub(crate) fn should_focus_existing(s: &State) -> bool {
-    crate::platform::wake_lock::is_local_window(s)
+    !is_attached_secondary_window(s)
+        && crate::platform::wake_lock::is_local_window(s)
         && crate::settings::focus_existing_window_on_second_launch(s)
 }
 
-/// Checks whether a running instance for this scope wants to take focus for this launch.
-/// Returns `false` when an existing window accepted focus and this process should exit.
+/// Checks whether a running instance for this scope wants to take focus or hand off its local
+/// server endpoint for a new window. Returns `false` only when an existing window accepted focus.
 pub(crate) fn enter() -> bool {
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "android"))]
     {
         if cfg!(any(test, feature = "test-support"))
             || crate::platform::automation::has_valid_relaunch_handoff()
         {
             return true;
         }
-        let Some(scope_id) = current_scope_id(false) else {
-            return true;
-        };
-        !codenomad_host_process::LaunchCoordinator::try_focus_existing(&scope_id)
+        if let Some(scope_id) = current_scope_id(false) {
+            return match codenomad_host_process::LaunchCoordinator::try_enter(&scope_id, true) {
+                SecondLaunch::FocusedExisting => false,
+                SecondLaunch::Attach(target) => {
+                    if let Ok(mut slot) = pending_attach_slot().lock() {
+                        *slot = Some(target);
+                    }
+                    true
+                }
+                SecondLaunch::Proceed => true,
+            };
+        }
+        if std::env::args().skip(1).any(|arg| arg == "--new-window")
+            && let Some(scope_id) = current_scope_id(true)
+            && let SecondLaunch::Attach(target) =
+                codenomad_host_process::LaunchCoordinator::try_enter(&scope_id, false)
+        {
+            if let Ok(mut slot) = pending_attach_slot().lock() {
+                *slot = Some(target);
+            }
+        }
+        true
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
     {
         true
     }
 }
 
-/// Registers this live window as an owner/takeover candidate once its native window is ready.
-#[cfg(target_os = "windows")]
+#[cfg(any(not(target_os = "android"), test))]
+fn eligible_for_takeover_coordinator(s: &State, desktop_managed: bool) -> bool {
+    if desktop_managed || is_attached_secondary_window(s) {
+        return false;
+    }
+    !s.screen
+        .launcher()
+        .is_some_and(crate::launcher::Launcher::booting)
+}
+
+#[cfg(not(target_os = "android"))]
+fn ensure_takeover_coordinator(s: &mut State) {
+    if cfg!(any(test, feature = "test-support"))
+        || s.launch.coordinator.is_some()
+        || s.launch.takeover_attempted
+    {
+        return;
+    }
+    if owner_coordinator_slot()
+        .lock()
+        .is_ok_and(|slot| slot.is_some())
+    {
+        return;
+    }
+    // Never register in desktop-managed scopes (reserved strictly to the DesktopLease owner via
+    // `claim_desktop_owner`), while booting, or on an attached secondary window.
+    let desktop_managed = desktop_managed_slot().load(Ordering::Acquire);
+    if !eligible_for_takeover_coordinator(s, desktop_managed) {
+        return;
+    }
+    if window_handle_slot().lock().is_ok_and(|slot| slot.is_none()) {
+        return;
+    }
+    s.launch.takeover_attempted = true;
+    let Some(scope_id) = current_scope_id(true) else {
+        return;
+    };
+    s.launch.coordinator = codenomad_host_process::LaunchCoordinator::start_with_attach(
+        &scope_id,
+        Arc::clone(owner_focus_slot()),
+        Arc::clone(owner_attach_slot()),
+        focus_registered_window,
+    );
+}
+
+/// Registers this live window for focus delivery and starts a takeover coordinator once boot settles.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn attach(s: &mut State, window: rune::WindowHandle) {
     if cfg!(any(test, feature = "test-support")) {
         return;
     }
-    let Some(scope_id) = current_scope_id(true) else {
-        return;
-    };
-    s.launch
-        .focus_existing
-        .store(should_focus_existing(s), Ordering::Release);
-    s.launch.coordinator = codenomad_host_process::LaunchCoordinator::start(
-        &scope_id,
-        Arc::clone(&s.launch.focus_existing),
-        move || {
-            window.open();
-            window.focus();
-        },
-    );
+    if let Ok(mut slot) = window_handle_slot().lock() {
+        *slot = Some(window);
+    }
+    owner_focus_slot().store(should_focus_existing(s), Ordering::Release);
+    ensure_takeover_coordinator(s);
 }
 
 pub(crate) fn sync(s: &mut State) {
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "android"))]
     {
         let focus = should_focus_existing(s);
-        s.launch.focus_existing.store(focus, Ordering::Release);
+        owner_focus_slot().store(focus, Ordering::Release);
+        ensure_takeover_coordinator(s);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
     {
         let _ = &s.launch;
     }
 }
 
 pub(crate) fn release(s: &mut State) {
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "android"))]
     {
-        s.launch.focus_existing.store(false, Ordering::Release);
+        owner_focus_slot().store(false, Ordering::Release);
+        if let Ok(mut slot) = window_handle_slot().lock() {
+            *slot = None;
+        }
+        release_desktop_owner();
         s.launch.coordinator = None;
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
     {
         let _ = &s.launch;
     }
@@ -588,6 +771,38 @@ mod tests {
             json!({"focusExistingWindowOnSecondLaunch": false}),
         );
         assert!(!should_focus_existing(&s));
+
+        // An attached M1 secondary window must never claim focus or coordinator takeover.
+        #[cfg(not(target_os = "android"))]
+        {
+            s.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::new(
+                std::sync::Arc::new(|| {}),
+            )));
+            if let Some(launcher) = s.screen.launcher_mut() {
+                launcher.set_fixture_host(crate::platform::LocalHost::attached(None));
+            }
+            crate::settings::fixture_config(
+                &mut s,
+                "http://127.0.0.1:9898/",
+                json!({"focusExistingWindowOnSecondLaunch": true}),
+            );
+            assert!(!should_focus_existing(&s));
+            assert!(!eligible_for_takeover_coordinator(&s, false));
+            assert!(!eligible_for_takeover_coordinator(&s, true));
+        }
+
+        // Desktop-managed windows without an owned server (failed boot or switched to remote)
+        // must never hijack the desktop profile coordinator, whereas settled non-desktop windows may.
+        let mut unowned = crate::init();
+        assert!(!eligible_for_takeover_coordinator(&unowned, true));
+        assert!(eligible_for_takeover_coordinator(&unowned, false));
+        crate::settings::fixture_config(
+            &mut unowned,
+            "https://remote.example.com:9898/",
+            json!({"focusExistingWindowOnSecondLaunch": true}),
+        );
+        assert!(!eligible_for_takeover_coordinator(&unowned, true));
+        assert!(eligible_for_takeover_coordinator(&unowned, false));
     }
 
     #[test]

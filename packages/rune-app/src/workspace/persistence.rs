@@ -29,6 +29,7 @@ pub(super) struct Persistence {
     pub mutating: bool,
     pub read_error: bool,
     pub write_error: bool,
+    pub unbacked: bool,
     pub file_draft_error: bool,
     pub file_draft_read_error: bool,
     pub partial: bool,
@@ -69,6 +70,7 @@ impl Persistence {
             mutating: false,
             read_error: false,
             write_error: false,
+            unbacked: false,
             file_draft_error: false,
             file_draft_read_error: false,
             partial: false,
@@ -117,6 +119,8 @@ impl Persistence {
         {
             self.layout_dir = Some(directory.clone());
         }
+        self.unbacked = false;
+        self.write_error = false;
         #[cfg(target_arch = "wasm32")]
         let _ = directory;
         let (out, input) = bounded(1);
@@ -341,11 +345,27 @@ impl Persistence {
             self.start_save(snapshot, wake);
         }
     }
+    pub fn can_retry(&self) -> bool {
+        !self.unbacked
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn mark_unbacked(&mut self, documents: &Documents) {
+        if self.store.is_some() || self.loading || self.read_error {
+            return;
+        }
+        self.unbacked = true;
+        self.write_error = true;
+        // Unbacked windows have no disk drafts to protect, so keep tracking live file edits
+        // for closing recovery while surfacing save unavailability honestly.
+        documents.block_file_draft_updates(false);
+    }
     pub fn retry(&mut self) {
         if self.store.is_none() {
             self.read_error = false;
         }
-        self.write_error = false;
+        if !self.unbacked {
+            self.write_error = false;
+        }
         self.due = 0.0;
         self.attempted_file_drafts = self.saved_file_drafts;
         #[cfg(not(target_arch = "wasm32"))]
@@ -717,6 +737,10 @@ impl Persistence {
             return true;
         }
         let Some(store) = &self.store else {
+            if self.unbacked {
+                self.write_error = true;
+                return false;
+            }
             return true;
         };
         let Ok((bytes, partial)) = encode_for_save(snapshot) else {
@@ -865,6 +889,9 @@ impl Persistence {
                 }
             }
             let Some(store) = self.store.clone() else {
+                if self.unbacked && current > self.saved_file_drafts {
+                    self.file_draft_error = true;
+                }
                 return;
             };
             if self.file_draft_read_error

@@ -7,7 +7,9 @@ mod service_start;
 use codenomad_client::backend::Backend;
 use codenomad_host_process::OwnedProcess;
 pub use config::LaunchConfig;
-pub(crate) use config::{discover_sibling_server, profile_name};
+pub(crate) use config::{discover_sibling_server, profile_name, standalone_state_directory};
+#[cfg(not(target_os = "android"))]
+pub(crate) use protocol::loopback_url;
 use std::{
     io::{self, BufReader, Write},
     sync::{
@@ -84,10 +86,19 @@ pub struct StopReport {
 }
 impl Controller {
     pub fn launch(&self, config: LaunchConfig) -> io::Result<ChildHost> {
+        self.launch_with_lease_hook(config, || {})
+    }
+
+    pub(crate) fn launch_with_lease_hook(
+        &self,
+        config: LaunchConfig,
+        on_lease: impl FnOnce(),
+    ) -> io::Result<ChildHost> {
         let lease = match persistent::acquire(&config)? {
             Some(lease) => Some(HostLease::Persistent(lease)),
             None => lease::acquire(&config)?.map(HostLease::Desktop),
         };
+        on_lease();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         ChildHost::start(config, self.generation.clone(), generation, lease)
     }
@@ -293,6 +304,10 @@ impl ChildHost {
     }
     pub fn url(&self) -> &str {
         &self.url
+    }
+    #[cfg(not(target_os = "android"))]
+    pub fn cookie_name(&self) -> &str {
+        &self.cookie
     }
     pub fn connect(&mut self) -> io::Result<Backend> {
         if !self.current() || self.process.try_wait()?.is_some() {

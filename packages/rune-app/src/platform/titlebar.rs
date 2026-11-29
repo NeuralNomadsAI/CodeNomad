@@ -46,6 +46,12 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             crate::platform::automation::on_ready();
             let window = window.clone();
             handle.update(move |s, _| {
+                #[cfg(not(target_os = "android"))]
+                {
+                    crate::preview::attach_window(s, window.clone());
+                    crate::platform::launch::attach(s, window);
+                }
+                #[cfg(target_os = "android")]
                 crate::preview::attach_window(s, window);
             });
         })

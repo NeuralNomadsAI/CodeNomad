@@ -681,7 +681,7 @@ pub(crate) fn keep_computer_awake(s: &State) -> bool {
         == Some(true)
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(all(not(target_arch = "wasm32"), not(target_os = "android")), test))]
 pub(crate) fn focus_existing_window_on_second_launch(s: &State) -> bool {
     s.settings
         .shared

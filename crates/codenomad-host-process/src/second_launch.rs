@@ -13,15 +13,121 @@
 //!   and exits only after the owner invokes `on_focus()` and replies `DONE\n`.
 //! - When the owning window closes or crashes, any surviving window for the same scope acquires
 //!   the mutex (`WAIT_OBJECT_0` / `WAIT_ABANDONED_0`) and takes over serving.
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+#[cfg(all(unix, not(target_os = "android")))]
+#[path = "second_launch_unix.rs"]
+mod unix_launch;
+
+/// Authenticated loopback endpoint handed over a user-private local channel to a second window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachTarget {
+    pub url: String,
+    pub cookie_name: String,
+    pub session_id: String,
+}
+
+impl AttachTarget {
+    pub fn is_valid(&self) -> bool {
+        let valid_url = self.url.len() <= 128
+            && self.url.starts_with("http://127.0.0.1:")
+            && self
+                .url
+                .bytes()
+                .all(|b| !b.is_ascii_control() && !b.is_ascii_whitespace());
+        if !valid_url {
+            return false;
+        }
+        let valid_token = |token: &str| {
+            !token.is_empty()
+                && token.len() <= 128
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        };
+        (self.cookie_name.is_empty() && self.session_id.is_empty())
+            || (valid_token(&self.cookie_name) && valid_token(&self.session_id))
+    }
+}
+
+/// Live local-server state published by the primary desktop window for same-profile launches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AttachState {
+    #[default]
+    Inactive,
+    Booting,
+    Ready(AttachTarget),
+}
+
+/// Pre-launch coordination result for a new desktop process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SecondLaunch {
+    Proceed,
+    FocusedExisting,
+    Attach(AttachTarget),
+}
+
+/// Result of querying the profile owner for an already-running local server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachProbe {
+    Ready(AttachTarget),
+    Wait,
+    None,
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "android"))))]
+fn format_attach_line(state: &AttachState) -> String {
+    match state {
+        AttachState::Ready(target) if target.is_valid() => {
+            format!(
+                "ATTACH {}\t{}\t{}\n",
+                target.url, target.cookie_name, target.session_id
+            )
+        }
+        AttachState::Booting => "WAIT\n".to_owned(),
+        AttachState::Inactive | AttachState::Ready(_) => "OPEN\n".to_owned(),
+    }
+}
+
+#[cfg(any(windows, all(unix, not(target_os = "android"))))]
+fn parse_attach_response(text: &str) -> AttachProbe {
+    if text.starts_with("WAIT\n") {
+        return AttachProbe::Wait;
+    }
+    let Some(rest) = text.strip_prefix("ATTACH ") else {
+        return AttachProbe::None;
+    };
+    let Some(line) = rest.lines().next() else {
+        return AttachProbe::None;
+    };
+    let mut parts = line.split('\t');
+    let (Some(url), Some(cookie_name), Some(session_id), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return AttachProbe::None;
+    };
+    let target = AttachTarget {
+        url: url.to_owned(),
+        cookie_name: cookie_name.to_owned(),
+        session_id: session_id.to_owned(),
+    };
+    if target.is_valid() {
+        AttachProbe::Ready(target)
+    } else {
+        AttachProbe::None
+    }
+}
 
 #[cfg(windows)]
 mod win {
+    use super::{
+        AttachProbe, AttachState, SecondLaunch, format_attach_line, parse_attach_response,
+    };
     use std::{
         cell::UnsafeCell,
         mem::{size_of, size_of_val, zeroed},
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
         thread::{self, JoinHandle},
@@ -435,8 +541,8 @@ mod win {
                             | PIPE_WAIT
                             | PIPE_REJECT_REMOTE_CLIENTS,
                         1,
-                        64,
-                        64,
+                        512,
+                        512,
                         IO_TIMEOUT.as_millis() as u32,
                         sa,
                     )
@@ -464,6 +570,7 @@ mod win {
         pipe: HANDLE,
         stop_event: HANDLE,
         focus_existing: &AtomicBool,
+        attach_state: &Mutex<AttachState>,
         on_focus: &dyn Fn(),
     ) {
         let mut client_pid = 0u32;
@@ -477,12 +584,21 @@ mod win {
         let Some(n) = read_overlapped(pipe, &mut req, Some(stop_event), IO_TIMEOUT) else {
             return;
         };
-        if !req[..n].starts_with(b"ASK\n") {
+        let want_attach_only = if req[..n].starts_with(b"ASK\n") {
+            false
+        } else if req[..n].starts_with(b"ATTACH\n") {
+            true
+        } else {
             return;
-        }
-        if !focus_existing.load(Ordering::Acquire) {
-            if write_overlapped(pipe, b"OPEN\n", Some(stop_event), IO_TIMEOUT) {
-                // Bounded wait for client close so OPEN\n is read before DisconnectNamedPipe.
+        };
+        if want_attach_only || !focus_existing.load(Ordering::Acquire) {
+            let state = attach_state
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or(AttachState::Inactive);
+            let reply = format_attach_line(&state);
+            if write_overlapped(pipe, reply.as_bytes(), Some(stop_event), IO_TIMEOUT) {
+                // Bounded wait for client close so reply is read before DisconnectNamedPipe.
                 let mut eof = [0u8; 4];
                 let _ = read_overlapped(pipe, &mut eof, Some(stop_event), IO_TIMEOUT);
             }
@@ -510,10 +626,8 @@ mod win {
         }
     }
 
-    pub fn try_focus_existing(scope_id: &str) -> bool {
-        let Some((_, pipe_name)) = object_names(scope_id) else {
-            return false;
-        };
+    fn connect_owner_pipe(scope_id: &str) -> Option<(OwnedHandle, u32)> {
+        let (_, pipe_name) = object_names(scope_id)?;
         let deadline = Instant::now() + CONNECT_DEADLINE;
         let pipe = loop {
             // SAFETY: `pipe_name` is NUL-terminated; SQOS_IDENTIFICATION prevents impersonation.
@@ -534,11 +648,9 @@ mod win {
             // SAFETY: Reads last Win32 error; OwnedHandle::new did not clobber it.
             let err = unsafe { GetLastError() };
             if err == ERROR_FILE_NOT_FOUND || err != ERROR_PIPE_BUSY {
-                return false;
+                return None;
             }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
+            let remaining = deadline.checked_duration_since(Instant::now())?;
             let wait_ms = remaining.as_millis().clamp(1, 200) as u32;
             // SAFETY: `pipe_name` is NUL-terminated.
             unsafe {
@@ -550,42 +662,79 @@ mod win {
         if unsafe { GetNamedPipeServerProcessId(pipe.raw(), &mut server_pid) } == 0
             || !peer_matches_current_user(server_pid)
         {
-            return false;
+            return None;
         }
-        if !write_overlapped(pipe.raw(), b"ASK\n", None, IO_TIMEOUT) {
-            return false;
+        Some((pipe, server_pid))
+    }
+
+    pub fn query_attach(scope_id: &str) -> AttachProbe {
+        let Some((pipe, _)) = connect_owner_pipe(scope_id) else {
+            return AttachProbe::None;
+        };
+        if !write_overlapped(pipe.raw(), b"ATTACH\n", None, IO_TIMEOUT) {
+            return AttachProbe::None;
         }
-        let mut buf = [0u8; 64];
+        let mut buf = [0u8; 512];
         let Some(n) = read_overlapped(pipe.raw(), &mut buf, None, IO_TIMEOUT) else {
-            return false;
+            return AttachProbe::None;
         };
         let Ok(text) = std::str::from_utf8(&buf[..n]) else {
-            return false;
+            return AttachProbe::None;
         };
-        let Some(rest) = text.strip_prefix("FOCUS ") else {
-            return false;
-        };
-        let Some(pid_text) = rest.lines().next() else {
-            return false;
-        };
-        let Ok(announced_pid) = pid_text.trim().parse::<u32>() else {
-            return false;
-        };
-        if announced_pid != server_pid {
-            return false;
+        parse_attach_response(text)
+    }
+
+    pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
+        if !allow_focus {
+            return match query_attach(scope_id) {
+                AttachProbe::Ready(target) => SecondLaunch::Attach(target),
+                AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
+            };
         }
-        // SAFETY: Grants foreground rights strictly to the kernel-verified pipe server PID.
-        unsafe {
-            let _ = AllowSetForegroundWindow(server_pid);
-        }
-        if !write_overlapped(pipe.raw(), b"OK\n", None, IO_TIMEOUT) {
-            return false;
-        }
-        let mut done = [0u8; 16];
-        let Some(done_len) = read_overlapped(pipe.raw(), &mut done, None, IO_TIMEOUT) else {
-            return false;
+        let Some((pipe, server_pid)) = connect_owner_pipe(scope_id) else {
+            return SecondLaunch::Proceed;
         };
-        done[..done_len].starts_with(b"DONE\n")
+        if !write_overlapped(pipe.raw(), b"ASK\n", None, IO_TIMEOUT) {
+            return SecondLaunch::Proceed;
+        }
+        let mut buf = [0u8; 512];
+        let Some(n) = read_overlapped(pipe.raw(), &mut buf, None, IO_TIMEOUT) else {
+            return SecondLaunch::Proceed;
+        };
+        let Ok(text) = std::str::from_utf8(&buf[..n]) else {
+            return SecondLaunch::Proceed;
+        };
+        if let Some(rest) = text.strip_prefix("FOCUS ") {
+            let Some(pid_text) = rest.lines().next() else {
+                return SecondLaunch::Proceed;
+            };
+            let Ok(announced_pid) = pid_text.trim().parse::<u32>() else {
+                return SecondLaunch::Proceed;
+            };
+            if announced_pid != server_pid {
+                return SecondLaunch::Proceed;
+            }
+            // SAFETY: Grants foreground rights strictly to the kernel-verified pipe server PID.
+            unsafe {
+                let _ = AllowSetForegroundWindow(server_pid);
+            }
+            if !write_overlapped(pipe.raw(), b"OK\n", None, IO_TIMEOUT) {
+                return SecondLaunch::Proceed;
+            }
+            let mut done = [0u8; 16];
+            let Some(done_len) = read_overlapped(pipe.raw(), &mut done, None, IO_TIMEOUT) else {
+                return SecondLaunch::Proceed;
+            };
+            return if done[..done_len].starts_with(b"DONE\n") {
+                SecondLaunch::FocusedExisting
+            } else {
+                SecondLaunch::Proceed
+            };
+        }
+        match parse_attach_response(text) {
+            AttachProbe::Ready(target) => SecondLaunch::Attach(target),
+            AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
+        }
     }
 
     #[cfg(test)]
@@ -610,6 +759,7 @@ mod win {
         pub fn start(
             scope_id: &str,
             focus_existing: Arc<AtomicBool>,
+            attach_state: Arc<Mutex<AttachState>>,
             on_focus: impl Fn() + Send + 'static,
         ) -> Option<Self> {
             let stop = Arc::new(create_event(true)?);
@@ -651,6 +801,7 @@ mod win {
                                     pipe.raw(),
                                     worker_stop.raw(),
                                     &focus_existing,
+                                    &attach_state,
                                     &on_focus,
                                 );
                                 // SAFETY: Disconnect completed client before accepting the next one.
@@ -685,19 +836,48 @@ mod win {
 pub struct LaunchCoordinator {
     #[cfg(windows)]
     _inner: win::Coordinator,
+    #[cfg(all(unix, not(target_os = "android")))]
+    _inner: unix_launch::Coordinator,
 }
 
 impl LaunchCoordinator {
-    pub fn try_focus_existing(scope_id: &str) -> bool {
+    pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
         #[cfg(windows)]
         {
-            win::try_focus_existing(scope_id)
+            win::try_enter(scope_id, allow_focus)
         }
-        #[cfg(not(windows))]
+        #[cfg(all(unix, not(target_os = "android")))]
+        {
+            unix_launch::try_enter(scope_id, allow_focus)
+        }
+        #[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
+        {
+            let _ = (scope_id, allow_focus);
+            SecondLaunch::Proceed
+        }
+    }
+
+    pub fn query_attach(scope_id: &str) -> AttachProbe {
+        #[cfg(windows)]
+        {
+            win::query_attach(scope_id)
+        }
+        #[cfg(all(unix, not(target_os = "android")))]
+        {
+            unix_launch::query_attach(scope_id)
+        }
+        #[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
         {
             let _ = scope_id;
-            false
+            AttachProbe::None
         }
+    }
+
+    pub fn try_focus_existing(scope_id: &str) -> bool {
+        matches!(
+            Self::try_enter(scope_id, true),
+            SecondLaunch::FocusedExisting
+        )
     }
 
     pub fn start(
@@ -705,20 +885,39 @@ impl LaunchCoordinator {
         focus_existing: Arc<AtomicBool>,
         on_focus: impl Fn() + Send + 'static,
     ) -> Option<Self> {
+        Self::start_with_attach(
+            scope_id,
+            focus_existing,
+            Arc::new(Mutex::new(AttachState::Inactive)),
+            on_focus,
+        )
+    }
+
+    pub fn start_with_attach(
+        scope_id: &str,
+        focus_existing: Arc<AtomicBool>,
+        attach_state: Arc<Mutex<AttachState>>,
+        on_focus: impl Fn() + Send + 'static,
+    ) -> Option<Self> {
         #[cfg(windows)]
         {
-            win::Coordinator::start(scope_id, focus_existing, on_focus)
+            win::Coordinator::start(scope_id, focus_existing, attach_state, on_focus)
                 .map(|_inner| Self { _inner })
         }
-        #[cfg(not(windows))]
+        #[cfg(all(unix, not(target_os = "android")))]
         {
-            let _ = (scope_id, focus_existing, on_focus);
+            unix_launch::Coordinator::start(scope_id, focus_existing, attach_state, on_focus)
+                .map(|_inner| Self { _inner })
+        }
+        #[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
+        {
+            let _ = (scope_id, focus_existing, attach_state, on_focus);
             None
         }
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, all(unix, not(target_os = "android")))))]
 mod tests {
     use super::*;
     use std::{
@@ -734,12 +933,21 @@ mod tests {
         format!("test-{tag}-{}-{nanos}", std::process::id())
     }
 
-    fn wait_for_pipe(scope: &str) {
+    fn wait_for_owner(scope: &str) {
         let deadline = Instant::now() + Duration::from_secs(2);
-        while !win::pipe_ready(scope) {
+        while {
+            #[cfg(windows)]
+            {
+                !win::pipe_ready(scope)
+            }
+            #[cfg(all(unix, not(target_os = "android")))]
+            {
+                !unix_launch::socket_ready(scope)
+            }
+        } {
             assert!(
                 Instant::now() < deadline,
-                "owner pipe did not become ready in time"
+                "owner endpoint did not become ready in time"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -749,6 +957,7 @@ mod tests {
     fn no_running_owner_returns_false_immediately() {
         let scope = unique_scope("empty");
         assert!(!LaunchCoordinator::try_focus_existing(&scope));
+        assert_eq!(LaunchCoordinator::query_attach(&scope), AttachProbe::None);
     }
 
     #[test]
@@ -762,7 +971,7 @@ mod tests {
         })
         .expect("primary coordinator must start");
 
-        wait_for_pipe(&scope);
+        wait_for_owner(&scope);
 
         // Default false: second launch receives OPEN and does not focus A.
         assert!(!LaunchCoordinator::try_focus_existing(&scope));
@@ -806,5 +1015,81 @@ mod tests {
         // After B closes too, no owner remains.
         drop(owner_b);
         assert!(!LaunchCoordinator::try_focus_existing(&scope));
+    }
+
+    #[test]
+    fn second_launch_attaches_to_owner_when_focus_disabled_or_new_window_requested() {
+        let scope = unique_scope("attach");
+        let focus = Arc::new(AtomicBool::new(false));
+        let attach = Arc::new(Mutex::new(AttachState::Booting));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_cb = Arc::clone(&hits);
+        let owner = LaunchCoordinator::start_with_attach(
+            &scope,
+            Arc::clone(&focus),
+            Arc::clone(&attach),
+            move || {
+                hits_cb.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .expect("coordinator must start");
+
+        wait_for_owner(&scope);
+
+        // While booting, query_attach reports Wait so second launches can retry cleanly.
+        assert_eq!(LaunchCoordinator::query_attach(&scope), AttachProbe::Wait);
+        assert_eq!(
+            LaunchCoordinator::try_enter(&scope, true),
+            SecondLaunch::Proceed
+        );
+
+        let target = AttachTarget {
+            url: "http://127.0.0.1:43210/".to_owned(),
+            cookie_name: "codenomad_session_42".to_owned(),
+            session_id: "sess_token_1234567890".to_owned(),
+        };
+        *attach.lock().unwrap() = AttachState::Ready(target.clone());
+
+        // With focus_existing=false (default), normal second launch attaches without focusing.
+        assert_eq!(
+            LaunchCoordinator::try_enter(&scope, true),
+            SecondLaunch::Attach(target.clone())
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        // With focus_existing=true, allow_focus=false (--new-window) still attaches without focus.
+        focus.store(true, Ordering::Release);
+        assert_eq!(
+            LaunchCoordinator::try_enter(&scope, false),
+            SecondLaunch::Attach(target.clone())
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        // With focus_existing=true and allow_focus=true, owner focuses instead of attaching.
+        assert_eq!(
+            LaunchCoordinator::try_enter(&scope, true),
+            SecondLaunch::FocusedExisting
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Non-loopback or malformed targets are never published or parsed.
+        assert!(
+            !AttachTarget {
+                url: "http://example.com:3000/".into(),
+                cookie_name: "c".into(),
+                session_id: "s".into(),
+            }
+            .is_valid()
+        );
+        assert!(
+            !AttachTarget {
+                url: "http://127.0.0.1:3000/".into(),
+                cookie_name: "bad;name".into(),
+                session_id: "s".into(),
+            }
+            .is_valid()
+        );
+
+        drop(owner);
     }
 }
