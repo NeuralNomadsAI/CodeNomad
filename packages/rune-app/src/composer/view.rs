@@ -10,7 +10,7 @@ use rune_theme_codenomad::{
     composer::{self as theme_composer, Selector},
     form_controls,
     git_panel::{self, ButtonLook},
-    kit, layout, shell,
+    kit, layout,
     timeline::{icons as timeline_icons, search as timeline_search},
     workspace_tree::{self, icons as tree_icons},
 };
@@ -110,7 +110,7 @@ pub(super) fn active_variant_index(
 
 pub(super) fn thinking_can_open(s: &State) -> bool {
     !s.composer.shell_mode
-        && s.phase == Phase::Ready
+        && matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
 }
 
@@ -331,8 +331,7 @@ pub fn view(
             super::selectors::prefix_from_template(locale, "thinkingSelector.label", "variant");
         let thinking_help =
             crate::settings::with_shortcut_label(s, &thinking_full, "focus-variant");
-        let thinking_disabled =
-            agent.model_locked() || s.phase != Phase::Ready || s.composer.shell_mode;
+        let thinking_disabled = !thinking_can_open(s);
         let thinking_open =
             s.composer.thinking_picker.is_some() && !thinking_disabled && !agent.picker;
         let key_scope = scope.clone();
@@ -382,32 +381,6 @@ pub fn view(
             t("sessionList.loadError.retry"),
             s.screen.launcher().is_some_and(|launcher| launcher.pending),
             screen::action_tx(&scope, |s, _| crate::launcher::placement::retry(s)),
-        ));
-        has_context = true;
-    }
-    if retry || (s.history_error && s.phase != Phase::Failed) {
-        if has_context {
-            context = context.child(theme_composer::context_divider());
-        }
-        context = context.child(shell::older_button(
-            t(if s.paging {
-                "rune.loading"
-            } else if s.history_error {
-                "sessionList.loadError.retry"
-            } else {
-                "rune.older"
-            }),
-            s.paging
-                || s.phase == Phase::Failed
-                || !retry && (s.phase.reconnecting() || s.stream_offline),
-            screen::action_tx(
-                &scope,
-                if retry {
-                    crate::chat::reader::retry
-                } else {
-                    crate::request_older
-                },
-            ),
         ));
         has_context = true;
     }
@@ -492,7 +465,26 @@ pub fn view(
         send_disabled,
         screen::action_tx(&scope, super::actions::send_button),
     );
-    let voice_button = Some(super::speech::button(s));
+    let voice_button = super::speech::show_footer_button(s).then(|| super::speech::button(s));
+    let scroll_corner = (!s.no_session_composer_active()
+        && s.shell.width() >= 420.0
+        && (!s.messages.is_empty() || s.can_older || s.history_detached))
+        .then(|| {
+            let has_items = !s.messages.is_empty();
+            let show_first = has_items || s.can_older;
+            let show_latest = has_items || s.history_detached;
+            let first_disabled =
+                s.paging || s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline;
+            theme_composer::scroll_corner(
+                t("messageSection.scroll.toFirstAriaLabel"),
+                !show_first,
+                first_disabled,
+                screen::action_tx(&scope, crate::chat::reader::oldest),
+                t("messageSection.scroll.toLatestAriaLabel"),
+                !show_latest,
+                screen::action_tx(&scope, crate::latest),
+            )
+        });
     let footer = theme_composer::footer_bar(
         context,
         theme_composer::trailing_actions(
@@ -501,6 +493,7 @@ pub fn view(
             more,
             stop_button,
             send_button,
+            scroll_corner,
         ),
     );
 
@@ -632,6 +625,34 @@ pub fn view(
             }),
         ))
         .child(footer)
+        .children(
+            (retry || (s.history_error && s.phase != Phase::Failed)).then(|| {
+                let label = t(if s.paging {
+                    "rune.loading"
+                } else {
+                    "sessionList.loadError.retry"
+                });
+                let busy = s.paging
+                    || s.phase == Phase::Failed
+                    || !retry && (s.phase.reconnecting() || s.stream_offline);
+                theme_composer::notice_slot(
+                    "composer-history-retry-slot",
+                    layout::button_tx(
+                        label,
+                        busy,
+                        screen::action_tx(
+                            &scope,
+                            if retry {
+                                crate::chat::reader::retry
+                            } else {
+                                crate::request_older
+                            },
+                        ),
+                    )
+                    .key("older"),
+                )
+            }),
+        )
         .children(s.composer.builtin_slash.notice.as_ref().map(|notice| {
             theme_composer::notice_slot(
                 "composer-slash-notice-slot",
@@ -833,7 +854,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     return;
                 }
                 s.composer.thinking_picker = None;
-                if s.phase != Phase::Ready {
+                if !matches!(s.phase, Phase::Ready | Phase::Streaming) {
                     return;
                 }
                 if let Ok(index) = id.parse::<usize>()

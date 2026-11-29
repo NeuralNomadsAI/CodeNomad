@@ -522,6 +522,62 @@ impl Http {
         by_parent.retain(|_, siblings| !siblings.is_empty());
     }
 
+    /// Replace all child sessions recorded for `project_id` with an authoritative workspace projection.
+    pub fn replace_session_children(
+        &self,
+        project_id: &str,
+        children: impl IntoIterator<Item = ChildSession>,
+    ) {
+        let mut all = self.6.session_children.lock().unwrap();
+        let other_total: usize = all
+            .iter()
+            .filter(|(pid, _)| pid.as_str() != project_id)
+            .flat_map(|(_, by_parent)| by_parent.values())
+            .map(Vec::len)
+            .sum();
+        let mut total = other_total;
+        let mut next: std::collections::HashMap<String, Vec<ChildSession>> =
+            std::collections::HashMap::new();
+        for child in children {
+            let siblings = next.entry(child.parent_id.clone()).or_default();
+            if let Some(existing) = siblings.iter_mut().find(|row| row.id == child.id) {
+                existing.title = child.title;
+                existing.updated = existing.updated.max(child.updated);
+            } else {
+                if total >= 4096 {
+                    continue;
+                }
+                siblings.push(child);
+                total += 1;
+            }
+        }
+        for siblings in next.values_mut() {
+            siblings.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
+        }
+        next.retain(|_, siblings| !siblings.is_empty());
+        if next.is_empty() {
+            all.remove(project_id);
+        } else {
+            all.insert(project_id.to_owned(), next);
+        }
+    }
+
+    pub fn session_parent_id(&self, project_id: &str, session_id: &str) -> Option<String> {
+        self.6
+            .session_children
+            .lock()
+            .unwrap()
+            .get(project_id)
+            .and_then(|by_parent| {
+                by_parent.iter().find_map(|(parent_id, siblings)| {
+                    siblings
+                        .iter()
+                        .any(|row| row.id == session_id)
+                        .then(|| parent_id.clone())
+                })
+            })
+    }
+
     pub fn session_children(&self, project_id: &str, parent_id: &str) -> Vec<ChildSession> {
         self.6
             .session_children

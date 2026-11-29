@@ -11,6 +11,12 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub(super) type InventorySnapshot = (
+    Sessions,
+    Vec<(String, u64)>,
+    Vec<codenomad_client::http::ChildSession>,
+);
+
 pub(super) async fn load(
     backend: &Backend,
     project: &Project,
@@ -18,7 +24,7 @@ pub(super) async fn load(
     reads: &Reads,
     cancelled: &Receiver<()>,
     presence_epoch: &AtomicU64,
-) -> Result<Option<(Sessions, Vec<(String, u64)>)>> {
+) -> Result<Option<InventorySnapshot>> {
     let native = {
         let _permit = reads
             .background(cancelled)
@@ -55,10 +61,12 @@ pub(super) async fn load(
     let mut ids = HashSet::new();
     let mut id_epochs = HashMap::<String, u64>::new();
     let mut bytes = 0;
-    for scope in [
-        InventoryScope::NativeProject(&native),
-        InventoryScope::Directory(directory),
-    ] {
+    let mut scopes = vec![InventoryScope::NativeProject(&native)];
+    if native != "global" {
+        scopes.push(InventoryScope::GlobalDirectory(directory));
+    }
+    scopes.push(InventoryScope::Directory(directory));
+    for scope in scopes {
         let mut scope = scope;
         let mut consumed = HashSet::new();
         let mut cursor;
@@ -99,10 +107,10 @@ pub(super) async fn load(
             scope = InventoryScope::Continue(&cursor);
         }
     }
-    let rows = super::families::rows(members, &project.path, &trees.trees, selected);
+    let (rows, children) = super::families::project(members, &project.path, &trees.trees, selected);
     let proofs: Vec<(String, u64)> = rows
         .iter()
         .filter_map(|row| Some((row.id.clone(), *id_epochs.get(&row.id)?)))
         .collect();
-    Ok(Some((Sessions { rows, next: None }, proofs)))
+    Ok(Some((Sessions { rows, next: None }, proofs, children)))
 }

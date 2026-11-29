@@ -18,6 +18,7 @@ pub struct InventoryPage {
 /// The project selector only discovers candidates; the caller projects local families.
 pub enum InventoryScope<'a> {
     Directory(&'a str),
+    GlobalDirectory(&'a str),
     NativeProject(&'a str),
     Continue(&'a str),
 }
@@ -64,18 +65,24 @@ impl Backend {
             InventoryScope::Directory(dir) if crate::absolute_server_path(dir) => {
                 request.query(&[("directory", dir), ("limit", "200"), ("order", "desc")])
             }
+            InventoryScope::GlobalDirectory(dir) if crate::absolute_server_path(dir) => request
+                .query(&[
+                    ("project", "global"),
+                    ("directory", dir),
+                    ("limit", "200"),
+                    ("order", "desc"),
+                ]),
             InventoryScope::NativeProject(id) if valid_id(id) && id != "global" => {
                 request.query(&[("project", id), ("limit", "200"), ("order", "desc")])
             }
             InventoryScope::Continue(cursor) if !cursor.is_empty() && cursor.len() <= 65536 => {
-                request.query(&[("cursor", cursor)])
+                request.query(&[("cursor", cursor), ("limit", "200")])
             }
             _ => return Err("invalid session inventory scope".into()),
         };
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
         record_page_archived(&self.client, &project.id, &value);
-        record_page_children(&self.client, &project.id, &page.members);
         Ok(page)
     }
 }
@@ -109,7 +116,7 @@ pub(super) fn record_page_archived(client: &crate::http::Http, project_id: &str,
     };
     let entries = rows.iter().take(200).filter_map(|row| {
         let id = row["id"].as_str().filter(|id| valid_id(id))?;
-        if !row["parentID"].is_null() || id.starts_with("ses_cn_schedule_") {
+        if id.starts_with("ses_cn_schedule_") {
             return None;
         }
         let archived = row["time"].get("archived").is_some_and(|v| !v.is_null());

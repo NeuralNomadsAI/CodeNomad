@@ -129,13 +129,27 @@ impl Backend {
         self.client.session_children(&project.id, parent_id)
     }
 
+    /// Replaces the child-session map for `project` with an authoritative workspace projection.
+    pub fn replace_session_children(
+        &self,
+        project: &Project,
+        children: impl IntoIterator<Item = crate::http::ChildSession>,
+    ) {
+        self.client.replace_session_children(&project.id, children);
+    }
+
+    /// Returns the observed direct parent ID of `session_id` in `project`, if any.
+    pub fn session_parent_id(&self, project: &Project, session_id: &str) -> Option<String> {
+        self.client.session_parent_id(&project.id, session_id)
+    }
+
     /// Returns true when at least one child session is known for `parent_id` on this connection.
     pub fn has_session_children(&self, project: &Project, parent_id: &str) -> bool {
         self.client.has_session_children(&project.id, parent_id)
     }
 
     /// Returns true when the latest native session inventory or archive write observed
-    /// `time.archived` set for this root session on the current connection.
+    /// `time.archived` set for this session on the current connection.
     pub fn is_session_archived(&self, project: &Project, session_id: &str) -> bool {
         self.client.is_session_archived(&project.id, session_id)
     }
@@ -401,7 +415,7 @@ mod tests {
             let _ = backend.sessions(&project, None).await.unwrap();
             assert!(backend.is_session_archived(&project, "ses_arch"));
             assert!(!backend.is_session_archived(&project, "ses_live"));
-            assert!(!backend.is_session_archived(&project, "ses_child"));
+            assert!(backend.is_session_archived(&project, "ses_child"));
 
             let err = backend
                 .delete_session(&project, "ses_unauth")

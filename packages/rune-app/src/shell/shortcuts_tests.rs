@@ -201,10 +201,22 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
         workspace::opened(&mut s, &project);
         let mut rt = project_runtime(s);
 
-        // Streaming blocks session-new.
-        rt.state.phase = Phase::Streaming;
+        // In-flight prompt send blocks session-new, whereas Phase::Streaming itself allows it.
+        let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
+        rt.update(|state, tx| {
+            state.phase = Phase::Ready;
+            state.commands = Some(cmd_tx);
+            state.draft = TextEdit::new("in-flight prompt");
+            crate::composer::send(state, tx, false);
+        });
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(crate::transport::Command::Prompt(_))
+        ));
         send_key(&mut rt, Key::Command('n'), primary_mods(true));
         assert!(!rt.state.screen.launcher().unwrap().pending);
+        rt.state.composer = Default::default();
+        rt.state.commands = None;
 
         // Uncertain prior creation blocks session-new.
         rt.state.phase = Phase::Ready;
@@ -266,7 +278,8 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
             assert_eq!(workspace::active_session(&rt.state), Some(id));
         }
 
-        // Ready creates and binds a new untitled session immediately.
+        // Streaming still allows session-new (creates and binds immediately).
+        rt.state.phase = Phase::Streaming;
         send_key(&mut rt, Key::Command('n'), primary_mods(true));
         expect_create(&mut rt, &http, "new-1").await;
 
@@ -561,11 +574,14 @@ fn session_prev_and_next_select_visible_sessions_and_respect_overrides() {
         send_key(&mut rt, Key::Function(8), Mods::default());
         expect_bind(&mut rt, &http, "s-3").await;
 
-        // Streaming blocks session-tab-1 just like session-prev/session-next.
+        // Streaming allows session-tab-1 (session switching stays enabled during streaming).
         rt.state.phase = Phase::Streaming;
         send_key(&mut rt, Key::Command('1'), primary_mods(true));
-        assert!(!rt.state.screen.launcher().unwrap().pending);
+        expect_bind(&mut rt, &http, "s-1").await;
+        // Return to s-3 via F8 override before testing search-filtered session-next.
         rt.state.phase = Phase::Ready;
+        send_key(&mut rt, Key::Function(8), Mods::default());
+        expect_bind(&mut rt, &http, "s-3").await;
         settings::fixture_shortcuts(&rt.state, json!({}));
 
         // Re-verify session-next under search filter.

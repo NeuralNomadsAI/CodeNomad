@@ -779,15 +779,23 @@ mod tests {
 
         // 1b. Real choose_session blocks on can_change_session == false and launcher.pending == true separately.
         let mut rt = scene_runtime();
-        rt.update(|state, _| {
-            state.phase = Phase::Streaming;
+        let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
+        rt.update(|state, tx| {
+            state.phase = Phase::Ready;
+            state.commands = Some(cmd_tx);
+            state.draft = rune::edit::TextEdit::new("in-flight prompt");
             state.screen.launcher_mut().unwrap().pending = false;
+            crate::composer::send(state, tx, false);
         });
+        assert!(
+            matches!(cmd_rx.try_recv(), Ok(crate::transport::Command::Prompt(_))),
+            "expected in-flight prompt send"
+        );
         rt.frame(1.0 / 60.0);
         assert!(
             !crate::launcher::can_change_session(&rt.state)
                 && rt.state.screen.launcher().is_some_and(|l| !l.pending),
-            "streaming phase must disable can_change_session independently of pending"
+            "in-flight prompt send must disable can_change_session independently of pending"
         );
         fn clear_streaming_after_two_frames(state: &mut State, now: f64, _: &mut rune::Tx) -> bool {
             if now >= 3.0 / 60.0 - 1e-4 {
@@ -797,10 +805,17 @@ mod tests {
                 false
             }
         }
-        rt.poll = Some(clear_streaming_after_two_frames);
+        fn clear_send_after_two_frames(state: &mut State, now: f64, _: &mut rune::Tx) -> bool {
+            if now >= 3.0 / 60.0 - 1e-4 {
+                state.composer = Default::default();
+                true
+            } else {
+                false
+            }
+        }
+        rt.poll = Some(clear_send_after_two_frames);
         choose_session(&mut rt, "wait for can_change_session", "ses_child");
         rt.poll = None;
-        assert!(rt.state.phase == Phase::Ready);
         assert!(crate::launcher::can_change_session(&rt.state));
 
         let mut rt = scene_runtime();

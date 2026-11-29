@@ -1,14 +1,15 @@
 use crate::catalog::{Member, Session};
-use codenomad_client::{git::Worktree, same_server_path};
+use codenomad_client::{git::Worktree, http::ChildSession, same_server_path};
 use std::collections::{HashMap, HashSet};
 
 /// Exact host/service locations establish ownership; native project IDs only discover candidates.
-pub(super) fn rows(
+/// Returns `(root_sessions, owned_children)` so foreign-clone children never leak into this workspace.
+pub(super) fn project(
     members: Vec<Member>,
     opened: &str,
     trees: &[Worktree],
     selected: Option<&str>,
-) -> Vec<Session> {
+) -> (Vec<Session>, Vec<ChildSession>) {
     let by_id: HashMap<_, _> = members
         .iter()
         .filter(|m| !m.session.id.starts_with("ses_cn_schedule_"))
@@ -50,9 +51,42 @@ pub(super) fn rows(
             (updated, m.session.clone())
         })
         .collect();
+    let children: Vec<ChildSession> = members
+        .iter()
+        .filter_map(|m| {
+            let parent_id = m.parent.as_deref()?;
+            if m.session.id.starts_with("ses_cn_schedule_")
+                || parent_id.starts_with("ses_cn_schedule_")
+                || parent_id == m.session.id
+                || !by_id.contains_key(parent_id)
+            {
+                return None;
+            }
+            let root_id = root(m.session.id.as_str(), &by_id, &mut resolved)?;
+            roots.contains(root_id).then(|| ChildSession {
+                id: m.session.id.clone(),
+                title: m.session.title.clone(),
+                parent_id: parent_id.to_owned(),
+                updated: m.updated,
+            })
+        })
+        .collect();
     // Match Solid `projectSessionFamilies` ("activity"): latestUpdated desc, then id desc.
     out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
-    out.into_iter().map(|(_, session)| session).collect()
+    (
+        out.into_iter().map(|(_, session)| session).collect(),
+        children,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn rows(
+    members: Vec<Member>,
+    opened: &str,
+    trees: &[Worktree],
+    selected: Option<&str>,
+) -> Vec<Session> {
+    project(members, opened, trees, selected).0
 }
 
 fn root<'a>(
@@ -72,8 +106,9 @@ fn root<'a>(
         }
         path.push(id);
         match members.get(id).map(|m| m.parent.as_deref()) {
-            Some(Some(parent)) => id = parent,
-            Some(None) => break Some(id),
+            Some(Some(parent)) if parent.starts_with("ses_cn_schedule_") => break None,
+            Some(Some(parent)) if members.contains_key(parent) => id = parent,
+            Some(_) => break Some(id),
             None => break None,
         }
     };
@@ -155,5 +190,36 @@ mod tests {
             .map(|r| r.id)
             .collect();
         assert_eq!(ids, ["ses_older", "ses_newer"]);
+    }
+
+    #[test]
+    fn sh16_sh18_owned_roots_survive_and_foreign_and_scheduled_children_excluded() {
+        let host = "D:/main";
+        let members = vec![
+            member_at("m12", host, None, 250),
+            member_at("m12-child", host, Some("m12"), 260),
+            member_at("orphan-local", host, Some("missing-parent"), 300),
+            member_at("sched-child", host, Some("ses_cn_schedule_daily"), 350),
+            member_at("foreign-root", "D:/foreign-clone", None, 400),
+            member_at(
+                "foreign-child",
+                "D:/foreign-clone",
+                Some("foreign-root"),
+                410,
+            ),
+        ];
+        let (roots, children) = project(members, host, &[], None);
+        let root_ids: Vec<_> = roots.iter().map(|r| r.id.as_str()).collect();
+        let child_ids: Vec<_> = children.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            root_ids,
+            ["orphan-local", "m12"],
+            "SH16 owned roots survive while scheduled children and foreign clones are excluded"
+        );
+        assert_eq!(
+            child_ids,
+            ["m12-child"],
+            "SH18 foreign-clone children must never leak into workspace child map"
+        );
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Key, KeyEvent, Mods, TextStyle, Tx, col, el, row, text};
+use rune::{Color, El, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use std::rc::Rc;
 
 type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -55,6 +55,18 @@ pub mod icons {
         view: 24.0,
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></g>"#,
     };
+
+    pub const SCROLL_TO_FIRST: Icon = Icon {
+        name: "composer-scroll-first",
+        view: 10.0,
+        body: r#"<path fill="currentColor" stroke="none" d="M0 0h10v1.6H0zM5 3l5 7H0z"/>"#,
+    };
+
+    pub const SCROLL_TO_LATEST: Icon = Icon {
+        name: "composer-scroll-latest",
+        view: 10.0,
+        body: r#"<path fill="currentColor" stroke="none" d="M0 8.4h10V10H0zM5 7 0 0h10z"/>"#,
+    };
 }
 
 pub const PREFIX_HIDE_BREAKPOINT: f32 = 640.0;
@@ -86,6 +98,14 @@ pub fn with_worktree_bar(context: WorktreeBarContext, render: impl FnOnce() -> E
     let el = render();
     let rendered = WORKTREE_BAR.with(|slot| slot.borrow().as_ref().is_some_and(|(_, used)| *used));
     rendered.then_some(el)
+}
+
+pub const WORKTREE_TRIGGER: &str = "session-worktree-trigger";
+pub const WORKTREE_MENU: &str = "session-worktree-menu";
+pub const WORKTREE_CREATE: &str = "session-worktree-create";
+
+pub fn in_worktree_bar() -> bool {
+    WORKTREE_BAR.with(|slot| slot.borrow().is_some())
 }
 
 pub(crate) fn worktree_bar_context() -> Option<WorktreeBarContext> {
@@ -294,6 +314,7 @@ pub fn footer_bar(context: El, trailing: El) -> El {
                 .min_h(h)
                 .center_y()
                 .fill(t.color("surface-chrome"))
+                .motion(rune::Spring::NONE)
                 .child(context)
                 .child(context_divider())
                 .child(trailing),
@@ -309,6 +330,7 @@ pub fn context_row() -> El {
         .min_h(bar_height())
         .center_y()
         .clip_soft(0.0)
+        .motion(rune::Spring::NONE)
 }
 
 /// Configuration for an inline selector trigger inside the composer footer.
@@ -365,6 +387,7 @@ pub fn selector_trigger_with_keys<S: 'static>(
     if props.show_prefix && !props.prefix.is_empty() {
         trigger = trigger.child(
             text(props.prefix)
+                .key(format!("{}:prefix", props.key))
                 .font(style.clone())
                 .color(t.color("text-muted"))
                 .a11y_hidden(),
@@ -373,6 +396,7 @@ pub fn selector_trigger_with_keys<S: 'static>(
     trigger = trigger
         .child(
             text(props.value)
+                .key(format!("{}:value", props.key))
                 .font(style)
                 .color(value_ink)
                 .grow(1.0)
@@ -475,28 +499,119 @@ pub fn voice_button<S: 'static>(
     button.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
-/// Trailing footer actions block: optional status badge, optional voice button, `…` menu, divider, Stop, divider, Send.
+/// Compact two-button scroll corner (`⤒` / `⤓`) at the far right of the composer footer,
+/// matching Solid `.session-scroll-corner` (`packages/ui/src/styles/messaging/session-timeline-rail.css`).
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_corner<S: 'static>(
+    first_label: &'static str,
+    first_reached: bool,
+    first_disabled: bool,
+    on_first: impl Fn(&mut S, &mut Tx) + 'static,
+    latest_label: &'static str,
+    latest_reached: bool,
+    on_latest: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let h = bar_height();
+    let corner_button = |key: &'static str,
+                         label: &'static str,
+                         icon: &'static rune::Icon,
+                         reached: bool,
+                         disabled: bool,
+                         pad_left: f32,
+                         pad_right: f32,
+                         action: Action<S>| {
+        let click = action.clone();
+        let ink = if reached {
+            t.color("text-muted")
+        } else {
+            t.color("accent-primary")
+        };
+        let mut button = el()
+            .key(key)
+            .role("button")
+            .label(label)
+            .help(label)
+            .disabled(disabled)
+            .focusable(!disabled)
+            .w(20.0)
+            .h(h)
+            .center()
+            .pl(pad_left)
+            .pr(pad_right)
+            .fill(rune::Color::TRANSPARENT)
+            .motion(rune::Spring::NONE)
+            .child(rune::icon(icon, 9.0).color(ink).a11y_hidden());
+        if reached {
+            button = button.opacity(0.25);
+        } else if disabled {
+            button = button.opacity(disabled_opacity());
+        } else {
+            button = button.hover(t.color("surface-hover-overlay"));
+        }
+        if !disabled {
+            button = button
+                .on_press_tx(move |s, tx| click(s, tx))
+                .on_key(icon_action_key(action));
+        }
+        button.focus_ring(1.0, -1.0, kit.c.border_focus)
+    };
+    row()
+        .key("composer-scroll-corner")
+        .center_y()
+        .w(40.0)
+        .h(h)
+        .child(corner_button(
+            "composer-scroll-first",
+            first_label,
+            &icons::SCROLL_TO_FIRST,
+            first_reached,
+            first_disabled,
+            0.0,
+            2.0,
+            Rc::new(on_first),
+        ))
+        .child(corner_button(
+            "composer-scroll-latest",
+            latest_label,
+            &icons::SCROLL_TO_LATEST,
+            latest_reached,
+            false,
+            2.0,
+            0.0,
+            Rc::new(on_latest),
+        ))
+}
+
+/// Trailing footer actions block: optional status badge, optional voice button, `…` menu, divider, Stop, divider, Send, optional scroll corner.
 pub fn trailing_actions(
     reading_badge: Option<El>,
     voice: Option<El>,
     more: El,
     stop: El,
     send: El,
+    scroll_corner: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
-    let mut actions = row().center_y();
+    let mut actions = row().center_y().motion(rune::Spring::NONE);
     if let Some(badge) = reading_badge {
         actions = actions.child(el().px(t.space(Space::Xs).px()).child(badge));
     }
     if let Some(mic) = voice {
         actions = actions.child(mic).child(context_divider());
     }
-    actions
+    actions = actions
         .child(more)
         .child(context_divider())
         .child(stop)
         .child(context_divider())
-        .child(send)
+        .child(send);
+    if let Some(corner) = scroll_corner {
+        actions = actions.child(context_divider()).child(corner);
+    }
+    actions
 }
 
 fn icon_action_key<S: 'static>(
@@ -794,6 +909,287 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
     trigger
 }
 
+pub struct WorktreeMenuEntry<'a> {
+    pub slug: &'a str,
+    pub label: &'a str,
+    pub directory: &'a str,
+    pub selected: bool,
+    pub removable: bool,
+    pub selectable: bool,
+}
+
+pub struct WorktreeMenuProps<'a> {
+    pub entries: &'a [WorktreeMenuEntry<'a>],
+    pub current_label: Option<&'a str>,
+    pub unavailable: &'a str,
+    pub create_label: &'a str,
+    pub create_description: &'a str,
+    pub create_disabled: bool,
+    pub delete_label: &'a str,
+    pub open: bool,
+    pub disabled: bool,
+}
+
+/// Composer footer `Worktree:` selector with Solid-aligned dropdown menu containing
+/// `+ Create worktree`, selectable worktree rows, and inline delete buttons on secondary worktrees.
+#[allow(clippy::too_many_arguments)]
+pub fn session_worktree_bar<S: 'static>(
+    props: WorktreeMenuProps<'_>,
+    toggle: impl Fn(&mut S) + 'static,
+    close: impl Fn(&mut S) + 'static,
+    choose: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+    on_create: impl Fn(&mut S, &mut Tx) + 'static,
+    on_delete: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+    overlays: &mut Vec<El>,
+) -> Option<El> {
+    let ctx = worktree_bar_context()?;
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let h = bar_height();
+    let display_value = if ctx.is_root && props.current_label.is_some() {
+        ctx.workspace_label.as_str()
+    } else {
+        props.current_label.unwrap_or(props.unavailable)
+    };
+    let aria_label = if ctx.prefix.is_empty() {
+        display_value.to_owned()
+    } else {
+        format!("{} {display_value}", ctx.prefix)
+    };
+    let toggle_action: Action<S> = Rc::new(move |s, _| toggle(s));
+    let click = toggle_action.clone();
+    let trigger = if ctx.compact_icon_only {
+        let mut cell = el()
+            .key(WORKTREE_TRIGGER)
+            .role("combobox")
+            .label(aria_label.clone())
+            .help(aria_label)
+            .expanded(props.open)
+            .disabled(props.disabled)
+            .focusable(!props.disabled)
+            .w(h)
+            .h(h)
+            .center()
+            .motion(rune::Spring::NONE)
+            .child(
+                rune::icon(&icons::CHEVRON_DOWN, 12.0)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            );
+        if props.disabled {
+            cell = cell.opacity(disabled_opacity());
+        } else {
+            cell = cell
+                .hover(t.color("surface-interactive-hover"))
+                .on_press_tx(move |s, tx| click(s, tx))
+                .on_key(icon_action_key(toggle_action));
+        }
+        cell.focus_ring(1.0, -1.0, kit.c.border_focus)
+    } else {
+        selector_trigger(
+            Selector {
+                key: WORKTREE_TRIGGER,
+                role: "combobox",
+                aria_label: aria_label.clone(),
+                help: &aria_label,
+                prefix: &ctx.prefix,
+                value: display_value,
+                show_prefix: ctx.show_prefix,
+                open: props.open,
+                disabled: props.disabled,
+                weight: 1.1,
+                compact: false,
+            },
+            move |s, tx| click(s, tx),
+        )
+    };
+
+    if props.open && !props.disabled {
+        let style = xs_regular();
+        let on_create: Action<S> = Rc::new(on_create);
+        let create_click = on_create.clone();
+        let mut create_row = col()
+            .key(WORKTREE_CREATE)
+            .w_full()
+            .min_w(0.0)
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+            .gap(t.space(Space::Xxs).px())
+            .role("option")
+            .label(props.create_label)
+            .help(props.create_description)
+            .disabled(props.create_disabled)
+            .focusable(!props.create_disabled)
+            .focus_ring(1.0, -1.0, kit.c.border_focus)
+            .child(
+                text(props.create_label)
+                    .font(style.clone())
+                    .color(t.color(if props.create_disabled {
+                        "text-muted"
+                    } else {
+                        "text-primary"
+                    }))
+                    .truncate()
+                    .a11y_hidden(),
+            )
+            .child(
+                text(props.create_description)
+                    .font(style.clone())
+                    .color(t.color("text-muted"))
+                    .truncate()
+                    .a11y_hidden(),
+            );
+        if props.create_disabled {
+            create_row = create_row.opacity(disabled_opacity());
+        } else {
+            create_row = create_row
+                .hover(t.color("menu-item-hover-bg"))
+                .on_press_tx(move |s, tx| create_click(s, tx))
+                .on_key(icon_action_key(on_create));
+        }
+
+        let mut list = col()
+            .w_full()
+            .min_w(0.0)
+            .max_h(240.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .padding(t.space(Space::Xxs).px())
+            .gap(t.space(Space::Xxs).px());
+
+        for entry in props.entries {
+            let slug = entry.slug.to_owned();
+            let choose_entry = choose.clone();
+            let choose_action: Action<S> = Rc::new(move |s, tx| choose_entry(s, slug.clone(), tx));
+            let choose_click = choose_action.clone();
+            let mut label_col = col()
+                .key(format!("session-worktree-option-{}", entry.slug))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .px(t.space(Space::Sm).px())
+                .py(t.space(Space::Xs).px())
+                .gap(t.space(Space::Xxs).px())
+                .role("option")
+                .label(entry.label)
+                .focus_selected(entry.selected)
+                .disabled(!entry.selectable)
+                .focusable(entry.selectable)
+                .focus_ring(1.0, -1.0, kit.c.border_focus)
+                .child(
+                    text(entry.label)
+                        .font(style.clone())
+                        .color(t.color(if entry.selectable || entry.selected {
+                            "text-primary"
+                        } else {
+                            "text-muted"
+                        }))
+                        .truncate()
+                        .a11y_hidden(),
+                );
+            if !entry.directory.is_empty() {
+                label_col = label_col.child(
+                    text(entry.directory)
+                        .font(style.clone())
+                        .color(t.color("text-muted"))
+                        .truncate()
+                        .a11y_hidden(),
+                );
+            }
+            if entry.selectable {
+                label_col = label_col
+                    .on_press_tx(move |s, tx| choose_click(s, tx))
+                    .on_key(icon_action_key(choose_action));
+            } else if !entry.selected {
+                label_col = label_col.opacity(disabled_opacity());
+            }
+
+            let mut item_row = row()
+                .w_full()
+                .min_w(0.0)
+                .items_center()
+                .gap(t.space(Space::Xs).px())
+                .pr(t.space(Space::Xs).px())
+                .fill(if entry.selected {
+                    t.color("menu-item-selected-bg")
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover(if entry.selected {
+                    t.color("menu-item-selected-bg")
+                } else {
+                    t.color("menu-item-hover-bg")
+                })
+                .child(label_col);
+
+            if entry.removable {
+                let del_slug = entry.slug.to_owned();
+                let del_cb = on_delete.clone();
+                let del_action: Action<S> = Rc::new(move |s, tx| del_cb(s, del_slug.clone(), tx));
+                let del_click = del_action.clone();
+                let delete_btn = row()
+                    .key(format!("session-worktree-delete-{}", entry.slug))
+                    .role("button")
+                    .label(props.delete_label)
+                    .help(props.delete_label)
+                    .focusable(true)
+                    .size(24.0, 24.0)
+                    .center()
+                    .fill(Color::TRANSPARENT)
+                    .hover(t.color("status-error").alpha(0.12))
+                    .focus_ring(1.0, -1.0, kit.c.border_focus)
+                    .on_press_tx(move |s, tx| del_click(s, tx))
+                    .on_key(icon_action_key(del_action))
+                    .child(
+                        rune::icon(&crate::shell::icons::TRASH, 12.0)
+                            .color(t.color("text-secondary"))
+                            .a11y_hidden(),
+                    );
+                item_row = item_row.child(delete_btn);
+            }
+
+            list = list.child(item_row);
+        }
+
+        let menu_label = if ctx.prefix.is_empty() {
+            display_value
+        } else {
+            ctx.prefix.as_str()
+        };
+        let surface = col()
+            .key(WORKTREE_MENU)
+            .role("listbox")
+            .label(menu_label)
+            .focus_group()
+            .focusable(true)
+            .tab_index(-1)
+            .focus_return(WORKTREE_TRIGGER)
+            .modal_tx(true, move |s, _| close(s))
+            .min_w(260.0)
+            .max_w(420.0)
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base"))
+            .border_layout()
+            .child(create_row)
+            .child(horizontal_rule("border-divider"))
+            .child(list);
+        let surface = kit.elevate(surface, &kit.elevation.floating);
+        let anchored = rune_kit::popover::anchored(
+            kit,
+            surface,
+            WORKTREE_TRIGGER,
+            rune_kit::Placement::TopStart,
+            0.0,
+        )
+        .transition(rune::Transition::identity());
+        overlays.push(anchored);
+    }
+
+    Some(trigger)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,6 +1247,7 @@ mod tests {
                 s.disabled,
                 |s: &mut Demo, _| s.sends += 1,
             ),
+            None,
         );
         container("Prompt").child(footer_bar(context, trailing))
     }

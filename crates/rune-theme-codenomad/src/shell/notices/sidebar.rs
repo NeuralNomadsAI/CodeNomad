@@ -8,11 +8,10 @@ use crate::{
 use rune::{Color, Direction, El, Icon, KeyEvent, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
 
-const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
+const DESKTOP_ROW_MIN_HEIGHT: f32 = 29.0;
 const COMPACT_ROW_MIN_HEIGHT: f32 = 52.0;
-const INLINE_ACTION_TARGET: f32 = 22.0;
+const INLINE_ACTION_TARGET: f32 = 20.0;
 const INLINE_ACTION_GLYPH: f32 = 12.0;
-const COMPACT_OVERFLOW_TARGET: f32 = 28.0;
 const MENU_ITEM_GLYPH: f32 = 14.0;
 const EXPANDER_SIZE: f32 = 20.0;
 const EXPANDER_GLYPH: f32 = 14.0;
@@ -95,9 +94,7 @@ pub fn session_status_pill<S: 'static>(
     let mut pill = row()
         .key(key)
         .center_y()
-        .shrink()
-        .min_w(0.0)
-        .min_h(22.0)
+        .min_h(19.0)
         .gap(t.space(Space::Xs).px())
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xxs).px())
@@ -291,15 +288,18 @@ pub fn row_action<S: 'static>(
     btn
 }
 
-/// Visible `…` trigger for the session row overflow action menu on phone / floating drawers.
+/// Visible `…` trigger for the session row overflow action menu on phone / floating drawers
+/// or compact docked desktop rows (e.g. badged rows, matching Solid `useSessionRowOverflow`).
 pub fn overflow_trigger(label: &str, comfortable: bool) -> El {
     let t = tokens(layout::dark());
-    let side = if comfortable {
-        t.length(Length::TouchTarget).px()
+    let (side, glyph) = if comfortable {
+        (
+            t.length(Length::TouchTarget).px(),
+            t.length(Length::Icon).px(),
+        )
     } else {
-        COMPACT_OVERFLOW_TARGET
+        (INLINE_ACTION_TARGET, MENU_ITEM_GLYPH)
     };
-    let glyph = t.length(Length::Icon).px();
     row()
         .role("button")
         .focusable(true)
@@ -326,6 +326,7 @@ pub struct SessionRowSlots {
     pub depth: usize,
     pub expander: Option<El>,
     pub status_pill: Option<(El, &'static str)>,
+    pub status_clearable: bool,
     pub favorite_pin: Option<El>,
     pub inline_actions: Vec<El>,
     pub overflow_trigger: Option<El>,
@@ -450,7 +451,7 @@ pub fn session_row<S: 'static>(
     let pad_y = if comfortable {
         t.space(Space::Sm).px()
     } else {
-        t.space(Space::Xs).px()
+        t.space(Space::Xxs).px()
     };
     let pad_x = t.space(Space::Sm).px();
     let indent = pad_x + (slots.depth as f32) * TREE_STEP_PX;
@@ -494,7 +495,8 @@ pub fn session_row<S: 'static>(
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .min_h((min_h - pad_y * 2.0).max(0.0))
+        .min_h(min_h)
+        .py(pad_y)
         .items_center()
         .gap(t.space(Space::Sm).px())
         .focus_ring(
@@ -513,19 +515,32 @@ pub fn session_row<S: 'static>(
                 .shrink()
                 .dir(Direction::Auto),
         );
-    let status_el = if let Some((pill, status_desc)) = slots.status_pill {
+    let status_el = if let Some((mut pill, status_desc)) = slots.status_pill {
         select_btn = select_btn.description(status_desc);
+        // Match Solid `session-list.tsx`: non-clearable status badges (e.g. Working)
+        // never swallow clicks; clicking them selects/opens the session row.
+        if !disabled && !slots.status_clearable {
+            let status_select = select.clone();
+            pill = pill.on_press_tx(move |s, tx| status_select(s, tx));
+        }
         Some(pill)
     } else {
         None
     };
+    let favorite_pin = slots.favorite_pin.map(|pin| {
+        if disabled {
+            pin
+        } else {
+            let pin_select = select.clone();
+            pin.on_press_tx(move |s, tx| pin_select(s, tx))
+        }
+    });
     if !disabled {
         select_btn = select_btn
             .on_press_tx(move |s, tx| press(s, tx))
-            .on_key(enter_action(select));
+            .on_key(enter_action(select.clone()));
     }
 
-    let has_expander = slots.expander.is_some();
     let mut top = row()
         .w_full()
         .min_w(0.0)
@@ -535,42 +550,46 @@ pub fn session_row<S: 'static>(
         .children(slots.expander)
         .child(select_btn);
 
+    if let Some(pill) = status_el {
+        top = top.child(pill);
+    }
+
     if let Some(trigger) = slots.overflow_trigger {
-        if let Some(pin) = slots.favorite_pin {
+        if comfortable {
+            if let Some(pin) = favorite_pin {
+                top = top.child(pin);
+            }
+            top = top.child(trigger);
+        } else if reveal_actions {
+            // Docked desktop compact row (e.g. badged row): swap the far-right 20px slot
+            // from the star pin (or reserved 20px spacer) to `…` on hover/focus so title & badge never shift.
+            top = top.child(trigger);
+        } else if let Some(pin) = favorite_pin {
             top = top.child(pin);
+        } else {
+            top = top.child(
+                rune::el()
+                    .size(INLINE_ACTION_TARGET, INLINE_ACTION_TARGET)
+                    .a11y_hidden(),
+            );
         }
-        top = top.child(trigger);
-    } else if !slots.inline_actions.is_empty() {
+    } else if !slots.inline_actions.is_empty() && reveal_actions {
         let actions = row()
             .items_center()
             .gap(t.space(Space::Xxs).px())
-            .children(slots.inline_actions)
-            .group_opacity(if reveal_actions { 1.0 } else { 0.0 }, 1.0);
-        if !reveal_actions && let Some(pin) = slots.favorite_pin {
-            let pinned = row()
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .justify_start()
-                .items_center()
-                .child(pin)
-                .group_opacity(1.0, 0.0);
-            top = top.child(row().items_center().child(pinned).child(actions));
-        } else {
-            top = top.child(actions);
-        }
-    } else if let Some(pin) = slots.favorite_pin {
+            .children(slots.inline_actions);
+        top = top.child(actions);
+    } else if let Some(pin) = favorite_pin {
         top = top.child(pin);
     }
 
-    let mut inner = col()
+    let mut inner = row()
         .w_full()
         .min_w(0.0)
         .min_h(min_h)
         .pl(indent)
         .pr(pad_x)
-        .py(pad_y)
-        .gap(t.space(Space::Xxs).px())
+        .items_center()
         .hover_group()
         .fill(if selected {
             active_bg
@@ -583,15 +602,6 @@ pub fn session_row<S: 'static>(
             t.color("surface-hover-overlay")
         })
         .child(top);
-
-    if let Some(pill) = status_el {
-        let pill_indent = if has_expander {
-            EXPANDER_SIZE + t.space(Space::Xs).px()
-        } else {
-            0.0
-        };
-        inner = inner.child(row().w_full().min_w(0.0).pl(pill_indent).child(pill));
-    }
 
     if selected {
         inner = inner

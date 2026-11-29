@@ -100,8 +100,158 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
     }) else {
         return rune::el();
     };
-    let enabled = git::can_place(s);
+    let enabled = git::can_open_worktree_menu(s);
+    let can_place = git::can_place(s);
     let open = enabled && ui.placement_picker.is_some();
+    let toggle_scope = s.input_scope.clone();
+    let close_scope = toggle_scope.clone();
+    let choose_scope = toggle_scope.clone();
+    if rune_theme_codenomad::composer::in_worktree_bar() {
+        let workspace_label = t("sessionList.worktree.workspace");
+        let can_create = crate::shell::worktree_dialogs::can_create(s);
+        let can_delete = crate::shell::worktree_dialogs::can_delete_tree(s);
+        let owned_entries: Vec<(String, String, String, bool, bool)> = ui
+            .inventory
+            .iter()
+            .flat_map(|list| &list.trees)
+            .filter(|tree| !tree.missing)
+            .map(|tree| {
+                let label = if tree.slug == "root" {
+                    workspace_label.to_owned()
+                } else {
+                    tree.label
+                        .as_deref()
+                        .or(tree.branch.as_deref())
+                        .filter(|v| !v.trim().is_empty())
+                        .unwrap_or(&tree.slug)
+                        .to_owned()
+                };
+                let selected = tree.slug == ui.session_slug;
+                let removable = tree.slug != "root" && can_delete;
+                (
+                    tree.slug.clone(),
+                    label,
+                    tree.directory.clone(),
+                    selected,
+                    removable,
+                )
+            })
+            .collect();
+        let fallback_entries: Vec<(String, String, String, bool, bool)> =
+            if owned_entries.is_empty() {
+                ui.placement_picker
+                    .clone()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(label, slug)| {
+                        let selected = slug == ui.session_slug;
+                        let removable = slug != "root" && can_delete;
+                        let display = if slug == "root" {
+                            workspace_label.to_owned()
+                        } else {
+                            label
+                        };
+                        (slug, display, String::new(), selected, removable)
+                    })
+                    .collect()
+            } else {
+                owned_entries
+            };
+        let entries: Vec<rune_theme_codenomad::composer::WorktreeMenuEntry<'_>> = fallback_entries
+            .iter()
+            .map(|(slug, label, directory, selected, removable)| {
+                rune_theme_codenomad::composer::WorktreeMenuEntry {
+                    slug,
+                    label,
+                    directory,
+                    selected: *selected,
+                    removable: *removable,
+                    selectable: *selected || can_place,
+                }
+            })
+            .collect();
+        let current_label = fallback_entries
+            .iter()
+            .find(|(slug, _, _, _, _)| slug == &ui.session_slug)
+            .map(|(_, label, _, _, _)| label.as_str());
+        let create_scope = toggle_scope.clone();
+        let delete_scope = toggle_scope.clone();
+        return rune_theme_codenomad::composer::session_worktree_bar(
+            rune_theme_codenomad::composer::WorktreeMenuProps {
+                entries: &entries,
+                current_label,
+                unavailable: t("instanceShell.worktree.unavailable"),
+                create_label: t("instanceShell.worktree.create"),
+                create_description: t("instanceShell.worktree.create.fromCurrentBranch"),
+                create_disabled: !can_create,
+                delete_label: t("instanceShell.worktree.delete.action"),
+                open,
+                disabled: !enabled,
+            },
+            move |s: &mut State| {
+                if s.current_scope(&toggle_scope)
+                    && git::can_open_worktree_menu(s)
+                    && let Some(ui) = &mut s.git.owner
+                {
+                    if ui.placement_picker.take().is_none() {
+                        ui.placement_picker = Some(choices(ui));
+                        ui.dirty(&[git::Lane::Worktrees]);
+                        ui.demand();
+                    }
+                }
+            },
+            move |s: &mut State| {
+                if s.current_scope(&close_scope)
+                    && let Some(ui) = &mut s.git.owner
+                {
+                    ui.placement_picker = None;
+                }
+            },
+            move |s: &mut State, slug: String, tx: &mut Tx| {
+                if !s.current_scope(&choose_scope) {
+                    return;
+                }
+                let current = s.git.owner.as_mut().map(|ui| {
+                    ui.placement_picker = None;
+                    ui.session_slug.clone()
+                });
+                if current.as_deref() != Some(slug.as_str()) && git::can_place(s) {
+                    launcher::place(s, slug);
+                }
+                tx.instant();
+            },
+            move |s: &mut State, tx: &mut Tx| {
+                if !s.current_scope(&create_scope) {
+                    return;
+                }
+                if let Some(ui) = &mut s.git.owner {
+                    ui.placement_picker = None;
+                }
+                let _ = crate::shell::worktree_dialogs::open_create(
+                    s,
+                    Some(rune_theme_codenomad::composer::WORKTREE_TRIGGER.to_owned()),
+                    tx,
+                );
+            },
+            move |s: &mut State, slug: String, tx: &mut Tx| {
+                if !s.current_scope(&delete_scope) {
+                    return;
+                }
+                if let Some(ui) = &mut s.git.owner {
+                    ui.placement_picker = None;
+                }
+                let _ = crate::shell::worktree_dialogs::open_delete(
+                    s,
+                    Some(slug),
+                    Some(rune_theme_codenomad::composer::WORKTREE_TRIGGER.to_owned()),
+                    tx,
+                );
+            },
+            overlays,
+        )
+        .unwrap_or_else(rune::el);
+    }
+
     let entries = if open {
         ui.placement_picker.clone().unwrap_or_default()
     } else {
@@ -113,9 +263,6 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
         .find(|(_, slug)| slug == &ui.session_slug)
         .map(|(label, _)| label.clone());
     let name = t("sessionList.sort.worktree");
-    let toggle_scope = s.input_scope.clone();
-    let close_scope = toggle_scope.clone();
-    let choose_scope = toggle_scope.clone();
     theme::session_worktree_picker(
         &labels,
         selected.as_deref(),
@@ -125,7 +272,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
         !enabled,
         move |s: &mut State| {
             if s.current_scope(&toggle_scope)
-                && git::can_place(s)
+                && git::can_open_worktree_menu(s)
                 && let Some(ui) = &mut s.git.owner
             {
                 if ui.placement_picker.take().is_none() {

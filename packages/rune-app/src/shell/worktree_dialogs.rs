@@ -1,4 +1,4 @@
-//! Linked Git worktree create/delete modals and sidebar footer bar.
+//! Linked Git worktree create/delete modals triggered from the composer `Worktree:` selector.
 use crate::{
     State,
     backend::Backend,
@@ -187,52 +187,39 @@ fn tree_display_label(tree: &Worktree) -> String {
         .to_owned()
 }
 
-fn current_worktree_label(s: &State) -> (String, String) {
-    let active_slug = crate::git::placement(s).unwrap_or("root");
-    let display = s
-        .shell
-        .worktree_dialogs
-        .inventory
-        .as_ref()
-        .and_then(|inv| inv.trees.iter().find(|t| t.slug == active_slug))
-        .map(tree_display_label)
-        .unwrap_or_else(|| {
-            if active_slug == "root" {
-                t("sessionList.worktree.workspace").to_owned()
-            } else {
-                active_slug.to_owned()
-            }
-        });
-    let tooltip = catalogue::format(
-        locale(),
-        "sessionList.worktree.tooltip",
-        &[("worktree", &display)],
-    );
-    (display, tooltip)
-}
-
-fn is_git_repository(s: &State) -> bool {
-    s.shell
-        .worktree_dialogs
-        .inventory
-        .as_ref()
-        .is_some_and(|inv| inv.repository == Repository::Git)
-}
-
 pub(crate) fn can_create(s: &State) -> bool {
     if !workspace::input_ready(s) || active_scope(s).is_none() {
         return false;
     }
     match &s.shell.worktree_dialogs.inventory {
         Some(inv) => inv.repository == Repository::Git,
-        None => s.git.owner.is_some(),
+        None => crate::git::worktrees_inventory(s)
+            .map(|inv| inv.repository == Repository::Git)
+            .unwrap_or_else(|| s.git.owner.is_some()),
     }
 }
 
+pub(crate) fn can_delete_tree(s: &State) -> bool {
+    workspace::input_ready(s) && active_scope(s).is_some()
+}
+
 pub(crate) fn can_delete(s: &State) -> bool {
-    workspace::input_ready(s)
-        && active_scope(s).is_some()
-        && !s.shell.worktree_dialogs.removable_trees().is_empty()
+    if !can_delete_tree(s) {
+        return false;
+    }
+    if !s.shell.worktree_dialogs.removable_trees().is_empty() {
+        return true;
+    }
+    crate::git::worktrees_inventory(s).is_some_and(|inv| {
+        inv.repository == Repository::Git && inv.trees.iter().any(|tree| tree.slug != "root")
+    })
+}
+
+fn sync_inventory_from_git(s: &mut State) {
+    if let Some(inv) = crate::git::worktrees_inventory(s).cloned() {
+        s.shell.worktree_dialogs.inventory = Some(inv);
+        s.shell.worktree_dialogs.inventory_attempted = true;
+    }
 }
 
 pub(crate) fn is_open(s: &State) -> bool {
@@ -301,6 +288,7 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
     if is_open(s) || blocked_by_higher_modal(s) || !can_create(s) {
         return false;
     }
+    sync_inventory_from_git(s);
     let Some((backend, project, _)) = active_scope(s) else {
         return false;
     };
@@ -337,6 +325,7 @@ pub(crate) fn open_delete(
     if is_open(s) || blocked_by_higher_modal(s) || !can_delete(s) {
         return false;
     }
+    sync_inventory_from_git(s);
     let Some((backend, project, _)) = active_scope(s) else {
         return false;
     };
@@ -832,38 +821,6 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-pub(crate) fn sidebar_bar(s: &State, touch: bool) -> Option<El> {
-    if !is_git_repository(s) {
-        return None;
-    }
-    let scope = &s.input_scope;
-    let (current_label, current_tooltip) = current_worktree_label(s);
-    let create_disabled = !can_create(s);
-    let delete_disabled = !can_delete(s);
-    let create_label = t("instanceShell.worktree.create");
-    let create_label = create_label
-        .strip_prefix("+ ")
-        .or_else(|| create_label.strip_prefix('+'))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(create_label);
-    Some(theme::sidebar_bar(
-        &current_label,
-        &current_tooltip,
-        create_label,
-        t("instanceShell.worktree.delete.action"),
-        create_disabled,
-        delete_disabled,
-        touch,
-        screen::action_tx(scope, |s, tx| {
-            let _ = open_create(s, Some(theme::SIDEBAR_CREATE.to_owned()), tx);
-        }),
-        screen::action_tx(scope, |s, tx| {
-            let _ = open_delete(s, None, Some(theme::SIDEBAR_DELETE.to_owned()), tx);
-        }),
-    ))
-}
-
 pub(crate) fn overlay(s: &State) -> Option<El> {
     if !is_open(s) || blocked_by_higher_modal(s) {
         return None;
@@ -1167,17 +1124,21 @@ mod tests {
         let mut ui = workspace::Ui::new();
         ui.mark_ready();
         s.workspace = Some(ui);
+        s.phase = crate::Phase::Ready;
         workspace::opened(&mut s, &project);
         let _ = workspace::bound(&mut s, &backend);
+        let mut agent = crate::agent::Ui::new(crate::agent::start(backend.clone(), s.wake.clone()));
+        agent.fixture_ready();
+        s.agent = Some(agent);
+        crate::git::connected(&mut s, &backend);
+        let worktrees = Worktrees {
+            repository: Repository::Git,
+            trees,
+        };
+        crate::git::fixture_inventory(&mut s, worktrees.clone());
         crate::settings::fixture_config(&mut s, base, serde_json::json!({}));
         crate::settings::fixture_appearance(&mut s, "codenomad-light", "codenomad-dark", "auto");
-        fixture_worktrees(
-            &mut s,
-            Worktrees {
-                repository: Repository::Git,
-                trees,
-            },
-        );
+        fixture_worktrees(&mut s, worktrees);
         s
     }
 
@@ -1205,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn create_worktree_from_sidebar_validates_posts_and_closes() {
+    fn create_worktree_from_composer_selector_validates_posts_and_closes() {
         let (base, seen, _handle) = mock_router(
             |line| {
                 if line.starts_with("POST ") && line.contains("/worktrees ") {
@@ -1237,8 +1198,23 @@ mod tests {
         rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
         settle(&mut rt);
 
-        assert!(rt.find(theme::SIDEBAR_BAR).is_some());
-        click(&mut rt, theme::SIDEBAR_CREATE);
+        // SH15: no invented worktree footer bar at the bottom of the sessions sidebar.
+        assert!(rt.find("worktree-sidebar-bar").is_none());
+        assert!(rt.find("worktree-create-open").is_none());
+        assert!(rt.find("worktree-delete-open").is_none());
+
+        // Create action lives inside the composer `Worktree:` selector menu.
+        click(&mut rt, rune_theme_codenomad::composer::WORKTREE_TRIGGER);
+        assert!(
+            rt.find(rune_theme_codenomad::composer::WORKTREE_MENU)
+                .is_some()
+        );
+        assert!(
+            rt.find("session-worktree-delete-root").is_none(),
+            "root workspace must never expose a delete action"
+        );
+        assert!(rt.find("session-worktree-delete-feat-wt").is_some());
+        click(&mut rt, rune_theme_codenomad::composer::WORKTREE_CREATE);
         assert!(is_open(&rt.state));
         assert!(rt.find(theme::CREATE_DIALOG).is_some());
 
@@ -1311,7 +1287,14 @@ mod tests {
         rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
         settle(&mut rt);
 
-        click(&mut rt, theme::SIDEBAR_DELETE);
+        // SH15: delete action lives inside the composer `Worktree:` selector menu, never in a sidebar footer.
+        assert!(rt.find("worktree-sidebar-bar").is_none());
+        click(&mut rt, rune_theme_codenomad::composer::WORKTREE_TRIGGER);
+        assert!(
+            rt.find(rune_theme_codenomad::composer::WORKTREE_MENU)
+                .is_some()
+        );
+        click(&mut rt, "session-worktree-delete-feat-wt");
         assert!(rt.find(theme::DELETE_DIALOG).is_some());
         // Without `force-worktree-delete` capability, Force checkbox must stay hidden and unchecked,
         // and root MUST never be selected.
