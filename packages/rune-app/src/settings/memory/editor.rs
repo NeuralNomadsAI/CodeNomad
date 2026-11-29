@@ -43,9 +43,18 @@ impl Editor {
         self.edit.is_some()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn has_unsaved(&self) -> bool {
         self.edit.as_ref().is_some_and(|edit| self.dirty(edit))
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn busy(&self) -> bool {
+        self.submitted
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn close(&mut self) {
+        *self = Self::default();
     }
 
     #[cfg(test)]
@@ -319,4 +328,34 @@ fn count(value: &str, limit: usize) -> El {
             .replace("{limit}", &limit.to_string()),
     )
     .text_role(TextRole::Small)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_tracks_unsaved_busy_and_resets_cleanly_on_close() {
+        let mut editor = Editor::default();
+        assert!(!editor.shown());
+        assert!(!editor.has_unsaved());
+        assert!(!editor.busy());
+
+        editor.open(Edit::fixture());
+        assert!(editor.shown());
+        assert!(!editor.has_unsaved());
+
+        editor.edit_text("Updated memory body");
+        assert!(editor.has_unsaved());
+
+        editor.mark_submitted();
+        assert!(editor.busy());
+        editor.dismiss();
+        assert!(editor.shown(), "dismiss must not drop an in-flight save");
+
+        editor.close();
+        assert!(!editor.shown());
+        assert!(!editor.has_unsaved());
+        assert!(!editor.busy());
+    }
 }

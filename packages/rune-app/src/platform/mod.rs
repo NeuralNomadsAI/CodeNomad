@@ -130,6 +130,127 @@ pub(crate) fn layout_viewport_height(shell_height: Option<f32>) -> Option<f32> {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn resolve_keyboard_inset(
+    editing: bool,
+    coarse_pointer: bool,
+    inner_height: Option<f64>,
+    visual_height: Option<f64>,
+    visual_offset_top: f64,
+    scale: f64,
+) -> f32 {
+    if !editing || !coarse_pointer || scale != 1.0 {
+        return 0.0;
+    }
+    let (Some(inner_h), Some(visual_h)) = (
+        inner_height.filter(|value| value.is_finite() && *value > 0.0),
+        visual_height.filter(|value| value.is_finite() && *value > 0.0),
+    ) else {
+        return 0.0;
+    };
+    if inner_h - visual_h < 100.0 {
+        return 0.0;
+    }
+    let offset_top = if visual_offset_top.is_finite() {
+        visual_offset_top.max(0.0)
+    } else {
+        0.0
+    };
+    ((inner_h - visual_h - offset_top).max(0.0)).floor() as f32
+}
+
+#[cfg(target_arch = "wasm32")]
+struct WebVisualViewport {
+    coarse: bool,
+    inner_height: Option<f64>,
+    visual_height: Option<f64>,
+    offset_top: f64,
+    scale: f64,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_visual_viewport() -> Option<WebVisualViewport> {
+    let window = web_sys::window()?;
+    let coarse = window
+        .match_media("(pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|list| list.matches());
+    let inner_height = window.inner_height().ok().and_then(|value| value.as_f64());
+    let vv = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("visualViewport"))
+        .ok()
+        .filter(|value| !value.is_undefined() && !value.is_null());
+    let prop = |name: &str| {
+        vv.as_ref()
+            .and_then(|vv| js_sys::Reflect::get(vv, &wasm_bindgen::JsValue::from_str(name)).ok())
+            .and_then(|value| value.as_f64())
+    };
+    Some(WebVisualViewport {
+        coarse,
+        inner_height,
+        visual_height: prop("height"),
+        offset_top: prop("offsetTop").unwrap_or(0.0),
+        scale: prop("scale").unwrap_or(1.0),
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn keyboard_inset(editing: bool) -> f32 {
+    if !editing {
+        return 0.0;
+    }
+    let Some(vp) = read_visual_viewport() else {
+        return 0.0;
+    };
+    resolve_keyboard_inset(
+        editing,
+        vp.coarse,
+        vp.inner_height,
+        vp.visual_height,
+        vp.offset_top,
+        vp.scale,
+    )
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn is_text_entry_element(tag: &str, input_type: Option<&str>) -> bool {
+    if tag.eq_ignore_ascii_case("TEXTAREA") {
+        return true;
+    }
+    if !tag.eq_ignore_ascii_case("INPUT") {
+        return false;
+    }
+    !matches!(
+        input_type
+            .unwrap_or("text")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "button"
+            | "checkbox"
+            | "color"
+            | "file"
+            | "hidden"
+            | "image"
+            | "radio"
+            | "range"
+            | "reset"
+            | "submit"
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn web_text_input_focused() -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|doc| doc.active_element())
+        .is_some_and(|el| {
+            let tag = el.tag_name();
+            let input_type = el.get_attribute("type");
+            is_text_entry_element(&tag, input_type.as_deref())
+        })
+}
+
 pub(crate) fn reference_viewport_height(visible_height: Option<f32>, editing: bool) -> Option<f32> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -141,30 +262,17 @@ pub(crate) fn reference_viewport_height(visible_height: Option<f32>, editing: bo
         if !editing {
             return visible_height;
         }
-        let Some(window) = web_sys::window() else {
+        let Some(vp) = read_visual_viewport() else {
             return visible_height;
         };
-        let coarse = window
-            .match_media("(pointer: coarse)")
-            .ok()
-            .flatten()
-            .is_some_and(|list| list.matches());
-        let inner_h = window.inner_height().ok().and_then(|value| value.as_f64());
-        let vv = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("visualViewport"))
-            .ok()
-            .filter(|value| !value.is_undefined() && !value.is_null());
-        let scale = vv
-            .as_ref()
-            .and_then(|vv| js_sys::Reflect::get(vv, &wasm_bindgen::JsValue::from_str("scale")).ok())
-            .and_then(|value| value.as_f64())
-            .unwrap_or(1.0);
-        let visual_h = vv
-            .as_ref()
-            .and_then(|vv| {
-                js_sys::Reflect::get(vv, &wasm_bindgen::JsValue::from_str("height")).ok()
-            })
-            .and_then(|value| value.as_f64());
-        resolve_reference_viewport_height(visible_height, editing, coarse, inner_h, visual_h, scale)
+        resolve_reference_viewport_height(
+            visible_height,
+            editing,
+            vp.coarse,
+            vp.inner_height,
+            vp.visual_height,
+            vp.scale,
+        )
     }
 }
 pub fn attachment_export_available() -> bool {
@@ -476,7 +584,10 @@ pub fn browse(s: &mut crate::State, tx: &mut rune::Tx) {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_layout_viewport_height, resolve_reference_viewport_height};
+    use super::{
+        is_text_entry_element, resolve_keyboard_inset, resolve_layout_viewport_height,
+        resolve_reference_viewport_height,
+    };
 
     #[test]
     fn layout_viewport_height_keeps_unshrunk_layout_height_for_dock_vh() {
@@ -594,5 +705,53 @@ mod tests {
             ),
             Some(420.0)
         );
+    }
+
+    #[test]
+    fn keyboard_inset_uses_visual_viewport_occlusion_for_mobile_editing() {
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(844.0), Some(504.0), 0.0, 1.0),
+            340.0
+        );
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(844.0), Some(504.0), 20.0, 1.0),
+            320.0
+        );
+        // resizes-content browsers shrink innerHeight alongside visualViewport.height.
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(480.0), Some(480.0), 0.0, 1.0),
+            0.0
+        );
+        // Non-editing, desktop pointer, pinch zoom, small deltas (< 100 px), and non-finite values stay 0.
+        assert_eq!(
+            resolve_keyboard_inset(false, true, Some(844.0), Some(504.0), 0.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            resolve_keyboard_inset(true, false, Some(844.0), Some(504.0), 0.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(844.0), Some(504.0), 0.0, 1.25),
+            0.0
+        );
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(844.0), Some(760.0), 0.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(f64::NAN), Some(504.0), 0.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            resolve_keyboard_inset(true, true, Some(844.0), Some(504.0), f64::NAN, 1.0),
+            340.0
+        );
+        assert!(is_text_entry_element("TEXTAREA", None));
+        assert!(is_text_entry_element("INPUT", None));
+        assert!(is_text_entry_element("input", Some("search")));
+        assert!(!is_text_entry_element("INPUT", Some("checkbox")));
+        assert!(!is_text_entry_element("INPUT", Some("radio")));
+        assert!(!is_text_entry_element("BUTTON", None));
     }
 }

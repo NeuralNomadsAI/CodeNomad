@@ -1087,10 +1087,10 @@ try {
   await page.getByRole('button',{name:'Entries 1/200 Needs review',exact:true}).waitFor({state:'attached'})
   await click('Project memory')
   await visible('Excluded from agent context')
+  const disabledSave = page.getByRole('button',{name:'Save',exact:true}).and(page.locator('[aria-disabled="true"]'))
+  await disabledSave.waitFor({state:'attached',timeout:15000})
   const editedTitle = 'Edited project memory'
   await fillField('Title',editedTitle)
-  // The DOM input updates before Rune draws the dirty form. The pinned mirror
-  // exposes Save even while disabled; the counter confirms the edited frame.
   await visible(`${[...editedTitle].length}/60`)
   const save = page.getByRole('button',{name:'Save',exact:true}).and(page.locator(':not([disabled], [aria-disabled="true"])'))
   await save.click({force:true,timeout:15000})
