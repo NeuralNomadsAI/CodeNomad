@@ -24,6 +24,7 @@ pub mod interruption;
 mod kit;
 pub mod launcher;
 pub mod layout;
+pub mod live_voice;
 pub mod markdown;
 mod markdown_math;
 pub mod missions;

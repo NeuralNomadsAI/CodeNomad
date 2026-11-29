@@ -226,7 +226,7 @@ fn read_small_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn partial_stamp(artifact_path: &Path) -> Option<String> {
+pub(crate) fn partial_stamp(artifact_path: &Path) -> Option<String> {
     let mut part_name = artifact_path.as_os_str().to_os_string();
     part_name.push(".part");
     file_stamp(Path::new(&part_name))
@@ -234,7 +234,10 @@ fn partial_stamp(artifact_path: &Path) -> Option<String> {
         .map(|s| s.node_stamp())
 }
 
-fn receipt_matches(artifact_path: &Path, spec: ArtifactSpec) -> Option<(PathBuf, String)> {
+pub(crate) fn receipt_matches(
+    artifact_path: &Path,
+    spec: ArtifactSpec,
+) -> Option<(PathBuf, String)> {
     let stamp = file_stamp(artifact_path).ok()?;
     if stamp.len() != spec.bytes {
         return None;
@@ -250,7 +253,8 @@ fn receipt_matches(artifact_path: &Path, spec: ArtifactSpec) -> Option<(PathBuf,
     (bytes_ok && sha_ok && stamp_ok).then_some((receipt_path, stamp_str))
 }
 
-fn compute_plan_id(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_plan_id(
     engine_spec: ArtifactSpec,
     engine_stamp: &str,
     engine_file_stamp: Option<&str>,

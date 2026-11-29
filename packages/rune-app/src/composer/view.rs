@@ -465,7 +465,13 @@ pub fn view(
         send_disabled,
         screen::action_tx(&scope, super::actions::send_button),
     );
-    let voice_button = super::speech::show_footer_button(s).then(|| super::speech::button(s));
+    let dictation_button = super::speech::show_footer_button(s).then(|| super::speech::button(s));
+    let conversation_button =
+        super::live_voice::show_footer_button(s).then(|| super::live_voice::footer_button(s));
+    let voice_button = rune_theme_codenomad::live_voice::join_voice_controls(
+        dictation_button,
+        conversation_button,
+    );
     let scroll_corner = (!s.no_session_composer_active()
         && s.shell.width() >= 420.0
         && (!s.messages.is_empty() || s.can_older || s.history_detached))
@@ -691,7 +697,8 @@ pub fn view(
                 )
             }),
         );
-    theme_composer::aside::stack_above_composer(super::btw::view(s), composer_body)
+    let stacked = theme_composer::aside::stack_above_composer(super::btw::view(s), composer_body);
+    rune_theme_codenomad::live_voice::stack_above_composer(super::live_voice::view(s), stacked)
 }
 
 fn editor(
@@ -1085,6 +1092,15 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             s.composer.picker.reset();
             return true;
         }
+    }
+    if event.mods == rune::Mods::default()
+        && event.key == Key::Escape
+        && s.composer.live_voice.is_open()
+    {
+        if !tx.key_repeat() {
+            super::live_voice::dismiss(s);
+        }
+        return true;
     }
     if event.mods == rune::Mods::default()
         && event.key == Key::Escape

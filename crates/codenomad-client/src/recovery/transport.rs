@@ -768,6 +768,7 @@ pub(crate) async fn run_with_reading(
                     continue;
                 }
                 if kind == "session.deleted" {
+                    backend.clear_session_errors();
                     wire.cancel();
                     close_and_reject_queued(&pending_commands, &rx, &forward_done, &out, &wake)
                         .await;
@@ -981,6 +982,42 @@ pub(crate) async fn run_with_reading(
                         }
                     }
                     continue;
+                }
+                match kind {
+                    "session.retry.scheduled" => {
+                        if let Some(msg) = Backend::extract_error_message(&native["data"]["error"])
+                        {
+                            backend.set_session_retry(Some(msg));
+                        }
+                    }
+                    "session.execution.failed" => {
+                        backend.set_session_retry(None);
+                        if let Some(msg) = Backend::extract_error_message(&native["data"]["error"])
+                        {
+                            if let Some(msg_id) = native["data"]["assistantMessageID"]
+                                .as_str()
+                                .or_else(|| native["id"].as_str())
+                                .filter(|id| history::valid_id(id))
+                            {
+                                backend.record_message_error(msg_id, msg.clone());
+                            }
+                            backend.set_pending_execution_error(Some(msg));
+                        }
+                    }
+                    "session.execution.started"
+                    | "session.step.started"
+                    | "session.step.streamed"
+                    | "session.execution.succeeded"
+                    | "session.execution.interrupted" => {
+                        backend.set_session_retry(None);
+                    }
+                    _ if kind.starts_with("session.text.")
+                        || kind.starts_with("session.reasoning.")
+                        || kind.starts_with("session.tool.") =>
+                    {
+                        backend.set_session_retry(None);
+                    }
+                    _ => {}
                 }
                 if !reader.active_reader || reading.is_some() && reader.historical {
                     match kind {

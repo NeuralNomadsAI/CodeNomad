@@ -29,6 +29,16 @@ pub(crate) use binding::{
 pub(crate) use diff::DiffPreferences;
 pub(crate) use view::{panel, reader, session_worktree};
 
+pub(crate) fn current_branch(s: &crate::State) -> Option<String> {
+    let slug = placement(s)?;
+    let inventory = s.git.owner.as_ref()?.inventory.as_ref()?;
+    inventory
+        .trees
+        .iter()
+        .find(|tree| tree.slug == slug)
+        .and_then(|tree| tree.branch.clone())
+}
+
 pub(crate) fn history_worktree<'a>(s: &'a crate::State, slug: &str) -> Option<&'a str> {
     let inventory = s.git.owner.as_ref()?.inventory.as_ref()?;
     if inventory.repository != Repository::Git {

@@ -1,5 +1,21 @@
 //! Desktop device-speech engine preference (`choice.json`) and Hex readiness probe (`PR25`).
 #[cfg(not(target_arch = "wasm32"))]
+use crate::platform::{
+    self,
+    speech::{
+        DictationRoute,
+        hex::prepare::{
+            HexCapabilitiesState, HexPlan, HexPrepareError, HexPrepareEvent, HexPreparePhase,
+            inspect_capabilities,
+        },
+        update_cached_dictation_route,
+    },
+};
+#[cfg(not(target_arch = "wasm32"))]
+use codenomad_client::{Receiver, Sender, bounded};
+#[cfg(not(target_arch = "wasm32"))]
+use rune::Waker;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     collections::hash_map::RandomState,
     fs::{self, File, OpenOptions},
@@ -16,7 +32,7 @@ const LOCK_FILENAME: &str = "choices.lock";
 const LOCK_STALE: Duration = Duration::from_secs(15);
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_CHOICE_BYTES: u64 = 257;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 const MAX_RECEIPT_BYTES: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,79 +66,427 @@ impl DeviceEngine {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[cfg(not(target_arch = "wasm32"))]
+enum DeviceReply {
+    Loaded {
+        pref: Result<ChoicePreference, ()>,
+        hex: HexCapabilitiesState,
+    },
+    Selected {
+        engine: DeviceEngine,
+        result: Result<String, Option<ChoicePreference>>,
+        hex: HexCapabilitiesState,
+    },
+}
+
+#[derive(Default)]
 pub(in crate::settings) struct DeviceSpeech {
     pub(super) loaded: bool,
+    pub(super) reading: bool,
+    pub(super) read_failed: bool,
+    pub(super) selecting: bool,
     pub(super) engine: DeviceEngine,
     #[cfg(not(target_arch = "wasm32"))]
     revision: String,
     pub(super) hex_ready: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) hex_state: Option<HexCapabilitiesState>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) prepare_phase: Option<HexPreparePhase>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) prepare_error: Option<HexPrepareError>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) resume_prepare: bool,
     pub(super) save_failed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    flight: Option<Receiver<DeviceReply>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    prepare_cancel: Option<Sender<()>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    prepare_events: Option<Receiver<HexPrepareEvent>>,
+}
+
+impl Clone for DeviceSpeech {
+    fn clone(&self) -> Self {
+        Self {
+            loaded: self.loaded,
+            reading: false,
+            read_failed: self.read_failed,
+            selecting: false,
+            engine: self.engine,
+            #[cfg(not(target_arch = "wasm32"))]
+            revision: self.revision.clone(),
+            hex_ready: self.hex_ready,
+            #[cfg(not(target_arch = "wasm32"))]
+            hex_state: self.hex_state.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            prepare_phase: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            prepare_error: self.prepare_error,
+            #[cfg(not(target_arch = "wasm32"))]
+            resume_prepare: self.resume_prepare,
+            save_failed: self.save_failed,
+            #[cfg(not(target_arch = "wasm32"))]
+            flight: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            prepare_cancel: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            prepare_events: None,
+        }
+    }
 }
 
 impl DeviceSpeech {
-    pub(super) fn ensure_loaded(&mut self) -> bool {
-        if self.loaded {
-            return false;
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn busy(&self) -> bool {
+        self.reading || self.selecting || self.prepare_phase.is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn can_change(&self) -> bool {
+        self.loaded && !self.busy() && !self.read_failed
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn hex_plan(&self) -> Option<&HexPlan> {
+        match self.hex_state.as_ref()? {
+            HexCapabilitiesState::NeedsPreparation(plan) => Some(plan),
+            _ => None,
         }
-        self.loaded = true;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn hex_label_key(&self) -> &'static str {
+        if !platform::speech::microphone_available() {
+            return "settings.speech.device.hexUnavailable";
+        }
+        match self.hex_state.as_ref() {
+            Some(HexCapabilitiesState::Ready) => "settings.speech.device.hex",
+            Some(HexCapabilitiesState::NeedsPreparation(_)) => {
+                "settings.speech.device.hexNeedsPreparation"
+            }
+            _ => {
+                if self.hex_ready {
+                    "settings.speech.device.hex"
+                } else {
+                    "settings.speech.device.hexUnavailable"
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_route_cache(&self) {
+        let route = if self.read_failed {
+            DictationRoute::PreferenceUnavailable
+        } else {
+            match self.engine {
+                DeviceEngine::Api => DictationRoute::Api,
+                DeviceEngine::Hex if self.hex_ready => DictationRoute::HexReady,
+                DeviceEngine::Hex => DictationRoute::HexNotReady,
+            }
+        };
+        update_cached_dictation_route(route);
+    }
+
+    pub(super) fn close(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(choice_path) = choice_file_path()
-                && let Ok(pref) = read_choice_preference(&choice_path)
-            {
-                if let Some(engine) = pref.engine {
-                    self.engine = engine;
-                }
-                self.revision = pref.revision;
+            if let Some(cancel) = self.prepare_cancel.take() {
+                cancel.close();
             }
-            self.hex_ready = hex_cache_root().is_some_and(|root| has_ready_receipt(&root));
+            self.prepare_events = None;
+            self.prepare_phase = None;
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn refresh(&mut self, wake: &Waker) -> bool {
+        if self.reading || self.selecting || self.prepare_phase.is_some() {
+            return false;
+        }
+        self.reading = true;
+        self.read_failed = false;
+        let (tx, rx) = bounded(1);
+        self.flight = Some(rx);
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let reply = tokio::task::spawn_blocking(|| {
+                let pref = match choice_file_path() {
+                    Some(path) => read_choice_preference(&path).map_err(|_| ()),
+                    None => Ok(ChoicePreference {
+                        engine: Some(DeviceEngine::Api),
+                        revision: String::new(),
+                    }),
+                };
+                let hex = hex_cache_root()
+                    .map(|root| inspect_capabilities(&root))
+                    .unwrap_or(HexCapabilitiesState::Unavailable);
+                DeviceReply::Loaded { pref, hex }
+            })
+            .await
+            .unwrap_or(DeviceReply::Loaded {
+                pref: Err(()),
+                hex: HexCapabilitiesState::Unavailable,
+            });
+            if tx.send(reply).await.is_ok() {
+                wake();
+            }
+        });
         true
     }
 
-    pub(super) fn select(&mut self, engine: DeviceEngine) {
-        if self.engine == engine {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn poll(&mut self, wake: &Waker, active: bool) -> bool {
+        let mut changed = false;
+
+        if let Some(rx) = &self.flight {
+            match rx.try_recv() {
+                Ok(DeviceReply::Loaded { pref, hex }) => {
+                    self.flight = None;
+                    self.reading = false;
+                    self.loaded = true;
+                    self.hex_ready = matches!(hex, HexCapabilitiesState::Ready);
+                    self.hex_state = Some(hex);
+                    match pref {
+                        Ok(pref) => {
+                            if let Some(engine) = pref.engine {
+                                self.read_failed = false;
+                                self.engine = engine;
+                            } else {
+                                self.read_failed = true;
+                            }
+                            self.revision = pref.revision;
+                        }
+                        Err(()) => {
+                            self.read_failed = true;
+                        }
+                    }
+                    self.sync_route_cache();
+                    changed = true;
+                }
+                Ok(DeviceReply::Selected {
+                    engine,
+                    result,
+                    hex,
+                }) => {
+                    self.flight = None;
+                    self.selecting = false;
+                    self.hex_ready = matches!(hex, HexCapabilitiesState::Ready);
+                    self.hex_state = Some(hex);
+                    match result {
+                        Ok(new_revision) => {
+                            self.engine = engine;
+                            self.revision = new_revision;
+                            self.save_failed = false;
+                        }
+                        Err(refreshed) => {
+                            if let Some(pref) = refreshed {
+                                if let Some(current) = pref.engine {
+                                    self.engine = current;
+                                }
+                                self.revision = pref.revision;
+                            }
+                            self.save_failed = true;
+                        }
+                    }
+                    self.sync_route_cache();
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Closed) => {
+                    self.flight = None;
+                    self.reading = false;
+                    self.selecting = false;
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Empty) => {}
+            }
+        }
+
+        let mut prepared_now = false;
+        let mut settled_now = false;
+        if let Some(rx) = &self.prepare_events {
+            loop {
+                match rx.try_recv() {
+                    Ok(event) => {
+                        changed = true;
+                        match event {
+                            HexPrepareEvent::Phase(phase) => {
+                                if self.prepare_phase != Some(HexPreparePhase::Stopping)
+                                    || phase == HexPreparePhase::Stopping
+                                {
+                                    self.prepare_phase = Some(phase);
+                                }
+                            }
+                            HexPrepareEvent::Prepared => {
+                                self.prepare_phase = None;
+                                self.prepare_error = None;
+                                self.resume_prepare = false;
+                                self.hex_ready = true;
+                                self.hex_state = Some(HexCapabilitiesState::Ready);
+                                prepared_now = true;
+                                settled_now = true;
+                                break;
+                            }
+                            HexPrepareEvent::Cancelled => {
+                                self.prepare_phase = None;
+                                self.prepare_error = None;
+                                self.resume_prepare = true;
+                                settled_now = true;
+                                break;
+                            }
+                            HexPrepareEvent::Error(err) => {
+                                self.prepare_phase = None;
+                                self.prepare_error = Some(err);
+                                self.resume_prepare = true;
+                                settled_now = true;
+                                break;
+                            }
+                        }
+                    }
+                    Err(codenomad_client::TryRecvError::Empty) => break,
+                    Err(codenomad_client::TryRecvError::Closed) => {
+                        if !settled_now {
+                            self.prepare_phase = None;
+                            self.prepare_error = Some(HexPrepareError::Failed);
+                            self.resume_prepare = true;
+                            settled_now = true;
+                            changed = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if settled_now {
+            self.prepare_cancel = None;
+            self.prepare_events = None;
+            if prepared_now {
+                self.select(DeviceEngine::Hex, wake);
+            } else {
+                self.refresh(wake);
+            }
+        }
+
+        if active && !self.loaded && !self.reading && self.flight.is_none() {
+            changed |= self.refresh(wake);
+        }
+
+        changed
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn poll(&mut self, _wake: &rune::Waker, active: bool) -> bool {
+        if active && !self.loaded {
+            self.loaded = true;
+            return true;
+        }
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn select(&mut self, engine: DeviceEngine, wake: &Waker) {
+        if self.engine == engine || self.selecting || self.prepare_phase.is_some() {
             return;
         }
         if engine == DeviceEngine::Hex && !self.hex_ready {
             return;
         }
         self.save_failed = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Some(choice_path) = choice_file_path() {
-                match write_choice_preference(&choice_path, engine, &self.revision) {
-                    Ok(new_revision) => {
-                        self.engine = engine;
-                        self.revision = new_revision;
+        self.prepare_error = None;
+        let expected_rev = self.revision.clone();
+        self.selecting = true;
+        let (tx, rx) = bounded(1);
+        self.flight = Some(rx);
+        let wake = wake.clone();
+        platform::spawn(async move {
+            let reply = tokio::task::spawn_blocking(move || {
+                let result = if let Some(choice_path) = choice_file_path() {
+                    match write_choice_preference(&choice_path, engine, &expected_rev) {
+                        Ok(rev) => Ok(rev),
+                        Err(_) => Err(read_choice_preference(&choice_path).ok()),
                     }
-                    Err(_) => {
-                        // Refresh local view if another host updated choice.json concurrently.
-                        if let Ok(pref) = read_choice_preference(&choice_path) {
-                            if let Some(current) = pref.engine {
-                                self.engine = current;
-                            }
-                            self.revision = pref.revision;
-                        }
-                        self.save_failed = true;
-                    }
+                } else {
+                    Ok(expected_rev)
+                };
+                let hex = hex_cache_root()
+                    .map(|root| inspect_capabilities(&root))
+                    .unwrap_or(HexCapabilitiesState::Unavailable);
+                DeviceReply::Selected {
+                    engine,
+                    result,
+                    hex,
                 }
-            } else {
-                self.engine = engine;
+            })
+            .await
+            .unwrap_or(DeviceReply::Selected {
+                engine,
+                result: Err(None),
+                hex: HexCapabilitiesState::Unavailable,
+            });
+            if tx.send(reply).await.is_ok() {
+                wake();
             }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn start_prepare(&mut self, wake: &Waker) {
+        if !self.can_change() {
+            return;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.engine = engine;
+        let Some(plan_id) = self.hex_plan().map(|p| p.id.clone()) else {
+            return;
+        };
+        let Some(root) = hex_cache_root() else {
+            self.prepare_error = Some(HexPrepareError::Failed);
+            return;
+        };
+        let (cancel_tx, cancel_rx) = bounded(1);
+        let (ev_tx, ev_rx) = bounded(32);
+        self.prepare_error = None;
+        self.save_failed = false;
+        self.prepare_phase = Some(HexPreparePhase::Starting);
+        self.prepare_cancel = Some(cancel_tx);
+        self.prepare_events = Some(ev_rx);
+        let wake = wake.clone();
+        platform::spawn(async move {
+            platform::speech::hex::prepare::prepare(root, plan_id, cancel_rx, ev_tx, wake).await;
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn cancel_prepare(&mut self) {
+        if self.prepare_phase.is_none() || self.prepare_phase == Some(HexPreparePhase::Stopping) {
+            return;
+        }
+        self.prepare_phase = Some(HexPreparePhase::Stopping);
+        if let Some(cancel) = self.prepare_cancel.take() {
+            let _ = cancel.try_send(());
+            cancel.close();
         }
     }
 
     #[cfg(test)]
     pub(super) fn fixture_hex_ready(&mut self) {
         self.loaded = true;
+        self.read_failed = false;
         self.engine = DeviceEngine::Hex;
         self.hex_ready = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.hex_state = Some(HexCapabilitiesState::Ready);
+        }
+        self.save_failed = false;
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn fixture_hex_needs_preparation(&mut self, plan: HexPlan) {
+        self.loaded = true;
+        self.read_failed = false;
+        self.engine = DeviceEngine::Api;
+        self.hex_ready = false;
+        self.hex_state = Some(HexCapabilitiesState::NeedsPreparation(plan));
         self.save_failed = false;
     }
 }
@@ -405,7 +769,7 @@ fn write_choice_preference(
     Ok(revision)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn current_hex_platform_dir() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => Some("win32-x64"),
@@ -418,7 +782,7 @@ fn current_hex_platform_dir() -> Option<&'static str> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn is_valid_ready_receipt(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
@@ -444,7 +808,7 @@ fn is_valid_ready_receipt(path: &Path) -> bool {
 }
 
 /// Checks only `<root>/hex-<version>/<os>-<arch>/ready.json` matching `desktop-speech/hex-cache.mjs`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn has_ready_receipt(root: &Path) -> bool {
     let Some(platform_dir) = current_hex_platform_dir() else {
         return false;

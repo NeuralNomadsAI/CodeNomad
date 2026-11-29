@@ -18,6 +18,7 @@ pub struct Owner {
     pub menu: rune_theme_codenomad::action_menu::State<State>,
     pub(crate) aside: super::btw::Aside,
     pub(crate) voice: super::speech::Voice,
+    pub(crate) live_voice: super::live_voice::LiveVoice,
     pub(crate) builtin_slash: super::slash_builtin::BuiltinSlash,
     pub shell_mode: bool,
     pub(crate) agent_picker: Option<usize>,
@@ -48,6 +49,7 @@ impl Default for Owner {
             menu: Default::default(),
             aside: Default::default(),
             voice: Default::default(),
+            live_voice: Default::default(),
             builtin_slash: Default::default(),
             shell_mode: false,
             agent_picker: None,
@@ -109,6 +111,7 @@ impl Owner {
         self.resizing = false;
         self.aside.close_and_reset();
         self.voice.reset();
+        self.live_voice.reset();
         self.builtin_slash.reset();
         if let Some(send) = &mut self.sending {
             send.stashed = true;
@@ -537,6 +540,52 @@ pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
         // An enabled control can deliver its click after the frame's poll revoked admission.
         refuse_send(s, tx);
     }
+}
+
+/// Dispatches a message submitted by the Live Voice Conversation `send_to_agent` tool
+/// without clobbering the user's current composer draft.
+pub(crate) fn send_voice_prompt(
+    s: &mut State,
+    raw_text: &str,
+) -> Result<&'static str, &'static str> {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return Err("Empty message.");
+    }
+    if s.screen.is_launcher()
+        || s.no_session_composer_active()
+        || s.history_detached
+        || !matches!(s.phase, Phase::Ready | Phase::Streaming)
+        || s.composer.sending.is_some()
+        || s.composer.unconfirmed.is_some()
+        || s.status_permissions.settling()
+        || crate::git::placement_unconfirmed(s)
+        || s.agent.as_ref().is_some_and(|a| a.blocks_prompt(false))
+    {
+        return Err("This conversation cannot accept a message now.");
+    }
+    let Some(pipe) = s.commands.as_ref().filter(|tx| !tx.is_closed()) else {
+        return Err("This conversation cannot accept a message now.");
+    };
+    let Ok(id) = message_id() else {
+        return Err("Failed to allocate message identifier.");
+    };
+    let was_running = s.phase.running();
+    let delivery = follow_up_delivery(was_running, crate::settings::queues_follow_ups(s), false);
+    let prompt = codenomad_client::prompt::Prompt {
+        id: Some(id),
+        text: trimmed.to_owned(),
+        delivery: was_running.then_some(delivery),
+        ..Default::default()
+    };
+    if pipe.try_send(Command::Prompt(prompt)).is_err() {
+        return Err("This conversation cannot accept a message now.");
+    }
+    Ok(if was_running && delivery == Delivery::Queue {
+        "queued"
+    } else {
+        "submitted"
+    })
 }
 
 pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {

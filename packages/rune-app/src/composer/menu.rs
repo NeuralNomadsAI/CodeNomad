@@ -31,6 +31,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     changed |= super::btw::poll(s, tx);
     changed |= super::speech::poll(s, tx);
+    changed |= super::live_voice::poll(s, tx);
     changed |= super::slash_builtin::poll(s, tx);
     changed | action_menu::poll(s, state, tx) | crate::chat::reading::poll_jump(s, tx)
 }
@@ -129,7 +130,12 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     );
     // Browser file selection must run in the original input gesture.
     attach.select_before_close = true;
-    let mut items = vec![Rc::new(queue), super::speech::menu_item(s), Rc::new(attach)];
+    let mut items = vec![
+        Rc::new(queue),
+        super::speech::menu_item(s),
+        super::live_voice::menu_item(s),
+        Rc::new(attach),
+    ];
     for (previous, action, label) in [
         (
             true,

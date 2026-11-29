@@ -494,8 +494,14 @@ impl Backend {
                     {
                         self.record_message_meta(id, meta);
                     }
+                    if let Some(error) = Self::extract_message_error(row) {
+                        self.record_message_error(id, error);
+                    }
                 }
             }
+        }
+        if value["latest"].as_bool() == Some(true) {
+            self.set_pending_execution_error(None);
         }
         history::decode_target(value, &target)
     }
@@ -783,6 +789,186 @@ impl Backend {
         self.read_running(&mut page).await?;
         Ok(page)
     }
+
+    pub(crate) fn extract_error_message(error: &Value) -> Option<String> {
+        error
+            .get("data")
+            .and_then(|d| d.get("message"))
+            .and_then(Value::as_str)
+            .or_else(|| error.get("message").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(500).collect())
+    }
+
+    pub(crate) fn extract_message_error(row: &Value) -> Option<String> {
+        let error = match row["type"].as_str().unwrap_or_default() {
+            "assistant" => row.get("error"),
+            "compaction" if row["status"].as_str() == Some("failed") => row.get("error"),
+            "idle" if row["outcome"].as_str() == Some("failed") => row.get("error"),
+            _ => None,
+        }?;
+        Self::extract_error_message(error)
+    }
+
+    fn error_scope_key(&self) -> (String, String, String) {
+        (
+            self.base.clone(),
+            self.workspace.clone(),
+            self.session.clone(),
+        )
+    }
+
+    pub fn record_message_error(&self, message_id: &str, message: String) {
+        let trimmed = message.trim();
+        if message_id.is_empty() || trimmed.is_empty() {
+            return;
+        }
+        let clipped: String = trimmed.chars().take(500).collect();
+        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let slot = table.slot_mut(self.error_scope_key());
+        slot.insert_message_error(message_id, clipped);
+    }
+
+    pub fn set_session_retry(&self, message: Option<String>) {
+        let normalized = message.and_then(|m| {
+            let trimmed = m.trim();
+            (!trimmed.is_empty()).then(|| trimmed.chars().take(500).collect())
+        });
+        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let key = self.error_scope_key();
+        if normalized.is_some() {
+            table.slot_mut(key).retry = normalized;
+        } else if let Some(slot) = table.slots.get_mut(&key) {
+            slot.retry = None;
+        }
+    }
+
+    pub fn set_pending_execution_error(&self, message: Option<String>) {
+        let normalized = message.and_then(|m| {
+            let trimmed = m.trim();
+            (!trimmed.is_empty()).then(|| trimmed.chars().take(500).collect())
+        });
+        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let key = self.error_scope_key();
+        if normalized.is_some() {
+            table.slot_mut(key).pending_execution_error = normalized;
+        } else if let Some(slot) = table.slots.get_mut(&key) {
+            slot.pending_execution_error = None;
+        }
+    }
+
+    pub fn clear_session_errors(&self) {
+        let mut table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let key = self.error_scope_key();
+        table.slots.remove(&key);
+        table.order.retain(|k| k != &key);
+    }
+
+    /// Returns up to 3 deduplicated session-level errors matching Legacy `get_recent_errors`:
+    /// active `retry.message` first, followed by message-level errors for the given newest-first
+    /// message IDs (never tool-part errors), each capped at 500 characters.
+    pub fn recent_session_errors(&self, message_ids_newest_first: &[&str]) -> Vec<String> {
+        let table = session_errors().lock().unwrap_or_else(|e| e.into_inner());
+        let key = self.error_scope_key();
+        let Some(slot) = table.slots.get(&key) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut push = |raw: &str| -> bool {
+            if out.len() >= 3 {
+                return true;
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            let clipped: String = trimmed.chars().take(500).collect();
+            if seen.insert(clipped.clone()) {
+                out.push(clipped);
+            }
+            out.len() >= 3
+        };
+        if let Some(retry) = slot.retry.as_deref()
+            && push(retry)
+        {
+            return out;
+        }
+        if let Some(pending) = slot.pending_execution_error.as_deref()
+            && push(pending)
+        {
+            return out;
+        }
+        for id in message_ids_newest_first {
+            if let Some(err) = slot.message_errors.get(*id)
+                && push(err)
+            {
+                break;
+            }
+        }
+        out
+    }
+}
+
+const MAX_ERROR_SESSIONS: usize = 64;
+const MAX_ERRORS_PER_SESSION: usize = 256;
+
+#[derive(Default)]
+struct SessionErrorSlot {
+    retry: Option<String>,
+    pending_execution_error: Option<String>,
+    message_errors: std::collections::HashMap<String, String>,
+    message_order: std::collections::VecDeque<String>,
+}
+
+impl SessionErrorSlot {
+    fn insert_message_error(&mut self, message_id: &str, message: String) {
+        if let Some(existing) = self.message_errors.get_mut(message_id) {
+            *existing = message;
+            return;
+        }
+        while self.message_errors.len() >= MAX_ERRORS_PER_SESSION {
+            if let Some(oldest) = self.message_order.pop_front() {
+                self.message_errors.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.message_errors.insert(message_id.to_owned(), message);
+        self.message_order.push_back(message_id.to_owned());
+    }
+}
+
+#[derive(Default)]
+struct SessionErrorTable {
+    slots: std::collections::HashMap<(String, String, String), SessionErrorSlot>,
+    order: std::collections::VecDeque<(String, String, String)>,
+}
+
+impl SessionErrorTable {
+    fn slot_mut(&mut self, key: (String, String, String)) -> &mut SessionErrorSlot {
+        if !self.slots.contains_key(&key) {
+            while self.slots.len() >= MAX_ERROR_SESSIONS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.slots.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            self.order.push_back(key.clone());
+            self.slots.insert(key.clone(), SessionErrorSlot::default());
+        }
+        self.slots
+            .get_mut(&key)
+            .expect("session error slot was just inserted")
+    }
+}
+
+fn session_errors() -> &'static std::sync::Mutex<SessionErrorTable> {
+    static TABLE: std::sync::OnceLock<std::sync::Mutex<SessionErrorTable>> =
+        std::sync::OnceLock::new();
+    TABLE.get_or_init(|| std::sync::Mutex::new(SessionErrorTable::default()))
 }
 #[derive(Debug)]
 pub(crate) struct OversizedResponse;
@@ -809,4 +995,91 @@ pub(crate) async fn read_json_limited(response: Response, limit: usize) -> Resul
         bytes.extend_from_slice(&chunk);
     }
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+#[cfg(test)]
+mod session_error_tests {
+    use super::*;
+
+    #[test]
+    fn extract_message_error_matches_legacy_assistant_compaction_and_idle_shapes() {
+        assert_eq!(
+            Backend::extract_message_error(&json!({
+                "type": "assistant",
+                "error": { "data": { "message": "Provider quota exceeded" }, "message": "fallback" }
+            }))
+            .as_deref(),
+            Some("Provider quota exceeded")
+        );
+        assert_eq!(
+            Backend::extract_message_error(&json!({
+                "type": "assistant",
+                "error": { "message": "Authentication expired" }
+            }))
+            .as_deref(),
+            Some("Authentication expired")
+        );
+        assert_eq!(
+            Backend::extract_message_error(&json!({
+                "type": "compaction",
+                "status": "failed",
+                "error": { "message": "Compaction failed" }
+            }))
+            .as_deref(),
+            Some("Compaction failed")
+        );
+        assert_eq!(
+            Backend::extract_message_error(&json!({
+                "type": "idle",
+                "outcome": "failed",
+                "error": { "message": "Execution aborted" }
+            }))
+            .as_deref(),
+            Some("Execution aborted")
+        );
+        // Tool parts, succeeded idle, and user messages never produce session/message errors.
+        assert_eq!(
+            Backend::extract_message_error(&json!({
+                "type": "idle",
+                "outcome": "succeeded",
+                "error": { "message": "ignored" }
+            })),
+            None
+        );
+        assert_eq!(
+            Backend::extract_message_error(&json!({
+                "type": "user",
+                "error": { "message": "ignored" }
+            })),
+            None
+        );
+    }
+
+    #[test]
+    fn recent_session_errors_prioritizes_retry_deduplicates_and_caps_at_three() {
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = "ws_err".into();
+        backend.session = "ses_err".into();
+        backend.clear_session_errors();
+
+        let long_msg = "x".repeat(600);
+        backend.set_session_retry(Some("Rate limited".into()));
+        backend.record_message_error("m4", "Rate limited".into());
+        backend.record_message_error("m3", long_msg);
+        backend.record_message_error("m2", "Invalid API key".into());
+        backend.record_message_error("m1", "Fourth older error".into());
+
+        let errors = backend.recent_session_errors(&["m4", "m3", "m2", "m1"]);
+        assert_eq!(errors.len(), 3);
+        assert_eq!(errors[0], "Rate limited");
+        assert_eq!(errors[1].len(), 500);
+        assert_eq!(errors[2], "Invalid API key");
+
+        backend.set_session_retry(None);
+        let after_clear = backend.recent_session_errors(&["m3", "m2", "m1"]);
+        assert_eq!(after_clear.len(), 3);
+        assert_eq!(after_clear[1], "Invalid API key");
+        assert_eq!(after_clear[2], "Fourth older error");
+        backend.clear_session_errors();
+    }
 }

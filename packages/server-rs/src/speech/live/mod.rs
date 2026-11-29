@@ -1,6 +1,8 @@
 //! Live voice WebSocket gateway (`/api/speech/conversation/live`),
 //! matching `packages/server/src/speech/live-voice-gateway.ts`.
 pub(super) mod contract;
+mod gemini;
+mod openai;
 pub(super) mod protocol;
 
 use std::{

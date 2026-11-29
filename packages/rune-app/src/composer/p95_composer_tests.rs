@@ -722,11 +722,24 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     wait_until(&mut rt, |s| speech::unavailable_reason(s).is_none());
     rt.frame(0.02);
 
-    // 0. Respects `showPromptVoiceInput`: hidden at rest when disabled, even when dictation is ready.
+    // 0. Footer hides voice buttons at rest (matching Legacy `prompt-input.tsx`);
+    // `showPromptVoiceInput: false` marks dictation off in the overflow menu.
+    assert!(
+        rt.find("composer-voice").is_none(),
+        "voice button must stay hidden in composer footer at rest even when dictation is ready"
+    );
+    assert!(
+        rt.find("composer-conversation").is_none(),
+        "conversation button must stay hidden in composer footer at rest"
+    );
     rt.update(|s, _| {
         crate::settings::fixture_settings(s, json!({ "showPromptVoiceInput": false }));
     });
     rt.frame(0.02);
+    assert_eq!(
+        speech::unavailable_reason_key(&rt.state),
+        "voice.command.off"
+    );
     assert!(
         rt.find("composer-voice").is_none(),
         "voice button must stay hidden at rest when showPromptVoiceInput is false"
@@ -736,12 +749,13 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     });
     rt.frame(0.02);
 
-    // 1. Voice button is enabled; first click starts recording, second click stops & transcribes.
-    let tree = rt.accessibility_json();
-    let voice_node = node(&tree, "composer-voice").expect("voice node");
-    assert!(!has_state(voice_node, "disabled"));
-
-    click(&mut rt, "composer-voice");
+    // 1. Start dictation from the `…` overflow menu; footer mic appears while recording,
+    // second click on the footer mic stops & transcribes, and hides again once idle.
+    click(&mut rt, "composer-more:trigger");
+    let menu_tree = rt.accessibility_json();
+    let voice_item = node(&menu_tree, "composer-more:item:voice").expect("voice menu item");
+    assert!(!has_state(voice_item, "disabled"));
+    click(&mut rt, "composer-more:item:voice");
     assert!(rt.state.composer.voice.is_recording());
     // While recording (`!idle`), the Stop mic control remains mounted even if showPromptVoiceInput turns off.
     rt.update(|s, _| {
@@ -759,7 +773,7 @@ fn composer_dictation_records_transcribes_and_inserts_into_draft_and_assistant_t
     rt.frame(0.02);
     assert!(
         rt.find("composer-voice").is_none(),
-        "voice button hides again once idle while showPromptVoiceInput is false"
+        "voice button hides again once idle"
     );
 
     // 2. Completed assistant message exposes Speak button, fetches synthesize/stream, and toggles stop.

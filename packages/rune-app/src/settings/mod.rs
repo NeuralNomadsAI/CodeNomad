@@ -59,6 +59,21 @@ pub(crate) fn speech_tts_format(
     .tts_format
 }
 
+pub(crate) fn speech_playback_mode(
+    s: &crate::State,
+) -> codenomad_client::settings::speech::SpeechPlaybackMode {
+    let prefs = s.settings.shared.borrow();
+    codenomad_client::settings::speech::normalize_speech_settings(
+        prefs.saved(codenomad_client::settings::Owner::Server),
+    )
+    .playback_mode
+}
+
+pub(crate) use speech::{
+    engine_change_epoch as voice_engine_change_epoch, has_local_live_voice_consent,
+    read_local_conversation_engine, remember_local_live_voice_consent,
+};
+
 pub(crate) fn recent_folders(s: &crate::State) -> Vec<(String, Option<u64>, Option<String>)> {
     s.settings.shared.borrow().recent_folders()
 }

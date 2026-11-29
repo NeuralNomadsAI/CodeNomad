@@ -588,3 +588,316 @@ pub fn play_mp3_bytes(bytes: &[u8], cancelled: impl Fn() -> bool) -> Result<(), 
     let _ = mci_command(&format!("close {alias}"), None);
     result
 }
+
+/// Command passed to [`stream_pcm16_mono_output`] for real-time assistant audio playback.
+pub enum OutputStreamCmd {
+    Chunk(Vec<u8>),
+    Flush,
+    Idle,
+    Close,
+}
+
+/// Streams mono signed 16-bit LE PCM from the default Windows microphone at `sample_rate` Hz
+/// (16 000 Hz for Gemini Live or 24 000 Hz for OpenAI Realtime) in ~100 ms chunks until
+/// `on_chunk` returns `false`.
+pub fn stream_pcm16_mono_input(
+    sample_rate: u32,
+    mut on_chunk: impl FnMut(&[u8]) -> bool,
+) -> Result<(), ()> {
+    if sample_rate == 0 || !input_available() {
+        return Err(());
+    }
+    let event = OwnedEvent::new()?;
+    let format = pcm_wave_format(sample_rate, 1);
+    let mut handle: HWAVEIN = ptr::null_mut();
+    // SAFETY: `format` is valid for `waveInOpen`; `event.0` stays alive until after `waveInClose`.
+    let rc = unsafe {
+        waveInOpen(
+            &mut handle,
+            WAVE_MAPPER,
+            &format,
+            event.0 as usize,
+            0,
+            CALLBACK_EVENT,
+        )
+    };
+    if rc != MMSYSERR_NOERROR || handle.is_null() {
+        return Err(());
+    }
+
+    // 100 ms rolling buffers (always even byte length).
+    let buffer_bytes = (((sample_rate as usize) * 2) / 10).max(320) & !1;
+    let mut buffers: Vec<Box<[u8]>> = (0..BUFFER_COUNT)
+        .map(|_| vec![0u8; buffer_bytes].into_boxed_slice())
+        .collect();
+    let headers: Vec<RawWaveHdr> = buffers
+        .iter_mut()
+        .map(|buf| {
+            RawWaveHdr::new(WAVEHDR {
+                lpData: buf.as_mut_ptr().cast(),
+                dwBufferLength: buf.len() as u32,
+                dwBytesRecorded: 0,
+                dwUser: 0,
+                dwFlags: 0,
+                dwLoops: 0,
+                lpNext: ptr::null_mut(),
+                reserved: 0,
+            })
+        })
+        .collect();
+
+    let mut prepared = 0usize;
+    let mut queued: VecDeque<usize> = VecDeque::with_capacity(BUFFER_COUNT);
+    let mut setup_ok = true;
+    for (idx, hdr) in headers.iter().enumerate() {
+        // SAFETY: `hdr` and its pinned buffer live until after unprepare + close.
+        if unsafe {
+            waveInPrepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32)
+        } != MMSYSERR_NOERROR
+        {
+            setup_ok = false;
+            break;
+        }
+        prepared += 1;
+        // SAFETY: `hdr` was just prepared against `handle`.
+        if unsafe { waveInAddBuffer(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32) }
+            != MMSYSERR_NOERROR
+        {
+            setup_ok = false;
+            break;
+        }
+        queued.push_back(idx);
+    }
+
+    // SAFETY: `handle` is open and `queued` buffers are prepared and added when `setup_ok` is true.
+    let result = if !setup_ok || unsafe { waveInStart(handle) } != MMSYSERR_NOERROR {
+        Err(())
+    } else {
+        let mut keep_going = true;
+        while keep_going {
+            while let Some(&idx) = queued.front() {
+                let hdr = &headers[idx];
+                // SAFETY: `hdr` is live and `is_done` uses volatile read + Acquire fence.
+                if !unsafe { hdr.is_done() } {
+                    break;
+                }
+                queued.pop_front();
+                let raw = hdr.as_ptr();
+                // SAFETY: `WHDR_DONE` is set; driver no longer writes this buffer.
+                let recorded = unsafe {
+                    (ptr::read_volatile(ptr::addr_of!((*raw).dwBytesRecorded)) as usize)
+                        .min(buffer_bytes)
+                        & !1
+                };
+                if recorded > 0 {
+                    // SAFETY: `lpData` points to our owned `buffer_bytes` slice.
+                    let slice = unsafe {
+                        let data = ptr::read_volatile(ptr::addr_of!((*raw).lpData));
+                        std::slice::from_raw_parts(data.cast::<u8>(), recorded)
+                    };
+                    if !on_chunk(slice) {
+                        keep_going = false;
+                        break;
+                    }
+                }
+                // SAFETY: header is owned by us before requeue.
+                unsafe {
+                    ptr::write_volatile(ptr::addr_of_mut!((*raw).dwBytesRecorded), 0);
+                }
+                // SAFETY: buffer is still prepared and no longer in use.
+                if unsafe { waveInAddBuffer(handle, raw, std::mem::size_of::<WAVEHDR>() as u32) }
+                    == MMSYSERR_NOERROR
+                {
+                    queued.push_back(idx);
+                }
+            }
+            if !keep_going {
+                break;
+            }
+            // Also allow cancellation when idle by invoking `on_chunk(&[])`.
+            if !on_chunk(&[]) {
+                break;
+            }
+            // SAFETY: wait for next completed buffer or poll every 20 ms.
+            unsafe {
+                WaitForSingleObject(event.0, 20);
+            }
+        }
+        Ok(())
+    };
+
+    // SAFETY: always reset, unprepare every header, and close before dropping buffers.
+    unsafe {
+        let _ = waveInStop(handle);
+        let _ = waveInReset(handle);
+        for hdr in headers.iter().take(prepared) {
+            let _ =
+                waveInUnprepareHeader(handle, hdr.as_ptr(), std::mem::size_of::<WAVEHDR>() as u32);
+        }
+        let _ = waveInClose(handle);
+    }
+    drop(headers);
+    drop(buffers);
+    result
+}
+
+/// Streams queued mono signed 16-bit LE PCM chunks to the default Windows audio output at
+/// `sample_rate` Hz. `OutputStreamCmd::Flush` immediately calls `waveOutReset` for instant barge-in.
+/// `on_played` receives the byte count of each buffer actually completed by the audio driver
+/// (never buffers discarded by `waveOutReset`).
+pub fn stream_pcm16_mono_output(
+    sample_rate: u32,
+    mut next_cmd: impl FnMut() -> OutputStreamCmd,
+    mut on_playing: impl FnMut(bool),
+    mut on_played: impl FnMut(usize),
+) -> Result<(), ()> {
+    if sample_rate == 0 || !output_available() {
+        return Err(());
+    }
+    let event = OwnedEvent::new()?;
+    let format = pcm_wave_format(sample_rate, 1);
+    let mut handle: HWAVEOUT = ptr::null_mut();
+    // SAFETY: `format` is valid for `waveOutOpen`; `event.0` lives until after `waveOutClose`.
+    let rc = unsafe {
+        waveOutOpen(
+            &mut handle,
+            WAVE_MAPPER,
+            &format,
+            event.0 as usize,
+            0,
+            CALLBACK_EVENT,
+        )
+    };
+    if rc != MMSYSERR_NOERROR || handle.is_null() {
+        return Err(());
+    }
+
+    let mut inflight: VecDeque<(RawWaveHdr, Box<[u8]>)> = VecDeque::new();
+    let mut playing = false;
+    let mut drain_completed = |handle: HWAVEOUT,
+                               inflight: &mut VecDeque<(RawWaveHdr, Box<[u8]>)>,
+                               force: bool,
+                               count_played: bool| {
+        while let Some((hdr, _)) = inflight.front() {
+            // SAFETY: `hdr` is live and prepared against `handle`.
+            let done = unsafe { hdr.is_done() };
+            if !force && !done {
+                break;
+            }
+            if let Some((hdr, buf)) = inflight.pop_front() {
+                let len = buf.len();
+                // SAFETY: `hdr` is done (or `waveOutReset` has completed).
+                unsafe {
+                    let _ = waveOutUnprepareHeader(
+                        handle,
+                        hdr.as_ptr(),
+                        std::mem::size_of::<WAVEHDR>() as u32,
+                    );
+                }
+                if count_played && done {
+                    on_played(len);
+                }
+                drop(hdr);
+                drop(buf);
+            }
+        }
+    };
+
+    loop {
+        drain_completed(handle, &mut inflight, false, true);
+        let mut closing = false;
+        loop {
+            match next_cmd() {
+                OutputStreamCmd::Chunk(mut pcm) => {
+                    let aligned = pcm.len() & !1;
+                    if aligned == 0 {
+                        continue;
+                    }
+                    pcm.truncate(aligned);
+                    let mut owned = pcm.into_boxed_slice();
+                    let hdr = RawWaveHdr::new(WAVEHDR {
+                        lpData: owned.as_mut_ptr().cast(),
+                        dwBufferLength: owned.len() as u32,
+                        dwBytesRecorded: 0,
+                        dwUser: 0,
+                        dwFlags: 0,
+                        dwLoops: 0,
+                        lpNext: ptr::null_mut(),
+                        reserved: 0,
+                    });
+                    // SAFETY: `hdr` and `owned` stay pinned inside `inflight` until unprepared.
+                    let prep = unsafe {
+                        waveOutPrepareHeader(
+                            handle,
+                            hdr.as_ptr(),
+                            std::mem::size_of::<WAVEHDR>() as u32,
+                        )
+                    };
+                    if prep == MMSYSERR_NOERROR {
+                        // SAFETY: `hdr` was just prepared.
+                        let write = unsafe {
+                            waveOutWrite(
+                                handle,
+                                hdr.as_ptr(),
+                                std::mem::size_of::<WAVEHDR>() as u32,
+                            )
+                        };
+                        if write == MMSYSERR_NOERROR {
+                            inflight.push_back((hdr, owned));
+                        } else {
+                            // SAFETY: unprepare failed write before dropping buffer.
+                            unsafe {
+                                let _ = waveOutUnprepareHeader(
+                                    handle,
+                                    hdr.as_ptr(),
+                                    std::mem::size_of::<WAVEHDR>() as u32,
+                                );
+                            }
+                        }
+                    }
+                }
+                OutputStreamCmd::Flush => {
+                    // Reclaim buffers that actually finished playing before resetting the driver.
+                    drain_completed(handle, &mut inflight, false, true);
+                    // SAFETY: immediately stops audio playback and marks remaining queued buffers done.
+                    unsafe {
+                        let _ = waveOutReset(handle);
+                    }
+                    drain_completed(handle, &mut inflight, true, false);
+                }
+                OutputStreamCmd::Idle => break,
+                OutputStreamCmd::Close => {
+                    closing = true;
+                    break;
+                }
+            }
+        }
+        let now_playing = !inflight.is_empty();
+        if now_playing != playing {
+            playing = now_playing;
+            on_playing(playing);
+        }
+        if closing {
+            break;
+        }
+        // SAFETY: wait for driver completion or poll commands every 15 ms.
+        unsafe {
+            WaitForSingleObject(event.0, 15);
+        }
+    }
+
+    drain_completed(handle, &mut inflight, false, true);
+    // SAFETY: reset, unprepare any remaining headers, and close before freeing buffers.
+    unsafe {
+        let _ = waveOutReset(handle);
+    }
+    drain_completed(handle, &mut inflight, true, false);
+    if playing {
+        on_playing(false);
+    }
+    // SAFETY: all headers are unprepared and dropped.
+    unsafe {
+        let _ = waveOutClose(handle);
+    }
+    Ok(())
+}
