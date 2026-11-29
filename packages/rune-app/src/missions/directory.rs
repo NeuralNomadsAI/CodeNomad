@@ -51,6 +51,35 @@ struct Completion {
     page: Result<DirectoryPage>,
 }
 
+pub(super) type StateCallback = std::rc::Rc<dyn Fn(&mut crate::State, &mut rune::Tx)>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StagedPrimaryKind {
+    Start,
+    Resume,
+    Pause,
+    Check,
+}
+
+pub(super) struct StagedAction {
+    pub glyph: &'static rune_theme_codenomad::missions::Glyph,
+    pub label: &'static str,
+    pub help: Option<&'static str>,
+    pub disabled: bool,
+    pub focusable_when_disabled: bool,
+    pub primary_kind: Option<StagedPrimaryKind>,
+    pub press: StateCallback,
+}
+
+#[derive(Default)]
+pub(super) struct ToolbarStaging {
+    pub primary: Option<StagedAction>,
+    pub stop: Option<StagedAction>,
+    pub interrupt: Option<StagedAction>,
+    pub replay: Option<StagedAction>,
+    pub request_update: Option<StagedAction>,
+}
+
 pub(crate) struct Panel {
     pub(super) backend: Backend,
     pub(super) reads: Reads,
@@ -87,6 +116,8 @@ pub(crate) struct Panel {
     row_activities: HashMap<String, (u64, u64, RowActivity)>,
     row_activity_flights: HashMap<String, (u64, CancelToken)>,
     reader_suspended: bool,
+    pub(super) overflow_menu_open: bool,
+    pub(super) toolbar_staging: std::cell::RefCell<ToolbarStaging>,
 }
 
 const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
@@ -135,6 +166,8 @@ impl Panel {
             row_activities: HashMap::new(),
             row_activity_flights: HashMap::new(),
             reader_suspended: false,
+            overflow_menu_open: false,
+            toolbar_staging: std::cell::RefCell::new(ToolbarStaging::default()),
         }
     }
 
@@ -358,6 +391,7 @@ impl Panel {
                 self.project.as_deref(),
             );
         } else {
+            self.overflow_menu_open = false;
             self.mark_panel_flights(!self.reader.is_open(), true, false);
             if !self.reader.is_open() {
                 self.refresh_due = None;
@@ -400,13 +434,35 @@ impl Panel {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn refresh_calendars(&mut self) {
         self.calendars
             .retry_refresh(&self.backend, &self.reads, &self.wake);
     }
 
     pub(super) fn toggle_calendar_pause(&mut self, id: &str) {
+        self.overflow_menu_open = false;
         self.calendars.toggle_pause(id, &self.backend, &self.wake);
+    }
+
+    pub(super) fn request_calendar_delete(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        self.calendars.request_delete(id);
+    }
+
+    pub(super) fn open_calendar_editor(&mut self, id: &str) {
+        self.overflow_menu_open = false;
+        self.calendars.open_editor(id);
+        if let Some(mission_id) = self
+            .calendars
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.current_mission_id())
+            .map(str::to_owned)
+        {
+            self.expanded_missions.insert(mission_id);
+        }
     }
 
     pub(super) fn save_calendar_editor(&mut self) {
@@ -419,12 +475,14 @@ impl Panel {
     }
 
     pub(super) fn open_create_mission(&mut self) {
+        self.overflow_menu_open = false;
         self.one_time
             .open_create(&self.backend, &self.reads, &self.wake);
         (self.wake)();
     }
 
     pub(super) fn open_edit_mission(&mut self, id: &str) {
+        self.overflow_menu_open = false;
         let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
             return;
         };
@@ -508,6 +566,7 @@ impl Panel {
     }
 
     pub(super) fn open_delete_mission(&mut self, id: &str) {
+        self.overflow_menu_open = false;
         let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
             return;
         };
@@ -1144,6 +1203,8 @@ impl Panel {
 
     pub(super) fn select(&mut self, id: &str) {
         if self.selected.as_deref() != Some(id) && self.summaries.iter().any(|row| row.id == id) {
+            self.overflow_menu_open = false;
+            self.calendars.editor = None;
             self.control_fields.cancel();
             self.cancel_row_activities();
             self.detail.clear();

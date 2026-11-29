@@ -8,7 +8,7 @@ mod icons;
 
 pub use crate::file_row_actions::icons::TRASH;
 pub use crate::git_panel::PLUS;
-pub use crate::shell::icons::{CONVERSATION, PENCIL};
+pub use crate::shell::icons::{CONVERSATION, MORE_HORIZONTAL, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use editor::{
     compare_verdict_card, delete_confirm_card, editor_body, editor_card, editor_field_label,
@@ -19,9 +19,9 @@ pub use graph::{
     RowRail, STUB_LANE, STUB_LEN, mirror_x, task_rail_gutter,
 };
 pub use icons::{
-    ALERT_CIRCLE, ALERT_TRIANGLE, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE, CIRCLE_DOT, CIRCLE_SLASH,
-    CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK, MESSAGE_CIRCLE_QUESTION, PAUSE,
-    PAUSE_CIRCLE, PLAY, SQUARE, X_CIRCLE, X_MARK,
+    ALERT_CIRCLE, ALERT_TRIANGLE, ARROW_UP_RIGHT, BOOK_OPEN, CHECK, CHECK_CIRCLE, CIRCLE,
+    CIRCLE_DOT, CIRCLE_SLASH, CLOCK, COMPASS, FILE_TEXT, FLAG, HOURGLASS, LINK_2, LOCK,
+    MESSAGE_CIRCLE_QUESTION, PAUSE, PAUSE_CIRCLE, PLAY, SQUARE, X_CIRCLE, X_MARK,
 };
 pub use rune::Icon as Glyph;
 
@@ -41,7 +41,9 @@ const META_ICON_SIZE: f32 = 12.0;
 const CHEVRON_SLOT_WIDTH: f32 = 20.0;
 const TOOLBAR_ICON_SIZE: f32 = 14.0;
 const TOOLBAR_BUTTON_SIZE: f32 = 26.0;
+const MISSION_ROW_HEIGHT: f32 = 37.0;
 const SEARCH_MIN_WIDTH: f32 = 128.0;
+const OVERFLOW_MENU_MIN_WIDTH: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatusTone {
@@ -149,70 +151,66 @@ pub fn panel() -> El {
         .fill(tokens(dark()).color("surface-secondary"))
 }
 
+pub fn panel_with_overlay(panel_el: El, overlay: Option<El>) -> El {
+    match overlay {
+        Some(ov) => panel_el.child(ov),
+        None => panel_el,
+    }
+}
+
 pub fn column() -> El {
     col().full_width().min_w(0.0)
 }
 
+/// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):
+/// row 1 is the right-aligned panel-wide toolbar (Create, Preferences, Refresh);
+/// row 2 is the selected-mission toolbar + mission search field. No panel title row.
 pub fn header_band(
-    title: &str,
-    count_label: Option<&str>,
+    actions_label: &str,
     create_button: El,
+    preferences_button: El,
     refresh_button: El,
     selection_toolbar: El,
-    search_field: El,
+    search_field: Option<El>,
 ) -> El {
     let t = tokens(dark());
-    let title_size = t.number("font-size-base").px();
-    let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
-        .lh(title_size * t.number("line-height-tight").px());
-    let mut title_row = row()
+    let panel_actions = row()
         .full_width()
         .min_w(0.0)
         .center_y()
-        .gap(t.space(Space::Xs).px())
-        .child(
-            text(title)
-                .font(title_style)
-                .color(t.color("text-primary"))
-                .role("heading")
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        );
-    if let Some(count) = count_label {
-        title_row = title_row.child(chip(count));
-    }
-    title_row = title_row
+        .gap(2.0)
+        .role("toolbar")
+        .label(actions_label)
         .child(row().remaining())
         .child(create_button)
+        .child(preferences_button)
         .child(refresh_button);
-    let selection_line = row()
+    let mut selection_line = row()
         .full_width()
         .min_w(0.0)
         .center_y()
         .flex_wrap()
         .gap(t.space(Space::Xs).px())
-        .child(selection_toolbar)
-        .child(
-            row()
-                .remaining()
-                .min_w(SEARCH_MIN_WIDTH)
-                .child(search_field),
-        );
+        .child(selection_toolbar);
+    if let Some(field) = search_field {
+        selection_line =
+            selection_line.child(row().remaining().min_w(SEARCH_MIN_WIDTH).child(field));
+    }
     col()
         .full_width()
         .min_w(0.0)
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .py(t.space(Space::Sm).px())
         .separate(Space::Xs)
         .fill(t.color("surface-secondary"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(title_row)
+        .child(panel_actions)
         .child(selection_line)
 }
 
-/// Compact square icon button for the Missions selection toolbar
-/// (mirrors `.mission-control-icon-button` in `mission-action-bar.tsx`).
+/// Compact square icon button for the Missions panel and selection toolbars
+/// (mirrors `.mission-control-icon-button` in `mission-control.css` / `mission-action-bar.tsx`):
+/// neutral `--text-secondary` at rest (including Delete), accent or danger on hover.
 pub fn toolbar_icon_button<S: 'static>(
     glyph: &'static Icon,
     label: &str,
@@ -228,12 +226,16 @@ pub fn toolbar_icon_button<S: 'static>(
     } else if active == Some(true) {
         t.color("accent-primary")
     } else {
-        match tone {
-            ActionTone::Primary => t.color("accent-primary"),
-            ActionTone::Danger => t.color("status-error-fg"),
-            ActionTone::Neutral | ActionTone::Ghost => t.color("text-secondary"),
-        }
+        t.color("text-secondary")
     };
+    let hover_fg = match tone {
+        ActionTone::Danger => t.color("status-error-fg"),
+        ActionTone::Primary | ActionTone::Neutral | ActionTone::Ghost => t.color("accent-primary"),
+    };
+    let mut glyph_el = icon(glyph, TOOLBAR_ICON_SIZE).color(fg).a11y_hidden();
+    if !disabled && active != Some(true) {
+        glyph_el = glyph_el.group_color(hover_fg);
+    }
     let mut btn = row()
         .w(TOOLBAR_BUTTON_SIZE)
         .h(TOOLBAR_BUTTON_SIZE)
@@ -241,16 +243,16 @@ pub fn toolbar_icon_button<S: 'static>(
         .role("button")
         .label(label)
         .help(label)
-        .child(icon(glyph, TOOLBAR_ICON_SIZE).color(fg).a11y_hidden());
+        .child(glyph_el);
     if active == Some(true) {
         btn = btn
             .fill(t.color("list-item-highlight-bg"))
             .border(1.0, t.color("list-item-highlight-border"));
     } else if !disabled {
-        btn = btn.hover(t.color("surface-hover-overlay"));
+        btn = btn.hover_group().hover(t.color("surface-hover-overlay"));
     }
     if disabled {
-        btn = btn.disabled(true).opacity(0.45);
+        btn = btn.disabled(true).opacity(0.35);
         if focusable_when_disabled {
             btn = btn.focusable(true);
         }
@@ -263,14 +265,16 @@ pub fn toolbar_icon_button<S: 'static>(
 }
 
 /// Disabled idle selection toolbar matching `.mission-picker-idle-actions`
-/// when no Mission is selected.
+/// when no Mission is selected (exact 6-button Solid layout).
+#[allow(clippy::too_many_arguments)]
 pub fn idle_action_bar<S: 'static>(
     toolbar_label: &str,
     start_label: &str,
     stop_label: &str,
     overview_label: &str,
     open_label: &str,
-    update_label: &str,
+    delete_label: &str,
+    more_label: &str,
 ) -> El {
     let noop = |_: &mut S, _: &mut Tx| {};
     row()
@@ -278,51 +282,164 @@ pub fn idle_action_bar<S: 'static>(
         .gap(2.0)
         .role("toolbar")
         .label(toolbar_label)
-        .child(toolbar_icon_button(
-            &PLAY,
-            start_label,
-            ActionTone::Neutral,
-            true,
-            false,
-            None,
-            noop,
-        ))
-        .child(toolbar_icon_button(
-            &SQUARE,
-            stop_label,
-            ActionTone::Neutral,
-            true,
-            false,
-            None,
-            noop,
-        ))
-        .child(toolbar_icon_button(
-            &EYE,
-            overview_label,
-            ActionTone::Neutral,
-            true,
-            false,
-            Some(false),
-            noop,
-        ))
-        .child(toolbar_icon_button(
-            &CONVERSATION,
-            open_label,
-            ActionTone::Neutral,
-            true,
-            false,
-            None,
-            noop,
-        ))
-        .child(toolbar_icon_button(
-            &REFRESH_CW,
-            update_label,
-            ActionTone::Neutral,
-            true,
-            false,
-            None,
-            noop,
-        ))
+        .child(
+            toolbar_icon_button(
+                &PLAY,
+                start_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-control-primary"),
+        )
+        .child(
+            toolbar_icon_button(
+                &SQUARE,
+                stop_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-control-stop"),
+        )
+        .child(
+            toolbar_icon_button(
+                &EYE,
+                overview_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                Some(false),
+                noop,
+            )
+            .key("mission-toolbar-overview"),
+        )
+        .child(
+            toolbar_icon_button(
+                &ARROW_UP_RIGHT,
+                open_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-toolbar-open-conversation"),
+        )
+        .child(
+            toolbar_icon_button(
+                &TRASH,
+                delete_label,
+                ActionTone::Danger,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-toolbar-delete"),
+        )
+        .child(
+            toolbar_icon_button(
+                &MORE_HORIZONTAL,
+                more_label,
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                noop,
+            )
+            .key("mission-toolbar-more"),
+        )
+}
+
+/// Anchored overflow menu popover for the Missions `…` More actions button.
+pub fn overflow_menu<S: 'static>(
+    anchor: &str,
+    bounds: &str,
+    label: &str,
+    items: Vec<El>,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let is_dark = dark();
+    let t = tokens(is_dark);
+    let body = col()
+        .key("mission-toolbar-more-menu")
+        .role("menu")
+        .label(label)
+        .focus_group()
+        .focusable(true)
+        .tab_index(-1)
+        .focus_return(anchor)
+        .modal_tx(true, dismiss)
+        .min_w(OVERFLOW_MENU_MIN_WIDTH)
+        .py(t.space(Space::Xxs).px())
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .children(items);
+    let k = kit(is_dark);
+    let body = k.elevate(body, &k.elevation.floating);
+    rune_kit::popover::anchored(&k, body, anchor, rune_kit::Placement::BottomEnd, 4.0)
+        .anchored_in(bounds)
+}
+
+/// Single menu item inside the Missions `…` More actions popover.
+pub fn overflow_menu_item<S: 'static>(
+    key: &'static str,
+    glyph: &'static Icon,
+    label: &str,
+    help: Option<&str>,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let fg = if disabled {
+        t.color("text-muted")
+    } else {
+        t.color("text-primary")
+    };
+    let icon_fg = if disabled {
+        t.color("text-muted")
+    } else {
+        t.color("text-secondary")
+    };
+    let mut item = row()
+        .key(key)
+        .full_width()
+        .min_h(28.0)
+        .center_y()
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .gap(t.space(Space::Xs).px())
+        .role("menuitem")
+        .label(label)
+        .aria_disabled(disabled)
+        .focusable(true)
+        .child(icon(glyph, TOOLBAR_ICON_SIZE).color(icon_fg).a11y_hidden())
+        .child(
+            text(label)
+                .text_role(TextRole::Small)
+                .color(fg)
+                .truncate()
+                .remaining()
+                .min_w(0.0),
+        );
+    if let Some(tip) = help {
+        item = item.help(tip).description(tip);
+    }
+    if disabled {
+        return item.opacity(0.45);
+    }
+    let action = Rc::new(press);
+    let on_press = action.clone();
+    item.hover(t.color("menu-item-hover-bg"))
+        .focus_highlight(t.color("menu-item-hover-bg"))
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_key(layout::enter_action(action))
 }
 
 /// Horizontal wrapper for the live selection toolbar in the header.
@@ -409,8 +526,9 @@ pub fn empty_state(title: &str, detail: Option<&str>) -> El {
 }
 
 /// Compact single-line Mission tree row matching `MissionRows` in `mission-picker.tsx`:
-/// chevron (or leaf spacer), semantic status flag, truncated title, optional compact status
-/// pill (on selected row), and optional trailing action.
+/// chevron (or leaf spacer), semantic status flag, truncated title, and optional trailing action.
+/// Matches Solid's 37 px row height (36 px `.session-item-base` + 1 px bottom border) and carries
+/// localized state in accessible description/tooltip rather than a duplicate status pill.
 #[allow(clippy::too_many_arguments)]
 pub fn mission_row<S: 'static>(
     container_key: String,
@@ -419,11 +537,9 @@ pub fn mission_row<S: 'static>(
     chevron: Option<El>,
     flag_glyph: &'static Icon,
     title: &str,
-    status_label: &str,
     description: &str,
     help_text: &str,
     status_tone: StatusTone,
-    show_status_badge: bool,
     eye_button: Option<El>,
     on_select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
@@ -446,7 +562,6 @@ pub fn mission_row<S: 'static>(
         .min_w(0.0)
         .center_y()
         .gap(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
         .role("button")
         .label(title)
         .description(description)
@@ -467,18 +582,15 @@ pub fn mission_row<S: 'static>(
     let mut line = row()
         .full_width()
         .min_w(0.0)
-        .min_h(34.0)
+        .min_h(MISSION_ROW_HEIGHT)
         .center_y()
-        .px(t.space(Space::Xs).px())
-        .py(2.0)
+        .px(6.0)
+        .py(4.0)
         .gap(t.space(Space::Xxs).px())
         .hover(t.color("surface-hover-overlay"))
         .key(container_key)
         .child(leading)
         .child(select_btn);
-    if show_status_badge {
-        line = line.child(status_badge(status_label, status_tone));
-    }
     if let Some(eye) = eye_button {
         line = line.child(eye);
     }
@@ -904,5 +1016,165 @@ mod tests {
                 let _ = empty_state("No missions yet", Some("Detail"));
             });
         }
+    }
+
+    #[test]
+    fn mission_row_measures_37px_without_duplicate_status_pill_for_short_and_long_titles() {
+        use rune::{Env, Runtime};
+
+        const LONG_TITLE: &str = "Livrer sous l'organisation complète avec validation multi-plateforme et rapport détaillé très long";
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                layout::with_appearance(true, || {
+                    column()
+                        .child(mission_row::<()>(
+                            "row-sel".into(),
+                            "sel-btn".into(),
+                            true,
+                            None,
+                            &HOURGLASS,
+                            "Sync serveur Rust · dev",
+                            "Waiting for scheduled run · next due tomorrow",
+                            "Sync serveur Rust · dev — Waiting",
+                            StatusTone::Prepared,
+                            None,
+                            |_, _| {},
+                        ))
+                        .child(mission_row::<()>(
+                            "row-long".into(),
+                            "long-btn".into(),
+                            false,
+                            Some(row_chevron::<()>(false, "Expand", |_, _| {})),
+                            &FLAG,
+                            LONG_TITLE,
+                            "In progress",
+                            LONG_TITLE,
+                            StatusTone::Running,
+                            None,
+                            |_, _| {},
+                        ))
+                })
+            },
+            (320.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        for key in ["row-sel", "row-long"] {
+            let row_el = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                (row_el.rect[3] - 37.0).abs() <= 0.5,
+                "{key} height must match Solid 37px, got {:?}",
+                row_el.rect
+            );
+        }
+        assert!(
+            !elements.iter().any(|el| el.role == "status"),
+            "selected mission row must not render a duplicate status pill"
+        );
+    }
+
+    #[test]
+    fn header_band_has_no_title_heading_and_danger_toolbar_icon_is_neutral_at_rest() {
+        use rune::{Env, Runtime};
+
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                layout::with_appearance(true, || {
+                    let bar = selection_toolbar("Actions")
+                        .child(
+                            toolbar_icon_button::<()>(
+                                &TRASH,
+                                "Delete",
+                                ActionTone::Danger,
+                                false,
+                                false,
+                                None,
+                                |_, _| {},
+                            )
+                            .key("trash-btn"),
+                        )
+                        .child(
+                            toolbar_icon_button::<()>(
+                                &MORE_HORIZONTAL,
+                                "More",
+                                ActionTone::Neutral,
+                                false,
+                                false,
+                                None,
+                                |_, _| {},
+                            )
+                            .key("more-btn"),
+                        );
+                    header_band(
+                        "Actions",
+                        toolbar_icon_button::<()>(
+                            &PLUS,
+                            "Create",
+                            ActionTone::Neutral,
+                            false,
+                            false,
+                            None,
+                            |_, _| {},
+                        )
+                        .key("create-btn"),
+                        toolbar_icon_button::<()>(
+                            &SETTINGS,
+                            "Preferences",
+                            ActionTone::Neutral,
+                            false,
+                            false,
+                            None,
+                            |_, _| {},
+                        )
+                        .key("prefs-btn"),
+                        toolbar_icon_button::<()>(
+                            &REFRESH_CW,
+                            "Refresh",
+                            ActionTone::Neutral,
+                            false,
+                            false,
+                            None,
+                            |_, _| {},
+                        )
+                        .key("refresh-btn"),
+                        bar,
+                        None,
+                    )
+                })
+            },
+            (320.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        assert!(
+            !elements.iter().any(|el| el.role == "heading"),
+            "header_band must not render an extra title heading"
+        );
+        let create = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("create-btn"))
+            .unwrap();
+        let prefs = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("prefs-btn"))
+            .unwrap();
+        let refresh = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("refresh-btn"))
+            .unwrap();
+        assert!(create.rect[0] < prefs.rect[0] && prefs.rect[0] < refresh.rect[0]);
+        assert!((create.rect[1] - refresh.rect[1]).abs() <= 1.0);
+        assert!(
+            create.rect[1] <= 12.0,
+            "row 1 must sit at top of header: {:?}",
+            create.rect
+        );
     }
 }

@@ -1,176 +1,176 @@
-use super::{Gesture, Lifecycle, Panel, Source};
+use super::{
+    Gesture, Lifecycle, Panel, Source,
+    directory::{StagedAction, StagedPrimaryKind},
+};
 use crate::{State, strings::t};
 use codenomad_client::missions::{LifecycleAction, RunState, Status};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     document_reader::editor,
     layout,
-    missions::{self as mtheme, ActionTone, CalloutTone, Glyph},
+    missions::{self as mtheme, CalloutTone},
 };
+use std::rc::Rc;
 
 pub(crate) type Act = fn(&mut State, &Source, Gesture);
 
+/// Stages the selected mission's lifecycle toolbar actions (Primary Play/Pause/Check,
+/// Stop, and overflow Interrupt/Replay) onto `panel.toolbar_staging` for Barre 2 in the
+/// panel header, and returns only live status/error callouts and unsettled control fields
+/// for the expanded detail area.
 pub(crate) fn controls(panel: &Panel, owner: &Lifecycle, occurrence: &str, act: Act) -> El {
+    {
+        let mut staging = panel.toolbar_staging.borrow_mut();
+        staging.primary = None;
+        staging.stop = None;
+        staging.interrupt = None;
+        staging.replay = None;
+    }
     let Some((source, header)) = panel.control_source(occurrence) else {
         return rune::el();
     };
     let revision = header.root.revision;
     let ready = panel.detail.authoritative();
+    let form_open = panel.one_time.is_open();
     let pausing = Lifecycle::allow(
         header,
         LifecycleAction::Pause,
         false,
         panel.observation.working(),
     );
-    let mut row = mtheme::action_bar();
-    let button = |glyph: &'static Glyph,
-                  label: &str,
-                  tone: ActionTone,
-                  disabled: bool,
-                  gesture: fn() -> Gesture,
-                  key: &str| {
-        let origin = source.clone();
-        mtheme::toolbar_icon_button(
-            glyph,
-            label,
-            tone,
-            disabled,
-            true,
-            None,
-            move |s: &mut State, tx| {
-                act(s, &origin, gesture());
-                tx.instant();
-            },
-        )
-        .key(key)
-    };
-    if owner.unresolved(&source, header) || owner.busy(&source) {
-        row = row.child(button(
-            &mtheme::REFRESH_CW,
-            t("missionsPanel.action.checkStatus"),
-            ActionTone::Neutral,
-            owner.busy(&source),
-            || Gesture::Check,
-            "mission-control-primary",
-        ));
-        if owner.replayable(&source, revision) {
-            row = row.child(button(
-                &mtheme::REFRESH_CW,
-                t("missions.control.refreshResend"),
-                ActionTone::Neutral,
-                !ready,
-                || Gesture::Replay,
-                "mission-control-replay",
-            ));
-        }
-    } else if header.root.status == Status::Active
-        && header.root.run_state != Some(RunState::Stopped)
+    let unresolved = owner.unresolved(&source, header);
+    let busy = owner.busy(&source);
     {
-        let disabled = !ready || !owner.idle(&source, header);
-        let (action, graceful, label, glyph, tone) = match header.root.run_state {
-            Some(RunState::Prepared) => (
-                LifecycleAction::Start,
-                false,
-                "missionsPanel.action.start",
-                &mtheme::PLAY,
-                ActionTone::Primary,
-            ),
-            Some(RunState::Paused) => (
-                LifecycleAction::Start,
-                false,
-                "missionsPanel.action.resume",
-                &mtheme::PLAY,
-                ActionTone::Primary,
-            ),
-            _ => (
-                LifecycleAction::Pause,
-                true,
-                "missionsPanel.action.pause",
-                &mtheme::PAUSE,
-                ActionTone::Neutral,
-            ),
-        };
-        let origin = source.clone();
-        row = row.child(
-            mtheme::toolbar_icon_button(
+        let mut staging = panel.toolbar_staging.borrow_mut();
+        if unresolved || busy {
+            let origin = source.clone();
+            staging.primary = Some(StagedAction {
+                glyph: &mtheme::REFRESH_CW,
+                label: t("missionsPanel.action.checkStatus"),
+                help: None,
+                disabled: busy || form_open,
+                focusable_when_disabled: true,
+                primary_kind: Some(StagedPrimaryKind::Check),
+                press: Rc::new(move |s: &mut State, tx: &mut Tx| {
+                    act(s, &origin, Gesture::Check);
+                    tx.instant();
+                }),
+            });
+            if owner.replayable(&source, revision) {
+                let origin = source.clone();
+                staging.replay = Some(StagedAction {
+                    glyph: &mtheme::REFRESH_CW,
+                    label: t("missions.control.refreshResend"),
+                    help: None,
+                    disabled: !ready || form_open,
+                    focusable_when_disabled: false,
+                    primary_kind: None,
+                    press: Rc::new(move |s: &mut State, tx: &mut Tx| {
+                        act(s, &origin, Gesture::Replay);
+                        tx.instant();
+                    }),
+                });
+            }
+        } else if header.root.status == Status::Active
+            && header.root.run_state != Some(RunState::Stopped)
+        {
+            let disabled = !ready || !owner.idle(&source, header) || form_open;
+            let (action, graceful, label, glyph, kind) = match header.root.run_state {
+                Some(RunState::Prepared) => (
+                    LifecycleAction::Start,
+                    false,
+                    "missionsPanel.action.start",
+                    &mtheme::PLAY,
+                    StagedPrimaryKind::Start,
+                ),
+                Some(RunState::Paused) => (
+                    LifecycleAction::Start,
+                    false,
+                    "missionsPanel.action.resume",
+                    &mtheme::PLAY,
+                    StagedPrimaryKind::Resume,
+                ),
+                _ => (
+                    LifecycleAction::Pause,
+                    true,
+                    "missionsPanel.action.pause",
+                    &mtheme::PAUSE,
+                    StagedPrimaryKind::Pause,
+                ),
+            };
+            let origin = source.clone();
+            staging.primary = Some(StagedAction {
                 glyph,
-                t(label),
-                tone,
+                label: t(label),
+                help: None,
                 disabled,
-                true,
-                None,
-                move |s, tx| {
+                focusable_when_disabled: true,
+                primary_kind: Some(kind),
+                press: Rc::new(move |s: &mut State, tx: &mut Tx| {
                     act(s, &origin, Gesture::New(action, graceful, revision));
                     tx.instant();
-                },
-            )
-            .key("mission-control-primary"),
-        );
-        if pausing {
-            let origin = source.clone();
-            row = row.child(
-                mtheme::toolbar_icon_button(
-                    &mtheme::PAUSE_CIRCLE,
-                    t("missionsPanel.action.interruptNow"),
-                    ActionTone::Danger,
+                }),
+            });
+            if pausing {
+                let origin = source.clone();
+                staging.interrupt = Some(StagedAction {
+                    glyph: &mtheme::PAUSE_CIRCLE,
+                    label: t("missionsPanel.action.interruptNow"),
+                    help: None,
                     disabled,
-                    false,
-                    None,
-                    move |s, tx| {
+                    focusable_when_disabled: false,
+                    primary_kind: None,
+                    press: Rc::new(move |s: &mut State, tx: &mut Tx| {
                         act(
                             s,
                             &origin,
                             Gesture::New(LifecycleAction::Pause, false, revision),
                         );
                         tx.instant();
-                    },
-                )
-                .key("mission-control-interrupt"),
-            );
+                    }),
+                });
+            }
         }
-    }
-    if Lifecycle::allow(header, LifecycleAction::Stop, false, false)
-        && (owner.can_stop(&source, header) || owner.busy(&source))
-    {
-        let disabled = !ready || !owner.can_stop(&source, header);
-        let origin = source.clone();
-        row = row.child(
-            mtheme::toolbar_icon_button(
-                &mtheme::SQUARE,
-                t("missions.control.run.stop"),
-                ActionTone::Danger,
+        if Lifecycle::allow(header, LifecycleAction::Stop, false, false)
+            && (owner.can_stop(&source, header) || busy)
+        {
+            let disabled = !ready || !owner.can_stop(&source, header) || form_open;
+            let origin = source.clone();
+            staging.stop = Some(StagedAction {
+                glyph: &mtheme::SQUARE,
+                label: t("missions.control.run.stop"),
+                help: None,
                 disabled,
-                false,
-                None,
-                move |s, tx| {
+                focusable_when_disabled: false,
+                primary_kind: None,
+                press: Rc::new(move |s: &mut State, tx: &mut Tx| {
                     act(s, &origin, Gesture::StopDialog(revision));
                     tx.instant();
-                },
-            )
-            .key("mission-control-stop"),
-        );
+                }),
+            });
+        }
     }
     let unsettled_control = header.control.as_ref().filter(|control| {
         control.pending > 0 || control.unconfirmed_receipts > 0 || control.partial_descendants > 0
     });
     let partial_descendants =
         unsettled_control.is_some_and(|control| control.partial_descendants > 0);
-    let has_extra = owner.busy(&source)
-        || owner.unresolved(&source, header)
+    let has_extra = busy
+        || unresolved
         || owner.feedback(&source).is_some()
         || pausing
         || unsettled_control.is_some();
     if !has_extra {
-        return row;
+        return rune::el();
     }
-    let mut view = mtheme::column().child(row);
-    if owner.busy(&source) {
+    let mut view = mtheme::column();
+    if busy {
         view = view.child(mtheme::callout(
             t("missions.control.run.checking"),
             CalloutTone::Info,
             "status",
         ));
-    } else if owner.unresolved(&source, header) {
+    } else if unresolved {
         view = view.child(mtheme::callout(
             t("missions.control.run.error"),
             CalloutTone::Danger,

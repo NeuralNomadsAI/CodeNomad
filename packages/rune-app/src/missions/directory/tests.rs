@@ -212,44 +212,82 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     assert!(!tree.contains("No missions yet"));
     assert!(!tree.contains("No matching mission"));
 
-    // Visual parity: header refresh is a compact right-aligned icon button, and selected row
-    // renders a visible status badge inside a highlighted full-row container.
+    // Visual parity (MI9-MI13): no extra panel heading, Barre 1 = Create/Preferences/Refresh
+    // on row 1, Barre 2 = 6 Solid buttons in exact order, selected row = 37px without duplicate
+    // status pill.
     let elements = rt.elements();
-    let refresh = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("missions-refresh"))
-        .expect("missions-refresh icon button");
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.role == "heading" && el.rect[1] < 60.0),
+        "MI9: Missions header must not render an extra title heading"
+    );
+    let find_el = |key: &str| {
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let create = find_el("missions-create");
+    let prefs = find_el("missions-preferences");
+    let refresh = find_el("missions-refresh");
     assert!(
         refresh.rect[2] <= 36.0 && refresh.rect[3] <= 36.0,
         "missions-refresh must be a compact icon button: {:?}",
         refresh.rect
     );
-    let heading = elements
-        .iter()
-        .find(|el| el.role == "heading" && el.rect[1] < 60.0)
-        .expect("missions header heading");
     assert!(
-        (refresh.rect[1] + refresh.rect[3] / 2.0 - (heading.rect[1] + heading.rect[3] / 2.0)).abs()
-            <= 8.0
-            && refresh.rect[0] > heading.rect[0] + heading.rect[2],
-        "missions-refresh must align on the header row to the right of the heading: refresh={:?} heading={:?}",
-        refresh.rect,
-        heading.rect
+        create.rect[0] < prefs.rect[0] && prefs.rect[0] < refresh.rect[0],
+        "MI10 Barre 1 order must be Create < Preferences < Refresh: create={:?} prefs={:?} refresh={:?}",
+        create.rect,
+        prefs.rect,
+        refresh.rect
     );
-    let container = elements
-        .iter()
-        .find(|el| el.key.as_deref() == Some("mission-row-container-a"))
-        .expect("mission-row-container-a");
+    assert!(
+        (create.rect[1] - refresh.rect[1]).abs() <= 1.0 && create.rect[1] <= 12.0,
+        "MI9/MI10 Barre 1 must be the top row of the panel: create={:?} refresh={:?}",
+        create.rect,
+        refresh.rect
+    );
+    let bar2_keys = [
+        "mission-control-primary",
+        "mission-control-stop",
+        "mission-toolbar-overview",
+        "mission-toolbar-open-conversation",
+        "mission-toolbar-delete",
+        "mission-toolbar-more",
+    ];
+    let bar2: Vec<_> = bar2_keys.iter().map(|k| find_el(k)).collect();
+    for pair in bar2.windows(2) {
+        assert!(
+            pair[0].rect[0] < pair[1].rect[0],
+            "MI10 Barre 2 buttons must stay in exact Solid order: left={:?} right={:?}",
+            pair[0].rect,
+            pair[1].rect
+        );
+    }
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.key.as_deref() == Some("mission-toolbar-edit")),
+        "MI10: Edit belongs in the overflow menu, not as a top-level Barre 2 button"
+    );
+    let container = find_el("mission-row-container-a");
     assert!(
         container.fill.a > 0.0,
         "selected mission row container must highlight the entire row: {:?}",
         container.fill
     );
     assert!(
-        elements.iter().any(|el| el.role == "status"
-            && el.rect[1] >= container.rect[1] - 1.0
-            && el.rect[1] <= container.rect[1] + container.rect[3]),
-        "mission row must display a visible status badge"
+        (container.rect[3] - 37.0).abs() <= 0.5,
+        "MI13: mission row height must match Solid 37px, got {:?}",
+        container.rect
+    );
+    assert!(
+        !elements.iter().any(|el| el.role == "status"
+            && el.rect[1] >= container.rect[1]
+            && el.rect[1] < container.rect[1] + container.rect[3]),
+        "MI11: selected mission row must not render a duplicate status pill"
     );
 
     // Refresh stays enabled even while a summaries read is in flight so coalesced refresh
@@ -270,9 +308,10 @@ fn the_read_only_panel_exposes_the_search_status_and_selection() {
     }
     let busy_tree = rt.accessibility_json();
     let refresh_node = find_key(&busy_tree, "missions-refresh").expect("missions-refresh node");
-    assert_ne!(
-        refresh_node["disabled"],
-        serde_json::Value::Bool(true),
+    assert!(
+        !refresh_node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "disabled")),
         "missions-refresh must remain enabled while Kind::Summaries is busy: {refresh_node}"
     );
 }
@@ -469,9 +508,89 @@ fn mission_rows_distinguish_programmed_waiting_interrupted_and_hide_internal_con
     );
     rt.frame(0.0);
 
-    // Programmed missions with 0 tasks still expose chevrons because their schedule detail unfolds.
+    // Programmed missions with 0 tasks still expose chevrons because their schedule detail unfolds,
+    // and there is no invented "Programming" section rendered below the mission list (MI12).
     assert!(rt.find("mission-row-expand-m-sched").is_some());
     assert!(rt.find("mission-row-expand-m-paused").is_some());
+    assert!(
+        rt.find("mission-calendars-section").is_none(),
+        "MI12: no standalone Programming section may appear below the mission list"
+    );
+
+    // Selecting a programmed mission between runs surfaces Programming · Pause and Stop
+    // programming permanently on Barre 2, and More actions (`…`) exposes Edit.
+    let (sx, sy) = rt.find("mission-row-m-sched").unwrap();
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    rt.frame(0.02);
+    fn find_key_tree<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if tree["key"] == key {
+            Some(tree)
+        } else {
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find_key_tree(child, key))
+        }
+    }
+    fn is_disabled(node: &serde_json::Value) -> bool {
+        node["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|s| s == "disabled"))
+    }
+    let selected_tree = rt.accessibility_json();
+    let primary_node =
+        find_key_tree(&selected_tree, "mission-control-primary").expect("primary button");
+    assert_eq!(primary_node["name"], "Scheduling · Pause");
+    assert!(!is_disabled(primary_node));
+    let stop_node = find_key_tree(&selected_tree, "mission-control-stop").expect("stop button");
+    assert_eq!(stop_node["name"], "Stop scheduling permanently");
+    assert!(!is_disabled(stop_node));
+
+    // Clicking Stop programming opens the calendar delete confirmation.
+    let (stx, sty) = rt.find("mission-control-stop").unwrap();
+    rt.pointer_down(stx, sty);
+    rt.pointer_up(stx, sty);
+    rt.frame(0.02);
+    assert!(rt.state.0.calendars.pending_delete().is_some());
+    rt.state.0.calendars.cancel();
+
+    // Clicking `…` opens the overflow menu with Request an update, Interrupt now, and Edit.
+    let (mx, my) = rt.find("mission-toolbar-more").unwrap();
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    rt.frame(0.02);
+    let menu_tree = rt.accessibility_json();
+    assert!(find_key_tree(&menu_tree, "mission-toolbar-more-menu").is_some());
+    assert!(find_key_tree(&menu_tree, "mission-menu-request").is_some());
+    assert!(find_key_tree(&menu_tree, "mission-menu-interrupt").is_some());
+    assert!(find_key_tree(&menu_tree, "mission-menu-edit").is_some());
+
+    // Escape dismisses the modal overflow menu and restores row accessibility.
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.02);
+    assert!(!rt.state.0.overflow_menu_open);
+
+    // Opening the calendar editor disables Barre 2 and closes when selecting another mission.
+    rt.update(|s, _| s.0.open_calendar_editor("cal-sync"));
+    rt.frame(0.02);
+    let edit_tree = rt.accessibility_json();
+    assert!(is_disabled(
+        find_key_tree(&edit_tree, "mission-control-primary").unwrap()
+    ));
+    assert!(is_disabled(
+        find_key_tree(&edit_tree, "missions-create").unwrap()
+    ));
+    rt.update(|s, _| s.0.select("m-paused"));
+    assert!(rt.state.0.calendars.editor.is_none());
+
+    // A calendar read failure still surfaces a visible alert in the panel.
+    rt.update(|s, _| s.0.calendars.failed = true);
+    rt.frame(0.02);
+    let failed_tree = rt.accessibility_json();
+    assert!(find_key_tree(&failed_tree, "mission-calendars-error").is_some());
+    rt.update(|s, _| s.0.calendars.failed = false);
+    rt.frame(0.02);
 
     fn find_key<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
         if tree["key"] == key {

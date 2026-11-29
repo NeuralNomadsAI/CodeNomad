@@ -17,7 +17,7 @@ use codenomad_client::{
 };
 use editor::{CalendarEditor, unsupported_error_key};
 
-pub(crate) use view::{delete_confirmation, view};
+pub(crate) use view::{delete_confirmation, inline_detail};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OpKind {
@@ -39,7 +39,6 @@ pub(crate) struct Calendars {
     active_mutation: Option<u64>,
     owed_refresh: bool,
     pub(super) entries: Vec<CalendarView>,
-    pub(super) selected: Option<String>,
     pub(super) loaded: bool,
     pub(super) failed: bool,
     pub(super) unavailable: bool,
@@ -60,7 +59,6 @@ impl Default for Calendars {
             active_mutation: None,
             owed_refresh: false,
             entries: Vec::new(),
-            selected: None,
             loaded: false,
             failed: false,
             unavailable: false,
@@ -83,6 +81,7 @@ impl Calendars {
         self.entries.len().saturating_mul(512)
     }
 
+    #[cfg(test)]
     pub(crate) fn busy_read(&self) -> bool {
         self.active_read.is_some()
     }
@@ -143,6 +142,7 @@ impl Calendars {
         self.start_read(backend, reads, wake);
     }
 
+    #[cfg(test)]
     pub(crate) fn retry_refresh(&mut self, backend: &Backend, reads: &Reads, wake: &Wake) {
         // Keep `failed` set until a fresh read succeeds so the retry control remains stable and disabled while retrying.
         self.refresh(backend, reads, wake);
@@ -251,12 +251,17 @@ impl Calendars {
                     self.delete_confirm = None;
                 }
                 if self
-                    .selected
+                    .editor
+                    .as_ref()
+                    .is_some_and(|ed| !self.entries.iter().any(|item| item.id == ed.calendar_id))
+                {
+                    self.editor = None;
+                }
+                if self
+                    .delete_confirm
                     .as_deref()
                     .is_some_and(|id| !self.entries.iter().any(|item| item.id == id))
                 {
-                    self.selected = None;
-                    self.editor = None;
                     self.delete_confirm = None;
                 }
             }
@@ -299,22 +304,6 @@ impl Calendars {
         }
     }
 
-    pub(crate) fn select(&mut self, id: &str) {
-        if self.selected.as_deref() == Some(id) {
-            self.selected = None;
-        } else if self.entries.iter().any(|entry| entry.id == id) {
-            self.selected = Some(id.to_owned());
-        }
-        self.editor = None;
-        self.delete_confirm = None;
-        self.feedback = None;
-    }
-
-    pub(crate) fn selected_view(&self) -> Option<&CalendarView> {
-        let id = self.selected.as_deref()?;
-        self.entries.iter().find(|entry| entry.id == id)
-    }
-
     pub(crate) fn toggle_pause(&mut self, id: &str, backend: &Backend, wake: &Wake) {
         if self.busy_mutation() {
             return;
@@ -352,7 +341,6 @@ impl Calendars {
             return;
         }
         if let Some(view) = self.entries.iter().find(|entry| entry.id == id) {
-            self.selected = Some(view.id.clone());
             self.editor = Some(CalendarEditor::from_view(view));
             self.delete_confirm = None;
             self.feedback = None;
