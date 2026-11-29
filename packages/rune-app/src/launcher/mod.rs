@@ -3,6 +3,7 @@ pub(crate) mod clone;
 mod connection;
 pub(crate) mod disconnected;
 mod folders;
+pub(crate) mod github_stars;
 pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod managed_renewal_tests;
@@ -75,10 +76,12 @@ impl VersionMeta {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
+        let ui_source = non_empty(&value["ui"]["source"])
+            .filter(|source| !source.eq_ignore_ascii_case("missing"));
         let meta = Self {
             server_version: non_empty(&value["serverVersion"]),
             ui_version: non_empty(&value["ui"]["version"]),
-            ui_source: non_empty(&value["ui"]["source"]),
+            ui_source,
         };
         (meta.server_version.is_some() || meta.ui_version.is_some() || meta.ui_source.is_some())
             .then_some(meta)
@@ -150,6 +153,7 @@ pub struct Launcher {
     projects_refresh: Option<(u64, Receiver<connection::ProjectsRefresh>)>,
     pub(crate) version_meta: Option<VersionMeta>,
     meta_flight: Option<(u64, Receiver<Option<VersionMeta>>)>,
+    pub(crate) github_stars: github_stars::GithubStars,
     folders: folders::Browser,
     pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
     pub(crate) open_session_menu: Option<(String, bool)>,
@@ -273,7 +277,9 @@ impl Launcher {
         } else {
             None
         };
-        Self::with_boot(wake, boot)
+        let mut launcher = Self::with_boot(wake.clone(), boot);
+        launcher.github_stars = github_stars::GithubStars::start(wake);
+        launcher
     }
     fn with_boot(
         wake: rune::Waker,
@@ -345,6 +351,7 @@ impl Launcher {
             projects_refresh: None,
             version_meta: None,
             meta_flight: None,
+            github_stars: github_stars::GithubStars::idle(),
             folders: Default::default(),
             session_menu: Default::default(),
             open_session_menu: None,
@@ -1097,7 +1104,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.instant();
         return true;
     }
-    if connection::poll_projects_refresh(s) | folders::poll(s) {
+    let stars_changed = s
+        .screen
+        .launcher_mut()
+        .is_some_and(|l| l.github_stars.poll());
+    if connection::poll_projects_refresh(s) | folders::poll(s) | stars_changed {
         relayed = true;
     }
     if let Some(l) = s.screen.launcher_mut()

@@ -2,14 +2,16 @@
 pub mod dialogs;
 mod icons;
 pub mod menu;
-pub use icons::{BRAND_LOGO, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, STAR, TRASH};
+pub use icons::{
+    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, STAR, TRASH,
+};
 
 use crate::{
     Length, Space, TextRole, kit,
     layout::{self, Layout, dark},
     tokens,
 };
-use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
+use rune::{Color, El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 use std::rc::Rc;
 
@@ -18,6 +20,9 @@ pub const MOBILE_BREAKPOINT: f32 = 640.0;
 const SHELL_MAX_WIDTH: f32 = 960.0;
 const LOGO_SIZE: f32 = 64.0;
 const HERO_TITLE_SIZE: f32 = 28.0;
+const LINK_BUTTON_HEIGHT: f32 = 34.0;
+const LINK_ICON_SIZE: f32 = 16.0;
+const LINK_CAPTION_GAP: f32 = 6.0;
 const PANEL_MIN_HEIGHT: f32 = 256.0;
 const STACKED_RECENT_MIN_HEIGHT: f32 = 160.0;
 
@@ -155,11 +160,34 @@ pub fn top_action_button<S: 'static>(
 }
 
 pub fn hero(logo_alt: &str, title: &str, links: Vec<El>) -> El {
-    let t = tokens(dark());
-    let logo = icon(&BRAND_LOGO, LOGO_SIZE)
-        .color(t.color("text-primary"))
+    let is_dark = dark();
+    let t = tokens(is_dark);
+    // Match `CodeNomad-Logo-OnDark.svg` (#fff mark on #000 hex backing) and `OnLight` inverse.
+    let (backing_color, mark_color) = if is_dark {
+        (Color::BLACK, Color::WHITE)
+    } else {
+        (Color::WHITE, Color::BLACK)
+    };
+    let logo = rune::el()
+        .key("launcher-hero-logo")
+        .w(LOGO_SIZE)
+        .h(LOGO_SIZE)
         .role("img")
-        .label(logo_alt);
+        .label(logo_alt)
+        .child(
+            icon(&BRAND_LOGO_BACKING, LOGO_SIZE)
+                .key("launcher-hero-logo-backing")
+                .absolute(0.0, 0.0)
+                .color(backing_color)
+                .a11y_hidden(),
+        )
+        .child(
+            icon(&BRAND_LOGO, LOGO_SIZE)
+                .key("launcher-hero-logo-mark")
+                .absolute(0.0, 0.0)
+                .color(mark_color)
+                .a11y_hidden(),
+        );
     let title_style = TextStyle::new(HERO_TITLE_SIZE, t.number("font-weight-semibold").px())
         .lh(HERO_TITLE_SIZE * t.number("line-height-tight").px());
     let mut link_bar = row().center_y().separate(Space::Sm);
@@ -186,40 +214,50 @@ pub fn link_button<S: 'static>(
     glyph: &'static Icon,
     label_text: Option<&str>,
     a11y_label: &str,
+    tooltip: &str,
+    compact_caption: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let height = t.length(Length::Control).px();
-    let icon_size = t.length(Length::Icon).px();
     let action = Rc::new(press);
     let on_press = action.clone();
     let mut btn = row()
-        .h(height)
-        .min_w(height)
+        .h(LINK_BUTTON_HEIGHT)
+        .min_w(LINK_BUTTON_HEIGHT)
         .center()
-        .separate(Space::Xs)
+        .gap(LINK_CAPTION_GAP)
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .hover(t.color("surface-hover"))
         .role("button")
-        .help(a11y_label)
+        .help(tooltip)
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(layout::enter_action(action))
         .key(key.to_owned())
         .child(
-            icon(glyph, icon_size)
+            icon(glyph, LINK_ICON_SIZE)
                 .color(t.color("text-primary"))
                 .a11y_hidden(),
         );
     match label_text {
         Some(caption) => {
-            btn = btn.px(t.space(Space::Sm).px()).child(
+            let size = t
+                .number(if compact_caption {
+                    "font-size-sm"
+                } else {
+                    "font-size-base"
+                })
+                .px();
+            let weight = t.number("font-weight-medium").px();
+            let line_height = size * t.number("line-height-normal").px();
+            let caption_style = TextStyle::new(size, weight).lh(line_height);
+            btn = btn.px(t.space(Space::Md).px()).child(
                 text(caption)
-                    .text_role(TextRole::Label)
+                    .font(caption_style)
                     .color(t.color("text-primary")),
             );
             if caption != a11y_label {
-                btn = btn.description(a11y_label);
+                btn = btn.label(a11y_label).description(caption);
             }
             btn
         }

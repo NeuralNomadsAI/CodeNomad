@@ -185,14 +185,18 @@ pub(crate) fn format_version_pill(meta: &super::VersionMeta) -> Option<String> {
             &[("version", version)],
         ));
     }
-    if meta.ui_version.is_some() || meta.ui_source.is_some() {
+    let ui_source = meta
+        .ui_source
+        .as_deref()
+        .filter(|source| !source.eq_ignore_ascii_case("missing"));
+    if meta.ui_version.is_some() || ui_source.is_some() {
         let mut ui = match meta.ui_version.as_deref() {
             Some(version) => {
                 catalogue::format(locale, "versionPill.uiWithVersion", &[("version", version)])
             }
             None => strings::t("versionPill.ui").to_owned(),
         };
-        if let Some(source) = meta.ui_source.as_deref() {
+        if let Some(source) = ui_source {
             ui.push_str(&catalogue::format(
                 locale,
                 "versionPill.source",
