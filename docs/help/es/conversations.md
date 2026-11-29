@@ -80,7 +80,7 @@ Los borradores son estado de trabajo del cliente, no mensajes nativos compartido
 
 1. Escribe `/` y selecciona un comando personalizado descubierto; después, proporciona sus argumentos.
 2. Para un comando de shell directo, escribe `!` al principio de un editor vacío para entrar en **Modo shell**.
-3. Envía el comando. Para salir del modo shell sin ejecutarlo, usa Escape o Retroceso con el campo vacío.
+3. Envía el comando. El comando y su salida aparecen en la conversación como una llamada de shell del agente. Para salir del modo shell sin ejecutarlo, usa Escape o Retroceso con el campo vacío.
 
 Solo los nombres conocidos de comandos con barra usan la ruta de comandos personalizados; un `/text` desconocido es un mensaje normal. Los adjuntos de archivo/imagen no se envían por esa ruta de comandos y quedan disponibles para un mensaje posterior; el texto pegado usado en los argumentos se resuelve dentro de ellos.
 

@@ -80,7 +80,7 @@ Taslaklar paylaşılan OpenCode mesajları değil, istemci çalışma durumudur.
 
 1. `/` yazın ve bulunan özel bir komutu seçin, ardından bağımsız değişkenlerini sağlayın.
 2. Doğrudan kabuk komutu için boş ileti düzenleyicisinin başına `!` yazarak **Shell modu** durumuna geçin.
-3. Komutu gönderin. Shell modundan çalıştırmadan çıkmak için Escape veya boş alanda Backspace kullanın.
+3. Komutu gönderin. Komut ve çıktısı, sohbet içinde bir aracı kabuk çağrısı gibi görünür. Shell modundan çalıştırmadan çıkmak için Escape veya boş alanda Backspace kullanın.
 
 Yalnızca bilinen eğik çizgi komut adları özel komut yolunu kullanır; bilinmeyen `/text` sıradan istemdir. Dosya/görüntü ekleri bu yolla gönderilmez ve sonraki istem için kalır; argümanlarda kullanılan yapıştırılmış metin argümanlara çözümlenir.
 

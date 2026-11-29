@@ -80,7 +80,7 @@ Les brouillons sont un état de travail côté client, pas des messages natifs p
 
 1. Tapez `/` et sélectionnez une commande personnalisée découverte, puis fournissez ses arguments.
 2. Pour une commande shell directe, tapez `!` au début d’une zone de saisie vide pour entrer en **Mode shell**.
-3. Envoyez la commande. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
+3. Envoyez la commande. La commande et sa sortie apparaissent dans la conversation comme un appel shell de l’agent. Pour quitter le mode shell sans l’exécuter, utilisez Échap, ou Retour arrière dans un champ vide.
 
 Seuls les noms de commandes slash connus passent par le chemin des commandes personnalisées ; un `/text` inconnu est un prompt ordinaire. Les pièces jointes fichier/image ne sont pas envoyées par ce chemin et restent disponibles pour un prompt ultérieur ; le texte collé utilisé dans les arguments est résolu dans ceux-ci.
 

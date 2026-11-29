@@ -54,7 +54,7 @@ export function getTechnicalGroupKind(part: ClientPart, groupTools = true) {
 }
 
 export function transcriptPartKind(part: ClientPart, groupTools = true): TranscriptRowKind {
-  return getTechnicalGroupKind(part, groupTools) ?? (part.type === "tool" || part.type === "system" || part.type === "compaction" ? "part" : "content")
+  return getTechnicalGroupKind(part, groupTools) ?? (part.type === "tool" || part.type === "shell" || part.type === "system" || part.type === "compaction" ? "part" : "content")
 }
 
 export function reasoningHasRenderableContent(part: ClientPart): boolean {

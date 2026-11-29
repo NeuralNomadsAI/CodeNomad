@@ -98,6 +98,7 @@ function collectReasoningText(part: ClientPart): string {
 export function collectTextFromPart(part: ClientPart, t: Translate): string {
   if (!part) return ""
   if (isHiddenSyntheticTextPart(part)) return ""
+  if (part.type === "shell") return [part.command, part.output].filter(Boolean).join("\n")
   if (typeof (part as any).text === "string") return (part as any).text as string
   if (part.type === "reasoning") return collectReasoningText(part)
   if (Array.isArray((part as any)?.content)) {
@@ -169,7 +170,7 @@ function nativeTimelineRuns(record: MessageRecord): Array<{ type: TimelineSegmen
   return record.partIds.map((partId) => {
     const part = record.parts[partId]?.data as ClientPart | undefined
     if (!part) return undefined
-    const type: TimelineSegmentType | undefined = part.type === "tool" || part.type === "compaction" || part.type === "system" ? part.type
+    const type: TimelineSegmentType | undefined = part.type === "tool" || part.type === "shell" || part.type === "compaction" || part.type === "system" ? (part.type === "shell" ? "tool" : part.type)
       : part.type === "reasoning" ? (extractReasoningTextForRender(part) ? "reasoning" : undefined)
         : hasTimelineProse(part) ? contentType : undefined
     if (!type) return undefined
@@ -225,10 +226,10 @@ export function buildTimelineSegments(instanceId: string, record: MessageRecord 
     if (!part || !run) continue
     const partId = typeof part.id === "string" ? part.id : ""
 
-    if (part.type === "tool") {
+    if (part.type === "tool" || part.type === "shell") {
       flushPending()
       push("tool", run.ordinal, {
-        toolName: typeof part.tool === "string" ? part.tool.trim() : "",
+        toolName: part.type === "shell" ? "shell" : (typeof part.tool === "string" ? part.tool.trim() : ""),
         toolPartIds: partId ? [partId] : undefined,
       })
     } else if (part.type === "compaction" || part.type === "system") {

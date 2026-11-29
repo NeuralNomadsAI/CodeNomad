@@ -120,6 +120,11 @@ function extractSearchablePartText(part: ClientPart, includeThinking: boolean, i
     return text.trim().length > 0 ? { partId, partType, text } : null
   }
 
+  if (part.type === "shell") {
+    const text = [part.command, part.output].filter((value): value is string => typeof value === "string" && value.trim().length > 0).join("\n")
+    return text.trim().length > 0 ? { partId, partType, text } : null
+  }
+
   if (part.type === "compaction") {
     const text = (part as any).auto ? "Session auto-compacted" : "Session compacted"
     return { partId, partType, text }
