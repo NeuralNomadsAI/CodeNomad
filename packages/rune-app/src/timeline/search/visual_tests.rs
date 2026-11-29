@@ -372,3 +372,86 @@ fn ranked_group_headers_show_worktree_chip_and_inter_session_preview_uses_inset_
         "inter-session preview inset surface must adapt across themes"
     );
 }
+
+#[test]
+fn pending_debounce_clear_restores_focus_and_empty_hides_on_error() {
+    let (s, _) = connected_state();
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(true, 1.0));
+    rt.update(|s, tx| {
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("terminal");
+        query_changed(s, tx);
+    });
+    settle(&mut rt);
+
+    assert!(rt.find("history-search-searching").is_some());
+    assert!(rt.find("history-search-clear").is_some());
+
+    // Offline debounce must not claim an active search until the connection is online.
+    rt.update(|s, _| {
+        s.transcript_display.timeline.online = false;
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-search-searching").is_none());
+    rt.update(|s, _| {
+        s.transcript_display.timeline.online = true;
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-search-searching").is_some());
+
+    // Settled empty page with cursor shows progress, pagination button, and empty notice.
+    rt.update(|s, _| {
+        let m = state(s);
+        m.due = None;
+        m.flight = None;
+        m.results = Some(Ranked::Ranked {
+            version: 1,
+            capped: false,
+            examined_before: 0,
+            exclusions: Vec::new(),
+            page: Page {
+                hits: Vec::new(),
+                cursor: Some("next-page".into()),
+                scanned: 2,
+                skipped: 0,
+            },
+        });
+    });
+    settle(&mut rt);
+
+    assert!(rt.find("history-search-progress").is_some());
+    assert!(rt.find("history-search-more").is_some());
+    assert!(rt.find("history-search-empty").is_some());
+
+    // A search error suppresses the empty-results notice alongside the failure state.
+    rt.update(|s, _| {
+        state(s).error = true;
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-search-empty").is_none());
+
+    // Clicking clear empties the query, drops results, hides the clear button, and restores focus.
+    let (cx, cy) = rt.find("history-search-clear").unwrap();
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    settle(&mut rt);
+    assert!(state(&mut rt.state).query.text.is_empty());
+    assert!(state(&mut rt.state).text.is_empty());
+    assert!(state(&mut rt.state).results.is_none());
+    assert!(state(&mut rt.state).due.is_none());
+    assert!(rt.find("history-search-clear").is_none());
+    assert!(rt.find("history-search-searching").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.path.contains(FIELD) && el.role == "textbox" && el.focused),
+        "clear button must restore focus to search input"
+    );
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("again".into()),
+        mods: Default::default(),
+    });
+    settle(&mut rt);
+    assert_eq!(state(&mut rt.state).query.text, "again");
+}

@@ -466,3 +466,386 @@ fn open_project_without_session_displays_zero_used_and_placeholder_available() {
         "idle project header must show 0 used and -- available: {values_text:?}"
     );
 }
+
+#[test]
+fn desktop_header_opens_message_content_popover_inside_conversation_bounds() {
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "input": 64000 }
+    });
+    let mut rt = Runtime::new(
+        project_state(model),
+        english,
+        (1280.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    settle(&mut rt);
+
+    let path_of = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .map(|el| el.path)
+            .expect("element mounted")
+    };
+    let header_path_before = path_of(&rt, "session-header");
+    let sidebar_path_before = path_of(&rt, "sessions-panel");
+
+    let (x, y) = rt
+        .find("transcript-filters-trigger")
+        .expect("header Message content icon trigger must be mounted on desktop");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+
+    assert_eq!(
+        path_of(&rt, "session-header"),
+        header_path_before,
+        "opening a header popover must preserve shell element paths"
+    );
+    assert_eq!(
+        path_of(&rt, "sessions-panel"),
+        sidebar_path_before,
+        "opening a header popover must preserve sidebar scroll identity"
+    );
+
+    let elements = rt.elements();
+    let sidebar = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("sessions-panel"))
+        .expect("sessions-panel mounted");
+    let header = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("session-header"))
+        .expect("session-header mounted");
+    let right_panel = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("right-panel"))
+        .expect("right-panel mounted");
+    let popup = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("transcript-filters"))
+        .expect("transcript-filters popover opened from header icon");
+    assert!(
+        header.rect[0] + header.rect[2] <= right_panel.rect[0] + 1.0,
+        "opening popover must not widen center header ({:?}) past right panel ({:?})",
+        header.rect,
+        right_panel.rect
+    );
+    assert!(
+        popup.rect[0] >= sidebar.rect[0] + sidebar.rect[2] - 1.0
+            && popup.rect[0] + popup.rect[2] <= right_panel.rect[0] + 1.0,
+        "Message content popover ({:?}) must stay inside conversation bounds [{}, {}]",
+        popup.rect,
+        sidebar.rect[0] + sidebar.rect[2],
+        right_panel.rect[0]
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("transcript-filters").is_none(),
+        "Escape must close the Message content popover"
+    );
+    assert_eq!(
+        path_of(&rt, "session-header"),
+        header_path_before,
+        "closing a header popover must preserve shell element paths"
+    );
+}
+
+#[test]
+fn mobile_header_uses_two_rows_and_overflow_menu_opens_filters_and_search() {
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "context": 100000 }
+    });
+    let mut s = project_state(model);
+    crate::timeline::search::fixture_scope_open(
+        &mut s,
+        Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap()),
+        false,
+    );
+    let mut rt = Runtime::new(s, english, (411.0, 914.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let meter = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("context-meter"))
+        .expect("context-meter mounted on row 1");
+    let title = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("chat-title"))
+        .expect("chat-title mounted on row 2");
+    assert!(
+        title.rect[1] >= meter.rect[1] + meter.rect[3] - 2.0,
+        "mobile title ({:?}) must sit on row 2 below row 1 controls ({:?})",
+        title.rect,
+        meter.rect
+    );
+    assert!(
+        rt.find("transcript-filters-trigger").is_none(),
+        "desktop inline filter icon must collapse into overflow menu on mobile"
+    );
+
+    let (mx, my) = rt
+        .find("session-header-actions-menu")
+        .expect("overflow menu trigger mounted on mobile header");
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    settle(&mut rt);
+    assert!(rt.find("session-header-actions-popover").is_some());
+
+    let (fx, fy) = rt
+        .find("header-menu-transcript-filters")
+        .expect("Message content entry listed in mobile overflow menu");
+    rt.pointer_down(fx, fy);
+    rt.pointer_up(fx, fy);
+    settle(&mut rt);
+    assert!(rt.find("session-header-actions-popover").is_none());
+    let popup = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("transcript-filters"))
+        .expect("Message content popover opened from overflow menu");
+    assert!(
+        popup.rect[0] >= 0.0 && popup.rect[0] + popup.rect[2] <= 411.5,
+        "mobile Message content popover ({:?}) must fit inside 411px viewport",
+        popup.rect
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.find("transcript-filters").is_none());
+
+    let (mx, my) = rt.find("session-header-actions-menu").unwrap();
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    settle(&mut rt);
+    let (sx, sy) = rt
+        .find("header-menu-history-search")
+        .expect("Search entry listed in mobile overflow menu");
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
+    settle(&mut rt);
+    assert!(rt.find("history-search").is_some());
+
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-search").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("session-header-actions-menu") && el.focused),
+        "closing history search on mobile must return focus to the overflow menu trigger"
+    );
+}
+
+#[test]
+fn resizing_between_desktop_and_mobile_reanchors_filters_and_drops_overflow_modal() {
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "context": 100000 }
+    });
+    let s = project_state(model);
+    let mut rt = Runtime::new(s, english, (411.0, 914.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    // Open overflow menu on mobile, then resize to desktop: no invisible modal should stay mounted.
+    let (mx, my) = rt.find("session-header-actions-menu").unwrap();
+    rt.pointer_down(mx, my);
+    rt.pointer_up(mx, my);
+    settle(&mut rt);
+    assert!(rt.find("session-header-actions-popover").is_some());
+
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    settle(&mut rt);
+    assert!(
+        rt.find("session-header-actions-popover").is_none(),
+        "overflow menu modal must unmount when resizing from mobile to desktop"
+    );
+    assert!(
+        rt.find("transcript-filters-trigger").is_some(),
+        "desktop Message content trigger must be interactive immediately after resize"
+    );
+
+    // Open Message content on desktop, resize to mobile -> re-anchored visibly under overflow trigger.
+    let (fx, fy) = rt.find("transcript-filters-trigger").unwrap();
+    rt.pointer_down(fx, fy);
+    rt.pointer_up(fx, fy);
+    settle(&mut rt);
+    assert!(rt.find("transcript-filters").is_some());
+
+    rt.set_viewport((411.0, 914.0), 1.0);
+    settle(&mut rt);
+    let mobile_popup = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("transcript-filters"))
+        .expect("Message content popover must remain mounted after desktop->mobile resize");
+    assert!(
+        mobile_popup.rect[2] > 100.0
+            && mobile_popup.rect[3] > 100.0
+            && mobile_popup.rect[0] >= 0.0
+            && mobile_popup.rect[0] + mobile_popup.rect[2] <= 411.5,
+        "re-anchored mobile popover ({:?}) must stay visible inside 411px viewport",
+        mobile_popup.rect
+    );
+
+    // Resize back to desktop -> re-anchored visibly inside conversation bounds.
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    settle(&mut rt);
+    let elements = rt.elements();
+    let header = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("session-header"))
+        .unwrap();
+    let desktop_popup = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("transcript-filters"))
+        .expect("Message content popover must remain mounted after mobile->desktop resize");
+    assert!(
+        desktop_popup.rect[2] > 100.0
+            && desktop_popup.rect[3] > 100.0
+            && desktop_popup.rect[0] >= header.rect[0] - 0.5
+            && desktop_popup.rect[0] + desktop_popup.rect[2]
+                <= header.rect[0] + header.rect[2] + 0.5,
+        "re-anchored desktop popover ({:?}) must stay inside conversation header ({:?})",
+        desktop_popup.rect,
+        header.rect
+    );
+}
+
+#[test]
+fn mobile_overflow_menu_keyboard_opens_and_focuses_first_and_last_items() {
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "context": 100000 }
+    });
+    let s = project_state(model);
+    let mut rt = Runtime::new(s, english, (411.0, 914.0), Env::new(true, 1.0));
+    settle(&mut rt);
+
+    rt.update(|_, tx| tx.focus("session-header-actions-menu", true));
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.find("session-header-actions-popover").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("header-menu-command-palette") && el.focused),
+        "Down arrow on overflow trigger must focus first menuitem"
+    );
+
+    // Arrow navigation inside the open menu moves across items and wraps around.
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("header-menu-transcript-filters") && el.focused),
+        "Down arrow inside open overflow menu must advance focus to next menuitem"
+    );
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("header-menu-rename-tab") && el.focused),
+        "Down arrow inside open overflow menu must advance focus to last menuitem"
+    );
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("header-menu-command-palette") && el.focused),
+        "Down arrow from last menuitem must wrap focus to first menuitem"
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.find("session-header-actions-popover").is_none());
+
+    rt.update(|_, tx| tx.focus("session-header-actions-menu", true));
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Up,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(rt.find("session-header-actions-popover").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("header-menu-rename-tab") && el.focused),
+        "Up arrow on overflow trigger must focus last available menuitem"
+    );
+
+    // Activating Command palette from the mobile overflow menu must return focus to the overflow trigger on Escape.
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("header-menu-command-palette") && el.focused),
+        "Down arrow from last menuitem wraps to Command palette"
+    );
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("command-palette-query").is_some(),
+        "Enter on Command palette item must open Command palette"
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("command-palette-query").is_none(),
+        "Escape must close Command palette"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some("session-header-actions-menu") && el.focused),
+        "closing Command palette opened from mobile overflow menu must return focus to session-header-actions-menu"
+    );
+}

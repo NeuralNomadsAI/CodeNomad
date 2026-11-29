@@ -5,7 +5,7 @@ mod tests;
 mod view;
 #[cfg(test)]
 mod visual_tests;
-pub(crate) use view::{HOST, overlay, trigger};
+pub(crate) use view::{HOST, overlay, toggle, trigger};
 
 use crate::{
     State,
@@ -229,6 +229,17 @@ fn clear_selection(s: &mut State) {
     s.transcript_display.search_highlight = None;
 }
 
+fn clear_query(s: &mut State, tx: &mut Tx) {
+    clear_selection(s);
+    let model = state(s);
+    model.query = TextEdit::new("");
+    model.query.focused = true;
+    model.text.clear();
+    model.reset();
+    model.due = None;
+    tx.focus_when_shown(FOCUS, true);
+}
+
 fn query_changed(s: &mut State, tx: &mut Tx) {
     let model = state(s);
     if model.query.text.trim() != model.text {
@@ -259,8 +270,9 @@ pub(crate) fn close_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if std::mem::take(&mut state(s).scope_open) {
             return true;
         }
+        let target = view::return_focus_key(s);
         close(s);
-        tx.focus("history-search-toggle", true);
+        tx.focus(target, true);
         return true;
     }
     false
@@ -307,6 +319,11 @@ pub(crate) fn keys(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 impl Search {
     fn short_query(&self) -> bool {
         !self.text.is_empty() && self.text.encode_utf16().count() < MIN_QUERY_UNITS
+    }
+
+    fn is_pending(&self, online: bool) -> bool {
+        self.flight.is_some()
+            || (online && self.due.is_some() && !self.text.is_empty() && !self.short_query())
     }
 
     fn minimum_hint(&self) -> Option<String> {
