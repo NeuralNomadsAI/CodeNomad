@@ -68,9 +68,9 @@ test("real Electron View menu rebuilds native labels on initial sync, locale and
     assert.deepEqual(titlebar, [{ id: await app.evaluate(() => (globalThis as any).menuFixture.ids[0]), x: 5, y: 10 }], "the custom titlebar uses the same Help submenu")
     await app.evaluate(() => (globalThis as any).menuFixture.focus(null))
     await app.evaluate(() => (globalThis as any).menuFixture.click("open-help"))
-    assert.deepEqual(await app.evaluate(() => (globalThis as any).menuFixture.externalUrls), ["https://neuralnomadsai.github.io/CodeNomad/"], "preferences/remote windows use the language chooser")
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).menuFixture.externalUrls), ["https://codenomad.neuralnomadsai.org/"], "preferences/remote windows use the language chooser")
     await app.evaluate(() => (globalThis as any).menuFixture.click("open-sponsor"))
-    assert.deepEqual(await app.evaluate(() => (globalThis as any).menuFixture.externalUrls.at(-1)), "https://neuralnomadsai.github.io/CodeNomad/en/sponsor.html",
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).menuFixture.externalUrls.at(-1)), "https://codenomad.neuralnomadsai.org/en/sponsor.html",
       "without a renderer to choose the UI locale, Support CodeNomad opens the English page")
     await app.evaluate(() => (globalThis as any).menuFixture.click("open-about"))
     assert.deepEqual(await app.evaluate(() => (globalThis as any).menuFixture.actions.at(-1)), [delivery.id, "menu:action", "open-about"],

@@ -51,7 +51,7 @@ for (const locale of ["en", "fr"]) test(`all five playbooks open their selected 
       assert.equal(await form.locator(".mission-create-template > p").count(), 0)
     }
     assert.deepEqual(await page.evaluate(() => (window as any).playbookOpens),
-      templates.map(template => `https://neuralnomadsai.github.io/CodeNomad/${locale}/playbooks.html#${template}`))
+      templates.map(template => `https://codenomad.neuralnomadsai.org/${locale}/playbooks.html#${template}`))
     await form.getByRole("combobox", { name: await text("missions.taskMode.label"), exact: true }).selectOption("independent")
     assert.equal(await form.getByLabel(await text("missions.create.objective"), { exact: true }).inputValue(), "Keep this draft")
     assert.deepEqual(reads, [])
