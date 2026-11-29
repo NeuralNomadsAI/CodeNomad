@@ -618,8 +618,8 @@ fn browse_folder_wins_on_home_outside_inputs_and_defers_to_new_instance_otherwis
     assert_eq!(rt.state.workspace.as_ref().unwrap().tab_count(), 1);
     rt.state.screen.launcher_mut().unwrap().pending = false;
 
-    // Focused folder-path field: browse-folder does not fire; new-instance opens a tab.
-    let (x, y) = rt.find("folder-path").unwrap();
+    // Focused server-add input on Home: browse-folder does not fire; new-instance opens a tab.
+    let (x, y) = rt.find("launcher-server-add-input").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(&mut rt);

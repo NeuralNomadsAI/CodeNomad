@@ -775,3 +775,90 @@ fn bell_badge_pins_to_inline_end_in_ltr_and_rtl() {
         }
     }
 }
+
+#[test]
+fn app_update_meta_creates_deduplicated_bell_notification_with_action() {
+    crate::strings::with_locale("fr", || {
+        let mut s = crate::init();
+        s.screen = crate::screen::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        crate::settings::notification_fixture_for(
+            &s,
+            backend.clone(),
+            serde_json::json!({
+                "locale": "fr",
+                "settings": {
+                    "notificationRouting": {
+                        "updates": { "screen": true, "history": true, "system": false }
+                    }
+                }
+            }),
+        );
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend);
+            l.version_meta = Some(crate::launcher::VersionMeta {
+                server_version: Some("1.2.0-dev-a".into()),
+                ui_version: Some("1.2.0-dev-a".into()),
+                ui_source: Some("bundled".into()),
+                update: Some(crate::launcher::UpdateOffer {
+                    version: "1.2.0-dev-b".into(),
+                    url: "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-b"
+                        .into(),
+                }),
+                ..Default::default()
+            });
+        }
+
+        // First poll creates the Update Available notification with action & unread count 1.
+        super::super::messages::poll(&mut s);
+        assert_eq!(s.notifications.in_app.history.len(), 1);
+        assert_eq!(s.notifications.in_app.unread(), 1);
+        assert_eq!(s.notifications.in_app.bubbles.len(), 1);
+
+        // Subsequent polls with the same version are deduplicated.
+        super::super::messages::poll(&mut s);
+        assert_eq!(s.notifications.in_app.history.len(), 1);
+        assert_eq!(s.notifications.in_app.unread(), 1);
+
+        // Render and verify bell badge "1", history popover title, body, action, toolbar & filters.
+        let mut rt = rune::Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("fr", || crate::view(s, cx)),
+            (1280.0, 800.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let badge = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("notification-bell-badge"))
+            .expect("SH33: bell badge must appear for available update");
+        assert_eq!(badge.text.as_deref(), Some("1"));
+
+        click_key(&mut rt, theme::ANCHOR);
+        assert!(rt.state.notifications.in_app.opened);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(a11y.contains("Mise à jour disponible"), "{a11y}");
+        assert!(a11y.contains("1.2.0-dev-b"), "{a11y}");
+        assert!(a11y.contains("Obtenir la mise à jour"), "{a11y}");
+        assert!(rt.find("notification-action-0").is_some());
+        assert!(rt.find("notification-mark-all-read").is_some());
+        assert!(rt.find("notification-filter-bar").is_some());
+
+        // A newer version creates a new notification.
+        if let Some(meta) = rt
+            .state
+            .screen
+            .launcher_mut()
+            .and_then(|l| l.version_meta.as_mut())
+        {
+            meta.update = Some(crate::launcher::UpdateOffer {
+                version: "1.2.0-dev-c".into(),
+                url: "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-c".into(),
+            });
+        }
+        super::super::messages::poll(&mut rt.state);
+        assert_eq!(rt.state.notifications.in_app.history.len(), 2);
+        assert_eq!(rt.state.notifications.in_app.unread(), 2);
+    });
+}

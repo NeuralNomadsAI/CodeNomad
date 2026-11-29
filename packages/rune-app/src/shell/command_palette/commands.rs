@@ -4,8 +4,8 @@ use crate::{
     platform::workspace_open::{Editor, WorkspaceTarget},
     settings,
     shell::{
-        directory_browser, launcher_replaces_project, new_instance_launcher, notifications,
-        shortcuts, sidebar, tab_rename, temporary, workspace_open, worktree_dialogs,
+        directory_browser, launcher_replaces_project, notifications, shortcuts, sidebar, temporary,
+        workspace_open, worktree_dialogs,
     },
     strings::{locale, t},
     workspace,
@@ -113,7 +113,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
     let launcher_pending = s.screen.launcher().is_some_and(|l| l.pending);
     let session_nav_allowed = launcher::can_change_session(s) && !launcher_pending;
 
-    // Instance commands
+    // Instance commands (exact Solid order from packages/ui/src/lib/hooks/use-commands.ts)
     if has_workspace {
         items.push(static_item(
             "new-instance",
@@ -123,15 +123,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             Category::Instance,
             Some("new-instance"),
             !workspace::can_new(s),
-        ));
-        items.push(static_item(
-            "recent-tabs",
-            t("newInstanceLauncher.recentTitle"),
-            None,
-            t("commands.newInstance.keywords"),
-            Category::Instance,
-            None,
-            false,
         ));
         items.push(static_item(
             "new-temporary-instance",
@@ -162,38 +153,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             Some("close-instance"),
             !workspace::can_close_active(s),
         ));
-        if tab_rename::can_rename_active(s) {
-            items.push(static_item(
-                "rename-instance",
-                t("hotkeys.action.instance-rename"),
-                None,
-                t("instanceTab.actions.rename"),
-                Category::Instance,
-                Some("instance-rename"),
-                false,
-            ));
-        }
-        if tab_count > 1 {
-            let can_switch = workspace::can_switch_tabs(s);
-            items.push(static_item(
-                "next-instance",
-                t("commands.nextInstance.label"),
-                None,
-                t("commands.nextInstance.keywords"),
-                Category::Instance,
-                Some("instance-next"),
-                !can_switch,
-            ));
-            items.push(static_item(
-                "previous-instance",
-                t("commands.previousInstance.label"),
-                None,
-                t("commands.previousInstance.keywords"),
-                Category::Instance,
-                Some("instance-prev"),
-                !can_switch,
-            ));
-        }
     }
     if workspace_open::available() {
         let can_open_workspace = workspace_open::can_open(s);
@@ -237,6 +196,43 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 disabled: !can_open_workspace,
             });
         }
+    }
+    if has_workspace {
+        let can_switch = tab_count > 1 && workspace::can_switch_tabs(s);
+        items.push(static_item(
+            "next-instance",
+            t("commands.nextInstance.label"),
+            None,
+            t("commands.nextInstance.keywords"),
+            Category::Instance,
+            Some("instance-next"),
+            !can_switch,
+        ));
+        items.push(static_item(
+            "previous-instance",
+            t("commands.previousInstance.label"),
+            None,
+            t("commands.previousInstance.keywords"),
+            Category::Instance,
+            Some("instance-prev"),
+            !can_switch,
+        ));
+    }
+    if has_workspace || settings::bound_backend(s).is_some() {
+        let opencode_admin = s
+            .screen
+            .launcher()
+            .and_then(|l| l.connection.as_ref())
+            .is_some_and(|backend| backend.client.supports("opencode-admin"));
+        items.push(static_item(
+            "switch-to-info",
+            t("settings.opencode.logs.title"),
+            Some(t("settings.opencode.logs.info")),
+            t("commands.instanceInfo.keywords"),
+            Category::Instance,
+            Some("switch-to-info"),
+            !opencode_admin,
+        ));
     }
     if launcher_replaces_project(s)
         && s.screen
@@ -602,11 +598,9 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
                 workspace::close(s, &key, tx);
             }
         }
-        "rename-instance" => {
-            tab_rename::open_active(s, tx);
-        }
         "next-instance" => workspace::select_relative(s, true, tx),
         "previous-instance" => workspace::select_relative(s, false, tx),
+        "switch-to-info" => settings::open_preferences(s),
         "open-workspace-folder" => {
             workspace_open::open(s, WorkspaceTarget::Folder);
         }
@@ -624,9 +618,6 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         }
         "open-workspace-editor-vscodium" => {
             workspace_open::open(s, WorkspaceTarget::Editor(Editor::VsCodium));
-        }
-        "recent-tabs" => {
-            new_instance_launcher::open(s, tx);
         }
         "browse-folder" => {
             if workspace::input_ready(s) && s.screen.launcher().is_some_and(|l| !l.pending) {

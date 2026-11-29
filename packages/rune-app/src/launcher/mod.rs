@@ -15,6 +15,7 @@ pub(crate) mod recent;
 #[cfg(target_arch = "wasm32")]
 mod reopen;
 mod search;
+pub(crate) mod server_add;
 mod sessions;
 #[cfg(test)]
 mod tests;
@@ -26,7 +27,7 @@ use crate::{
     catalog::{Project, Session, Sessions},
     history::Result,
 };
-use codenomad_client::{Receiver, bounded, runtime::Instant};
+use codenomad_client::{Receiver, Sender, bounded, runtime::Instant};
 pub use connection::{connect, refresh_projects};
 
 /// Browse: this machine's folder picker where it has one, else the connected server's folders.
@@ -62,13 +63,35 @@ use std::{collections::HashSet, future::Future};
 pub(crate) use visits::Visits;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UpdateOffer {
+    pub version: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VersionMeta {
     pub server_version: Option<String>,
     pub ui_version: Option<String>,
     pub ui_source: Option<String>,
+    pub update: Option<UpdateOffer>,
+    pub update_feed: Option<String>,
+    pub update_pending: bool,
+    pub servers_manageable: Option<bool>,
+    pub secret_entry_allowed: Option<bool>,
 }
 
+const META_STARTUP_RETRY_MS: [u64; 4] = [2_000, 4_000, 8_000, 16_000];
+const META_REFRESH_INTERVAL_MS: u64 = 10 * 60 * 1_000;
+
 impl VersionMeta {
+    pub(crate) fn allows_server_add(&self) -> bool {
+        self.servers_manageable.unwrap_or(true)
+    }
+
+    pub(crate) fn allows_secret_entry(&self) -> bool {
+        self.secret_entry_allowed.unwrap_or(false)
+    }
+
     fn from_json(value: &serde_json::Value) -> Option<Self> {
         let non_empty = |v: &serde_json::Value| {
             v.as_str()
@@ -78,14 +101,82 @@ impl VersionMeta {
         };
         let ui_source = non_empty(&value["ui"]["source"])
             .filter(|source| !source.eq_ignore_ascii_case("missing"));
+        let update = non_empty(&value["update"]["version"])
+            .zip(
+                non_empty(&value["update"]["url"])
+                    .and_then(|url| codenomad_client::settings::info::release_link(&url)),
+            )
+            .map(|(version, url)| UpdateOffer { version, url });
+        let update_feed = non_empty(&value["updateFeed"]);
+        let update_pending = update_feed
+            .as_deref()
+            .is_some_and(|feed| feed.eq_ignore_ascii_case("preview"))
+            && value.get("update").is_none();
+        let local = value
+            .get("localRequest")
+            .and_then(serde_json::Value::as_bool);
+        let servers_usable = value
+            .get("serversUsable")
+            .and_then(serde_json::Value::as_bool)
+            .or(local);
+        let servers_manageable_flag = value
+            .get("serversManageable")
+            .and_then(serde_json::Value::as_bool)
+            .or(local);
+        let servers_manageable = match (servers_usable, servers_manageable_flag) {
+            (Some(u), Some(m)) => Some(u && m),
+            (Some(u), None) => Some(u),
+            (None, Some(m)) => Some(m),
+            (None, None) => None,
+        };
+        let secret_entry_allowed = value
+            .get("secretEntryAllowed")
+            .and_then(serde_json::Value::as_bool)
+            .or(local);
         let meta = Self {
             server_version: non_empty(&value["serverVersion"]),
             ui_version: non_empty(&value["ui"]["version"]),
             ui_source,
+            update,
+            update_feed,
+            update_pending,
+            servers_manageable,
+            secret_entry_allowed,
         };
-        (meta.server_version.is_some() || meta.ui_version.is_some() || meta.ui_source.is_some())
+        (meta.server_version.is_some()
+            || meta.ui_version.is_some()
+            || meta.ui_source.is_some()
+            || meta.update.is_some()
+            || meta.update_pending)
             .then_some(meta)
     }
+}
+
+fn spawn_meta_fetch(l: &mut Launcher, delay_ms: Option<u64>) {
+    let Some(backend) = l.connection.clone() else {
+        return;
+    };
+    let generation = l.connection_generation;
+    let wake = l.wake.clone();
+    let (cancel, cancelled) = bounded(1);
+    let (out, rx) = bounded(1);
+    l.meta_flight = Some((generation, cancel, rx));
+    crate::platform::spawn(async move {
+        let meta = crate::platform::reads::cancellable(&cancelled, async {
+            if let Some(ms) = delay_ms {
+                crate::platform::sleep(std::time::Duration::from_millis(ms)).await;
+            }
+            codenomad_client::settings::info::metadata(&backend)
+                .await
+                .ok()
+                .and_then(|value| VersionMeta::from_json(&value))
+        })
+        .await;
+        if let Some(meta) = meta {
+            let _ = out.send(meta).await;
+            wake();
+        }
+    });
 }
 
 pub struct Launcher {
@@ -152,8 +243,10 @@ pub struct Launcher {
     pub(crate) projects_stale: bool,
     projects_refresh: Option<(u64, Receiver<connection::ProjectsRefresh>)>,
     pub(crate) version_meta: Option<VersionMeta>,
-    meta_flight: Option<(u64, Receiver<Option<VersionMeta>>)>,
+    meta_flight: Option<(u64, Sender<()>, Receiver<Option<VersionMeta>>)>,
+    meta_retry_count: u8,
     pub(crate) github_stars: github_stars::GithubStars,
+    pub(crate) server_add: server_add::ServerAddState,
     folders: folders::Browser,
     pub(crate) session_menu: rune_theme_codenomad::action_menu::State<crate::State>,
     pub(crate) open_session_menu: Option<(String, bool)>,
@@ -231,6 +324,12 @@ impl Launcher {
             && (self.catalogue_watch.is_none()
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
+    }
+    #[cfg(test)]
+    pub(crate) fn meta_flight_generation_for_test(&self) -> Option<u64> {
+        self.meta_flight
+            .as_ref()
+            .map(|(generation, _, _)| *generation)
     }
     pub(crate) fn workspace_stream_online_for(&self, workspace_id: &str) -> bool {
         self.detached_reconcile.is_none()
@@ -351,7 +450,9 @@ impl Launcher {
             projects_refresh: None,
             version_meta: None,
             meta_flight: None,
+            meta_retry_count: 0,
             github_stars: github_stars::GithubStars::idle(),
+            server_add: server_add::ServerAddState::default(),
             folders: Default::default(),
             session_menu: Default::default(),
             open_session_menu: None,
@@ -1108,19 +1209,47 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .screen
         .launcher_mut()
         .is_some_and(|l| l.github_stars.poll());
-    if connection::poll_projects_refresh(s) | folders::poll(s) | stars_changed {
+    if connection::poll_projects_refresh(s) | folders::poll(s) | server_add::poll(s) | stars_changed
+    {
         relayed = true;
     }
     if let Some(l) = s.screen.launcher_mut()
-        && let Some((generation, rx)) = &l.meta_flight
+        && let Some((generation, _, rx)) = &l.meta_flight
         && let Ok(meta) = rx.try_recv()
     {
         let current = l.connection_generation;
         let same_gen = *generation == current;
         l.meta_flight = None;
-        if same_gen && meta.is_some() {
-            l.version_meta = meta;
-            relayed = true;
+        if same_gen {
+            if let Some(next) = meta {
+                let retry_delay = if next.update_pending {
+                    let idx = usize::from(l.meta_retry_count);
+                    if idx < META_STARTUP_RETRY_MS.len() {
+                        l.meta_retry_count = l.meta_retry_count.saturating_add(1);
+                        Some(META_STARTUP_RETRY_MS[idx])
+                    } else {
+                        Some(META_REFRESH_INTERVAL_MS)
+                    }
+                } else if next.update_feed.is_some() || next.update.is_some() {
+                    l.meta_retry_count = 0;
+                    Some(META_REFRESH_INTERVAL_MS)
+                } else {
+                    None
+                };
+                if l.version_meta.as_ref() != Some(&next) {
+                    l.version_meta = Some(next);
+                    relayed = true;
+                }
+                if let Some(delay) = retry_delay {
+                    spawn_meta_fetch(l, Some(delay));
+                }
+            } else if l
+                .version_meta
+                .as_ref()
+                .is_some_and(|m| m.update_feed.is_some() || m.update.is_some())
+            {
+                spawn_meta_fetch(l, Some(META_REFRESH_INTERVAL_MS));
+            }
         }
     }
     let blocked = !can_change_session(s)
@@ -1767,6 +1896,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+#[cfg(test)]
+pub(crate) fn apply_connected_for_test(s: &mut State, b: Backend, server_id: String, tx: &mut Tx) {
+    apply_connected(s, b, None, server_id, None, tx);
+}
+
 fn apply_connected(
     s: &mut State,
     b: Backend,
@@ -1810,28 +1944,28 @@ fn apply_connected(
         l.last_patched_recents = None;
         l.version_meta = None;
         l.meta_flight = None;
+        l.meta_retry_count = 0;
+        l.server_add.reset();
         l.clone.reset_for_connection_change();
         l.disconnected.clear();
     }
     l.connection_generation = l.connection_generation.wrapping_add(1);
     l.connection = Some(b);
     l.server_id = Some(server_id);
-    if l.version_meta.is_none()
-        && let Some(backend) = l.connection.clone()
-    {
+    if l.version_meta.is_none() {
         l.meta_flight = None;
-        let generation = l.connection_generation;
-        let wake = l.wake.clone();
-        let (out, rx) = bounded(1);
-        l.meta_flight = Some((generation, rx));
-        crate::platform::spawn(async move {
-            let meta = codenomad_client::settings::info::metadata(&backend)
-                .await
-                .ok()
-                .and_then(|value| VersionMeta::from_json(&value));
-            let _ = out.send(meta).await;
-            wake();
-        });
+        l.meta_retry_count = 0;
+        spawn_meta_fetch(l, None);
+    } else if let Some(meta) = l.version_meta.as_ref()
+        && (meta.update_pending || meta.update_feed.is_some() || meta.update.is_some())
+    {
+        let delay = if meta.update_pending {
+            Some(META_STARTUP_RETRY_MS[0])
+        } else {
+            Some(META_REFRESH_INTERVAL_MS)
+        };
+        l.meta_flight = None;
+        spawn_meta_fetch(l, delay);
     }
     if let Some(projects) = projects {
         l.projects = projects;

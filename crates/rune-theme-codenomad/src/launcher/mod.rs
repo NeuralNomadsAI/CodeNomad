@@ -3,11 +3,12 @@ pub mod dialogs;
 mod icons;
 pub mod menu;
 pub use icons::{
-    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, STAR, TRASH,
+    BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, PLUS, STAR,
+    TRASH,
 };
 
 use crate::{
-    Length, Space, TextRole, kit,
+    Length, Space, TextRole, field_kit, kit,
     layout::{self, Layout, dark},
     tokens,
 };
@@ -17,9 +18,14 @@ use std::rc::Rc;
 
 /// Mirrors `@media (max-width: 639px)` in `styles/components/folder-home.css`.
 pub const MOBILE_BREAKPOINT: f32 = 640.0;
+/// Mirrors `@media (min-width: 768px)` in `styles/components/folder-home.css`.
+pub const CORNER_ACTIONS_BREAKPOINT: f32 = 768.0;
 const SHELL_MAX_WIDTH: f32 = 960.0;
 const LOGO_SIZE: f32 = 64.0;
 const HERO_TITLE_SIZE: f32 = 28.0;
+const LAUNCHER_HEADING_SIZE: f32 = 12.5;
+const OPEN_BADGE_FONT_SIZE: f32 = 10.0;
+const OPEN_BADGE_TRACKING: f32 = 0.5;
 const LINK_BUTTON_HEIGHT: f32 = 34.0;
 const LINK_ICON_SIZE: f32 = 16.0;
 const LINK_CAPTION_GAP: f32 = 6.0;
@@ -28,6 +34,10 @@ const STACKED_RECENT_MIN_HEIGHT: f32 = 160.0;
 
 pub fn is_stacked(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width < MOBILE_BREAKPOINT
+}
+
+pub fn uses_corner_actions(viewport_width: f32) -> bool {
+    viewport_width <= 0.0 || viewport_width >= CORNER_ACTIONS_BREAKPOINT
 }
 
 pub fn menu_icon(glyph: &'static Icon) -> El {
@@ -58,6 +68,7 @@ pub fn recent_header_right(retry: Option<El>, source_label: &str) -> El {
 
 pub fn shell(
     stacked: bool,
+    corner_actions: bool,
     actions: Option<El>,
     hero: El,
     main: El,
@@ -75,12 +86,24 @@ pub fn shell(
     } else {
         t.space(Space::Lg).px()
     };
+    let (inline_actions, pinned_actions) = if corner_actions {
+        (
+            None,
+            actions.map(|bar| {
+                bar.key("launcher-home-actions")
+                    .px(t.space(Space::Xl).px())
+                    .pin(Some(0.0), Some(t.space(Space::Lg).px()), Some(0.0), None)
+            }),
+        )
+    } else {
+        (actions.map(|bar| bar.key("launcher-home-actions")), None)
+    };
     let inner = col()
         .key("launcher-home-shell")
         .full_width()
         .max_w(SHELL_MAX_WIDTH)
         .separate(Space::Md)
-        .children(actions)
+        .children(inline_actions)
         .child(hero)
         .child(main.grow(1.0))
         .children(status)
@@ -91,7 +114,8 @@ pub fn shell(
         .justify_center()
         .px(pad_x)
         .py(pad_y)
-        .child(inner);
+        .child(inner)
+        .children(pinned_actions);
     let scroll_body = col()
         .full_width()
         .remaining()
@@ -109,18 +133,61 @@ pub fn shell(
         .child(scroll_body)
 }
 
-pub fn version_pill(label: &str) -> El {
+pub struct VersionReleaseLink<'a, S> {
+    pub label: &'a str,
+    pub tooltip: &'a str,
+    pub on_open: Box<dyn Fn(&mut S, &mut Tx) + 'static>,
+}
+
+pub fn version_pill<S: 'static>(
+    label: Option<&str>,
+    release: Option<VersionReleaseLink<'_, S>>,
+) -> El {
     let t = tokens(dark());
-    row()
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+    let mut bar = row()
         .key("launcher-version-pill")
         .full_width()
-        .justify_center()
-        .child(
-            text(label)
+        .center()
+        .gap(t.space(Space::Sm).px());
+    if let Some(version_text) = label.filter(|s| !s.is_empty()) {
+        bar = bar.child(
+            text(version_text)
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
                 .truncate(),
-        )
+        );
+    }
+    if let Some(link) = release {
+        if label.is_some_and(|s| !s.is_empty()) {
+            bar = bar.child(
+                text("·")
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            );
+        }
+        let action = Rc::new(link.on_open);
+        let on_press = action.clone();
+        bar = bar.child(
+            row()
+                .key("launcher-version-release-link")
+                .role("link")
+                .focusable(true)
+                .label(link.label)
+                .help(link.tooltip)
+                .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+                .on_press_tx(move |s, tx| on_press(s, tx))
+                .on_key(layout::enter_action(action))
+                .child(
+                    text(link.label)
+                        .text_role(TextRole::Small)
+                        .color(t.color("text-primary")),
+                ),
+        );
+    }
+    bar
 }
 
 pub fn top_actions(left: Option<El>, right: Option<El>) -> El {
@@ -143,19 +210,46 @@ pub fn top_action_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let btn = Button::new(label)
-        .icon(glyph)
-        .disabled(disabled)
+    let t = tokens(dark());
+    let min_h = t.length(Length::ControlSmall).px();
+    let font_size = t.number("font-size-xs").px();
+    let label_style = TextStyle::new(font_size, t.number("font-weight-medium").px())
+        .lh(font_size * t.number("line-height-normal").px());
+    let ink = t.color(if disabled {
+        "text-muted"
+    } else {
+        "text-secondary"
+    });
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+    let mut btn = row()
+        .key(key.to_owned())
+        .role("button")
+        .label(label)
         .help(help)
-        .on_press_tx(move |s, tx| on_press(s, tx))
-        .build(&kit(dark()))
-        .key(key.to_owned());
+        .disabled(disabled)
+        .focusable(!disabled)
+        .min_h(min_h)
+        .px(t.space(Space::Sm).px())
+        .center()
+        .gap(t.space(Space::Xs).px())
+        .radius(0.0)
+        .fill(t.color("surface-control"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+        .child(icon(glyph, LINK_ICON_SIZE).color(ink).a11y_hidden())
+        .child(text(label).font(label_style).color(ink));
     if disabled {
         btn
     } else {
-        btn.on_key(layout::enter_action(action))
+        let action = Rc::new(press);
+        let on_press = action.clone();
+        btn = btn
+            .hover(t.color("surface-interactive-hover"))
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(layout::enter_action(action));
+        btn
     }
 }
 
@@ -305,11 +399,8 @@ pub fn card(
     let t = tokens(dark());
     let pad_x = t.space(Space::Md).px();
     let pad_y = t.space(Space::Sm).px();
-    let title_style = TextStyle::new(
-        t.number("font-size-lg").px(),
-        t.number("font-weight-semibold").px(),
-    )
-    .lh(t.number("font-size-lg").px() * t.number("line-height-tight").px());
+    let title_style = TextStyle::new(LAUNCHER_HEADING_SIZE, t.number("font-weight-semibold").px())
+        .lh(LAUNCHER_HEADING_SIZE * t.number("line-height-tight").px());
     let mut title_block = col().shrink().min_w(0.0).separate(Space::Xxs).child(
         text(title)
             .key(format!("{key}-title"))
@@ -364,17 +455,167 @@ pub fn card(
         .child(header)
         .child(body_wrap);
     if let Some(footer) = footer {
-        panel = panel.child(
-            col()
-                .full_width()
-                .px(pad_x)
-                .py(pad_y)
-                .fill(t.color("surface-secondary"))
-                .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-                .child(footer),
-        );
+        panel = panel.child(col().full_width().child(footer));
     }
     panel
+}
+
+/// Borderless input kit for the Browse footer server-add field, matching `.server-add-field-input`.
+pub fn server_add_input_kit(dark_mode: bool) -> rune_kit::Kit {
+    let mut k = field_kit(dark_mode).clone();
+    k.c.bg_base = Color::TRANSPARENT;
+    k.c.surface_base = Color::TRANSPARENT;
+    k.c.border_base = Color::TRANSPARENT;
+    k.c.border_hover = Color::TRANSPARENT;
+    k.c.border_focus = Color::TRANSPARENT;
+    k.c.border_active = Color::TRANSPARENT;
+    k.c.std_border = Color::TRANSPARENT;
+    k.elevation = k.elevation.with_input(Vec::new());
+    if let Some(field) = &mut k.metrics.field {
+        field.focus_width = 0.0;
+        field.padding_x = 0.0;
+    }
+    k
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn server_add_field<S: 'static>(
+    input: El,
+    submit_key: &str,
+    submit_label: &str,
+    submit_disabled: bool,
+    on_submit: impl Fn(&mut S, &mut Tx) + 'static,
+    error: Option<&str>,
+    extra_option: Option<El>,
+) -> El {
+    let t = tokens(dark());
+    let btn_size = t.length(Length::Control).px();
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+    let mut submit_btn = row()
+        .key(submit_key.to_owned())
+        .role("button")
+        .label(submit_label)
+        .help(submit_label)
+        .disabled(submit_disabled)
+        .focusable(!submit_disabled)
+        .size(btn_size, btn_size)
+        .center()
+        .radius(0.0)
+        .fill(Color::TRANSPARENT)
+        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+        .child(
+            icon(&PLUS, LINK_ICON_SIZE)
+                .color(t.color(if submit_disabled {
+                    "text-muted"
+                } else {
+                    "text-secondary"
+                }))
+                .a11y_hidden(),
+        );
+    if !submit_disabled {
+        let action = Rc::new(on_submit);
+        let on_press = action.clone();
+        submit_btn = submit_btn
+            .hover(t.color("surface-interactive-hover"))
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(layout::enter_action(action));
+    }
+    let field_row = row()
+        .key("launcher-server-add-row")
+        .full_width()
+        .center_y()
+        .pl(t.space(Space::Sm).px())
+        .gap(t.space(Space::Xs).px())
+        .fill(t.color("surface-field"))
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+        .border_layout()
+        .child(rune::el().grow(1.0).shrink().min_w(0.0).child(input))
+        .child(submit_btn);
+    let mut root = col().full_width().min_w(0.0).child(field_row);
+    if let Some(err) = error.filter(|s| !s.is_empty()) {
+        root = root.child(
+            row()
+                .role("alert")
+                .full_width()
+                .px(t.space(Space::Sm).px())
+                .py(t.space(Space::Xs).px())
+                .child(error_text(err)),
+        );
+    }
+    if let Some(option) = extra_option {
+        root = root.child(
+            row()
+                .full_width()
+                .px(t.space(Space::Sm).px())
+                .pb(t.space(Space::Xs).px())
+                .child(option),
+        );
+    }
+    root
+}
+
+pub fn server_add_skip_tls<S: 'static>(
+    key: &str,
+    label: &str,
+    checked: bool,
+    disabled: bool,
+    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let focus_w = t.metric("windowIconFocus", "outlineWidth").px();
+    let focus_o = t.metric("windowIconFocus", "outlineOffset").px();
+    let indicator = rune::el()
+        .size(14.0, 14.0)
+        .radius(0.0)
+        .fill(if checked {
+            t.color("accent-primary")
+        } else {
+            t.color("surface-field")
+        })
+        .border(
+            1.0,
+            t.color(if checked {
+                "accent-primary"
+            } else {
+                "border-base"
+            }),
+        )
+        .a11y_hidden();
+    let mut item = row()
+        .key(key.to_owned())
+        .role("checkbox")
+        .checked(checked)
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .center_y()
+        .gap(t.space(Space::Sm).px())
+        .focus_ring(focus_w, focus_o, t.color("focus-ring-color"))
+        .child(indicator)
+        .child(
+            text(label)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary")),
+        );
+    if !disabled {
+        let action = Rc::new(on_toggle);
+        let on_press = action.clone();
+        item = item
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(move |s, key, tx| {
+                let activate = matches!(key.key, rune::Key::Enter)
+                    || matches!(&key.key, rune::Key::Text(text) if text == " ");
+                if !activate || key.mods != rune::Mods::default() {
+                    return false;
+                }
+                if !tx.key_repeat() {
+                    action(s, tx);
+                }
+                true
+            });
+    }
+    item
 }
 
 pub fn source_indicator(label: &str) -> El {
@@ -466,11 +707,15 @@ pub fn open_badge_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
+    let badge_font = TextStyle {
+        tracking: OPEN_BADGE_TRACKING,
+        ..TextStyle::new(OPEN_BADGE_FONT_SIZE, t.number("font-weight-medium").px()).lh(12.0)
+    };
     let mut badge = row()
         .center_y()
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .radius(t.length(Length::ChipRadius).px())
+        .py(2.0)
+        .radius(0.0)
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .role("button")
@@ -480,11 +725,11 @@ pub fn open_badge_button<S: 'static>(
         .key(key.to_owned())
         .child(
             text(badge_text.to_uppercase())
-                .text_role(TextRole::Small)
+                .font(badge_font)
                 .color(if disabled {
                     t.color("text-muted")
                 } else {
-                    t.color("text-primary")
+                    t.color("text-secondary")
                 }),
         );
     if !disabled {
@@ -522,6 +767,9 @@ pub fn recent_row<S: 'static>(
         .lh(small_size * t.number("line-height-normal").px())
         .mono();
 
+    let name_style = TextStyle::new(LAUNCHER_HEADING_SIZE, t.number("font-weight-semibold").px())
+        .lh(LAUNCHER_HEADING_SIZE * t.number("line-height-normal").px());
+
     let mut title_line = row()
         .full_width()
         .center_y()
@@ -535,7 +783,7 @@ pub fn recent_row<S: 'static>(
         .child(
             text(display_name)
                 .key(format!("{primary_key}-name"))
-                .text_role(TextRole::Label)
+                .font(name_style)
                 .color(if disabled {
                     t.color("text-muted")
                 } else {

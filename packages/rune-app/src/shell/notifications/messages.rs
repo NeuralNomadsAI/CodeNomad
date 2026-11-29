@@ -1,4 +1,4 @@
-use super::in_app::BubbleOptions;
+use super::in_app::{BubbleOptions, RecordAction};
 use super::{Category, RETAINED, Target};
 use crate::{
     State,
@@ -6,7 +6,7 @@ use crate::{
     settings::{self, ConfirmedRoute},
 };
 use codenomad_client::transport::WorkspaceEvent;
-use rune_theme_codenomad::shell::notices::Variant;
+use rune_theme_codenomad::{catalogue, shell::notices::Variant};
 
 pub(super) fn variant_for(error: bool) -> Variant {
     if error { Variant::Error } else { Variant::Info }
@@ -191,7 +191,82 @@ pub(super) fn claim_routes(
     }
 }
 
+fn poll_app_update(s: &mut State) {
+    let already_announced = {
+        let Some(l) = s.screen.launcher() else {
+            return;
+        };
+        let Some(source) = l.connection.as_ref() else {
+            return;
+        };
+        let Some(offer) = l
+            .version_meta
+            .as_ref()
+            .and_then(|meta| meta.update.as_ref())
+        else {
+            return;
+        };
+        let server_key = source.client.server_identity().unwrap_or(&source.base);
+        s.notifications
+            .in_app
+            .update_announced(server_key, &offer.version)
+    };
+    if already_announced {
+        return;
+    }
+    let Some((source, offer)) = s.screen.launcher().and_then(|l| {
+        Some((
+            l.connection.clone()?,
+            l.version_meta.as_ref()?.update.clone()?,
+        ))
+    }) else {
+        return;
+    };
+    let server_key = source
+        .client
+        .server_identity()
+        .unwrap_or(&source.base)
+        .to_owned();
+    let ConfirmedRoute::Ready(route, allow_focused) =
+        settings::notification_route(s, &source, Category::Updates)
+    else {
+        return;
+    };
+    s.notifications
+        .in_app
+        .mark_update_announced(server_key, offer.version.clone());
+    if !route.screen
+        && !route.history
+        && (!route.system || !allow_focused && s.notifications.focused())
+    {
+        return;
+    }
+    let loc = settings::app_locale(s);
+    let (title, body) = crate::strings::with_locale(loc, || {
+        (
+            crate::strings::t("releases.devUpdateAvailable.title").to_owned(),
+            catalogue::format(
+                loc,
+                "releases.devUpdateAvailable.message",
+                &[("version", &offer.version)],
+            ),
+        )
+    });
+    publish_with_action(
+        s,
+        &title,
+        &body,
+        Variant::Info,
+        None,
+        Some(RecordAction::OpenUpdate { url: offer.url }),
+        route,
+        allow_focused,
+        BubbleOptions::Toast(12_000),
+    );
+}
+
 pub(super) fn poll(s: &mut State) {
+    poll_app_update(s);
     for message in std::mem::take(&mut s.notifications.messages) {
         if message
             .target
@@ -282,10 +357,42 @@ fn publish_with_variant(
     allow_focused: bool,
     bubble: BubbleOptions,
 ) {
+    publish_with_action(
+        s,
+        title,
+        body,
+        variant,
+        target,
+        None,
+        route,
+        allow_focused,
+        bubble,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_with_action(
+    s: &mut State,
+    title: &str,
+    body: &str,
+    variant: Variant,
+    target: Option<Target>,
+    action: Option<RecordAction>,
+    route: crate::settings::notification_routing::Route,
+    allow_focused: bool,
+    bubble: BubbleOptions,
+) {
     let host = &mut s.notifications;
     if route.history || route.screen {
-        host.in_app
-            .push_variant(title, body, variant, target.clone(), &route, bubble);
+        host.in_app.push_variant_with_action(
+            title,
+            body,
+            variant,
+            target.clone(),
+            action,
+            &route,
+            bubble,
+        );
     }
     if !route.system || !allow_focused && host.focused() {
         return;

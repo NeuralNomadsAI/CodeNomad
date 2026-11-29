@@ -22,6 +22,11 @@ enum BubbleDeadline {
     At(f64),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum RecordAction {
+    OpenUpdate { url: String },
+}
+
 struct Record {
     id: u64,
     variant: theme::Variant,
@@ -29,6 +34,7 @@ struct Record {
     body: String,
     created_at_ms: i64,
     target: Option<Target>,
+    action: Option<RecordAction>,
     replace: bool,
     #[cfg(any(test, target_arch = "wasm32"))]
     announced: std::cell::Cell<bool>,
@@ -45,6 +51,7 @@ pub(super) struct Inbox {
     viewport: (f32, f32),
     touch: std::cell::Cell<bool>,
     dirty: bool,
+    announced_update: Option<(String, String)>,
     close_control: crate::window_control::WindowCloseState,
     #[cfg(any(test, feature = "test-support"))]
     clock_override_ms: Option<i64>,
@@ -70,15 +77,35 @@ impl Inbox {
         route: &Route,
         options: BubbleOptions,
     ) {
-        self.push_variant(title, body, theme::Variant::Info, target, route, options);
+        self.push_variant_with_action(
+            title,
+            body,
+            theme::Variant::Info,
+            target,
+            None,
+            route,
+            options,
+        );
     }
 
-    pub(super) fn push_variant(
+    pub(super) fn update_announced(&self, server_key: &str, version: &str) -> bool {
+        self.announced_update
+            .as_ref()
+            .is_some_and(|(srv, ver)| srv == server_key && ver == version)
+    }
+
+    pub(super) fn mark_update_announced(&mut self, server_key: String, version: String) {
+        self.announced_update = Some((server_key, version));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn push_variant_with_action(
         &mut self,
         title: &str,
         body: &str,
         variant: theme::Variant,
         target: Option<Target>,
+        action: Option<RecordAction>,
         route: &Route,
         options: BubbleOptions,
     ) {
@@ -90,6 +117,7 @@ impl Inbox {
             body: body.into(),
             created_at_ms: self.now_ms(),
             target,
+            action,
             replace: matches!(options, BubbleOptions::Compaction),
             #[cfg(any(test, target_arch = "wasm32"))]
             announced: Default::default(),
@@ -148,6 +176,7 @@ impl Inbox {
             body: body.into(),
             created_at_ms,
             target,
+            action: None,
             replace: false,
             #[cfg(any(test, target_arch = "wasm32"))]
             announced: Default::default(),
@@ -539,6 +568,33 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     }
 }
 
+fn update_action_label() -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        t("releases.upgradeRequired.action.getUpdate")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        t("releases.devUpdateAvailable.action")
+    }
+}
+
+fn open_update_url(s: &mut State, id: u64, url: &str, tx: &mut Tx) {
+    if s.notifications.in_app.opened {
+        close(s, tx);
+    }
+    s.notifications.in_app.read(id);
+    s.notifications
+        .in_app
+        .bubbles
+        .retain(|(record, _)| record.id != id);
+    let _ = tx.open_url_then(url, |s: &mut State, result, _| {
+        if result.is_err() {
+            crate::settings::open_preferences(s);
+        }
+    });
+}
+
 fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delete: bool) -> El {
     let id = record.id;
     let read_label = if read {
@@ -550,31 +606,42 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
             t("toastHistory.unread").replace("{count}", "1")
         )
     };
-    let action = record
-        .target
-        .clone()
-        .filter(|target| crate::workspace::owns_notification(s, target))
-        .map(|target| {
-            let label = if target.session.is_empty() {
-                "folderSelection.recent.switchToOpenProject"
-            } else {
-                "interruption.viewConversation"
-            };
-            theme::HistoryAction {
-                label: t(label),
+    let action = match &record.action {
+        Some(RecordAction::OpenUpdate { url }) => {
+            let url = url.clone();
+            Some(theme::HistoryAction {
+                label: update_action_label(),
                 invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
-                    if s.notifications.in_app.opened {
-                        close(s, tx);
-                    }
-                    s.notifications.in_app.read(id);
-                    s.notifications
-                        .in_app
-                        .bubbles
-                        .retain(|(record, _)| record.id != id);
-                    activate_notice(s, target.clone());
+                    open_update_url(s, id, &url, tx);
                 }),
-            }
-        });
+            })
+        }
+        None => record
+            .target
+            .clone()
+            .filter(|target| crate::workspace::owns_notification(s, target))
+            .map(|target| {
+                let label = if target.session.is_empty() {
+                    "folderSelection.recent.switchToOpenProject"
+                } else {
+                    "interruption.viewConversation"
+                };
+                theme::HistoryAction {
+                    label: t(label),
+                    invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
+                        if s.notifications.in_app.opened {
+                            close(s, tx);
+                        }
+                        s.notifications.in_app.read(id);
+                        s.notifications
+                            .in_app
+                            .bubbles
+                            .retain(|(record, _)| record.id != id);
+                        activate_notice(s, target.clone());
+                    }),
+                }
+            }),
+    };
     theme::history_item(
         theme::HistoryItem {
             id,
@@ -607,7 +674,15 @@ fn bubble_card(s: &State, record: &Record, height: f32) -> El {
     let id = record.id;
     let title = theme::title(&record.title);
     let mut toolbar = layout::action_row();
-    if let Some(target) = record
+    if let Some(RecordAction::OpenUpdate { url }) = &record.action {
+        let url = url.clone();
+        toolbar = toolbar.child(
+            layout::button_tx(update_action_label(), false, move |s: &mut State, tx| {
+                open_update_url(s, id, &url, tx);
+            })
+            .tab_index(if skip_tab { -1 } else { 0 }),
+        );
+    } else if let Some(target) = record
         .target
         .clone()
         .filter(|target| crate::workspace::owns_notification(s, target))

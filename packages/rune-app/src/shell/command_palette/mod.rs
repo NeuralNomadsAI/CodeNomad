@@ -168,9 +168,16 @@ fn take_closed_state(s: &mut State) -> Option<String> {
     target
 }
 
+pub(super) fn return_focus_target(s: &State) -> &str {
+    s.command_palette
+        .return_focus
+        .as_deref()
+        .unwrap_or(theme::TRIGGER)
+}
+
 fn restore_focus(target: Option<String>, tx: &mut Tx) {
     let focus_target = target.as_deref().unwrap_or(theme::TRIGGER);
-    tx.return_focus(focus_target, tx.focus_visible());
+    tx.return_focus(focus_target, tx.focus_visible() || tx.by_keys());
 }
 
 fn visible_commands(s: &State) -> Vec<commands::CommandItem> {
@@ -237,12 +244,7 @@ fn select_edge(s: &mut State, end: bool, tx: &mut Tx) {
 }
 
 fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &mut Tx) {
-    if id == "rename-instance" {
-        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::tab_rename::open_active_with_return_focus(s, return_target, tx) {
-            restore_focus(target, tx);
-        }
-    } else if id == "cleanup-blank-sessions" {
+    if id == "cleanup-blank-sessions" {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         if !super::blank_cleanup::open_confirm(s, return_target, tx) {
             restore_focus(target, tx);
@@ -275,11 +277,6 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
     {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
         if !super::directory_browser::open_with_return_focus(s, None, return_target, tx) {
-            restore_focus(target, tx);
-        }
-    } else if id == "recent-tabs" {
-        let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::new_instance_launcher::open_with_return_focus(s, return_target, tx) {
             restore_focus(target, tx);
         }
     } else if id == "close-instance" {

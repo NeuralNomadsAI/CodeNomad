@@ -408,19 +408,21 @@ fn home_view_adapts_between_two_columns_on_desktop_and_stacked_on_mobile() {
         recent.rect
     );
     assert!(desktop.find("launcher-home-columns-desktop").is_some());
-    assert!(desktop.find("folder-path").is_some());
-    assert!(desktop.find("open-folder").is_some());
+    assert!(desktop.find("folder-path").is_none());
+    assert!(desktop.find("open-folder").is_none());
+    assert!(desktop.find(launcher::server_add::INPUT_KEY).is_some());
+    assert!(desktop.find(launcher::server_add::SUBMIT_KEY).is_some());
     assert!(desktop.find("browse").is_some());
     assert!(desktop.find("project-p-alpha").is_some());
     assert!(desktop.find("project-p-beta").is_some());
-    let open_rect = elements
+    let submit_rect = elements
         .iter()
-        .find(|n| n.key.as_deref() == Some("open-folder"))
-        .expect("open button")
+        .find(|n| n.key.as_deref() == Some(launcher::server_add::SUBMIT_KEY))
+        .expect("server add submit button")
         .rect;
     assert!(
-        open_rect[0] + open_rect[2] <= browse.rect[0] + browse.rect[2] + 0.5,
-        "open button must fit inside browse card: open={open_rect:?} browse={:?}",
+        submit_rect[0] + submit_rect[2] <= browse.rect[0] + browse.rect[2] + 0.5,
+        "server add button must fit inside browse card: submit={submit_rect:?} browse={:?}",
         browse.rect
     );
 
@@ -807,6 +809,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                 server_version: Some("1.2.0-dev-abc".into()),
                 ui_version: Some("1.2.0-dev-abc".into()),
                 ui_source: Some("bundled".into()),
+                ..Default::default()
             })
             .as_deref(),
             Some("App 1.2.0-dev-abc · UI 1.2.0-dev-abc (bundled)")
@@ -814,17 +817,15 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
         assert_eq!(
             recent::format_version_pill(&launcher::VersionMeta {
                 server_version: Some("1.2.0".into()),
-                ui_version: None,
-                ui_source: None,
+                ..Default::default()
             })
             .as_deref(),
             Some("App 1.2.0")
         );
         assert_eq!(
             recent::format_version_pill(&launcher::VersionMeta {
-                server_version: None,
                 ui_version: Some("1.2.0".into()),
-                ui_source: None,
+                ..Default::default()
             })
             .as_deref(),
             Some("UI 1.2.0")
@@ -852,6 +853,7 @@ fn home_view_fidelity_hero_card_headers_recents_alignment_and_version_pill() {
                 server_version: Some("1.2.0-dev-abc".into()),
                 ui_version: Some("1.2.0-dev-abc".into()),
                 ui_source: Some("bundled".into()),
+                ..Default::default()
             });
             let mut rt = Runtime::new(s, crate::view, (1120.0, 800.0), Env::new(false, 1.0));
             rt.frame(0.0);
@@ -1247,6 +1249,323 @@ fn home_view_loads_meta_temporary_button_and_scrolls_20_recents_within_viewport(
             "version pill must not overlap recent card on short viewports: card={:?} pill={:?}",
             short_card.rect,
             short_pill.rect
+        );
+    });
+}
+
+#[test]
+fn home_corner_actions_browse_server_add_square_open_badge_and_release_link() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let server = std::thread::spawn(move || {
+        let meta = r#"{"serverId":"srv-home-p10","apiContract":1,"serverVersion":"1.2.0-dev-abc","capabilities":["temporary-workspaces","workspace-clone"],"ui":{"version":"1.2.0-dev-abc","source":"bundled"},"update":{"version":"1.2.0-dev-xyz","url":"https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-xyz"}}"#;
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                meta.len(),
+                meta
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+
+    let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = crate::bounded(1);
+    crate::platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed against mock loopback");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attest_server timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    crate::strings::with_locale("fr", || {
+        let mut s = connected_home_state();
+        settings::fixture_state(
+            &mut s,
+            serde_json::json!({
+                "locale": "fr",
+                "recentFolders": [
+                    { "path": "/Users/alice/work/alpha", "lastAccessed": 5000 }
+                ]
+            }),
+        );
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.0-dev-abc".into()),
+                ui_version: Some("1.2.0-dev-abc".into()),
+                ui_source: Some("bundled".into()),
+                update: Some(launcher::UpdateOffer {
+                    version: "1.2.0-dev-xyz".into(),
+                    url: "https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v1.2.0-dev-xyz"
+                        .into(),
+                }),
+                ..Default::default()
+            });
+        }
+        let mut rt = Runtime::new(s, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        let elements = rt.elements();
+        let find_el = |key: &str| {
+            elements
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+
+        // SH34: corner actions sit near top-left/top-right window edges outside the 960px shell,
+        // stay within the 1400px viewport bounds, and use compact window-action height (~28px).
+        let shell = find_el("launcher-home-shell");
+        let temp = find_el("new-temporary-tab");
+        let clone = find_el(launcher::clone::CLONE_BUTTON_KEY);
+        assert!(
+            temp.rect[0] < shell.rect[0] && (temp.rect[0] - 24.0).abs() <= 2.0,
+            "SH34: Temporary tab button must anchor 24px from left edge outside centered shell: temp={:?} shell={:?}",
+            temp.rect,
+            shell.rect
+        );
+        assert!(
+            clone.rect[0] + clone.rect[2] > shell.rect[0] + shell.rect[2]
+                && clone.rect[0] + clone.rect[2] <= 1400.0 - 20.0,
+            "SH34: Clone button must anchor at right corner inside 1400px viewport: clone={:?} shell={:?}",
+            clone.rect,
+            shell.rect
+        );
+        assert!(
+            (temp.rect[1] - clone.rect[1]).abs() <= 1.0
+                && (temp.rect[1] - shell.rect[1]).abs() <= 4.0,
+            "SH34: corner actions must sit at top of Home canvas aligned with top inset: temp={:?} clone={:?} shell={:?}",
+            temp.rect,
+            clone.rect,
+            shell.rect
+        );
+        assert!(
+            temp.rect[3] <= 30.0 && clone.rect[3] <= 30.0,
+            "SH34: corner actions must use compact Solid height: temp={:?} clone={:?}",
+            temp.rect,
+            clone.rect
+        );
+
+        // SH35: Browse card shows This computer + bottom ServerAddField, no Folder/Open fields.
+        let browse_card = find_el("launcher-browse-card");
+        let add_row = find_el("launcher-server-add-row");
+        assert!(rt.find("folder-path").is_none());
+        assert!(rt.find("open-folder").is_none());
+        assert!(
+            (add_row.rect[1] + add_row.rect[3] - (browse_card.rect[1] + browse_card.rect[3])).abs()
+                <= 4.0,
+            "SH35: server add row must sit at bottom of Browse card: row={:?} card={:?}",
+            add_row.rect,
+            browse_card.rect
+        );
+        let _add_input = find_el(launcher::server_add::INPUT_KEY);
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("Adresse ou lien du serveur"),
+            "SH35: server add input must expose localized placeholder/label"
+        );
+
+        // SH35 validation: invalid address shows error, credentials clears input.
+        rt.update(|s, tx| {
+            s.screen.launcher_mut().unwrap().server_add.input = rune::TextEdit::new("not-a-url");
+            launcher::server_add::submit(s, tx);
+        });
+        rt.frame(0.02);
+        let a11y = rt.accessibility_json().to_string();
+        assert!(
+            a11y.contains("Saisissez une adresse http(s)"),
+            "SH35: invalid server address must surface localized error: {a11y}"
+        );
+        rt.update(|s, tx| {
+            s.screen.launcher_mut().unwrap().server_add.input =
+                rune::TextEdit::new("https://user:pass@example.com");
+            launcher::server_add::submit(s, tx);
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .server_add
+                .input
+                .text
+                .is_empty(),
+            "SH35: URL carrying credentials must be cleared"
+        );
+
+        // SH36: square OPEN badge and 12.5px semibold column title.
+        let badge_key = recent::open_badge_key("/Users/alice/work/alpha");
+        let badge = find_el(&badge_key);
+        assert_eq!(
+            badge.radius, 0.0,
+            "SH36: OPEN badge must have square corners: {:?}",
+            badge.radius
+        );
+        let browse_title = find_el("launcher-browse-card-title");
+        assert!(
+            browse_title.rect[3] <= 18.0,
+            "SH36: column heading must be compact 12.5px, not 15-16px: {:?}",
+            browse_title.rect
+        );
+
+        // SH37: version pill includes App, UI (bundled), and View release link.
+        let release_link = find_el("launcher-version-release-link");
+        assert_eq!(release_link.role, "link");
+        assert_eq!(release_link.label.as_deref(), Some("Voir la release"));
+        assert!(
+            elements.iter().any(|n| {
+                n.text.as_deref() == Some("Appli 1.2.0-dev-abc · UI 1.2.0-dev-abc (bundled)")
+            }),
+            "SH37: full version pill must render App and UI (bundled)"
+        );
+
+        // M1: on a short >=768px viewport, corner actions scroll with the Home container
+        // instead of floating fixed over the cards.
+        let many_recents: Vec<_> = (0..18)
+            .map(|i| {
+                serde_json::json!({
+                    "path": format!("/Users/alice/work/project-{i:02}"),
+                    "lastAccessed": 10000 - i
+                })
+            })
+            .collect();
+        settings::fixture_state(
+            &mut rt.state,
+            serde_json::json!({
+                "locale": "fr",
+                "recentFolders": many_recents,
+            }),
+        );
+        rt.set_viewport((860.0, 460.0), 1.0);
+        rt.frame(0.0);
+        rt.frame(0.02);
+        let temp_before_y = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("new-temporary-tab"))
+            .expect("temporary button before scroll")
+            .rect[1];
+        let clone_before_y = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(launcher::clone::CLONE_BUTTON_KEY))
+            .expect("clone button before scroll")
+            .rect[1];
+        for _ in 0..5 {
+            rt.wheel(430.0, 260.0, -240.0);
+            rt.frame(1.0 / 60.0);
+        }
+        for _ in 0..20 {
+            rt.frame(1.0 / 60.0);
+        }
+        let temp_after_y = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("new-temporary-tab"))
+            .expect("temporary button after scroll")
+            .rect[1];
+        let clone_after_y = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(launcher::clone::CLONE_BUTTON_KEY))
+            .expect("clone button after scroll")
+            .rect[1];
+        assert!(
+            temp_after_y < temp_before_y - 20.0 && clone_after_y < clone_before_y - 20.0,
+            "M1: corner actions must scroll upward with Home content: temp {temp_before_y}->{temp_after_y}, clone {clone_before_y}->{clone_after_y}"
+        );
+    });
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}
+
+#[test]
+fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
+    crate::strings::with_locale("fr", || {
+        let mut s = connected_home_state();
+        settings::fixture_state(&mut s, serde_json::json!({ "locale": "fr" }));
+        let backend = s.screen.launcher().unwrap().connection.clone().unwrap();
+        if let Some(l) = s.screen.launcher_mut() {
+            l.version_meta = Some(launcher::VersionMeta {
+                server_version: Some("1.2.0-dev-a".into()),
+                update_feed: Some("preview".into()),
+                servers_manageable: Some(true),
+                secret_entry_allowed: Some(false),
+                ..Default::default()
+            });
+        }
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+
+        // B1: pairing link is blocked and cleared when secretEntryAllowed is false.
+        rt.update(|s, tx| {
+            s.screen.launcher_mut().unwrap().server_add.input =
+                rune::TextEdit::new("https://remote.example/remote-pair#super-secret-code");
+            launcher::server_add::submit(s, tx);
+        });
+        rt.frame(0.02);
+        let launcher_state = rt.state.screen.launcher().unwrap();
+        assert!(
+            launcher_state.server_add.input.text.is_empty(),
+            "B1: pairing link must be cleared immediately when secretEntryAllowed is false"
+        );
+        assert!(
+            !launcher_state.server_add.is_busy_for_test(),
+            "B1: blocked pairing link must never start a network request"
+        );
+        let a11y = rt.accessibility_json().to_string();
+        assert!(
+            a11y.contains("Utilisez HTTPS ou le Contrôle à distance pour saisir des identifiants."),
+            "B1: secretEntryForbidden error must be announced: {a11y}"
+        );
+        assert!(
+            rt.elements().iter().any(|el| el.role == "alert"),
+            "B1: error banner must expose alert role"
+        );
+
+        // M4: reconnecting / re-authenticating on the same connection re-arms meta_flight for the new generation.
+        rt.update(|s, tx| {
+            launcher::apply_connected_for_test(s, backend.clone(), "srv-local".into(), tx);
+        });
+        let l = rt.state.screen.launcher().unwrap();
+        assert_eq!(
+            l.meta_flight_generation_for_test(),
+            Some(l.connection_generation),
+            "M4: reconnect with existing version_meta must re-arm meta_flight with the current generation"
         );
     });
 }
