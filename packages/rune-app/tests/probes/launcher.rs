@@ -93,13 +93,12 @@ pub fn run() {
     wait(&mut rt, "return session list", |s| {
         !s.screen.launcher().unwrap().pending
     });
-    super::window_restore::type_text(&mut rt, "session-title", "Rune functional test");
-    tap(&mut rt, "create-session");
+    tap(&mut rt, "session-new");
     if std::env::var_os("RUNE_TEST_CREATE_UNCERTAIN").is_some() {
         wait(&mut rt, "uncertain create", |s| {
             s.screen.launcher().unwrap().creation_uncertain
         });
-        rt.update(|s, tx| launcher::create(s, tx));
+        rt.update(|s, _| launcher::create_blank(s));
         assert!(
             !rt.state.screen.launcher().unwrap().pending,
             "no repeated creation"

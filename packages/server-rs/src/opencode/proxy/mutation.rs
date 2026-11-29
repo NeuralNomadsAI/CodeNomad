@@ -299,6 +299,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 &["agent"]
             } else if route.ends_with("/model") {
                 &["model"]
+            } else if route.ends_with("/generate") {
+                &["prompt"]
             } else if route.contains("/instructions/entries/") {
                 &["value"]
             } else {

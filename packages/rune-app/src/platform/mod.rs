@@ -30,6 +30,8 @@ pub(crate) mod workspace_open;
 pub(crate) use connection::configured_target;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod host;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod updater;
 use std::{future::Future, time::Duration};
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
@@ -55,6 +57,19 @@ impl LocalHost {
 }
 pub fn local_server_available() -> bool {
     cfg!(not(target_arch = "wasm32"))
+}
+
+/// Distinct desktop window title while Tauri ("CodeNomad") and Rune coexist so Task Manager
+/// and Alt+Tab clearly separate the two applications; web keeps the localized app title.
+pub(crate) fn desktop_window_title() -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        "CodeNomad Rune"
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::strings::t("window.title.main")
+    }
 }
 pub(crate) fn resolve_reference_viewport_height(
     visible_height: Option<f32>,

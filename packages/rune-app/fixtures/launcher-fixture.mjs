@@ -363,7 +363,7 @@ const upstream=createServer(async(req,res)=>{
     }
     if(url.pathname==='/api/session'&&req.method==='POST') {
       const body=JSON.parse(raw);assert.equal(body.location.directory,project)
-      const created=add(`ses_created_${++stats.created}`,body.title)
+      const created=add(`ses_created_${++stats.created}`,body.title??'')
       if(uncertain&&stats.created===1){res.statusCode=500;return json({error:'simulated response lost after creation'})}
       return json({data:created})
     }

@@ -104,6 +104,19 @@ pub(super) fn is_workspace_location_mutation(route: &str, method: &Method) -> bo
     is_mcp_toggle(route, method) || is_plugin_package_action(route, method)
 }
 
+pub(super) fn is_background_shell_route(route: &str, method: &Method) -> bool {
+    match *method {
+        Method::GET => {
+            route == "/api/shell"
+                || route
+                    .strip_prefix("/api/shell/")
+                    .is_some_and(|rest| valid_segment(rest) || rest.strip_suffix("/output").is_some_and(valid_segment))
+        }
+        Method::DELETE => route.strip_prefix("/api/shell/").is_some_and(valid_segment),
+        _ => false,
+    }
+}
+
 pub(super) fn is_account_no_store_route(route: &str, method: &Method) -> bool {
     is_account_mutation(route, method)
         || (*method == Method::GET
@@ -123,6 +136,9 @@ pub(super) fn guarded(route: &str, method: &Method) -> bool {
         .strip_prefix("/api/session/")
         .or_else(|| route.strip_prefix("/api/experimental/session/"))
         .and_then(|rest| rest.split('/').next());
+    if is_background_shell_route(route, method) {
+        return true;
+    }
     if *method == Method::GET {
         if session_segment
             .is_some_and(|seg| seg.is_empty() || seg == "global" || (seg == "active" && route != "/api/session/active"))
@@ -140,9 +156,19 @@ pub(super) fn guarded(route: &str, method: &Method) -> bool {
     (*method == Method::POST && route == "/api/session")
         || (*method == Method::POST
             && route.starts_with("/api/session/")
-            && ["/prompt", "/command", "/shell", "/agent", "/model", "/fork", "/background", "/revert/stage"]
-                .iter()
-                .any(|suffix| route.ends_with(suffix)))
+            && [
+                "/prompt",
+                "/command",
+                "/shell",
+                "/agent",
+                "/model",
+                "/fork",
+                "/background",
+                "/revert/stage",
+                "/generate",
+            ]
+            .iter()
+            .any(|suffix| route.ends_with(suffix)))
         || (matches!(*method, Method::PATCH | Method::DELETE)
             && route.strip_prefix("/api/session/").is_some_and(|r| !r.contains('/')))
         || (matches!(*method, Method::PATCH | Method::DELETE)

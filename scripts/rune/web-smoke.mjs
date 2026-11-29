@@ -510,7 +510,7 @@ try {
             await drawer.waitFor({state:'hidden'})
             const projectTablist = page.getByRole('tablist', {name:messages['instanceShell.rightPanel.customize.tabs'], exact:true})
             await projectTablist.waitFor()
-            await projectTablist.getByRole('tab', {name:values.project, exact:true, selected:true}).waitFor()
+            await projectTablist.getByRole('tab', {name:path.basename(values.project), exact:true, selected:true}).waitFor()
             tabBar = await mobileTabBar(page, [
               messages['instanceTabs.new.ariaLabel'], messages['settings.title'],
               messages['toastHistory.title'], messages['instanceTabs.remote.ariaLabel'],
@@ -520,7 +520,8 @@ try {
             })
             assert.equal(await permission.count(), 0, 'Notification permission belongs in Preferences, not the tab bar')
             await press(messages['settings.title'])
-            await press(messages['settings.nav.notifications'], 'listitem')
+            await press(messages['settings.navigationAriaLabel'], 'combobox')
+            await press(messages['settings.nav.notifications'], 'option')
             await permission.waitFor({state:'attached'})
             assert.equal(await permission.count(), 1)
             await press(messages['settings.close'])
@@ -528,7 +529,7 @@ try {
             await writeFile(path.join(out, `${name}-${colorScheme}-tab-bar.json`),
               JSON.stringify({tabBar, permissionOnlyInPreferences:true}, null, 2))
           } else if (values.mobile) {
-            await page.getByRole('tab',{name:values.project,exact:true,selected:true}).waitFor()
+            await page.getByRole('tab',{name:path.basename(values.project),exact:true,selected:true}).waitFor()
           }
           await openSessions()
           if(values.mobile&&!recallScene){
@@ -536,8 +537,8 @@ try {
             if(colorScheme==='dark'){
               await linkedRequested
               await press(messages['instanceTabs.new.ariaLabel'])
-              const blank=page.getByRole('tab',{name:messages['instanceTabs.new.ariaLabel'],exact:true})
-              await page.waitForFunction(tab=>[...document.querySelectorAll('[role=tab][aria-selected=true]')].some(el=>el.textContent===tab),messages['instanceTabs.new.ariaLabel'])
+              const blank=page.getByRole('tab',{name:messages['newTab.title'],exact:true})
+              await page.waitForFunction(tab=>[...document.querySelectorAll('[role=tab][aria-selected=true]')].some(el=>el.textContent===tab),messages['newTab.title'])
               assert.equal(await blank.getAttribute('aria-selected'),'true')
               await writeFile(path.join(out, `${name}-${colorScheme}-tab-bar.json`),
                 JSON.stringify({tabBar, permissionOnlyInPreferences:true, newTabSelected:true}, null, 2))
@@ -549,7 +550,7 @@ try {
               void continuation.catch(()=>{})
               releaseLinked()
               await continuation
-              await press(values.project,'tab')
+              await press(path.basename(values.project),'tab')
               await openSessions()
               linkedAcrossSwitch=true
             }else releaseLinked()
@@ -557,7 +558,7 @@ try {
             if(failLinkedPage){
               await sessions.getByText(messages['rune.list_error'],{exact:true}).waitFor()
               assert.equal(await row('Linked checkout next page').count(),0,'The acquired first page remains visible after the failed continuation')
-              await press(messages['rune.refresh'])
+              await press(messages['sessionList.loadError.retry'])
             }
             await row('Linked checkout next page').waitFor()
             if(failLinkedPage){
