@@ -17,6 +17,8 @@ pub(crate) use codenomad_windows_notifications as notifications;
 pub(crate) mod notifications_web;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use notifications_web as notifications;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod paired_device;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod pairing;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -462,7 +464,11 @@ pub fn default_backend() -> String {
     if let Some(base) = setting("RUNE_BACKEND") {
         return base;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        String::new()
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     {
         "http://127.0.0.1:3000/".into()
     }

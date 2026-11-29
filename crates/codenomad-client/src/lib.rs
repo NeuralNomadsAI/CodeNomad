@@ -25,6 +25,7 @@ pub mod inbox;
 pub mod interruption_receipts;
 pub mod message_actions;
 pub mod missions;
+pub mod pairing;
 pub mod permission_mode;
 pub mod plugins;
 pub mod prompt;

@@ -1,0 +1,387 @@
+//! Private local persistence for a native Remote Control paired device credential.
+//!
+//! Stores only the normalized HTTPS server origin and the opaque device cookie value with private
+//! file permissions so Android and desktop clients reconnect without repeating pairing on launch.
+use std::{
+    fmt,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+const FILE_NAME: &str = "paired-device.json";
+const MAX_BYTES: usize = 4096;
+static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SavedPairing {
+    pub server_origin: String,
+    credential: String,
+}
+
+impl SavedPairing {
+    pub(crate) fn new(server_origin: String, credential: String) -> Option<Self> {
+        let server_origin = normalize_https_origin(&server_origin)?;
+        if !codenomad_client::pairing::is_valid_device_credential(&credential) {
+            return None;
+        }
+        Some(Self {
+            server_origin,
+            credential,
+        })
+    }
+
+    pub(crate) fn credential(&self) -> &str {
+        &self.credential
+    }
+}
+
+impl fmt::Debug for SavedPairing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedPairing")
+            .field("server_origin", &self.server_origin)
+            .field("credential", &"[redacted]")
+            .finish()
+    }
+}
+
+pub(crate) fn normalize_https_origin(raw: &str) -> Option<String> {
+    codenomad_client::pairing::normalize_https_origin(raw)
+}
+
+fn linked(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn plain(path: &Path, directory: bool) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta)
+            if !linked(&meta)
+                && if directory {
+                    meta.is_dir()
+                } else {
+                    meta.is_file()
+                } =>
+        {
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound && !directory => Ok(()),
+        _ => Err(io::Error::other("invalid paired device storage path")),
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn parse_android_package(cmdline: &[u8]) -> Option<String> {
+    let first = cmdline.split(|b| *b == 0).next()?;
+    let text = std::str::from_utf8(first).ok()?.trim();
+    if text.is_empty()
+        || text.len() > 255
+        || !text.contains('.')
+        || text.contains("..")
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+    {
+        return None;
+    }
+    Some(text.to_owned())
+}
+
+#[cfg(any(target_os = "android", test))]
+fn parse_android_user_id(status: &str) -> Option<u32> {
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            let uid: u32 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(uid / 100_000);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "android")]
+fn default_store_dir() -> Option<PathBuf> {
+    let cmdline = fs::read("/proc/self/cmdline").ok()?;
+    let package = parse_android_package(&cmdline)?;
+    let user_id = fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| parse_android_user_id(&status))
+        .unwrap_or(0);
+    let primary = PathBuf::from(format!("/data/user/{user_id}/{package}"));
+    let root = if plain(&primary, true).is_ok() {
+        primary
+    } else if user_id == 0 {
+        let legacy = PathBuf::from(format!("/data/data/{package}"));
+        if plain(&legacy, true).is_ok() {
+            legacy
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+    Some(root.join("files").join("codenomad-rune"))
+}
+
+#[cfg(not(target_os = "android"))]
+fn is_qualification_process() -> bool {
+    cfg!(test)
+        || std::env::args().any(|arg| {
+            arg == "--snap"
+                || arg.starts_with("--snap=")
+                || arg == "--tree"
+                || arg.starts_with("--tree=")
+                || arg == "--scene"
+                || arg.starts_with("--scene=")
+                || arg == "--test-support-info"
+                || arg.starts_with("--probe-")
+                || arg.starts_with("--gallery-")
+        })
+}
+
+#[cfg(not(target_os = "android"))]
+fn default_store_dir() -> Option<PathBuf> {
+    if is_qualification_process() {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let local = crate::platform::setting("LOCALAPPDATA").map(PathBuf::from)?;
+        local
+            .is_absolute()
+            .then(|| local.join("CodeNomad").join("rune"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = crate::platform::setting("HOME").map(PathBuf::from)?;
+        home.is_absolute()
+            .then(|| home.join("Library/Application Support/CodeNomad/rune"))
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        if let Some(xdg) = crate::platform::setting("XDG_DATA_HOME").map(PathBuf::from)
+            && xdg.is_absolute()
+        {
+            return Some(xdg.join("codenomad-rune"));
+        }
+        let home = crate::platform::setting("HOME").map(PathBuf::from)?;
+        home.is_absolute()
+            .then(|| home.join(".local/share/codenomad-rune"))
+    }
+}
+
+fn ensure_dir(dir: &Path) -> io::Result<()> {
+    if !dir.is_absolute() {
+        return Err(io::Error::other(
+            "absolute paired device directory required",
+        ));
+    }
+    fs::create_dir_all(dir)?;
+    plain(dir, true)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+pub(crate) fn load_in(dir: &Path) -> Option<SavedPairing> {
+    if !dir.is_absolute() || plain(dir, true).is_err() {
+        return None;
+    }
+    let path = dir.join(FILE_NAME);
+    plain(&path, false).ok()?;
+    let file = File::open(path).ok()?;
+    if file.metadata().ok()?.len() > MAX_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_BYTES {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if value["version"].as_u64() != Some(1) {
+        return None;
+    }
+    let origin = value["origin"].as_str()?.to_owned();
+    let credential = value["credential"].as_str()?.to_owned();
+    SavedPairing::new(origin, credential)
+}
+
+pub(crate) fn save_in(dir: &Path, saved: &SavedPairing) -> io::Result<()> {
+    ensure_dir(dir)?;
+    let dest = dir.join(FILE_NAME);
+    plain(&dest, false)?;
+    let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("{FILE_NAME}.tmp.{}.{seq}", std::process::id()));
+    plain(&tmp, false)?;
+    let mut map = serde_json::Map::new();
+    map.insert("version".into(), serde_json::Value::from(1u64));
+    map.insert(
+        "origin".into(),
+        serde_json::Value::String(saved.server_origin.clone()),
+    );
+    map.insert(
+        "credential".into(),
+        serde_json::Value::String(saved.credential().to_owned()),
+    );
+    let payload = serde_json::to_vec(&serde_json::Value::Object(map)).map_err(io::Error::other)?;
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_result = (|| -> io::Result<()> {
+        let mut file = opts.open(&tmp)?;
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+pub(crate) fn clear_in(dir: &Path) -> io::Result<()> {
+    if !dir.is_absolute() {
+        return Ok(());
+    }
+    let path = dir.join(FILE_NAME);
+    plain(&path, false)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn resolve_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
+    override_dir
+        .map(Path::to_path_buf)
+        .or_else(default_store_dir)
+}
+
+pub(crate) fn load(override_dir: Option<&Path>) -> Option<SavedPairing> {
+    let dir = resolve_dir(override_dir)?;
+    load_in(&dir)
+}
+
+pub(crate) fn load_for_origin(
+    override_dir: Option<&Path>,
+    raw_address: &str,
+) -> Option<SavedPairing> {
+    let target = normalize_https_origin(raw_address)?;
+    let saved = load(override_dir)?;
+    (saved.server_origin == target).then_some(saved)
+}
+
+pub(crate) fn save(override_dir: Option<&Path>, saved: &SavedPairing) -> io::Result<()> {
+    let Some(dir) = resolve_dir(override_dir) else {
+        return Ok(());
+    };
+    save_in(&dir, saved)
+}
+
+pub(crate) fn clear(override_dir: Option<&Path>) -> io::Result<()> {
+    let Some(dir) = resolve_dir(override_dir) else {
+        return Ok(());
+    };
+    clear_in(&dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("cn-paired-device-{}-{seq}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn round_trip_origin_match_clear_and_redacted_debug() {
+        let temp = TempDir::new();
+        let saved = SavedPairing::new(
+            "https://codenomad-test.opentunnel.xyz/".into(),
+            "secretDeviceToken_0123456789_abcdef".into(),
+        )
+        .expect("valid pairing");
+        assert_eq!(saved.server_origin, "https://codenomad-test.opentunnel.xyz");
+        assert!(!format!("{saved:?}").contains("secretDeviceToken"));
+
+        save(Some(&temp.0), &saved).unwrap();
+        let loaded = load(Some(&temp.0)).expect("loaded");
+        assert_eq!(loaded, saved);
+        assert_eq!(
+            load_for_origin(Some(&temp.0), "https://codenomad-test.opentunnel.xyz"),
+            Some(saved.clone())
+        );
+        assert_eq!(
+            load_for_origin(Some(&temp.0), "https://other.opentunnel.xyz"),
+            None
+        );
+        assert_eq!(
+            load_for_origin(Some(&temp.0), "http://codenomad-test.opentunnel.xyz"),
+            None
+        );
+
+        clear(Some(&temp.0)).unwrap();
+        assert_eq!(load(Some(&temp.0)), None);
+    }
+
+    #[test]
+    fn rejects_non_https_and_bad_tokens_and_parses_android_proc_metadata() {
+        assert!(SavedPairing::new("http://127.0.0.1:9898".into(), "valid_token".into()).is_none());
+        assert!(
+            SavedPairing::new(
+                "https://codenomad-test.opentunnel.xyz".into(),
+                "bad;token".into()
+            )
+            .is_none()
+        );
+        assert_eq!(
+            parse_android_package(b"ai.neuralnomads.codenomad.rune\0extra"),
+            Some("ai.neuralnomads.codenomad.rune".into())
+        );
+        assert_eq!(parse_android_package(b"../escape\0"), None);
+        assert_eq!(
+            parse_android_user_id("Name:\tmain\nUid:\t10245\t10245\t10245\t10245\n"),
+            Some(0)
+        );
+        assert_eq!(
+            parse_android_user_id("Uid:\t1010245\t1010245\t1010245\t1010245\n"),
+            Some(10)
+        );
+    }
+}

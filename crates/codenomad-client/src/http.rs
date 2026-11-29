@@ -146,6 +146,7 @@ struct CapabilityState {
     workspace_names: Mutex<std::collections::HashMap<String, String>>,
     message_timestamps: Mutex<MessageTimestamps>,
     message_meta: Mutex<MessageMetaTable>,
+    paired_device: AtomicBool,
     #[cfg(not(target_arch = "wasm32"))]
     prompt: PromptTransport,
 }
@@ -305,13 +306,17 @@ impl Http {
         cookies: Arc<C>,
         connect_timeout: Duration,
         idle_timeout: Duration,
+        default_headers: Option<reqwest::header::HeaderMap>,
     ) -> Result<PromptTransport> {
-        let client = Client::builder()
+        let mut builder = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .cookie_provider(cookies)
-            .connect_timeout(connect_timeout)
-            .build()?;
+            .connect_timeout(connect_timeout);
+        if let Some(headers) = default_headers {
+            builder = builder.default_headers(headers);
+        }
+        let client = builder.build()?;
         Ok(PromptTransport {
             client,
             idle_timeout,
@@ -342,6 +347,7 @@ impl Http {
                 workspace_names: Mutex::new(std::collections::HashMap::new()),
                 message_timestamps: Mutex::new(MessageTimestamps::default()),
                 message_meta: Mutex::new(MessageMetaTable::default()),
+                paired_device: AtomicBool::new(false),
                 #[cfg(not(target_arch = "wasm32"))]
                 prompt,
             }),
@@ -402,12 +408,58 @@ impl Http {
                 .redirect(reqwest::redirect::Policy::none())
                 .cookie_provider(jar.clone())
                 .build()?;
-            let prompt =
-                Self::build_prompt_transport(jar, PROMPT_CONNECT_TIMEOUT, PROMPT_IDLE_TIMEOUT)?;
+            let prompt = Self::build_prompt_transport(
+                jar,
+                PROMPT_CONNECT_TIMEOUT,
+                PROMPT_IDLE_TIMEOUT,
+                None,
+            )?;
             Ok(Self::from_parts(client, prompt))
         }
         #[cfg(target_arch = "wasm32")]
         Ok(Self::from_parts(Client::new()))
+    }
+    /// Build an HTTP client scoped to a server root endpoint. Non-loopback endpoints bind their
+    /// cookie jar to that origin and send a matching `Origin` header so direct-listener mutations
+    /// pass the server's origin policy; loopback keeps origin-less native semantics.
+    pub fn for_endpoint(address: &str) -> Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let base = endpoint(address)?;
+            let url = reqwest::Url::parse(&base)?;
+            if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") {
+                return Self::new();
+            }
+            let origin = url.origin().ascii_serialization();
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::ORIGIN,
+                reqwest::header::HeaderValue::from_str(&origin)?,
+            );
+            headers.insert(
+                reqwest::header::USER_AGENT,
+                reqwest::header::HeaderValue::from_static(crate::pairing::native_user_agent()),
+            );
+            let jar = Arc::new(OriginCookieJar::new(&url));
+            let client = Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .cookie_provider(jar.clone())
+                .default_headers(headers.clone())
+                .build()?;
+            let prompt = Self::build_prompt_transport(
+                jar,
+                PROMPT_CONNECT_TIMEOUT,
+                PROMPT_IDLE_TIMEOUT,
+                Some(headers),
+            )?;
+            Ok(Self::from_parts(client, prompt))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = address;
+            Self::new()
+        }
     }
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn with_prompt_timeouts(
@@ -420,7 +472,7 @@ impl Http {
             .redirect(reqwest::redirect::Policy::none())
             .cookie_provider(jar.clone())
             .build()?;
-        let prompt = Self::build_prompt_transport(jar, connect_timeout, idle_timeout)?;
+        let prompt = Self::build_prompt_transport(jar, connect_timeout, idle_timeout, None)?;
         Ok(Self::from_parts(client, prompt))
     }
     /// Pre-seed a loopback session cookie issued over the owned child host's stdio channel.
@@ -435,7 +487,7 @@ impl Http {
         if !valid_token(name) || !valid_token(value) {
             return Err("invalid session cookie".into());
         }
-        let base = endpoint(address)?;
+        let base = loopback_endpoint(address)?;
         let url = reqwest::Url::parse(&base)?;
         let jar = Arc::new(OriginCookieJar::new(&url));
         jar.inner
@@ -446,8 +498,77 @@ impl Http {
             .cookie_provider(jar.clone())
             .build()?;
         let prompt =
-            Self::build_prompt_transport(jar, PROMPT_CONNECT_TIMEOUT, PROMPT_IDLE_TIMEOUT)?;
+            Self::build_prompt_transport(jar, PROMPT_CONNECT_TIMEOUT, PROMPT_IDLE_TIMEOUT, None)?;
         Ok(Self::from_parts(client, prompt))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn build_paired_client(
+        transport_url: &reqwest::Url,
+        origin_header: &str,
+        token: &str,
+        secure_cookie: bool,
+    ) -> Result<Self> {
+        if !crate::pairing::is_valid_device_credential(token) {
+            return Err("invalid device credential".into());
+        }
+        let jar = Arc::new(OriginCookieJar::new(transport_url));
+        let cookie = if secure_cookie {
+            format!(
+                "{}={token}; Path=/; Secure",
+                crate::pairing::DEVICE_COOKIE_NAME
+            )
+        } else {
+            format!("{}={token}; Path=/", crate::pairing::DEVICE_COOKIE_NAME)
+        };
+        jar.inner.add_cookie_str(&cookie, transport_url);
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::ORIGIN,
+            reqwest::header::HeaderValue::from_str(origin_header)?,
+        );
+        headers.insert(
+            reqwest::header::USER_AGENT,
+            reqwest::header::HeaderValue::from_static(crate::pairing::native_user_agent()),
+        );
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .cookie_provider(jar.clone())
+            .default_headers(headers.clone())
+            .build()?;
+        let prompt = Self::build_prompt_transport(
+            jar,
+            PROMPT_CONNECT_TIMEOUT,
+            PROMPT_IDLE_TIMEOUT,
+            Some(headers),
+        )?;
+        let http = Self::from_parts(client, prompt);
+        http.6.paired_device.store(true, Ordering::Relaxed);
+        Ok(http)
+    }
+    /// Pre-seed a paired Remote Control device cookie scoped strictly to one HTTPS origin.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_device_cookie(address: &str, token: &str) -> Result<Self> {
+        let base = https_endpoint(address)?;
+        let url = reqwest::Url::parse(&base)?;
+        let origin = url.origin().ascii_serialization();
+        Self::build_paired_client(&url, &origin, token, true)
+    }
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
+    pub fn with_device_cookie_for_loopback_test(
+        loopback_base: &str,
+        origin: &str,
+        token: &str,
+    ) -> Result<Self> {
+        let base = loopback_endpoint(loopback_base)?;
+        let transport_url = reqwest::Url::parse(&base)?;
+        let origin_base = https_endpoint(origin)?;
+        let origin_url = reqwest::Url::parse(&origin_base)?;
+        let origin_header = origin_url.origin().ascii_serialization();
+        Self::build_paired_client(&transport_url, &origin_header, token, false)
+    }
+    pub fn is_paired_device(&self) -> bool {
+        self.6.paired_device.load(Ordering::Relaxed)
     }
     pub fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.1, &other.1)
@@ -983,18 +1104,19 @@ pub fn authentication_expired(error: &crate::history::Error) -> bool {
                 == Some(reqwest::StatusCode::UNAUTHORIZED))
 }
 
-pub fn endpoint(address: &str) -> Result<String> {
-    #[cfg(target_arch = "wasm32")]
-    let origin = web_sys::window()
-        .ok_or("browser window required")?
-        .location()
-        .origin()
-        .map_err(|_| "browser origin unavailable")?;
-    #[cfg(target_arch = "wasm32")]
-    let url = reqwest::Url::parse(&origin)?.join(address.trim())?;
-    #[cfg(not(target_arch = "wasm32"))]
-    let url = reqwest::Url::parse(address.trim())?;
-    if url.path() != "/"
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_native_root_url(address: &str) -> Result<reqwest::Url> {
+    let trimmed = address.trim();
+    if trimmed.chars().any(|c| c.is_control() || c == '\\') {
+        return Err("server root endpoint required".into());
+    }
+    if crate::pairing::carries_credentials(trimmed) {
+        return Err("server root endpoint required".into());
+    }
+    let url = reqwest::Url::parse(trimmed)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none_or(str::is_empty)
+        || url.path() != "/"
         || url.query().is_some()
         || url.fragment().is_some()
         || !url.username().is_empty()
@@ -1002,19 +1124,57 @@ pub fn endpoint(address: &str) -> Result<String> {
     {
         return Err("server root endpoint required".into());
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    Ok(url)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn loopback_endpoint(address: &str) -> Result<String> {
+    let url = parse_native_root_url(address)?;
     if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") {
         return Err("explicit loopback endpoint required".into());
     }
-    #[cfg(target_arch = "wasm32")]
-    if url.origin().ascii_serialization() != origin
-        || !(url.scheme() == "https"
-            || (url.scheme() == "http"
-                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
-    {
-        return Err("same-origin HTTPS endpoint required".into());
+    Ok(url.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn https_endpoint(address: &str) -> Result<String> {
+    let url = parse_native_root_url(address)?;
+    if url.scheme() != "https" {
+        return Err("HTTPS endpoint required".into());
     }
     Ok(url.to_string())
+}
+
+pub fn endpoint(address: &str) -> Result<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let origin = web_sys::window()
+            .ok_or("browser window required")?
+            .location()
+            .origin()
+            .map_err(|_| "browser origin unavailable")?;
+        let url = reqwest::Url::parse(&origin)?.join(address.trim())?;
+        if url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("server root endpoint required".into());
+        }
+        if url.origin().ascii_serialization() != origin
+            || !(url.scheme() == "https"
+                || (url.scheme() == "http"
+                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))))
+        {
+            return Err("same-origin HTTPS endpoint required".into());
+        }
+        Ok(url.to_string())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Ok(parse_native_root_url(address)?.to_string())
+    }
 }
 
 pub fn client_id() -> Result<String> {

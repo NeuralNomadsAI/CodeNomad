@@ -40,6 +40,275 @@ pub(super) fn watch_catalogue(l: &mut Launcher) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn show_password_field(
+    address: &str,
+    password: &str,
+    authentication_required: bool,
+    password_required: bool,
+    paired_session: bool,
+    mobile: bool,
+) -> bool {
+    if codenomad_client::pairing::looks_like_pairing_link(address) {
+        return false;
+    }
+    if authentication_required {
+        return !paired_session;
+    }
+    if mobile {
+        return (password_required && !address.trim().is_empty()) || !password.is_empty();
+    }
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pairing_error_key(error: codenomad_client::pairing::PairingError) -> &'static str {
+    use codenomad_client::pairing::PairingError;
+    match error {
+        PairingError::InvalidOrExpired => "remoteBrowse.pairingExpired",
+        PairingError::RateLimited => "remoteBrowse.pairingRateLimited",
+        PairingError::Unavailable => "remoteBrowse.pairingUnavailable",
+        PairingError::InvalidResponse => "remoteBrowse.incompatible",
+        PairingError::InsecureTransport => "remoteBrowse.secretEntryForbidden",
+        PairingError::Unreachable => "remoteBrowse.unreachable",
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start_pairing_job(
+    l: &mut Launcher,
+    link: codenomad_client::pairing::PairingLink,
+    expected_server: Option<String>,
+) {
+    // Strip the single-use pairing code from UI state before network dispatch.
+    l.address = TextEdit::new(&link.origin);
+    l.password = TextEdit::new("");
+    l.password_required = false;
+    if l.connection.is_none() {
+        l.host = None;
+        l.managed_renewal_failed_for = None;
+    }
+    let store_dir = l.pairing_store_dir();
+    #[cfg(all(test, feature = "test-support"))]
+    let loopback_base = l.pairing_loopback_base.clone();
+    l.job("remoteBrowse.pairingExpired", async move {
+        #[cfg(all(test, feature = "test-support"))]
+        let paired = match loopback_base.as_deref() {
+            Some(base) => Backend::pair_loopback(&link, base).await,
+            None => Backend::pair(&link).await,
+        };
+        #[cfg(not(all(test, feature = "test-support")))]
+        let paired = Backend::pair(&link).await;
+        let paired = match paired {
+            Ok(paired) => paired,
+            Err(err) => {
+                return Ok(Reply::ConnectFailed {
+                    error: pairing_error_key(err),
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+        };
+        let server_id = match paired.backend.attest_server().await {
+            Ok(id) => id,
+            Err(err) if codenomad_client::http::authentication_expired(&err) => {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.pairingExpired",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+            Err(_) => {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.unreachable",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+        };
+        if expected_server.is_some_and(|expected| expected != server_id) {
+            return Ok(Reply::ConnectFailed {
+                error: "remoteBrowse.incompatible",
+                password_required: false,
+                clear_saved_pairing: false,
+            });
+        }
+        let projects = match paired.backend.projects().await {
+            Ok(projects) => projects,
+            Err(err) if codenomad_client::http::authentication_expired(&err) => {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.pairingExpired",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+            Err(_) => {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.unreachable",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+        };
+        if let Some(saved) = crate::platform::paired_device::SavedPairing::new(
+            paired.origin.clone(),
+            paired.credential().to_owned(),
+        ) {
+            let _ = crate::platform::paired_device::save(store_dir.as_deref(), &saved);
+        }
+        Ok(Reply::Connected(paired.backend, projects, server_id))
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start_saved_pairing_job(
+    l: &mut Launcher,
+    saved: crate::platform::paired_device::SavedPairing,
+    expected_server: Option<String>,
+) {
+    l.address = TextEdit::new(&saved.server_origin);
+    l.password = TextEdit::new("");
+    l.password_required = false;
+    l.saved_pairing_origin = Some(saved.server_origin.clone());
+    if l.connection.is_none() {
+        l.host = None;
+        l.managed_renewal_failed_for = None;
+    }
+    let store_dir = l.pairing_store_dir();
+    #[cfg(all(test, feature = "test-support"))]
+    let loopback_base = l.pairing_loopback_base.clone();
+    l.job("remoteBrowse.unreachable", async move {
+        #[cfg(all(test, feature = "test-support"))]
+        let backend = match loopback_base.as_deref() {
+            Some(base) => Backend::connect_with_device_cookie_for_loopback_test(
+                base,
+                &saved.server_origin,
+                saved.credential(),
+            ),
+            None => Backend::connect_with_device_cookie(&saved.server_origin, saved.credential()),
+        };
+        #[cfg(not(all(test, feature = "test-support")))]
+        let backend = Backend::connect_with_device_cookie(&saved.server_origin, saved.credential());
+        let Ok(backend) = backend else {
+            let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+            return Ok(Reply::ConnectFailed {
+                error: "remoteBrowse.pairingExpired",
+                password_required: false,
+                clear_saved_pairing: true,
+            });
+        };
+        let server_id = match backend.attest_server().await {
+            Ok(id) => id,
+            Err(err) if codenomad_client::http::authentication_expired(&err) => {
+                if let Ok(status) = backend.auth_status_details().await
+                    && !status.authenticated
+                {
+                    let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                    return Ok(Reply::ConnectFailed {
+                        error: if status.pairing_required {
+                            "remoteBrowse.pairingExpired"
+                        } else {
+                            "remoteBrowse.connectionRequired"
+                        },
+                        password_required: !status.pairing_required,
+                        clear_saved_pairing: true,
+                    });
+                }
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.unreachable",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+            Err(_) => {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.unreachable",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+        };
+        if expected_server.is_some_and(|expected| expected != server_id) {
+            return Ok(Reply::ConnectFailed {
+                error: "remoteBrowse.incompatible",
+                password_required: false,
+                clear_saved_pairing: false,
+            });
+        }
+        let projects = match backend.projects().await {
+            Ok(projects) => projects,
+            Err(err) if codenomad_client::http::authentication_expired(&err) => {
+                if let Ok(status) = backend.auth_status_details().await
+                    && !status.authenticated
+                {
+                    let _ = crate::platform::paired_device::clear(store_dir.as_deref());
+                    return Ok(Reply::ConnectFailed {
+                        error: if status.pairing_required {
+                            "remoteBrowse.pairingExpired"
+                        } else {
+                            "remoteBrowse.connectionRequired"
+                        },
+                        password_required: !status.pairing_required,
+                        clear_saved_pairing: true,
+                    });
+                }
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.unreachable",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+            Err(_) => {
+                return Ok(Reply::ConnectFailed {
+                    error: "remoteBrowse.unreachable",
+                    password_required: false,
+                    clear_saved_pairing: false,
+                });
+            }
+        };
+        Ok(Reply::Connected(backend, projects, server_id))
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn restore_saved_pairing(l: &mut Launcher) {
+    if l.pending || l.connection.is_some() || l.boot.is_some() {
+        return;
+    }
+    let store_dir = l.pairing_store_dir();
+    if let Some(saved) = crate::platform::paired_device::load(store_dir.as_deref()) {
+        start_saved_pairing_job(l, saved, None);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_url(s: &mut State, url: &str, _tx: &mut Tx) {
+    let Some(link) = codenomad_client::pairing::parse_pairing_link(url) else {
+        return;
+    };
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    if l.pending || l.managed_renewal.is_some() {
+        return;
+    }
+    if l.connection.is_some() && !(l.authentication_required && l.is_paired_session()) {
+        return;
+    }
+    let expected_server = l
+        .authentication_required
+        .then(|| {
+            l.server_id.clone().or_else(|| {
+                l.connection
+                    .as_ref()
+                    .and_then(|backend| backend.client.server_identity().map(str::to_owned))
+            })
+        })
+        .flatten();
+    start_pairing_job(l, link, expected_server);
+    s.show_launcher();
+}
+
 pub fn connect(s: &mut State, _: &mut Tx) {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
@@ -51,6 +320,80 @@ pub fn connect(s: &mut State, _: &mut Tx) {
     if l.pending || l.managed_renewal.is_some() {
         return;
     }
+    let expected_server = l
+        .authentication_required
+        .then(|| {
+            l.server_id.clone().or_else(|| {
+                l.connection
+                    .as_ref()
+                    .and_then(|backend| backend.client.server_identity().map(str::to_owned))
+            })
+        })
+        .flatten();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use codenomad_client::pairing::{ConnectInput, classify_connect_input};
+        if l.authentication_required && l.is_paired_session() {
+            match classify_connect_input(&l.address.text) {
+                ConnectInput::Pairing(link) => {
+                    start_pairing_job(l, link, expected_server);
+                }
+                ConnectInput::InsecurePairing => {
+                    l.address = TextEdit::new("");
+                    l.error = Some("remoteBrowse.secretEntryForbidden");
+                }
+                ConnectInput::InvalidCredentials => {
+                    l.address = TextEdit::new("");
+                    l.error = Some("folderSelection.browseMenu.errorCredentials");
+                }
+                ConnectInput::InvalidPairing | ConnectInput::Address(_) => {
+                    l.error = Some("remoteBrowse.pairingExpired");
+                }
+            }
+            return;
+        }
+        if !l.authentication_required {
+            match classify_connect_input(&l.address.text) {
+                ConnectInput::Pairing(link) => {
+                    start_pairing_job(l, link, None);
+                    return;
+                }
+                ConnectInput::InvalidCredentials => {
+                    l.address = TextEdit::new("");
+                    l.error = Some("folderSelection.browseMenu.errorCredentials");
+                    return;
+                }
+                ConnectInput::InsecurePairing => {
+                    l.address = TextEdit::new("");
+                    l.error = Some("remoteBrowse.secretEntryForbidden");
+                    return;
+                }
+                ConnectInput::InvalidPairing => {
+                    l.address = TextEdit::new("");
+                    l.error = Some("remoteBrowse.pairingExpired");
+                    return;
+                }
+                ConnectInput::Address(address) => {
+                    if address.is_empty() {
+                        l.error = Some("folderSelection.browseMenu.errorInvalid");
+                        return;
+                    }
+                    let store_dir = l.pairing_store_dir();
+                    if l.password.text.is_empty()
+                        && let Some(saved) = crate::platform::paired_device::load_for_origin(
+                            store_dir.as_deref(),
+                            &address,
+                        )
+                    {
+                        start_saved_pairing_job(l, saved, None);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     let address = if l.authentication_required {
         let Some(backend) = &l.connection else { return };
         backend.base.clone()
@@ -62,23 +405,67 @@ pub fn connect(s: &mut State, _: &mut Tx) {
         l.address.text.clone()
     };
     let password = l.password.text.clone();
-    let expected_server = l
-        .authentication_required
-        .then(|| {
-            l.server_id.clone().or_else(|| {
-                l.connection
-                    .as_ref()
-                    .and_then(|backend| backend.client.server_identity().map(str::to_owned))
-            })
-        })
-        .flatten();
     l.job("rune.connect_error", async move {
-        let b = Backend::connect(&address, &password).await?;
-        let server_id = b.attest_server().await?;
+        let b = match Backend::connect(&address, &password).await {
+            Ok(b) => b,
+            Err(err)
+                if codenomad_client::http::authentication_expired(&err) && !password.is_empty() =>
+            {
+                return Ok(Reply::ConnectFailed {
+                    error: "rune.connect_error",
+                    password_required: true,
+                    clear_saved_pairing: false,
+                });
+            }
+            Err(err) => return Err(err),
+        };
+        let server_id = match b.attest_server().await {
+            Ok(id) => id,
+            Err(err) if codenomad_client::http::authentication_expired(&err) => {
+                if let Ok(status) = b.auth_status_details().await
+                    && !status.authenticated
+                {
+                    return Ok(Reply::ConnectFailed {
+                        error: if status.pairing_required {
+                            "remoteBrowse.pairingExpired"
+                        } else if password.is_empty() {
+                            "remoteBrowse.connectionRequired"
+                        } else {
+                            "rune.connect_error"
+                        },
+                        password_required: !status.pairing_required,
+                        clear_saved_pairing: false,
+                    });
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         if expected_server.is_some_and(|expected| expected != server_id) {
             return Err("Server identity changed during authentication".into());
         }
-        let projects = b.projects().await?;
+        let projects = match b.projects().await {
+            Ok(projects) => projects,
+            Err(err) if codenomad_client::http::authentication_expired(&err) => {
+                if let Ok(status) = b.auth_status_details().await
+                    && !status.authenticated
+                {
+                    return Ok(Reply::ConnectFailed {
+                        error: if status.pairing_required {
+                            "remoteBrowse.pairingExpired"
+                        } else if password.is_empty() {
+                            "remoteBrowse.connectionRequired"
+                        } else {
+                            "rune.connect_error"
+                        },
+                        password_required: !status.pairing_required,
+                        clear_saved_pairing: false,
+                    });
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         Ok(Reply::Connected(b, projects, server_id))
     });
 }

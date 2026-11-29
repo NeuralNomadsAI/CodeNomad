@@ -7,6 +7,8 @@ pub(crate) mod github_stars;
 pub(crate) mod linked;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod managed_renewal_tests;
+#[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+mod pairing_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod parity_tests;
 pub(crate) mod placement;
@@ -28,6 +30,8 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded, runtime::Instant};
 pub use connection::{connect, refresh_projects};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::{open_url, show_password_field};
 
 /// Browse: this machine's folder picker where it has one, else the connected server's folders.
 pub fn browse(s: &mut State, tx: &mut Tx) {
@@ -100,6 +104,13 @@ pub struct Launcher {
     pub visits: Visits,
     pub connection: Option<Backend>,
     pub(crate) authentication_required: bool,
+    pub(crate) password_required: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) saved_pairing_origin: Option<String>,
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) pairing_loopback_base: Option<String>,
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) pairing_store_dir: Option<std::path::PathBuf>,
     pub(crate) custom_names: Vec<(String, String)>,
     pub(crate) removed_recents: Vec<String>,
     recent_save_job: Option<(u64, Receiver<codenomad_client::settings::PatchOutcome>)>,
@@ -162,6 +173,11 @@ pub struct Launcher {
 }
 enum Reply {
     Connected(Backend, Vec<Project>, String),
+    ConnectFailed {
+        error: &'static str,
+        password_required: bool,
+        clear_saved_pairing: bool,
+    },
     AuthenticationExpired(Backend),
     Opened(crate::workspace::opening::Opening, Sessions, Restored),
     Listed(String, Sessions, Option<String>),
@@ -271,13 +287,38 @@ impl Launcher {
     pub(crate) fn set_fixture_host(&mut self, host: crate::platform::LocalHost) {
         self.host = Some(host);
     }
+    pub(crate) fn is_paired_session(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|backend| backend.client.is_paired_device())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn pairing_store_dir(&self) -> Option<std::path::PathBuf> {
+        #[cfg(all(test, feature = "test-support"))]
+        {
+            self.pairing_store_dir.clone()
+        }
+        #[cfg(not(all(test, feature = "test-support")))]
+        {
+            None
+        }
+    }
+    #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+    pub(crate) fn restore_saved_pairing_for_test(&mut self) {
+        connection::restore_saved_pairing(self);
+    }
     pub fn new(wake: rune::Waker) -> Self {
-        let boot = if crate::platform::setting("RUNE_BACKEND").is_none() {
+        let has_explicit_backend = crate::platform::setting("RUNE_BACKEND").is_some();
+        let boot = if !has_explicit_backend {
             crate::platform::start_local(wake.clone())
         } else {
             None
         };
         let mut launcher = Self::with_boot(wake.clone(), boot);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !has_explicit_backend && launcher.boot.is_none() {
+            connection::restore_saved_pairing(&mut launcher);
+        }
         launcher.github_stars = github_stars::GithubStars::start(wake);
         launcher
     }
@@ -298,6 +339,13 @@ impl Launcher {
             visits: Visits::default(),
             connection: None,
             authentication_required: false,
+            password_required: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_pairing_origin: None,
+            #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+            pairing_loopback_base: None,
+            #[cfg(all(test, feature = "test-support", not(target_arch = "wasm32")))]
+            pairing_store_dir: None,
             custom_names: Vec::new(),
             removed_recents: Vec::new(),
             recent_save_job: None,
@@ -1207,6 +1255,24 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 apply_connected(s, b, Some(projects), server_id, selected, tx);
             }
         }
+        Ok(Reply::ConnectFailed {
+            error,
+            password_required,
+            clear_saved_pairing,
+        }) => {
+            l.adopt_recovered_for = None;
+            if rebinding_failed && s.phase == Phase::Reconnecting {
+                s.phase = Phase::Failed;
+            }
+            l.error = Some(error);
+            l.password_required = password_required;
+            #[cfg(not(target_arch = "wasm32"))]
+            if clear_saved_pairing {
+                l.saved_pairing_origin = None;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = clear_saved_pairing;
+        }
         Ok(Reply::AuthenticationExpired(expired)) => {
             if rebinding_failed && s.phase == Phase::Reconnecting {
                 s.phase = Phase::Failed;
@@ -1814,6 +1880,14 @@ fn apply_connected(
         l.disconnected.clear();
     }
     l.connection_generation = l.connection_generation.wrapping_add(1);
+    l.password_required = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    if b.client.is_paired_device()
+        && let Some(origin) =
+            crate::platform::paired_device::normalize_https_origin(&l.address.text)
+    {
+        l.saved_pairing_origin = Some(origin);
+    }
     l.connection = Some(b);
     l.server_id = Some(server_id);
     if l.version_meta.is_none()

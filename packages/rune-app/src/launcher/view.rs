@@ -109,18 +109,28 @@ fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
     #[cfg(target_arch = "wasm32")]
     let password = !crate::platform::pairing::available();
     #[cfg(not(target_arch = "wasm32"))]
-    let password = true;
+    let password = launcher::show_password_field(
+        &l.address.text,
+        &l.password.text,
+        l.authentication_required,
+        l.password_required,
+        l.is_paired_session(),
+        cfg!(any(target_os = "android", target_os = "ios")),
+    );
+    let address_disabled = l.authentication_required && !l.is_paired_session();
+    let address_label = t("folderSelection.browseMenu.addField");
 
     let mut form = col()
         .full_width()
         .separate(Space::Sm)
-        .child(text(t("rune.server")))
+        .child(text(address_label))
         .child(
             literal_field(&l.address)
-                .disabled(l.authentication_required)
-                .label(t("rune.server"))
+                .disabled(address_disabled)
+                .label(address_label)
                 .input_mode(rune::InputMode::Url)
                 .on_edit(screen::edit(&scope, screen::Editor::Address))
+                .on_submit(screen::action_tx(&scope, launcher::connect))
                 .build(&field_kit(layout::dark()))
                 .key("server-address"),
         );
