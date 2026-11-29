@@ -16,6 +16,12 @@ fn server_owner_is_normalized_and_sanitized() {
         json!({"hasApiKey": true,
         "stt": {"hasApiKey": false}, "tts": {"hasApiKey": false}})
     );
+    for allowed in ["stable", "preview", "alpha"] {
+        let kept = normalize_server(owner(Some(&json!({"updateFeed": allowed}))));
+        assert_eq!(kept.get("updateFeed"), Some(&json!(allowed)));
+    }
+    let dropped = normalize_server(owner(Some(&json!({"updateFeed": "nightly"}))));
+    assert!(dropped.get("updateFeed").is_none());
 }
 
 #[test]

@@ -4,6 +4,10 @@
 //! Decoupled from UI state so settings/info or startup hooks can check, stage, verify,
 //! and launch updates without coupling renderer state to network or cryptographic code.
 
+#[cfg(test)]
+mod alpha_tests;
+mod archive;
+mod github;
 mod manifest;
 mod minisign;
 mod stage;
@@ -16,18 +20,27 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub use archive::{
+    DEFAULT_MAX_UNPACKED_BYTES, directory_is_writable, extract_macos_app_bundle,
+    macos_app_bundle_from_exe, replace_file_atomically, swap_directory_atomically,
+    validate_linux_appimage_target,
+};
+pub use github::{
+    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DiscoveredRelease, fetch_release_candidate,
+};
 pub use manifest::{
     GithubRelease, PreviewOrdering, RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX, ReleaseCandidate,
-    UpdateFeed, compare_versions, is_rune_target, parse_manifest, select_release_candidate,
-    validate_update_url,
+    UpdateFeed, compare_versions, is_alpha_label, is_rune_target, parse_manifest,
+    select_release_candidate, validate_update_url,
 };
 pub use minisign::{
     MinisignAlgorithm, MinisignPublicKey, MinisignSignature, VerifiedMinisign, parse_public_key,
     sha256_hex_lowercase, trusted_comment_version, verify_minisign,
 };
 pub use stage::{
-    DEFAULT_MAX_ARTIFACT_BYTES, DEFAULT_MAX_MANIFEST_BYTES, build_installer_args, cleanup_staged,
-    default_staging_root, in_place_update_supported, launch_installer,
+    DEFAULT_MAX_ARTIFACT_BYTES, DEFAULT_MAX_MANIFEST_BYTES, PreparedInstall, build_installer_args,
+    cleanup_staged, default_staging_root, execute_prepared_install, in_place_update_supported,
+    launch_installer, prepare_install,
 };
 
 static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);

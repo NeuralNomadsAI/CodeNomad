@@ -134,3 +134,21 @@ fn update_feed_read_failure_settles_before_info_rereads_metadata() {
         );
     });
 }
+
+#[test]
+fn update_feed_accepts_alpha_and_rejects_unknown_feeds() {
+    platform::block_on(async {
+        let (listener, mut prefs) = fixture().await;
+        prefs.stage_update_feed("nightly");
+        assert!(!prefs.update_feed_pending());
+        prefs.stage_update_feed("alpha");
+        assert!(prefs.update_feed_pending());
+        assert!(prefs.poll());
+        let write = request(&listener).await;
+        assert_eq!(write.first, "PATCH /api/storage/config/server HTTP/1.1");
+        assert_eq!(write.body, json!({"updateFeed":"alpha"}));
+        write.reply(200, json!({"updateFeed":"alpha"})).await;
+        wait_until(|| prefs.poll()).await;
+        assert!(!prefs.update_feed_pending() && !prefs.update_feed_failed());
+    });
+}

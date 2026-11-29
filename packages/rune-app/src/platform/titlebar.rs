@@ -175,6 +175,7 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                         ],
                         Menu::Help => vec![
                             ("help", "window.menu.native.codenomadHelp", true, false),
+                            ("get-updates", "window.menu.native.getUpdates", true, false),
                             ("sponsor", "commands.openSponsor.label", true, false),
                             ("about", "commands.openAbout.label", true, false),
                         ],
@@ -223,6 +224,10 @@ fn menus(locale: &'static str, skip_tab: bool) -> El {
                             }
                             Some("help") if s.current_scope(&scope) => {
                                 crate::shell::open_help_home(s, tx);
+                            }
+                            Some("get-updates") if s.current_scope(&scope) => {
+                                crate::launcher::trigger_desktop_update_check(s);
+                                crate::settings::open_info(s);
                             }
                             Some("sponsor") if s.current_scope(&scope) => {
                                 crate::shell::open_sponsor_page(s, tx);

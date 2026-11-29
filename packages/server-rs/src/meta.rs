@@ -112,17 +112,22 @@ pub fn document(
 
 /// `resolveUpdateFeed`: the saved feed, else the installed build's label.
 pub(crate) fn update_feed(server: &crate::settings::document::Doc) -> &'static str {
-    match server.get("updateFeed").and_then(Value::as_str) {
+    resolve_update_feed(server.get("updateFeed").and_then(Value::as_str), config::VERSION)
+}
+
+pub(crate) fn resolve_update_feed(saved: Option<&str>, current_version: &str) -> &'static str {
+    match saved {
+        Some("alpha") => "alpha",
         Some("preview") => "preview",
         Some("stable") => "stable",
-        _ if {
-            let label = config::VERSION.to_ascii_lowercase();
-            label.contains("-dev-") || label.contains("-dev.")
-        } =>
-        {
-            "preview"
+        _ => {
+            if releases::is_alpha(current_version) {
+                "alpha"
+            } else {
+                let label = current_version.to_ascii_lowercase();
+                if label.contains("-dev-") || label.contains("-dev.") { "preview" } else { "stable" }
+            }
         }
-        _ => "stable",
     }
 }
 
@@ -169,6 +174,19 @@ mod tests {
         let id = Uuid::new_v4();
         let with = document(Some(id), 9899, &root, None, json!({})).unwrap();
         assert_eq!(with["serverId"], json!(id));
+    }
+
+    #[test]
+    fn resolve_update_feed_supports_alpha_preview_and_stable() {
+        assert_eq!(resolve_update_feed(None, "0.20.1"), "stable");
+        assert_eq!(resolve_update_feed(None, "0.20.1-dev-20261129-08f1a3ea"), "preview");
+        assert_eq!(resolve_update_feed(None, "0.20.1-DEV.1"), "preview");
+        assert_eq!(resolve_update_feed(None, "0.20.1-alpha-20261129-08f1a3ea"), "alpha");
+        assert_eq!(resolve_update_feed(None, "0.20.1-ALPHA.2"), "alpha");
+        assert_eq!(resolve_update_feed(Some("alpha"), "0.20.1"), "alpha");
+        assert_eq!(resolve_update_feed(Some("preview"), "0.20.1-alpha-20261129-08f1a3ea"), "preview");
+        assert_eq!(resolve_update_feed(Some("stable"), "0.20.1-alpha-20261129-08f1a3ea"), "stable");
+        assert_eq!(resolve_update_feed(Some("nightly"), "0.20.1-alpha-20261129-08f1a3ea"), "alpha");
     }
 
     #[tokio::test]

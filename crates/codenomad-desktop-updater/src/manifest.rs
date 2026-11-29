@@ -22,22 +22,60 @@ pub fn is_rune_target(target: &str) -> bool {
     )
 }
 
+/// Returns `true` when a tag or version label designates an alpha release
+/// (`-alpha`, `-alpha-...`, `-alpha....`, or `-alpha+...`).
+pub fn is_alpha_label(label: &str) -> bool {
+    let Some((_, rest)) = label.split_once('-') else {
+        return false;
+    };
+    let pre = rest.split_once('+').map_or(rest, |(p, _)| p);
+    let first = pre.split(['.', '-']).next().unwrap_or("");
+    first.eq_ignore_ascii_case("alpha")
+}
+
 /// Release channel selected by the user or inferred from the installed build label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateFeed {
     Stable,
     Preview,
+    Alpha,
 }
 
 impl UpdateFeed {
-    /// Saved feed wins; otherwise `-dev-` / `-dev.` labels default to `Preview`.
+    /// Parses a persisted feed string (`"stable"`, `"preview"`, or `"alpha"`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Self::Stable),
+            "preview" => Some(Self::Preview),
+            "alpha" => Some(Self::Alpha),
+            _ => None,
+        }
+    }
+
+    /// Canonical persisted feed identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Preview => "preview",
+            Self::Alpha => "alpha",
+        }
+    }
+
+    /// Saved feed wins; otherwise `-alpha-`/`-alpha.` labels default to `Alpha`
+    /// and `-dev-`/`-dev.` labels default to `Preview`.
     pub fn resolve(saved: Option<Self>, current_version: &str) -> Self {
+        if let Some(feed) = saved {
+            return feed;
+        }
+        if is_alpha_label(current_version) {
+            return Self::Alpha;
+        }
         let lower = current_version.to_ascii_lowercase();
-        saved.unwrap_or(if lower.contains("-dev-") || lower.contains("-dev.") {
+        if lower.contains("-dev-") || lower.contains("-dev.") {
             Self::Preview
         } else {
             Self::Stable
-        })
+        }
     }
 }
 
@@ -60,21 +98,25 @@ pub struct GithubRelease {
 }
 
 impl GithubRelease {
-    fn version(&self) -> Option<&str> {
+    pub(crate) fn version(&self) -> Option<&str> {
         let version = self.tag_name.strip_prefix('v').unwrap_or(&self.tag_name);
         version
             .starts_with(|c: char| c.is_ascii_digit())
             .then_some(version)
     }
 
-    fn published(&self) -> Option<&str> {
+    pub(crate) fn published(&self) -> Option<&str> {
         self.published_at
             .as_deref()
             .filter(|value| is_valid_utc_timestamp(value))
     }
 
-    fn is_listed(&self) -> bool {
+    pub(crate) fn is_listed(&self) -> bool {
         !self.draft && self.version().is_some() && self.published().is_some()
+    }
+
+    pub(crate) fn is_installed(&self, current_version: &str) -> bool {
+        self.is_listed() && self.version() == Some(current_version)
     }
 }
 
@@ -86,22 +128,32 @@ pub struct ReleaseCandidate {
     pub preview_ordering: Option<PreviewOrdering>,
 }
 
+pub(crate) fn parse_repository(repository: &str) -> Result<(&str, &str), UpdateError> {
+    let trimmed = repository.trim();
+    let mut parts = trimmed.split('/');
+    let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(UpdateError::InvalidUrl {
+            url: repository.to_string(),
+            reason: "repository must have owner/name format".into(),
+        });
+    };
+    if owner.is_empty()
+        || repo.is_empty()
+        || owner.chars().any(char::is_whitespace)
+        || repo.chars().any(char::is_whitespace)
+    {
+        return Err(UpdateError::InvalidUrl {
+            url: repository.to_string(),
+            reason: "repository owner and name must be non-empty".into(),
+        });
+    }
+    Ok((owner, repo))
+}
+
 impl ReleaseCandidate {
     /// Builds the official HTTPS `latest-rune.json` release asset URL for `repository` (`owner/name`).
     pub fn manifest_url(&self, repository: &str) -> Result<Url, UpdateError> {
-        let mut parts = repository.split('/');
-        let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
-            return Err(UpdateError::InvalidUrl {
-                url: repository.to_string(),
-                reason: "repository must have owner/name format".into(),
-            });
-        };
-        if owner.is_empty() || repo.is_empty() {
-            return Err(UpdateError::InvalidUrl {
-                url: repository.to_string(),
-                reason: "repository owner and name must be non-empty".into(),
-            });
-        }
+        let (owner, repo) = parse_repository(repository)?;
         let mut url = Url::parse("https://github.com").expect("static https base URL");
         url.path_segments_mut()
             .expect("https base URL supports path segments")
@@ -115,9 +167,20 @@ impl ReleaseCandidate {
             ]);
         Ok(url)
     }
+
+    /// Builds the official HTTPS GitHub release tag page URL for `repository` (`owner/name`).
+    pub fn release_page_url(&self, repository: &str) -> Result<Url, UpdateError> {
+        let (owner, repo) = parse_repository(repository)?;
+        let mut url = Url::parse("https://github.com").expect("static https base URL");
+        url.path_segments_mut()
+            .expect("https base URL supports path segments")
+            .extend([owner, repo, "releases", "tag", &self.tag]);
+        Ok(url)
+    }
 }
 
-/// Selects the newest signed release candidate matching `dev-docs/TAURI_UPDATER.md`.
+/// Selects the newest signed release candidate matching `dev-docs/TAURI_UPDATER.md`
+/// extended with the `alpha` channel.
 pub fn select_release_candidate(
     releases: &[GithubRelease],
     installed: Option<&GithubRelease>,
@@ -127,8 +190,13 @@ pub fn select_release_candidate(
     let newest = releases
         .iter()
         .filter(|release| {
+            let channel_ok = match feed {
+                UpdateFeed::Stable => !release.prerelease && !is_alpha_label(&release.tag_name),
+                UpdateFeed::Preview => !is_alpha_label(&release.tag_name),
+                UpdateFeed::Alpha => true,
+            };
             release.is_listed()
-                && (feed == UpdateFeed::Preview || !release.prerelease)
+                && channel_ok
                 && release
                     .asset_names
                     .iter()
@@ -144,15 +212,16 @@ pub fn select_release_candidate(
         installed.and_then(GithubRelease::published),
         newest.published(),
     ) {
-        (UpdateFeed::Preview, Some(installed_at), Some(newest_at)) => (newest_at > installed_at)
-            .then(|| ReleaseCandidate {
+        (UpdateFeed::Preview | UpdateFeed::Alpha, Some(installed_at), Some(newest_at)) => {
+            (newest_at > installed_at).then(|| ReleaseCandidate {
                 tag: newest.tag_name.clone(),
                 version: version.to_string(),
                 preview_ordering: Some(PreviewOrdering {
                     installed_published_at: installed_at.to_string(),
                     candidate_published_at: newest_at.to_string(),
                 }),
-            }),
+            })
+        }
         _ => Some(ReleaseCandidate {
             tag: newest.tag_name.clone(),
             version: version.to_string(),

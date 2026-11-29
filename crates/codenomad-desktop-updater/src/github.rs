@@ -1,0 +1,270 @@
+//! GitHub Releases API discovery for `stable`, `preview`, and `alpha` Rune feeds.
+
+use reqwest::StatusCode;
+use semver::Version;
+use serde_json::Value;
+use url::Url;
+
+use super::{
+    GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
+    manifest::{parse_repository, select_release_candidate, validate_update_url},
+    stage::build_http_client,
+};
+
+/// Default GitHub REST API origin used for production release discovery.
+pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com";
+
+/// Default GitHub repository hosting CodeNomad Rune releases.
+pub const DEFAULT_GITHUB_REPOSITORY: &str = "NeuralNomadsAI/CodeNomad";
+
+const MAX_RELEASES_JSON_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SINGLE_RELEASE_JSON_BYTES: usize = 1024 * 1024;
+
+/// A candidate GitHub release carrying `latest-rune.json`, paired with its repository-bound
+/// manifest and release page URLs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredRelease {
+    pub candidate: ReleaseCandidate,
+    pub manifest_url: String,
+    pub release_url: String,
+}
+
+/// Discovers the newest installable Rune release from GitHub Releases for `feed`
+/// (fail-closed HTTPS only).
+pub async fn fetch_release_candidate(
+    api_base_url: &str,
+    repository: &str,
+    current_version: &str,
+    feed: UpdateFeed,
+) -> Result<Option<DiscoveredRelease>, UpdateError> {
+    fetch_release_candidate_with_policy(api_base_url, repository, current_version, feed, false)
+        .await
+}
+
+pub(crate) async fn fetch_release_candidate_with_policy(
+    api_base_url: &str,
+    repository: &str,
+    current_version: &str,
+    feed: UpdateFeed,
+    allow_loopback_http: bool,
+) -> Result<Option<DiscoveredRelease>, UpdateError> {
+    let (owner, repo) = parse_repository(repository)?;
+    let api_base = validate_update_url(api_base_url, allow_loopback_http)?;
+    let current_semver =
+        Version::parse(current_version.trim()).map_err(|_| UpdateError::InvalidVersion {
+            version: current_version.to_string(),
+        })?;
+    let client = build_http_client(allow_loopback_http, current_version)?;
+
+    let (releases, installed) = match feed {
+        UpdateFeed::Stable => {
+            let latest_url = api_url(&api_base, owner, repo, &["releases", "latest"], None)?;
+            let mut candidates = Vec::new();
+            if let Some(value) =
+                fetch_json(&client, latest_url, MAX_SINGLE_RELEASE_JSON_BYTES).await?
+                && let Some(release) = parse_github_release(&value)
+            {
+                candidates.push(release);
+            }
+            if select_release_candidate(&candidates, None, current_version, feed).is_none() {
+                let list_url = api_url(&api_base, owner, repo, &["releases"], Some("per_page=30"))?;
+                if let Some(value) = fetch_json(&client, list_url, MAX_RELEASES_JSON_BYTES).await?
+                    && let Some(array) = value.as_array()
+                {
+                    candidates = array.iter().filter_map(parse_github_release).collect();
+                }
+            }
+            (candidates, None)
+        }
+        UpdateFeed::Preview | UpdateFeed::Alpha => {
+            let list_url = api_url(&api_base, owner, repo, &["releases"], Some("per_page=30"))?;
+            let list = match fetch_json(&client, list_url, MAX_RELEASES_JSON_BYTES).await? {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(parse_github_release)
+                    .collect::<Vec<_>>(),
+                Some(_) => {
+                    return Err(UpdateError::InvalidManifest {
+                        reason: "GitHub releases response must be a JSON array".into(),
+                    });
+                }
+                None => Vec::new(),
+            };
+            let listed_installed = list
+                .iter()
+                .find(|release| release.is_installed(current_version))
+                .cloned();
+            let installed = if listed_installed.is_some() {
+                listed_installed
+            } else if select_release_candidate(&list, None, current_version, feed).is_some() {
+                let tag = format!("v{}", current_version.trim());
+                let tag_url = api_url(&api_base, owner, repo, &["releases", "tags", &tag], None)?;
+                fetch_json(&client, tag_url, MAX_SINGLE_RELEASE_JSON_BYTES)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|value| parse_github_release(&value))
+                    .filter(|release| release.is_installed(current_version))
+            } else {
+                None
+            };
+            (list, installed)
+        }
+    };
+
+    let Some(candidate) =
+        select_release_candidate(&releases, installed.as_ref(), current_version, feed)
+    else {
+        return Ok(None);
+    };
+
+    // When ordering falls back to SemVer (stable feed or installed build unknown to GitHub),
+    // only offer releases strictly newer than the installed build.
+    if candidate.preview_ordering.is_none() {
+        let next_semver =
+            Version::parse(&candidate.version).map_err(|_| UpdateError::InvalidVersion {
+                version: candidate.version.clone(),
+            })?;
+        if next_semver <= current_semver {
+            return Ok(None);
+        }
+    }
+
+    let manifest_url = if allow_loopback_http && api_base.scheme() == "http" {
+        api_url(
+            &api_base,
+            owner,
+            repo,
+            &[
+                "releases",
+                "download",
+                &candidate.tag,
+                RUNE_MANIFEST_FILENAME,
+            ],
+            None,
+        )?
+        .into()
+    } else {
+        candidate.manifest_url(repository)?.into()
+    };
+    let release_url = candidate.release_page_url(repository)?.into();
+
+    Ok(Some(DiscoveredRelease {
+        candidate,
+        manifest_url,
+        release_url,
+    }))
+}
+
+fn api_url(
+    base: &Url,
+    owner: &str,
+    repo: &str,
+    segments: &[&str],
+    query: Option<&str>,
+) -> Result<Url, UpdateError> {
+    let mut url = base.clone();
+    url.set_query(None);
+    url.set_fragment(None);
+    {
+        let mut path = url
+            .path_segments_mut()
+            .map_err(|_| UpdateError::InvalidUrl {
+                url: base.as_str().to_string(),
+                reason: "API base URL cannot accept path segments".into(),
+            })?;
+        path.clear();
+        path.push("repos");
+        path.push(owner);
+        path.push(repo);
+        for segment in segments {
+            path.push(segment);
+        }
+    }
+    url.set_query(query);
+    Ok(url)
+}
+
+async fn fetch_json(
+    client: &reqwest::Client,
+    url: Url,
+    max_bytes: usize,
+) -> Result<Option<Value>, UpdateError> {
+    let mut response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|err| UpdateError::Http {
+            reason: err.to_string(),
+        })?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(UpdateError::Http {
+            reason: format!("GitHub API request returned HTTP {}", response.status()),
+        });
+    }
+    let limit = max_bytes as u64;
+    if let Some(len) = response.content_length()
+        && len > limit
+    {
+        return Err(UpdateError::PayloadTooLarge { limit, actual: len });
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|err| UpdateError::Http {
+        reason: err.to_string(),
+    })? {
+        let next_len = bytes.len().saturating_add(chunk.len());
+        if next_len > max_bytes {
+            return Err(UpdateError::PayloadTooLarge {
+                limit,
+                actual: next_len as u64,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|err| UpdateError::InvalidManifest {
+            reason: format!("GitHub API JSON parse error: {err}"),
+        })
+}
+
+fn parse_github_release(value: &Value) -> Option<GithubRelease> {
+    let obj = value.as_object()?;
+    let tag_name = obj.get("tag_name").and_then(Value::as_str)?.trim();
+    if tag_name.is_empty() {
+        return None;
+    }
+    let draft = obj.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    let prerelease = obj
+        .get("prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let published_at = obj
+        .get("published_at")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let asset_names = obj
+        .get("assets")
+        .and_then(Value::as_array)
+        .map(|assets| {
+            assets
+                .iter()
+                .filter_map(|asset| asset.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(GithubRelease {
+        tag_name: tag_name.to_string(),
+        draft,
+        prerelease,
+        published_at,
+        asset_names,
+    })
+}

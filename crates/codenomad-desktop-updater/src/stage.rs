@@ -32,7 +32,8 @@ const MAX_REDIRECTS: usize = 5;
 
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// Returns `true` when the running executable belongs to a registered per-user installation
+/// Returns `true` when the running executable belongs to a writable installed bundle
+/// (Windows registered per-user install, macOS `.app` bundle, or Linux `APPIMAGE`)
 /// that supports silent in-place replacement (per `dev-docs/TAURI_UPDATER.md`).
 /// Unpacked archives and local build outputs return `false`.
 pub fn in_place_update_supported(current_version: &str) -> bool {
@@ -60,7 +61,42 @@ pub fn in_place_update_supported(current_version: &str) -> bool {
             .to_string_lossy()
             .eq_ignore_ascii_case(&clean_root.to_string_lossy())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = current_version;
+        let Ok(current_exe) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(app_bundle) = super::archive::macos_app_bundle_from_exe(&current_exe) else {
+            return false;
+        };
+        let Ok(bundle_meta) = fs::symlink_metadata(&app_bundle) else {
+            return false;
+        };
+        if bundle_meta.file_type().is_symlink() || !bundle_meta.file_type().is_dir() {
+            return false;
+        }
+        let Some(parent) = app_bundle.parent() else {
+            return false;
+        };
+        super::archive::directory_is_writable(parent)
+            && super::archive::directory_is_writable(&app_bundle)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = current_version;
+        let Some(raw) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) else {
+            return false;
+        };
+        let path = PathBuf::from(raw);
+        let Ok(valid) = super::archive::validate_linux_appimage_target(&path) else {
+            return false;
+        };
+        valid
+            .parent()
+            .is_some_and(super::archive::directory_is_writable)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = current_version;
         false
@@ -277,12 +313,76 @@ pub fn build_installer_args(options: &InstallLaunchOptions) -> Result<Vec<OsStri
     Ok(args)
 }
 
-/// Launches the verified staged Windows installer (`codenomad-rune-setup.exe`) detached so it
-/// can replace the installation folder and optionally relaunch Rune after the caller exits.
-pub fn launch_installer(
+/// Validated, pre-staged platform install handoff produced by [`prepare_install`] BEFORE
+/// closing the application window or stopping `codenomad-rs`.
+///
+/// Dropping a `PreparedInstall` without calling [`execute_prepared_install`] cleans up any
+/// intermediate files created during preparation (such as a pre-extracted macOS `.app` or
+/// pre-copied Linux sibling AppImage).
+#[derive(Debug)]
+pub struct PreparedInstall {
+    stage_directory: PathBuf,
+    plan: PreparedInstallPlan,
+    executed: bool,
+}
+
+#[derive(Debug)]
+enum PreparedInstallPlan {
+    #[cfg(target_os = "windows")]
+    Windows {
+        artifact_path: PathBuf,
+        args: Vec<OsString>,
+    },
+    #[cfg(target_os = "macos")]
+    Macos {
+        extract_dir: PathBuf,
+        extracted_app: PathBuf,
+        target_app: PathBuf,
+        relaunch: bool,
+    },
+    #[cfg(target_os = "linux")]
+    Linux {
+        temp_sibling: PathBuf,
+        target_appimage: PathBuf,
+        relaunch: bool,
+    },
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    Unsupported,
+}
+
+impl PreparedInstall {
+    /// Staging directory holding the verified update artifact.
+    pub fn stage_directory(&self) -> &Path {
+        &self.stage_directory
+    }
+}
+
+impl Drop for PreparedInstall {
+    fn drop(&mut self) {
+        if self.executed {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let PreparedInstallPlan::Macos { extract_dir, .. } = &self.plan {
+            let _ = fs::remove_dir_all(extract_dir);
+        }
+        #[cfg(target_os = "linux")]
+        if let PreparedInstallPlan::Linux { temp_sibling, .. } = &self.plan {
+            let _ = fs::remove_file(temp_sibling);
+        }
+    }
+}
+
+/// Validates and performs every fallible pre-shutdown install step while the application and
+/// its embedded backend are still running:
+/// - Windows: verifies the staged `.exe`, resolves `install_root`, validates installer flags.
+/// - macOS: validates `.app.tar.gz`, locates the target `.app`, extracts and verifies the bundle.
+/// - Linux: validates `.AppImage` and `APPIMAGE`, copies + fsyncs + `chmod 0o755` into a sibling
+///   temp file on the same filesystem.
+pub fn prepare_install(
     staged: &UpdateStageOutcome,
     options: &InstallLaunchOptions,
-) -> Result<(), UpdateError> {
+) -> Result<PreparedInstall, UpdateError> {
     let meta = fs::symlink_metadata(&staged.artifact_path).map_err(|err| UpdateError::Io {
         reason: format!("staged artifact is unavailable: {err}"),
     })?;
@@ -294,12 +394,6 @@ pub fn launch_installer(
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt as _;
-        use std::process::{Command, Stdio};
-
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-
         let is_exe = staged
             .artifact_path
             .extension()
@@ -323,13 +417,145 @@ pub fn launch_installer(
             });
         }
         let args = build_installer_args(&resolved)?;
+        Ok(PreparedInstall {
+            stage_directory: staged.stage_directory.clone(),
+            plan: PreparedInstallPlan::Windows {
+                artifact_path: staged.artifact_path.clone(),
+                args,
+            },
+            executed: false,
+        })
+    }
 
-        let mut command = Command::new(&staged.artifact_path);
+    #[cfg(target_os = "macos")]
+    {
+        let is_app_tar_gz = staged
+            .artifact_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".app.tar.gz"));
+        if !is_app_tar_gz {
+            return Err(UpdateError::InvalidInstallOption {
+                reason: "macOS updater artifact must have .app.tar.gz extension".into(),
+            });
+        }
+        let target_app = match options.install_root.clone() {
+            Some(explicit) => explicit,
+            None => {
+                let current_exe = std::env::current_exe().map_err(|err| UpdateError::Io {
+                    reason: format!("failed to locate current executable: {err}"),
+                })?;
+                super::archive::macos_app_bundle_from_exe(&current_exe).ok_or_else(|| {
+                    UpdateError::InvalidInstallOption {
+                        reason: "running executable is not inside a .app bundle".into(),
+                    }
+                })?
+            }
+        };
+        validate_plain_absolute_path(&target_app, "install_root")?;
+        if !target_app
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.len() > 4 && name.ends_with(".app"))
+        {
+            return Err(UpdateError::InvalidInstallOption {
+                reason: "macOS install target must be a .app bundle directory".into(),
+            });
+        }
+
+        let extract_dir = staged.stage_directory.join("extracted");
+        let extracted_app = super::archive::extract_macos_app_bundle(
+            &staged.artifact_path,
+            &extract_dir,
+            super::archive::DEFAULT_MAX_UNPACKED_BYTES,
+        )?;
+        Ok(PreparedInstall {
+            stage_directory: staged.stage_directory.clone(),
+            plan: PreparedInstallPlan::Macos {
+                extract_dir,
+                extracted_app,
+                target_app,
+                relaunch: options.relaunch_after_install,
+            },
+            executed: false,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let is_appimage = staged
+            .artifact_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("AppImage"));
+        if !is_appimage {
+            return Err(UpdateError::InvalidInstallOption {
+                reason: "Linux updater artifact must have .AppImage extension".into(),
+            });
+        }
+        let target_raw = match options.install_root.clone() {
+            Some(explicit) => explicit,
+            None => PathBuf::from(
+                std::env::var_os("APPIMAGE")
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| UpdateError::InvalidInstallOption {
+                        reason: "APPIMAGE environment variable is unset".into(),
+                    })?,
+            ),
+        };
+        let target_appimage = super::archive::validate_linux_appimage_target(&target_raw)?;
+        let temp_sibling = super::archive::stage_file_replacement_sibling(
+            &staged.artifact_path,
+            &target_appimage,
+        )?;
+        Ok(PreparedInstall {
+            stage_directory: staged.stage_directory.clone(),
+            plan: PreparedInstallPlan::Linux {
+                temp_sibling,
+                target_appimage,
+                relaunch: options.relaunch_after_install,
+            },
+            executed: false,
+        })
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = build_installer_args(options)?;
+        Err(UpdateError::UnsupportedPlatform {
+            detail: format!(
+                "installer handoff is not supported on {}",
+                std::env::consts::OS
+            ),
+        })
+    }
+}
+
+/// Executes the minimal post-shutdown install handoff prepared by [`prepare_install`].
+///
+/// On macOS and Linux, removes `stage_directory` once the replacement completes.
+/// On Windows, keeps `stage_directory` alive for the detached `codenomad-rune-setup.exe`.
+pub fn execute_prepared_install(mut prepared: PreparedInstall) -> Result<(), UpdateError> {
+    prepared.executed = true;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        use std::process::{Command, Stdio};
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        let PreparedInstallPlan::Windows {
+            artifact_path,
+            args,
+        } = &prepared.plan;
+
+        let mut command = Command::new(artifact_path);
         // Run from the staging folder so the detached installer never inherits an open
         // directory handle on `install_root`, which would block atomic folder swap on Windows.
         command
-            .current_dir(&staged.stage_directory)
-            .args(&args)
+            .current_dir(&prepared.stage_directory)
+            .args(args)
             .env_remove("__COMPAT_LAYER")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -342,19 +568,93 @@ pub fn launch_installer(
         Ok(())
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = build_installer_args(options)?;
+        use std::process::{Command, Stdio};
+
+        let PreparedInstallPlan::Macos {
+            extracted_app,
+            target_app,
+            relaunch,
+            ..
+        } = &prepared.plan;
+
+        let swap = super::archive::swap_directory_atomically(extracted_app, target_app);
+        let _ = fs::remove_dir_all(&prepared.stage_directory);
+        swap?;
+
+        if *relaunch {
+            Command::new("/usr/bin/open")
+                .arg("-n")
+                .arg(target_app)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| UpdateError::Io {
+                    reason: format!("failed to relaunch updated macOS bundle: {err}"),
+                })?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::{Command, Stdio};
+
+        let PreparedInstallPlan::Linux {
+            temp_sibling,
+            target_appimage,
+            relaunch,
+        } = &prepared.plan;
+
+        let commit = super::archive::commit_file_replacement(temp_sibling, target_appimage);
+        let _ = fs::remove_dir_all(&prepared.stage_directory);
+        commit?;
+
+        if *relaunch {
+            let mut command = Command::new(target_appimage);
+            if let Some(parent) = target_appimage.parent() {
+                command.current_dir(parent);
+            }
+            command
+                .env_remove("APPIMAGE")
+                .env_remove("APPDIR")
+                .env_remove("ARGV0")
+                .env_remove("OWD")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| UpdateError::Io {
+                    reason: format!("failed to relaunch updated AppImage: {err}"),
+                })?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let PreparedInstallPlan::Unsupported = &prepared.plan;
         Err(UpdateError::UnsupportedPlatform {
             detail: format!(
-                "installer handoff is not yet implemented on {}",
+                "installer handoff is not supported on {}",
                 std::env::consts::OS
             ),
         })
     }
 }
 
-fn build_http_client(
+/// Launches the verified staged installer or performs the atomic macOS/Linux bundle swap.
+pub fn launch_installer(
+    staged: &UpdateStageOutcome,
+    options: &InstallLaunchOptions,
+) -> Result<(), UpdateError> {
+    let prepared = prepare_install(staged, options)?;
+    execute_prepared_install(prepared)
+}
+
+pub(crate) fn build_http_client(
     allow_loopback_http: bool,
     current_version: &str,
 ) -> Result<reqwest::Client, UpdateError> {
@@ -379,7 +679,7 @@ fn build_http_client(
         })
 }
 
-fn validate_plain_absolute_path(path: &Path, field: &str) -> Result<(), UpdateError> {
+pub(crate) fn validate_plain_absolute_path(path: &Path, field: &str) -> Result<(), UpdateError> {
     if !path.is_absolute() {
         return Err(UpdateError::InvalidInstallOption {
             reason: format!("{field} must be an absolute path"),
