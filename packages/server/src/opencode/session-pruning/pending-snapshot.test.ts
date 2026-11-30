@@ -39,9 +39,11 @@ test("bounded existing-only queues preserve global forms, exact provenance, nume
     const map = yield* LayerMap.make((ref: Location.Ref) => { builds++; return Layer.fresh(good(ref)) }, { idleTimeToLive: "1 hour" })
     yield* map.contextEffect(loaded)
     yield* map.contextEffect(explicit)
+    const inventory = { keys: Effect.map(RcMap.keys(map.rcMap), (keys) => Array.from(keys)), contextEffectOption: map.contextEffectOption }
     const cold = Array.from({ length: 100 }, (_, n) => ref(`cold-${n}`))
     for (const batch of [cold.slice(0, 60), cold.slice(60)]) {
       const output = yield* read(map, input(loaded, ...batch))
+      assert.deepEqual(yield* read(inventory, input(loaded, ...batch)), output)
       assert.deepEqual(output, { originDirectory: origin.directory, data: [
         { directory: loaded.directory, status: "complete", locations: [loaded, explicit].map((location) => ({
           location: { directory: location.directory, ...(location.workspaceID ? { workspaceID: location.workspaceID } : {}) },
@@ -69,6 +71,7 @@ test("context, graph, shape, encoding, limits and timeout failures remain non-au
     const loaded = ref("loaded")
     yield* fails(readPendingSnapshot(input(loaded)))
     yield* fails(read({}, input(loaded)))
+    yield* fails(read({ keys: Effect.succeed(["changed-key-format"]), contextEffectOption: () => Effect.succeed(undefined) }, input(loaded)))
     const unknown = yield* LayerMap.make(() => good(loaded), { idleTimeToLive: "1 hour" })
     yield* unknown.contextEffect("changed-key-format")
     yield* fails(read(unknown, input(loaded)))
@@ -252,10 +255,8 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   const presenceRpcs = ["codenomad.session-pruning", "codenomad.pending-requests", "codenomad.plugin-versions"]
   await tick(() => entries.length === presenceRpcs.length && completedWrites.has(`${a}.ready`))
   assert.deepEqual(entries.map(entry => entry.id), presenceRpcs)
-  assert.deepEqual(entries[0].methods, [
-    "assetRead", "assets", "history", "historyRanked", "imageRead", "imageReference", "images", "imagesConversation",
-    "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "sessionAttachment", "window", "windowUserFilesV1",
-  ])
+  assert.deepEqual(entries[0].methods, ["assetRead", "assets", "history", "historyRanked", "imageRead", "imageReference", "images", "imagesConversation",
+    "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "sessionAttachment", "window", "windowUserFilesV1"])
   assert.deepEqual(entries[1].methods, ["snapshot"])
   assert.deepEqual(entries[2].methods, ["list"])
   assert.equal(tools.length, 1)
