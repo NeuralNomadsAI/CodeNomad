@@ -76,6 +76,16 @@ pub(crate) fn model_favorites_only(s: &crate::State) -> bool {
     s.settings.shared.borrow().model_favorites_only()
 }
 
+pub(crate) fn is_model_visible(s: &crate::State, provider_id: &str, model_id: &str) -> bool {
+    let preferences = s.settings.shared.borrow();
+    !preferences
+        .saved(codenomad_client::settings::Owner::Config)
+        .and_then(|doc| {
+            doc["settings"]["modelVisibility"][provider_id]["hiddenModelIds"].as_array()
+        })
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(model_id)))
+}
+
 pub(crate) fn set_model_favorites_only(s: &mut crate::State, enabled: bool) {
     s.settings
         .shared

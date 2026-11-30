@@ -278,6 +278,167 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
 }
 
 #[test]
+fn model_selection_survives_running_turn_events_and_the_idle_session_refresh() {
+    use super::{Handle, Job, Result, Ui, bounded};
+    use crate::transport::Event;
+    use codenomad_client::transport::AgentLane;
+    let (jobs, requests) = bounded(1);
+    let (stop, _) = bounded(1);
+    let (out, results) = bounded(1);
+    let (events, incoming) = bounded(3);
+    let model = json!({"id":"next","providerID":"fixture"});
+    let previous = json!({"id":"previous","providerID":"fixture"});
+    let snapshot = |current: &serde_json::Value, running| agent_api::Snapshot {
+        models: None,
+        current: Some(current.clone()),
+        agent: None,
+        directory: None,
+        session_known: true,
+        running,
+        root_directory: None,
+        usage: None,
+        permissions: None,
+        forms: None,
+    };
+    let mut ui = Ui::new(Handle::test(jobs, stop, results));
+    assert!(matches!(requests.try_recv(), Ok(Job::Read(true, 0))));
+    ui.fixture_ready();
+    ui.current = Some(previous.clone());
+    ui.models.push(agent_api::Model {
+        reference: model.clone(),
+        label: "Next".into(),
+        included: false,
+        limit: None,
+    });
+    ui.running = true;
+    let mut s = crate::init();
+    s.phase = crate::Phase::Streaming;
+    s.incoming = Some(incoming);
+    crate::settings::fixture_state(&mut s, json!({}));
+    let result = ui.pick_model(model.clone()).expect("model pick");
+    crate::composer::recall::remember_model_pick(&mut s, "fixture", "next", None, result);
+    assert!(ui.blocks_prompt(false));
+    let Ok(Job::PickModel(reference, 0, rejected)) = requests.try_recv() else {
+        panic!("model pick must dispatch");
+    };
+    assert_eq!(reference, model);
+    s.agent = Some(ui);
+
+    events
+        .try_send(Event::AgentControl(AgentLane::Session))
+        .unwrap();
+    crate::poll_chat(&mut s, 8);
+    assert!(requests.try_recv().is_err());
+    assert!(crate::settings::recent_models(&s).is_empty());
+
+    rejected.try_send(false).unwrap();
+    assert!(
+        out.try_send(Result::Act(false, snapshot(&previous, true), None, 0))
+            .is_ok()
+    );
+    crate::poll_chat(&mut s, 8);
+    crate::composer::recall::remember_confirmed_model_picks(&mut s);
+    assert_eq!(s.agent.as_ref().unwrap().current.as_ref(), Some(&previous));
+    assert!(crate::settings::recent_models(&s).is_empty());
+    assert!(matches!(requests.try_recv(), Ok(Job::Read(false, 0))));
+    assert!(
+        out.try_send(Result::Session(snapshot(&previous, true), None, false, 0))
+            .is_ok()
+    );
+    crate::poll_chat(&mut s, 8);
+    assert!(!s.agent.as_ref().unwrap().blocks_prompt(false));
+    let result = s.agent.as_mut().unwrap().pick_model(model.clone()).unwrap();
+    crate::composer::recall::remember_model_pick(&mut s, "fixture", "next", None, result);
+    let Ok(Job::PickModel(_, 0, accepted)) = requests.try_recv() else {
+        panic!("model pick must dispatch");
+    };
+    events
+        .try_send(Event::ObservedRunning {
+            running: false,
+            version: 1,
+        })
+        .unwrap();
+    crate::poll_chat(&mut s, 8);
+    s.agent.as_mut().unwrap().refresh_usage_model(1);
+    accepted.try_send(true).unwrap();
+    assert!(
+        out.try_send(Result::Act(true, snapshot(&model, true), None, 0))
+            .is_ok()
+    );
+    crate::poll_chat(&mut s, 8);
+    crate::composer::recall::remember_confirmed_model_picks(&mut s);
+    assert!(!s.agent.as_ref().unwrap().running);
+    assert!(s.agent.as_ref().unwrap().blocks_prompt(false));
+    assert!(crate::settings::recent_models(&s).is_empty());
+    assert!(matches!(requests.try_recv(), Ok(Job::Read(false, 1))));
+    assert!(
+        out.try_send(Result::Session(snapshot(&model, false), None, false, 1))
+            .is_ok()
+    );
+    crate::poll_chat(&mut s, 8);
+    crate::composer::recall::remember_confirmed_model_picks(&mut s);
+    let agent = s.agent.as_ref().unwrap();
+    assert!(s.phase == crate::Phase::Ready);
+    assert!(!agent.running);
+    assert_eq!(agent.current.as_ref(), Some(&model));
+    assert!(!agent.blocks_prompt(false));
+    assert_eq!(
+        crate::settings::recent_models(&s),
+        [("fixture".into(), "next".into())]
+    );
+}
+
+#[test]
+fn confirmed_model_pick_updates_preferences_after_replacing_session_controls() {
+    let (handle, jobs, _keep) = super::Handle::test_with_jobs();
+    let mut previous_session = super::Ui::new(handle);
+    assert!(matches!(jobs.try_recv(), Ok(super::Job::Read(..))));
+    previous_session.fixture_ready();
+    let model = json!({"id":"next","providerID":"fixture"});
+    previous_session.models.push(agent_api::Model {
+        reference: model.clone(),
+        label: "Next".into(),
+        included: false,
+        limit: None,
+    });
+    let mut s = crate::init();
+    let result = previous_session.pick_model(model).unwrap();
+    crate::composer::recall::remember_model_pick(
+        &mut s,
+        "fixture",
+        "next",
+        Some("build".into()),
+        result,
+    );
+    let Ok(super::Job::PickModel(_, _, receipt)) = jobs.try_recv() else {
+        panic!("model pick must dispatch");
+    };
+    drop(previous_session);
+    s.renew_scope();
+    let (new_handle, new_jobs, _keep) = super::Handle::test_with_jobs();
+    let mut reopened = super::Ui::new(new_handle);
+    assert!(matches!(new_jobs.try_recv(), Ok(super::Job::Read(..))));
+    reopened.fixture_ready();
+    s.agent = Some(reopened);
+    crate::composer::recall::remember_confirmed_model_picks(&mut s);
+    assert!(s.agent.as_ref().unwrap().blocks_prompt(false));
+
+    receipt.try_send(true).unwrap();
+    crate::composer::recall::remember_confirmed_model_picks(&mut s);
+    assert!(matches!(
+        new_jobs.try_recv(),
+        Ok(super::Job::Read(false, 0))
+    ));
+    assert!(s.agent.as_ref().unwrap().blocks_prompt(false));
+    s.agent.as_mut().unwrap().fixture_ready();
+    crate::composer::recall::remember_confirmed_model_picks(&mut s);
+    assert_eq!(
+        crate::composer::recall::agent_model_selection(&s, "build"),
+        Some(("fixture".into(), "next".into()))
+    );
+}
+
+#[test]
 fn notification_qualification_is_order_independent_and_never_replays_cached_requests() {
     use crate::shell::notifications::Category;
     let session_snap = || agent_api::Snapshot {
