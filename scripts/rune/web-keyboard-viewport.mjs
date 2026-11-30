@@ -17,7 +17,7 @@ export async function keyboardViewport(page, m, {kind, prefix, heading, headerHe
   const send = button('promptInput.overlay.send')
   const actionKeys = kind === 'permission'
     ? ['rune.allow_once', 'rune.allow_always', 'rune.reject']
-    : ['rune.answer', 'rune.cancel_question']
+    : ['formRequest.submit', 'formRequest.cancel']
   const primary = button(actionKeys.at(-1))
   const title = mirror.getByRole('heading', {name: heading, exact: true})
   const newTab = button('instanceTabs.new.ariaLabel')
