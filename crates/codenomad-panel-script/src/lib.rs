@@ -7,7 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use rune_luau::mlua::FromLua;
 use rune_luau::{HostNode, ScriptOptions};
 pub use rune_luau::{Completer, Data, Script, Sources};
-use rune_theme_codenomad::{document_reader, layout, panel_script};
+use rune_theme_codenomad::{layout, panel_script};
 
 /// One capability of the application, by the name a manifest's `permissions` gives it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,6 +100,9 @@ fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
 /// manifest holds the method's permission; a `Completer` dropped unfinished answers `nil`.
 pub trait Services {
     fn call(&self, method: Method, input: Data, done: Completer);
+    /// `codenomad.formatTime(ms, style)` for every panel: a time in the user's language, as a
+    /// `"date"`, a `"time"` or both (`"medium"`).
+    fn format_time(&self, ms: i64, style: &str) -> String;
     /// `session.images.read`: one image of the displayed conversation for `ui.image`, once
     /// the application holds it.
     fn image(&self, target: &Data, thumbnail: bool) -> Option<rune::Image>;
@@ -128,6 +131,7 @@ impl Panel {
     ) -> Self {
         let context = Rc::new(RefCell::new(context));
         let (read, held) = (context.clone(), permissions.to_vec());
+        let format = services.clone();
         let mut options = ScriptOptions::new().palette(Rc::new(panel_script::color)).node(
             HostNode::new("button", |args| {
                 let label = args.content().or(args.string("label")).unwrap_or_default().to_owned();
@@ -140,17 +144,44 @@ impl Panel {
             })
             .props(|name| matches!(name, "label" | "onPress")),
         );
+        options = options.node(
+            HostNode::new("choice", |args| {
+                let listed = match args.data("options") {
+                    Some(Data::List(items)) => items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect(),
+                    _ => Vec::new(),
+                };
+                let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+                let selected = args.number("selected").filter(|n| *n >= 1.0).map(|n| n as usize - 1);
+                let press = args.press_later("onChange");
+                Ok(panel_script::choice::<S>(args.string("label").unwrap_or_default(), &listed, selected, move |s, index, tx| {
+                    if let Some(press) = &press {
+                        press.run(s, tx, vec![("index", Data::Integer(index as i64 + 1))]);
+                    }
+                }))
+            })
+            .props(|name| matches!(name, "label" | "options" | "selected" | "onChange")),
+        );
         if held.contains(&Permission::SessionImagesRead) {
             let lend = services.clone();
             options = options.node(
                 HostNode::new("image", move |args| {
                     let target = args.data("target").unwrap_or_default();
-                    Ok(match lend.image(&target, args.flag("thumbnail")) {
-                        Some(image) => document_reader::image(&image, args.string("label").unwrap_or_default()),
-                        None => rune::col().children(std::mem::take(&mut args.children)),
+                    let image = lend.image(&target, args.flag("thumbnail"));
+                    let Some((image, [width, height])) = image.and_then(|image| image.size().map(|size| (image, size))) else {
+                        return Ok(rune::col().children(std::mem::take(&mut args.children)));
+                    };
+                    let picture = rune::el()
+                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                        .role("img")
+                        .label(args.string("label").unwrap_or_default());
+                    let ratio = width as f32 / height.max(1) as f32;
+                    Ok(match args.number("size") {
+                        Some(side) => picture.w(side as f32).h(side as f32),
+                        None if args.flag("contain") => picture.w_full().aspect_fit(ratio),
+                        None => picture.w_full().aspect_ratio(ratio),
                     })
                 })
-                .props(|name| matches!(name, "target" | "thumbnail" | "label")),
+                .props(|name| matches!(name, "target" | "thumbnail" | "label" | "size" | "contain")),
             );
         }
         let options = options.setup(move |host| {
@@ -159,6 +190,11 @@ impl Panel {
             let read = read.clone();
             module.set("context", lua.create_function(move |_, ()| Ok(read.borrow().data()))?)?;
             module.set("contextChanged", host.signal(CONTEXT_CHANGED)?)?;
+            let format = format.clone();
+            let format_time = lua.create_function(move |_, (time, style): (f64, Option<String>)| {
+                Ok(format.format_time(time as i64, style.as_deref().unwrap_or("medium")))
+            })?;
+            module.set("formatTime", format_time)?;
             for (permission, table, function, method) in METHODS {
                 if !held.contains(&permission) {
                     continue;
@@ -225,6 +261,9 @@ mod tests {
         }
         fn image(&self, _: &Data, _: bool) -> Option<rune::Image> {
             None
+        }
+        fn format_time(&self, ms: i64, _: &str) -> String {
+            ms.to_string()
         }
     }
 

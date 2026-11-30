@@ -10,3 +10,7 @@ description = "Right-panel extensions written in Luau: the manifest, the permiss
 rune = { workspace = true }
 rune-luau = { git = "https://github.com/anomalyco/rune", rev = "9d01cca8194c3d052bb04d4c7ef629382870223d", default-features = false }
 rune-theme-codenomad = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+rune-luau = { git = "https://github.com/anomalyco/rune", rev = "9d01cca8194c3d052bb04d4c7ef629382870223d", default-features = false, features = ["watch"] }
