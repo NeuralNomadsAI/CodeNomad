@@ -62,6 +62,18 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
         let Some(event) = event else { break };
         match event {
             Event::SessionDeleted => session_deleted = true,
+            Event::Workspace(
+                event @ (codenomad_client::transport::WorkspaceEvent::PluginsChanged { .. }
+                | codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {
+                    ..
+                }
+                | codenomad_client::transport::WorkspaceEvent::IntegrationCatalogChanged {
+                    ..
+                }
+                | codenomad_client::transport::WorkspaceEvent::ServicesConfigChanged {
+                    ..
+                }),
+            ) => s.status_services.event(&event),
             Event::InboxDelta(delta) => match &delta {
                 codenomad_client::inbox::InboxDelta::Upsert(item) => {
                     composer::confirm_unconfirmed_id(s, &item.id);
@@ -279,6 +291,16 @@ fn drain_chat(
                 ..
             }) => {
                 s.status_services.invalidate_plugins(directory.as_deref());
+            }
+            Event::Workspace(
+                event @ (codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {
+                    ..
+                }
+                | codenomad_client::transport::WorkspaceEvent::IntegrationCatalogChanged {
+                    ..
+                }),
+            ) => {
+                s.status_services.event(&event);
             }
             Event::Workspace(codenomad_client::transport::WorkspaceEvent::McpStatusChanged {
                 ..

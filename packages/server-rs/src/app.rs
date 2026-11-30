@@ -38,7 +38,7 @@ pub struct App {
     pub native: Native,
     pub binary: PathBuf,
     pub inner: Lock<Inventory>,
-    pub events: events::Hub,
+    pub events: Arc<events::Hub>,
     pub extension_jobs: Arc<Semaphore>,
     pub devices: Option<Lock<auth::devices::Devices>>,
     pub remote_control: crate::remote_control::Manager,
@@ -125,8 +125,11 @@ impl App {
     ) -> Self {
         let mission_bridge = missions::run::new_token();
         let remote_control = crate::remote_control::Manager::new(&data);
-        let integration_catalog =
-            crate::plugin_controls::catalog::CatalogSource::new(Some(data.join("integrations-catalog.json")));
+        let events = Arc::new(events::Hub::default());
+        let integration_catalog = crate::plugin_controls::catalog::CatalogSource::new(
+            Some(data.join("integrations-catalog.json")),
+            Arc::downgrade(&events),
+        );
         let scope = if unrestricted { PathBuf::new() } else { root.clone() };
         native.attach_settings(settings.location.config.clone());
         let temporary_workspaces = crate::temporary_workspaces::TemporaryFolderRegistry::open(
@@ -161,7 +164,7 @@ impl App {
             native,
             binary,
             inner: Default::default(),
-            events: Default::default(),
+            events,
             extension_jobs: Arc::new(Semaphore::new(2)),
             devices,
             remote_control,

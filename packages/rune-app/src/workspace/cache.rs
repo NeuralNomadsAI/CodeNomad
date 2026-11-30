@@ -135,6 +135,13 @@ impl Cache {
         }
         if matches!(
             event,
+            codenomad_client::transport::WorkspaceEvent::IntegrationCatalogChanged { .. }
+        ) {
+            self.status_services.event(event);
+            return true;
+        }
+        if matches!(
+            event,
             codenomad_client::transport::WorkspaceEvent::UiPreferencesChanged
         ) {
             if let Some(git) = &mut self.git.owner {

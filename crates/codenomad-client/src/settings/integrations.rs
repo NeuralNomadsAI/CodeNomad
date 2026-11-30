@@ -330,11 +330,33 @@ pub async fn load(
     workspace: &str,
     directory: &str,
 ) -> IntegrationResult<IntegrationsSnapshot> {
+    load_catalog(backend, workspace, directory, false).await
+}
+
+pub async fn load_display(
+    backend: &Backend,
+    workspace: &str,
+    directory: &str,
+) -> IntegrationResult<IntegrationsSnapshot> {
+    load_catalog(backend, workspace, directory, true).await
+}
+
+async fn load_catalog(
+    backend: &Backend,
+    workspace: &str,
+    directory: &str,
+    reuse_catalog: bool,
+) -> IntegrationResult<IntegrationsSnapshot> {
     if !valid_id(workspace) || !valid_directory(directory) {
         return Err(IntegrationError::Failed);
     }
     let url = format!("{}api/workspaces/{workspace}/integrations", backend.base);
-    let response = send_get(backend, &url, &[("directory", directory)]).await?;
+    let query = &[("directory", directory)];
+    let mut request = get_request(backend, &url, query);
+    if reuse_catalog {
+        request = request.header("prefer", "codenomad-cached-catalog");
+    }
+    let response = request.send().await.map_err(|_| IntegrationError::Failed)?;
     let value = parse_ok_json(response).await?;
     parse_snapshot(&value, directory)
 }
@@ -531,6 +553,13 @@ async fn send_get(
     url: &str,
     query: &[(&str, &str)],
 ) -> IntegrationResult<reqwest::Response> {
+    get_request(backend, url, query)
+        .send()
+        .await
+        .map_err(|_| IntegrationError::Failed)
+}
+
+fn get_request(backend: &Backend, url: &str, query: &[(&str, &str)]) -> reqwest::RequestBuilder {
     let request = backend
         .client
         .get(url)
@@ -538,7 +567,7 @@ async fn send_get(
         .header(reqwest::header::CACHE_CONTROL, "no-store");
     #[cfg(target_arch = "wasm32")]
     let request = request.fetch_cache_no_store();
-    request.send().await.map_err(|_| IntegrationError::Failed)
+    request
 }
 
 #[cfg(not(target_arch = "wasm32"))]
