@@ -751,6 +751,18 @@ fn desktop_launch_builds_standard_and_named_profiles_and_sanitizes_env() {
     assert_eq!(def.profile, "stable");
     assert_eq!(def.state_directory().unwrap(), default_state);
 
+    for (channel, key) in [("default", "default"), (" /Équipe ", "-quipe")] {
+        let mut alias = inherited.clone();
+        alias.insert("CODENOMAD_UPDATE_CHANNEL".into(), channel.into());
+        let config = LaunchConfig::desktop_with_env(sibling.clone(), &install_dir, &alias).unwrap();
+        assert_eq!(config.profile, key);
+        assert_ne!(config.state_directory().unwrap(), default_state);
+        let command = config.command("desktop-cookie").unwrap();
+        assert!(command.get_envs().any(|(name, value)| {
+            name == "CODENOMAD_UPDATE_CHANNEL" && value.is_some_and(|value| value == key)
+        }));
+    }
+
     // 4. Custom CLI_CONFIG normalizes legacy .json to config.yaml and scopes state dir.
     let mut custom_cfg = inherited.clone();
     custom_cfg.insert("CLI_CONFIG".into(), "~/custom/config.json".into());

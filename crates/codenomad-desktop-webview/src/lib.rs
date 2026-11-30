@@ -22,8 +22,8 @@ pub use policy::{
 pub use storage::{
     DEFAULT_PROFILE_KEY, DEFAULT_PROFILE_NAME, ProfileScope, ResolvedStorage, StorageIdentity,
     TAURI_STABLE_IDENTIFIER, legacy_channel_key, normalize_config_identity,
-    normalize_config_identity_for_platform, parse_profile_name, profile_scope,
-    resolve_current_storage, resolve_profile_key, resolve_storage_for_platform,
+    normalize_config_identity_for_platform, parse_profile_name, profile_choice_key, profile_scope,
+    resolve_explicit_profile_key, resolve_storage, resolve_storage_for_platform,
 };
 
 #[cfg(target_os = "windows")]

@@ -115,7 +115,21 @@ pub(crate) struct RelaunchPlan {
 impl RelaunchPlan {
     pub(crate) fn spawn(&self) -> Result<(), String> {
         let payload = self.restart.to_json().to_string();
-        Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        #[cfg(not(target_os = "android"))]
+        if let Ok(profile) = crate::platform::data_profiles::active() {
+            use crate::platform::data_profiles::AUTOMATION_PROFILE;
+            command.env("CLI_CONFIG", &profile.config_file);
+            match profile.automation_key() {
+                Some(key) => {
+                    command.env(AUTOMATION_PROFILE, key);
+                }
+                None => {
+                    command.env_remove(AUTOMATION_PROFILE);
+                }
+            }
+        }
+        command
             .arg(RELAUNCH_MARKER)
             .env(RELAUNCH_ENV, payload)
             .stdin(Stdio::null())

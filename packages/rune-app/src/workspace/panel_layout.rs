@@ -377,11 +377,16 @@ pub(crate) fn read_solid_layout_value(key: &str) -> Option<(SystemTime, Value)> 
     if !allow_solid_seed() {
         return None;
     }
-    let profile = crate::platform::setting("CODENOMAD_PROFILE");
+    let profile = crate::platform::data_profiles::active().ok()?;
+    if let Some(path) = profile.scoped_client_state()
+        && let Some(value) = read_layout_value_from_file(&path, key)
+    {
+        return Some(value);
+    }
     let scopes_root = solid_scopes_root();
     let default_paths = default_solid_client_state_paths();
     read_solid_layout_value_from(
-        profile.as_deref(),
+        Some(&profile.key),
         scopes_root.as_deref(),
         &default_paths,
         key,
@@ -393,8 +398,8 @@ fn allow_solid_seed() -> bool {
     if cfg!(test) {
         return false;
     }
-    !crate::platform::setting("CODENOMAD_PROFILE")
-        .is_some_and(|p| p.starts_with("trial-") || p.starts_with("compare-"))
+    crate::platform::data_profiles::active()
+        .is_ok_and(|p| !p.key.starts_with("trial-") && !p.key.starts_with("compare-"))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

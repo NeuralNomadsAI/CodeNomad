@@ -264,7 +264,7 @@ fn is_absolute_lexical(raw: &str) -> bool {
 }
 
 /// Normalizes `CLI_CONFIG` using the same directory/`config.json` -> `config.yaml` and default-path
-/// collapse rules as `host::config::resolve_desktop_config_path`, returning `None` when a relative
+/// collapse rules as the desktop config identity, returning `None` when a relative
 /// or tilde path cannot be anchored lexically.
 #[cfg(any(not(target_os = "android"), test))]
 fn normalize_cli_config(raw: &str, cwd: Option<&str>, home: Option<&str>) -> Option<String> {
@@ -326,6 +326,7 @@ struct ScopeInputs<'a> {
     disabled: bool,
     direct_scoped: bool,
     profile: Option<&'a str>,
+    desktop_profile: Option<(&'a str, &'a str)>,
     update_channel: Option<&'a str>,
     cli_config: Option<&'a str>,
     home: Option<&'a str>,
@@ -369,21 +370,26 @@ fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
                 None
             }
         });
-    let profile_key = match raw_profile {
-        Some(raw) => {
-            let valid = crate::host::profile_name(raw).ok()?;
-            if matches!(valid.as_str(), "default" | "stable") {
-                String::from("default")
-            } else {
-                valid
+    let profile_key = if let Some((key, _)) = input.desktop_profile {
+        key.to_owned()
+    } else {
+        match raw_profile {
+            Some(raw) => {
+                let valid = crate::host::profile_name(raw).ok()?;
+                if matches!(valid.as_str(), "default" | "stable") {
+                    String::from("default")
+                } else {
+                    valid
+                }
             }
+            None => String::from("default"),
         }
-        None => String::from("default"),
     };
     let config_key = if root_key.is_empty() {
-        match input.cli_config {
-            Some(raw) => normalize_cli_config(raw, input.cwd, input.home)?,
-            None => String::new(),
+        match (input.desktop_profile, input.cli_config) {
+            (Some((_, config)), _) => config.to_owned(),
+            (None, Some(raw)) => normalize_cli_config(raw, input.cwd, input.home)?,
+            (None, None) => String::new(),
         }
     } else {
         String::new()
@@ -419,6 +425,15 @@ fn current_scope_id(allow_new_window: bool) -> Option<String> {
     let update_channel = super::setting("CODENOMAD_UPDATE_CHANNEL");
     let cli_config = super::setting("CLI_CONFIG");
     let host_root = super::setting("RUNE_HOST_ROOT");
+    let desktop_profile = if host_root
+        .as_deref()
+        .is_none_or(|root| root.trim().is_empty())
+    {
+        let active = super::data_profiles::active().ok()?;
+        Some((active.key.as_str(), active.config_identity()))
+    } else {
+        None
+    };
     let state_dir = super::setting("RUNE_STATE_DIR");
     let backend = super::setting("RUNE_BACKEND");
     let home = super::setting("USERPROFILE")
@@ -438,6 +453,7 @@ fn current_scope_id(allow_new_window: bool) -> Option<String> {
         disabled,
         direct_scoped,
         profile: profile.as_deref(),
+        desktop_profile,
         update_channel: update_channel.as_deref(),
         cli_config: cli_config.as_deref(),
         home: home.as_deref(),
