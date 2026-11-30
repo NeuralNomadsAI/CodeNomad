@@ -454,23 +454,28 @@ fn extension_rows(s: &State, rows: &mut Vec<El>) {
     if !host.section_open {
         return;
     }
-    let mut listed = host.installed().to_vec();
-    if let Catalogue::Listed(catalogue) = &host.catalogue {
-        for package in catalogue {
-            if !listed.iter().any(|row| row.id == package.id) {
-                listed.push(package.clone());
-            }
-        }
-    }
-    for package in listed {
+    let installed = host.installed();
+    let catalogue: &[_] = match &host.catalogue {
+        Catalogue::Listed(catalogue) => catalogue,
+        _ => &[],
+    };
+    let offered = catalogue
+        .iter()
+        .filter(|package| !installed.iter().any(|row| row.id == package.id));
+    for package in installed.iter().chain(offered).cloned() {
         let scope = s.input_scope.clone();
         let label = format!("{} {}", package.name, package.version);
         let key = format!("customize-extension-{}", package.id);
-        let enabled = package.enabled;
+        // The catalogue's other version of an installed package, offered on its own row.
+        let newer = catalogue
+            .iter()
+            .find(|listed| listed.id == package.id && listed.digest != package.digest)
+            .filter(|_| installed.iter().any(|row| row.id == package.id))
+            .cloned();
         rows.push(status_panel::customization_item_row(
             key,
             &label,
-            enabled,
+            package.enabled,
             host.busy(),
             true,
             move |s: &mut State, tx| {
@@ -482,9 +487,26 @@ fn extension_rows(s: &State, rows: &mut Vec<El>) {
             },
             None,
         ));
+        if let Some(newer) = newer {
+            let scope = s.input_scope.clone();
+            rows.push(status_panel::customization_item_row(
+                format!("customize-extension-replace-{}", newer.id),
+                &format!("{} {}", t("panelExtensions.catalog.replace"), newer.version),
+                false,
+                host.busy(),
+                true,
+                move |s: &mut State, tx| {
+                    if s.current_scope(&scope) {
+                        let wake = s.wake.clone();
+                        s.panel_scripts.replace(&newer, &wake);
+                        tx.instant();
+                    }
+                },
+                None,
+            ));
+        }
     }
 }
-
 fn read_string_array(value: Option<&serde_json::Value>) -> Vec<String> {
     value
         .and_then(serde_json::Value::as_array)

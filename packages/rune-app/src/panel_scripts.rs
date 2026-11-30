@@ -61,17 +61,6 @@ fn name(method: Method) -> &'static str {
 
 impl Services for Lent {
     fn call(&self, method: Method, input: Data, done: Completer) {
-        if method == Method::ComposerPrefill {
-            // Only the text is written for now: image references stay as their markers.
-            let text = input.get("text").as_str().unwrap_or_default().to_owned();
-            self.shared
-                .requests
-                .lock()
-                .unwrap()
-                .push(Request::Prefill(text, done));
-            (self.wake)();
-            return;
-        }
         let (backend, id, digest, shared) = (
             self.backend.clone(),
             self.id.clone(),
@@ -79,6 +68,55 @@ impl Services for Lent {
             self.shared.clone(),
         );
         let (session, wake) = (self.session.borrow().clone(), self.wake.clone());
+        if method == Method::ComposerPrefill {
+            let text = input.get("text").as_str().unwrap_or_default().to_owned();
+            let refs = input.get("refs").to_json();
+            let cited = refs.as_array().map_or(0, Vec::len);
+            if cited == 0 {
+                shared
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .push(Request::Prefill(text, done));
+                wake();
+                return;
+            }
+            // A cited image is written as its path in the project, quoted as code.
+            platform::spawn(async move {
+                let answer = backend
+                    .call_panel_script(
+                        &id,
+                        &digest,
+                        "composer.references",
+                        session.as_deref(),
+                        refs,
+                    )
+                    .await
+                    .ok();
+                let paths: Vec<&str> = answer
+                    .as_ref()
+                    .and_then(|answer| answer["paths"].as_array())
+                    .map(|paths| paths.iter().filter_map(serde_json::Value::as_str).collect())
+                    .unwrap_or_default();
+                if paths.len() != cited || paths.iter().any(|path| path.contains(['`', '\r', '\n']))
+                {
+                    done.complete("invalid");
+                } else {
+                    let mut text = text;
+                    for (index, path) in paths.iter().enumerate() {
+                        text =
+                            text.replace(&format!("{{{{{}}}}}", index + 1), &format!("`{path}`"));
+                    }
+                    shared
+                        .requests
+                        .lock()
+                        .unwrap()
+                        .push(Request::Prefill(text, done));
+                }
+                wake();
+            });
+            return;
+        }
         let shows = matches!(
             method,
             Method::ConversationOpen | Method::ConversationStartNew
@@ -350,6 +388,25 @@ impl Host {
         self.changing = Some(receive);
     }
 
+    /// Installs the catalogue's version of an installed package in its place; it stays enabled
+    /// or disabled as it was.
+    pub(crate) fn replace(&mut self, package: &Package, wake: &codenomad_client::Wake) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.changing.is_some() {
+            return;
+        }
+        let ((send, receive), wake, wanted) = (bounded(1), wake.clone(), package.clone());
+        platform::spawn(async move {
+            let _ = backend
+                .install_panel_script(&wanted.id, &wanted.digest)
+                .await;
+            let _ = send.send(()).await;
+            wake();
+        });
+        self.changing = Some(receive);
+    }
     fn start(
         &mut self,
         package: &Package,

@@ -208,7 +208,8 @@ fn store(app: &App, mut record: Record) -> Result<Value, Failure> {
         if data[position].digest == record.digest {
             return Ok(json!({"installed":true}));
         }
-        record.enabled = data.remove(position).enabled;
+        let replaced = data.remove(position);
+        (record.enabled, record.preferences) = (replaced.enabled, replaced.preferences);
     }
     data.push(record);
     save(app, &data)?;
@@ -356,6 +357,7 @@ fn permission(method: &str) -> Option<&'static str> {
     Some(match method {
         "images.list" | "images.read" | "images.status" => "session.images.read",
         "conversation.status" | "conversation.open" | "conversation.startNew" => "images.conversation",
+        "composer.references" => "composer.prefill",
         "preferences.get" | "preferences.set" => "panel.preferences",
         _ => return None,
     })
@@ -421,7 +423,64 @@ async fn call(
                 )
                 .await?
             }
-            "images.status" => json!(null),
+            // Read at the workspace's own directory: a conversation in another worktree answers
+            // for the main checkout until the panel's host passes its location.
+            "images.status" => {
+                let directory = workspace.location["directory"]
+                    .as_str()
+                    .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned);
+                let settings = crate::opencode_settings::image_settings(&app, &p.instance_id, &directory).await;
+                let generation =
+                    settings.as_ref().map(|settings| &settings["generation"]).filter(|group| !group.is_null());
+                let agents = crate::opencode_settings::native_get(
+                    &app,
+                    &endpoint,
+                    "/api/agent",
+                    &[("location[directory]", directory.as_str())],
+                    deadline.saturating_duration_since(Instant::now()),
+                    4 * 1024 * 1024,
+                )
+                .await
+                .map_err(|()| UNAVAILABLE)?;
+                let design =
+                    agents["data"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "design"));
+                let version = design
+                    .and_then(|agent| agent["system"].as_str()?.strip_prefix("codenomad-design-content: "))
+                    .and_then(|rest| rest.lines().next()?.parse::<u32>().ok());
+                json!({
+                    "generation": match generation {
+                        None => "unsupported",
+                        Some(group) if group["effective"] == false => "disabled",
+                        Some(_) => "available",
+                    },
+                    "imageModels": generation.and_then(|group| group["models"].as_array()).is_some_and(|models| !models.is_empty()),
+                    "designAgent": match (design, version) {
+                        (None, _) => "absent",
+                        (Some(_), Some(_)) => "present",
+                        (Some(_), None) => "user",
+                    },
+                    "contentVersion": version,
+                    "chatModelSeesImages": null,
+                })
+            }
+            // The paths a prefill cites its images by: each target is checked again by the
+            // plugin, and one it refuses leaves `null`.
+            "composer.references" => {
+                let session = session.ok_or(INVALID)?;
+                let targets = p.input.as_array().filter(|targets| (1..=16).contains(&targets.len())).ok_or(INVALID)?;
+                let mut paths = Vec::with_capacity(targets.len());
+                for target in targets {
+                    let found = plugin(
+                        "imageReference",
+                        Some(session),
+                        json!({"sessionID": session, "target": target}),
+                        16 * 1024,
+                    )
+                    .await?;
+                    paths.push(found["path"].as_str().filter(|_| found["status"] == "path").map(str::to_owned));
+                }
+                json!({"paths": paths})
+            }
             "conversation.status" => {
                 let found = plugin("imagesConversation", session, json!({"mode":"lookup"}), 64 * 1024).await?;
                 json!({

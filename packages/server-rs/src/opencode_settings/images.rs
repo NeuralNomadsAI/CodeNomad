@@ -249,7 +249,7 @@ async fn image_models(app: &Shared, ctx: &ImageContext, principal: Option<&Cance
     Ok(Value::Array(models))
 }
 
-async fn read(
+pub(super) async fn read(
     app: &Shared,
     workspace_id: &str,
     directory: &str,

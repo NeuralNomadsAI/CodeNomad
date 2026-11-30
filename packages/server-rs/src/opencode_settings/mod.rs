@@ -288,6 +288,11 @@ pub(super) async fn acquire_ready_connection(
     Ok((workspace, endpoint))
 }
 
+/// The image settings of one directory, as `GET /api/workspaces/:id/image-settings` answers them.
+pub(crate) async fn image_settings(app: &crate::Shared, workspace_id: &str, directory: &str) -> Option<Value> {
+    images::read(app, workspace_id, directory, None).await.ok()
+}
+
 pub(crate) async fn native_get(
     app: &App,
     endpoint: &Endpoint,
