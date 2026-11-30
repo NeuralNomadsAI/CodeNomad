@@ -179,15 +179,11 @@ impl ReleaseCandidate {
     }
 }
 
-/// Selects the newest signed release candidate matching `dev-docs/TAURI_UPDATER.md`
-/// extended with the `alpha` channel.
-pub fn select_release_candidate(
+pub(crate) fn latest_rune_release(
     releases: &[GithubRelease],
-    installed: Option<&GithubRelease>,
-    current_version: &str,
     feed: UpdateFeed,
-) -> Option<ReleaseCandidate> {
-    let newest = releases
+) -> Option<&GithubRelease> {
+    releases
         .iter()
         .filter(|release| {
             let channel_ok = match feed {
@@ -202,7 +198,18 @@ pub fn select_release_candidate(
                     .iter()
                     .any(|name| name == RUNE_MANIFEST_FILENAME)
         })
-        .max_by(|a, b| a.published().cmp(&b.published()))?;
+        .max_by(|a, b| a.published().cmp(&b.published()))
+}
+
+/// Selects the newest signed release candidate matching `dev-docs/TAURI_UPDATER.md`
+/// extended with the `alpha` channel.
+pub fn select_release_candidate(
+    releases: &[GithubRelease],
+    installed: Option<&GithubRelease>,
+    current_version: &str,
+    feed: UpdateFeed,
+) -> Option<ReleaseCandidate> {
+    let newest = latest_rune_release(releases, feed)?;
     let version = newest.version()?;
     if version == current_version {
         return None;
