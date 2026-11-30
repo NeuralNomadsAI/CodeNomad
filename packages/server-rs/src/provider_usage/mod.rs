@@ -607,7 +607,9 @@ async fn codex_selected(
         return Err(Unusable(FAILED));
     }
     let entries = owned.native("/api/credential", false).await.map_err(|_| Native)?;
-    let e = entries["data"].as_array().ok_or(Native)?
+    let e = entries["data"]
+        .as_array()
+        .ok_or(Native)?
         .iter()
         .find(|e| e["active"] == true && e["id"] == c["id"] && e["integrationID"] == "openai")
         .ok_or(Unusable(FAILED))?;
@@ -684,14 +686,12 @@ async fn codex(state: &State, scope: &Owned<'_>, requested: &str) -> Option<(Quo
         }
         active.generation
     };
-    let still_selected = async || {
-        match codex_selected(scope, requested, &mut false).await {
-            Ok(Some(now)) if now.identity == selected.identity => true,
-            Err(CodexReadError::Native) => false,
-            _ => {
-                invalidate(Some(generation));
-                false
-            }
+    let still_selected = async || match codex_selected(scope, requested, &mut false).await {
+        Ok(Some(now)) if now.identity == selected.identity => true,
+        Err(CodexReadError::Native) => false,
+        _ => {
+            invalidate(Some(generation));
+            false
         }
     };
     let confirm_cached = async |stamp| {
