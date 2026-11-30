@@ -14,6 +14,8 @@ use rune::{Cursor, El, Icon, Span, TextStyle, Tx, col, el, icon, rich, row, text
 use rune_kit::{Checkbox, ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
+mod section_drag;
+
 const COMPACT_ICON_BTN: f32 = 24.0;
 const SCOPE_COL_WIDTH: f32 = 48.0;
 const CHIP_HEIGHT: f32 = 22.0;
@@ -506,6 +508,7 @@ pub fn status_section_header<S: 'static>(
         );
     let mut trigger = row()
         .key("trigger")
+        .label(title)
         .grow(1.0)
         .min_w(0.0)
         .min_h(36.0)
@@ -559,9 +562,11 @@ pub fn status_section_header<S: 'static>(
         trigger = trigger.child(el().grow(1.0).min_w(0.0));
     }
 
-    const DRAG_STEP_PX: f32 = 36.0;
+    let grip_key = format!("status-grip-{section_id}");
+    let dragged_key = grip_key.clone();
+    let on_drag = Rc::new(on_drag);
     let grip = row()
-        .key(format!("status-grip-{section_id}"))
+        .key(grip_key)
         .size(20.0, 24.0)
         .center()
         .role("button")
@@ -572,21 +577,21 @@ pub fn status_section_header<S: 'static>(
         .hover(t.color("message-part-hover"))
         .on_drag(
             move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| match drag.phase {
-                rune::Phase::Down => {
-                    drag.data = 0.0;
-                    on_drag(s, SectionDrag::Start, tx);
-                }
-                rune::Phase::Move => {
-                    let delta = drag.dy - drag.data;
-                    if delta.abs() >= DRAG_STEP_PX {
-                        let dir = if delta < 0.0 { -1 } else { 1 };
-                        drag.data += if dir < 0 { -DRAG_STEP_PX } else { DRAG_STEP_PX };
-                        on_drag(s, SectionDrag::Step(dir), tx);
-                    }
-                }
+                rune::Phase::Down => on_drag(s, SectionDrag::Start, tx),
+                rune::Phase::Up if drag.cancelled() => on_drag(s, SectionDrag::End, tx),
                 rune::Phase::Up => {
-                    on_drag(s, SectionDrag::End, tx);
+                    let point = drag.window_point();
+                    let key = dragged_key.clone();
+                    let on_drag = on_drag.clone();
+                    tx.read_elements(move |s, elements, tx| {
+                        let distance = section_drag::drop_distance(elements, &key, point);
+                        for _ in 0..distance.unsigned_abs() {
+                            on_drag(s, SectionDrag::Step(distance.signum() as i8), tx);
+                        }
+                        on_drag(s, SectionDrag::End, tx);
+                    });
                 }
+                rune::Phase::Move => {}
             },
         )
         .on_key(move |s, event, tx| {
@@ -623,6 +628,8 @@ pub fn status_section_header<S: 'static>(
         .child(grip);
 
     let mut bar = row()
+        .key(format!("status-section-header-{section_id}"))
+        .role("group")
         .w_full()
         .pr(t.space(Space::Xs).px())
         .child(trigger)

@@ -189,16 +189,32 @@ async fn session(app: Shared, parts: Parts, bytes: Bytes, body: Value) -> Respon
         }
         (Status::NOT_FOUND, Json(refusal)).into_response()
     };
-    let record = match crate::opencode::session_record(&app, id).await {
-        Ok(record) => record,
-        Err((status, Json(e)))
-            if preference && !(status == Status::NOT_FOUND && e["_tag"] == "SessionNotFoundError") =>
-        {
-            return preferences_unavailable();
+    // The desktop window can be ready before the successor has discovered OpenCode.
+    // Developer discovery treats an unavailable endpoint as a retry, not a proxy fault.
+    let developer = mode.starts_with("developer-");
+    let record = if developer {
+        let Some(record) = crate::opencode::probe_session_record(&app.native, id).await else {
+            return not_owner("Session not found");
+        };
+        record
+    } else {
+        match crate::opencode::session_record(&app, id).await {
+            Ok(record) => record,
+            Err((status, Json(e)))
+                if preference && !(status == Status::NOT_FOUND && e["_tag"] == "SessionNotFoundError") =>
+            {
+                return preferences_unavailable();
+            }
+            Err(_) => return not_owner("Session not found"),
         }
-        Err(_) => return not_owner("Session not found"),
     };
-    match owned(&app, &record["location"], preference).await {
+    let ownership = owned(&app, &record["location"], preference);
+    let ownership = if developer {
+        crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.scope((), ownership).await
+    } else {
+        ownership.await
+    };
+    match ownership {
         Some(true) => {}
         Some(false) => return not_owner("Session is not owned by this CodeNomad instance"),
         None => return preferences_unavailable(),

@@ -514,6 +514,12 @@ pub(crate) fn open_sponsor_page(s: &mut State, tx: &mut Tx) {
 }
 
 fn open_help_page(s: &mut State, tx: &mut Tx, page: HelpPage) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot open a help page in the system browser",
+    ) {
+        return;
+    }
     let locale = settings::app_locale(s);
     let url = match page {
         HelpPage::Home => format!("https://neuralnomadsai.github.io/CodeNomad/{locale}/"),

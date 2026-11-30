@@ -5,6 +5,8 @@ mod actions;
 #[cfg(test)]
 mod driver_tests;
 mod keys;
+#[cfg(test)]
+mod offscreen_tests;
 pub(crate) mod restart;
 mod snapshot;
 #[cfg(test)]
@@ -14,8 +16,8 @@ use crate::State;
 use rune::{Runtime, Tx};
 use rune_theme_codenomad::{
     automation::{
-        LiveChannel, LiveCommand, LiveJob, LiveOutcome, LivePointerAction, LiveTarget,
-        attach_compositor,
+        AutomationCompositor, LiveChannel, LiveCommand, LiveJob, LiveOutcome, LivePointerAction,
+        LiveTarget,
     },
     shell::{WindowApp, WindowFeed},
 };
@@ -129,6 +131,15 @@ pub(crate) enum PointerAction {
 
 /// Live window runtime driver supporting pointer/wheel/popup injection and offscreen PNG capture.
 pub(crate) trait LiveDriver: Send + Sync {
+    fn inject_keys(
+        &self,
+        _keys: &[rune::KeyEvent],
+        _expires: Instant,
+        _cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn inject_pointer(
         &self,
         action: &PointerAction,
@@ -188,8 +199,7 @@ impl LiveDriver for UnattachedLiveDriver {
     }
 }
 
-/// Real `LiveDriver` backed by `AutomationCompositor` (`rune::compose::Compositor<State>`) and
-/// `on_frame_drawn` readback on the live desktop window.
+/// Hands jobs to the compositor on the live window's UI thread.
 struct RuneLiveDriver {
     bridge: Weak<AutomationBridge>,
 }
@@ -203,11 +213,18 @@ impl RuneLiveDriver {
 }
 
 pub(super) fn to_live_target(target: &RefTarget) -> LiveTarget {
+    let scoped_header = target
+        .identity
+        .starts_with(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX);
     LiveTarget {
         ref_id: target.ref_id.clone(),
         role: target.role.clone(),
-        key: target.key.clone(),
-        key_ambiguous: target.key_ambiguous,
+        key: if scoped_header {
+            Some(target.identity.clone())
+        } else {
+            target.key.clone()
+        },
+        key_ambiguous: target.key_ambiguous && !scoped_header,
         disabled: target.disabled,
         bounds: target.bounds,
         in_modal: target.in_modal,
@@ -250,6 +267,17 @@ pub(super) fn wait_live_reply<T>(
 }
 
 impl LiveDriver for RuneLiveDriver {
+    fn inject_keys(
+        &self,
+        keys: &[rune::KeyEvent],
+        expires: Instant,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, String> {
+        self.bridge()?
+            .run_live_command(LiveCommand::Keys(keys.to_vec()), expires, cancelled)?;
+        Ok(true)
+    }
+
     fn inject_pointer(
         &self,
         action: &PointerAction,
@@ -317,9 +345,16 @@ impl LiveDriver for RuneLiveDriver {
 }
 
 type UiTask = Box<dyn FnOnce(&mut State, &mut Tx) -> bool + Send>;
+type UiRead = Box<dyn FnOnce(&State) + Send>;
 
 pub(crate) trait WindowDispatcher: Send + Sync {
     fn dispatch(&self, f: UiTask) -> bool;
+    fn read_layout(&self, f: UiRead) -> bool {
+        self.dispatch(Box::new(move |s, _| {
+            f(s);
+            true
+        }))
+    }
     fn quit(&self) {}
 }
 
@@ -328,6 +363,14 @@ struct AppHandleDispatcher(WindowFeed<State>);
 impl WindowDispatcher for AppHandleDispatcher {
     fn dispatch(&self, f: UiTask) -> bool {
         self.0.update_if(f);
+        true
+    }
+
+    fn read_layout(&self, f: UiRead) -> bool {
+        self.0.update_if(move |s, _| {
+            f(s);
+            false
+        });
         true
     }
 
@@ -469,26 +512,38 @@ pub(crate) fn finish_pending_relaunch() {
     }
 }
 
-/// Wire live focus tracking, window readiness, on-demand accessibility capture, and the
-/// zero-idle-cost `AutomationCompositor` onto the main desktop `rune::App<State>`.
+/// Service automation on native app wakes, including when the platform withholds redraws.
 ///
 /// Intentionally does not install `App::on_frame_encoded`, which in Rune activates per-frame
 /// monitor refresh-rate queries (`EnumDisplaySettingsExW` on Windows) even while idle.
 pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     let bridge = global();
     let handle = app.handle();
-    bridge.set_dispatcher(Arc::new(AppHandleDispatcher(handle)));
+    bridge.set_dispatcher(Arc::new(AppHandleDispatcher(handle.clone())));
     bridge.install_compositor_driver();
     let frame_bridge = bridge.clone();
-    let channel = bridge.live_channel.clone();
-    let app = app
-        .on_focus(|_s, focused, _tx| {
-            global().set_focused(focused);
-        })
-        .on_frame_drawn(move |rt: &Runtime<State>| {
-            frame_bridge.on_frame_drawn(rt);
-        });
-    attach_compositor(app, channel)
+    app.on_focus(|_s, focused, _tx| {
+        global().set_focused(focused);
+    })
+    .on_frame_drawn(move |rt: &Runtime<State>| {
+        frame_bridge.on_frame_drawn(rt);
+    })
+    .compositor(automation_compositor(bridge, move || {
+        handle.update_if(|_, _| false);
+    }))
+}
+
+fn automation_compositor(
+    bridge: Arc<AutomationBridge>,
+    wake: impl Fn() + 'static,
+) -> AutomationCompositor<State> {
+    let capture = bridge.clone();
+    AutomationCompositor::new(
+        bridge.live_channel.clone(),
+        move || bridge.inspect_demand.load(Ordering::Acquire) > 0,
+        move |rt| capture.on_frame_drawn(rt),
+        wake,
+    )
 }
 
 /// Called from `platform/titlebar.rs` inside the main window's `.on_ready(...)` callback.
@@ -654,14 +709,11 @@ impl AutomationBridge {
         self.live_channel.abort_all(message);
     }
 
-    fn wake_compositor_frame(&self) -> Result<(), String> {
+    fn wake_compositor(&self) -> Result<(), String> {
         let dispatcher = self
             .dispatcher()
             .ok_or_else(|| "CodeNomad window is unavailable; inspect again".to_owned())?;
-        if !dispatcher.dispatch(Box::new(|_s, ui_tx| {
-            ui_tx.request_urgent_frame();
-            true
-        })) {
+        if !dispatcher.read_layout(Box::new(|_| {})) {
             return Err("CodeNomad window is unavailable; inspect again".to_owned());
         }
         Ok(())
@@ -683,7 +735,7 @@ impl AutomationBridge {
         let (tx, rx) = mpsc::sync_channel(1);
         let job = LiveJob::new(command, tx);
         let cancel = self.live_channel.install_job(job)?;
-        if let Err(err) = self.wake_compositor_frame() {
+        if let Err(err) = self.wake_compositor() {
             self.live_channel.cancel_job(&cancel);
             return Err(err);
         }
@@ -716,7 +768,7 @@ impl AutomationBridge {
         // on the UI thread before the readback completes).
         let (tx, rx) = mpsc::sync_channel(1);
         self.live_channel.install_screenshot(tx)?;
-        if let Err(err) = self.wake_compositor_frame() {
+        if let Err(err) = self.wake_compositor() {
             self.live_channel.clear_pending_screenshot();
             return Err(err);
         }
@@ -733,21 +785,14 @@ impl AutomationBridge {
         result
     }
 
-    /// Complete any armed GPU screenshot readback (now that the frame's command buffer has been
-    /// submitted) and capture the current frame's accessibility tree only while an automation
-    /// request actively demands it; otherwise mark any previously captured tree stale via a
-    /// lock-free fast path so normal desktop usage pays zero accessibility serialization cost.
+    /// Publish a committed layout only while a caller is waiting for the accessibility tree.
     pub(crate) fn on_frame_drawn(&self, rt: &Runtime<State>) {
-        // Drain screenshot GPU readback first so PNG encoding starts immediately without waiting
-        // on accessibility JSON serialization when another automation call holds inspect demand.
-        self.live_channel.complete_screenshot_readback();
         if self.inspect_demand.load(Ordering::Acquire) > 0 {
             let focused_key = rt.presented_focus_key().map(str::to_owned);
             self.publish_accessibility_frame(&rt.accessibility_json(), focused_key);
         } else {
             self.mark_frame_stale();
         }
-        self.live_channel.complete_frame_settled();
     }
 
     pub(crate) fn mark_frame_stale(&self) {
@@ -773,7 +818,11 @@ impl AutomationBridge {
         let Some(tree) = CapturedTree::from_accessibility_json(a11y_json) else {
             return;
         };
-        let resolved_focus = focused_key.or_else(|| tree.focused_key());
+        let resolved_focus = if focused_key.as_deref() == Some("trigger") {
+            tree.focused_key().or(focused_key)
+        } else {
+            focused_key.or_else(|| tree.focused_key())
+        };
         let mut guard = lock_recover(&self.frame);
         let next_gen = guard.generation.wrapping_add(1).max(1);
         guard.generation = next_gen;
@@ -1149,7 +1198,7 @@ impl AutomationBridge {
         let state = Arc::new(AtomicU8::new(TASK_PENDING));
         let task_state = state.clone();
         let frame_gen = self.frame_gen.clone();
-        if !dispatcher.dispatch(Box::new(move |_s, ui_tx| {
+        if !dispatcher.read_layout(Box::new(move |_| {
             if task_state
                 .compare_exchange(
                     TASK_PENDING,
@@ -1159,11 +1208,9 @@ impl AutomationBridge {
                 )
                 .is_err()
             {
-                return false;
+                return;
             }
-            ui_tx.request_urgent_frame();
             let _ = tx.try_send(frame_gen.load(Ordering::Acquire));
-            true
         })) {
             return None;
         }
@@ -1282,7 +1329,7 @@ impl AutomationBridge {
             let session_owned = session_id.map(str::to_owned);
             let wid = window.window_id.clone();
             let winst = window.window_instance.clone();
-            if dispatcher.dispatch(Box::new(move |s, ui_tx| {
+            if dispatcher.read_layout(Box::new(move |s| {
                 if task_state
                     .compare_exchange(
                         TASK_PENDING,
@@ -1292,12 +1339,10 @@ impl AutomationBridge {
                     )
                     .is_err()
                 {
-                    return false;
+                    return;
                 }
                 let ctx = extract_context(s, &wid, &winst, session_owned.as_deref());
-                ui_tx.request_urgent_frame();
                 let _ = tx.try_send((ctx, frame_gen.load(Ordering::Acquire)));
-                true
             })) {
                 wait_channel(
                     &rx,
@@ -1409,17 +1454,16 @@ impl AutomationBridge {
         if cancelled() || Instant::now() >= request_expires {
             return Err(SnapshotRequestError::Expired);
         }
-        let needs_capture = {
+        {
             let guard = lock_recover(&self.frame);
             if !guard.stale
                 && let Some(ref tree) = guard.tree
-                && (!checked_once || guard.generation != observed_gen)
+                && guard.generation != observed_gen
             {
                 return Ok((guard.generation, Arc::clone(tree)));
             }
-            guard.stale || guard.tree.is_none()
-        };
-        let effective_deadline = if !checked_once && timeout_zero && needs_capture {
+        }
+        let effective_deadline = if !checked_once && timeout_zero {
             request_expires.min(Instant::now() + SNAPSHOT_WAIT_TIMEOUT)
         } else {
             wait_deadline.min(request_expires)
@@ -1427,16 +1471,10 @@ impl AutomationBridge {
         if Instant::now() >= effective_deadline {
             return Err(SnapshotRequestError::Expired);
         }
-        if needs_capture {
-            let dispatcher = self.dispatcher();
-            if let Some(dispatcher) = dispatcher {
-                let _ = dispatcher.dispatch(Box::new(|_s, ui_tx| {
-                    ui_tx.request_urgent_frame();
-                    true
-                }));
-            }
+        if let Some(dispatcher) = self.dispatcher() {
+            let _ = dispatcher.read_layout(Box::new(|_| {}));
         }
-        let step_cap = if !checked_once && needs_capture {
+        let step_cap = if !checked_once {
             SNAPSHOT_WAIT_TIMEOUT
         } else {
             Duration::from_millis(80)
@@ -1448,6 +1486,9 @@ impl AutomationBridge {
         let guard = lock_recover(&self.frame);
         if guard.stale {
             return Err(SnapshotRequestError::Stale);
+        }
+        if guard.generation == observed_gen {
+            return Err(SnapshotRequestError::NoFrame);
         }
         match guard.tree.clone() {
             Some(tree) => Ok((guard.generation, tree)),

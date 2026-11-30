@@ -67,6 +67,28 @@ pub fn available() -> bool {
     cfg!(target_os = "windows")
 }
 
+pub(crate) fn toggle_full_screen(tx: &mut Tx) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot activate the window to enter or leave full screen",
+    ) {
+        return;
+    }
+    tx.toggle_full_screen();
+}
+
+#[cfg(target_os = "windows")]
+fn close_from_menu(s: &mut State, tx: &mut Tx) {
+    if !rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot close the native window from its menu",
+    ) && matches!(
+        crate::settings::close_request(s, tx),
+        shell::CloseResponse::Close
+    ) {
+        tx.close_window();
+    }
+}
+
 pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
@@ -378,14 +400,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |s, tx| {
-                        if matches!(
-                            crate::settings::close_request(s, tx),
-                            shell::CloseResponse::Close
-                        ) {
-                            tx.close_window();
-                        }
-                    },
+                    close_from_menu,
                 ),
             ]
         }
@@ -542,7 +557,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     Some("F11".into()),
-                    |_, tx| tx.toggle_full_screen(),
+                    |_, tx| toggle_full_screen(tx),
                 ),
             ]
         }
@@ -555,7 +570,13 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |_, _| spawn_new_window(),
+                    |_, _| {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot open a separate native window",
+                        ) {
+                            spawn_new_window();
+                        }
+                    },
                 ),
                 menu_item(
                     "titlebar-menu-new",
@@ -580,7 +601,13 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |_, tx| tx.minimize(),
+                    |_, tx| {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot minimize the native window",
+                        ) {
+                            tx.minimize();
+                        }
+                    },
                 ),
                 menu_item(
                     "titlebar-menu-maximize",
@@ -588,7 +615,13 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |_, tx| tx.toggle_maximized(),
+                    |_, tx| {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot activate or restore the window to maximize it",
+                        ) {
+                            tx.toggle_maximized();
+                        }
+                    },
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -597,14 +630,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |s, tx| {
-                        if matches!(
-                            crate::settings::close_request(s, tx),
-                            shell::CloseResponse::Close
-                        ) {
-                            tx.close_window();
-                        }
-                    },
+                    close_from_menu,
                 ),
             ]
         }

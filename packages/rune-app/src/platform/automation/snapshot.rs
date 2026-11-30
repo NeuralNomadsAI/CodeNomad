@@ -83,7 +83,7 @@ impl CapturedTree {
     pub(crate) fn from_accessibility_json(value: &Value) -> Option<Self> {
         let mut key_counts = HashMap::new();
         count_keys(value, &mut key_counts);
-        let root = RawNode::parse(value, &[], None, false, &key_counts)?;
+        let root = RawNode::parse(value, &[], None, false, &key_counts, None)?;
         let mut text_parts = Vec::new();
         root.collect_searchable_text(&mut text_parts);
         let normalized_text = normalize(&text_parts.join(" "));
@@ -197,6 +197,7 @@ impl RawNode {
         inherited_scroller: Option<(String, [f32; 3], bool)>,
         inherited_modal: bool,
         key_counts: &HashMap<String, usize>,
+        parent_key: Option<&str>,
     ) -> Option<Self> {
         let obj = value.as_object()?;
         let raw_role = obj.get("role")?.as_str()?;
@@ -209,7 +210,17 @@ impl RawNode {
         let key_ambiguous = key
             .as_deref()
             .is_some_and(|k| key_counts.get(k).copied().unwrap_or(0) > 1);
-        let identity = if let Some(ref k) = key
+        let section_header = parent_key.filter(|parent| {
+            key.as_deref() == Some("trigger")
+                && parent.starts_with("status-section-header-")
+                && key_counts.get(*parent) == Some(&1)
+        });
+        let identity = if let Some(header) = section_header {
+            format!(
+                "{}{header}",
+                rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX
+            )
+        } else if let Some(ref k) = key
             && !key_ambiguous
         {
             format!("key:{k}")
@@ -261,6 +272,7 @@ impl RawNode {
                     next_scroller.clone(),
                     in_modal,
                     key_counts,
+                    key.as_deref(),
                 ) {
                     children.push(parsed);
                 }
@@ -392,6 +404,12 @@ impl RawNode {
 
     fn focused_key(&self) -> Option<String> {
         if self.states.iter().any(|state| state == "focused") {
+            if self
+                .identity
+                .starts_with(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX)
+            {
+                return Some(self.identity.clone());
+            }
             return self.key.clone();
         }
         for child in &self.children {

@@ -73,8 +73,7 @@ enum HarnessMsg<S> {
     Screenshot(mpsc::SyncSender<Result<Vec<u8>, String>>),
 }
 
-/// Headless live Rune runtime loop mirroring `AutomationCompositor::render` + `on_frame_drawn`
-/// step-for-step, without creating any OS window.
+/// Exercises desktop actions with the Rune runtime and headless popup handling.
 #[cfg(feature = "test-support")]
 struct HeadlessLiveHarness<S: Send + 'static> {
     tx: Mutex<Option<mpsc::Sender<HarnessMsg<S>>>>,
@@ -117,7 +116,7 @@ impl<S: Send + 'static> HeadlessLiveHarness<S> {
                                 publish(&rt);
                             }
                             Ok(Some(outcome)) => {
-                                // Mirror `on_frame_drawn`: publish the frame before waking caller.
+                                // Publish the resulting UI before waking the caller.
                                 publish(&rt);
                                 job.finish(Ok(outcome));
                                 break;
@@ -447,9 +446,11 @@ fn live_driver_executes_click_right_click_hover_drag_wheel_select_unkeyed_type_a
         json!({ "action": "select", "ref": plan_ref, "values": ["Nonexistent"] }),
     );
     assert!(
-        missing["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("No option matching")),
+        missing["error"].as_str().is_some_and(|e| {
+            e.contains("No option matching")
+                && e.contains("Available options:")
+                && e.contains("Enterprise")
+        }),
         "expected missing option error, got {missing}"
     );
     assert!(
