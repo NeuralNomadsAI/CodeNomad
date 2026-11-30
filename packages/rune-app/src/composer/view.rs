@@ -1113,6 +1113,15 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.draft.is_composing() {
         return false;
     }
+    if !s.screen.is_launcher()
+        && crate::shell::shortcuts::is_session_busy(s)
+        && Action::Background.matches(s, event, tx)
+    {
+        if !tx.key_repeat() {
+            crate::chat::background_session(s);
+        }
+        return true;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if event.edit_command() == Some('v') {
         super::clipboard::request(s, tx);
@@ -1232,6 +1241,23 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if !tx.key_repeat() {
             super::recall::restore(s);
             s.composer.picker.reset();
+        }
+        return true;
+    }
+    if !s.screen.is_launcher()
+        && crate::shell::shortcuts::is_session_busy(s)
+        && Action::SessionAbort.matches(s, event, tx)
+    {
+        if !tx.key_repeat() {
+            crate::shell::shortcuts::confirm_escape_abort(s, tx);
+        }
+        return true;
+    }
+    if !crate::shell::shortcuts::is_session_busy(s) && Action::Blur.matches(s, event, tx) {
+        if !tx.key_repeat() {
+            s.composer.escape_abort_at = None;
+            s.draft.focused = false;
+            rune_theme_codenomad::layout::clear_focus(tx);
         }
         return true;
     }

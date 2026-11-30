@@ -575,6 +575,7 @@ mod tests {
                 .send(Command::Shell {
                     attempt: "msg_stale_auth".into(),
                     command: "sleep 1".into(),
+                    instructions: None,
                 })
                 .await
                 .unwrap();
@@ -620,6 +621,7 @@ mod tests {
                                 .send(Command::Shell {
                                     attempt: "msg_epoch2_ok".into(),
                                     command: "echo alive".into(),
+                                    instructions: None,
                                 })
                                 .await
                                 .unwrap();

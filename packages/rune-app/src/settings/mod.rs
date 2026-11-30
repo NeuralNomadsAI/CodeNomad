@@ -189,7 +189,8 @@ pub(crate) use window::open_info;
 // Consumed by shell/workspace status strip in the companion shell branch.
 pub(crate) use window::open_remote;
 pub(crate) use window::{
-    close, close_request, direct_entry, entries, open_preferences, open_providers, open_sidecars,
+    close, close_request, direct_entry, entries, open_opencode, open_preferences, open_providers,
+    open_sidecars,
 };
 
 pub(crate) fn take_pending_sidecar_open(
@@ -427,6 +428,18 @@ pub(crate) fn fixture_message_usage(s: &mut State, mode: &str) {
 pub(crate) fn fixture_config_doc(s: &mut State, doc: serde_json::Value) {
     s.settings.shared.borrow_mut().fixture_config_doc(doc);
     s.revision += 1;
+}
+
+#[cfg(test)]
+pub(crate) fn has_window(s: &State) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        s.settings.window.is_some()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        s.settings.web.shown()
+    }
 }
 
 pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {

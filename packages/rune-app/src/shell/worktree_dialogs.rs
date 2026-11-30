@@ -1133,6 +1133,7 @@ mod tests {
         crate::git::connected(&mut s, &backend);
         let worktrees = Worktrees {
             repository: Repository::Git,
+            default_directory: None,
             trees,
         };
         crate::git::fixture_inventory(&mut s, worktrees.clone());

@@ -16,7 +16,7 @@ pub enum ShellSettlement {
     AuthExpired { outcome: PromptOutcome },
 }
 
-pub(super) enum SlashReceipt {
+pub(crate) enum SlashReceipt {
     Settled,
     AuthenticationRequired { confirmed: bool },
 }
@@ -26,7 +26,8 @@ pub(crate) enum PromptReceipt {
     AuthenticationRequired { confirmed: bool },
 }
 
-pub(super) async fn slash(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn slash(
     backend: &Backend,
     out: &Sender<Event>,
     wake: &Wake,
@@ -35,10 +36,19 @@ pub(super) async fn slash(
     attempt: String,
     name: String,
     text: String,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
 ) -> SlashReceipt {
     use crate::prompt::PromptError;
     let outcome = if admitted {
-        match backend.prompt_command(&name, &text).await {
+        let result = if let Some(instructions) = instructions {
+            match backend.sync_session_instructions(instructions).await {
+                Ok(()) => backend.prompt_command(&name, &text).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            backend.prompt_command(&name, &text).await
+        };
+        match result {
             Ok(()) => PromptOutcome::Confirmed(attempt.clone()),
             Err(PromptError::Rejected) => PromptOutcome::Rejected,
             Err(PromptError::Unconfirmed) => PromptOutcome::Unconfirmed,
@@ -72,7 +82,30 @@ pub(super) async fn slash(
     SlashReceipt::Settled
 }
 
-pub(super) async fn shell(backend: &Backend, attempt: &str, command: &str) -> ShellSettlement {
+pub(crate) async fn shell(
+    backend: &Backend,
+    attempt: &str,
+    command: &str,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
+) -> ShellSettlement {
+    if let Some(instructions) = instructions
+        && let Err(error) = backend.sync_session_instructions(instructions).await
+    {
+        return match error {
+            crate::prompt::PromptError::AuthenticationRequired { .. } => {
+                if matches!(backend.authentication_status().await, Ok(false)) {
+                    ShellSettlement::AuthExpired {
+                        outcome: PromptOutcome::Rejected,
+                    }
+                } else {
+                    ShellSettlement::Outcome(PromptOutcome::Rejected)
+                }
+            }
+            crate::prompt::PromptError::Rejected | crate::prompt::PromptError::Unconfirmed => {
+                ShellSettlement::Outcome(PromptOutcome::Rejected)
+            }
+        };
+    }
     match backend.prompt_shell(attempt, command).await {
         Ok(()) => ShellSettlement::Outcome(PromptOutcome::Confirmed(attempt.into())),
         Err(ShellError::Rejected) => ShellSettlement::Outcome(PromptOutcome::Rejected),
@@ -114,7 +147,16 @@ pub(crate) async fn prompt(
     let Ok(body) = crate::prompt::encode(prompt) else {
         return PromptReceipt::Outcome(PromptOutcome::Rejected);
     };
-    prompt_encoded(backend, out, wake, wire, id, body).await
+    prompt_encoded(
+        backend,
+        out,
+        wake,
+        wire,
+        id,
+        body,
+        prompt.instructions.as_ref(),
+    )
+    .await
 }
 
 pub(super) async fn prompt_encoded(
@@ -124,7 +166,25 @@ pub(super) async fn prompt_encoded(
     wire: &stream::State,
     id: &str,
     body: Vec<u8>,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
 ) -> PromptReceipt {
+    if let Some(instructions) = instructions
+        && let Err(error) = backend.sync_session_instructions(instructions).await
+    {
+        return match error {
+            crate::prompt::PromptError::AuthenticationRequired { before_dispatch } => {
+                if let Some(confirmed) =
+                    rejected_by_authentication(backend, id, before_dispatch, out, wake, wire).await
+                {
+                    return PromptReceipt::AuthenticationRequired { confirmed };
+                }
+                PromptReceipt::Outcome(PromptOutcome::Rejected)
+            }
+            crate::prompt::PromptError::Rejected | crate::prompt::PromptError::Unconfirmed => {
+                PromptReceipt::Outcome(PromptOutcome::Rejected)
+            }
+        };
+    }
     let outcome = match backend.send_encoded_prompt(Some(id), body).await {
         Ok(ack) => PromptOutcome::Confirmed(ack.id),
         Err(error)

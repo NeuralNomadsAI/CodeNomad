@@ -983,6 +983,7 @@ fn apply_deleted_session(
     s.session_actions.selected_sessions.remove(session_id);
     if let Some((backend, project, _)) = active_scope(s) {
         s.session_snapshots.remove_session(&project.id, session_id);
+        s.saved_form_drafts.remove_session(&project.id, session_id);
         backend
             .client
             .remove_session_archived_flag(&project.id, session_id);

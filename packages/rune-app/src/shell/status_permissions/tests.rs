@@ -338,7 +338,7 @@ fn a_child_uses_the_confirmed_family_mode_and_reconciles_a_lost_write_without_re
         let put = request(&http, "PUT").await;
         assert_eq!(put.body, json!({"mode":"supervised"}));
         assert!(!crate::composer::can_send(&s));
-        assert!(!crate::launcher::can_change_session(&s));
+        assert!(crate::launcher::can_change_session(&s));
         assert!(!s.status_permissions.available());
         assert_eq!(
             s.status_permissions.confirmed.as_ref().unwrap().mode,

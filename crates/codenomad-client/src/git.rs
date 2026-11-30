@@ -36,6 +36,7 @@ pub struct Worktree {
 pub struct Worktrees {
     pub repository: Repository,
     pub trees: Vec<Worktree>,
+    pub default_directory: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -337,7 +338,13 @@ impl Backend {
         if !seen.contains("root") {
             return Err(GitError::UnexpectedResponse.into());
         }
-        Ok(Worktrees { repository, trees })
+        let default_directory =
+            optional(&data, "defaultDirectory")?.filter(|dir| crate::absolute_server_path(dir));
+        Ok(Worktrees {
+            repository,
+            trees,
+            default_directory,
+        })
     }
 
     pub async fn git_status(&self, tree: &Worktree, hide_whitespace: bool) -> Result<Vec<Status>> {

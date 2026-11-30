@@ -112,14 +112,11 @@ fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_cus
         "BA22 single field title must appear once as header: {texts:?}"
     );
     let clear_key = agent_forms::clear_option_key("choice");
-    let clear_el = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some(clear_key.as_str()))
-        .expect("Clear button");
     assert!(
-        clear_el.rect[2] < 200.0,
-        "BA22 Clear button must stay compact instead of full width: {:?}",
-        clear_el.rect
+        elements
+            .iter()
+            .all(|e| e.key.as_deref() != Some(clear_key.as_str())),
+        "BA22 optional radio question must not render a Clear button"
     );
     let custom_key = agent_forms::custom_editor_key("choice");
     let custom_el = elements
@@ -712,13 +709,21 @@ fn duplicate_empty_and_blank_label_options_stay_consistent_across_seed_render_an
         assert_eq!(answer["choice"], json!("internal_choice_key"));
         assert_eq!(answer["tags"], json!(["", "alpha"]));
 
-        // Optional closed choice can be cleared via its localized Clear button.
+        // Optional closed choice renders no Clear button (BA22) and clearing its draft omits it.
         let clear_key = agent_forms::clear_option_key("choice");
-        let clear_node =
-            find_node(&post_tree, &clear_key).expect("clear button for optional choice");
-        assert_eq!(clear_node["name"], "Choice · Clear");
-        assert!(!has_state(clear_node, "disabled"));
-        tap(&mut rt, &clear_key);
+        assert!(
+            find_node(&post_tree, &clear_key).is_none(),
+            "BA22 optional choice must not render a Clear button"
+        );
+        rt.update(|s, _| {
+            s.agent
+                .as_mut()
+                .unwrap()
+                .drafts
+                .get_mut(&("form-norm".into(), "choice".into()))
+                .unwrap()
+                .clear_choice();
+        });
         let a = rt.state.agent.as_ref().unwrap();
         let cleared_answer =
             agent_forms::answer(&a.forms[0], &a.drafts).expect("cleared optional submits");
@@ -2593,32 +2598,21 @@ fn reduced_tab_order_identical_refresh_provenance_removable_multiline_impossible
         let mut crt = Runtime::new(state, render_form, (420.0, 820.0), Env::new(false, 1.0));
         crt.frame(0.0);
         let mid_a = agent_forms::string_option_key("mid_choice", "a");
-        let mid_b = agent_forms::string_option_key("mid_choice", "b");
         let mid_clear = agent_forms::clear_option_key("mid_choice");
         let last_z = agent_forms::multi_option_key("last_tags", "z");
-        crt.update(|_, tx| tx.focus(mid_clear.clone(), true));
-        crt.frame(1.0 / 60.0);
-        assert_eq!(focused_key(&mut crt).as_deref(), Some(mid_clear.as_str()));
-        press_key(&mut crt, Key::Enter);
-        assert_eq!(
-            focused_key(&mut crt).as_deref(),
-            Some(mid_a.as_str()),
-            "Clear must return focus to the cleared field's first radio, not the top of the form"
+        let clear_nav_tree = crt.accessibility_json();
+        assert!(
+            find_node(&clear_nav_tree, &mid_clear).is_none(),
+            "BA22 optional radio must not add an extra Clear tab stop"
         );
-        let after_clear = crt.accessibility_json();
-        assert!(has_state(
-            find_node(&after_clear, &mid_a).unwrap(),
-            "unchecked"
-        ));
-        assert!(has_state(
-            find_node(&after_clear, &mid_b).unwrap(),
-            "unchecked"
-        ));
+        crt.update(|_, tx| tx.focus(mid_a.clone(), true));
+        crt.frame(1.0 / 60.0);
+        assert_eq!(focused_key(&mut crt).as_deref(), Some(mid_a.as_str()));
         press_key(&mut crt, Key::Tab);
         assert_eq!(
             focused_key(&mut crt).as_deref(),
             Some(last_z.as_str()),
-            "Tab after Clear must advance forward to the next field instead of revisiting earlier fields"
+            "Tab from radio group must advance forward to the next field without revisiting earlier fields"
         );
 
         // 9a. Hidden multiselect wire provenance must never leak into either a visible free-text
@@ -3331,7 +3325,18 @@ fn close_guard_descriptions_hidden_reveal_cascades_patterns_empty_choice_and_bla
             json!(""),
             "explicit empty optional choice must submit empty string"
         );
-        tap(&mut ert, &agent_forms::clear_option_key("mode"));
+        assert!(
+            find_node(&etree, &agent_forms::clear_option_key("mode")).is_none(),
+            "BA22 optional radio must not render Clear button"
+        );
+        ert.update(|s, _| {
+            let a = s.agent.as_mut().unwrap();
+            let form_id = a.forms[0].id.clone();
+            a.drafts
+                .get_mut(&(form_id, "mode".into()))
+                .unwrap()
+                .clear_choice();
+        });
         let cleared = agent_forms::answer(
             &ert.state.agent.as_ref().unwrap().forms[0],
             &ert.state.agent.as_ref().unwrap().drafts,
@@ -3686,12 +3691,12 @@ fn bounded_patterns_opencode_parity_inactive_constraints_hidden_roundtrip_opaque
                 let texts: Vec<String> =
                     lrt.elements().into_iter().filter_map(|e| e.text).collect();
                 assert!(
-                    texts.iter().any(|t| t == expected_other),
-                    "{locale}: string custom editor must render visible '{expected_other}' label: {texts:?}"
+                    !texts.iter().any(|t| t == expected_other),
+                    "{locale}: string custom editor must not render a separate '{expected_other}' label above the field: {texts:?}"
                 );
                 assert!(
-                    texts.iter().any(|t| t == expected_multi_hint),
-                    "{locale}: multiselect custom editor must render visible '{expected_multi_hint}' label: {texts:?}"
+                    !texts.iter().any(|t| t == expected_multi_hint),
+                    "{locale}: multiselect custom editor must use placeholder inside the field instead of a separate label above: {texts:?}"
                 );
                 lrt.update(|s, _| {
                     s.agent
@@ -6010,11 +6015,8 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         let clear_key = agent_forms::clear_option_key("env");
         let before_clear_tree = ert.accessibility_json();
         assert!(
-            !has_state(
-                find_node(&before_clear_tree, &clear_key).unwrap(),
-                "disabled"
-            ),
-            "Clear must be enabled when an explicit empty default would be submitted"
+            find_node(&before_clear_tree, &clear_key).is_none(),
+            "BA22 optional radio with choices must not render a Clear button"
         );
         let before_ans = agent_forms::answer(
             &ert.state.agent.as_ref().unwrap().forms[0],
@@ -6022,15 +6024,14 @@ fn revealed_option_a11y_multiselect_multiplicity_strict_dates_empty_default_clea
         )
         .unwrap();
         assert_eq!(before_ans["env"], json!(""));
-        tap(&mut ert, &clear_key);
-        let after_clear_tree = ert.accessibility_json();
-        assert!(
-            has_state(
-                find_node(&after_clear_tree, &clear_key).unwrap(),
-                "disabled"
-            ),
-            "Clear must become disabled once the explicit empty default is cleared"
-        );
+        ert.update(|s, _| {
+            let a = s.agent.as_mut().unwrap();
+            let form_id = a.forms[0].id.clone();
+            a.drafts
+                .get_mut(&(form_id, "env".into()))
+                .unwrap()
+                .clear_choice();
+        });
         let after_ans = agent_forms::answer(
             &ert.state.agent.as_ref().unwrap().forms[0],
             &ert.state.agent.as_ref().unwrap().drafts,

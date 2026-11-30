@@ -114,10 +114,12 @@ pub enum Command {
         attempt: String,
         name: String,
         text: String,
+        instructions: Option<crate::session_instructions::SessionInstructions>,
     },
     Shell {
         attempt: String,
         command: String,
+        instructions: Option<crate::session_instructions::SessionInstructions>,
     },
     Older,
     Page(HistoryEdge, Receiver<()>),

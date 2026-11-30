@@ -201,23 +201,6 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
         workspace::opened(&mut s, &project);
         let mut rt = project_runtime(s);
 
-        // In-flight prompt send blocks session-new, whereas Phase::Streaming itself allows it.
-        let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
-        rt.update(|state, tx| {
-            state.phase = Phase::Ready;
-            state.commands = Some(cmd_tx);
-            state.draft = TextEdit::new("in-flight prompt");
-            crate::composer::send(state, tx, false);
-        });
-        assert!(matches!(
-            cmd_rx.try_recv(),
-            Ok(crate::transport::Command::Prompt(_))
-        ));
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
-        assert!(!rt.state.screen.launcher().unwrap().pending);
-        rt.state.composer = Default::default();
-        rt.state.commands = None;
-
         // Uncertain prior creation blocks session-new.
         rt.state.phase = Phase::Ready;
         rt.state.screen.launcher_mut().unwrap().creation_uncertain = true;
@@ -233,11 +216,12 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
                     .header
                     .starts_with("GET /workspaces/proj-1/instance/api/session/")
                 {
-                    req.reply(
-                        200,
-                        json!({"data":{"id":"s-1","title":"","location":{"directory":"/repo"}}}),
-                    )
-                    .await;
+                    let _ = req
+                        .try_reply(
+                            200,
+                            json!({"data":{"id":"s-1","title":"","location":{"directory":"/repo"}}}),
+                        )
+                        .await;
                     continue;
                 }
                 if req
@@ -251,7 +235,7 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
                     .await;
                     break;
                 }
-                req.reply(404, json!({})).await;
+                let _ = req.try_reply(404, json!({})).await;
             }
             let bind_want = format!("GET /workspaces/proj-1/instance/api/session/{id}");
             loop {
@@ -264,7 +248,7 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
                     .await;
                     break;
                 }
-                req.reply(404, json!({})).await;
+                let _ = req.try_reply(404, json!({})).await;
             }
             for _ in 0..300 {
                 let mut done = false;
@@ -277,6 +261,23 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
             settle(rt);
             assert_eq!(workspace::active_session(&rt.state), Some(id));
         }
+
+        // BA53: in-flight prompt send no longer blocks session-new; it creates and binds immediately.
+        let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
+        rt.update(|state, tx| {
+            state.phase = Phase::Ready;
+            state.commands = Some(cmd_tx);
+            state.draft = TextEdit::new("in-flight prompt");
+            crate::composer::send(state, tx, false);
+        });
+        assert!(matches!(
+            cmd_rx.try_recv(),
+            Ok(crate::transport::Command::Prompt(_))
+        ));
+        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        expect_create(&mut rt, &http, "new-0").await;
+        rt.state.composer = Default::default();
+        rt.state.commands = None;
 
         // Streaming still allows session-new (creates and binds immediately).
         rt.state.phase = Phase::Streaming;
@@ -997,6 +998,176 @@ fn hidden_git_picker_does_not_block_global_shortcuts() {
     send_key(&mut rt, Key::Function(9), Mods::default());
     assert_eq!(rt.state.workspace.as_ref().unwrap().active_index(), 0);
     assert!(!rt.state.temporary.in_flight());
+}
+
+#[test]
+fn m4_active_catalog_shortcuts_are_wired() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+    let captured_srv = captured.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = stop.clone();
+    let server = std::thread::spawn(move || {
+        while !stop_srv.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_srv.load(Ordering::SeqCst) {
+                break;
+            }
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let first = head.lines().next().unwrap_or("");
+            let payload = if first.starts_with("GET /api/meta ") {
+                r#"{"serverId":"srv-m4","apiContract":1,"capabilities":["opencode-admin"]}"#
+            } else {
+                if !first.is_empty() {
+                    captured_srv.lock().unwrap().push(first.to_owned());
+                }
+                r#"{"ok":true}"#
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let mut s = workspace_state(1);
+    let backend = Backend {
+        workspace: "ws-m4".into(),
+        session: "session-1".into(),
+        ..Backend::unauthenticated(&format!("http://{addr}/")).unwrap()
+    };
+    workspace::bound(&mut s, &backend);
+    crate::chat::test_bind_children(&mut s, backend);
+    let (handle, stop_rx) = crate::agent::Handle::test_with_stop();
+    let mut agent = crate::agent::Ui::new(handle);
+    agent.known = true;
+    agent.online = true;
+    s.agent = Some(agent);
+    s.phase = Phase::Ready;
+
+    let mut rt = project_runtime(s);
+
+    // Move focus away from the composer, then Mod+P focuses the composer.
+    rt.update(|_, tx| tx.focus("sessions-panel-toggle", true));
+    settle(&mut rt);
+    assert!(!rt.state.draft.focused);
+    send_key(&mut rt, Key::Command('p'), primary_mods(false));
+    assert!(
+        rt.state.draft.focused,
+        "Mod+P (focus-input) must focus the composer"
+    );
+
+    // Escape blurs the composer when idle.
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(
+        !rt.state.draft.focused,
+        "Escape (prompt-blur) must blur the composer when idle"
+    );
+
+    // Mod+B does nothing when idle, and triggers background when streaming/busy.
+    send_key(&mut rt, Key::Command('b'), primary_mods(false));
+    assert!(
+        captured.lock().unwrap().is_empty(),
+        "Mod+B must be a no-op while idle"
+    );
+
+    rt.state.phase = Phase::Streaming;
+    if let Some(agent) = rt.state.agent.as_mut() {
+        agent.running = true;
+    }
+    send_key(&mut rt, Key::Command('b'), primary_mods(false));
+    let mut background_seen = false;
+    for _ in 0..50 {
+        if !captured.lock().unwrap().is_empty() {
+            background_seen = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        background_seen
+            && captured.lock().unwrap()[0]
+                .starts_with("POST /workspaces/ws-m4/instance/api/session/session-1/background "),
+        "Mod+B (session-background) must dispatch background HTTP request, got {:?}",
+        *captured.lock().unwrap()
+    );
+
+    // Escape x2 aborts an active session on the second press within 1000ms (ignoring key repeat).
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(
+        rt.state.composer.escape_abort_at.is_some(),
+        "first Escape must arm session-abort debounce"
+    );
+    assert!(
+        stop_rx.try_recv().is_err(),
+        "first Escape must not abort immediately"
+    );
+    rt.repeat_key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        stop_rx.try_recv().is_err(),
+        "key repeat on Escape must not trigger session-abort"
+    );
+    send_key(&mut rt, Key::Escape, Mods::default());
+    assert!(
+        stop_rx.try_recv().is_ok(),
+        "second Escape within 1000ms must trigger agent.stop()"
+    );
+    assert!(rt.state.composer.escape_abort_at.is_none());
+
+    // Mod+Shift+L (switch-to-info) honors opencode-admin capability and opens OpenCode settings.
+    rt.state.phase = Phase::Ready;
+    assert!(!settings::has_window(&rt.state));
+    send_key(&mut rt, Key::Command('l'), primary_mods(true));
+    assert!(
+        !settings::has_window(&rt.state),
+        "Mod+Shift+L must not open OpenCode settings without opencode-admin connection"
+    );
+    let conn = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let attest = conn.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+    crate::platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "test server attestation must succeed");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for test server attestation"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if let Some(l) = rt.state.screen.launcher_mut() {
+        l.connection = Some(conn);
+    }
+    send_key(&mut rt, Key::Command('l'), primary_mods(true));
+    assert!(
+        settings::has_window(&rt.state),
+        "Mod+Shift+L (switch-to-info) must open Preferences on OpenCode when opencode-admin is supported"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = TcpStream::connect(addr);
+    let _ = server.join();
 }
 
 mod detached;

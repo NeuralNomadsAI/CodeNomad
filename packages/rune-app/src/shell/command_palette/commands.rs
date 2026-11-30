@@ -612,7 +612,7 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         }
         "next-instance" => workspace::select_relative(s, true, tx),
         "previous-instance" => workspace::select_relative(s, false, tx),
-        "switch-to-info" => settings::open_preferences(s),
+        "switch-to-info" => settings::open_opencode(s),
         "open-workspace-folder" => {
             workspace_open::open(s, WorkspaceTarget::Folder);
         }

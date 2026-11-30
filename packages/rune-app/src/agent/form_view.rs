@@ -2,7 +2,7 @@ use crate::{
     State,
     agent_api::{Form, FormOwner},
     agent_forms,
-    components::button,
+    components::{button, primary_button},
     strings::{locale, t},
 };
 use rune::{El, col};
@@ -354,7 +354,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
             body = body.child(form_controls::field_heading(&field_name, required));
         }
         if let Some(desc) = field_desc {
-            body = body.child(form_controls::field_description(desc));
+            body = body.child(form_controls::question_prompt(desc));
         }
         let group_key = agent_forms::field_group_key(key);
         let container_key = agent_forms::field_container_key(key);
@@ -422,9 +422,6 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                 let valid = agent_forms::normalized_options(field);
                 let allow_custom = field["custom"] == true;
                 let custom_active = allow_custom && !d.custom.text.is_empty();
-                let has_answer = d.choice.is_some()
-                    || (allow_custom
-                        && (!d.custom.text.is_empty() || (!d.is_dirty() && d.has_string_value)));
                 let shared_required = required && !valid.is_empty() && allow_custom;
                 let req_note = required.then(|| t("toolCall.question.status.required"));
                 let shared_req_note =
@@ -503,35 +500,10 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                         items,
                     ));
                     children.extend(reveal_buttons);
-                    if field["required"] != true {
-                        let id = identity.clone();
-                        let first_option_key = agent_forms::string_option_key(key, valid[0].value);
-                        let clear_label = t("sessionList.selection.clearLabel");
-                        let clear_accessible = format!("{field_name} · {clear_label}");
-                        children.push(form_controls::clear_choice_button(
-                            &agent_forms::clear_option_key(key),
-                            clear_label,
-                            &clear_accessible,
-                            locked || !has_answer,
-                            crate::screen::action_tx(&scope, move |s: &mut State, tx| {
-                                if let Some(d) = s
-                                    .agent
-                                    .as_mut()
-                                    .filter(|a| !a.forms_mutating())
-                                    .and_then(|a| a.drafts.get_mut(&id))
-                                {
-                                    d.clear_choice();
-                                    tx.focus(first_option_key.clone(), tx.focus_visible());
-                                }
-                            }),
-                        ));
-                    }
                 }
                 if allow_custom {
                     let id = identity.clone();
-                    if !valid.is_empty() {
-                        children.push(form_controls::field_description(t("rune.other_values")));
-                    }
+                    let custom_hint = t("formRequest.customValuesPlaceholder");
                     let custom_label = if !valid.is_empty() {
                         format!("{field_name} · {}", t("rune.other_values"))
                     } else {
@@ -546,7 +518,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                         &agent_forms::custom_editor_key(key),
                         &d.custom,
                         &custom_label,
-                        "",
+                        custom_hint,
                         custom_desc.as_deref(),
                         locked,
                         required && valid.is_empty(),
@@ -777,7 +749,6 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                 if allow_custom {
                     let id = identity.clone();
                     let custom_hint = t("formRequest.customValuesPlaceholder");
-                    children.push(form_controls::field_description(custom_hint));
                     let custom_label = if has_choices {
                         format!("{field_name} · {}", t("rune.other_values"))
                     } else {
@@ -793,7 +764,7 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                         &agent_forms::custom_editor_key(key),
                         &d.custom,
                         &custom_label,
-                        "",
+                        custom_hint,
                         custom_desc.as_deref(),
                         multi_locked,
                         required && !has_choices,
@@ -948,26 +919,31 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
     let scope = s.input_scope.clone();
     let id = form.id.clone();
     let cancel = id.clone();
-    rune_theme_codenomad::layout::action_row()
-        .separate(Space::Sm)
-        .child(button(
-            "answer-question",
-            t("rune.answer"),
-            a.forms_locked() || !can_answer,
-            crate::screen::action(&scope, move |s: &mut State| {
-                if let Some(a) = s.agent.as_mut() {
-                    a.answer_form(&id)
-                }
-            }),
-        ))
-        .child(button(
+    let submit_label = if a.forms_mutating() {
+        t("formRequest.submitting")
+    } else {
+        t("formRequest.submit")
+    };
+    form_controls::form_actions_row(
+        button(
             "cancel-question",
-            t("rune.cancel_question"),
+            t("formRequest.cancel"),
             a.forms_locked(),
             crate::screen::action(&scope, move |s: &mut State| {
                 if let Some(a) = s.agent.as_mut() {
                     a.cancel_form(cancel.clone())
                 }
             }),
-        ))
+        ),
+        primary_button(
+            "answer-question",
+            submit_label,
+            a.forms_locked() || !can_answer,
+            crate::screen::action(&scope, move |s: &mut State| {
+                if let Some(a) = s.agent.as_mut() {
+                    a.answer_form(&id)
+                }
+            }),
+        ),
+    )
 }

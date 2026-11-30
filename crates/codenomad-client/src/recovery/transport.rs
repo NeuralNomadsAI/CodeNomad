@@ -535,11 +535,22 @@ pub(crate) async fn run_with_reading(
                 attempt,
                 name,
                 text,
+                instructions,
             })) => {
                 let admitted = can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out);
                 if let receipts::SlashReceipt::AuthenticationRequired { confirmed } =
-                    receipts::slash(&backend, &out, &wake, &wire, admitted, attempt, name, text)
-                        .await
+                    receipts::slash(
+                        &backend,
+                        &out,
+                        &wake,
+                        &wire,
+                        admitted,
+                        attempt,
+                        name,
+                        text,
+                        instructions.as_ref(),
+                    )
+                    .await
                 {
                     finish_authentication_required(
                         &pending_commands,
@@ -554,7 +565,11 @@ pub(crate) async fn run_with_reading(
                     return Ok(());
                 }
             }
-            Some(Input::Command(Command::Shell { attempt, command })) => {
+            Some(Input::Command(Command::Shell {
+                attempt,
+                command,
+                instructions,
+            })) => {
                 let admitted = can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out);
                 if !admitted {
                     publish(
@@ -572,9 +587,11 @@ pub(crate) async fn run_with_reading(
                 let backend = backend.clone();
                 let done = tx.clone();
                 runtime::spawn(async move {
-                    if let Some(settlement) =
-                        runtime::until_closed(&done, receipts::shell(&backend, &attempt, &command))
-                            .await
+                    if let Some(settlement) = runtime::until_closed(
+                        &done,
+                        receipts::shell(&backend, &attempt, &command, instructions.as_ref()),
+                    )
+                    .await
                     {
                         let _ = done
                             .send(Input::ShellSettled(dispatch_epoch, attempt, settlement))
@@ -641,7 +658,16 @@ pub(crate) async fn run_with_reading(
                     Some(body)
                         if can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out) =>
                     {
-                        match receipts::prompt_encoded(&backend, &out, &wake, &wire, id, body).await
+                        match receipts::prompt_encoded(
+                            &backend,
+                            &out,
+                            &wake,
+                            &wire,
+                            id,
+                            body,
+                            prompt.instructions.as_ref(),
+                        )
+                        .await
                         {
                             receipts::PromptReceipt::Outcome(outcome) => outcome,
                             receipts::PromptReceipt::AuthenticationRequired { confirmed } => {

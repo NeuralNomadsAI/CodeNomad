@@ -303,12 +303,128 @@ fn measured<S>(cx: &Cx<S>, key: &str, fallback: f32) -> f32 {
         .and_then(|size| finite_non_negative(size[1]))
         .unwrap_or(fallback)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockKind {
+    Question,
+    Permission,
+}
+
+fn mix_color(a: rune::Color, b: rune::Color, ratio_a: f32) -> rune::Color {
+    let ra = ratio_a.clamp(0.0, 1.0);
+    let rb = 1.0 - ra;
+    rune::Color {
+        r: a.r * ra + b.r * rb,
+        g: a.g * ra + b.g * rb,
+        b: a.b * ra + b.b * rb,
+        a: (a.a * ra + b.a * rb).clamp(0.0, 1.0),
+    }
+}
+
+pub fn dock_header<S: 'static>(
+    kind: DockKind,
+    heading: &str,
+    session_title: Option<&str>,
+    collapsed: bool,
+    toggle_label: &str,
+    on_toggle: impl Fn(&mut S) + 'static,
+    navigation: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let gap = t.space(Space::Sm).px();
+    let accent = t.color("accent-primary");
+    let bg = mix_color(accent, t.color("surface-chrome"), 0.09);
+    let border = mix_color(accent, t.color("border-base"), 0.25);
+    let chevron = if collapsed {
+        &crate::shell::icons::CHEVRON_UP
+    } else {
+        &crate::shell::icons::CHEVRON_DOWN
+    };
+    let kind_icon = match kind {
+        DockKind::Question => &crate::shell::icons::MESSAGE_CIRCLE_QUESTION,
+        DockKind::Permission => &crate::shell::icons::SHIELD_CHECK,
+    };
+    let heading_size = t.number("font-size-sm").px();
+    let heading_style = rune::TextStyle::new(heading_size, t.number("font-weight-semibold").px())
+        .lh(heading_size * t.number("line-height-tight").px());
+    let mut title_col = rune::col().shrink().min_w(0.0).gap(2.0).child(
+        rune::text(heading)
+            .key("pending-heading")
+            .font(heading_style)
+            .color(t.color("text-primary"))
+            .truncate(),
+    );
+    if let Some(title) = session_title.map(str::trim).filter(|s| !s.is_empty()) {
+        title_col = title_col.child(
+            rune::text(title)
+                .key("pending-session-title")
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .truncate(),
+        );
+    }
+    let action = std::rc::Rc::new(on_toggle);
+    let click = action.clone();
+    let key_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| action(s));
+    let toggle = rune::row()
+        .key("pending-toggle")
+        .role("button")
+        .label(toggle_label)
+        .expanded(!collapsed)
+        .focusable(true)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .center_y()
+        .gap(gap)
+        .px(t.space(Space::Xs).px())
+        .py(t.space(Space::Xxs).px())
+        .radius(0.0)
+        .hover(t.color("surface-hover"))
+        .on_press(move |s: &mut S| click(s))
+        .on_key(layout::enter_action(key_action))
+        .child(
+            rune::icon(chevron, 14.0)
+                .color(t.color("text-secondary"))
+                .a11y_hidden(),
+        )
+        .child(rune::icon(kind_icon, 18.0).color(accent).a11y_hidden())
+        .child(title_col);
+    let mut header = rune::row()
+        .key("pending-header")
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(gap)
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .fill(bg)
+        .border_sides([1.0, 0.0, 1.0, 0.0], border)
+        .border_layout()
+        .child(toggle);
+    if let Some(nav) = navigation {
+        header = header.child(nav);
+    }
+    header
+}
+
+pub fn dock_body() -> El {
+    let t = tokens(layout::dark());
+    let gap = t.space(Space::Sm).px();
+    rune::col()
+        .key("pending-body")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(gap)
+        .padding(gap)
+}
+
 pub fn panel<S>(
     cx: &Cx<S>,
     picker: bool,
     pending: bool,
-    multiple_pending: bool,
     has_error: bool,
+    collapsed: bool,
     layout_viewport_height: Option<f32>,
 ) -> El {
     let t = tokens(layout::dark());
@@ -317,9 +433,14 @@ pub fn panel<S>(
     let mut root = rune::col()
         .key("agent-panel")
         .w_full()
-        .gap(gap)
-        .padding(gap)
         .fill(t.color("surface-overlay"));
+    if pending {
+        root = root
+            .border_sides([0.0, 0.0, 0.0, 3.0], t.color("accent-primary"))
+            .border_layout();
+    } else {
+        root = root.gap(gap).padding(gap);
+    }
     if !picker && !pending {
         return root;
     }
@@ -328,8 +449,13 @@ pub fn panel<S>(
     } else {
         0.0
     };
-    let navigation = if pending && multiple_pending {
-        measured(cx, "pending-navigation", control)
+    if pending && collapsed && !picker {
+        let header = measured(cx, "pending-header", control + gap);
+        let desired = header + if has_error { error + gap * 2.0 } else { 0.0 };
+        return root.h(desired);
+    }
+    let header = if pending {
+        measured(cx, "pending-header", control + gap)
     } else {
         0.0
     };
@@ -344,11 +470,9 @@ pub fn panel<S>(
         0.0
     };
     let regions = usize::from(picker) + usize::from(pending);
-    let sections = usize::from(has_error)
-        + usize::from(pending) * (2 + usize::from(multiple_pending))
-        + usize::from(picker) * 2;
-    let minimum = error
-        + navigation
+    let sections = usize::from(has_error) + usize::from(pending) * 2 + usize::from(picker) * 2;
+    let minimum = header
+        + error
         + footer
         + search
         + input_minimum() * regions as f32

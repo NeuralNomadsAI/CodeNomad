@@ -125,6 +125,19 @@ impl Actions {
         self.job.is_some() || self.confirmation.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_mark_pending(&mut self) {
+        let (cancel, _) = bounded(1);
+        let (_, returned) = bounded(1);
+        self.job = Some(Job {
+            scope: Weak::new(),
+            cancel,
+            returned,
+            error: "rune.message_action_error",
+            reread: false,
+        });
+    }
+
     pub(crate) fn confirmation_open(&self, scope: &Rc<()>) -> bool {
         self.confirmation
             .as_ref()

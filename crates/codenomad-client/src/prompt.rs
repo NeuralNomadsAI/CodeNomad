@@ -86,6 +86,8 @@ pub struct Prompt {
     pub delivery: Option<Delivery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume: Option<bool>,
+    #[serde(skip)]
+    pub instructions: Option<crate::session_instructions::SessionInstructions>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

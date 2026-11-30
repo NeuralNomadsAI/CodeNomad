@@ -101,6 +101,7 @@ fn sample_ui(repository: Repository) -> Ui {
         Lane::Worktrees,
         Value::Worktrees(Worktrees {
             repository,
+            default_directory: None,
             trees: vec![
                 Worktree {
                     slug: "root".into(),
@@ -878,6 +879,7 @@ fn worktree_picker_handles_150_worktrees_single_border_and_history_subject_size(
         Lane::Worktrees,
         Value::Worktrees(Worktrees {
             repository: Repository::Git,
+            default_directory: None,
             trees,
         }),
     );

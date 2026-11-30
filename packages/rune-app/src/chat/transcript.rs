@@ -598,6 +598,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
             }
             Part::Tool(tool)
                 if visible
+                    && !tools::is_pending_question(tool)
                     && (tools::visible(s, &m.id, tool) || groups.awaiting(&m.id, &tool.id)) =>
             {
                 flush_content(&mut items, &mut pending_content, &mut content_segments);

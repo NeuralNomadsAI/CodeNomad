@@ -165,6 +165,7 @@ pub(crate) fn fixture_worktrees(s: &mut State) {
         ui.shown = true;
         ui.inventory = Some(codenomad_client::git::Worktrees {
             repository: codenomad_client::git::Repository::Git,
+            default_directory: None,
             trees: vec![
                 codenomad_client::git::Worktree {
                     slug: "root".into(),
@@ -556,6 +557,7 @@ mod conversation_checkout_tests {
         ui.slug = "wt-b".into();
         ui.inventory = Some(Worktrees {
             repository: Repository::Git,
+            default_directory: None,
             trees: vec![
                 Worktree {
                     slug: "root".into(),

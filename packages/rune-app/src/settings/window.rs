@@ -65,6 +65,13 @@ pub(crate) fn open_sidecars(s: &mut State) {
     web::open_sidecars(s);
 }
 
+pub(crate) fn open_opencode(s: &mut State) {
+    #[cfg(not(target_arch = "wasm32"))]
+    open_window(s, Some(Section::OpenCode));
+    #[cfg(target_arch = "wasm32")]
+    web::open_opencode(s);
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn open_info(s: &mut State) {
     open_window(s, Some(Section::Info));

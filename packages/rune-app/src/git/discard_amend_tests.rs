@@ -170,6 +170,7 @@ pub(super) fn make_state(
         Lane::Worktrees,
         Value::Worktrees(Worktrees {
             repository: Repository::Git,
+            default_directory: None,
             trees: vec![Worktree {
                 slug: "root".into(),
                 label: None,

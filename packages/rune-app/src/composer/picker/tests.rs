@@ -533,6 +533,7 @@ fn selected_slash_uses_command_lane_without_draining_attachments() {
         attempt,
         name,
         text,
+        ..
     } = receiver.try_recv().unwrap()
     else {
         panic!("expected native command")
@@ -580,6 +581,7 @@ fn pasted_known_command_uses_current_catalogue_without_requiring_picker_selectio
         attempt,
         name,
         text,
+        ..
     } = receiver.try_recv().unwrap()
     else {
         panic!("expected native command")

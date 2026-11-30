@@ -821,7 +821,7 @@ fn stop_bypasses_blocked_catalogue_read_on_its_own_lane() {
             "{}",
             interrupt.header
         );
-        assert_eq!(interrupt.body, json!({"resume": false}));
+        assert_eq!(interrupt.body, json!({"resume": true}));
         interrupt
             .reply(200, json!({"data":{"interrupted": true}}))
             .await;

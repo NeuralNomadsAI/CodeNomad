@@ -337,3 +337,176 @@ fn global_form_uses_project_request_eyebrow_and_model_picker_highlights_active_m
         beta.fill
     );
 }
+
+#[test]
+fn ba22_question_dock_header_hierarchy_actions_and_hidden_pending_transcript_row() {
+    let mut s = ready_state();
+    s.chat_title = "Vérification question".into();
+    let row = crate::history::decode_message(&json!({
+        "id": "msg-q",
+        "type": "assistant",
+        "content": [
+            {
+                "type": "tool",
+                "name": "question",
+                "id": "call-q-running",
+                "state": {
+                    "status": "running",
+                    "input": {
+                        "questions": [{
+                            "header": "Couleur",
+                            "question": "Quelle couleur ?",
+                            "options": [{"label": "Bleu"}]
+                        }]
+                    }
+                }
+            },
+            {
+                "type": "tool",
+                "name": "question",
+                "id": "call-q-done",
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "questions": [{
+                            "header": "Done",
+                            "question": "Finished?",
+                            "options": [{"label": "Yes"}]
+                        }]
+                    },
+                    "metadata": {"answers": [["Yes"]]}
+                }
+            }
+        ]
+    }))
+    .expect("decode question row");
+    s.messages.push(row.into());
+    let ui = s.agent.as_mut().unwrap();
+    ui.selected = "form-ba22".into();
+    ui.forms.push(Form {
+        tool: Some(crate::agent_api::ToolSource {
+            message: "msg-q".into(),
+            call: "call-q-running".into(),
+        }),
+        infer_websearch: false,
+        owner: FormOwner::Session,
+        id: "form-ba22".into(),
+        title: "Questions".into(),
+        fields: vec![
+            json!({
+                "key": "color",
+                "type": "string",
+                "title": "Couleur",
+                "description": "Quelle couleur ?",
+                "required": false,
+                "allowCustom": true,
+                "options": [
+                    {"value": "Bleu", "label": "Bleu"},
+                    {"value": "Vert", "label": "Vert"}
+                ]
+            }),
+            json!({
+                "key": "fruits",
+                "type": "multiselect",
+                "title": "Fruits",
+                "description": "Quels fruits ?",
+                "required": false,
+                "allowCustom": true,
+                "options": [
+                    {"value": "Pomme", "label": "Pomme"},
+                    {"value": "Poire", "label": "Poire"}
+                ]
+            }),
+        ],
+    });
+    agent_forms::seed(&ui.forms, &mut ui.drafts);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("fr", || view(s, cx)),
+        (640.0, 800.0),
+        Env::new(true, 1.0),
+    );
+    for _ in 0..20 {
+        rt.frame(0.02);
+    }
+
+    let tree = rt.accessibility_json();
+    // Dock header banner shows "À vous de répondre" + session title + collapse toggle.
+    assert_eq!(
+        find_node(&tree, "pending-heading").expect("pending-heading")["name"],
+        "À vous de répondre"
+    );
+    assert_eq!(
+        find_node(&tree, "pending-session-title").expect("pending-session-title")["name"],
+        "Vérification question"
+    );
+    let toggle = find_node(&tree, "pending-toggle").expect("pending-toggle");
+    assert_eq!(toggle["role"], "button");
+    assert!(has_state(toggle, "expanded"));
+
+    // No optional radio "Effacer" button.
+    assert!(
+        find_node(&tree, &agent_forms::clear_option_key("color")).is_none(),
+        "optional radio question must not render a Clear / Effacer button"
+    );
+
+    // Right-aligned buttons: "Annuler" on the left of "Envoyer".
+    let cancel_node = find_node(&tree, "cancel-question").expect("cancel-question");
+    let submit_node = find_node(&tree, "answer-question").expect("answer-question");
+    assert_eq!(cancel_node["name"], "Annuler");
+    assert_eq!(submit_node["name"], "Envoyer");
+
+    let elements = rt.elements();
+    let cancel_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("cancel-question"))
+        .expect("cancel element");
+    let submit_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("answer-question"))
+        .expect("submit element");
+    let actions_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("pending-actions"))
+        .expect("actions row");
+    assert!(
+        cancel_el.rect[0] < submit_el.rect[0],
+        "Cancel must appear to the left of Submit: cancel={:?} submit={:?}",
+        cancel_el.rect,
+        submit_el.rect
+    );
+    assert!(
+        cancel_el.rect[0] > actions_el.rect[0] + actions_el.rect[2] * 0.4,
+        "Action buttons must be right-aligned: cancel={:?} actions={:?}",
+        cancel_el.rect,
+        actions_el.rect
+    );
+
+    // Pending `question` tool row is hidden from transcript while completed `question` stays visible.
+    assert!(
+        find_node(
+            &tree,
+            &crate::chat::tools::tool_key("msg-q", "call-q-running")
+        )
+        .is_none(),
+        "running question tool must be hidden from transcript while waiting in dock"
+    );
+    assert!(
+        find_node(&tree, &crate::chat::tools::tool_key("msg-q", "call-q-done")).is_some(),
+        "completed question tool must stay visible in transcript"
+    );
+
+    // Collapsing the dock header hides the form body and keeps the header banner visible.
+    let (tx, ty) = rt.find("pending-toggle").expect("pending-toggle point");
+    rt.pointer_down(tx, ty);
+    rt.pointer_up(tx, ty);
+    for _ in 0..8 {
+        rt.frame(0.02);
+    }
+    assert!(rt.state.agent.as_ref().unwrap().dock_collapsed);
+    let collapsed_tree = rt.accessibility_json();
+    assert!(find_node(&collapsed_tree, "pending-header").is_some());
+    assert!(find_node(&collapsed_tree, "pending-fields").is_none());
+    assert!(find_node(&collapsed_tree, "pending-actions").is_none());
+}

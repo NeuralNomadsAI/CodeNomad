@@ -41,6 +41,7 @@ pub struct Owner {
     pub attachments_missing: bool,
     pub(crate) no_session_bound: bool,
     pub(crate) recall: Option<super::recall::Recall>,
+    pub(crate) escape_abort_at: Option<codenomad_client::runtime::Instant>,
 }
 impl Default for Owner {
     fn default() -> Self {
@@ -74,6 +75,7 @@ impl Default for Owner {
             attachments_missing: false,
             no_session_bound: false,
             recall: None,
+            escape_abort_at: None,
         }
     }
 }
@@ -121,6 +123,7 @@ impl Owner {
         self.voice.reset();
         self.live_voice.reset();
         self.builtin_slash.reset();
+        self.escape_abort_at = None;
         if let Some(send) = &mut self.sending {
             send.stashed = true;
         }
@@ -550,6 +553,15 @@ pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
     }
 }
 
+fn current_session_instructions(
+    s: &State,
+) -> codenomad_client::session_instructions::SessionInstructions {
+    codenomad_client::session_instructions::SessionInstructions {
+        voice_mode: crate::chat::speech::is_conversation_mode(s),
+        default_worktree_directory: crate::git::default_worktree_directory(s),
+    }
+}
+
 /// Dispatches a message submitted by the Live Voice Conversation `send_to_agent` tool
 /// without clobbering the user's current composer draft.
 pub(crate) fn send_voice_prompt(
@@ -584,6 +596,7 @@ pub(crate) fn send_voice_prompt(
         id: Some(id),
         text: trimmed.to_owned(),
         delivery: was_running.then_some(delivery),
+        instructions: Some(current_session_instructions(s)),
         ..Default::default()
     };
     if pipe.try_send(Command::Prompt(prompt)).is_err() {
@@ -698,6 +711,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         let command = Command::Shell {
             attempt: id.clone(),
             command: command_text.clone(),
+            instructions: Some(current_session_instructions(s)),
         };
         if !s
             .command_receipts
@@ -765,6 +779,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             attempt: id.clone(),
             name: name.clone(),
             text: text.clone(),
+            instructions: Some(current_session_instructions(s)),
         };
         if !s.command_receipts.reserve(id.clone()) {
             refuse_send(s, tx);
@@ -811,10 +826,11 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         alternate,
     );
     let queued = delivery == Delivery::Queue;
-    let Some((prompt, parts)) = s.composer.draft.prepare(&s.draft, &id, delivery) else {
+    let Some((mut prompt, parts)) = s.composer.draft.prepare(&s.draft, &id, delivery) else {
         refuse_send(s, tx);
         return;
     };
+    prompt.instructions = Some(current_session_instructions(s));
     let body = prompt.text.clone();
     if !s
         .commands
@@ -1997,5 +2013,113 @@ mod tests {
         let text = workspace::bound(&mut rt.state, &first);
         assert_eq!(text, "same");
         assert_eq!(rt.state.composer.draft.attachments.len(), 1);
+    }
+
+    #[test]
+    fn b1_send_attaches_voice_and_worktree_session_instructions_to_prompt_slash_and_shell() {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let (sender, receiver) = codenomad_client::bounded(4);
+        s.commands = Some(sender);
+        s.phase = Phase::Ready;
+        let backend = crate::backend::Backend {
+            workspace: "ws_b1".into(),
+            session: "ses_b1".into(),
+            ..crate::backend::Backend::unauthenticated("http://127.0.0.1:1/").unwrap()
+        };
+        crate::git::connected(&mut s, &backend);
+        crate::git::fixture_inventory(
+            &mut s,
+            codenomad_client::git::Worktrees {
+                repository: codenomad_client::git::Repository::Git,
+                default_directory: Some("/repo/.codenomad/worktrees".into()),
+                trees: vec![codenomad_client::git::Worktree {
+                    slug: "root".into(),
+                    label: None,
+                    directory: "/repo".into(),
+                    service_directory: None,
+                    branch: Some("main".into()),
+                    head: None,
+                    missing: false,
+                }],
+            },
+        );
+        s.transcript_display.messages.speech.conversation_mode = true;
+        s.draft = TextEdit::new("hello world");
+        let mut rt = Runtime::new(s, crate::view, (800.0, 600.0), Env::new(false, 1.0));
+
+        // 1. Regular prompt carries voice_mode = true and default worktree directory.
+        rt.update(|s, tx| send(s, tx, false));
+        let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+            panic!("expected Command::Prompt");
+        };
+        assert_eq!(
+            prompt.instructions,
+            Some(
+                codenomad_client::session_instructions::SessionInstructions {
+                    voice_mode: true,
+                    default_worktree_directory: Some("/repo/.codenomad/worktrees".into()),
+                }
+            )
+        );
+        acknowledge(
+            &mut rt.state,
+            prompt.id.as_deref().unwrap(),
+            PromptOutcome::Confirmed(prompt.id.clone().unwrap()),
+        );
+
+        // 2. Slash command carries updated voice_mode = false and worktree directory.
+        rt.state
+            .transcript_display
+            .messages
+            .speech
+            .conversation_mode = false;
+        rt.state.composer.picker.add_test_command("review");
+        rt.state.draft = TextEdit::new("/review src");
+        rt.update(|s, tx| send(s, tx, false));
+        let Command::Slash {
+            attempt,
+            instructions,
+            ..
+        } = receiver.try_recv().unwrap()
+        else {
+            panic!("expected Command::Slash");
+        };
+        assert_eq!(
+            instructions,
+            Some(
+                codenomad_client::session_instructions::SessionInstructions {
+                    voice_mode: false,
+                    default_worktree_directory: Some("/repo/.codenomad/worktrees".into()),
+                }
+            )
+        );
+        acknowledge(
+            &mut rt.state,
+            &attempt,
+            PromptOutcome::Confirmed(attempt.clone()),
+        );
+
+        // 3. Shell command carries current voice_mode and worktree directory.
+        rt.state
+            .transcript_display
+            .messages
+            .speech
+            .conversation_mode = true;
+        rt.state.composer.shell_mode = true;
+        rt.state.draft = TextEdit::new("git status");
+        rt.update(|s, tx| send(s, tx, false));
+        let Command::Shell { instructions, .. } = receiver.try_recv().unwrap() else {
+            panic!("expected Command::Shell");
+        };
+        assert_eq!(
+            instructions,
+            Some(
+                codenomad_client::session_instructions::SessionInstructions {
+                    voice_mode: true,
+                    default_worktree_directory: Some("/repo/.codenomad/worktrees".into()),
+                }
+            )
+        );
     }
 }

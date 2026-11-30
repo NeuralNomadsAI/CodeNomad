@@ -247,7 +247,10 @@ fn shell_send_handles_success_pre_send_rejection_and_unconfirmed_hold() {
     // Submit in shell mode: expands pasted placeholder, keeps @literal, exits shell mode,
     // consumes pasted placeholder while preserving unsent non-pasted attachments.
     rt.update(|s, tx| send(s, tx, true));
-    let Command::Shell { attempt, command } = rx.try_recv().expect("shell command") else {
+    let Command::Shell {
+        attempt, command, ..
+    } = rx.try_recv().expect("shell command")
+    else {
         panic!("expected Command::Shell");
     };
     assert_eq!(command, "echo world @literal");
@@ -273,6 +276,7 @@ fn shell_send_handles_success_pre_send_rejection_and_unconfirmed_hold() {
     let Command::Shell {
         attempt: second,
         command: second_cmd,
+        ..
     } = rx.try_recv().expect("second shell command")
     else {
         panic!("expected Command::Shell");
@@ -546,7 +550,10 @@ fn in_flight_shell_reserves_command_and_reconciles_from_history_and_clear_keeps_
 
     // Enqueue reserves the session/command pair immediately across the window.
     rt.update(|s, tx| send(s, tx, false));
-    let Command::Shell { attempt, command } = rx.try_recv().expect("shell command") else {
+    let Command::Shell {
+        attempt, command, ..
+    } = rx.try_recv().expect("shell command")
+    else {
         panic!("expected Command::Shell");
     };
     assert_eq!(command, "echo once");
@@ -599,6 +606,7 @@ fn in_flight_shell_reserves_command_and_reconciles_from_history_and_clear_keeps_
     let Command::Shell {
         attempt: attempt2,
         command: cmd2,
+        ..
     } = rx.try_recv().expect("second shell command")
     else {
         panic!("expected Command::Shell");
@@ -704,7 +712,10 @@ fn shell_reconciliation_clears_stashed_and_recalled_restores_and_held_enter_neve
         mods: Mods::default(),
     });
     rt.frame(0.02);
-    let Command::Shell { attempt, command } = rx.try_recv().expect("shell command") else {
+    let Command::Shell {
+        attempt, command, ..
+    } = rx.try_recv().expect("shell command")
+    else {
         panic!("expected Command::Shell");
     };
     assert_eq!(command, "echo hold");
@@ -885,7 +896,9 @@ fn in_flight_shell_holds_unconfirmed_when_auth_expires_before_receipt() {
         s.draft.replace_text("echo auth-expiry-race");
     });
     rt.update(|s, tx| send(s, tx, false));
-    let Command::Shell { attempt, command } = rx.try_recv().expect("dispatched shell command")
+    let Command::Shell {
+        attempt, command, ..
+    } = rx.try_recv().expect("dispatched shell command")
     else {
         panic!("expected Command::Shell");
     };
