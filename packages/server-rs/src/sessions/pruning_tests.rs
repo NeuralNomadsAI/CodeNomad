@@ -74,6 +74,7 @@ struct NativeMock {
     rpc_output: Option<Value>,
     pause_rpc: bool,
     rpc_started: Arc<Notify>,
+    rpc_finished: Arc<Notify>,
     rpc_release: Arc<Notify>,
     calls: Vec<RpcCall>,
 }
@@ -104,6 +105,7 @@ impl NativeMock {
             rpc_output: None,
             pause_rpc: false,
             rpc_started: Arc::new(Notify::new()),
+            rpc_finished: Arc::new(Notify::new()),
             rpc_release: Arc::new(Notify::new()),
             calls: Vec::new(),
         }
@@ -219,7 +221,7 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         && let Some(rpc_method) = path.strip_prefix("/api/rpc/codenomad.session-pruning/")
     {
         let parsed: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let (status, ct, out, pause, started, release) = {
+        let (status, ct, out, pause, started, release, finished) = {
             let mut g = mock.lock().unwrap();
             g.calls.push(RpcCall {
                 method: rpc_method.to_owned(),
@@ -233,9 +235,17 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
                 g.pause_rpc,
                 g.rpc_started.clone(),
                 g.rpc_release.clone(),
+                g.rpc_finished.clone(),
             )
         };
         if pause {
+            struct OnDrop(Arc<Notify>);
+            impl Drop for OnDrop {
+                fn drop(&mut self) {
+                    self.0.notify_one();
+                }
+            }
+            let _finish = OnDrop(finished);
             started.notify_one();
             release.notified().await;
         }
@@ -441,6 +451,41 @@ impl Drop for Harness {
 
 fn rev(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
+}
+
+#[tokio::test]
+async fn history_disconnect_cancels_both_upstream_reads_and_admits_the_next_session() {
+    let h = Harness::new(true).await;
+    let (started, finished) = {
+        let mut mock = h.mock.lock().unwrap();
+        mock.pause_rpc = true;
+        (mock.rpc_started.clone(), mock.rpc_finished.clone())
+    };
+    for action in ["window", "outline"] {
+        let start = |session: &str| {
+            let client = h.client.clone();
+            let url = h.url(&format!("/session-history/{action}"));
+            let mut input = json!({"sessionID":session});
+            if action == "window" {
+                input["target"] = json!({"kind":"latest"});
+            }
+            tokio::spawn(async move { client.post(url).json(&input).send().await })
+        };
+        let stale = start("ses_old");
+        tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
+        stale.abort();
+        let _ = stale.await;
+        tokio::time::timeout(Duration::from_secs(2), finished.notified())
+            .await
+            .expect("client disconnect must drop the pending native RPC");
+        let next = start("ses_new");
+        tokio::time::timeout(Duration::from_secs(2), started.notified())
+            .await
+            .expect("the next session must obtain the released history capacity");
+        next.abort();
+        let _ = next.await;
+        tokio::time::timeout(Duration::from_secs(2), finished.notified()).await.unwrap();
+    }
 }
 
 async fn send_raw_http(addr: SocketAddr, req: &str, half_close: bool) -> String {

@@ -22,7 +22,40 @@ use std::{
 
 const MAX_ROW_ACTIVITY_PROBES: usize = 8;
 const MAX_CONCURRENT_ROW_ACTIVITY_PROBES: usize = 1;
+const ROW_ACTIVITY_INTERVAL: f64 = 5.0;
 
+struct RowObservation {
+    display: RowActivity,
+    family_sessions: Option<HashSet<String>>,
+}
+
+#[derive(Default)]
+struct RowInvalidation {
+    sessions: HashSet<String>,
+    all: bool,
+}
+
+impl RowInvalidation {
+    fn add(&mut self, session: Option<&str>) {
+        if self.all {
+            return;
+        }
+        if let Some(session) = session.filter(|_| self.sessions.len() < 32) {
+            self.sessions.insert(session.into());
+        } else {
+            self.all = true;
+            self.sessions.clear();
+        }
+    }
+
+    fn affects(&self, observation: &RowObservation) -> bool {
+        self.all
+            || observation
+                .family_sessions
+                .as_ref()
+                .is_none_or(|family| !family.is_disjoint(&self.sessions))
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Summaries,
@@ -120,11 +153,14 @@ pub(crate) struct Panel {
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
     seen_initialized: bool,
-    row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
-    row_activity_in: Receiver<(String, u64, u64, Result<RowActivity>)>,
+    row_activity_out: Sender<(String, u64, u64, Result<RowObservation>)>,
+    row_activity_in: Receiver<(String, u64, u64, Result<RowObservation>)>,
     row_activity_epoch: u64,
     row_activity_due: Option<f64>,
-    row_activities: HashMap<String, (u64, u64, RowActivity)>,
+    row_activity_settled: Option<f64>,
+    row_activity_dirty: HashMap<String, RowInvalidation>,
+    row_activity_deferred: HashMap<String, u64>,
+    row_activities: HashMap<String, (u64, u64, RowObservation)>,
     row_activity_flights: HashMap<String, (u64, CancelToken)>,
     reader_suspended: bool,
     pub(super) overflow_menu_open: bool,
@@ -178,6 +214,9 @@ impl Panel {
             row_activity_in,
             row_activity_epoch: 1,
             row_activity_due: None,
+            row_activity_settled: None,
+            row_activity_dirty: HashMap::new(),
+            row_activity_deferred: HashMap::new(),
             row_activities: HashMap::new(),
             row_activity_flights: HashMap::new(),
             reader_suspended: false,
@@ -491,6 +530,8 @@ impl Panel {
             self.observation.refresh();
             self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
             self.cancel_row_activities();
+            self.row_activity_dirty.clear();
+            self.row_activity_deferred.clear();
             if !self.summaries.is_empty() {
                 self.row_activity_due = Some(self.now + 0.25);
             }
@@ -745,14 +786,52 @@ impl Panel {
         }
     }
 
-    pub(crate) fn activity_changed(&mut self, now: f64) {
+    pub(crate) fn activity_changed(&mut self, now: f64, session: Option<&str>) {
         if self.visible {
             if self.selected.is_some() {
                 self.observation.invalidate(now);
             }
-            if !self.summaries.is_empty() {
-                self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
-                self.row_activity_due.get_or_insert(now + 1.5);
+            for row in self
+                .summaries
+                .iter()
+                .filter(|row| {
+                    row.status == Status::Active
+                        && self.selected.as_deref() != Some(row.id.as_str())
+                        && !matches!(
+                            row.run_state,
+                            Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
+                        )
+                })
+                .take(MAX_ROW_ACTIVITY_PROBES)
+            {
+                let family = self
+                    .row_activities
+                    .get(&row.id)
+                    .filter(|(revision, epoch, _)| {
+                        *revision == row.revision
+                            && *epoch == self.row_activity_epoch
+                            && !self.row_activity_flights.contains_key(&row.id)
+                            && !self.row_activity_dirty.contains_key(&row.id)
+                    })
+                    .and_then(|(_, _, observation)| observation.family_sessions.as_ref());
+                if session
+                    .zip(family)
+                    .is_none_or(|(session, family)| family.contains(session))
+                {
+                    self.row_activity_dirty
+                        .entry(row.id.clone())
+                        .or_default()
+                        .add(session);
+                }
+            }
+            if !self.row_activity_dirty.is_empty() {
+                let due = self.row_activity_settled.map_or(now + 1.5, |last| {
+                    (now + 1.5).max(last + ROW_ACTIVITY_INTERVAL)
+                });
+                self.row_activity_due = Some(
+                    self.row_activity_due
+                        .map_or(due, |previous| previous.min(due)),
+                );
             }
             (self.wake)();
         } else if self.reader.is_open()
@@ -997,8 +1076,17 @@ impl Panel {
                 );
                 let coord = snapshot.header.root.coordinator_session_id();
                 if let Some(live) = self.observation.row_activity(coord) {
-                    let entry = (snapshot.header.root.revision, self.row_activity_epoch, live);
-                    if self.row_activities.get(id).map(|(_, _, a)| *a) != Some(live) {
+                    let entry = (
+                        snapshot.header.root.revision,
+                        // Selection owns a separate observation; revalidate the row after
+                        // deselection even when a pending selected refresh was cancelled.
+                        0,
+                        RowObservation {
+                            display: live,
+                            family_sessions: None,
+                        },
+                    );
+                    if self.row_activities.get(id).map(|(_, _, a)| a.display) != Some(live) {
                         changed = true;
                     }
                     self.row_activities.insert(id.clone(), entry);
@@ -1274,10 +1362,29 @@ impl Panel {
                 continue;
             }
             self.row_activity_flights.remove(&id);
-            if let Ok(activity) = result {
-                self.row_activities.insert(id, (revision, epoch, activity));
+            self.row_activity_settled = Some(self.now);
+            self.row_activity_deferred.insert(id.clone(), revision);
+            row_activity_settled = true;
+            if let Ok(activity) = result
+                && epoch == self.row_activity_epoch
+                && self
+                    .summaries
+                    .iter()
+                    .any(|row| row.id == id && row.revision == revision)
+            {
+                let superseded = self
+                    .row_activity_dirty
+                    .get(&id)
+                    .is_some_and(|change| change.affects(&activity));
+                if !superseded {
+                    self.row_activity_dirty.remove(&id);
+                    self.row_activity_deferred.remove(&id);
+                }
+                // Keep the last good display. An overlapping event fences this result's
+                // family scope and owes one trailing read.
+                self.row_activities
+                    .insert(id, (revision, if superseded { 0 } else { epoch }, activity));
                 changed = true;
-                row_activity_settled = true;
             }
         }
         if row_activity_settled && self.visible {
@@ -1380,6 +1487,12 @@ impl Panel {
         self.selected_task_lookup_failed = None;
         self.overflow_menu_open = false;
         if self.selected.as_deref() != Some(id) {
+            if let Some(previous) = &self.selected {
+                if let Some((_, freshness, _)) = self.row_activities.get_mut(previous) {
+                    *freshness = 0;
+                }
+                self.row_activity_deferred.remove(previous);
+            }
             self.calendars.editor = None;
             self.control_fields.cancel();
             self.cancel_row_activities();
@@ -1470,13 +1583,22 @@ impl Panel {
         }
         self.row_activities
             .get(&item.id)
-            .map(|(_, _, activity)| *activity)
+            .map(|(_, _, activity)| activity.display)
     }
 
     #[cfg(test)]
     pub(super) fn fixture_row_activity(&mut self, id: &str, revision: u64, activity: RowActivity) {
-        self.row_activities
-            .insert(id.to_owned(), (revision, self.row_activity_epoch, activity));
+        self.row_activities.insert(
+            id.to_owned(),
+            (
+                revision,
+                self.row_activity_epoch,
+                RowObservation {
+                    display: activity,
+                    family_sessions: None,
+                },
+            ),
+        );
     }
 
     fn cancel_row_activities(&mut self) {
@@ -1507,7 +1629,7 @@ impl Panel {
             .collect();
         self.row_activities
             .retain(|id, _| all_active_ids.contains(id.as_str()));
-        if self.detail.busy() {
+        if self.detail.busy() || self.busy(Kind::Summaries) {
             self.row_activity_due.get_or_insert(self.now + 0.25);
             return;
         }
@@ -1528,6 +1650,16 @@ impl Panel {
             })
             .collect();
         let probe_ids: HashSet<&str> = active.iter().map(|(id, _, _)| id.as_str()).collect();
+        self.row_activity_dirty
+            .retain(|id, _| probe_ids.contains(id.as_str()));
+        self.row_activity_deferred
+            .retain(|id, _| probe_ids.contains(id.as_str()));
+        for (id, (_, epoch, observation)) in &mut self.row_activities {
+            if !probe_ids.contains(id.as_str()) {
+                *epoch = 0;
+                observation.family_sessions = None;
+            }
+        }
         let stale_flights: Vec<String> = self
             .row_activity_flights
             .keys()
@@ -1540,14 +1672,36 @@ impl Panel {
             }
         }
         let epoch = self.row_activity_epoch;
+        let invalidate_due = !self.row_activity_dirty.is_empty()
+            && self.row_activity_flights.is_empty()
+            && self
+                .row_activity_settled
+                .is_none_or(|last| self.now >= last + ROW_ACTIVITY_INTERVAL);
+        if invalidate_due {
+            for (id, _) in self.row_activity_dirty.drain() {
+                self.row_activity_deferred.remove(&id);
+                if let Some((_, seen, _)) = self.row_activities.get_mut(&id) {
+                    *seen = 0;
+                }
+            }
+        } else if !self.row_activity_dirty.is_empty() {
+            self.row_activity_due =
+                Some(self.row_activity_settled.map_or(self.now + 0.25, |last| {
+                    (self.now + 0.25).max(last + ROW_ACTIVITY_INTERVAL)
+                }));
+            (self.wake)();
+        }
         for (id, revision, coordinator) in active {
             if self.row_activity_flights.len() >= MAX_CONCURRENT_ROW_ACTIVITY_PROBES {
                 break;
             }
-            if self
-                .row_activities
-                .get(&id)
-                .is_some_and(|(rev, cached_epoch, _)| *rev == revision && *cached_epoch == epoch)
+            if self.row_activity_deferred.get(&id) == Some(&revision)
+                || self
+                    .row_activities
+                    .get(&id)
+                    .is_some_and(|(rev, cached_epoch, _)| {
+                        *rev == revision && *cached_epoch == epoch
+                    })
                 || self
                     .row_activity_flights
                     .get(&id)
@@ -1558,6 +1712,8 @@ impl Panel {
             let Ok(read) = self.backend.mission_activity(&project, &id, 0, None) else {
                 continue;
             };
+            // This read starts after the recorded activity. Only later events can supersede it.
+            self.row_activity_dirty.remove(&id);
             let (cancel, signal) = CancelToken::new();
             if let Some((_, old)) = self
                 .row_activity_flights
@@ -1578,7 +1734,17 @@ impl Panel {
                     let activity = timeout(Duration::from_secs(30), read_fut)
                         .await
                         .ok_or("Mission row observation timed out")??;
-                    Ok(RowActivity::from_activity(&activity, &coordinator))
+                    if activity.revision < revision {
+                        return Err("Mission observation is older than its summary".into());
+                    }
+                    Ok(RowObservation {
+                        display: RowActivity::from_activity(&activity, &coordinator),
+                        // A newer activity snapshot remains usable for display. Only a
+                        // matching revision can identify the summary's complete family.
+                        family_sessions: activity
+                            .family_sessions
+                            .filter(|_| activity.revision == revision),
+                    })
                 };
                 if let Some(result) = signal.run(task).await
                     && !signal.is_cancelled()

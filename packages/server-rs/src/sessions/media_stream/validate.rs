@@ -15,11 +15,23 @@ pub(crate) fn json_node_count_within(bytes: &[u8], limit: usize) -> bool {
 /// `serde_json::from_str::<Value>` cannot expand a single multi-MiB escaped string into a
 /// multi-MiB scratch buffer + owned `String` above the caller's memory reservation.
 pub(crate) fn json_bounds_within(bytes: &[u8], node_limit: usize, max_string_bytes: usize) -> bool {
+    json_bounds_within_while(bytes, node_limit, max_string_bytes, || true)
+}
+
+pub(crate) fn json_bounds_within_while(
+    bytes: &[u8],
+    node_limit: usize,
+    max_string_bytes: usize,
+    current: impl Fn() -> bool,
+) -> bool {
     let mut count = 0usize;
     let mut in_string = false;
     let mut escaped = false;
     let mut string_len = 0usize;
-    for &b in bytes {
+    for (index, &b) in bytes.iter().enumerate() {
+        if index % (64 * 1024) == 0 && !current() {
+            return false;
+        }
         if in_string {
             if escaped {
                 escaped = false;

@@ -24,6 +24,10 @@ mod sessions;
 #[cfg(test)]
 pub(crate) use sessions::bind as bind_for_test;
 pub(crate) use sessions::pending_selection;
+
+pub(crate) fn selection_pending(s: &State) -> bool {
+    s.screen.launcher().is_some_and(|launcher| launcher.pending)
+}
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;

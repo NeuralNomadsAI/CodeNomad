@@ -76,6 +76,7 @@ pub enum WorkspaceEvent {
     },
     MissionActivityChanged {
         workspace_id: String,
+        session_id: Option<String>,
     },
     PermissionReceiptsChanged {
         message: Option<String>,
@@ -174,6 +175,15 @@ pub enum Event {
         page: Page,
         version: u64,
     },
+    GuardedReaderSync {
+        page: Page,
+        version: u64,
+        fence: crate::backend::WindowFence,
+    },
+    InitialWindowPreview {
+        rows: Vec<crate::history::Row>,
+        boundary: crate::backend::HistoryFence,
+    },
     Older(Page),
     PageOffered {
         page: Page,
@@ -251,7 +261,7 @@ pub async fn run_backend_reading(
     wake: Wake,
     reading: crate::recovery::ReadingLane,
 ) -> crate::history::Result<()> {
-    run_backend_reading_fenced(backend, out, input, wake, reading, None).await
+    run_backend_reading_fenced(backend, out, input, wake, reading, None, None).await
 }
 
 pub async fn run_backend_reading_fenced(
@@ -261,10 +271,19 @@ pub async fn run_backend_reading_fenced(
     wake: Wake,
     reading: crate::recovery::ReadingLane,
     placement: Option<crate::backend::HistoryFence>,
+    initial_window: Option<crate::recovery::InitialWindow>,
 ) -> crate::history::Result<()> {
     if !publish(&out, &wake, Event::Connected(backend.clone())).await {
         return Ok(());
     }
-    crate::recovery::run_with_reading_fenced(backend, out, input, wake, Some(reading), placement)
-        .await
+    crate::recovery::run_with_reading_fenced(
+        backend,
+        out,
+        input,
+        wake,
+        Some(reading),
+        placement,
+        initial_window,
+    )
+    .await
 }

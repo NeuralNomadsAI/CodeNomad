@@ -3,6 +3,10 @@ use crate::http::{Http, client_id, endpoint};
 use futures_lite::StreamExt;
 use reqwest::Response;
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 const DEFERRED_MEDIA_HEADER: &str = "x-codenomad-media";
 const DEFERRED_MEDIA_VALUE: &str = "deferred";
 pub const HISTORY_PLACEMENT_HEADER: &str = "x-codenomad-history-placement";
@@ -214,6 +218,7 @@ impl Backend {
                 .sse_hub()
                 .history_revision(&self.workspace, &self.session),
             transport: self.client.stream_drop_epoch(),
+            revoked: Arc::default(),
         }
     }
 
@@ -503,14 +508,36 @@ impl Backend {
         Ok(request.send().await?.error_for_status()?)
     }
 
-    pub async fn prefetch_window(&self) -> Result<(String, Page)> {
+    async fn read_latest_window(&self) -> Result<(Option<String>, Page, WindowMetadata)> {
         let target = json!({"kind":"latest"});
         let response = self.window_response(&target, true).await?;
-        let stamp = history_stamp_header(&response)
-            .ok_or("unattested history window")?
-            .to_owned();
+        let stamp = history_stamp_header(&response).map(str::to_owned);
         let value = read_json_limited(response, history::WINDOW_BYTES).await?;
-        Ok((stamp, history::decode_target(value, &target)?))
+        let metadata = window_metadata(&value);
+        let page = history::decode_target(value, &target)?;
+        Ok((stamp, page, metadata))
+    }
+
+    pub async fn prefetch_window_for(&self, fence: &WindowFence) -> Option<PrefetchedWindowPage> {
+        if !fence.placement.is_current() || fence.was_observed() && !fence.is_current() {
+            return None;
+        }
+        futures_lite::future::race(
+            async {
+                let (stamp, page, metadata) = self.read_latest_window().await.ok()?;
+                Some(PrefetchedWindowPage {
+                    stamp: stamp?,
+                    page,
+                    metadata,
+                })
+            },
+            async {
+                fence.changed().await;
+                None
+            },
+        )
+        .await
+        .filter(|_| fence.placement.is_current())
     }
 
     pub async fn page(&self, target: Value) -> Result<Page> {
@@ -520,28 +547,10 @@ impl Backend {
             history::WINDOW_BYTES,
         )
         .await?;
-        if let Some(rows) = value["messages"].as_array() {
-            for row in rows {
-                if let Some(id) = row["id"].as_str().filter(|id| history::valid_id(id)) {
-                    if let Some(created) = row["time"]["created"].as_u64().filter(|ms| *ms > 0) {
-                        self.record_message_created(id, created);
-                    }
-                    if row["type"].as_str() != Some("user")
-                        && row["role"].as_str() != Some("user")
-                        && let Some(meta) = Self::extract_message_meta(row)
-                    {
-                        self.record_message_meta(id, meta);
-                    }
-                    if let Some(error) = Self::extract_message_error(row) {
-                        self.record_message_error(id, error);
-                    }
-                }
-            }
-        }
-        if value["latest"].as_bool() == Some(true) {
-            self.set_pending_execution_error(None);
-        }
-        history::decode_target(value, &target)
+        let metadata = window_metadata(&value);
+        let page = history::decode_target(value, &target)?;
+        metadata.publish(self);
+        Ok(page)
     }
     pub(crate) async fn page_raw_tools(
         &self,
@@ -735,22 +744,34 @@ impl Backend {
         }
         Ok(crate::prompt::Acknowledgement { id: id.into() })
     }
-    async fn read_running(&self, page: &mut Page) -> Result<()> {
-        let state = read_json(
-            self.client
-                .get(format!(
-                    "{}workspaces/{}/instance/api/session/{}",
-                    self.base, self.workspace, self.session
-                ))
-                .send()
-                .await?
-                .error_for_status()?,
-        )
-        .await?;
-        let native = state.get("data").unwrap_or(&state);
+    async fn read_activity_session(&self, check_placement: bool) -> Result<Value> {
+        let mut request = self.client.get(format!(
+            "{}workspaces/{}/instance/api/session/{}",
+            self.base, self.workspace, self.session
+        ));
+        if check_placement {
+            request = request.header("x-codenomad-session-placement", "1");
+        }
+        let response = request.send().await?;
+        if check_placement && response.status() == reqwest::StatusCode::FORBIDDEN {
+            let body = read_json(response).await?;
+            if body["reason"] == "session_located_elsewhere" {
+                return Err(ColdPlacementChanged.into());
+            }
+            return Err("session activity unavailable".into());
+        }
+        let mut state = read_json(response.error_for_status()?).await?;
+        Ok(state.get_mut("data").map(Value::take).unwrap_or(state))
+    }
+
+    fn apply_running(page: &mut Page, native: &Value) {
         if let Some(busy) = native["time"]["busy"].as_f64() {
             page.running = busy > native["time"]["idle"].as_f64().unwrap_or(0.0);
         }
+    }
+
+    async fn read_running(&self, page: &mut Page) -> Result<()> {
+        Self::apply_running(page, &self.read_activity_session(false).await?);
         Ok(())
     }
     pub async fn restore(&self, first: Option<&str>) -> Result<Page> {
@@ -826,6 +847,56 @@ impl Backend {
         };
         self.read_running(&mut page).await?;
         Ok(page)
+    }
+
+    pub(crate) async fn confirm_prefetched_window(
+        &self,
+        mut window: PrefetchedWindowPage,
+        fence: &WindowFence,
+    ) -> Result<Option<Page>> {
+        let native = self.check_cold_placement().await.inspect_err(|error| {
+            if error.is::<ColdPlacementChanged>() {
+                fence.invalidate();
+            }
+        })?;
+        if window.stamp != history_stamp(&native) {
+            fence.invalidate();
+            return Ok(None);
+        }
+        if fence.is_current() {
+            Self::apply_running(&mut window.page, &native);
+            window.metadata.publish(self);
+            Ok(Some(window.page))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) async fn cold_latest(&self) -> Result<Page> {
+        let (stamp, mut page, metadata) = self.read_latest_window().await?;
+        let native = self.check_cold_placement().await?;
+        if stamp.is_some_and(|stamp| stamp != history_stamp(&native)) {
+            return Err("history unavailable or anchor changed".into());
+        }
+        Self::apply_running(&mut page, &native);
+        metadata.publish(self);
+        Ok(page)
+    }
+
+    async fn check_cold_placement(&self) -> Result<Value> {
+        let native = self.read_activity_session(true).await?;
+        let location = &native["location"];
+        if native["id"] != self.session
+            || location.get("workspaceID").is_some()
+            || !self
+                .session_directory
+                .as_deref()
+                .zip(location["directory"].as_str())
+                .is_some_and(|(bound, seen)| crate::server_path::same(bound, seen))
+        {
+            return Err(ColdPlacementChanged.into());
+        }
+        Ok(native)
     }
 
     pub(crate) fn extract_error_message(error: &Value) -> Option<String> {
@@ -949,15 +1020,159 @@ impl Backend {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct HistoryFence {
     backend: Backend,
     location: u64,
     history: u64,
     transport: u64,
+    revoked: Arc<AtomicBool>,
+}
+
+pub struct PrefetchedWindowPage {
+    pub stamp: String,
+    pub page: Page,
+    metadata: WindowMetadata,
+}
+
+#[derive(Debug)]
+pub(crate) struct ColdPlacementChanged;
+
+impl std::fmt::Display for ColdPlacementChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("session scope changed")
+    }
+}
+
+impl std::error::Error for ColdPlacementChanged {}
+
+struct WindowMetadata {
+    latest: bool,
+    messages: Vec<WindowMessageMetadata>,
+}
+
+struct WindowMessageMetadata {
+    id: String,
+    created: Option<u64>,
+    agent: Option<crate::http::MessageAgentMeta>,
+    error: Option<String>,
+}
+
+impl WindowMetadata {
+    fn publish(self, backend: &Backend) {
+        for WindowMessageMetadata {
+            id,
+            created,
+            agent,
+            error,
+        } in self.messages
+        {
+            if let Some(created) = created {
+                backend.record_message_created(&id, created);
+            }
+            if let Some(meta) = agent {
+                backend.record_message_meta(&id, meta);
+            }
+            if let Some(error) = error {
+                backend.record_message_error(&id, error);
+            }
+        }
+        if self.latest {
+            backend.set_pending_execution_error(None);
+        }
+    }
+}
+
+fn window_metadata(value: &Value) -> WindowMetadata {
+    let messages = value["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let id = row["id"].as_str().filter(|id| history::valid_id(id))?;
+            let created = row["time"]["created"].as_u64().filter(|ms| *ms > 0);
+            let agent = (row["type"].as_str() != Some("user")
+                && row["role"].as_str() != Some("user"))
+            .then(|| Backend::extract_message_meta(row))
+            .flatten();
+            let error = Backend::extract_message_error(row);
+            (created.is_some() || agent.is_some() || error.is_some()).then(|| {
+                WindowMessageMetadata {
+                    id: id.to_owned(),
+                    created,
+                    agent,
+                    error,
+                }
+            })
+        })
+        .collect();
+    WindowMetadata {
+        latest: value["latest"].as_bool() == Some(true),
+        messages,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WindowFence {
+    placement: HistoryFence,
+    changed: Option<crate::Receiver<()>>,
+}
+
+impl WindowFence {
+    pub fn boundary(&self) -> HistoryFence {
+        self.placement.clone()
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.placement.revoked.store(true, Ordering::SeqCst);
+        if let Some(changed) = &self.changed {
+            changed.close();
+        }
+    }
+
+    pub(crate) fn matches(&self, backend: &Backend) -> bool {
+        let candidate = &self.placement.backend;
+        candidate.base == backend.base
+            && candidate.workspace == backend.workspace
+            && candidate.session == backend.session
+            && candidate.client.same_connection(&backend.client)
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.placement.is_current()
+            && self
+                .changed
+                .as_ref()
+                .is_some_and(|watch| !watch.is_closed())
+    }
+
+    pub(crate) fn was_observed(&self) -> bool {
+        self.changed.is_some()
+    }
+
+    pub(crate) async fn changed(&self) {
+        if let Some(changed) = &self.changed {
+            let _ = changed.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 impl HistoryFence {
+    pub(crate) fn watch_window(&self) -> Option<WindowFence> {
+        let fence = self.prefetched_window_fence();
+        fence.was_observed().then_some(fence)
+    }
+
+    pub fn prefetched_window_fence(&self) -> WindowFence {
+        let b = &self.backend;
+        WindowFence {
+            placement: self.clone(),
+            changed: b.client.sse_hub().watch_live_window(b),
+        }
+    }
+
     pub fn placement_current(&self) -> bool {
         let b = &self.backend;
         self.location
@@ -975,10 +1190,11 @@ impl HistoryFence {
 
     pub fn history_current(&self) -> bool {
         let b = &self.backend;
-        self.history
-            == b.client
-                .sse_hub()
-                .history_revision(&b.workspace, &b.session)
+        !self.revoked.load(Ordering::SeqCst)
+            && self.history
+                == b.client
+                    .sse_hub()
+                    .history_revision(&b.workspace, &b.session)
     }
 }
 

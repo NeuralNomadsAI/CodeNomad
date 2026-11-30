@@ -7,8 +7,11 @@ use std::{
 const MAX_SESSION_PAGES: usize = 1_000;
 const MAX_SESSION_TEXT_BYTES: usize = 24 * 1024 * 1024;
 
-type WindowPrefetch =
-    codenomad_client::Receiver<crate::history::Result<(String, crate::history::Page)>>;
+struct WindowPrefetch {
+    display: codenomad_client::Receiver<(String, crate::history::Page)>,
+    reader: codenomad_client::Receiver<codenomad_client::backend::PrefetchedWindowPage>,
+    fence: codenomad_client::backend::WindowFence,
+}
 type OutlinePrefetch = codenomad_client::Receiver<
     crate::history::Result<codenomad_client::timeline::PrefetchedOutlinePage>,
 >;
@@ -20,6 +23,7 @@ pub(super) struct ColdSelection {
     window: Option<WindowPrefetch>,
     outline: Option<OutlinePrefetch>,
     fence: codenomad_client::backend::HistoryFence,
+    retried: bool,
 }
 
 pub(super) struct ColdHistory {
@@ -58,7 +62,7 @@ pub(super) fn retry_cold_selection(
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
-    if pending.window.is_none() {
+    if pending.retried {
         l.error = Some("sessionList.reload.error");
         return;
     }
@@ -77,6 +81,7 @@ pub(super) fn retry_cold_selection(
         window: None,
         outline: None,
         fence: candidate.history_fence(),
+        retried: true,
     });
     l.selection_ticket = ticket;
     l.close_mission_reader_on_bind = close_mission_reader;
@@ -748,6 +753,15 @@ fn choose_from_inner(
     }
     crate::timeline::search::cancel_destination(s);
     let prefetch_outline = crate::timeline::prefetch_wanted(s);
+    if candidates
+        .first()
+        .is_some_and(|(id, _)| crate::workspace::active_session(s) != Some(id.as_str()))
+    {
+        if let Some(reader) = &mut s.reader {
+            reader.suspend_initial_for_selection();
+        }
+        crate::timeline::suspend_for_selection(s);
+    }
     let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -770,7 +784,6 @@ fn choose_from_inner(
     l.rebinding_failed = recovery;
     let stamp = known.map(|(candidate, row)| {
         let fence = candidate.history_fence();
-        let (window_out, window) = bounded(1);
         let (stamp_out, stamp) = bounded(1);
         let wake = l.wake.clone();
         let outline = prefetch_outline.then(|| {
@@ -786,15 +799,33 @@ fn choose_from_inner(
             });
             outline
         });
-        crate::platform::spawn(async move {
-            if let Some(result) =
-                codenomad_client::runtime::until_closed(&window_out, candidate.prefetch_window())
-                    .await
-                && window_out.try_send(result).is_ok()
-            {
-                wake();
+        let window = {
+            let fence = fence.prefetched_window_fence();
+            let (window_out, reader) = bounded(1);
+            let (display_out, display) = bounded(1);
+            let current = fence.clone();
+            crate::platform::spawn(async move {
+                if let Some(Some(page)) = codenomad_client::runtime::until_closed(
+                    &window_out,
+                    candidate.prefetch_window_for(&current),
+                )
+                .await
+                {
+                    if display_out
+                        .try_send((page.stamp.clone(), page.page.clone()))
+                        .is_ok()
+                    {
+                        wake();
+                    }
+                    let _ = window_out.try_send(page);
+                }
+            });
+            WindowPrefetch {
+                display,
+                reader,
+                fence,
             }
-        });
+        };
         l.cold_selection = Some(ColdSelection {
             id: row.id,
             title: row.title,
@@ -802,6 +833,7 @@ fn choose_from_inner(
             window: Some(window),
             outline,
             fence,
+            retried: false,
         });
         (l.wake)();
         stamp_out
@@ -1216,7 +1248,15 @@ fn bind_at(
     s.history_detached = false;
     s.revision += 1;
     let fence = cold.as_ref().map(|cold| cold.fence.clone());
-    crate::transport::start_bound_at(s, b, anchor, same_checkout, fence);
+    let initial_window = cold.as_ref().and_then(|cold| {
+        let window = cold.window.as_ref()?;
+        Some(codenomad_client::recovery::InitialWindow {
+            stamp: cold.stamp.clone()?,
+            response: window.reader.clone(),
+            fence: window.fence.clone(),
+        })
+    });
+    crate::transport::start_bound_at(s, b, anchor, same_checkout, fence, initial_window);
     if let Some(ColdHistory {
         stamp: Some(stamp),
         window,
@@ -1225,7 +1265,7 @@ fn bind_at(
     }) = cold
     {
         if let (Some(reader), Some(window)) = (&mut s.reader, window) {
-            reader.prefetch(stamp.clone(), window, fence.clone());
+            reader.prefetch(stamp.clone(), window.display, window.fence);
         }
         if let Some(outline) = outline {
             s.transcript_display

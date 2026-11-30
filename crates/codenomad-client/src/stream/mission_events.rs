@@ -31,8 +31,25 @@ pub(super) fn decode(
             })
         }
         "instance.event" if event["type"].as_str().is_some_and(activity) => {
+            let kind = event["type"].as_str().unwrap_or_default();
+            let data = &event["data"];
+            // Topology and location-wide changes can bring new descendants into any observed
+            // family. Exact activity can reuse the last complete family to narrow demand.
+            let session_id = (!matches!(
+                kind,
+                "session.created" | "session.forked" | "session.moved" | "session.deleted"
+            ))
+            .then(|| {
+                data["sessionID"]
+                    .as_str()
+                    .or_else(|| data["form"]["sessionID"].as_str())
+            })
+            .flatten()
+            .filter(|id| *id != "global" && valid_id(id))
+            .map(str::to_owned);
             Some(WorkspaceEvent::MissionActivityChanged {
                 workspace_id: id.into(),
+                session_id,
             })
         }
         _ => None,
@@ -62,6 +79,41 @@ fn activity(kind: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_exact_native_activity_narrows_mission_row_demand() {
+        let frame = |kind, data| json!({"type":"instance.event","instanceId":"owned","event":{"type":kind,"data":data}});
+        let activity = |session_id: Option<&str>| {
+            Some(WorkspaceEvent::MissionActivityChanged {
+                workspace_id: "owned".into(),
+                session_id: session_id.map(str::to_owned),
+            })
+        };
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame("form.created", json!({"form":{"sessionID":"ses_x"}}))
+            ),
+            activity(Some("ses_x"))
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame("session.forked", json!({"sessionID":"ses_x"}))
+            ),
+            activity(None)
+        );
+        assert_eq!(
+            decode(
+                "owned",
+                false,
+                &frame("form.created", json!({"form":{"sessionID":"global"}}))
+            ),
+            activity(None)
+        );
+    }
 
     #[test]
     fn relays_qualified_journal_and_reconnect_events_only() {

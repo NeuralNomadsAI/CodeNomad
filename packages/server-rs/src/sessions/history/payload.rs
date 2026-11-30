@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use bytes::Bytes;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 pub(super) struct EnvelopeSlices<'a> {
     pub(super) output: Option<&'a str>,
     pub(super) tag: Option<&'a str>,
@@ -16,20 +16,20 @@ pub(super) struct EnvelopeSlices<'a> {
 /// Extracts top-level RPC envelope fields in O(1) memory (stripping an optional UTF-8 BOM and
 /// strictly validating full JSON syntax) so an adversarial 20 MiB escaped unknown key never
 /// allocates a Serde unescape buffer and malformed ignored fields are still rejected.
-pub(super) fn parse_envelope(bytes: &[u8]) -> Option<EnvelopeSlices<'_>> {
+pub(super) fn parse_envelope(bytes: &[u8], current: impl Fn() -> bool + Copy) -> Option<EnvelopeSlices<'_>> {
     let text = std::str::from_utf8(bytes).ok()?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    if !crate::sessions::media_stream::validate_json_syntax(text.as_bytes()) {
+    if !crate::sessions::media_stream::validate_json_syntax_while(text.as_bytes(), current) || !current() {
         return None;
     }
     let mut out = EnvelopeSlices { output: None, tag: None, kind: None };
-    crate::sessions::media_stream::for_each_json_object_field(text, |k, v| match k {
+    crate::sessions::media_stream::for_each_json_object_field_while(text, current, |k, v| match k {
         "output" => out.output = Some(v),
         "_tag" => out.tag = Some(v),
         "type" => out.kind = Some(v),
         _ => {}
     })?;
-    Some(out)
+    current().then_some(out)
 }
 
 pub(super) fn raw_str_eq(raw: Option<&str>, expected: &str) -> bool {
@@ -62,22 +62,23 @@ fn process_window_payload(
     session: &str,
     reference: bool,
     defer: bool,
+    current: impl Fn() -> bool + Copy,
 ) -> Result<(Bytes, bool), Response> {
     use crate::sessions::media_stream;
     let mut refs_valid = true;
     let (raw_range, patches) = {
-        let Some(envelope) = parse_envelope(&body) else { return Err(blocked("unavailable")) };
+        let Some(envelope) = parse_envelope(&body, current) else { return Err(blocked("unavailable")) };
         let Some(raw_str) = envelope.output else { return Err(blocked("unavailable")) };
         let raw_bytes = raw_str.as_bytes();
         let offset = raw_bytes.as_ptr() as usize - body.as_ptr() as usize;
         let raw_range = offset..offset + raw_bytes.len();
-        if !status.is_success() || !media_stream::validate_json_syntax(raw_bytes) {
+        if !status.is_success() || !media_stream::validate_json_syntax_while(raw_bytes, current) {
             return Err(blocked("unavailable"));
         }
         let mut envelope_map = serde_json::Map::new();
         let mut messages_raw: Option<&str> = None;
         let mut envelope_ok = true;
-        if media_stream::for_each_json_object_field(raw_str, |k, v| {
+        if media_stream::for_each_json_object_field_while(raw_str, current, |k, v| {
             if !envelope_ok {
                 return;
             }
@@ -129,19 +130,12 @@ fn process_window_payload(
             let raw_base = raw_str.as_ptr() as usize;
             let mut check_messages: Vec<Value> = Vec::new();
             let mut patches: Vec<(usize, usize, String)> = Vec::new();
-            let mut messages_ok = true;
-            let mut count = 0usize;
-            if media_stream::for_each_json_array_item(messages_str, 201, |_, msg_str| {
-                if !messages_ok {
-                    return;
-                }
-                count += 1;
-                if count > 200 {
-                    messages_ok = false;
-                    return;
+            if media_stream::try_each_json_array_item(messages_str, 201, current, |index, msg_str| {
+                if index >= 200 {
+                    return false;
                 }
                 let (mut id_tok, mut type_tok, mut time_tok, mut files_tok) = (None, None, None, None);
-                if media_stream::for_each_json_object_field(msg_str, |k, v| match k {
+                if media_stream::for_each_json_object_field_while(msg_str, current, |k, v| match k {
                     "id" => id_tok = Some(v),
                     "type" => type_tok = Some(v),
                     "time" => time_tok = Some(v),
@@ -150,41 +144,34 @@ fn process_window_payload(
                 })
                 .is_none()
                 {
-                    messages_ok = false;
-                    return;
+                    return false;
                 }
                 let (Some(id_tok), Some(type_tok), Some(time_tok)) = (id_tok, type_tok, time_tok) else {
-                    messages_ok = false;
-                    return;
+                    return false;
                 };
                 if id_tok.len() > 2048 || type_tok.len() > 128 {
-                    messages_ok = false;
-                    return;
+                    return false;
                 }
                 let (Ok(id_val), Ok(type_val)) =
                     (serde_json::from_str::<Value>(id_tok), serde_json::from_str::<Value>(type_tok))
                 else {
-                    messages_ok = false;
-                    return;
+                    return false;
                 };
                 let mut created_tok = None;
-                if media_stream::for_each_json_object_field(time_tok, |k, v| {
+                if media_stream::for_each_json_object_field_while(time_tok, current, |k, v| {
                     if k == "created" {
                         created_tok = Some(v);
                     }
                 })
                 .is_none()
                 {
-                    messages_ok = false;
-                    return;
+                    return false;
                 }
                 let Some(created_tok) = created_tok.filter(|t| t.len() <= 64) else {
-                    messages_ok = false;
-                    return;
+                    return false;
                 };
                 let Ok(created_val) = serde_json::from_str::<Value>(created_tok) else {
-                    messages_ok = false;
-                    return;
+                    return false;
                 };
                 if reference
                     && type_val.as_str() == Some("user")
@@ -204,9 +191,9 @@ fn process_window_payload(
                         }
                     }
                 }
+                current()
             })
             .is_none()
-                || !messages_ok
             {
                 return Err(blocked("unavailable"));
             }
@@ -221,6 +208,9 @@ fn process_window_payload(
         }
     };
     if !patches.is_empty() {
+        if !current() {
+            return Err(blocked("unavailable"));
+        }
         let mut patches = patches;
         patches.sort_unstable_by_key(|(start, _, _)| *start);
         // Splice all deferred image URIs in-place inside `body` with ZERO second buffer
@@ -270,7 +260,7 @@ fn process_window_payload(
     Ok((body.into(), refs_valid))
 }
 
-fn valid_outline_payload(action: &str, raw: &str) -> bool {
+fn valid_outline_payload(action: &str, raw: &str, current: impl Fn() -> bool + Copy) -> bool {
     const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
     fn present_non_null<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
     where
@@ -286,50 +276,16 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
     {
         <Option<T> as serde::Deserialize<'de>>::deserialize(d).map(Some)
     }
-    fn bounded_vec<'de, D, T, const MAX: usize>(d: D) -> Result<Option<Vec<T>>, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-        T: serde::Deserialize<'de>,
-    {
-        struct V<T, const MAX: usize>(std::marker::PhantomData<T>);
-        impl<'de, T: serde::Deserialize<'de>, const MAX: usize> serde::de::Visitor<'de> for V<T, MAX> {
-            type Value = Vec<T>;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                write!(f, "an array of at most {MAX} items")
-            }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(MAX).min(1024));
-                while let Some(item) = seq.next_element::<T>()? {
-                    if items.len() >= MAX {
-                        return Err(serde::de::Error::custom("array exceeds maximum length"));
-                    }
-                    items.push(item);
-                }
-                Ok(items)
-            }
-        }
-        d.deserialize_seq(V::<T, MAX>(std::marker::PhantomData)).map(Some)
-    }
-    fn bounded_preview_entries<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-        T: serde::Deserialize<'de>,
-    {
-        bounded_vec::<D, T, 12>(d)
-    }
-    fn bounded_outline_entries<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-        T: serde::Deserialize<'de>,
-    {
-        bounded_vec::<D, T, 16_384>(d)
-    }
-    fn bounded_outline_checkpoints<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-        T: serde::Deserialize<'de>,
-    {
-        bounded_vec::<D, T, 512>(d)
+    fn all_rows<T: serde::de::DeserializeOwned>(
+        raw: &RawValue,
+        max: usize,
+        current: impl Fn() -> bool,
+        valid: impl Fn(T) -> bool,
+    ) -> bool {
+        crate::sessions::media_stream::try_each_json_array_item(raw.get(), max + 1, current, |i, item| {
+            i < max && serde_json::from_str::<T>(item).is_ok_and(&valid)
+        })
+        .is_some()
     }
     struct JsonNum(f64);
     impl<'de> serde::Deserialize<'de> for JsonNum {
@@ -369,12 +325,12 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
         }
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct PreviewDoc {
+        struct PreviewDoc<'a> {
             status: String,
             #[serde(default, deserialize_with = "present_non_null")]
             reason: Option<String>,
-            #[serde(default, deserialize_with = "bounded_preview_entries")]
-            entries: Option<Vec<PreviewEntry>>,
+            #[serde(borrow, default, deserialize_with = "present_non_null")]
+            entries: Option<&'a RawValue>,
         }
         let Ok(doc) = serde_json::from_str::<PreviewDoc>(raw) else { return false };
         return match doc.status.as_str() {
@@ -382,11 +338,10 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
             "previews" => {
                 doc.reason.is_none()
                     && doc.entries.as_ref().is_some_and(|entries| {
-                        entries.len() <= 12
-                            && entries.iter().all(|e| {
-                                let id_len = utf16_len(&e.id);
-                                (1..=256).contains(&id_len) && utf16_len(&e.text) <= 4096 && utf16_len(&e.tools) <= 4096
-                            })
+                        all_rows(entries, 12, current, |e: PreviewEntry| {
+                            let id_len = utf16_len(&e.id);
+                            (1..=256).contains(&id_len) && utf16_len(&e.text) <= 4096 && utf16_len(&e.tools) <= 4096
+                        })
                     })
             }
             _ => false,
@@ -437,18 +392,18 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct OutlineDoc {
+    struct OutlineDoc<'a> {
         status: String,
         #[serde(default, deserialize_with = "present_non_null")]
         reason: Option<String>,
-        #[serde(default, deserialize_with = "bounded_outline_entries")]
-        entries: Option<Vec<Entry>>,
+        #[serde(borrow, default, deserialize_with = "present_non_null")]
+        entries: Option<&'a RawValue>,
         #[serde(default, deserialize_with = "present_non_null")]
         total: Option<JsonNum>,
         #[serde(default, deserialize_with = "present_nullable")]
         cursor: Option<Option<Cursor>>,
-        #[serde(default, deserialize_with = "bounded_outline_checkpoints")]
-        checkpoints: Option<Vec<Checkpoint>>,
+        #[serde(borrow, default, deserialize_with = "present_non_null")]
+        checkpoints: Option<&'a RawValue>,
     }
     let Ok(doc) = serde_json::from_str::<OutlineDoc>(raw) else { return false };
     match doc.status.as_str() {
@@ -468,7 +423,7 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
             else {
                 return false;
             };
-            if entries.len() > 16_384 || checkpoints.len() > 512 || !valid_int(total, 0.0) {
+            if !valid_int(total, 0.0) {
                 return false;
             }
             if let Some(c) = cursor
@@ -481,7 +436,7 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
                     |p: &str, max: usize| p.len() <= max && p.bytes().all(|b| matches!(b, b'R' | b'T' | b'X'));
                 s.split_once('-').map_or_else(|| markers(s, 1000), |(a, b)| markers(a, 500) && markers(b, 500))
             };
-            entries.iter().all(|e| {
+            all_rows(entries, 16_384, current, |e: Entry| {
                 let id_len = utf16_len(&e.id);
                 (1..=256).contains(&id_len)
                     && valid_int(&e.seq, 0.0)
@@ -506,7 +461,7 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
                     && e.layout.as_deref().is_none_or(valid_layout)
                     && e.omitted.as_ref().is_none_or(|o| valid_int(&o.reasoning, 0.0) && valid_int(&o.text, 0.0))
                     && (e.omitted.is_some() == e.layout.as_deref().is_some_and(|l| l.contains('-')))
-            }) && checkpoints.iter().all(|c| {
+            }) && all_rows(checkpoints, 512, current, |c: Checkpoint| {
                 valid_int(&c.after, -1.0)
                     && valid_int(&c.through, 0.0)
                     && c.digest.len() == 64
@@ -517,6 +472,7 @@ fn valid_outline_payload(action: &str, raw: &str) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // The fields are the checked HTTP scope, projection options and cancellation.
 pub(super) fn process_history_payload(
     status: Status,
     mut body: Vec<u8>,
@@ -525,13 +481,17 @@ pub(super) fn process_history_payload(
     session: &str,
     reference: bool,
     defer: bool,
+    current: impl Fn() -> bool + Copy,
 ) -> Result<(Bytes, bool), Response> {
+    if !current() {
+        return Err(blocked("unavailable"));
+    }
     body.shrink_to_fit();
     if action == "window" {
-        return process_window_payload(status, body, id, session, reference, defer);
+        return process_window_payload(status, body, id, session, reference, defer, current);
     }
     let body: Bytes = body.into();
-    let Some(envelope) = parse_envelope(&body) else { return Err(blocked("unavailable")) };
+    let Some(envelope) = parse_envelope(&body, current) else { return Err(blocked("unavailable")) };
     let Some(raw_str) = envelope.output else { return Err(blocked("unavailable")) };
     let raw_bytes = raw_str.as_bytes();
     let offset = raw_bytes.as_ptr() as usize - body.as_ptr() as usize;
@@ -542,8 +502,15 @@ pub(super) fn process_history_payload(
     const MAX_OUTLINE_NODES: usize = 400_000;
     const MAX_OUTLINE_STRING_BYTES: usize = 64 * 1024;
     if !status.is_success()
-        || !crate::sessions::media_stream::json_bounds_within(raw_bytes, MAX_OUTLINE_NODES, MAX_OUTLINE_STRING_BYTES)
-        || !valid_outline_payload(action, raw_str)
+        || !crate::sessions::media_stream::json_bounds_within_while(
+            raw_bytes,
+            MAX_OUTLINE_NODES,
+            MAX_OUTLINE_STRING_BYTES,
+            current,
+        )
+        || !current()
+        || !valid_outline_payload(action, raw_str, current)
+        || !current()
     {
         return Err(blocked("unavailable"));
     }
