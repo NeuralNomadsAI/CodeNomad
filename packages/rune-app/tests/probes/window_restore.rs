@@ -79,14 +79,19 @@ fn select(rt: &mut Runtime<State>, index: usize, id: &str) {
     tap(rt, &tab);
     wait(rt, "selected conversation", |s| ready(s, id));
 }
-fn open(rt: &mut Runtime<State>, _title: &str, id: &str) {
-    wait_control(rt, "folder-path");
-    type_text(
-        rt,
-        "folder-path",
-        &std::env::var("RUNE_TEST_FOLDER").unwrap(),
+pub(super) fn browse_folder(rt: &mut Runtime<State>, folder: &str) {
+    wait_control(rt, "browse");
+    tap(rt, "browse");
+    assert_eq!(
+        rt.file_dialog().map(|(kind, _)| kind),
+        Some(rune::file_dialog::FileDialogKind::Folder),
+        "browse must request a folder dialog"
     );
-    tap(rt, "open-folder");
+    rt.resolve_file_dialog(Some(folder.into())).unwrap();
+    rt.frame(1.0 / 60.0);
+}
+fn open(rt: &mut Runtime<State>, _title: &str, id: &str) {
+    browse_folder(rt, &std::env::var("RUNE_TEST_FOLDER").unwrap());
     wait(rt, "new occurrence", |s| {
         s.screen
             .launcher()
@@ -119,7 +124,6 @@ fn send(rt: &mut Runtime<State>, id: &str, turn: usize, prompt: &str) {
     tap(rt, "send");
     assert!(rt.state.draft.text.is_empty(), "submitted composer clears");
     let reply = format!("reply-{id}-{turn}");
-    let path = super::fragment_path(&reply, 0);
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut visible = false;
     while rt.state.phase != Phase::Ready {
@@ -134,7 +138,7 @@ fn send(rt: &mut Runtime<State>, id: &str, turn: usize, prompt: &str) {
                 .any(|m| m.id == reply && !m.completed)
         {
             if let Some(element) = rt.elements().into_iter().find(|e| {
-                e.path.contains(&path)
+                super::in_fragment(&e.path, &reply, 0)
                     && e.text.as_deref().is_some_and(|s| {
                         let s = super::rendered_text(s);
                         s.starts_with("fn main") && s.contains(&format!("tour {turn}"))

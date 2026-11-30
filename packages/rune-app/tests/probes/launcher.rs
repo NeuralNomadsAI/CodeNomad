@@ -46,10 +46,9 @@ pub fn run() {
         s.screen.launcher().unwrap().connection.is_some()
     });
     assert!(rt.state.screen.launcher().unwrap().password.text.is_empty());
-    super::window_restore::wait_control(&mut rt, "folder-path");
+    super::window_restore::wait_control(&mut rt, "browse");
     let folder = std::env::var("RUNE_TEST_FOLDER").unwrap();
-    super::window_restore::type_text(&mut rt, "folder-path", "relative-invalid");
-    tap(&mut rt, "open-folder");
+    super::window_restore::browse_folder(&mut rt, "relative-invalid");
     wait(&mut rt, "bad folder", |s| {
         s.screen.launcher().unwrap().error.is_some()
     });
@@ -134,7 +133,6 @@ pub fn run() {
             assert!(Instant::now() < until, "send {turn}");
             rt.frame(1.0 / 60.0);
             let id = format!("reply-ses_created_1-{turn}");
-            let path = super::fragment_path(&id, usize::from(with_tools));
             let row = rt.state.messages.iter().find(|m| m.id == id);
             if with_tools && let Some(row) = row {
                 saw_live_input |= row.parts.iter().any(|p| {
@@ -162,7 +160,7 @@ pub fn run() {
                     .elements()
                     .into_iter()
                     .filter(|e| {
-                        e.path.contains(&path)
+                        super::in_fragment(&e.path, &id, usize::from(with_tools))
                             && e.text
                                 .as_deref()
                                 .is_some_and(|t| super::rendered_text(t).starts_with("fn main"))

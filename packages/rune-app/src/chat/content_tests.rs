@@ -503,23 +503,36 @@ fn a_larger_history_viewport_retries_an_already_mounted_diff() {
     for _ in 0..24 {
         rt.frame(1.0 / 60.0);
     }
-    let card = "toggle-tool-cards:5:edit1";
+    assert!(rt.find("tool-cards:5:edit0-copy-patch").is_some());
+    // Pick the first already-mounted edit card deferred outside the 320px viewport (varies
+    // between edit1 and edit2 across OS font metrics).
+    let deferred_index = (1..12)
+        .find(|i| {
+            let toggle = format!("toggle-tool-cards:5:edit{i}");
+            let copy = format!("tool-cards:5:edit{i}-copy-patch");
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(toggle.as_str()))
+                && rt.find(&copy).is_none()
+        })
+        .expect("at least one already-mounted edit card must start deferred below 320px viewport");
+    let card = format!("toggle-tool-cards:5:edit{deferred_index}");
+    let copy_key = format!("tool-cards:5:edit{deferred_index}-copy-patch");
     let top = |rt: &Runtime<State>| {
         rt.elements()
             .into_iter()
-            .find(|e| !e.exiting && e.key.as_deref() == Some(card))
+            .find(|e| !e.exiting && e.key.as_deref() == Some(card.as_str()))
             .unwrap()
             .rect[1]
     };
     let before = top(&rt);
-    assert!(rt.find("tool-cards:5:edit0-copy-patch").is_some());
-    assert!(rt.find("tool-cards:5:edit1-copy-patch").is_none());
-    rt.set_viewport((960.0, 960.0), 1.0);
+    assert!(rt.find(&copy_key).is_none());
+    rt.set_viewport((960.0, 1200.0), 1.0);
     for _ in 0..24 {
         rt.frame(1.0 / 60.0);
     }
     assert!((before - top(&rt)).abs() < 1.0);
-    assert!(rt.find("tool-cards:5:edit1-copy-patch").is_some());
+    assert!(rt.find(&copy_key).is_some());
 }
 
 #[test]

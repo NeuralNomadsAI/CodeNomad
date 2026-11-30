@@ -44,11 +44,7 @@ pub fn run() {
     wait(&mut rt, "login", |s| {
         s.screen.launcher().unwrap().connection.is_some()
     });
-    rt.state.screen.launcher_mut().unwrap().folder =
-        TextEdit::new(std::env::var("RUNE_TEST_FOLDER").unwrap());
-    rt.frame(0.0);
-    super::window_restore::wait_control(&mut rt, "open-folder");
-    tap(&mut rt, "open-folder");
+    super::window_restore::browse_folder(&mut rt, &std::env::var("RUNE_TEST_FOLDER").unwrap());
     wait(&mut rt, "folder", |s| {
         s.screen.launcher().unwrap().project.is_some()
     });

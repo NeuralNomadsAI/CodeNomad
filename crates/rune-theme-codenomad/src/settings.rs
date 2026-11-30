@@ -377,13 +377,7 @@ pub fn nav<S: 'static>(
 }
 
 fn blend(fg: rune::Color, bg: rune::Color, weight: f32) -> rune::Color {
-    let inv = 1.0 - weight;
-    rune::Color {
-        r: fg.r * weight + bg.r * inv,
-        g: fg.g * weight + bg.g * inv,
-        b: fg.b * weight + bg.b * inv,
-        a: fg.a * weight + bg.a * inv,
-    }
+    crate::palettes::mix_oklab_color(fg, weight, bg)
 }
 
 fn header_icon_button<S: 'static>(
@@ -932,6 +926,8 @@ pub fn palette_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelec
     SettingsSelect::new(key, options)
         .label(label)
         .width(PALETTE_PICKER_WIDTH)
+        .height(28.0)
+        .align_start()
 }
 
 pub fn stepping_picker(key: &str, label: &str, options: &[&str]) -> SettingsSelect {
@@ -1137,7 +1133,7 @@ pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
                 .full_height()
                 .child(
                     col()
-                        .w(278.0)
+                        .w(260.0)
                         .full_height()
                         .border_sides([0.0, 1.0, 0.0, 0.0], t.color("border-divider"))
                         .child(sidebar),
@@ -1170,25 +1166,21 @@ pub fn pane(section: &str, title: &str, children: impl IntoIterator<Item = El>) 
     col()
         .grow(1.0)
         .shrink()
+        .min_w(0.0)
         .full_height()
         .child(heading(title))
         .child(
             col()
                 .key(section)
                 .full_width()
+                .min_w(0.0)
                 .remaining()
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
                 .px(t.space(Space::Lg).px())
                 .py(t.space(Space::Md).px())
-                .child(
-                    col()
-                        .full_width()
-                        .max_w(655.0)
-                        .min_w(0.0)
-                        .children(children),
-                ),
+                .children(children),
         )
 }
 

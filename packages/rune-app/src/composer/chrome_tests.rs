@@ -48,6 +48,13 @@ fn press_key(rt: &mut Runtime<State>, key: Key) {
     rt.frame(0.02);
 }
 
+fn holding_backend() -> crate::backend::Backend {
+    static LISTENER: std::sync::OnceLock<std::net::TcpListener> = std::sync::OnceLock::new();
+    let listener = LISTENER.get_or_init(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let addr = listener.local_addr().unwrap();
+    crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap()
+}
+
 fn chat_runtime(size: (f32, f32)) -> (Runtime<State>, codenomad_client::Receiver<Command>) {
     let (sender, receiver) = codenomad_client::bounded(8);
     let mut s = crate::init();
@@ -153,7 +160,7 @@ fn footer_exposes_accessible_names_and_tooltips_for_navigation_stop_and_send() {
     let (mut rt, rx) = chat_runtime((960.0, 640.0));
     rt.update(|s, _| {
         s.phase = Phase::Streaming;
-        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let backend = holding_backend();
         let mut agent = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
         agent.known = true;
         agent.online = true;
@@ -437,7 +444,7 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
     }
 
     fn make_agent() -> crate::agent::Ui {
-        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let backend = holding_backend();
         let mut ui = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
         ui.known = true;
         ui.online = true;
@@ -638,7 +645,7 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
     }
 
     let make_agent = || {
-        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let backend = holding_backend();
         let mut agent = crate::agent::Ui::new(crate::agent::start(backend, Arc::new(|| {})));
         agent.known = true;
         agent.online = true;
@@ -721,15 +728,17 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
     let thinking_help = help(&rt, "composer-thinking-selector").expect("thinking tooltip");
     assert!(agent_help.contains("Build"), "agent tooltip: {agent_help}");
     assert!(
-        agent_help.contains("Shift+A") || agent_help.contains("⇧A"),
+        agent_help.contains("Shift+A") || agent_help.contains("⇧⌘A") || agent_help.contains("⇧A"),
         "agent shortcut tooltip: {agent_help}"
     );
     assert!(
-        model_help.contains("Shift+M") || model_help.contains("⇧M"),
+        model_help.contains("Shift+M") || model_help.contains("⇧⌘M") || model_help.contains("⇧M"),
         "model shortcut tooltip: {model_help}"
     );
     assert!(
-        thinking_help.contains("Shift+T") || thinking_help.contains("⇧T"),
+        thinking_help.contains("Shift+T")
+            || thinking_help.contains("⇧⌘T")
+            || thinking_help.contains("⇧T"),
         "thinking shortcut tooltip: {thinking_help}"
     );
 
@@ -893,8 +902,7 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
             let mut s = crate::init();
             crate::gallery::shell::fixture(&mut s);
             let project = s.screen.launcher().unwrap().project.clone().unwrap();
-            let mut backend =
-                crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+            let mut backend = holding_backend();
             backend.workspace = project.id.clone();
             backend.session = "ses-1".into();
             if let Some(l) = s.screen.launcher_mut() {

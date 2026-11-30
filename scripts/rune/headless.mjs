@@ -84,9 +84,13 @@ async function run(theme, at, name) {
   assert.match(composer.role, /text/i, 'Composer must expose a text input role')
   assert(composer.name, 'Composer needs an accessible name')
   assert.equal(composer.value, 'Rune headless\nDeuxième ligne 🦀', 'Simulated paste must reach the real composer')
-  for (const key of ['send', 'latest']) {
-    assert.equal(byKey(key)?.role, 'button', `${key} must expose a button role`)
-    assert(byKey(key)?.name, `${key} needs an accessible name`)
+  assert.equal(byKey('send')?.role, 'button', 'send must expose a button role')
+  assert(byKey('send')?.name, 'send needs an accessible name')
+  if (name === 'reading') {
+    assert.equal(byKey('latest')?.role, 'button', 'latest must expose a button role')
+    assert(byKey('latest')?.name, 'latest needs an accessible name')
+  } else {
+    assert(!byKey('latest'), 'latest must hide once scrolled back to the bottom')
   }
   assert(!byKey('older'), 'Synthetic history has no older page')
   if (name === 'edited') assert(composer.states?.includes('focused'), 'Simulated focus must reach composer')

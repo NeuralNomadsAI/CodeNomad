@@ -340,12 +340,19 @@ fn recent_folder_display_and_keys_match_solid_contract() {
     });
 }
 
+fn holding_backend() -> crate::backend::Backend {
+    static LISTENER: std::sync::OnceLock<std::net::TcpListener> = std::sync::OnceLock::new();
+    let listener = LISTENER.get_or_init(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let addr = listener.local_addr().unwrap();
+    crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap()
+}
+
 fn connected_home_state() -> State {
     let mut s = launcher_state();
     let mut ui = workspace::Ui::new();
     ui.fixture_ready();
     s.workspace = Some(ui);
-    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let backend = holding_backend();
     let open_project = crate::catalog::Project {
         id: "p-alpha".into(),
         path: "/Users/alice/work/alpha".into(),

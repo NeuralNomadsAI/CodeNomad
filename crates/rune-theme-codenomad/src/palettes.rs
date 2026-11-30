@@ -1,5 +1,6 @@
 //! Built-in and runtime-derived custom palettes resolved by the same Solid CSS pipeline.
 mod derive;
+pub(crate) use derive::mix_oklab_color;
 pub use derive::{
     ColorField, ColorSchemeColors, contrast_ratio, format_hex, high_contrast_colors,
     is_canonical_hex, luminance, normalize_hex, parse_rgb,

@@ -603,6 +603,8 @@ impl Reading {
         if history_bounds[3] > 0.0 && history_bounds[1].is_finite() {
             let rows = self.live_rows.borrow();
             let mut hit: Option<(String, f32)> = None;
+            let mut below: Option<(String, f32)> = None;
+            let bottom = history_bounds[1] + history_bounds[3];
             for (id, (weak, live)) in rows.iter() {
                 if weak.strong_count() == 0 {
                     continue;
@@ -613,9 +615,19 @@ impl Reading {
                     if hit.as_ref().is_none_or(|(_, best)| offset > *best) {
                         hit = Some((id.clone(), offset));
                     }
+                } else if rect[1].is_finite()
+                    && rect[3].is_finite()
+                    && rect[3] > 0.0
+                    && rect[1] > history_bounds[1] + 0.5
+                    && rect[1] < bottom
+                {
+                    let offset = rect[1] - history_bounds[1];
+                    if below.as_ref().is_none_or(|(_, best)| offset < *best) {
+                        below = Some((id.clone(), offset));
+                    }
                 }
             }
-            if let Some((id, offset)) = hit {
+            if let Some((id, offset)) = hit.or(below) {
                 return Some(Bookmark::Message { id, offset });
             }
         }
@@ -1105,6 +1117,39 @@ impl Reading {
         self.resize_anchor = None;
         self.record(id, top, rect);
         None
+    }
+
+    fn record_first_below_top(
+        &mut self,
+        revision: u64,
+        id: &str,
+        bounds: [f32; 4],
+        rect: [f32; 4],
+    ) {
+        if revision < self.min_record_revision {
+            return;
+        }
+        let top = bounds[1];
+        let bottom = top + bounds[3];
+        if top.is_finite()
+            && bottom.is_finite()
+            && rect[1].is_finite()
+            && rect[3].is_finite()
+            && rect[3] > 0.0
+            && rect[1] > top + 0.5
+            && rect[1] < bottom
+        {
+            if let Some(anchor) = &mut self.resize_anchor {
+                anchor.settling = false;
+                anchor.settle_seq = None;
+                if self.at_bottom {
+                    return;
+                }
+            }
+            self.resize_anchor = None;
+            self.top = Some((id.into(), rect[1] - top, rect[3]));
+            self.top_manual_seq = self.scroll_state.get().manual_seq;
+        }
     }
 
     fn record(&mut self, id: &str, top: f32, [_, y, _, height]: [f32; 4]) {
@@ -3013,6 +3058,7 @@ pub(super) fn row(s: &State, id: String, view: El) -> El {
                 }
                 if bounds[3] > 0.0 {
                     let messages = &s.messages;
+                    let is_first = messages.first().is_some_and(|m| m.id == id);
                     if let Some((anchor_id, offset)) = s
                         .transcript_display
                         .reading_mut()
@@ -3030,6 +3076,11 @@ pub(super) fn row(s: &State, id: String, view: El) -> El {
                         tx.instant();
                         tx.scroll_key_to(anchor_id, offset);
                         return;
+                    }
+                    if is_first && !Reading::hits_probe(bounds[1], rect) {
+                        s.transcript_display
+                            .reading_mut()
+                            .record_first_below_top(revision, &id, bounds, rect);
                     }
                 }
             }
@@ -3500,5 +3551,69 @@ mod tests {
             None
         );
         assert!(reading.resize_anchor.is_none());
+    }
+
+    #[test]
+    fn top_padded_row_at_scroll_zero_replaces_stale_bottom_bookmark() {
+        let mut reading = Reading::default();
+        let history_bounds = [0.0, 100.0, 600.0, 500.0];
+        // Start with a stale anchor recorded near the bottom of the transcript.
+        reading.on_at_bottom(false, false, false);
+        reading.scroll_state.set(ScrollObserved {
+            offset: 1200.0,
+            max: 1500.0,
+            seq: 2,
+            manual_seq: 1,
+            ..ScrollObserved::default()
+        });
+        reading.record_for_revision(
+            1,
+            "message-00024",
+            history_bounds[1],
+            [0.0, 90.0, 600.0, 80.0],
+            |_, _| false,
+        );
+        assert_eq!(
+            reading.bookmark(false),
+            Bookmark::Message {
+                id: "message-00024".into(),
+                offset: -10.0,
+            }
+        );
+
+        // User scrolls all the way to the top (offset = 0) where row 0 sits below top padding.
+        reading.scroll_state.set(ScrollObserved {
+            offset: 0.0,
+            max: 1500.0,
+            seq: 3,
+            manual_seq: 2,
+            ..ScrollObserved::default()
+        });
+        let first_rect = [0.0, 164.0, 600.0, 80.0];
+        let second_rect = [0.0, 260.0, 600.0, 80.0];
+        let (row0_alive, row0_rect) = reading.live_row_handle("message-00000");
+        row0_rect.set(first_rect);
+        let (row1_alive, row1_rect) = reading.live_row_handle("message-00001");
+        row1_rect.set(second_rect);
+
+        // live_bookmark_fresh falls back to the top-most visible row below the probe line.
+        assert_eq!(
+            reading.live_bookmark_fresh(history_bounds, false),
+            Some(Bookmark::Message {
+                id: "message-00000".into(),
+                offset: 64.0,
+            })
+        );
+
+        // record_first_below_top refreshes reading.top so bookmark() no longer returns message-00024.
+        reading.record_first_below_top(2, "message-00000", history_bounds, first_rect);
+        assert_eq!(
+            reading.bookmark(false),
+            Bookmark::Message {
+                id: "message-00000".into(),
+                offset: 64.0,
+            }
+        );
+        drop((row0_alive, row1_alive));
     }
 }

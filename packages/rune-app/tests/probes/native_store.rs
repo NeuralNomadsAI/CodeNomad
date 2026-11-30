@@ -1,4 +1,4 @@
-use super::window_restore::{finish, tap, type_text, wait, wait_control};
+use super::window_restore::{browse_folder, finish, tap, type_text, wait, wait_control};
 use crate::{
     Phase, State, init, poll, view,
     workspace::{self, Tab},
@@ -25,13 +25,7 @@ fn select(rt: &mut Runtime<State>, index: usize, id: &str) {
     wait(rt, "selected native session", |s| ready(s, id));
 }
 fn open(rt: &mut Runtime<State>, id: &str, title: &str) {
-    wait_control(rt, "folder-path");
-    type_text(
-        rt,
-        "folder-path",
-        &std::env::var("RUNE_TEST_FOLDER").unwrap(),
-    );
-    tap(rt, "open-folder");
+    browse_folder(rt, &std::env::var("RUNE_TEST_FOLDER").unwrap());
     wait(rt, "native project catalogue", |s| {
         s.screen
             .launcher()

@@ -220,15 +220,12 @@ pub(super) fn run() {
                 .screen
                 .launcher()
                 .is_some_and(|l| l.connection.is_some())
-            && focusable(rt, "folder-path")
+            && focusable(rt, "browse")
     });
-    type_text_ready(
-        &mut rt,
-        "folder path input focusable",
-        "folder-path",
-        &std::env::var("RUNE_TEST_FOLDER").unwrap(),
-    );
-    tap_ready(&mut rt, "open-folder button focusable", "open-folder");
+    tap_ready(&mut rt, "browse button focusable", "browse");
+    rt.resolve_file_dialog(Some(std::env::var("RUNE_TEST_FOLDER").unwrap().into()))
+        .unwrap();
+    rt.frame(1.0 / 60.0);
     wait(&mut rt, "existing session listed", |rt| {
         focusable(rt, "session-ses_existing")
     });
@@ -339,18 +336,10 @@ pub(super) fn run() {
         |rt| rt.find(STAGED).is_some() && rt.find(UNSTAGED).is_none(),
     );
     tap_ready(&mut rt, "staged row focusable", STAGED);
-    tap_ready(&mut rt, "bulk unstage button focusable", "git-bulk-staged");
-    wait(
-        &mut rt,
-        "unstaged through the actions above the commit field",
-        |rt| rt.find(UNSTAGED).is_some() && rt.find(STAGED).is_none(),
-    );
-    tap_ready(&mut rt, "unstaged row focusable", UNSTAGED);
-    tap_ready(&mut rt, "bulk stage button focusable", "git-bulk-unstaged");
-    wait(
-        &mut rt,
-        "restaged through the actions above the commit field",
-        |rt| rt.find(STAGED).is_some() && rt.find(UNSTAGED).is_none(),
+    // FG32: single-file selection keeps the commit box free of bulk stage/unstage buttons.
+    assert!(
+        rt.find("git-bulk-staged").is_none(),
+        "single-row selection must not show bulk unstage button"
     );
 
     type_text_ready(
@@ -404,7 +393,11 @@ pub(super) fn run() {
     if let Ok(placement) = std::env::var("RUNE_TEST_PLACE_WORKTREE") {
         let unconfirmed = placement == "ambiguous";
         let trigger = "session-worktree-trigger";
-        assert!(visible_text(&rt, trigger, "synthetic · main"));
+        let root_label =
+            crate::strings::with_locale(crate::settings::app_locale(&rt.state), || {
+                crate::strings::t("sessionList.worktree.workspace")
+            });
+        assert!(visible_text(&rt, trigger, root_label));
         type_text_ready(
             &mut rt,
             "composer focusable",
@@ -421,7 +414,7 @@ pub(super) fn run() {
         wait(
             &mut rt,
             "session worktree option focusable before Escape",
-            |rt| focusable_option(rt, Some("session-worktree"), "review · ").is_some(),
+            |rt| focusable_option(rt, Some("session-worktree"), "review").is_some(),
         );
         let escape = rune::KeyEvent {
             key: rune::Key::Escape,
@@ -431,15 +424,15 @@ pub(super) fn run() {
         rt.key_up(escape);
         rt.frame(0.02);
         wait(&mut rt, "session worktree picker closed by Escape", |rt| {
-            focusable_option(rt, Some("session-worktree"), "review · ").is_none()
+            focusable_option(rt, Some("session-worktree"), "review").is_none()
         });
         super::recovery::check_anchor(&rt, &anchor);
         let choose_review = |rt: &mut Runtime<State>, allowed: AllowedLauncherError| {
             tap_ready_allowing(rt, "session worktree trigger focusable", allowed, trigger);
             wait_allowing(rt, "session placement option focusable", allowed, |rt| {
-                focusable_option(rt, Some("session-worktree"), "review · ").is_some()
+                focusable_option(rt, Some("session-worktree"), "review").is_some()
             });
-            let option = focusable_option(rt, Some("session-worktree"), "review · ")
+            let option = focusable_option(rt, Some("session-worktree"), "review")
                 .expect("session placement option");
             tap_ready_allowing(rt, "session placement option focusable", allowed, &option);
         };
@@ -455,7 +448,7 @@ pub(super) fn run() {
                         && crate::git::can_place(&rt.state)
                 },
             );
-            assert!(visible_text(&rt, trigger, "synthetic · main"));
+            assert!(visible_text(&rt, trigger, root_label));
             choose_review(
                 &mut rt,
                 AllowedLauncherError::Exact("sessionList.worktreeMove.error"),
@@ -471,7 +464,7 @@ pub(super) fn run() {
                 && if unconfirmed {
                     crate::git::placement_unconfirmed(&rt.state)
                 } else {
-                    rt.state.phase == Phase::Ready && visible_text(rt, trigger, "review · ")
+                    rt.state.phase == Phase::Ready && visible_text(rt, trigger, "review")
                 }
         });
         if !unconfirmed {
@@ -490,7 +483,7 @@ pub(super) fn run() {
             super::recovery::check_anchor(&rt, &anchor);
         }
         if unconfirmed {
-            assert!(visible_text(&rt, trigger, "synthetic · main"));
+            assert!(visible_text(&rt, trigger, root_label));
             rt.update(crate::send);
         }
         assert_eq!(rt.state.draft.text, "keep this draft across placement");
@@ -533,7 +526,7 @@ pub(super) fn run() {
             wait(
                 &mut rt,
                 "placement option visible after reconciliation",
-                |rt| focusable_option(rt, Some("session-worktree"), "review · ").is_some(),
+                |rt| focusable_option(rt, Some("session-worktree"), "review").is_some(),
             );
         }
         println!(
