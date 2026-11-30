@@ -1007,3 +1007,73 @@ fn tr26_reasoning_header_omits_duplicate_prefix_on_fallback_and_keeps_distinct_t
         "FR fallback multi-step reasoning group must show Réflexions without duplicate prefix: {tree}"
     );
 }
+
+#[test]
+fn tr26_multi_step_reasoning_group_uses_plural_fallback_across_all_locales() {
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    // Multi-step reasoning group (both active/incomplete and completed) without a distinct title
+    // must use the plural `thoughtsFallback` label rather than singular `thinkingLabel` / `thoughtLabel`.
+    let active_group = crate::history::decode_message(&json!({
+        "id": "m_group_live",
+        "type": "assistant",
+        "content": [
+            {"type": "reasoning", "text": "Step 1", "time": {"created": 1_000, "completed": 6_000}},
+            {"type": "reasoning", "text": "Step 2", "time": {"created": 6_000, "completed": 13_000}}
+        ]
+    }))
+    .unwrap();
+    let completed_group = crate::history::decode_message(&json!({
+        "id": "m_group_done",
+        "type": "assistant",
+        "time": {"completed": 13_000},
+        "content": [
+            {"type": "reasoning", "text": "Step 1", "time": {"created": 1_000, "completed": 6_000}},
+            {"type": "reasoning", "text": "**Thinking**\n\nStep 2", "time": {"created": 6_000, "completed": 13_000}}
+        ]
+    }))
+    .unwrap();
+
+    for (loc, plural, steps_two, singular) in [
+        ("en", "Thoughts", "2 steps", Some("Thinking")),
+        ("fr", "Réflexions", "2 étapes", Some("Réflexion")),
+        ("de", "Gedanken", "2 Schritte", Some("Denken")),
+        ("es", "Pensamientos", "2 pasos", Some("Pensamiento")),
+        ("he", "מחשבות", "2 שלבים", Some("חשיבה")),
+        ("ja", "思考", "2 ステップ", None),
+        ("ne", "विचारहरू", "2 चरणहरू", Some("सोच्दै")),
+        ("ru", "Мысли", "2 шагов", Some("Размышления")),
+        ("tr", "Düşünceler", "2 adım", Some("Düşünme")),
+        ("zh-Hans", "思考", "2 个步骤", None),
+    ] {
+        for (label, row) in [("active", &active_group), ("completed", &completed_group)] {
+            let mut s = crate::init();
+            crate::settings::fixture_transcript(&mut s, json!({"showThinkingBlocks": true}));
+            s.messages = vec![row.clone().into()];
+            s.phase = crate::Phase::Ready;
+            let mut rt = Runtime::new(s, crate::view, (960.0, 820.0), Env::new(false, 1.0));
+            crate::strings::with_locale(loc, || settle(&mut rt));
+            let expected_duration = crate::strings::with_locale(loc, || {
+                crate::chat::tools::duration::caption(12_000, false)
+            })
+            .expect("12s caption");
+            if matches!(loc, "en" | "fr") {
+                assert_eq!(expected_duration, "12s");
+            }
+            let tree = rt.accessibility_json().to_string();
+            assert!(
+                tree.contains(&format!("\"{plural}\""))
+                    && tree.contains(steps_two)
+                    && tree.contains(&expected_duration),
+                "locale {loc} ({label}) multi-step reasoning group must show {plural} · {steps_two} · {expected_duration}: {tree}"
+            );
+            if let Some(singular) = singular {
+                assert!(
+                    !tree.contains(&format!("\"{singular}\"")),
+                    "locale {loc} ({label}) multi-step reasoning group must not emit singular {singular}: {tree}"
+                );
+            }
+        }
+    }
+}
