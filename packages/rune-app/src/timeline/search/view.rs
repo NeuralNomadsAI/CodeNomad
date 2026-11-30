@@ -230,7 +230,7 @@ fn panel(s: &State, host_width: f32, layers: &mut Vec<El>) -> Option<El> {
                 ("total", &hits_len.to_string()),
             ],
         );
-        Some(attachment::status_badge(&text).key("history-search-count"))
+        Some(search::count_label(text).key("history-search-count"))
     } else if model.results.is_some() {
         Some(search::count_label(t("messageSection.search.count.none")))
     } else {

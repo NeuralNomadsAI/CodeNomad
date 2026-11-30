@@ -14,6 +14,16 @@ pub fn local_date_time(millis: u64, locale: &str, zone: &str) -> Option<String> 
     )
 }
 
+/// Format an epoch timestamp with ICU `UDAT_MEDIUM` date + `UDAT_SHORT` time (no seconds),
+/// matching `Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone })`.
+pub fn local_date_time_medium(millis: u64, locale: &str, zone: &str) -> Option<String> {
+    icu::medium_date_short_time(
+        millis as f64,
+        locale,
+        (!zone.trim().is_empty()).then_some(zone),
+    )
+}
+
 use std::ptr::null;
 use windows_sys::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
@@ -173,5 +183,29 @@ mod tests {
         assert_ne!(local_month_day(utc, "en").unwrap(), fr);
         assert!(local_month_day("2026-02-30T12:34:56Z", "fr").is_none());
         assert!(local_month_day(" malformed ", "fr").is_none());
+    }
+
+    #[test]
+    fn local_date_time_keeps_seconds_while_medium_omits_them() {
+        // 2026-11-30T02:28:45Z
+        let millis = 1_796_005_725_000;
+        let full = local_date_time(millis, "en", "UTC").unwrap();
+        assert!(
+            full.contains("45"),
+            "local_date_time must keep seconds: {full}"
+        );
+
+        let medium_en = local_date_time_medium(millis, "en", "UTC").unwrap();
+        assert!(
+            medium_en.contains("Nov") && !medium_en.contains("45"),
+            "local_date_time_medium(en) must use medium date and omit seconds: {medium_en}"
+        );
+        let medium_fr = local_date_time_medium(millis, "fr", "UTC").unwrap();
+        assert!(
+            medium_fr.contains("nov.") && !medium_fr.contains("45"),
+            "local_date_time_medium(fr) must use medium date and omit seconds: {medium_fr}"
+        );
+        // Invalid timezone falls back gracefully to host default timezone instead of returning None.
+        assert!(local_date_time_medium(millis, "en", "Not/A_Zone").is_some());
     }
 }

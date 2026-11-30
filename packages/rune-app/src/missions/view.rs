@@ -800,6 +800,12 @@ fn detail<S: 'static>(
         .key("mission-detail")
         .role("region")
         .label(t("missions.control.overview"));
+    let is_programmed = ui.selected.as_deref().is_some_and(|selected_id| {
+        ui.calendars
+            .entries
+            .iter()
+            .any(|cal| cal.current_mission_id() == Some(selected_id))
+    });
     if let Some(selected_id) = ui.selected.as_deref()
         && let Some(calendar) = ui
             .calendars
@@ -814,24 +820,30 @@ fn detail<S: 'static>(
         if !header.excerpt.is_empty() {
             result = result.description(&header.excerpt);
         }
-        let pb_tpl = header.template();
-        let pb_mode = header
-            .task_mode()
-            .unwrap_or(codenomad_client::missions::TaskMode::Native);
-        let pb_owner = owner.clone();
-        let pb_name = template_label(pb_tpl);
-        let pb_tooltip =
-            catalogue::format(locale(), "missions.playbook.title", &[("name", pb_name)]);
-        let template_chip = mtheme::playbook_chip(pb_name, &pb_tooltip, move |state, tx| {
-            if let Some(panel) = pb_owner.get(state).0 {
-                panel.open_playbook(pb_tpl, pb_mode, "mission-detail-playbook");
-                on_reader_open(state, tx);
-                tx.focus("mission-reader-close", tx.focus_visible());
-                tx.instant();
-            }
-        })
-        .key("mission-detail-playbook");
-        result = result.child(mtheme::detail_bar(template_chip, actions, None));
+        // BA77: Solid's expanded recurring mission detail omits the trailing playbook template chip
+        // ("Mission flexible"), keeping only live lifecycle callouts/unsettled controls when present.
+        if is_programmed {
+            result = result.child(actions);
+        } else {
+            let pb_tpl = header.template();
+            let pb_mode = header
+                .task_mode()
+                .unwrap_or(codenomad_client::missions::TaskMode::Native);
+            let pb_owner = owner.clone();
+            let pb_name = template_label(pb_tpl);
+            let pb_tooltip =
+                catalogue::format(locale(), "missions.playbook.title", &[("name", pb_name)]);
+            let template_chip = mtheme::playbook_chip(pb_name, &pb_tooltip, move |state, tx| {
+                if let Some(panel) = pb_owner.get(state).0 {
+                    panel.open_playbook(pb_tpl, pb_mode, "mission-detail-playbook");
+                    on_reader_open(state, tx);
+                    tx.focus("mission-reader-close", tx.focus_visible());
+                    tx.instant();
+                }
+            })
+            .key("mission-detail-playbook");
+            result = result.child(mtheme::detail_bar(template_chip, actions, None));
+        }
         if let Some(attention) = &snapshot.header.tasks.page.attention {
             let (remaining, exact) = snapshot.attention_remaining();
             let counts = &attention.counts;

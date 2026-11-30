@@ -374,6 +374,10 @@ pub(crate) fn blockquote_frame(
 #[inline(never)]
 pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> Box<MarkdownStyle> {
     let style = codenomad_markdown_style(kit, dark, rune::Color::TRANSPARENT, highlight);
+    // BA55: thread messages match Solid's `* { margin: 0 }` on `<p>` so consecutive paragraphs in
+    // one message advance by one line (~20 px) without a blank gap, leaving `codenomad_markdown_style`
+    // (BA63 Markdown file preview) untouched.
+    let style = Box::new((*style).paragraph_margin(0.0, 0.0));
     match PROSE_ACCENT.with(std::cell::Cell::get) {
         ProseAccent::Assistant => style,
         ProseAccent::User => {

@@ -1434,7 +1434,9 @@ pub fn scroll_button<S: 'static>(
                 .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
                 .center()
                 .radius(SCROLL_BUTTON_RADIUS)
-                .fill(t.color("surface-overlay"))
+                // BA76: match Solid `.message-scroll-button` (`background-color: transparent`) so
+                // transcript text remains readable through the floating circular buttons.
+                .fill(rune::Color::TRANSPARENT)
                 .border(1.0, t.color("border-base"))
                 .hover(t.color("surface-hover"))
                 .focus_ring(outline, offset, t.color("focus-ring-color"))
@@ -1577,6 +1579,62 @@ mod tests {
             "RTL controls horizontally centered (x={x_rtl})"
         );
         assert!(y_rtl > 300.0, "RTL controls near bottom (y={y_rtl})");
+
+        // BA76: floating scroll buttons keep a transparent rest fill so transcript prose shows
+        // through them, matching Solid `.message-scroll-button`.
+        for is_dark in [false, true] {
+            let mut rt = Runtime::new(
+                "en",
+                |locale, _| {
+                    let controls = scroll_controls(
+                        locale,
+                        Some(scroll_button(
+                            "oldest",
+                            "First",
+                            true,
+                            false,
+                            |_: &mut &'static str, _| {},
+                        )),
+                        Some(scroll_button(
+                            "latest",
+                            "Latest",
+                            false,
+                            false,
+                            |_: &mut &'static str, _| {},
+                        )),
+                    );
+                    crate::timeline::transcript_lane_with_controls(
+                        col().w_full().grow(1.0),
+                        controls,
+                    )
+                    .w(400.0)
+                    .h(300.0)
+                },
+                (400.0, 300.0),
+                Env::new(is_dark, 1.0),
+            );
+            rt.frame(0.016);
+            for key in ["oldest", "latest"] {
+                let btn = rt
+                    .elements()
+                    .into_iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{key} scroll button mounted"));
+                assert_eq!(
+                    btn.fill.a, 0.0,
+                    "BA76: {key} scroll button must be translucent/transparent (dark={is_dark}): {:?}",
+                    btn.fill
+                );
+                assert!(
+                    btn.border_color.is_some(),
+                    "BA76: {key} scroll button keeps its outline border (dark={is_dark})"
+                );
+                assert_eq!(
+                    btn.radius, SCROLL_BUTTON_RADIUS,
+                    "BA76: {key} scroll button stays circular"
+                );
+            }
+        }
     }
 
     #[test]

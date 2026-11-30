@@ -42,7 +42,6 @@ const CHEVRON_SLOT_WIDTH: f32 = 20.0;
 const TOOLBAR_ICON_SIZE: f32 = 14.0;
 const TOOLBAR_BUTTON_SIZE: f32 = 26.0;
 const MISSION_ROW_HEIGHT: f32 = 37.0;
-const SEARCH_MIN_WIDTH: f32 = 128.0;
 const OVERFLOW_MENU_MIN_WIDTH: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,12 +188,12 @@ pub fn header_band(
         .full_width()
         .min_w(0.0)
         .center_y()
-        .flex_wrap()
         .gap(t.space(Space::Xs).px())
         .child(selection_toolbar);
     if let Some(field) = search_field {
-        selection_line =
-            selection_line.child(row().remaining().min_w(SEARCH_MIN_WIDTH).child(field));
+        // BA77: keep the filter field inline to the right of the toolbar icons even when the
+        // Missions panel is narrow instead of wrapping onto a second line.
+        selection_line = selection_line.child(row().remaining().min_w(40.0).child(field));
     }
     col()
         .full_width()
@@ -446,7 +445,6 @@ pub fn overflow_menu_item<S: 'static>(
 pub fn selection_toolbar(toolbar_label: &str) -> El {
     row()
         .center_y()
-        .flex_wrap()
         .gap(2.0)
         .role("toolbar")
         .label(toolbar_label)
@@ -545,15 +543,10 @@ pub fn mission_row<S: 'static>(
 ) -> El {
     let t = tokens(dark());
     let title_size = t.number("font-size-sm").px();
-    let title_style = TextStyle::new(
-        title_size,
-        if selected {
-            t.number("font-weight-medium").px()
-        } else {
-            t.number("font-weight-regular").px()
-        },
-    )
-    .lh(title_size * t.number("line-height-normal").px());
+    // BA77: mission row titles stay normal weight (regular 400) even when selected/expanded,
+    // matching Solid `.session-item-base`.
+    let title_style = TextStyle::new(title_size, t.number("font-weight-regular").px())
+        .lh(title_size * t.number("line-height-normal").px());
     let title_color = t.color(if selected {
         "text-primary"
     } else {
@@ -719,7 +712,109 @@ pub fn selected_detail_shell() -> El {
         .min_w(0.0)
         .pl(t.space(Space::Sm).px())
         .fill(t.color("surface-secondary"))
-        .border_sides([0.0, 0.0, 1.0, 2.0], t.color("list-item-highlight-border"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+}
+
+/// Recurring mission programming block rendered directly on the panel background with no inset
+/// card or border (mirrors Solid `MissionProgramming` / `.mission-unified-schedule`).
+pub fn programming_section(label: &str) -> El {
+    let t = tokens(dark());
+    col()
+        .full_width()
+        .min_w(0.0)
+        .pl(t.space(Space::Md).px())
+        .pr(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .separate(Space::Sm)
+        .role("region")
+        .label(label)
+}
+
+/// Two-column label/value grid matching Solid `.mission-schedule-facts`
+/// (`grid-template-columns: minmax(0, 1fr) minmax(0, 2fr)`).
+pub fn schedule_facts(rows: &[(&str, &str)]) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px();
+    let style = TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px());
+    let label_color = t.color("text-secondary");
+    let value_color = t.color("text-primary");
+    let mut grid = col().full_width().min_w(0.0).gap(t.space(Space::Xs).px());
+    for (label, value) in rows {
+        grid = grid.child(
+            row()
+                .full_width()
+                .min_w(0.0)
+                .items_start()
+                .gap(t.space(Space::Sm).px())
+                .child(
+                    text(*label)
+                        .font(style)
+                        .color(label_color)
+                        .wrap_anywhere()
+                        .w(0.0)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(
+                    text(*value)
+                        .font(style)
+                        .color(value_color)
+                        .wrap_anywhere()
+                        .w(0.0)
+                        .grow(2.0)
+                        .shrink()
+                        .min_w(0.0),
+                ),
+        );
+    }
+    grid
+}
+
+/// Past runs list inside `MissionProgramming`, sitting directly on the panel background
+/// (mirrors `.mission-past-runs` in `mission-unified-schedule.css`).
+pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[String]) -> El {
+    let t = tokens(dark());
+    let heading_size = t.number("font-size-sm").px();
+    let heading_style = TextStyle::new(heading_size, t.number("font-weight-semibold").px())
+        .lh(heading_size * t.number("line-height-normal").px());
+    let item_size = t.number("font-size-xs").px();
+    let item_style = TextStyle::new(item_size, t.number("font-weight-regular").px())
+        .lh(item_size * t.number("line-height-normal").px());
+    let mut section = col()
+        .full_width()
+        .min_w(0.0)
+        .gap(t.space(Space::Xs).px())
+        .key("mission-calendar-history")
+        .role("region")
+        .label(heading)
+        .child(
+            text(heading)
+                .font(heading_style)
+                .color(t.color("text-primary"))
+                .role("heading")
+                .wrap_anywhere(),
+        );
+    if runs.is_empty() {
+        section = section.child(
+            text(empty_label)
+                .font(item_style)
+                .color(t.color("text-secondary"))
+                .wrap_anywhere(),
+        );
+    } else {
+        for (index, entry) in runs.iter().enumerate() {
+            section = section.child(
+                text(entry)
+                    .key(format!("mission-calendar-history-{index}"))
+                    .font(item_style)
+                    .color(t.color("text-primary"))
+                    .wrap_anywhere(),
+            );
+        }
+    }
+    section
 }
 
 pub fn inset_box() -> El {

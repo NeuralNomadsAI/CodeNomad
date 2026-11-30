@@ -426,12 +426,13 @@ pub fn floating(panel: El, position: Option<[f32; 2]>, host: [f32; 4], height: f
     if w <= inset * 2.0 || h <= inset * 2.0 {
         return rune::col()
             .pin(Some(inset), Some(inset), Some(inset), None)
-            .items_center()
+            .items_start()
             .child(panel);
     }
     let width = (w - 2.0 * inset).min(POPOVER_MAX_WIDTH);
     let available = h - 2.0 * inset;
-    let [x, y] = position.unwrap_or([left + (w - width) / 2.0, top + inset]);
+    // BA72: anchor the search popover to the left edge of the transcript instead of centering it.
+    let [x, y] = position.unwrap_or([left + inset, top + inset]);
     panel.w(width).max_h(available).pin(
         Some((x - left).clamp(inset, (w - width - inset).max(inset))),
         Some((y - top).clamp(inset, (h - height.min(available) - inset).max(inset))),

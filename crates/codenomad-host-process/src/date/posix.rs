@@ -91,6 +91,119 @@ pub(super) fn civil([y, m, d, h, min, s]: [i32; 6], locale: &str) -> String {
     if locale != "ne" {
         return text;
     }
+    to_devanagari(&text)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn civil_medium([y, m, d, h, min]: [i32; 5], locale: &str) -> String {
+    let month_idx = usize::try_from(m - 1).ok().filter(|&i| i < 12);
+    let date = match (locale, month_idx) {
+        ("en", Some(i)) => format!(
+            "{} {d}, {y}",
+            [
+                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+            ][i]
+        ),
+        ("de", _) => format!("{d:02}.{m:02}.{y}"),
+        ("es", Some(i)) => format!(
+            "{d} {} {y}",
+            [
+                "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"
+            ][i]
+        ),
+        ("fr", Some(i)) => format!(
+            "{d} {} {y}",
+            [
+                "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.",
+                "nov.", "déc."
+            ][i]
+        ),
+        ("he", Some(i)) => format!(
+            "{d} {} {y}",
+            [
+                "בינו׳",
+                "בפבר׳",
+                "במרץ",
+                "באפר׳",
+                "במאי",
+                "ביוני",
+                "ביולי",
+                "באוג׳",
+                "בספט׳",
+                "באוק׳",
+                "בנוב׳",
+                "בדצמ׳"
+            ][i]
+        ),
+        ("ja", _) => format!("{y}/{m:02}/{d:02}"),
+        ("ne", Some(i)) => format!(
+            "{y} {} {d}",
+            [
+                "जनवरी",
+                "फेब्रुअरी",
+                "मार्च",
+                "अप्रिल",
+                "मे",
+                "जुन",
+                "जुलाई",
+                "अगस्ट",
+                "सेप्टेम्बर",
+                "अक्टोबर",
+                "नोभेम्बर",
+                "डिसेम्बर"
+            ][i]
+        ),
+        ("ru", Some(i)) => format!(
+            "{d} {} {y} г.",
+            [
+                "янв.",
+                "февр.",
+                "мар.",
+                "апр.",
+                "мая",
+                "июн.",
+                "июл.",
+                "авг.",
+                "сент.",
+                "окт.",
+                "нояб.",
+                "дек."
+            ][i]
+        ),
+        ("tr", Some(i)) => format!(
+            "{d} {} {y}",
+            [
+                "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"
+            ][i]
+        ),
+        ("zh-Hans", _) => format!("{y}年{m}月{d}日"),
+        _ => format!("{d}/{m}/{y}"),
+    };
+    if locale == "en" {
+        return format!(
+            "{date}, {}:{min:02} {}",
+            (h + 11) % 12 + 1,
+            if h < 12 { "AM" } else { "PM" }
+        );
+    }
+    let hour = if matches!(locale, "es" | "he" | "ja") {
+        h.to_string()
+    } else {
+        format!("{h:02}")
+    };
+    let separator = if matches!(locale, "de" | "es" | "fr" | "he" | "ne" | "ru") {
+        ", "
+    } else {
+        " "
+    };
+    let text = format!("{date}{separator}{hour}:{min:02}");
+    if locale != "ne" {
+        return text;
+    }
+    to_devanagari(&text)
+}
+
+fn to_devanagari(text: &str) -> String {
     text.chars()
         .map(|c| {
             c.to_digit(10)
@@ -135,5 +248,31 @@ mod tests {
         ] {
             assert_eq!(civil([2026, 3, 4, 8, 7, 6], locale), expected, "{locale}");
         }
+    }
+
+    #[test]
+    fn civil_medium_stamp_matches_intl_for_each_app_locale() {
+        for (locale, expected) in [
+            ("en", "Mar 4, 2026, 8:07 AM"),
+            ("de", "04.03.2026, 08:07"),
+            ("es", "4 mar 2026, 8:07"),
+            ("fr", "4 mars 2026, 08:07"),
+            ("he", "4 במרץ 2026, 8:07"),
+            ("ja", "2026/03/04 8:07"),
+            ("ne", "२०२६ मार्च ४, ०८:०७"),
+            ("ru", "4 мар. 2026 г., 08:07"),
+            ("tr", "4 Mar 2026 08:07"),
+            ("zh-Hans", "2026年3月4日 08:07"),
+        ] {
+            assert_eq!(
+                civil_medium([2026, 3, 4, 8, 7], locale),
+                expected,
+                "{locale}"
+            );
+        }
+        assert_eq!(
+            civil_medium([2026, 11, 30, 2, 28], "fr"),
+            "30 nov. 2026, 02:28"
+        );
     }
 }

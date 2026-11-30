@@ -458,7 +458,7 @@ fn banners_keep_history_mounted(reduced_motion: bool) {
         let msg: crate::history::Row = crate::history::decode_message(&json!({
             "id": "row-mid",
             "type": "user",
-            "text": "Long transcript below this anchor.\n\n".repeat(14)
+            "text": "Long transcript below this anchor.\n\n".repeat(24)
         }))
         .unwrap()
         .into();
@@ -535,7 +535,7 @@ fn banners_keep_history_mounted(reduced_motion: bool) {
         let msg: crate::history::Row = crate::history::decode_message(&json!({
             "id": "row-25",
             "type": "user",
-            "text": "Long transcript below this anchor.\n\n".repeat(14)
+            "text": "Long transcript below this anchor.\n\n".repeat(24)
         }))
         .unwrap()
         .into();
@@ -564,7 +564,7 @@ fn banners_keep_history_mounted(reduced_motion: bool) {
         let msg: crate::history::Row = crate::history::decode_message(&json!({
             "id": "row-26",
             "type": "user",
-            "text": "Long transcript below this anchor.\n\n".repeat(14)
+            "text": "Long transcript below this anchor.\n\n".repeat(24)
         }))
         .unwrap()
         .into();

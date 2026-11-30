@@ -405,6 +405,16 @@ pub(crate) fn diff_labels(
     }
 }
 
+pub(crate) fn diff_syntax_theme(k: &rune_kit::Kit) -> rune_kit::syntax::SyntaxTheme {
+    let base = rune_kit::syntax::SyntaxTheme::from_kit(k);
+    // BA71: colour YAML/JSON/object keys (`Property`) in blue (matching `Function`'s calibrated
+    // blue hue) while keeping `String` values in green (`from_kit` hue 145°).
+    base.with(
+        rune_kit::syntax::Syntax::Property,
+        base.color(rune_kit::syntax::Syntax::Function),
+    )
+}
+
 pub fn view<S: 'static>(
     state: &S,
     key: String,
@@ -425,6 +435,7 @@ pub fn view<S: 'static>(
     let mut view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
         .code_font(code_font)
+        .syntax_theme(diff_syntax_theme(&k))
         .labels(diff_labels(locale));
     if single_file {
         view = view.file_header(|_, _, _| rune::el());
@@ -708,5 +719,36 @@ mod tests {
             fallback(DiffLabel::ShowMoreLinesBelow(20)).as_deref(),
             Some("Show 20 more lines below")
         );
+    }
+
+    #[test]
+    fn ba71_yaml_diff_syntax_colors_keys_blue_and_string_values_green() {
+        let sample = "name: \"codenomad\"\nport: 4096\n";
+        let tokens = highlight(Some("yaml"), sample);
+        let name_range = 0..4;
+        let value_range = sample.find("\"codenomad\"").unwrap();
+        let key_paint = tokens
+            .iter()
+            .find(|(r, _)| r.start <= name_range.start && r.end >= name_range.end)
+            .map(|(_, p)| *p)
+            .expect("YAML key must be tokenized");
+        let value_paint = tokens
+            .iter()
+            .find(|(r, _)| r.start <= value_range && r.end > value_range)
+            .map(|(_, p)| *p)
+            .expect("YAML string value must be tokenized");
+        for dark in [false, true] {
+            let theme = diff_syntax_theme(&kit(dark));
+            let key_color = theme.paint(key_paint);
+            let value_color = theme.paint(value_paint);
+            assert!(
+                key_color.b > key_color.r && key_color.b > key_color.g,
+                "BA71: YAML key must render blue (dark={dark}, paint={key_paint:?}): {key_color:?}"
+            );
+            assert!(
+                value_color.g > value_color.r && value_color.g > value_color.b,
+                "BA71: YAML string value must render green (dark={dark}, paint={value_paint:?}): {value_color:?}"
+            );
+        }
     }
 }

@@ -141,6 +141,98 @@ pub(super) fn forward_wheel(s: &State, x: f32, y: f32, dy: f32, tx: &mut Tx) -> 
     true
 }
 
+/// Returns whether `marker` matches the active history search in the current session, and whether
+/// it is the currently selected match (`BA72`).
+pub(super) fn marker_match(
+    s: &State,
+    marker: &super::Marker,
+) -> rune_theme_codenomad::timeline::SearchMark {
+    use codenomad_client::{search::Kind, timeline::MarkerKind};
+    use rune_theme_codenomad::timeline::SearchMark;
+
+    if !is_open(s) {
+        return SearchMark::None;
+    }
+    let Some(session) = s
+        .transcript_display
+        .timeline
+        .backend
+        .as_ref()
+        .map(|b| b.session.as_str())
+    else {
+        return SearchMark::None;
+    };
+    let model = &s.transcript_display.timeline.search;
+    let Some(page) = model.page() else {
+        return SearchMark::None;
+    };
+    let matches_kind = |kind: Kind| match kind {
+        Kind::Reasoning => marker.kind == MarkerKind::Reasoning,
+        Kind::Tool => marker.kind == MarkerKind::Tool,
+        Kind::Text => matches!(
+            marker.kind,
+            MarkerKind::User | MarkerKind::Assistant | MarkerKind::System | MarkerKind::Compaction
+        ),
+    };
+    let hit_matches = |hit: &codenomad_client::search::Hit| {
+        hit.session == session
+            && hit.message == marker.message
+            && (matches_kind(hit.kind)
+                || !s.transcript_display.timeline.markers.iter().any(|other| {
+                    other.message == hit.message
+                        && match hit.kind {
+                            Kind::Reasoning => other.kind == MarkerKind::Reasoning,
+                            Kind::Tool => other.kind == MarkerKind::Tool,
+                            Kind::Text => matches!(
+                                other.kind,
+                                MarkerKind::User
+                                    | MarkerKind::Assistant
+                                    | MarkerKind::System
+                                    | MarkerKind::Compaction
+                            ),
+                        }
+                }))
+    };
+    if let Some(selected) = model.selected.and_then(|i| page.hits.get(i))
+        && hit_matches(selected)
+    {
+        return SearchMark::Active;
+    }
+    if page.hits.iter().any(hit_matches) {
+        SearchMark::Match
+    } else {
+        SearchMark::None
+    }
+}
+
+/// Lightweight fingerprint of the search state that affects timeline marker highlights so
+/// `virtual_rows_version` refreshes visible rail bands whenever matches or selection change.
+pub(super) fn marker_version(s: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let open = is_open(s);
+    open.hash(&mut h);
+    if open {
+        let model = &s.transcript_display.timeline.search;
+        model.selected.hash(&mut h);
+        model.text.hash(&mut h);
+        if let Some(page) = model.page() {
+            page.hits.len().hash(&mut h);
+            for hit in &page.hits {
+                hit.session.hash(&mut h);
+                hit.message.hash(&mut h);
+                (hit.kind as u8).hash(&mut h);
+            }
+            if let Some(sel) = model.selected.and_then(|i| page.hits.get(i)) {
+                sel.session.hash(&mut h);
+                sel.message.hash(&mut h);
+                sel.part.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
 fn state(s: &mut State) -> &mut Search {
     &mut super::owner(s).search
 }

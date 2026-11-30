@@ -75,9 +75,18 @@ fn unified_markdown_style_matches_solid_values() {
             )),
             "heading_color must match Solid --text-primary: {debug}"
         );
+        let assistant_debug = format!("{:?}", markdown::prose_style(&k, dark, true));
+        assert!(
+            assistant_debug.contains("paragraph_margin: [0.0, 0.0]"),
+            "BA55: assistant thread prose must have zero paragraph margin: {assistant_debug}"
+        );
         let user_debug = markdown::with_prose_accent(markdown::ProseAccent::User, || {
             format!("{:?}", markdown::prose_style(&k, dark, true))
         });
+        assert!(
+            user_debug.contains("paragraph_margin: [0.0, 0.0]"),
+            "BA55: user thread prose must have zero paragraph margin: {user_debug}"
+        );
         assert!(
             user_debug.contains("strong_weight: 400.0")
                 && user_debug.contains(&format!(
@@ -92,7 +101,7 @@ fn unified_markdown_style_matches_solid_values() {
         );
         assert!(
             debug.contains("paragraph_margin: [0.0, 16.0]"),
-            "paragraph_margin must match Solid [0, 16]: {debug}"
+            "BA63: document preview codenomad_markdown_style must keep [0, 16]: {debug}"
         );
         assert!(
             debug.contains("code_margin: [10.0, 10.0]"),

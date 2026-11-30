@@ -257,12 +257,23 @@ fn row_top(index: usize) -> f32 {
     ((f64::from(height) + f64::from(gap)) * index as f64) as f32
 }
 
+/// Search highlight state for a timeline rail marker (`BA72`, mirrors Solid
+/// `.message-timeline-segment-search-match` and `.message-timeline-segment-search-active`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SearchMark {
+    #[default]
+    None,
+    Match,
+    Active,
+}
+
 pub struct Marker<'a> {
     pub label: Cow<'a, str>,
     pub current: &'static str,
     pub glyph: &'static Icon,
     pub tone: &'static str,
     pub active: bool,
+    pub search: SearchMark,
 }
 
 /// Width is measured on the conversation container before reserving space for the rail.
@@ -375,6 +386,41 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
     let color = t.color(marker.tone);
     let highlight = t.color("selection-neutral-strong-bg");
     let border = metric("borderTopWidth");
+    // BA72: Solid `.message-timeline-segment-search-match` and `-search-active` yellow states.
+    const SEARCH_MATCH_YELLOW: rune::Color = rune::Color {
+        r: 0xfd as f32 / 255.0,
+        g: 0xe0 as f32 / 255.0,
+        b: 0x47 as f32 / 255.0,
+        a: 1.0,
+    };
+    const SEARCH_MATCH_BORDER: rune::Color = rune::Color {
+        r: 0xea as f32 / 255.0,
+        g: 0xb3 as f32 / 255.0,
+        b: 0x08 as f32 / 255.0,
+        a: 1.0,
+    };
+    const SEARCH_ACTIVE_BORDER: rune::Color = rune::Color {
+        r: 0xca as f32 / 255.0,
+        g: 0x8a as f32 / 255.0,
+        b: 0x04 as f32 / 255.0,
+        a: 1.0,
+    };
+    let search_ink = t.color("transcript-search-active-ink");
+    let match_bg = t.color("surface-secondary").mix(SEARCH_MATCH_YELLOW, 0.62);
+    let match_hover_bg = t.color("surface-secondary").mix(SEARCH_MATCH_YELLOW, 0.78);
+    let (icon_color, icon_opacity, hover_fill) = match marker.search {
+        SearchMark::Active => (search_ink, 1.0, t.color("transcript-search-active")),
+        SearchMark::Match => (search_ink, 1.0, match_hover_bg),
+        SearchMark::None => (
+            color,
+            if marker.active {
+                1.0
+            } else {
+                metric("opacity")
+            },
+            highlight,
+        ),
+    };
     let mut button = rune::row()
         .role("button")
         .focusable(true)
@@ -382,7 +428,7 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
         .w_full()
         .h(metric("minHeight"))
         .center()
-        .hover(highlight)
+        .hover(hover_fill)
         .hover_group()
         .focus_ring(
             t.metric("timelineFocus", "ringWidth").px(),
@@ -391,45 +437,51 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
         )
         .child(
             rune::icon(marker.glyph, t.metric("timelineGlyph", "width").px())
-                .color(color)
-                .group_opacity(
-                    if marker.active {
-                        1.0
-                    } else {
-                        metric("opacity")
-                    },
-                    1.0,
-                )
+                .color(icon_color)
+                .group_opacity(icon_opacity, 1.0)
                 .a11y_hidden(),
         );
     if marker.active {
         // Rune's native tree and DOM bridge expose descriptions for buttons.
-        button = button
-            .description_static(marker.current)
-            .fill(highlight)
-            .border(border, color);
-    } else {
-        button = button
-            .child(
-                rune::el()
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .border(border, color)
-                    .group_opacity(0.0, 1.0)
-                    .a11y_hidden(),
-            )
-            .child(
-                rune::row()
-                    .pin(Some(border), None, Some(border), Some(border))
-                    .justify_center()
-                    .group_opacity(metric("opacity"), 0.0)
-                    .a11y_hidden()
-                    .child(
-                        rune::el()
-                            .w_frac(metric("separatorFraction"))
-                            .h(metric("separatorHeight"))
-                            .fill(t.color("border-divider")),
-                    ),
-            );
+        button = button.description_static(marker.current);
+    }
+    match marker.search {
+        SearchMark::Active => {
+            button = button
+                .fill(t.color("transcript-search-active"))
+                .border(2.0, SEARCH_ACTIVE_BORDER);
+        }
+        SearchMark::Match => {
+            button = button
+                .fill(match_bg)
+                .border(border.max(1.0), SEARCH_MATCH_BORDER);
+        }
+        SearchMark::None if marker.active => {
+            button = button.fill(highlight).border(border, color);
+        }
+        SearchMark::None => {
+            button = button
+                .child(
+                    rune::el()
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .border(border, color)
+                        .group_opacity(0.0, 1.0)
+                        .a11y_hidden(),
+                )
+                .child(
+                    rune::row()
+                        .pin(Some(border), None, Some(border), Some(border))
+                        .justify_center()
+                        .group_opacity(metric("opacity"), 0.0)
+                        .a11y_hidden()
+                        .child(
+                            rune::el()
+                                .w_frac(metric("separatorFraction"))
+                                .h(metric("separatorHeight"))
+                                .fill(t.color("border-divider")),
+                        ),
+                );
+        }
     }
     button
 }
@@ -468,6 +520,7 @@ mod tests {
                             glyph: &icons::USER,
                             tone: "message-user-border",
                             active: i == 0,
+                            search: SearchMark::None,
                         },
                         |_: &mut Scene, _, _| {},
                         |_: &Scene, _, el| el,
@@ -549,6 +602,7 @@ mod tests {
                         glyph: &icons::USER,
                         tone: "message-user-border",
                         active: i == 0,
+                        search: SearchMark::None,
                     },
                     |_: &mut Scene, _, _| {},
                     |_: &Scene, _, el| el,
@@ -627,5 +681,75 @@ mod tests {
             m64.rect,
             m64.visible
         );
+    }
+
+    #[test]
+    fn ba72_search_matched_markers_paint_yellow_in_light_and_dark() {
+        for dark in [false, true] {
+            let mut rt = rune::Runtime::new(
+                (),
+                |_: &(), _| {
+                    let rail = view(
+                        800.0,
+                        "en",
+                        3,
+                        0,
+                        |_: &(), i| Cow::Owned(format!("m-{i}")),
+                        |_: &(), i| Marker {
+                            label: Cow::Owned(format!("Marker {i}")),
+                            current: "Current",
+                            glyph: &icons::USER,
+                            tone: "message-user-border",
+                            active: false,
+                            search: match i {
+                                0 => SearchMark::None,
+                                1 => SearchMark::Match,
+                                _ => SearchMark::Active,
+                            },
+                        },
+                        |_: &mut (), _, _| {},
+                        |_: &(), _, el| el,
+                    )
+                    .unwrap();
+                    rail_slot(rail)
+                },
+                (800.0, 200.0),
+                rune::Env::new(dark, 1.0),
+            );
+            for _ in 0..4 {
+                rt.frame(0.016);
+            }
+            let els = rt.elements();
+            let plain = els
+                .iter()
+                .find(|n| n.key.as_deref() == Some("m-0"))
+                .unwrap();
+            let matched = els
+                .iter()
+                .find(|n| n.key.as_deref() == Some("m-1"))
+                .unwrap();
+            let active = els
+                .iter()
+                .find(|n| n.key.as_deref() == Some("m-2"))
+                .unwrap();
+            assert_eq!(plain.fill.a, 0.0, "unmatched marker keeps transparent fill");
+            for (name, el) in [("match", matched), ("active", active)] {
+                assert!(
+                    el.fill.a > 0.9 && el.fill.r > 0.5 && el.fill.g > 0.45 && el.fill.r > el.fill.b,
+                    "BA72: {name} marker must paint yellow fill (dark={dark}): {:?}",
+                    el.fill
+                );
+                let bc = el.border_color.expect("yellow search marker border");
+                assert!(
+                    bc.r > 0.6 && bc.g > 0.4 && bc.r > bc.b,
+                    "BA72: {name} marker must paint amber/yellow border (dark={dark}): {bc:?}"
+                );
+            }
+            assert_eq!(
+                active.fill,
+                tokens(dark).color("transcript-search-active"),
+                "BA72: active search marker uses exact #facc15 yellow (dark={dark})"
+            );
+        }
     }
 }
