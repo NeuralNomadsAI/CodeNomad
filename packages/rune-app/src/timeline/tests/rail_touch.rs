@@ -15,9 +15,9 @@ fn touch_pan_on_rail_enters_browse_mode_without_snapping_back() {
         offset_before > 200.0 && !owner(&mut rt.state).jump.is_browsing(),
         "rail must start scrolled toward bottom and not browsing: {offset_before}"
     );
-    let rail = rt.presented("timeline").expect("timeline presented").0;
-    let x = rail[0] + rail[2] / 2.0;
-    let y0 = rail[1] + 40.0;
+    let (x, y0) = rt
+        .find("timeline-scrollbar")
+        .expect("overflowing rail thumb");
     rt.touch(1, TouchPhase::Started, x, y0, 1.0);
     for step in 1..=10 {
         rt.touch(

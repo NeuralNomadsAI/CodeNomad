@@ -995,6 +995,7 @@ pub fn group_header<S: 'static>(
         meta,
         Vec::new(),
         false,
+        false,
         expanded,
         disabled,
         press,
@@ -1010,6 +1011,7 @@ pub fn group_header_with_actions<S: 'static>(
     meta: Vec<String>,
     actions: Vec<El>,
     reveal_actions: bool,
+    running: bool,
     expanded: bool,
     disabled: bool,
     press: impl Fn(&mut S) + 'static,
@@ -1033,7 +1035,14 @@ pub fn group_header_with_actions<S: 'static>(
         .focusable(!disabled)
         .hover(t.color("message-part-hover"))
         .focus_ring(outline, -outline, t.color("focus-ring-color"))
-        .child(chevron(expanded));
+        .child(chevron(expanded))
+        .children(running.then(|| {
+            icon(&LOADER, t.length(crate::Length::Icon).px())
+                .key("tool-group-spinner")
+                .color(t.color("text-secondary"))
+                .a11y_hidden()
+                .looping(rune::LoopSpec::rotation(1.0))
+        }));
     if let Some(meta) = agent_meta.map(str::trim).filter(|m| !m.is_empty()) {
         trigger = trigger.child(
             text(format!("· {meta}"))

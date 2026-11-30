@@ -96,16 +96,13 @@ impl Services {
             || self.plugins.open_overflow_key.is_some()
             || self.automations.confirm_open()
             || self.background_shells.confirm_open()
-            || self.customize.popover_open
     }
 
     pub(crate) fn dismiss_confirm(&mut self, tx: &mut rune::Tx) -> bool {
         if self.background_shells.dismiss_confirm(tx) {
             return true;
         }
-        if self.customize.popover_open {
-            self.customize.popover_open = false;
-            tx.return_focus("right-panel-customize-toggle", false);
+        if self.dismiss_customization(tx) {
             return true;
         }
         if self.automations.dismiss_confirm(tx) {
@@ -162,9 +159,20 @@ impl Services {
         self.background_shells.show(visible);
         if !visible {
             self.open_info = None;
-            self.customize.popover_open = false;
             self.customize.dragging_section = None;
         }
+    }
+
+    pub(crate) fn close_customization(&mut self) -> bool {
+        std::mem::take(&mut self.customize.popover_open)
+    }
+
+    fn dismiss_customization(&mut self, tx: &mut rune::Tx) -> bool {
+        if !self.close_customization() {
+            return false;
+        }
+        tx.return_focus("right-panel-customize-toggle", tx.focus_visible());
+        true
     }
 
     pub(super) fn attached(&self) -> bool {
@@ -197,15 +205,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
             s.status_services.attach(None);
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    let pairing = crate::platform::pairing::required(s);
-    #[cfg(not(target_arch = "wasm32"))]
-    let pairing = false;
-    let visible = !pairing
-        && !super::launcher_replaces_project(s)
-        && s.shell.visible(1)
+    let panel_visible = super::right_panel_visible(s) && !crate::preview::is_active_sidecar(s);
+    let customization_closed = !panel_visible && s.status_services.close_customization();
+    let status_visible = panel_visible
         && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status;
-    s.status_services.show(visible);
+    s.status_services.show(status_visible);
     let fallback_dir = s
         .screen
         .launcher()
@@ -225,7 +229,32 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         &s.wake,
         tx,
     );
-    mcp_changed || plugins_changed || automations_changed || shells_changed
+    customization_closed || mcp_changed || plugins_changed || automations_changed || shells_changed
+}
+
+pub(super) fn watch_customization(s: &State, cx: &rune::Cx<State>, shell: El) -> El {
+    if !s.status_services.customize.popover_open {
+        return shell;
+    }
+    let bounds = [
+        cx.layout("right-panel-customize-toggle"),
+        cx.layout("right-panel-customization-popover"),
+    ];
+    shell
+        .on_any_press(move |s: &mut State, _, p, tx| {
+            let inside = bounds.into_iter().flatten().any(|[x, y, w, h]| {
+                (x..x + w).contains(&p.window_x) && (y..y + h).contains(&p.window_y)
+            });
+            if inside || !s.status_services.close_customization() {
+                tx.live_only();
+            }
+        })
+        .on_key_preview(|s: &mut State, event, tx| {
+            event.mods == rune::Mods::default()
+                && event.key == rune::Key::Escape
+                && !tx.key_repeat()
+                && s.status_services.dismiss_customization(tx)
+        })
 }
 
 pub(super) fn view_mcp(s: &State) -> Option<El> {

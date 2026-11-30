@@ -58,6 +58,7 @@ pub(super) fn modal_open(s: &State) -> bool {
 
 fn overlay_open(s: &State) -> bool {
     s.titlebar_menu.is_open()
+        || s.status_services.customize.popover_open
         || s.composer.picker.open()
         || s.composer.agent_picker.is_some()
         || s.composer.thinking_picker.is_some()

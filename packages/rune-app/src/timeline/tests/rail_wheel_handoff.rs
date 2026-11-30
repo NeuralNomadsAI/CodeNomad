@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn dragging_rail_thumb_scrolls_only_the_rail() {
+    let mut s = crate::init();
+    s.messages = (0..40).map(|i| user(&format!("row-{i}"))).collect();
+    owner(&mut s).width = 800.0;
+    let mut rt = Runtime::new(s, view, (800.0, 360.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    let (x, y) = rt
+        .find("timeline-scrollbar")
+        .expect("overflowing rail thumb");
+    let before = owner(&mut rt.state).scroll.get();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 60.0);
+    rt.pointer_up(x, y - 60.0);
+    settle(&mut rt);
+    let after = owner(&mut rt.state).scroll.get();
+    assert!(after.at.offset[1] < before.at.offset[1] - 60.0);
+    assert_eq!(after.viewport.offset[1], before.viewport.offset[1]);
+}
+
+#[test]
 fn same_frame_rail_then_transcript_wheel_clears_browse() {
     let mut s = crate::init();
     s.messages = (0..30).map(|i| user(&format!("row-{i}"))).collect();
@@ -27,11 +48,11 @@ fn same_frame_rail_then_transcript_wheel_clears_browse() {
     let rail_before = owner(&mut rt.state).scroll.get().at.offset[1];
     let hist_before = owner(&mut rt.state).scroll.get().viewport.offset[1];
     assert!(rail_before > 50.0 && hist_before > 100.0);
-    // In a single frame during pagination, wheel on rail first, then drift onto transcript.
+    // In a single frame during pagination, wheel over the rail scrollbar, then drift onto history.
     // Even though on_scroll_offset fires in DOM order (history before timeline), wheel_last_rail
     // must preserve chronological order and clear browse.
     rt.wheel_xy(
-        rail_rect[0] + rail_rect[2] / 2.0,
+        rail_rect[0] + rail_rect[2] - 4.0,
         rail_rect[1] + rail_rect[3] / 2.0,
         0.0,
         40.0,

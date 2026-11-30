@@ -860,12 +860,15 @@ fn strip_inner<S: 'static>(
         (None, None, scroller)
     };
     let baseline = t.metric("tabActive", "borderBottomWidth").px();
+    // Solid reserves the top scrollbar lane plus the strip's baseline.
+    let strip_height = t.metric("tabActive", "height").px();
+    let bar_height = strip_height + t.length(Length::Scrollbar).px() + 2.0 * baseline;
     let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
-        .h(height)
+        .h(bar_height.max(height))
         .min_w(0.0)
-        .items_center()
+        .items_end()
         .fill(t.color("surface-secondary"))
         .child(
             rune::el()
@@ -882,9 +885,13 @@ fn strip_inner<S: 'static>(
     if let Some(next) = next_btn {
         bar = bar.child(next);
     }
-    bar.child(new)
+    bar.child(new.mb((height - new_size) / 2.0))
         .child(rune::el().grow(1.0).shrink().min_w(0.0))
-        .child(actions_row)
+        .child(if touch {
+            actions_row
+        } else {
+            actions_row.self_center()
+        })
         .locale_direction(locale)
 }
 
@@ -1170,7 +1177,7 @@ mod tests {
                 .unwrap()
                 .rect
         };
-        let height = tokens(false).metric("tabActive", "height").px();
+        let height = 49.0;
         assert_eq!(bounds("project-tabs"), [0.0, 0.0, 390.0, height]);
         assert_eq!(bounds("conversation"), [0.0, height, 390.0, 844.0 - height]);
     }
