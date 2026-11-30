@@ -201,21 +201,32 @@ fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Stores `record`, replacing its package's earlier version and keeping that one's activation.
-fn store(app: &App, mut record: Record) -> Result<Value, Failure> {
-    let mut data = read(app)?;
-    if let Some(position) = data.iter().position(|row| row.manifest.id == record.manifest.id) {
-        if data[position].digest == record.digest {
-            return Ok(json!({"installed":true}));
-        }
-        let replaced = data.remove(position);
-        (record.enabled, record.preferences) = (replaced.enabled, replaced.preferences);
+/// Puts `record` among `data`, disabled as any new code is: a replacement keeps only the
+/// panel's preferences. `seen` is the installed digest the caller read before deciding
+/// (`Some(None)`: not installed); another digest by now means the package changed meanwhile.
+/// `false`: these exact bytes are already installed, nothing changes.
+fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>) -> Result<bool, Failure> {
+    let position = data.iter().position(|row| row.manifest.id == record.manifest.id);
+    if position.is_some_and(|position| data[position].digest == record.digest) {
+        return Ok(false);
+    }
+    if seen.is_some_and(|seen| seen != position.map(|position| data[position].digest.as_str())) {
+        return Err(CONFLICT);
+    }
+    if let Some(position) = position {
+        record.preferences = data.remove(position).preferences;
     }
     data.push(record);
-    save(app, &data)?;
-    Ok(json!({"installed":true}))
+    Ok(true)
 }
 
+fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Result<Value, Failure> {
+    let mut data = read(app)?;
+    if place(&mut data, record, seen)? {
+        save(app, &data)?;
+    }
+    Ok(json!({"installed":true}))
+}
 fn listed(rows: Vec<Record>) -> Value {
     json!(
         rows.into_iter()
@@ -248,7 +259,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
-        store(&app, record)
+        store(&app, record, None)
     }
     .await;
     response(result)
@@ -607,7 +618,17 @@ async fn catalog_install(
     struct Chosen {
         id: String,
         digest: String,
+        /// The manifest the user reviewed. A client from before the review sends none.
+        #[serde(default)]
+        manifest: Option<Manifest>,
+        /// The installed digest the review was opened over, `null` for a first install. A
+        /// client from before the review sends none, and nothing is compared.
+        #[serde(default, deserialize_with = "sent")]
+        installed: Option<Option<String>>,
         acknowledged: bool,
+    }
+    fn sent<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+        Option::<String>::deserialize(value).map(Some)
     }
     response(
         async {
@@ -624,11 +645,15 @@ async fn catalog_install(
             if principal.0.is_cancelled() {
                 return Err(DISABLED);
             }
-            // The catalogue names the exact bytes: anything else is not the package it lists.
-            if record.digest != entry.digest || record.manifest.id != entry.manifest.id {
+            // The catalogue names the exact bytes; their manifest must be the one it lists and
+            // the one the user reviewed, or they agreed to something else.
+            if record.digest != entry.digest
+                || record.manifest != entry.manifest
+                || p.manifest.is_some_and(|reviewed| reviewed != record.manifest)
+            {
                 return Err(CONFLICT);
             }
-            store(&app, record)
+            store(&app, record, p.installed.as_ref().map(|seen| seen.as_deref()))
         }
         .await,
     )
@@ -674,6 +699,24 @@ mod tests {
             archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("panel.html", "<p>")])).is_err()
         );
         assert!(archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("../x.luau", "")])).is_err());
+    }
+
+    #[test]
+    fn a_replacement_starts_disabled_and_a_stale_review_is_refused() {
+        let package = |module: &str| {
+            archive(zip(&[("manifest.json", &manifest(r#"["session.context"]"#)), ("init.luau", module)])).unwrap()
+        };
+        let (mut first, second) = (package("return 1"), package("return 2"));
+        let (old, new) = (first.digest.clone(), second.digest.clone());
+        (first.enabled, first.preferences) = (true, json!({"columns":3}));
+        let mut data = vec![first];
+        assert!(place(&mut data, package("return 2"), Some(None)).is_err(), "reviewed as a first install");
+        assert!(place(&mut data, package("return 2"), Some(Some(&new))).is_err(), "reviewed over another version");
+        assert!(data[0].enabled && data[0].digest == old, "a refusal changes nothing");
+        assert!(matches!(place(&mut data, second, Some(Some(&old))), Ok(true)));
+        assert_eq!((data.len(), data[0].digest.as_str(), data[0].enabled), (1, new.as_str(), false));
+        assert_eq!(data[0].preferences, json!({"columns":3}));
+        assert!(matches!(place(&mut data, package("return 2"), Some(None)), Ok(false)), "already these bytes");
     }
 
     #[test]
