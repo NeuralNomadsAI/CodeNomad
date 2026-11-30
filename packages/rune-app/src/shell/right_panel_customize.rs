@@ -407,6 +407,9 @@ pub(super) fn popover_view(
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    extension_rows(s, &mut rows);
+
     let scope_reset = s.input_scope.clone();
     let scope_dismiss = s.input_scope.clone();
     Some(status_panel::customization_popover(
@@ -428,6 +431,82 @@ pub(super) fn popover_view(
     ))
 }
 
+/// The Extensions section: the installed panel scripts, then the catalogue's other ones. A
+/// checked row is an enabled package; checking a catalogue row installs it first.
+#[cfg(not(target_arch = "wasm32"))]
+fn extension_rows(s: &State, rows: &mut Vec<El>) {
+    use crate::panel_scripts::Catalogue;
+    let host = &s.panel_scripts;
+    let scope = s.input_scope.clone();
+    rows.push(
+        status_panel::customization_status_parent_row(
+            t("panelExtensions.section"),
+            host.section_open,
+            move |s: &mut State, _tx| {
+                if s.current_scope(&scope) {
+                    let wake = s.wake.clone();
+                    s.panel_scripts.open_section(&wake);
+                }
+            },
+        )
+        .key("right-panel-customize-extensions"),
+    );
+    if !host.section_open {
+        return;
+    }
+    let installed = host.installed();
+    let catalogue: &[_] = match &host.catalogue {
+        Catalogue::Listed(catalogue) => catalogue,
+        _ => &[],
+    };
+    let offered = catalogue
+        .iter()
+        .filter(|package| !installed.iter().any(|row| row.id == package.id));
+    for package in installed.iter().chain(offered).cloned() {
+        let scope = s.input_scope.clone();
+        let label = format!("{} {}", package.name, package.version);
+        let key = format!("customize-extension-{}", package.id);
+        // The catalogue's other version of an installed package, offered on its own row.
+        let newer = catalogue
+            .iter()
+            .find(|listed| listed.id == package.id && listed.digest != package.digest)
+            .filter(|_| installed.iter().any(|row| row.id == package.id))
+            .cloned();
+        rows.push(status_panel::customization_item_row(
+            key,
+            &label,
+            package.enabled,
+            host.busy(),
+            true,
+            move |s: &mut State, tx| {
+                if s.current_scope(&scope) {
+                    let wake = s.wake.clone();
+                    s.panel_scripts.toggle(&package, &wake);
+                    tx.instant();
+                }
+            },
+            None,
+        ));
+        if let Some(newer) = newer {
+            let scope = s.input_scope.clone();
+            rows.push(status_panel::customization_item_row(
+                format!("customize-extension-replace-{}", newer.id),
+                &format!("{} {}", t("panelExtensions.catalog.replace"), newer.version),
+                false,
+                host.busy(),
+                true,
+                move |s: &mut State, tx| {
+                    if s.current_scope(&scope) {
+                        let wake = s.wake.clone();
+                        s.panel_scripts.replace(&newer, &wake);
+                        tx.instant();
+                    }
+                },
+                None,
+            ));
+        }
+    }
+}
 fn read_string_array(value: Option<&serde_json::Value>) -> Vec<String> {
     value
         .and_then(serde_json::Value::as_array)

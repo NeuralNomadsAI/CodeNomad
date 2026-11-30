@@ -4,6 +4,7 @@ pub mod artifact;
 pub mod lifecycle;
 pub mod provision;
 pub mod readiness;
+pub mod scripts;
 
 use crate::{App, Shared, auth::Principal, storage, unavailable};
 
@@ -14,6 +15,7 @@ pub fn routes() -> axum::Router<Shared> {
         .route("/api/panel-extensions/inspect", post(inspect))
         .route("/api/panel-extensions/{id}", any(change))
         .route("/api/panel-extensions/{id}/panel", get(panel))
+        .merge(scripts::routes())
 }
 use axum::{
     Extension, Json,
@@ -83,9 +85,12 @@ fn ported_permissions(api: u8, permissions: &[String]) -> bool {
     }
 }
 fn valid_manifest(m: &Manifest) -> bool {
+    ported_permissions(m.api_version, &m.permissions) && valid_fields(m)
+}
+/// A manifest's identity and metadata, whatever its API and permissions.
+fn valid_fields(m: &Manifest) -> bool {
     let sized = |s: &str, n| !s.is_empty() && s.encode_utf16().count() <= n;
-    ported_permissions(m.api_version, &m.permissions)
-        && ID.is_match(&m.id)
+    ID.is_match(&m.id)
         && VERSION.is_match(&m.version)
         && sized(&m.name, 80)
         && sized(&m.author, 120)
@@ -387,7 +392,7 @@ pub async fn panel(
 pub fn requests_design(app: &App) -> bool {
     read(app).is_ok_and(|rows| {
         rows.iter().any(|r| r.global && r.manifest.permissions.iter().any(|p| p == "opencode.designAgent"))
-    })
+    }) || scripts::requests_design(app)
 }
 
 #[cfg(test)]

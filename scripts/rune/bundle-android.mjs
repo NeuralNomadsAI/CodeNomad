@@ -1,7 +1,7 @@
 // Package the compiled application library into the Android APK without Cargo compiling anything.
 import assert from 'node:assert/strict'
 import {execFileSync, execSync} from 'node:child_process'
-import {access, copyFile, mkdir, rm} from 'node:fs/promises'
+import {access, copyFile, mkdir, readFile, readdir, rm} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import path from 'node:path'
@@ -25,6 +25,15 @@ await rm(libraries, {recursive: true, force: true})
 await mkdir(path.join(libraries, values.abi), {recursive: true})
 // RuneActivity loads the library its manifest names: `main`.
 await copyFile(values.lib, path.join(libraries, values.abi, 'libmain.so'))
+// The Luau VM of panel scripts is C++: a library linked to the NDK's shared C++ runtime ships it.
+const runtime = 'libc++_shared.so'
+if ((await readFile(values.lib)).includes(runtime)) {
+  const ndk = process.env.ANDROID_NDK_HOME ?? process.env.ANDROID_NDK_ROOT
+  assert(ndk, `Set ANDROID_NDK_HOME: the application library needs the NDK's ${runtime}`)
+  const prebuilt = path.join(ndk, 'toolchains/llvm/prebuilt')
+  const [host] = await readdir(prebuilt)
+  await copyFile(path.join(prebuilt, host, 'sysroot/usr/lib', triples[values.abi], runtime), path.join(libraries, values.abi, runtime))
+}
 
 const project = path.join(root, 'packages/rune-app/android')
 const gradle = process.env.RUNE_GRADLE ?? 'gradle'

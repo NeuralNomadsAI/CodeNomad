@@ -165,6 +165,11 @@ fn drain_chat(
                 s.conversation_stream_connected = false;
                 s.status_permissions.bind(&backend);
                 s.status_services.bind(&backend);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let wake = s.wake.clone();
+                    s.panel_scripts.bind(Some(&backend), &wake);
+                }
                 s.status_usage.bind(&backend);
                 s.transcript_display.children.bind(backend.clone());
                 s.transcript_display.usage_family.bind(backend.clone());

@@ -952,6 +952,11 @@ fn detach_deleted_active_session(s: &mut State, session_id: &str) {
     s.transcript_display.usage_family = Default::default();
     s.status_permissions.attach(None);
     s.status_services.attach(None);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let wake = s.wake.clone();
+        s.panel_scripts.bind(None, &wake);
+    }
     s.status_usage.invalidate();
     s.history_detached = false;
     s.stream_offline = false;

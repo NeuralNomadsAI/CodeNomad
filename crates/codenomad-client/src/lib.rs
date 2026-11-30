@@ -27,6 +27,7 @@ pub mod live_voice;
 pub mod message_actions;
 pub mod missions;
 pub mod pairing;
+pub mod panel_scripts;
 pub mod permission_mode;
 pub mod plugins;
 pub mod previews;

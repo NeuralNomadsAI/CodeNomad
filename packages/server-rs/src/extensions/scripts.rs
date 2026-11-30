@@ -1,0 +1,698 @@
+//! Panel scripts: right-panel extensions written in Luau for the Rune application. A package
+//! is a ZIP of `manifest.json` and its `.luau` modules; the application runs the modules and
+//! reaches this backend through `call`, which answers only the methods of the package's own
+//! permissions. Their store is apart from the HTML panel extensions'.
+
+use std::{
+    collections::BTreeMap,
+    io::{Cursor, Read},
+    sync::LazyLock,
+    time::Duration,
+};
+
+use axum::{
+    Extension,
+    extract::{Path, Query, Request, State},
+    http::{Method, StatusCode as Status},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::time::Instant;
+
+use super::{
+    CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload, response,
+    valid_fields,
+};
+use crate::{App, Shared, auth::Principal, storage, unavailable};
+
+const STORE: &str = "panel-scripts.json";
+const STORE_LIMIT: usize = 16 * 1024 * 1024;
+const REQUEST_LIMIT: usize = ZIP_LIMIT.div_ceil(3) * 4 + 4096;
+const MODULES: usize = 16;
+const PREFERENCES_LIMIT: usize = 4096;
+const CALL_TIMEOUT: Duration = Duration::from_secs(19);
+const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Extensions/main/rune/catalog.json";
+const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Extensions/releases/download";
+const PERMISSIONS: [&str; 7] = [
+    "session.context",
+    "session.images.read",
+    "session.images.prompts",
+    "composer.prefill",
+    "images.conversation",
+    "opencode.designAgent",
+    "panel.preferences",
+];
+static MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
+static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
+static FETCH: LazyLock<reqwest::Client> =
+    LazyLock::new(|| reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("static client"));
+
+pub fn routes() -> axum::Router<Shared> {
+    use axum::routing::{any, get, post};
+    axum::Router::new()
+        .route("/api/panel-scripts", get(root).post(root))
+        .route("/api/panel-scripts/inspect", post(inspect))
+        .route("/api/panel-scripts/catalog", get(catalog))
+        .route("/api/panel-scripts/catalog/install", post(catalog_install))
+        .route("/api/panel-scripts/{id}", any(change))
+        .route("/api/panel-scripts/{id}/sources", get(sources))
+        .route("/api/panel-scripts/{id}/call", post(call))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    manifest: Manifest,
+    files: BTreeMap<String, String>,
+    digest: String,
+    enabled: bool,
+    #[serde(default)]
+    preferences: Value,
+}
+
+fn valid_manifest(m: &Manifest) -> bool {
+    let unique = m.permissions.iter().enumerate().all(|(i, p)| !m.permissions[..i].contains(p));
+    m.api_version == 1
+        && unique
+        && m.permissions.iter().any(|p| p == "session.context")
+        && m.permissions.iter().all(|p| PERMISSIONS.contains(&p.as_str()))
+        && (!m.permissions.iter().any(|p| p == "session.images.prompts")
+            || m.permissions.iter().any(|p| p == "session.images.read"))
+        && valid_fields(m)
+}
+
+/// The central directory's own entry count: `ZipArchive` indexes by name and folds duplicates.
+fn central_entries(bytes: &[u8], start: u64) -> Option<usize> {
+    let mut offset = usize::try_from(start).ok().filter(|offset| *offset <= bytes.len())?;
+    let mut count = 0;
+    while bytes.get(offset..offset + 4)? == b"PK\x01\x02" {
+        let head = bytes.get(offset..offset + 46)?;
+        offset +=
+            46 + [28, 30, 32].iter().map(|i| u16::from_le_bytes([head[*i], head[*i + 1]]) as usize).sum::<usize>();
+        count += 1;
+    }
+    bytes.get(offset..offset + 4).filter(|end| *end == b"PK\x05\x06").map(|_| count)
+}
+
+fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
+    if bytes.is_empty() || bytes.len() > ZIP_LIMIT {
+        return Err(LIMIT);
+    }
+    let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).map_err(|_| INVALID)?;
+    if !(2..=MODULES + 1).contains(&zip.len())
+        || central_entries(&bytes, zip.central_directory_start()) != Some(zip.len())
+    {
+        return Err(INVALID);
+    }
+    let (mut manifest, mut files, mut total) = (None, BTreeMap::new(), 0);
+    for index in 0..zip.len() {
+        let entry = zip.by_index(index).map_err(|_| INVALID)?;
+        let name = String::from_utf8(entry.name_raw().to_vec()).map_err(|_| INVALID)?;
+        let limit = if name == "manifest.json" { 4096 } else { ZIP_LIMIT };
+        if (name != "manifest.json" && !MODULE.is_match(&name))
+            || entry.encrypted()
+            || !entry.is_file()
+            || entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000)
+            || entry.size() > limit as u64
+        {
+            return Err(INVALID);
+        }
+        let (mut contents, declared) = (Vec::new(), entry.size());
+        entry.take(limit as u64 + 1).read_to_end(&mut contents).map_err(|_| INVALID)?;
+        total += contents.len();
+        if contents.len() as u64 != declared || total > ZIP_LIMIT {
+            return Err(INVALID);
+        }
+        let text = String::from_utf8(contents).map_err(|_| INVALID)?;
+        if name == "manifest.json" {
+            manifest = Some(text);
+        } else {
+            files.insert(name, text);
+        }
+    }
+    let mut manifest: Manifest = serde_json::from_str(&manifest.ok_or(INVALID)?).map_err(|_| INVALID)?;
+    manifest.name = manifest.name.trim().into();
+    manifest.author = manifest.author.trim().into();
+    manifest.license = manifest.license.trim().into();
+    if !valid_manifest(&manifest) || files.get("init.luau").is_none_or(|entry| entry.trim().is_empty()) {
+        return Err(INVALID);
+    }
+    Ok(Record {
+        manifest,
+        files,
+        digest: format!("{:x}", Sha256::digest(&bytes)),
+        enabled: false,
+        preferences: json!({}),
+    })
+}
+
+async fn parse(app: &App, bytes: Vec<u8>) -> Result<Record, Failure> {
+    let permit = app.extension_jobs.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        archive(bytes)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+fn decode(value: String) -> Result<Vec<u8>, Failure> {
+    if value.len() > ZIP_LIMIT.div_ceil(3) * 4 {
+        return Err(LIMIT);
+    }
+    STANDARD.decode(value).map_err(|_| INVALID)
+}
+
+fn read(app: &App) -> Result<Vec<Record>, Failure> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Store {
+        version: u8,
+        records: Vec<Record>,
+    }
+    let data = storage::read_bounded(&app.data.join(STORE), json!({"version":1,"records":[]}), STORE_LIMIT)
+        .map_err(|_| UNAVAILABLE)?;
+    let parsed: Store = serde_json::from_value(data).map_err(|_| UNAVAILABLE)?;
+    let mut ids = std::collections::HashSet::new();
+    let sound = parsed.version == 1
+        && parsed.records.len() <= 32
+        && parsed.records.iter().all(|row| {
+            valid_manifest(&row.manifest)
+                && digest(&row.digest)
+                && row.files.contains_key("init.luau")
+                && row.files.keys().all(|name| MODULE.is_match(name))
+                && ids.insert(row.manifest.id.as_str())
+        });
+    if sound { Ok(parsed.records) } else { Err(UNAVAILABLE) }
+}
+
+fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
+    let value = json!({"version":1,"records":records});
+    if records.len() > 32 || value.to_string().len() > STORE_LIMIT {
+        return Err(LIMIT);
+    }
+    storage::write(&app.data.join(STORE), &value).map_err(|_| UNAVAILABLE)?;
+    app.emit(json!({"type":"storage.stateChanged","owner":"panelScripts","value":{}}));
+    super::lifecycle::refresh_design(app);
+    Ok(())
+}
+
+/// Stores `record`, replacing its package's earlier version and keeping that one's activation.
+fn store(app: &App, mut record: Record) -> Result<Value, Failure> {
+    let mut data = read(app)?;
+    if let Some(position) = data.iter().position(|row| row.manifest.id == record.manifest.id) {
+        if data[position].digest == record.digest {
+            return Ok(json!({"installed":true}));
+        }
+        let replaced = data.remove(position);
+        (record.enabled, record.preferences) = (replaced.enabled, replaced.preferences);
+    }
+    data.push(record);
+    save(app, &data)?;
+    Ok(json!({"installed":true}))
+}
+
+fn listed(rows: Vec<Record>) -> Value {
+    json!(
+        rows.into_iter()
+            .map(|row| json!({"manifest":row.manifest,"digest":row.digest,"enabled":row.enabled}))
+            .collect::<Vec<_>>()
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Install {
+    archive_base64: String,
+    digest: String,
+    acknowledged: bool,
+}
+
+async fn root(State(app): State<Shared>, Extension(principal): Extension<Principal>, req: Request) -> Response {
+    let result = async {
+        if req.method() == Method::GET {
+            return Ok(listed(read(&app)?));
+        }
+        let p: Install = payload(req, REQUEST_LIMIT).await?;
+        if !p.acknowledged || !digest(&p.digest) {
+            return Err(INVALID);
+        }
+        let record = parse(&app, decode(p.archive_base64)?).await?;
+        if principal.0.is_cancelled() {
+            return Err(DISABLED);
+        }
+        if record.digest != p.digest {
+            return Err(CONFLICT);
+        }
+        store(&app, record)
+    }
+    .await;
+    response(result)
+}
+
+async fn inspect(State(app): State<Shared>, req: Request) -> Response {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Inspect {
+        archive_base64: String,
+    }
+    response(
+        async {
+            let p: Inspect = payload(req, REQUEST_LIMIT).await?;
+            let record = parse(&app, decode(p.archive_base64)?).await?;
+            Ok(json!({"manifest":record.manifest,"digest":record.digest}))
+        }
+        .await,
+    )
+}
+
+async fn change(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Response {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Change {
+        digest: String,
+        enabled: Option<bool>,
+    }
+    let removal = *req.method() == Method::DELETE;
+    if !removal && *req.method() != Method::PATCH {
+        return unavailable();
+    }
+    response(
+        async {
+            let p: Change = payload(req, 8192).await?;
+            if principal.0.is_cancelled() {
+                return Err(DISABLED);
+            }
+            if !digest(&p.digest) || p.enabled.is_some() == removal {
+                return Err(INVALID);
+            }
+            let mut data = read(&app)?;
+            let position = data.iter().position(|row| row.manifest.id == id).ok_or(MISSING)?;
+            if data[position].digest != p.digest {
+                return Err(CONFLICT);
+            }
+            match p.enabled {
+                Some(enabled) => data[position].enabled = enabled,
+                None => _ = data.remove(position),
+            }
+            save(&app, &data)?;
+            Ok(json!({"changed":true}))
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Exact {
+    digest: String,
+}
+
+/// The enabled package `id` at exactly `digest`.
+fn granted(app: &App, id: &str, exact: &str) -> Result<Record, Failure> {
+    let record = read(app)?.into_iter().find(|row| row.manifest.id == id).ok_or(MISSING)?;
+    if record.digest != exact {
+        return Err(CONFLICT);
+    }
+    if !record.enabled {
+        return Err(DISABLED);
+    }
+    Ok(record)
+}
+
+async fn sources(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    query: Result<Query<Exact>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    response((|| {
+        let Query(p) = query.map_err(|_| INVALID)?;
+        Ok(json!({"files": granted(&app, &id, &p.digest)?.files}))
+    })())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Call {
+    instance_id: String,
+    digest: String,
+    method: String,
+    #[serde(rename = "sessionID")]
+    session_id: Option<String>,
+    #[serde(default)]
+    input: Value,
+}
+
+/// Each method's permission.
+fn permission(method: &str) -> Option<&'static str> {
+    Some(match method {
+        "images.list" | "images.read" | "images.status" => "session.images.read",
+        "conversation.status" | "conversation.open" | "conversation.startNew" => "images.conversation",
+        "composer.references" => "composer.prefill",
+        "preferences.get" | "preferences.set" => "panel.preferences",
+        _ => return None,
+    })
+}
+
+async fn call(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Response {
+    let work = async {
+        let p: Call = payload(req, 16 * 1024).await?;
+        let record = granted(&app, &id, &p.digest)?;
+        let needed = permission(&p.method).ok_or(INVALID)?;
+        if !record.manifest.permissions.iter().any(|held| held == needed) {
+            return Err(DISABLED);
+        }
+        if let Some(method) = p.method.strip_prefix("preferences.") {
+            return preferences(&app, &id, &p.digest, method == "set", p.input);
+        }
+        let workspace = app.workspace(&p.instance_id).map_err(|_| MISSING)?;
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        let endpoint = app.native.acquire(deadline).await.map_err(|_| UNAVAILABLE)?;
+        let _ = tokio::time::timeout_at(deadline, super::lifecycle::prepare(&app, &endpoint)).await;
+        let session = p.session_id.as_deref();
+        let plugin = |method: &'static str, session: Option<&str>, input: Value, limit: usize| {
+            let (app, workspace, endpoint, session) =
+                (app.clone(), workspace.clone(), endpoint.clone(), session.map(str::to_owned));
+            async move {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                crate::sessions::pruning::panel_method(
+                    &app,
+                    &workspace,
+                    &endpoint,
+                    session.as_deref(),
+                    method,
+                    &input,
+                    limit,
+                    remaining,
+                )
+                .await
+                .map_err(|()| UNAVAILABLE)
+            }
+        };
+        let answer = match p.method.as_str() {
+            "images.list" => {
+                let Some(session) = session else { return Ok(json!({"status":"page","entries":[],"cursor":null})) };
+                let prompts = record.manifest.permissions.iter().any(|held| held == "session.images.prompts");
+                let mut input = json!({"sessionID": session, "prompts": prompts});
+                if let Some(cursor) = p.input.as_str() {
+                    input["cursor"] = json!(cursor);
+                }
+                plugin("images", Some(session), input, 1024 * 1024).await?
+            }
+            "images.read" => {
+                let session = session.ok_or(INVALID)?;
+                plugin(
+                    "imageRead",
+                    Some(session),
+                    json!({"sessionID": session, "target": p.input["target"]}),
+                    12 * 1024 * 1024,
+                )
+                .await?
+            }
+            // Read at the workspace's own directory: a conversation in another worktree answers
+            // for the main checkout until the panel's host passes its location.
+            "images.status" => {
+                let directory = workspace.location["directory"]
+                    .as_str()
+                    .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned);
+                let settings = crate::opencode_settings::image_settings(&app, &p.instance_id, &directory).await;
+                let generation =
+                    settings.as_ref().map(|settings| &settings["generation"]).filter(|group| !group.is_null());
+                let agents = crate::opencode_settings::native_get(
+                    &app,
+                    &endpoint,
+                    "/api/agent",
+                    &[("location[directory]", directory.as_str())],
+                    deadline.saturating_duration_since(Instant::now()),
+                    4 * 1024 * 1024,
+                )
+                .await
+                .map_err(|()| UNAVAILABLE)?;
+                let design =
+                    agents["data"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "design"));
+                let version = design
+                    .and_then(|agent| agent["system"].as_str()?.strip_prefix("codenomad-design-content: "))
+                    .and_then(|rest| rest.lines().next()?.parse::<u32>().ok());
+                json!({
+                    "generation": match generation {
+                        None => "unsupported",
+                        Some(group) if group["effective"] == false => "disabled",
+                        Some(_) => "available",
+                    },
+                    "imageModels": generation.and_then(|group| group["models"].as_array()).is_some_and(|models| !models.is_empty()),
+                    "designAgent": match (design, version) {
+                        (None, _) => "absent",
+                        (Some(_), Some(_)) => "present",
+                        (Some(_), None) => "user",
+                    },
+                    "contentVersion": version,
+                    "chatModelSeesImages": null,
+                })
+            }
+            // The paths a prefill cites its images by: each target is checked again by the
+            // plugin, and one it refuses leaves `null`.
+            "composer.references" => {
+                let session = session.ok_or(INVALID)?;
+                let targets = p.input.as_array().filter(|targets| (1..=16).contains(&targets.len())).ok_or(INVALID)?;
+                let mut paths = Vec::with_capacity(targets.len());
+                for target in targets {
+                    let found = plugin(
+                        "imageReference",
+                        Some(session),
+                        json!({"sessionID": session, "target": target}),
+                        16 * 1024,
+                    )
+                    .await?;
+                    paths.push(found["path"].as_str().filter(|_| found["status"] == "path").map(str::to_owned));
+                }
+                json!({"paths": paths})
+            }
+            "conversation.status" => {
+                let found = plugin("imagesConversation", session, json!({"mode":"lookup"}), 64 * 1024).await?;
+                json!({
+                    "lookup": found["status"].as_str().filter(|status| matches!(*status, "found" | "absent")).unwrap_or("unknown"),
+                    "imageCount": null,
+                    "lastUsed": null,
+                    "displayedIsImages": session.is_some() && found["sessionID"].as_str() == session,
+                    "gitExclusion": null,
+                })
+            }
+            mode => {
+                let mode = if mode == "conversation.open" { "open" } else { "new" };
+                let found =
+                    plugin("imagesConversation", session, json!({"mode": mode, "title": "Images"}), 64 * 1024).await?;
+                json!({"opened": found["status"] == "found", "created": found["created"] == true, "sessionID": found["sessionID"]})
+            }
+        };
+        // The grant is checked again once the daemon has answered: a package disabled, replaced
+        // or removed meanwhile gets nothing.
+        granted(&app, &id, &p.digest)?;
+        Ok(answer)
+    };
+    tokio::select! {
+        biased;
+        _ = principal.0.cancelled() => crate::auth::unauthorized().into_response(),
+        result = work => response(result),
+    }
+}
+
+fn preferences(app: &App, id: &str, exact: &str, write: bool, input: Value) -> Result<Value, Failure> {
+    let mut data = read(app)?;
+    let position = data.iter().position(|row| row.manifest.id == id && row.digest == exact).ok_or(MISSING)?;
+    if !write {
+        let stored = &data[position].preferences;
+        return Ok(if stored.is_object() { stored.clone() } else { json!({}) });
+    }
+    if !input.is_object() {
+        return Ok(json!("invalid"));
+    }
+    if input.to_string().len() > PREFERENCES_LIMIT {
+        return Ok(json!("too-large"));
+    }
+    data[position].preferences = input;
+    let doc = json!({"version":1,"records":data});
+    if doc.to_string().len() > STORE_LIMIT {
+        return Ok(json!("too-large"));
+    }
+    storage::write(&app.data.join(STORE), &doc).map_err(|_| UNAVAILABLE)?;
+    Ok(json!("saved"))
+}
+
+async fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut response = FETCH.get(url).send().await.map_err(|_| UNAVAILABLE)?;
+    if response.status() != Status::OK {
+        return Err(UNAVAILABLE);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
+        if bytes.len() + chunk.len() > limit {
+            return Err(LIMIT);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    manifest: Manifest,
+    #[serde(default)]
+    description: String,
+    digest: String,
+    release: Release,
+}
+#[derive(Deserialize)]
+struct Release {
+    tag: String,
+    asset: String,
+}
+
+async fn listing() -> Result<Vec<Entry>, Failure> {
+    #[derive(Deserialize)]
+    struct Listing {
+        extensions: Vec<Entry>,
+    }
+    let listing: Listing = serde_json::from_slice(&fetch(CATALOG, 256 * 1024).await?).map_err(|_| UNAVAILABLE)?;
+    Ok(listing
+        .extensions
+        .into_iter()
+        .filter(|entry| {
+            valid_manifest(&entry.manifest)
+                && digest(&entry.digest)
+                && RELEASE.is_match(&entry.release.tag)
+                && RELEASE.is_match(&entry.release.asset)
+        })
+        .take(64)
+        .collect())
+}
+
+async fn catalog() -> Response {
+    response(
+        async {
+            Ok(json!(
+                listing()
+                    .await?
+                    .into_iter()
+                    .map(
+                        |entry| json!({"manifest":entry.manifest,"description":entry.description,"digest":entry.digest})
+                    )
+                    .collect::<Vec<_>>()
+            ))
+        }
+        .await,
+    )
+}
+
+async fn catalog_install(
+    State(app): State<Shared>,
+    Extension(principal): Extension<Principal>,
+    req: Request,
+) -> Response {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Chosen {
+        id: String,
+        digest: String,
+        acknowledged: bool,
+    }
+    response(
+        async {
+            let p: Chosen = payload(req, 8192).await?;
+            if !p.acknowledged || !digest(&p.digest) {
+                return Err(INVALID);
+            }
+            let entry = listing().await?.into_iter().find(|entry| entry.manifest.id == p.id).ok_or(MISSING)?;
+            if entry.digest != p.digest {
+                return Err(CONFLICT);
+            }
+            let bytes = fetch(&format!("{RELEASES}/{}/{}", entry.release.tag, entry.release.asset), ZIP_LIMIT).await?;
+            let record = parse(&app, bytes).await?;
+            if principal.0.is_cancelled() {
+                return Err(DISABLED);
+            }
+            // The catalogue names the exact bytes: anything else is not the package it lists.
+            if record.digest != entry.digest || record.manifest.id != entry.manifest.id {
+                return Err(CONFLICT);
+            }
+            store(&app, record)
+        }
+        .await,
+    )
+}
+
+/// An enabled script package declaring `opencode.designAgent`. Unreadable: none.
+pub fn requests_design(app: &App) -> bool {
+    read(app).is_ok_and(|rows| {
+        rows.iter().any(|row| row.enabled && row.manifest.permissions.iter().any(|p| p == "opencode.designAgent"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in files {
+            writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn manifest(permissions: &str) -> String {
+        format!(
+            r#"{{"id":"neuralnomads.design","name":"Design","version":"2.0.0","apiVersion":1,"author":"NeuralNomadsAI","license":"MIT","repository":"https://github.com/NeuralNomadsAI/CodeNomad-Extensions","permissions":{permissions}}}"#
+        )
+    }
+
+    #[test]
+    fn a_package_is_a_manifest_and_its_luau_modules() {
+        let design = manifest(r#"["session.context","session.images.read","panel.preferences"]"#);
+        let record =
+            archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("locales.luau", "return {}")]))
+                .unwrap();
+        assert_eq!(record.files.keys().collect::<Vec<_>>(), ["init.luau", "locales.luau"]);
+        assert!(!record.enabled, "an installed package runs only once enabled");
+        assert!(archive(zip(&[("manifest.json", &design), ("locales.luau", "return {}")])).is_err(), "no entry module");
+        assert!(
+            archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("panel.html", "<p>")])).is_err()
+        );
+        assert!(archive(zip(&[("manifest.json", &design), ("init.luau", "return {}"), ("../x.luau", "")])).is_err());
+    }
+
+    #[test]
+    fn only_known_permissions_are_admitted() {
+        let admitted = |permissions: &str| {
+            archive(zip(&[("manifest.json", &manifest(permissions)), ("init.luau", "return {}")])).is_ok()
+        };
+        assert!(admitted(r#"["session.context"]"#));
+        assert!(!admitted(r#"["session.images.read"]"#), "every package reads the context");
+        assert!(!admitted(r#"["session.context","process.run"]"#));
+        assert!(!admitted(r#"["session.context","session.context"]"#));
+        assert!(!admitted(r#"["session.context","session.images.prompts"]"#), "prompts extend the images permission");
+    }
+
+    #[test]
+    fn a_method_needs_its_own_permission() {
+        assert_eq!(permission("images.read"), Some("session.images.read"));
+        assert_eq!(permission("preferences.set"), Some("panel.preferences"));
+        assert_eq!(permission("conversation.open"), Some("images.conversation"));
+        assert_eq!(permission("process.run"), None);
+    }
+}

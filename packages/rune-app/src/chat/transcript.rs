@@ -227,7 +227,7 @@ fn assistant_agent_meta_formats_agent_model_and_variant() {
 
 // Matches Solid's message-item.tsx Date.toLocaleString(locale, { year: "numeric", month: "2-digit",
 // day: "2-digit", hour: "2-digit", minute: "2-digit" }).
-pub(super) fn format_message_timestamp(millis: f64, locale: &str) -> Option<String> {
+pub(crate) fn format_message_timestamp(millis: f64, locale: &str) -> Option<String> {
     let millis = (millis != 0.0 && millis.abs() <= 8.64e15).then_some(millis)?;
     format_local_timestamp(millis, locale)
 }
