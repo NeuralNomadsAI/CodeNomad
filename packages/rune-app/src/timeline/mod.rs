@@ -344,7 +344,13 @@ fn drop_uncacheable_outline(t: &mut Timeline) -> bool {
 }
 
 pub(crate) fn suspend(s: &mut State) {
-    search::close(s);
+    suspend_view(s, false);
+}
+
+fn suspend_view(s: &mut State, keep_outline: bool) {
+    if !keep_outline {
+        search::close(s);
+    }
     cancel_jump(s);
     navigation::clear_browse(s);
     let t = owner(s);
@@ -355,7 +361,9 @@ pub(crate) fn suspend(s: &mut State) {
     t.previews.hide();
     cancel_scan(t);
     t.refresh = true;
-    drop_uncacheable_outline(t);
+    if !keep_outline {
+        drop_uncacheable_outline(t);
+    }
 }
 
 pub(crate) fn observe(s: &mut State, event: &Event) {
@@ -450,9 +458,63 @@ fn project_root(s: &State) -> Option<&str> {
 
 pub(crate) fn conversation_shown(s: &State) -> bool {
     !s.screen.is_launcher()
+        && !crate::preview::has_active_preview(s)
         && !crate::files::has_preview(s)
         && !crate::git::has_preview(s)
         && !crate::workspace::mission_has_reader(s)
+}
+
+#[cfg(test)]
+#[test]
+fn web_preview_yields_the_timeline_column_until_closed() {
+    let mut state = crate::init();
+    state.phase = crate::Phase::Ready;
+    let timeline = owner(&mut state);
+    timeline.width = 1200.0;
+    timeline.live = true;
+    timeline.outline = Some(Arc::new(Outline {
+        entries: vec![codenomad_client::timeline::Entry {
+            id: "older-message".into(),
+            seq: 1,
+            kind: codenomad_client::timeline::Kind::User,
+            tools: 0,
+            reasoning: 0,
+            text: Some(1),
+            tool_name: None,
+            layout: None,
+            omitted: None,
+        }],
+        total: 1,
+        cacheable: false,
+        saved: None,
+    }));
+    timeline.index_changed = true;
+    assert!(reproject(&mut state));
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::shell::render::view,
+        (1200.0, 800.0),
+        rune::Env::new(true, 1.0),
+    );
+
+    rt.frame(0.0);
+    assert!(rt.find("timeline-rail-column").is_some());
+    rt.update(crate::preview::toggle_active_session);
+    rt.update(|s, tx| {
+        poll(s, tx);
+    });
+    rt.frame(0.01);
+    assert!(rt.find("web-preview-viewport").is_some());
+    assert!(rt.find("timeline-rail-column").is_none());
+    assert!(rt.find("session-composer").is_some());
+    assert!(rt.state.transcript_display.timeline.has_outline());
+
+    let (x, y) = rt.find("web-preview-close").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.find("web-preview-viewport").is_none());
+    assert!(rt.find("timeline-rail-column").is_some());
 }
 
 pub(crate) fn rail_pageable(s: &State) -> bool {
@@ -734,12 +796,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             navigation::clear_browse(s);
         }
         if !on_conversation {
+            let web_preview = crate::preview::is_showing_for_active_session(s);
             if std::mem::take(&mut owner(s).live)
                 || was_visible
-                || search::is_open(s)
+                || (!web_preview && search::is_open(s))
                 || navigation::has_pending_or_locked(s)
             {
-                suspend(s);
+                // A session preview covers the transcript without leaving the current view.
+                suspend_view(s, web_preview);
                 changed = true;
             }
             return changed | navigation::apply_alignment(s, tx);

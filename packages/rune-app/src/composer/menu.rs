@@ -17,6 +17,10 @@ fn state(s: &mut State) -> Option<&mut action_menu::State<State>> {
     s.composer_active().then_some(&mut s.composer.menu)
 }
 
+pub(crate) fn more_open(s: &State) -> bool {
+    s.composer_active() && s.composer.menu.is_open(KEY)
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     if s.composer.agent_picker.is_some() && !super::view::agent_menu_eligible(s) {

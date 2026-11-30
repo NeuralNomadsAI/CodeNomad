@@ -1,4 +1,5 @@
 //! Web (`wasm32`) sandboxed `<iframe>` overlay synchronized to Rune's measured preview bounds.
+use super::viewport_picker::{Frame, Preset};
 use crate::backend::Backend;
 use rune::WindowHandle;
 use wasm_bindgen::JsCast;
@@ -42,7 +43,7 @@ pub(super) struct PlatformHost {
     active_key: Option<(ViewKind, String)>,
     iframe: Option<HtmlIFrameElement>,
     current_src: String,
-    last_rect: Option<[i32; 4]>,
+    last_frame: Option<Frame>,
     last_visible: bool,
     unavailable_key: Option<&'static str>,
 }
@@ -112,7 +113,7 @@ impl PlatformHost {
         self.active_key = Some(key);
         self.iframe = Some(iframe);
         self.current_src = url.to_owned();
-        self.last_rect = None;
+        self.last_frame = None;
         self.last_visible = false;
         self.unavailable_key = None;
     }
@@ -140,44 +141,40 @@ impl PlatformHost {
         _window: Option<&WindowHandle>,
         logical_rect: Option<[f32; 4]>,
         visible: bool,
+        preset: Preset,
+        clip: Option<[f32; 4]>,
     ) {
+        let Some(frame) = logical_rect
+            .filter(|_| visible)
+            .and_then(|rect| preset.fit(rect, clip))
+        else {
+            self.hide();
+            return;
+        };
         let Some(iframe) = &self.iframe else {
             return;
         };
         let style = iframe.style();
-        if !visible {
-            if self.last_visible {
-                let _ = style.set_property("display", "none");
-                self.last_visible = false;
+        if self.last_frame != Some(frame) {
+            for (property, value) in ["left", "top", "width", "height"]
+                .into_iter()
+                .zip(frame.rect)
+            {
+                let _ = style.set_property(property, &format!("{value}px"));
             }
-            return;
-        }
-        let Some([x, y, w, h]) = logical_rect else {
-            if self.last_visible {
-                let _ = style.set_property("display", "none");
-                self.last_visible = false;
+            // Scale the painted iframe, leaving the document's CSS viewport intact.
+            let _ = style.set_property("transform-origin", "top left");
+            let _ = style.set_property("transform", &format!("scale({})", frame.scale));
+            if frame.insets == [0.0; 4] {
+                let _ = style.remove_property("clip-path");
+            } else {
+                let [top, right, bottom, left] = frame.insets;
+                let _ = style.set_property(
+                    "clip-path",
+                    &format!("inset({top}px {right}px {bottom}px {left}px)"),
+                );
             }
-            return;
-        };
-        let rect = [
-            x.round() as i32,
-            y.round() as i32,
-            w.round() as i32,
-            h.round() as i32,
-        ];
-        if rect[2] <= 0 || rect[3] <= 0 {
-            if self.last_visible {
-                let _ = style.set_property("display", "none");
-                self.last_visible = false;
-            }
-            return;
-        }
-        if self.last_rect != Some(rect) {
-            let _ = style.set_property("left", &format!("{}px", rect[0]));
-            let _ = style.set_property("top", &format!("{}px", rect[1]));
-            let _ = style.set_property("width", &format!("{}px", rect[2]));
-            let _ = style.set_property("height", &format!("{}px", rect[3]));
-            self.last_rect = Some(rect);
+            self.last_frame = Some(frame);
         }
         if !self.last_visible {
             let _ = style.set_property("display", "block");
@@ -204,7 +201,7 @@ impl PlatformHost {
         }
         self.active_key = None;
         self.current_src.clear();
-        self.last_rect = None;
+        self.last_frame = None;
         self.last_visible = false;
         self.unavailable_key = None;
     }
