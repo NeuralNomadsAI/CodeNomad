@@ -723,11 +723,16 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
+
+      - name: Setup Gradle 9.9.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.2"
 
       - name: Setup Rust 1.99.1 (Android arm64)
         uses: dtolnay/rust-toolchain@master
@@ -741,13 +746,17 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.14904198" "platforms;android-36" "build-tools;36.0.0"
-          NDK_HOME="${SDK_ROOT}/ndk/30.0.14904198"
+          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.0.0"
+          NDK_HOME="${SDK_ROOT}/ndk/30.0.16248370"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${NDK_HOME}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${NDK_HOME}" >> "$GITHUB_ENV"
           echo "ANDROID_BUILD_TOOLS=${SDK_ROOT}/build-tools/36.0.0" >> "$GITHUB_ENV"
-          echo "CC_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
 
       - name: Restore trusted Cargo downloads
         if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
@@ -764,7 +773,8 @@ jobs:
           set -euo pipefail
           cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
           LIB="${CARGO_TARGET_DIR}/aarch64-linux-android/dist/examples/libandroid.so"
-          APK=$(node scripts/rune/bundle-android.mjs --abi arm64-v8a --lib "$LIB" --out target/rune-android)
+          node scripts/rune/bundle-android.mjs --abi arm64-v8a --lib "$LIB" --out target/rune-android
+          APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
           mkdir -p target/rune-release
           cp "$APK" "target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
 
