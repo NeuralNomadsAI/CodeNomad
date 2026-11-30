@@ -39,7 +39,8 @@ export const PendingSnapshotRpc = Rpc.define({
 
 type NativeContext = Context.Context<never>
 type NativeMap = {
-  readonly rcMap: RcMap.RcMap<Location.Ref, NativeContext, unknown>
+  readonly keys?: Effect.Effect<unknown, unknown>
+  readonly rcMap?: RcMap.RcMap<Location.Ref, NativeContext, unknown>
   readonly contextEffectOption: (ref: Location.Ref) => Effect.Effect<Option.Option<NativeContext>, unknown, Scope.Scope>
 }
 type NativeQueue = { readonly list: () => Effect.Effect<unknown, unknown> }
@@ -52,12 +53,16 @@ const rcMapShape = Schema.Struct({
   ]),
 })
 const mapShape = Schema.Struct({
-  rcMap: Schema.declare<NativeMap["rcMap"]>((value): value is NativeMap["rcMap"] => Schema.is(rcMapShape)(value)),
+  keys: Schema.optionalKey(Schema.declare<NonNullable<NativeMap["keys"]>>(
+    (value): value is NonNullable<NativeMap["keys"]> => Effect.isEffect(value))),
+  rcMap: Schema.optionalKey(Schema.declare<NonNullable<NativeMap["rcMap"]>>(
+    (value): value is NonNullable<NativeMap["rcMap"]> => Schema.is(rcMapShape)(value))),
   contextEffectOption: Schema.declare<NativeMap["contextEffectOption"]>((value): value is NativeMap["contextEffectOption"] => Predicate.isFunction(value)),
 })
 const contextShape = Schema.declare<NativeContext>(Context.isContext)
 const contextOption = Schema.Option(contextShape)
 const nativeRef = Schema.toType(Location.Ref).check(Schema.makeFilter((ref) => Schema.is(directory)(ref.directory)))
+const nativeRefs = Schema.Array(nativeRef).check(Schema.isMaxLength(MAX_LOADED_KEYS))
 const nativeForms = Schema.Array(Schema.toType(Form.Info)).check(Schema.isMaxLength(MAX_REQUESTS))
 const nativePermissions = Schema.Array(Schema.toType(Permission.Request)).check(Schema.isMaxLength(MAX_REQUESTS))
 
@@ -79,10 +84,11 @@ const queueEffect = Schema.declare<Effect.Effect<unknown, unknown>>((value): val
 const contextEffect = Schema.declare<ReturnType<NativeMap["contextEffectOption"]>>((value): value is ReturnType<NativeMap["contextEffectOption"]> => Effect.isEffect(value))
 
 const loadedRefs = Effect.fn("pendingSnapshot.loadedRefs")(function* (map: NativeMap, requested: Set<string>) {
-  const keys = Array.from(yield* RcMap.keys(map.rcMap))
-  if (keys.length > MAX_LOADED_KEYS) return yield* unavailable()
+  const inventory = map.keys ?? (map.rcMap && Effect.map(RcMap.keys(map.rcMap), (keys) => Array.from(keys)))
+  if (!inventory) return yield* unavailable()
+  const keys = yield* inventory
   // Validate every key before filtering: a changed key representation must not become cold coverage.
-  yield* Schema.decodeUnknownEffect(Schema.Array(nativeRef))(keys)
+  if (!Schema.is(nativeRefs)(keys)) return yield* unavailable()
   return keys.filter((ref) => requested.has(directoryKey(ref.directory)))
 })
 const existingContext = Effect.fn("pendingSnapshot.existingContext")(function* (map: NativeMap, ref: Location.Ref) {

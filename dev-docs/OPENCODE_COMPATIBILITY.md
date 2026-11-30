@@ -238,8 +238,9 @@ Rules: [NATIVE_INTERRUPTION_UX.md](NATIVE_INTERRUPTION_UX.md). Pruning/history
 methods have their own support and write checks.
 
 The reader uses private native LocationServiceMap, Location, Form and Permission
-services, scoped existing-only leases and repeated inventory/object-identity
-checks. It preserves global/idle Forms and native numeric JSON codecs, returning
+services. It reads the native loaded `keys` effect or the underlying `RcMap`,
+scopes existing-only leases and rechecks inventory and object identity.
+It preserves global/idle Forms and native numeric JSON codecs, returning
 complete coverage (including empty cold directories) with the caller's actual
 `originDirectory`. Bounds: 64 requested directories/selected placements, 2048
 loaded keys, 1024 Forms and Permissions per placement/directory, 4 MiB UTF-8
