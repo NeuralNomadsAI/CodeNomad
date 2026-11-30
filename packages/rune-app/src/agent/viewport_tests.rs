@@ -1855,11 +1855,12 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         "focused interruption field must stay visible after keyboard shrink: field={field_420:?}, region={region_420:?}"
     );
 
-    // 19. A live permission arriving while the keyboard is already open on a scrolling 720x160 stack
-    // must re-reveal the focused composer even when session-stack dimensions do not change.
+    // 19. A live permission arriving while the keyboard is already open on a scrolling 720x173 stack
+    // (160 + 13 px for the 49 px project tab strip) must re-reveal the focused composer even when
+    // session-stack dimensions do not change.
     let mut s = state();
     seed_passages(&mut s, 16);
-    let mut rt = Runtime::new(s, view, (720.0, 160.0), Env::new(false, 1.0));
+    let mut rt = Runtime::new(s, view, (720.0, 173.0), Env::new(false, 1.0));
     settle(&mut rt);
     assert!(rt.scroll_at_bottom("session-stack").is_some());
     reveal(&mut rt, "composer");
@@ -2412,7 +2413,8 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     // Mount the control-error row above the permission so it wraps at 160px and unwraps at 600px
     // across all locales (including English, which fits on one line at 220px).
     ui.error = true;
-    let mut rt = Runtime::new(s, view, (160.0, 360.0), Env::new(false, 1.0));
+    // 360 + 13 px for the 49 px project tab strip (BA98) keeps the same short session-stack height.
+    let mut rt = Runtime::new(s, view, (160.0, 373.0), Env::new(false, 1.0));
     settle(&mut rt);
     let error_narrow = element_rect(&rt, "agent-error-row");
     reveal(&mut rt, "reason-perm-24");
@@ -2439,7 +2441,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
             .get("perm-24")
             .is_some_and(|e| e.focused)
     );
-    resize(&mut rt, (600.0, 360.0));
+    resize(&mut rt, (600.0, 373.0));
     let error_wide = element_rect(&rt, "agent-error-row");
     assert!(
         error_wide[3] < error_narrow[3] - 4.0,
