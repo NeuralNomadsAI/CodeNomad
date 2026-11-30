@@ -50,6 +50,7 @@ test("inline, split and mixed messages share history, ranked search, navigation 
   for (const count of [0, 2, 4]) {
     const f = fixture(t)
     split(f.db, count)
+    f.db.exec("UPDATE session_part SET ordinal=10+2*ordinal")
     assert.deepEqual(f.read().content, content)
     const literal = await queryHistoryPage(f.db, f.scope, { purpose: "search", query: "split needle", includeTechnical: false }, signal())
     assert.equal(literal.hits.length, 1)
@@ -61,7 +62,8 @@ test("inline, split and mixed messages share history, ranked search, navigation 
     if (window.status === "window") assert.deepEqual(window.messages[0].content, content)
     const outline = await readSessionOutline(f.db, f.scope, undefined, signal(), -1, [], true)
     assert.equal(outline.status, "outline")
-    if (outline.status === "outline") assert.deepEqual([outline.entries[0].tools, outline.entries[0].reasoning, outline.entries[0].text], [1, 1, 2])
+    if (outline.status === "outline") assert.deepEqual(
+      [outline.entries[0].tools, outline.entries[0].reasoning, outline.entries[0].text, outline.entries[0].layout], [1, 1, 2, "TXRT"])
     const previews = await readOutlinePreviews(f.db, f.scope, ["m"], signal())
     assert.equal(previews.status, "previews")
     if (previews.status === "previews") assert.match(previews.entries[0].text, /Split needle answer[\s\S]*Inline tail/)
@@ -125,7 +127,14 @@ test("foreign ownership and mismatched tool identity fail closed; unknown table 
     split(f.db, 3)
     f.db.exec(`UPDATE session_part SET ${mutation} WHERE ordinal=1`)
     assert.equal((await readNavigationWindow(f.db, f.scope, { kind: "oldest" }, signal())).status, "blocked")
+    assert.deepEqual(await readSessionOutline(f.db, f.scope, undefined, signal(), -1, [], true),
+      { status: "blocked", reason: "unsupported_storage" })
   }
+  const nonAssistant = fixture(t)
+  split(nonAssistant.db, 1)
+  nonAssistant.db.exec("UPDATE session_message SET type='user'")
+  assert.deepEqual(await readSessionOutline(nonAssistant.db, nonAssistant.scope, undefined, signal(), -1, [], true),
+    { status: "blocked", reason: "unsupported_storage" })
   const f = fixture(t)
   f.db.exec("DROP TABLE session_part; CREATE TABLE session_part(data TEXT)")
   assert.throws(() => messageStorage(f.db), /Unsupported native part storage/)

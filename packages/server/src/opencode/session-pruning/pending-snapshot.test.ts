@@ -252,7 +252,10 @@ test("production entry shares one presence lifecycle for old/new RPCs, never dou
   const presenceRpcs = ["codenomad.session-pruning", "codenomad.pending-requests", "codenomad.plugin-versions"]
   await tick(() => entries.length === presenceRpcs.length && completedWrites.has(`${a}.ready`))
   assert.deepEqual(entries.map(entry => entry.id), presenceRpcs)
-  assert.deepEqual(entries[0].methods, ["assetRead", "assets", "history", "historyRanked", "imageRead", "imageReference", "images", "imagesConversation", "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "window"])
+  assert.deepEqual(entries[0].methods, [
+    "assetRead", "assets", "history", "historyRanked", "imageRead", "imageReference", "images", "imagesConversation",
+    "outline", "outlineLayout", "outlinePreview", "preview", "prune", "pruneBatch", "sessionAttachment", "window", "windowUserFilesV1",
+  ])
   assert.deepEqual(entries[1].methods, ["snapshot"])
   assert.deepEqual(entries[2].methods, ["list"])
   assert.equal(tools.length, 1)
