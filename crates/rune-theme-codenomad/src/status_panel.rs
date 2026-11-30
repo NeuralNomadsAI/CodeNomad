@@ -6,13 +6,16 @@
 //! - ST7: Compact small-caps token metric chips (`ENTRÉE`, `SORTIE`, `RAISONNEMENT`, `COÛT`)
 
 use crate::{
-    Length, Space, TextRole, git_panel, kit,
+    Length, Space, TextRole, action_menu, git_panel, kit,
     layout::{self, Layout, enter_action},
     tokens,
 };
 use rune::{Cursor, El, Icon, Span, TextStyle, Tx, col, el, icon, rich, row, text};
 use rune_kit::{Checkbox, ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
+
+pub(crate) mod overlays;
+pub use overlays::{Hints, collect_overlays, info_tip};
 
 const COMPACT_ICON_BTN: f32 = 24.0;
 const SCOPE_COL_WIDTH: f32 = 48.0;
@@ -725,8 +728,9 @@ pub fn automation_row<S: 'static>(
     } else {
         format!("{status_label} · {name} · {meta}")
     };
+    let summary_key = format!("automation-summary-{id}");
     let summary_btn = row()
-        .key(format!("automation-summary-{id}"))
+        .key(&summary_key)
         .grow(1.0)
         .min_w(0.0)
         .min_h(24.0)
@@ -734,11 +738,10 @@ pub fn automation_row<S: 'static>(
         .gap(t.space(Space::Sm).px())
         .role("button")
         .label(&summary_label)
-        .help(tooltip)
+        .description(tooltip)
         .focusable(true)
         .hover(t.color("message-part-hover"))
         .on_press_tx(move |s, tx| detail_press(s, tx))
-        .on_key(enter_action(detail_action))
         .child(badge)
         .child(
             text(name)
@@ -755,6 +758,15 @@ pub fn automation_row<S: 'static>(
                 .text_role(TextRole::Small)
                 .color(t.color("text-muted"))
         }));
+    let (heading, details) = tooltip.split_once('\n').unwrap_or((tooltip, ""));
+    let summary_btn = overlays::row_hint(
+        &summary_key,
+        summary_btn,
+        heading,
+        details,
+        detail_action,
+        overlays::HintKind::Summary,
+    );
 
     let mut line = row()
         .key(format!("automation-row-{id}"))
@@ -849,10 +861,20 @@ pub fn compact_icon_button<S: 'static>(
     expanded: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let t = tokens(layout::dark());
+    let button = compact_icon_trigger(glyph, label, disabled, expanded);
+    if disabled {
+        return button;
+    }
     let action = Rc::new(press);
     let on_press = action.clone();
-    let mut btn = row()
+    button
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_key(enter_action(action))
+}
+
+fn compact_icon_trigger(glyph: &'static Icon, label: &str, disabled: bool, expanded: bool) -> El {
+    let t = tokens(layout::dark());
+    let btn = row()
         .size(COMPACT_ICON_BTN, COMPACT_ICON_BTN)
         .center()
         .role("button")
@@ -867,14 +889,10 @@ pub fn compact_icon_button<S: 'static>(
         .border_layout()
         .child(icon(glyph, 14.0).color(t.color("text-muted")).a11y_hidden());
     if disabled {
-        btn = btn.opacity(0.5);
+        btn.opacity(0.5)
     } else {
-        btn = btn
-            .hover(t.color("surface-hover-overlay"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(enter_action(action));
+        btn.hover(t.color("surface-hover-overlay"))
     }
-    btn
 }
 
 /// Borderless compact 24×24 icon button matching Solid plugin row overflow `…` triggers.
@@ -1085,7 +1103,7 @@ pub fn plugins_header_row(
     row()
         .full_width()
         .center_y()
-        .px(t.space(Space::Sm).px())
+        .px(t.space(Space::Sm).px() + 1.0)
         .gap(t.space(Space::Xs).px())
         .child(actions.grow(1.0).min_w(0.0))
         .child(global_el)
@@ -1110,11 +1128,10 @@ pub fn plugin_control_row(
     details: &str,
     leading: Option<El>,
     badge: Option<El>,
-    overflow_trigger: Option<El>,
+    overflow_trigger: El,
     global_switch: Option<El>,
     project_switch: Option<El>,
     state_line: Option<(&str, PluginStateTone)>,
-    overflow_menu: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
     let name_size = t.number("font-size-sm").px();
@@ -1146,22 +1163,14 @@ pub fn plugin_control_row(
                 .min_w(0.0),
         );
     }
-    identity = identity
-        .children(badge)
-        .child(el().grow(1.0).min_w(0.0))
-        .children(overflow_trigger);
-
-    let mut top = row()
+    let top = row()
         .full_width()
         .center_y()
         .gap(t.space(Space::Xs).px())
-        .child(identity);
-    if let Some(g) = global_switch {
-        top = top.child(row().w(SCOPE_COL_WIDTH).center().child(g));
-    }
-    if let Some(p) = project_switch {
-        top = top.child(row().w(SCOPE_COL_WIDTH).center().child(p));
-    }
+        .child(identity.clip_rounded(0.0))
+        .child(overflow_trigger)
+        .child(row().w(SCOPE_COL_WIDTH).center().children(global_switch))
+        .child(row().w(SCOPE_COL_WIDTH).center().children(project_switch));
 
     let mut card = col()
         .key(row_key)
@@ -1176,7 +1185,8 @@ pub fn plugin_control_row(
         .label(name)
         .help(details)
         .description(details)
-        .child(top);
+        .child(top)
+        .children(badge.map(|badge| row().full_width().child(badge)));
 
     if let Some((line, tone)) = state_line {
         let color = match tone {
@@ -1197,107 +1207,105 @@ pub fn plugin_control_row(
         );
     }
 
-    if let Some(menu) = overflow_menu {
-        card = card.child(menu);
-    }
     card
 }
 
-/// ST4: Inline square overflow menu card rendered below an expanded plugin row's `…` button.
-pub fn plugin_overflow_menu<S: 'static>(
-    key: String,
-    info: Option<&str>,
-    items: Vec<El>,
-    on_close: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
+pub fn plugin_action<S: 'static>(
+    key: &str,
+    label: &str,
+    glyph: &'static Icon,
+    disabled: bool,
+    select: impl Fn(&mut S, &mut Tx) + 'static,
+) -> action_menu::Item<S> {
     let t = tokens(layout::dark());
-    let close_key = Rc::new(on_close);
-    let mut box_el = col()
-        .key(key)
-        .full_width()
-        .mt(t.space(Space::Xs).px())
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
-        .border_layout()
-        .py(t.space(Space::Xxs).px())
-        .role("menu")
-        .on_key(move |s, event, tx| {
-            if event.mods == rune::Mods::default() && event.key == rune::Key::Escape {
-                close_key(s, tx);
-                true
-            } else {
-                false
-            }
-        });
-    if let Some(info_text) = info {
-        box_el = box_el.child(
-            row()
-                .full_width()
-                .px(t.space(Space::Sm).px())
-                .py(t.space(Space::Xs).px())
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-                .border_layout()
-                .child(
-                    text(info_text)
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-muted"))
-                        .wrap()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0),
-                ),
-        );
-    }
-    box_el.children(items)
+    let mut item = action_menu::Item::new(key, label, select);
+    item.disabled = disabled;
+    item.icon = Some(Rc::new(move || {
+        icon(glyph, t.metric("actionMenuIcon", "width").px()).color(t.color("text-muted"))
+    }));
+    item
 }
 
-/// ST4: Single menu item inside a plugin row overflow menu.
-pub fn plugin_overflow_item<S: 'static>(
-    key: String,
+pub fn plugin_confirmation(card: El) -> Option<El> {
+    if !overlays::in_status() {
+        return Some(card);
+    }
+    let padding = tokens(layout::dark()).space(Space::Md).px();
+    overlays::push(
+        col()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .center()
+            .padding(padding)
+            .child(
+                card.max_w(480.0)
+                    .shrink()
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    }),
+            ),
+    );
+    None
+}
+
+/// A compact trigger and, when open, the shared menu outside the scrolling Status pane.
+#[allow(clippy::too_many_arguments)]
+pub fn plugin_actions<S: 'static>(
+    menu_key: String,
+    trigger_key: &str,
     label: &str,
-    help: Option<&str>,
+    open: bool,
     disabled: bool,
-    press: impl Fn(&mut S, &mut Tx) + 'static,
+    touch: bool,
+    connection: Option<&str>,
+    items: Vec<action_menu::Item<S>>,
+    change: impl Fn(&mut S, bool, &mut Tx) -> bool + 'static,
+    close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    // An installing source may have no native action until it appears in inventory.
+    if disabled || items.is_empty() {
+        return compact_icon_trigger(&MORE_HORIZONTAL, label, true, false).key(trigger_key);
+    }
+    let trigger = action_menu::trigger(
+        compact_icon_trigger(&MORE_HORIZONTAL, label, false, open)
+            .key(trigger_key)
+            .has_popup(rune::HasPopup::Menu)
+            .controls(&menu_key),
+        items.first().map(|item| item.key.clone()),
+        items.last().map(|item| item.key.clone()),
+        change,
+    );
+    if !open {
+        return trigger;
+    }
     let t = tokens(layout::dark());
-    let action = Rc::new(press);
-    let on_press = action.clone();
-    let mut item = row()
-        .key(key)
-        .full_width()
-        .min_h(26.0)
-        .items_center()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xxs).px())
-        .role("menuitem")
-        .label(label)
-        .disabled(disabled)
-        .focusable(!disabled)
-        .child(
-            text(label)
-                .text_role(TextRole::Body)
-                .color(if disabled {
-                    t.color("text-muted")
-                } else {
-                    t.color("text-primary")
-                })
-                .truncate()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        );
-    if let Some(tip) = help {
-        item = item.help(tip).description(tip);
-    }
-    if disabled {
-        item = item.opacity(0.5);
-    } else {
-        item = item
-            .hover(t.color("menu-item-hover-bg"))
-            .on_press_tx(move |s, tx| on_press(s, tx))
-            .on_key(enter_action(action));
-    }
-    item
+    let connection = connection.map(|message| {
+        text(message)
+            .text_role(TextRole::Small)
+            .color(t.color("text-muted"))
+            .wrap_anywhere()
+            .padding(t.space(Space::Xs).px())
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+            .border_layout()
+    });
+    let rows = items.into_iter().map(|item| {
+        let row = action_menu::item_row(item.key.clone(), &item);
+        if item.disabled {
+            row
+        } else {
+            row.on_press_tx(move |s, tx| (item.on_select)(s, tx))
+        }
+    });
+    overlays::push(action_menu::surface(
+        menu_key,
+        label,
+        trigger_key,
+        None,
+        touch,
+        connection.into_iter().chain(rows),
+        close,
+    ));
+    trigger
 }
 
 /// ST7: Compact small-caps token metric chip matching Solid `usage-metrics.css`
@@ -1342,6 +1350,57 @@ pub fn token_metrics_row(key: &str, chips: impl IntoIterator<Item = El>) -> El {
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+
+    #[test]
+    fn plugin_menu_scrolls_to_actions_when_the_window_is_short() {
+        let mut rt = Runtime::new(
+            true,
+            |open, cx| {
+                layout::render(cx, |_| {
+                    let (body, overlays) = collect_overlays(&Hints::default(), || {
+                        let items = (0..6)
+                            .map(|index| {
+                                plugin_action(
+                                    &format!("action-{index}"),
+                                    "Plugin action",
+                                    &MORE_HORIZONTAL,
+                                    false,
+                                    |open: &mut bool, _| *open = false,
+                                )
+                            })
+                            .collect();
+                        col().pt(50.0).child(plugin_actions(
+                            "plugin-popup".into(),
+                            "trigger",
+                            "Actions for example",
+                            *open,
+                            false,
+                            false,
+                            None,
+                            items,
+                            |open, _, _| {
+                                *open = true;
+                                true
+                            },
+                            |open, _| *open = false,
+                        ))
+                    });
+                    layout::with_overlays(body, overlays)
+                })
+            },
+            (360.0, 140.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let [x, y, _, h] = rt.presented("plugin-popup").unwrap().0;
+        let last = |rt: &Runtime<bool>| rt.presented("action-5").unwrap().0[1];
+        let before = last(&rt);
+        rt.wheel(x + 20.0, y + h * 0.5, -240.0);
+        rt.frame(0.2);
+        rt.frame(0.4);
+        assert!(rt.state, "a wheel inside the menu keeps it open");
+        assert!(last(&rt) < before, "the wheel reveals later actions");
+    }
 
     #[test]
     fn status_panel_controls_expose_accessible_labels_and_roles() {
@@ -1567,13 +1626,13 @@ mod tests {
                             "anti-slop plugin",
                             None,
                             None,
-                            Some(compact_ghost_icon_button(
+                            compact_icon_button(
                                 &MORE_HORIZONTAL,
                                 "Details",
                                 false,
                                 false,
                                 |_: &mut (), _| {},
-                            )),
+                            ),
                             Some(success_switch(
                                 "Global",
                                 true,
@@ -1588,7 +1647,6 @@ mod tests {
                                 false,
                                 |_: &mut ()| {},
                             )),
-                            None,
                             None,
                         ))
                         .child(empty_state_note("Aucun serveur MCP détecté.").key("mcp-empty"))

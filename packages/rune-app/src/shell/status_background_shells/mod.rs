@@ -653,8 +653,10 @@ pub(super) fn view(s: &State) -> Option<El> {
             );
         } else if panel.items.is_empty() && !panel.failed {
             content = content.child(
-                git_panel::note(t("instanceShell.backgroundProcesses.empty"), "status")
-                    .key("background-shells-empty"),
+                rune_theme_codenomad::status_panel::empty_state_note(t(
+                    "instanceShell.backgroundProcesses.empty",
+                ))
+                .key("background-shells-empty"),
             );
         } else if !panel.items.is_empty() {
             let loc = locale();

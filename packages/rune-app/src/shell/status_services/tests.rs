@@ -1,13 +1,25 @@
 use super::*;
 use crate::{files::test_http::Http, strings::t};
 use codenomad_client::plugins::{Scope, ScopeRuleState, mcp::McpState};
-use rune::{Env, Runtime, Tx, col};
-use rune_theme_codenomad::layout::{self, Layout};
+use rune::{Cx, El, Env, Runtime, Tx, col};
+use rune_theme_codenomad::{
+    layout::{self, Layout},
+    status_panel,
+};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const REV_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REV_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn render(s: &State, cx: &mut Cx<State>) -> El {
+    layout::render(cx, |_| {
+        let (content, overlays) = status_panel::collect_overlays(&Default::default(), || {
+            col().full_width().full_height().children(view(s))
+        });
+        layout::with_overlays(content, overlays)
+    })
+}
 
 fn init_folded() -> State {
     let mut s = crate::init();
@@ -163,6 +175,44 @@ fn folded_sections_stay_idle_and_expand_fetches_with_location() {
             s.status_services.plugins.snapshot.is_some()
         });
 
+        // Several Refresh requests during a passive read admit one trailing read.
+        s.status_services.plugins.invalidate(None);
+        assert!(poll_at(&mut s, 1.0));
+        let inflight = http.accept().await;
+        s.status_services.plugins.request_refresh();
+        s.status_services.plugins.request_refresh();
+        let _ = poll_at(&mut s, 1.0);
+        http.quiet().await;
+        inflight
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/wt1", false, false, Some(REV_A)),
+            )
+            .await;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !poll_at(&mut s, 1.0) {
+            assert!(
+                Instant::now() < deadline,
+                "Refresh must start a trailing read"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.status_services.plugins.open_overflow_key = Some("ctrl:acme-plugin".into());
+        http.accept()
+            .await
+            .reply(
+                200,
+                sample_controls_snapshot("/repo/wt1", false, false, Some(REV_A)),
+            )
+            .await;
+        poll_until(&mut s, 1.0, |s| !s.status_services.plugins.reading());
+        http.quiet().await;
+        assert_eq!(
+            s.status_services.plugins.open_overflow_key.as_deref(),
+            Some("ctrl:acme-plugin"),
+            "an unchanged inventory keeps the user's menu open",
+        );
+
         // Hiding Status cancels an in-flight read cleanly.
         s.status_services.plugins.invalidate(None);
         assert!(poll_at(&mut s, 1.0));
@@ -181,14 +231,8 @@ fn folded_sections_stay_idle_and_expand_fetches_with_location() {
             render_state.status_services.plugins.snapshot =
                 s.status_services.plugins.snapshot.clone();
             crate::strings::with_locale("en", || {
-                let mut rt = Runtime::new(
-                    render_state,
-                    |st, cx| {
-                        layout::render(cx, |_| col().full_width().full_height().children(view(st)))
-                    },
-                    (340.0, 500.0),
-                    Env::new(dark, 1.0),
-                );
+                let mut rt =
+                    Runtime::new(render_state, render, (340.0, 500.0), Env::new(dark, 1.0));
                 rt.frame(0.0);
                 let tree = rt.accessibility_json();
                 assert!(node(&tree, "mcp-switch-docs").is_some(), "{tree}");
@@ -768,14 +812,7 @@ fn reconnect_re_resolves_conversation_location_and_mcp_failed_reconcile_offers_r
 
         // Even with a prior MCP snapshot visible, failed reconciliation exposes mcp-refresh.
         layout::with_source_palette(|| {
-            let mut rt = Runtime::new(
-                s,
-                |st, cx| {
-                    layout::render(cx, |_| col().full_width().full_height().children(view(st)))
-                },
-                (340.0, 500.0),
-                Env::new(false, 1.0),
-            );
+            let mut rt = Runtime::new(s, render, (340.0, 500.0), Env::new(false, 1.0));
             rt.frame(0.0);
             let tree = rt.accessibility_json();
             assert!(node(&tree, "mcp-refresh").is_some(), "{tree}");
@@ -839,8 +876,21 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
         layout::with_source_palette(|| {
             let mut rt = Runtime::new(
                 s,
-                |st, cx| {
-                    layout::render(cx, |_| col().full_width().full_height().children(view(st)))
+                |s, cx| {
+                    layout::render(cx, |_| {
+                        let (content, overlays) =
+                            status_panel::collect_overlays(&Default::default(), || {
+                                col()
+                                    .full_width()
+                                    .full_height()
+                                    .scroll(rune::ScrollSpec {
+                                        stick_bottom: false,
+                                    })
+                                    .children(view(s))
+                                    .child(rune::el().full_height())
+                            });
+                        layout::with_overlays(content, overlays)
+                    })
                 },
                 (360.0, 620.0),
                 Env::new(false, 1.0),
@@ -858,6 +908,38 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
                 "{before_modal}"
             );
 
+            // A plugin menu is separately announced, closes on Escape, and returns focus.
+            let trigger = "plugin-actions-ctrl:acme-plugin";
+            let menu = "plugin-menu-ctrl:acme-plugin-menu";
+            let key = |key| rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            };
+            rt.update(|_, tx| tx.focus(trigger, true));
+            rt.frame(10.0);
+            rt.key(key(rune::Key::Down));
+            rt.frame(10.0);
+            let tree = rt.accessibility_json();
+            let popup = node(&tree, menu).expect("open plugin actions");
+            assert_eq!(
+                popup["name"],
+                t("instanceServiceStatus.plugins.sources.actions").replace("{name}", "acme-plugin")
+            );
+            assert_eq!(popup["role"], "menu");
+            assert!(is_focused(&rt, "plugin-pkg-@acme/plugin"));
+            rt.key(key(rune::Key::Escape));
+            rt.frame(10.0);
+            assert!(node(&rt.accessibility_json(), menu).is_none());
+            assert!(is_focused(&rt, trigger));
+
+            rt.key(key(rune::Key::Up));
+            rt.frame(10.0);
+            assert!(is_focused(&rt, "plugin-src-refresh-ctrl:acme-plugin"));
+            rt.pointer_down(2.0, 2.0);
+            rt.pointer_up(2.0, 2.0);
+            rt.frame(10.0);
+            assert!(node(&rt.accessibility_json(), menu).is_none());
+
             // Open row overflow menu, then open confirmation from the Remove item via keyboard Enter.
             rt.update(|_, tx| tx.focus("plugin-actions-ctrl:acme-plugin", true));
             rt.frame(10.0);
@@ -866,7 +948,7 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
                 mods: rune::Mods::default(),
             });
             rt.frame(10.0);
-            rt.update(|_, tx| tx.focus("plugin-remove-global-@acme/plugin", true));
+            rt.key(key(rune::Key::Down));
             rt.frame(10.0);
             assert!(is_focused(&rt, "plugin-remove-global-@acme/plugin"));
             rt.key(rune::KeyEvent {
@@ -914,17 +996,30 @@ fn timer_transitions_update_a11y_at_rest_and_escape_restores_focus() {
             let expired = rt.accessibility_json();
             let unconfirmed = t("instanceServiceStatus.plugins.sources.unconfirmedLabel");
             assert!(expired.to_string().contains(unconfirmed), "{expired}");
-            rt.update(|st, _| {
-                st.status_services
-                    .plugins
-                    .toggle_overflow("src:@acme/pending@1.0.0".into());
-            });
+            let source = "src:@acme/pending@1.0.0";
+            let source_trigger = format!("plugin-actions-{source}");
+            rt.update(|_, tx| tx.focus(&source_trigger, true));
+            rt.frame(131.0);
+            rt.key(key(rune::Key::Enter));
             rt.frame(131.0);
             let expired_menu = rt.accessibility_json();
             assert!(
                 node(&expired_menu, "plugin-src-refresh-src:@acme/pending@1.0.0").is_some(),
                 "{expired_menu}"
             );
+            let row = |rt: &Runtime<State>| rt.presented("plugin-row-acme-plugin").unwrap().0[1];
+            let before = row(&rt);
+            rt.wheel(2.0, 80.0, -45.0);
+            rt.frame(131.25);
+            rt.frame(131.4);
+            assert!(
+                node(
+                    &rt.accessibility_json(),
+                    &format!("plugin-menu-{source}-menu")
+                )
+                .is_none()
+            );
+            assert!(row(&rt) < before, "the first wheel moves the Status list");
             assert!(!poll_at(&mut rt.state, 131.5));
         });
     });
@@ -1290,14 +1385,7 @@ fn failed_reconciliation_does_not_auto_retry_until_refresh_and_mcp_uses_neutral_
         // MCP error alert uses neutral copy (integrations.line.failed), not plugin copy.
         let mcp_snap = s.status_services.mcp.snapshot.clone();
         layout::with_source_palette(|| {
-            let mut rt = Runtime::new(
-                init_folded(),
-                |st, cx| {
-                    layout::render(cx, |_| col().full_width().full_height().children(view(st)))
-                },
-                (340.0, 500.0),
-                Env::new(false, 1.0),
-            );
+            let mut rt = Runtime::new(init_folded(), render, (340.0, 500.0), Env::new(false, 1.0));
             rt.state.status_services.bind(&backend);
             rt.state.status_services.online(true);
             rt.state.status_services.show(true);
@@ -1482,14 +1570,7 @@ fn remove_confirm_modal_traps_focus_has_description_and_restores_focus_on_expiry
         });
 
         layout::with_source_palette(|| {
-            let mut rt = Runtime::new(
-                s,
-                |st, cx| {
-                    layout::render(cx, |_| col().full_width().full_height().children(view(st)))
-                },
-                (360.0, 620.0),
-                Env::new(false, 1.0),
-            );
+            let mut rt = Runtime::new(s, render, (360.0, 620.0), Env::new(false, 1.0));
             rt.frame(10.0);
             let is_focused = |rt: &Runtime<State>, key: &str| {
                 rt.elements()

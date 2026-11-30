@@ -1,5 +1,6 @@
-//! Right-panel Status: Plugins section view (ST4: human display names, real runtime state
-//! subtitles, compact `…` overflow menus, green switches under GLOBAL/PROJET, compact `+` button).
+//! Right-panel Status: Plugins section view.
+mod menu;
+
 use super::{
     plugins::PluginsPanel,
     plugins_cards::{add_source_panel, remove_confirm_card, system_attention_block},
@@ -7,8 +8,8 @@ use super::{
 use crate::{State, screen, strings::t};
 use codenomad_client::{
     plugins::{
-        ActivationControl, ConfigScope, RemovalTarget, RuntimeEntry, RuntimeSource, RuntimeState,
-        Scope, ScopeRuleState, Snapshot,
+        ActivationControl, ConfigScope, RuntimeEntry, RuntimeSource, RuntimeState, Scope,
+        ScopeRuleState, Snapshot,
     },
     settings::integrations::{
         ConnectionState, HostState, IntegrationFamily, IntegrationView,
@@ -60,12 +61,12 @@ pub(super) fn view(s: &State) -> Option<El> {
         }
 
         if let Some(confirm) = &panel.confirm_remove {
-            body = body.child(remove_confirm_card(
+            body = body.children(status_panel::plugin_confirmation(remove_confirm_card(
                 s,
                 &confirm.removal,
                 locked,
                 panel.remove_ready(),
-            ));
+            )));
         }
 
         if panel.snapshot.is_none() {
@@ -222,20 +223,22 @@ fn control_row(
     let removals = snap.removable_for_control(control);
     let pkg = control.runtime.as_ref().map(|r| &r.source);
     let overflow_key = format!("ctrl:{}", control.id);
-    let (overflow_trigger, overflow_menu) = row_overflow(
+    let overflow_trigger = menu::button(
         s,
         panel,
         &overflow_key,
         display_name,
-        snap.controls_available.then_some(pkg).flatten(),
-        if snap.controls_available {
-            &removals
-        } else {
-            &[]
+        menu::Actions {
+            package: snap.controls_available.then_some(pkg).flatten(),
+            removals: if snap.controls_available {
+                &removals
+            } else {
+                &[]
+            },
+            docs: integration.and_then(|e| e.docs.as_deref()),
+            connection: connection_info.as_deref(),
+            refresh: true,
         },
-        integration.and_then(|e| e.docs.as_deref()),
-        connection_info.as_deref(),
-        false,
         locked,
     );
 
@@ -285,7 +288,6 @@ fn control_row(
         state_line
             .as_ref()
             .map(|(text, tone)| (text.as_str(), *tone)),
-        overflow_menu,
     )
 }
 
@@ -318,16 +320,18 @@ fn runtime_row(
         _ => Vec::new(),
     };
     let overflow_key = format!("rt:{}", entry.key);
-    let (overflow_trigger, overflow_menu) = row_overflow(
+    let overflow_trigger = menu::button(
         s,
         panel,
         &overflow_key,
         title,
-        snap.controls_available.then_some(&entry.source),
-        &removals,
-        integration.and_then(|i| i.docs.as_deref()),
-        integration.map(integration_connection_message).as_deref(),
-        false,
+        menu::Actions {
+            package: snap.controls_available.then_some(&entry.source),
+            removals: &removals,
+            docs: integration.and_then(|i| i.docs.as_deref()),
+            connection: integration.map(integration_connection_message).as_deref(),
+            refresh: true,
+        },
         locked,
     );
     let state_line = integration.map(integration_state_line);
@@ -348,7 +352,6 @@ fn runtime_row(
         state_line
             .as_ref()
             .map(|(text, tone)| (text.as_str(), *tone)),
-        overflow_menu,
     )
 }
 
@@ -371,16 +374,18 @@ fn source_row(s: &State, panel: &PluginsPanel, snap: &Snapshot, target: &str, lo
     };
     let badge = Some(attachment::status_badge(t(status_key)));
     let overflow_key = format!("src:{target}");
-    let (overflow_trigger, overflow_menu) = row_overflow(
+    let overflow_trigger = menu::button(
         s,
         panel,
         &overflow_key,
         name,
-        None,
-        &removals,
-        integration.and_then(|i| i.docs.as_deref()),
-        None,
-        !installing,
+        menu::Actions {
+            package: None,
+            removals: &removals,
+            docs: integration.and_then(|i| i.docs.as_deref()),
+            connection: None,
+            refresh: !installing,
+        },
         locked,
     );
     status_panel::plugin_control_row(
@@ -394,7 +399,6 @@ fn source_row(s: &State, panel: &PluginsPanel, snap: &Snapshot, target: &str, lo
         None,
         None,
         None,
-        overflow_menu,
     )
 }
 
@@ -449,170 +453,6 @@ fn scope_switch(
         sw = sw.help(hint).description(hint);
     }
     sw
-}
-
-#[allow(clippy::too_many_arguments)]
-fn row_overflow(
-    s: &State,
-    panel: &PluginsPanel,
-    overflow_key: &str,
-    display_name: &str,
-    source: Option<&RuntimeSource>,
-    removals: &[RemovalTarget],
-    docs_url: Option<&str>,
-    connection_info: Option<&str>,
-    include_refresh: bool,
-    locked: bool,
-) -> (Option<El>, Option<El>) {
-    let has_pkg = matches!(source, Some(RuntimeSource::Package { .. }));
-    let has_items = has_pkg
-        || !removals.is_empty()
-        || docs_url.is_some()
-        || include_refresh
-        || connection_info.is_some();
-    if !has_items {
-        return (None, None);
-    }
-    let open = panel.open_overflow_key.as_deref() == Some(overflow_key);
-    let trigger_key = format!("plugin-actions-{overflow_key}");
-    let toggle_key = overflow_key.to_owned();
-    let trigger_label =
-        t("instanceServiceStatus.plugins.system.details").replace("{name}", display_name);
-    let scope_toggle = s.input_scope.clone();
-    let trigger = status_panel::compact_ghost_icon_button(
-        &status_panel::MORE_HORIZONTAL,
-        &trigger_label,
-        false,
-        open,
-        move |s: &mut State, _tx: &mut Tx| {
-            if s.current_scope(&scope_toggle) {
-                s.status_services
-                    .plugins
-                    .toggle_overflow(toggle_key.clone());
-            }
-        },
-    )
-    .key(trigger_key.clone());
-
-    if !open {
-        return (Some(trigger), None);
-    }
-
-    let mut items = Vec::new();
-    if let Some(url) = docs_url {
-        let url_owned = url.to_owned();
-        let scope_docs = s.input_scope.clone();
-        items.push(status_panel::plugin_overflow_item(
-            format!("plugin-docs-{overflow_key}"),
-            t("integrations.docs"),
-            None,
-            false,
-            move |s: &mut State, tx: &mut Tx| {
-                if s.current_scope(&scope_docs) {
-                    s.status_services.plugins.open_overflow_key = None;
-                    let _ = tx.open_url(&url_owned);
-                }
-            },
-        ));
-    }
-
-    if let Some(RuntimeSource::Package {
-        target,
-        outdated,
-        updating,
-        ..
-    }) = source
-    {
-        let busy =
-            locked || *updating || panel.package_busy(target) || panel.package_unconfirmed(target);
-        let key_name = if *outdated {
-            "settings.pluginPackages.update"
-        } else {
-            "settings.pluginPackages.check"
-        };
-        let label = t(key_name).replace("{target}", target);
-        let target_id = target.clone();
-        let is_update = *outdated;
-        let help = t("settings.pluginPackages.shared");
-        let scope_pkg = s.input_scope.clone();
-        items.push(status_panel::plugin_overflow_item(
-            format!("plugin-pkg-{target}"),
-            &label,
-            Some(help),
-            busy,
-            move |s: &mut State, _tx: &mut Tx| {
-                if s.current_scope(&scope_pkg) {
-                    s.status_services.plugins.open_overflow_key = None;
-                    let wake = s.wake.clone();
-                    s.status_services
-                        .plugins
-                        .run_package(target_id.clone(), is_update, &wake);
-                }
-            },
-        ));
-    }
-
-    for removal in removals {
-        let scope_label = t(removal.scope.i18n_key());
-        let label =
-            t("instanceServiceStatus.plugins.sources.remove").replace("{scope}", scope_label);
-        let item = removal.clone();
-        let item_key = format!(
-            "plugin-remove-{}-{}",
-            removal.scope.as_str(),
-            removal.target
-        );
-        let return_key = trigger_key.clone();
-        let scope_rm = s.input_scope.clone();
-        items.push(status_panel::plugin_overflow_item(
-            item_key,
-            &label,
-            None,
-            locked,
-            move |s: &mut State, tx: &mut Tx| {
-                if s.current_scope(&scope_rm) {
-                    s.status_services.plugins.open_overflow_key = None;
-                    s.status_services.plugins.request_remove_confirm(
-                        item.clone(),
-                        return_key.clone(),
-                        tx,
-                    );
-                }
-            },
-        ));
-    }
-
-    if include_refresh {
-        let disabled = !panel.online || panel.reading() || panel.write_active;
-        let scope_ref = s.input_scope.clone();
-        items.push(status_panel::plugin_overflow_item(
-            format!("plugin-src-refresh-{overflow_key}"),
-            t("settings.providers.refresh"),
-            None,
-            disabled,
-            move |s: &mut State, _tx: &mut Tx| {
-                if s.current_scope(&scope_ref) {
-                    s.status_services.plugins.open_overflow_key = None;
-                    s.status_services.plugins.request_refresh();
-                }
-            },
-        ));
-    }
-
-    let scope_close = s.input_scope.clone();
-    let return_on_close = trigger_key.clone();
-    let menu = status_panel::plugin_overflow_menu(
-        format!("plugin-menu-{overflow_key}"),
-        connection_info,
-        items,
-        move |s: &mut State, tx: &mut Tx| {
-            if s.current_scope(&scope_close) {
-                s.status_services.plugins.open_overflow_key = None;
-                tx.return_focus(return_on_close.clone(), false);
-            }
-        },
-    );
-    (Some(trigger), Some(menu))
 }
 
 fn integration_state_line(entry: &IntegrationView) -> (String, PluginStateTone) {
