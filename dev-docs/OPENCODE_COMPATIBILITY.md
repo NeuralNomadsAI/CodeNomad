@@ -28,7 +28,7 @@ serving the pinned client contract. Test runtime versions come from
 range, so changing the minimum edits only `runtime-support.ts`. Version-refusal
 scenarios supply their explicit incompatible identity.
 
-Minimum and recommended runtime **2.4.2** (`runtime-support.ts`), with **2.4.2**
+Minimum runtime **2.4.2**, recommended **2.4.3** (`runtime-support.ts`), with **2.4.3**
 client/schema/plugin pins and the matching `effect` **4.1.0**. The minimum carries
 the browser tools' permission hook, resilient Automations (upstream
 [#66422](https://github.com/anomalyco/opencode/pull/66422),
