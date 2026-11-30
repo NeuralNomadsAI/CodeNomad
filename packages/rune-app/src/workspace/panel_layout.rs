@@ -10,10 +10,14 @@ use serde_json::Value;
 use serde_json::{Map, json};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
+    collections::HashMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -22,7 +26,10 @@ const PANEL_LAYOUT_FILE: &str = "panel-layout.json";
 #[cfg(not(target_arch = "wasm32"))]
 static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 #[cfg(not(target_arch = "wasm32"))]
-static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static PENDING_SAVES: LazyLock<Mutex<HashMap<PathBuf, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+#[cfg(not(target_arch = "wasm32"))]
+static PUBLISH_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LAYOUT_BYTES: usize = 8 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
@@ -426,34 +433,44 @@ pub(crate) fn load_native_with_fallback(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn claim_save_ticket() -> u64 {
-    SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1
+pub(crate) fn claim_save_ticket(directory: &Path) -> u64 {
+    let mut pending = PENDING_SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let ticket = SAVE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    pending.insert(directory.to_owned(), ticket);
+    ticket
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_native(directory: &Path, widths: [Option<u16>; 2]) {
-    let ticket = claim_save_ticket();
+    let ticket = claim_save_ticket(directory);
     save_native_with_ticket(directory, widths, ticket);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_native_with_ticket(directory: &Path, widths: [Option<u16>; 2], ticket: u64) {
     let bytes = encode_panel_widths(widths);
-    if bytes.is_empty() || bytes.len() > MAX_LAYOUT_BYTES {
-        return;
-    }
-    let _ = fs::create_dir_all(directory);
     let tmp = directory.join(format!(
         "{PANEL_LAYOUT_FILE}.{}.{ticket}.tmp",
         std::process::id()
     ));
     let dst = directory.join(PANEL_LAYOUT_FILE);
-    if fs::write(&tmp, &bytes).is_err() {
-        let _ = fs::remove_file(&tmp);
-        return;
-    }
-    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if SAVE_SEQ.load(Ordering::Acquire) != ticket || fs::rename(&tmp, &dst).is_err() {
+    let staged = !bytes.is_empty()
+        && bytes.len() <= MAX_LAYOUT_BYTES
+        && fs::create_dir_all(directory).is_ok()
+        && fs::write(&tmp, &bytes).is_ok();
+    let published = {
+        // Keep the ticket check and rename ordered without blocking claims on disk I/O.
+        let _publish = PUBLISH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = PENDING_SAVES.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.get(directory) == Some(&ticket) {
+            pending.remove(directory);
+            drop(pending);
+            staged && fs::rename(&tmp, &dst).is_ok()
+        } else {
+            false
+        }
+    };
+    if !published {
         let _ = fs::remove_file(&tmp);
     }
 }
@@ -539,6 +556,24 @@ mod tests {
         let loaded = load_native(&rune_dir);
         assert_eq!(loaded, [Some(320), Some(582)]);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_tickets_supersede_older_writes_only_in_the_same_directory() {
+        let root = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
+        let first = root.join("first");
+        let second = root.join("second");
+        let stale_ticket = claim_save_ticket(&first);
+        let first_ticket = claim_save_ticket(&first);
+        let second_ticket = claim_save_ticket(&second);
+
+        save_native_with_ticket(&first, [Some(320), None], first_ticket);
+        save_native_with_ticket(&second, [Some(340), None], second_ticket);
+        save_native_with_ticket(&first, [Some(360), None], stale_ticket);
+
+        assert_eq!(load_native(&first), [Some(320), None]);
+        assert_eq!(load_native(&second), [Some(340), None]);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(not(target_arch = "wasm32"))]

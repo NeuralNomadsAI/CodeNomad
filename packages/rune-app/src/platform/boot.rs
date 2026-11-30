@@ -1015,12 +1015,14 @@ mod tests {
         assert!(crate::host::has_attached_windows(&lock_path));
 
         let (commands, rx) = mpsc::channel();
+        let (check_remaining, check_rx) = mpsc::channel();
+        let (observed, observed_rx) = mpsc::sync_channel(1);
         let force_stop = Arc::new(AtomicBool::new(false));
         let worker_force = force_stop.clone();
         let worker_lock = lock_path.clone();
         let (exited_tx, exited_rx) = mpsc::sync_channel::<()>(1);
-        let renew_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let worker_hits = renew_hits.clone();
+        let force_exited = exited_tx.clone();
+        let deadline = std::time::Duration::from_secs(5);
         let worker = std::thread::spawn(move || {
             let mut unit = ();
             run_owner_loop(
@@ -1029,55 +1031,53 @@ mod tests {
                 &worker_force,
                 true,
                 std::time::Duration::from_millis(10),
-                || crate::host::has_attached_windows(&worker_lock),
+                || {
+                    let report = check_rx.try_recv().is_ok();
+                    let attached = crate::host::has_attached_windows(&worker_lock);
+                    if report {
+                        let _ = observed.send(attached);
+                    }
+                    attached
+                },
                 || !crate::host::has_attached_windows(&worker_lock),
                 |_| false,
                 |_, reply| {
-                    worker_hits.fetch_add(1, Ordering::SeqCst);
                     let _ = reply.send_blocking(crate::host::ManagedRenewal::Transient);
                 },
             );
             let _ = exited_tx.send(());
         });
 
-        // Owner window closes: worker must keep the server alive while attached windows exist.
+        let assert_renews = || {
+            let (reply_tx, reply_rx) = codenomad_client::bounded(1);
+            commands.send(HostCommand::Renew(reply_tx)).unwrap();
+            assert!(matches!(
+                crate::platform::block_on(async {
+                    tokio::time::timeout(deadline, reply_rx.recv()).await
+                }),
+                Ok(Ok(crate::host::ManagedRenewal::Transient))
+            ));
+        };
+
+        // A renewal queued after Stop must be handled by the headless owner.
         commands.send(HostCommand::Stop { force: false }).unwrap();
-        assert!(
-            exited_rx
-                .recv_timeout(std::time::Duration::from_millis(80))
-                .is_err(),
-            "owner must not stop server while attached windows remain"
-        );
-
-        // Renewals from attached windows still work while the owner runs headless.
-        let (reply_tx, reply_rx) = codenomad_client::bounded(1);
-        commands.send(HostCommand::Renew(reply_tx)).unwrap();
-        assert!(matches!(
-            reply_rx.recv_blocking(),
-            Ok(crate::host::ManagedRenewal::Transient)
-        ));
-        assert_eq!(renew_hits.load(Ordering::SeqCst), 1);
-
-        // Closing one attached window still keeps the server alive for the remaining window.
+        assert_renews();
         drop(hold_1);
-        assert!(crate::host::has_attached_windows(&lock_path));
-        assert!(
-            exited_rx
-                .recv_timeout(std::time::Duration::from_millis(60))
-                .is_err(),
-            "owner must stay alive while second attached window remains"
-        );
+        check_remaining.send(()).unwrap();
+        assert_eq!(observed_rx.recv_timeout(deadline), Ok(true));
+        assert_renews();
 
         // Closing the last attached window lets the owner stop cleanly with no orphan server.
         drop(hold_2);
-        assert!(!crate::host::has_attached_windows(&lock_path));
         exited_rx
-            .recv_timeout(std::time::Duration::from_secs(2))
+            .recv_timeout(deadline)
             .expect("owner must stop once the last attached window closes");
         worker.join().unwrap();
+        // The owner's exclusive probe would itself look like an attached window to another probe.
+        assert!(!crate::host::has_attached_windows(&lock_path));
 
         // Forced stop (update/relaunch) stops immediately even while an attached window holds a lock.
-        let _hold_3 = crate::host::hold_attached(&lock_path).expect("forced stop hold");
+        let hold_3 = crate::host::hold_attached(&lock_path).expect("forced stop hold");
         let (force_cmd, force_rx) = mpsc::channel();
         let force_flag = Arc::new(AtomicBool::new(false));
         let force_lock = lock_path.clone();
@@ -1094,11 +1094,15 @@ mod tests {
                 |_| false,
                 |_, _| {},
             );
+            let _ = force_exited.send(());
         });
         force_cmd.send(HostCommand::Stop { force: true }).unwrap();
+        exited_rx
+            .recv_timeout(deadline)
+            .expect("forced stop must not wait for the attached window");
         force_worker.join().unwrap();
 
-        drop(_hold_3);
+        drop(hold_3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
