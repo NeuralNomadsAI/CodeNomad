@@ -116,6 +116,12 @@ fn demo_view(s: &Demo, cx: &mut Cx<Demo>) -> El {
                     ),
                 ],
             ))
+            .child(primary_button(
+                "submit-btn",
+                "Submit",
+                s.locked,
+                |_: &mut Demo| {},
+            ))
     })
 }
 
@@ -324,6 +330,24 @@ fn assert_palette_controls(label: &str, dark: bool) {
         assert!(
             field_boundary >= 3.0,
             "{label}/custom-input boundary contrast below 3:1: {field_boundary:.2}"
+        );
+
+        let submit_el = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("submit-btn"))
+            .expect("submit-btn element");
+        let submit_bgs = effective_backgrounds(submit_el.fill, base);
+        let submit_label = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("label") && e.path.starts_with(&submit_el.path))
+            .expect("submit-btn label element");
+        let submit_ink = submit_label
+            .text_color
+            .expect("submit-btn label text_color");
+        let submit_ratio = worst_contrast(submit_ink, &submit_bgs);
+        assert!(
+            submit_ratio >= 4.5,
+            "{label}/submit-btn label contrast below 4.5:1: {submit_ratio:.2} (ink={submit_ink:?}, bgs={submit_bgs:?})"
         );
 
         let ix = input_el.rect[0] + input_el.rect[2] * 0.5;

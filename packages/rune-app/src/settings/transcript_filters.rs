@@ -134,10 +134,10 @@ pub(crate) fn overlay_anchored(
     .on_choose(move |s: &mut State, label, _| {
         s.settings.transcript_filters.preset_open.set(false);
         if let Some(i) = labels.iter().position(|option| *option == label) {
-            s.settings
-                .shared
-                .borrow_mut()
-                .set_transcript(None, PRESETS[i]);
+            let mut prefs = s.settings.shared.borrow_mut();
+            if PRESETS[i] != prefs.transcript_preset_display() {
+                prefs.set_transcript(None, PRESETS[i]);
+            }
         }
     });
     let key_scope = scope.clone();

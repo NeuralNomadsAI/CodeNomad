@@ -292,8 +292,6 @@ const upstream=createServer(async(req,res)=>{
       if(url.pathname==='/api/model/default')return json({data:fixtureModel})
       if(url.pathname==='/api/agent')return json({data:[{id:'build',name:'Build',mode:'primary'},{id:'plan',name:'Plan',mode:'primary'}]})
       if(url.pathname==='/api/mcp')return json({location:{directory:project},data:[]})
-      if(/^\/api\/experimental\/session\/ses_existing\/instructions\/entries\/[a-z0-9._-]+$/i.test(url.pathname)&&
-        ['PUT','DELETE'].includes(req.method)){res.statusCode=204;res.end();return}
       if(url.pathname==='/api/rpc/codenomad.pending-requests/snapshot'){
         assert.deepEqual(JSON.parse(raw).input.directories,[project])
         return json({output:{originDirectory:project,data:[{directory:project,status:'complete',
@@ -376,6 +374,14 @@ const upstream=createServer(async(req,res)=>{
     if(history)return json(history)
     if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead')return json({output:{owned:false}})
     if(placeWorktree&&url.pathname==='/api/model')return json({data:[]})
+    const instructionMatch=url.pathname.match(/^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/([a-z0-9._-]+)$/i)
+    if(instructionMatch&&['PUT','DELETE'].includes(req.method)&&records.has(instructionMatch[1])){
+      if(req.method==='PUT'){
+        let body;try{body=JSON.parse(raw)}catch{res.statusCode=400;return json({error:'Invalid JSON body'})}
+        if(!body||typeof body.value!=='string'||!body.value.length){res.statusCode=400;return json({error:'Invalid instruction value'})}
+      }
+      res.statusCode=204;res.end();return
+    }
     const match=url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(.*))?$/)
     if(match){
       const [,id,action]=match,record=records.get(id),store=stores.get(id);assert(record,'known fixture session')

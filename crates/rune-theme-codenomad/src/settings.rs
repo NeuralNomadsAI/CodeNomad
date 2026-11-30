@@ -14,9 +14,15 @@ use rune_kit::{SegmentedControl, Select, SelectAppearance, Sidebar, SidebarRow};
 
 pub(crate) fn settings_kit(dark: bool) -> rune_kit::Kit {
     let mut kit = crate::kit(dark).clone();
-    kit.ty.ui = rune::TextStyle::new(14.0, 400.0).lh(20.0);
-    kit.ty.ui_medium = rune::TextStyle::new(14.0, 500.0).lh(20.0);
-    kit.ty.ui_compact = rune::TextStyle::new(14.0, 400.0).lh(20.0);
+    if legacy_scale() {
+        kit.ty.ui = rune::TextStyle::new(14.0, 400.0).lh(20.0);
+        kit.ty.ui_medium = rune::TextStyle::new(14.0, 500.0).lh(20.0);
+        kit.ty.ui_compact = rune::TextStyle::new(14.0, 400.0).lh(20.0);
+    } else {
+        kit.ty.ui = rune::TextStyle::new(13.0, 400.0).lh(18.0);
+        kit.ty.ui_medium = rune::TextStyle::new(13.0, 500.0).lh(18.0);
+        kit.ty.ui_compact = rune::TextStyle::new(12.0, 400.0).lh(17.0);
+    }
     kit
 }
 
@@ -24,21 +30,54 @@ pub const WINDOW_SIZE: (f32, f32) = (1100.0, 760.0);
 pub const WINDOW_MIN: (f32, f32) = (760.0, 560.0);
 pub const NARROW_BREAKPOINT: f32 = 600.0;
 pub const STACK_BREAKPOINT: f32 = 640.0;
+const SIDEBAR_WIDTH: f32 = 260.0;
+const PANE_STACK_BREAKPOINT: f32 = 500.0;
 
 thread_local! {
     static STACKED_CONTROLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LEGACY_SCALE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn is_narrow(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width < NARROW_BREAKPOINT
 }
 
-pub fn is_stacked(viewport_width: f32) -> bool {
+pub fn is_legacy_stacked(viewport_width: f32) -> bool {
     viewport_width > 0.0 && viewport_width <= STACK_BREAKPOINT
+}
+
+pub fn is_stacked(viewport_width: f32) -> bool {
+    if viewport_width <= 0.0 {
+        return false;
+    }
+    if viewport_width <= STACK_BREAKPOINT {
+        return true;
+    }
+    // With the desktop sidebar visible, stack controls when the remaining pane width cannot hold
+    // labels, wide selectors, and inline actions side by side without overflow (BA78).
+    !is_narrow(viewport_width) && (viewport_width - SIDEBAR_WIDTH) <= PANE_STACK_BREAKPOINT
 }
 
 pub fn stacked_controls() -> bool {
     STACKED_CONTROLS.with(std::cell::Cell::get)
+}
+
+fn legacy_scale() -> bool {
+    LEGACY_SCALE.with(std::cell::Cell::get)
+}
+
+/// Runs `f` with the pre-BA86 Settings dimensions and typography so protected sections
+/// (`BA84` SideCars) remain visually unchanged while sharing chrome helpers.
+pub fn with_legacy_scale<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            LEGACY_SCALE.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = LEGACY_SCALE.with(|cell| cell.replace(true));
+    let _reset = Reset(previous);
+    f()
 }
 
 pub fn with_stacked<R>(stacked: bool, f: impl FnOnce() -> R) -> R {
@@ -341,7 +380,7 @@ pub fn nav<S: 'static>(
     let header = row()
         .full_width()
         .center_y()
-        .h(44.0)
+        .h(40.0)
         .fill(t.color("surface-chrome"))
         .px(t.space(Space::Md).px())
         .separate(Space::Sm)
@@ -725,8 +764,14 @@ pub fn narrow_pane(section: &str, header: El, children: impl IntoIterator<Item =
         )
 }
 
-pub fn preset_columns(_viewport_width: f32) -> usize {
-    2
+pub fn preset_columns(viewport_width: f32) -> usize {
+    // BA79: match Solid `@container chat-settings (min-width: 42rem)` (672 px) where all 5 preset
+    // tiles sit on a single row, falling back to 2 columns in narrow containers.
+    if viewport_width <= 0.0 || viewport_width >= 672.0 {
+        5
+    } else {
+        2
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -748,7 +793,11 @@ pub fn preset_buttons<S: 'static>(
     let control_bg = t.color("surface-control");
     let selected_fill = blend(accent, control_bg, if dark { 0.16 } else { 0.12 });
     let selected_border = blend(accent, border_base, 0.72);
-    let label_font = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
+    let label_font = rune::TextStyle::new(
+        t.number("font-size-sm").px(),
+        t.number("font-weight-medium").px(),
+    )
+    .lh(16.0);
     col()
         .key("transcript-presets")
         .role("group")
@@ -922,8 +971,8 @@ pub fn theme_segments<S: 'static>(
         }))
 }
 
-const PICKER_WIDTH: f32 = 220.0;
-const WIDE_PICKER_WIDTH: f32 = 300.0;
+const PICKER_WIDTH: f32 = 320.0;
+const WIDE_PICKER_WIDTH: f32 = 360.0;
 const LANGUAGE_PICKER_WIDTH: f32 = 180.0;
 const COMPACT_PICKER_WIDTH: f32 = 136.0;
 const PALETTE_PICKER_WIDTH: f32 = 160.0;
@@ -1219,11 +1268,25 @@ pub fn frame(sidebar: El, body: El, overlays: Vec<El>) -> El {
 
 pub fn heading(title: &str) -> El {
     let t = tokens(layout::dark());
-    let title_style = rune::TextStyle::new(16.0, t.number("font-weight-semibold").px()).lh(22.0);
+    let (title_style, h) = if legacy_scale() {
+        (
+            rune::TextStyle::new(16.0, t.number("font-weight-semibold").px()).lh(22.0),
+            44.0,
+        )
+    } else {
+        (
+            rune::TextStyle::new(
+                t.number("font-size-base").px(),
+                t.number("font-weight-semibold").px(),
+            )
+            .lh(18.0),
+            40.0,
+        )
+    };
     row()
         .full_width()
         .center_y()
-        .h(44.0)
+        .h(h)
         .fill(t.color("surface-chrome"))
         .px(t.space(Space::Md).px())
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
@@ -1271,14 +1334,22 @@ pub fn card(child: El) -> El {
 
 fn setting_label_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
-    let size = 14.0;
+    let size = if legacy_scale() {
+        14.0
+    } else {
+        t.number("font-size-sm").px()
+    };
     rune::TextStyle::new(size, t.number("font-weight-medium").px())
         .lh(size * t.number("line-height-normal").px())
 }
 
 fn card_title_style() -> rune::TextStyle {
     let t = tokens(layout::dark());
-    let size = 15.0;
+    let size = if legacy_scale() {
+        15.0
+    } else {
+        t.number("font-size-base").px()
+    };
     rune::TextStyle::new(size, t.number("font-weight-semibold").px())
         .lh(size * t.number("line-height-tight").px())
 }
@@ -1387,9 +1458,12 @@ pub fn card_header_control(title: &str, control: El) -> El {
 }
 
 pub fn trailing_action_row() -> El {
-    layout::action_row()
-        .justify_end()
-        .motion(rune::Spring::NONE)
+    let row = layout::action_row().motion(rune::Spring::NONE);
+    if stacked_controls() {
+        row.justify_start()
+    } else {
+        row.justify_end()
+    }
 }
 
 pub fn binary_list(items: impl IntoIterator<Item = El>) -> El {
@@ -1891,16 +1965,28 @@ pub fn field_row(label: &str, info: Option<El>, field: El) -> El {
 }
 
 pub fn info_row(label: &str, value: &str, muted: bool) -> El {
+    info_row_styled(label, value, muted, true)
+}
+
+/// Info row with regular (non-monospace) value text, matching Solid `opencode-setup-panel.tsx`
+/// plain `<span>` values inside `.settings-info-row` (`BA83`).
+pub fn info_row_plain(label: &str, value: &str, muted: bool) -> El {
+    info_row_styled(label, value, muted, false)
+}
+
+fn info_row_styled(label: &str, value: &str, muted: bool, mono: bool) -> El {
     let t = tokens(layout::dark());
-    let size = 14.0;
-    let value_style = rune::TextStyle::new(size, t.number("font-weight-regular").px())
-        .lh(size * t.number("line-height-normal").px())
-        .mono();
+    let size = t.number("font-size-sm").px();
+    let mut value_style = rune::TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px());
+    if mono {
+        value_style = value_style.mono();
+    }
     row()
         .full_width()
         .min_w(0.0)
-        .min_h(42.0)
-        .py(6.0)
+        .min_h(36.0)
+        .py(5.0)
         .center_y()
         .justify_between()
         .separate(Space::Md)
@@ -1917,6 +2003,42 @@ pub fn info_row(label: &str, value: &str, muted: bool) -> El {
                 .color(t.color(if muted { "text-muted" } else { "text-primary" }))
                 .literal_direction()
                 .shrink()
+                .wrap(),
+        )
+}
+
+/// Framed bordered card with header divider matching Solid `.panel` / `.panel-header` / `.panel-body`
+/// (`BA83`, e.g. OpenCode binary selector).
+pub fn framed_panel(header: El, body: El) -> El {
+    let t = tokens(layout::dark());
+    col()
+        .full_width()
+        .min_w(0.0)
+        .fill(t.color("surface-secondary"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(
+            el().full_width()
+                .px(t.space(Space::Md).px())
+                .py(t.space(Space::Sm).px())
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+                .child(header),
+        )
+        .child(el().full_width().pad(Space::Md).child(body))
+}
+
+/// Bordered diagnostic/explanatory note box matching Solid `.settings-card-message` (`BA85`).
+pub fn note_box(message: &str) -> El {
+    let t = tokens(layout::dark());
+    el().full_width()
+        .min_w(0.0)
+        .pad(Space::Md)
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(
+            text(message)
+                .text_role(TextRole::Small)
+                .color(t.color("text-muted"))
                 .wrap(),
         )
 }
@@ -2279,11 +2401,11 @@ pub fn setting_table_row_with_icon(
         .role("row")
         .full_width()
         .min_w(0.0)
-        .min_h(52.0)
+        .min_h(42.0)
         .center_y()
         .separate(Space::Md)
-        .px(14.0)
-        .py(8.0);
+        .px(12.0)
+        .py(5.0);
     if !first {
         r = r.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-row"));
     }
@@ -2382,26 +2504,25 @@ fn checkbox_box(checked: bool, disabled: bool) -> El {
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
     let accent = t.color("accent-primary");
+    // BA80: unchecked Settings checkboxes keep a clearly visible light contour against dark surfaces.
+    let unchecked_border = blend(
+        t.color("text-secondary"),
+        t.color("border-strong"),
+        if dark { 0.62 } else { 0.50 },
+    );
     let mut box_el = el()
-        .size(12.0, 12.0)
+        .size(14.0, 14.0)
         .center()
         .fill(if checked {
             accent
         } else {
             t.color("surface-field")
         })
-        .border(
-            1.0,
-            if checked {
-                accent
-            } else {
-                t.color("border-strong")
-            },
-        )
+        .border(1.0, if checked { accent } else { unchecked_border })
         .motion(rune::Spring::NONE);
     if checked {
         box_el = box_el.child(
-            rune::icon(kit.glyph.check_small, 10.0)
+            rune::icon(kit.glyph.check_small, 11.0)
                 .color(t.color("text-on-accent"))
                 .a11y_hidden(),
         );
@@ -2538,11 +2659,16 @@ pub fn checkbox_leading<S: 'static>(
 }
 
 pub fn setting_row_with_info(label: &str, info: Option<El>, control: El) -> El {
+    let (min_h, py) = if legacy_scale() {
+        (42.0, 6.0)
+    } else {
+        (36.0, 5.0)
+    };
     row()
         .full_width()
         .min_w(0.0)
-        .min_h(42.0)
-        .py(6.0)
+        .min_h(min_h)
+        .py(py)
         .center_y()
         .justify_between()
         .separate(Space::Md)
@@ -2730,14 +2856,30 @@ pub fn primary_action_tx<S: 'static>(
     let action = std::rc::Rc::new(press);
     let click = action.clone();
     let accent = t.color("accent-primary");
-    let style = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
+    let (style, min_h, px) = if legacy_scale() {
+        (
+            rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0),
+            34.0,
+            14.0,
+        )
+    } else {
+        (
+            rune::TextStyle::new(
+                t.number("font-size-base").px(),
+                t.number("font-weight-medium").px(),
+            )
+            .lh(18.0),
+            30.0,
+            12.0,
+        )
+    };
     let mut btn = el()
         .role("button")
         .label(label)
         .disabled(disabled)
         .focusable(!disabled)
-        .min_h(34.0)
-        .px(14.0)
+        .min_h(min_h)
+        .px(px)
         .center()
         .fill(accent)
         .border(1.0, accent)
@@ -2798,7 +2940,23 @@ pub fn secondary_action_tx<S: 'static>(
     let kit = &*crate::kit(dark);
     let action = std::rc::Rc::new(press);
     let click = action.clone();
-    let style = rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0);
+    let (style, min_h, px) = if legacy_scale() {
+        (
+            rune::TextStyle::new(14.0, t.number("font-weight-medium").px()).lh(20.0),
+            34.0,
+            14.0,
+        )
+    } else {
+        (
+            rune::TextStyle::new(
+                t.number("font-size-base").px(),
+                t.number("font-weight-medium").px(),
+            )
+            .lh(18.0),
+            30.0,
+            12.0,
+        )
+    };
     let ink = if disabled {
         t.color("text-muted")
     } else {
@@ -2809,8 +2967,8 @@ pub fn secondary_action_tx<S: 'static>(
         .label(label)
         .disabled(disabled)
         .focusable(!disabled)
-        .min_h(34.0)
-        .px(14.0)
+        .min_h(min_h)
+        .px(px)
         .center()
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
@@ -2994,12 +3152,20 @@ pub fn provider_card_header(title: &str, info: El, manage_btn: Option<El>) -> El
 
 /// Provider "Active account" row: label on left, dropdown + compact icon buttons inline (`PR30`).
 pub fn account_picker_row(label: &str, picker: El, actions: impl IntoIterator<Item = El>) -> El {
-    let controls = row()
+    let stacked = stacked_controls();
+    let mut controls = row()
         .center_y()
+        .shrink()
+        .min_w(0.0)
         .separate(Space::Xs)
-        .child(picker)
+        .child(if stacked {
+            el().grow(1.0).shrink().min_w(0.0).child(picker)
+        } else {
+            el().shrink().min_w(0.0).child(picker)
+        })
         .children(actions);
-    if stacked_controls() {
+    if stacked {
+        controls = controls.full_width();
         return stacked_row(label, None, controls);
     }
     setting_row_with_info(label, None, controls)
@@ -4464,4 +4630,48 @@ fn picker_row_stacks_full_width_while_language_row_stays_horizontal() {
     wrap_rt.pointer_up(dx_pt, dy_pt);
     wrap_rt.frame(0.02);
     assert_eq!(wrap_rt.state.disabled_toggled, 0);
+}
+
+#[test]
+fn ba78_stats_period_fits_narrow_stacked_width() {
+    const OPTIONS: [&str; 2] = ["7 days", "30 days"];
+    let mut rt = rune::Runtime::new(
+        (),
+        |_, cx| {
+            layout::render(cx, |_| {
+                with_stacked(true, || {
+                    let mut layers = Vec::new();
+                    let picker = build_stacked_picker(
+                        stepping_picker("stats-period", "Period", &OPTIONS).current(Some("7 days")),
+                        &mut layers,
+                    );
+                    let refresh = stats::refresh("Refresh", false, |_: &mut (), _| {});
+                    col()
+                        .w(280.0)
+                        .child(stats::period("Period", picker, refresh))
+                })
+            })
+        },
+        (280.0, 200.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let trigger = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("stats-period-trigger"))
+        .expect("stats-period-trigger");
+    let refresh = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("stats-refresh"))
+        .expect("stats-refresh");
+    assert!(
+        trigger.rect[0] + trigger.rect[2] <= 280.5 && trigger.rect[2] >= 120.0,
+        "BA78: stacked stats period picker must fit inside 280px without overflow: {trigger:?}"
+    );
+    assert!(
+        refresh.rect[0] + refresh.rect[2] <= 280.5,
+        "BA78: stats refresh button must stay inside 280px: {refresh:?}"
+    );
 }

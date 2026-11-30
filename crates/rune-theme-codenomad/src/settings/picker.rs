@@ -66,8 +66,8 @@ impl SettingsSelect {
             options: options.iter().map(|&o| (o.to_owned(), false)).collect(),
             current: None,
             width: 196.0,
-            height: 34.0,
-            centered: true,
+            height: 30.0,
+            centered: false,
             fill: false,
             open: false,
             disabled: false,
@@ -319,7 +319,11 @@ impl SettingsPicker for SettingsSelect {
             .unwrap_or_else(|| self.placeholder.clone());
         let muted = self.current.is_none() || self.disabled;
         let fill_width = self.fill || fill_stacked;
-        let font = TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
+        let font = TextStyle::new(
+            t.number("font-size-base").px(),
+            t.number("font-weight-regular").px(),
+        )
+        .lh(18.0);
 
         let content_key = format!("{}-content", self.key);
         let mut trigger = row()
@@ -342,7 +346,7 @@ impl SettingsPicker for SettingsSelect {
         trigger = if fill_width {
             trigger.full_width().shrink().min_w(0.0)
         } else {
-            trigger.w(self.width)
+            trigger.w(self.width).max_w(self.width).shrink().min_w(0.0)
         };
         if let Some(val) = &self.current {
             trigger = trigger.a11y_value(val.clone());
@@ -425,7 +429,12 @@ impl SettingsPicker for SettingsSelect {
                     .min_w(0.0)
                     .child(root)
             } else {
-                el().key(wrap_key).w(self.width).child(root)
+                el().key(wrap_key)
+                    .w(self.width)
+                    .max_w(self.width)
+                    .shrink()
+                    .min_w(0.0)
+                    .child(root)
             };
             root = if !self.disabled
                 && !open
@@ -457,8 +466,8 @@ impl SettingsPicker for SettingsSelect {
                     .focus_selected(selected)
                     .full_width()
                     .min_w(0.0)
-                    .h(34.0)
-                    .pl(12.0)
+                    .h(30.0)
+                    .pl(10.0)
                     .pr(8.0)
                     .gap(8.0)
                     .center_y()
@@ -505,7 +514,7 @@ impl SettingsPicker for SettingsSelect {
                 .focus_group()
                 .focus_return(trigger_key.clone())
                 .min_w(min_menu_w)
-                .max_w(368.0)
+                .max_w(min_menu_w.max(384.0))
                 .max_h(320.0)
                 .fill(t.color("surface-overlay"))
                 .border(1.0, t.color("border-base"))

@@ -69,7 +69,7 @@ pub(in crate::settings) fn view<S: 'static>(
     );
     body = body.child(style::period(
         period,
-        chrome::build_picker(picker, layers),
+        chrome::build_stacked_picker(picker, layers),
         refresh,
     ));
     if stats.busy && stats.snapshot.is_none() {

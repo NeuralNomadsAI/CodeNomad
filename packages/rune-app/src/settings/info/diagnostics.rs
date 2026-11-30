@@ -167,7 +167,7 @@ impl Diagnostics {
         let disabled = !ready || self.saving || self.copy.is_some();
         chrome::card(
             card("settings.info.diagnostics.title")
-                .child(text(t("settings.info.diagnostics.privacy")).wrap())
+                .child(chrome::note_box(t("settings.info.diagnostics.privacy")))
                 .child(
                     layout::action_row()
                         .child(layout::button_tx(

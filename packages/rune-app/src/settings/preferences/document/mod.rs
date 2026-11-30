@@ -756,13 +756,36 @@ impl Document {
     }
 
     pub(super) fn pending_transcript_mode(&self, row: Row) -> Option<&'static str> {
-        let mut resolved = None;
+        let mut touched = false;
+        let mut simulated = self
+            .snapshot
+            .as_ref()
+            .map(|doc| doc["settings"].clone())
+            .unwrap_or_else(|| serde_json::json!({}));
         let mut apply = |choices: &Choices| {
             if let Some(ChoiceValue::Text(preset)) = choices.get(&Choice::TranscriptPreset) {
-                resolved = Some(row.preset_mode(preset));
+                touched = true;
+                if let Value::Object(fields) = transcript_preset::patch_for(preset, &simulated) {
+                    for (key, value) in fields {
+                        simulated[key] = value;
+                    }
+                }
             }
-            if let Some(ChoiceValue::Text(mode)) = choices.get(&Choice::TranscriptRow(row)) {
-                resolved = Some(*mode);
+            let row_edits: Vec<_> = choices
+                .iter()
+                .filter_map(|(choice, value)| match (choice, value) {
+                    (Choice::TranscriptRow(r), ChoiceValue::Text(mode)) => Some((*r, *mode)),
+                    _ => None,
+                })
+                .collect();
+            if !row_edits.is_empty() {
+                touched = true;
+                let base = simulated.clone();
+                let mut patch = serde_json::json!({});
+                for (r, mode) in row_edits {
+                    r.put(&mut patch, &base, mode, false);
+                }
+                merge_json(&mut simulated, patch);
             }
         };
         for flight in [&self.barrier, &self.flight] {
@@ -773,7 +796,7 @@ impl Document {
         for batch in &self.write.transcript_queue {
             apply(batch);
         }
-        resolved
+        touched.then(|| row.mode(&simulated))
     }
 
     fn next_transcript_ready(&self) -> bool {
@@ -949,5 +972,16 @@ impl Flight {
             }
             Err(_) => None,
         }
+    }
+}
+
+fn merge_json(target: &mut Value, patch: Value) {
+    match (target, patch) {
+        (Value::Object(dst), Value::Object(src)) => {
+            for (key, value) in src {
+                merge_json(dst.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (slot, value) => *slot = value,
     }
 }

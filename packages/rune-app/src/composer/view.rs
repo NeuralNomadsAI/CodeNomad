@@ -604,9 +604,8 @@ pub fn view(
         ),
     );
 
-    let mut body =
-        theme_composer::container_with_resize(t("rune.prompt"), super::selectors::resize_handle(s))
-            .children(crate::shell::status_permissions::confirmation(s));
+    let mut body = theme_composer::container_base(t("rune.prompt"))
+        .children(crate::shell::status_permissions::confirmation(s));
     let pasted = std::cell::OnceCell::new();
     let mut attachments = s
         .composer
@@ -799,7 +798,8 @@ pub fn view(
                     ),
                 )
             }),
-        );
+        )
+        .child(super::selectors::resize_handle(s));
     let stacked = theme_composer::aside::stack_above_composer(super::btw::view(s), composer_body);
     rune_theme_codenomad::live_voice::stack_above_composer(super::live_voice::view(s), stacked)
 }

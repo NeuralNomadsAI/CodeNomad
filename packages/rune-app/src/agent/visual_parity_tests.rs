@@ -471,6 +471,34 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
         .find(|el| el.key.as_deref() == Some("pending-actions"))
         .expect("actions row");
     assert!(
+        submit_el.fill.a > 0.99
+            && submit_el.fill.b > 0.4
+            && submit_el.fill.b > submit_el.fill.r * 4.0
+            && submit_el.fill.b > submit_el.fill.g * 2.0,
+        "BA22: Submit button must use vivid primary accent blue fill (not grey): {:?}",
+        submit_el.fill
+    );
+    let header_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("pending-heading"))
+        .expect("pending-heading");
+    let dock_header_el = elements
+        .iter()
+        .find(|el| {
+            el.fill.a > 0.9
+                && el.rect[0] <= header_el.rect[0]
+                && el.rect[1] <= header_el.rect[1]
+                && el.rect[0] + el.rect[2] >= header_el.rect[0] + header_el.rect[2]
+                && el.rect[1] + el.rect[3] >= header_el.rect[1] + header_el.rect[3]
+                && el.rect[3] < 80.0
+        })
+        .expect("interruption dock header container");
+    assert!(
+        dock_header_el.fill.b < 0.06,
+        "BA22: interruption dock header must use dark neutral sRGB mix, not saturated linear blue: {:?}",
+        dock_header_el.fill
+    );
+    assert!(
         cancel_el.rect[0] < submit_el.rect[0],
         "Cancel must appear to the left of Submit: cancel={:?} submit={:?}",
         cancel_el.rect,
@@ -509,4 +537,106 @@ fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
     assert!(find_node(&collapsed_tree, "pending-header").is_some());
     assert!(find_node(&collapsed_tree, "pending-fields").is_none());
     assert!(find_node(&collapsed_tree, "pending-actions").is_none());
+}
+
+#[test]
+fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_build() {
+    let mut s = ready_state();
+    s.phase = Phase::Streaming;
+    // Empty models catalog: agent catalog fetch must remain independent of models (BA88).
+    let (full_tx, _full_rx) = bounded(1);
+    full_tx
+        .try_send(CatalogJob::Models("/project".into(), 0))
+        .expect("fill channel");
+    let ui = s.agent.as_mut().unwrap();
+    ui.handle.catalog = full_tx;
+    ui.catalog_directory = Some("/project".into());
+    ui.models.clear();
+    ui.selected = "form-ba88".into();
+    ui.forms.push(Form {
+        tool: None,
+        infer_websearch: false,
+        owner: FormOwner::Session,
+        id: "form-ba88".into(),
+        title: "Question".into(),
+        fields: vec![json!({
+            "key": "choice",
+            "type": "string",
+            "title": "Pick one",
+            "required": true,
+            "options": [{"value": "A", "label": "A"}]
+        })],
+    });
+    agent_forms::seed(&ui.forms, &mut ui.drafts);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| crate::strings::with_locale("fr", || view(s, cx)),
+        (960.0, 760.0),
+        Env::new(true, 1.0),
+    );
+    rt.poll = Some(crate::poll);
+    // While the catalog channel is full, request_agents_once must NOT poison agents_eager_key.
+    rt.frame(0.02);
+    assert!(
+        !rt.state.agent.as_ref().unwrap().agents_reading,
+        "BA88: failed enqueue must not mark agents_reading"
+    );
+
+    // Once channel capacity is available, the next poll enqueues Agents even with empty models.
+    let (catalog_tx, catalog_rx) = bounded(4);
+    let (results_tx, results_rx) = bounded(4);
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        ui.handle.catalog = catalog_tx;
+        ui.handle.results = results_rx;
+    });
+    rt.frame(0.04);
+
+    assert!(
+        matches!(catalog_rx.try_recv(), Ok(CatalogJob::Agents(dir, _)) if dir == "/project"),
+        "BA88: returning to a Streaming session with a pending question and empty models must request agents"
+    );
+    assert!(
+        rt.state.agent.as_ref().unwrap().agents_reading,
+        "BA88: agents_reading must be marked in-flight"
+    );
+
+    // Transient fetch failure triggers a bounded deferred retry after the backoff window.
+    let generation = rt.state.agent.as_ref().unwrap().catalog_generation;
+    results_tx
+        .try_send(Result::AgentCatalog(None, "/project".into(), generation))
+        .expect("send transient failure");
+    rt.frame(0.06);
+    assert!(
+        catalog_rx.try_recv().is_err(),
+        "BA88: transient failure must wait for retry backoff before re-requesting"
+    );
+    rt.frame(2.0);
+    assert!(
+        matches!(catalog_rx.try_recv(), Ok(CatalogJob::Agents(dir, _)) if dir == "/project"),
+        "BA88: deferred retry must re-request agents after backoff"
+    );
+
+    results_tx
+        .try_send(Result::AgentCatalog(
+            Some(vec![codenomad_client::prompt_catalogue::Named {
+                id: "build".into(),
+                name: "Build".into(),
+                description: String::new(),
+                primary: true,
+                model: None,
+            }]),
+            "/project".into(),
+            generation,
+        ))
+        .expect("send recovered agent catalog");
+    rt.frame(2.02);
+    let tree = rt.accessibility_json();
+    let agent_btn = find_node(&tree, "composer-agent-selector").expect("composer-agent-selector");
+    let label = agent_btn["name"].as_str().unwrap_or_default();
+    assert!(
+        label.contains("Build") && !label.contains("Aucun"),
+        "BA88: composer agent selector must display Build (not Aucun): {label}"
+    );
 }

@@ -242,7 +242,6 @@ pub fn preset_picker(key: &str, label: &str, options: &[&str], popup_width: f32)
     Select::new(key, options)
         .label(label)
         .appearance(SelectAppearance::Field)
-        .step_closed(true)
         .width(width)
 }
 

@@ -194,12 +194,10 @@ pub fn container(label: &str) -> El {
     )
 }
 
-/// Full-width composer container topped by a custom resize handle.
-pub fn container_with_resize(label: &str, handle: El) -> El {
-    container_with_top(label, handle)
-}
-
-fn container_with_top(label: &str, top: El) -> El {
+/// Full-width composer container with `--surface-field` background and a single 1 px top hairline
+/// on the container edge (`BA90`) so attachments or permission banners above the editor stay below
+/// the resting hairline directly under the overlaid resize handle.
+pub fn container_base(label: &str) -> El {
     let t = tokens(layout::dark());
     col()
         .key("session-composer")
@@ -207,7 +205,12 @@ fn container_with_top(label: &str, top: El) -> El {
         .label(label)
         .w_full()
         .fill(t.color("surface-field"))
-        .child(top)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+        .border_layout()
+}
+
+fn container_with_top(label: &str, top: El) -> El {
+    container_base(label).child(top)
 }
 
 /// Pointer drag lifecycle delivered by `resize_handle` without exposing raw Rune drag types.
@@ -218,7 +221,10 @@ pub enum ResizeGesture {
     Up { cancelled: bool },
 }
 
-/// Interactive horizontal resize handle above the composer input (`CO5`).
+/// Overlaid zero-flow-height horizontal resize handle along the top edge of the composer
+/// (`BA90`/`BA91`, matching Solid `prompt-input.css` `.prompt-resize-handle`):
+/// - At rest: transparent (zero flow height, single composer top hairline).
+/// - On hover or drag: full-width 4 px `--accent-primary` bar (`inset-inline: 0`).
 pub fn resize_handle<S: 'static>(
     title: &str,
     disabled: bool,
@@ -229,41 +235,35 @@ pub fn resize_handle<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
-    let grip_color = t.color("accent-primary");
-    let mut rule = el().w_full().h(1.0).fill(grip_color).a11y_hidden();
-    rule = if disabled {
-        rule.opacity(0.0)
-    } else {
-        rule.group_opacity(if resizing { 1.0 } else { 0.0 }, 1.0)
-    };
-    let mut grip = el()
-        .w(if resizing { 48.0 } else { 32.0 })
-        .h(2.0)
-        .fill(grip_color)
+    let mut bar = el()
+        .key("composer-resize-bar")
+        .w_full()
+        .h(4.0)
+        .fill(t.color("accent-primary"))
         .a11y_hidden();
-    grip = if disabled {
-        grip.opacity(0.0)
+    bar = if disabled {
+        bar.opacity(0.0)
     } else {
-        grip.group_opacity(if resizing { 1.0 } else { 0.0 }, 1.0)
+        bar.group_opacity(if resizing { 1.0 } else { 0.0 }, 1.0)
     };
     let mut handle = col()
         .key("composer-resize-handle")
         .role("separator")
         .label(title)
         .help(title)
+        .absolute(0.0, -5.0)
         .w_full()
-        .h(4.0)
+        .h(9.0)
+        .justify_center()
         .disabled(disabled)
         .aria_disabled(disabled)
         .focusable(!disabled)
         .hover_group()
         .motion(rune::Spring::NONE)
-        .child(rule)
-        .child(row().w_full().grow(1.0).center().child(grip));
+        .child(bar);
     if !disabled {
         handle = handle
             .cursor(rune::Cursor::ResizeNs)
-            .hover(t.color("surface-interactive-hover"))
             .on_drag(move |s: &mut S, drag: &mut rune::Drag, tx: &mut Tx| {
                 let gesture = match drag.phase {
                     rune::Phase::Down => ResizeGesture::Down {
@@ -319,15 +319,22 @@ pub fn editor_slot_focusable<S: 'static>(
     } else {
         t.color("border-base")
     };
-    col()
+    let mut slot = col()
         .key("composer-editor-slot")
         .w_full()
         .content_direction()
-        .border(1.0, border_color)
-        .border_layout()
         .motion(rune::Spring::NONE)
         .on_press_tx(on_press)
-        .child(editor)
+        .child(editor);
+    if shell_mode || focused {
+        slot = slot.border(1.0, border_color).border_layout();
+    } else {
+        // Container supplies the single resting top hairline (`BA90`).
+        slot = slot
+            .border_sides([0.0, 1.0, 1.0, 1.0], border_color)
+            .border_layout();
+    }
+    slot
 }
 
 /// Compact stably keyed wrapper for inline notices and validation errors.

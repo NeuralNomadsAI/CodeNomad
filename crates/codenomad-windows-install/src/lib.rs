@@ -34,6 +34,27 @@ pub use process::{attach_parent_console, close_running, running_under};
 pub use root::check_install_target;
 pub use uninstall::run_if_asked as run_uninstall_if_asked;
 
+/// Returns `"11"` on Windows 11 (build >= 22000) or `"10"` on Windows 10, read safely from
+/// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber`.
+pub fn windows_major_marketing_version() -> Option<&'static str> {
+    let key = windows_registry::LOCAL_MACHINE
+        .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .ok()?;
+    let build: u32 = key
+        .get_string("CurrentBuildNumber")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    if build >= 22_000 {
+        Some("11")
+    } else if build >= 10_240 {
+        Some("10")
+    } else {
+        None
+    }
+}
+
 /// The application's executable in the install root.
 pub const EXE: &str = "codenomad-rune.exe";
 /// The AppUserModelID the application takes for its window and toasts

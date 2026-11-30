@@ -116,10 +116,10 @@ pub(super) fn content<S: 'static>(
             t("permissionApproval.status.active"),
             t("commands.common.disabled"),
             disabled,
-            preset_columns.min(2),
+            preset_columns.min(presets.len()),
             move |s, index| {
                 let chosen = presets[index];
-                if chosen == "custom" && (preset == "custom" || !has_saved_custom) {
+                if chosen == preset || (chosen == "custom" && !has_saved_custom) {
                     return;
                 }
                 choose(s, None, chosen);

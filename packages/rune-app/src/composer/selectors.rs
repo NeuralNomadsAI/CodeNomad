@@ -524,7 +524,7 @@ pub(super) fn resize_handle(s: &State) -> El {
     let disabled = s
         .agent
         .as_ref()
-        .is_some_and(|agent| !agent.ids().is_empty());
+        .is_some_and(|agent| !agent.ids().is_empty() && !agent.dock_collapsed);
     theme_composer::resize_handle(
         t("promptInput.resizeHandle.title"),
         disabled,

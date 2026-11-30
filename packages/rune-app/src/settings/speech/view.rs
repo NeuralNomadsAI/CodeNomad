@@ -289,7 +289,7 @@ impl Speech {
                 ),
             };
         let test_input_shared = shared.clone();
-        let mut actions = layout::action_row()
+        let mut actions = chrome::trailing_action_row()
             .child(
                 chrome::text_link_button(
                     t("settings.voice.credentials.title"),
@@ -541,7 +541,7 @@ impl Speech {
             .unwrap_or(0);
         let mode_open = self.open_picker == Some(Picker::PlaybackMode) && !fields_disabled;
         let mode_picker = chrome::build_stacked_picker(
-            chrome::picker(
+            chrome::wide_picker(
                 "speech-playback-mode",
                 t("settings.speech.playbackMode.title"),
                 &mode_labels,
@@ -592,7 +592,7 @@ impl Speech {
             .unwrap_or(0);
         let fmt_open = self.open_picker == Some(Picker::TtsFormat) && !fields_disabled;
         let fmt_picker = chrome::build_stacked_picker(
-            chrome::picker(
+            chrome::wide_picker(
                 "speech-tts-format",
                 t("settings.speech.ttsFormat.title"),
                 &fmt_labels,
@@ -678,7 +678,7 @@ impl Speech {
                 }
             };
         let test_pb_shared = shared.clone();
-        let mut test_playback_row = layout::action_row()
+        let mut playback_actions = chrome::trailing_action_row()
             .child(
                 chrome::icon_label_action(
                     test_pb_icon,
@@ -692,29 +692,20 @@ impl Speech {
                 .busy(test_pb_busy)
                 .key("speech-test-playback"),
             )
-            .child(test_playback_info);
-        if let Some(err_key) = self.test_playback_error {
-            test_playback_row = test_playback_row.child(
-                text(t(err_key))
-                    .text_role(TextRole::Small)
-                    .role("alert")
-                    .wrap(),
+            .child(test_playback_info)
+            .child(
+                chrome::primary_action(
+                    save_label,
+                    !active || !dirty || saving || !server_ready,
+                    move |s: &mut S| {
+                        access(s).save(&mut save_shared.borrow_mut());
+                    },
+                )
+                .busy(saving)
+                .key("speech-save"),
             );
-        }
-
-        let mut actions = chrome::trailing_action_row().child(
-            chrome::primary_action(
-                save_label,
-                !active || !dirty || saving || !server_ready,
-                move |s: &mut S| {
-                    access(s).save(&mut save_shared.borrow_mut());
-                },
-            )
-            .busy(saving)
-            .key("speech-save"),
-        );
         if prefs.speech.failed || server_failed || self.cap_failed() {
-            actions = actions.child(
+            playback_actions = playback_actions.child(
                 layout::button(
                     t("settings.voice.retry"),
                     !active || saving || !prefs.can_retry(),
@@ -752,7 +743,20 @@ impl Speech {
         if let Some(warning) = compatibility_warning {
             card = card.child(text(warning).wrap().role("status"));
         }
-        card = card.child(test_playback_row);
+        card = card.child(playback_actions);
+        if let Some(err_key) = self.test_playback_error {
+            card = card.child(
+                text(t(err_key))
+                    .text_role(TextRole::Small)
+                    .role("alert")
+                    .wrap(),
+            );
+        }
+        if prefs.speech.failed {
+            card = card.child(text(t("settings.speech.save.error")).wrap().role("alert"));
+        } else if server_failed {
+            card = card.child(text(t("rune.connect_error")).wrap().role("alert"));
+        }
 
         card = card.child(
             chrome::disclosure(
@@ -767,13 +771,6 @@ impl Speech {
             .key("speech-credentials"),
         );
 
-        if prefs.speech.failed {
-            card = card.child(text(t("settings.speech.save.error")).wrap().role("alert"));
-        } else if server_failed {
-            card = card.child(text(t("rune.connect_error")).wrap().role("alert"));
-        }
-
-        card = card.child(actions);
         chrome::card(card)
     }
 
