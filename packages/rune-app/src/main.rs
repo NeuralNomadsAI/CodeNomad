@@ -68,6 +68,9 @@ struct State {
     screen: Screen,
     settings: Box<settings::Host>,
     notifications: Box<shell::notifications::Host>,
+    version_refresh: Box<launcher::meta::Refresh>,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_updates: Box<launcher::desktop_updates::DesktopUpdates>,
     wake_lock: platform::wake_lock::Controller,
     #[cfg(not(target_arch = "wasm32"))]
     launch: Box<platform::launch::Host>,
@@ -168,6 +171,9 @@ fn init() -> State {
         screen: Screen::Chat { launcher: None },
         settings: Default::default(),
         notifications: Default::default(),
+        version_refresh: Default::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        desktop_updates: Default::default(),
         wake_lock: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]
         launch: Default::default(),
@@ -385,6 +391,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= platform::pairing::poll(s, tx);
     }
     changed |= launcher::poll(s, tx);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        changed |= launcher::desktop_updates::poll(s, tx);
+    }
     changed |= workspace::sync_no_session_draft(s);
     changed |= s.composer.picker.poll(&s.reads, &s.wake);
     changed |= composer::poll_auto_session(s, tx);

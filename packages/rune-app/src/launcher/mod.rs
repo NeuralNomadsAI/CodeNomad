@@ -3,6 +3,16 @@ pub(crate) mod clone;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod cold_switch_tests;
 mod connection;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod desktop_updates;
+pub(crate) mod meta;
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) use desktop_updates::fixture_check as fixture_desktop_check;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use desktop_updates::{
+    start_install as start_desktop_update_install_for_version,
+    trigger_check as trigger_desktop_update_check,
+};
 pub(crate) mod disconnected;
 mod folders;
 pub(crate) mod github_stars;
@@ -34,7 +44,7 @@ use crate::{
     catalog::{Project, Session, Sessions},
     history::Result,
 };
-use codenomad_client::{Receiver, Sender, bounded, runtime::Instant};
+use codenomad_client::{Receiver, bounded, runtime::Instant};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use connection::{
     ANDROID_QR_SCAN_MIME, apply_qr_scan_payload, finish_qr_scan_pick, qr_scan_error_key,
@@ -81,6 +91,29 @@ pub(crate) struct UpdateOffer {
     pub url: String,
 }
 
+pub(crate) fn update_backend(s: &State) -> Option<Backend> {
+    match s.screen.launcher() {
+        Some(l) => l.connection.clone(),
+        None => crate::settings::bound_backend(s),
+    }
+}
+
+pub(crate) fn update_offer(s: &State) -> Option<UpdateOffer> {
+    let offer = server_update_offer(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    let offer = offer.or_else(|| s.desktop_updates.offer());
+    offer
+}
+
+pub(crate) fn server_update_offer(s: &State) -> Option<UpdateOffer> {
+    match s.screen.launcher() {
+        Some(l) => l.version_meta.as_ref(),
+        None => s.version_refresh.direct.as_ref(),
+    }?
+    .update
+    .clone()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VersionMeta {
     pub server_version: Option<String>,
@@ -92,9 +125,6 @@ pub(crate) struct VersionMeta {
     pub servers_manageable: Option<bool>,
     pub secret_entry_allowed: Option<bool>,
 }
-
-const META_STARTUP_RETRY_MS: [u64; 4] = [2_000, 4_000, 8_000, 16_000];
-const META_REFRESH_INTERVAL_MS: u64 = 10 * 60 * 1_000;
 
 impl VersionMeta {
     pub(crate) fn allows_server_add(&self) -> bool {
@@ -115,9 +145,8 @@ impl VersionMeta {
         let ui_source = non_empty(&value["ui"]["source"])
             .filter(|source| !source.eq_ignore_ascii_case("missing"));
         let update_feed = non_empty(&value["updateFeed"]);
-        // Legacy `/api/meta` preview offers target Tauri (`latest.json`); desktop Rune
-        // verifies `latest-rune.json` directly via `platform::updater`. Accept `channel: "alpha"`
-        // offers from `/api/meta` (Rune-only) and keep startup retry active for preview/alpha.
+        // The server's alpha offer targets Rune. The native updater verifies its
+        // manifest on demand; the server's preview offer targets Tauri.
         let update = (value["update"]["channel"].as_str() == Some("alpha"))
             .then(|| {
                 non_empty(&value["update"]["version"])
@@ -166,177 +195,10 @@ impl VersionMeta {
             || meta.ui_version.is_some()
             || meta.ui_source.is_some()
             || meta.update.is_some()
+            || meta.update_feed.is_some()
             || meta.update_pending)
             .then_some(meta)
     }
-}
-
-fn spawn_meta_fetch(l: &mut Launcher, delay_ms: Option<u64>) {
-    let Some(backend) = l.connection.clone() else {
-        return;
-    };
-    let generation = l.connection_generation;
-    let wake = l.wake.clone();
-    let (cancel, cancelled) = bounded(1);
-    let (out, rx) = bounded(1);
-    l.meta_flight = Some((generation, cancel, rx));
-    crate::platform::spawn(async move {
-        let meta = crate::platform::reads::cancellable(&cancelled, async {
-            if let Some(ms) = delay_ms {
-                crate::platform::sleep(std::time::Duration::from_millis(ms)).await;
-            }
-            codenomad_client::settings::info::metadata(&backend)
-                .await
-                .ok()
-                .and_then(|value| VersionMeta::from_json(&value))
-        })
-        .await;
-        if let Some(meta) = meta {
-            let _ = out.send(meta).await;
-            wake();
-        }
-    });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn trigger_desktop_update_check(s: &mut State) {
-    let Some(l) = s.screen.launcher_mut() else {
-        return;
-    };
-    if l.desktop_update_check.is_some() || l.desktop_update_install.is_some() {
-        return;
-    }
-    let feed = l
-        .version_meta
-        .as_ref()
-        .and_then(|meta| meta.update_feed.clone());
-    l.desktop_update_feed = Some(feed.clone());
-    let generation = l.connection_generation;
-    l.desktop_update_check = Some((
-        generation,
-        crate::platform::updater::check_async(feed, l.wake.clone()),
-    ));
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn start_desktop_update_install(s: &mut State) -> bool {
-    start_desktop_update_install_for_version(s, None)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn start_desktop_update_install_for_version(
-    s: &mut State,
-    expected_version: Option<&str>,
-) -> bool {
-    if !crate::platform::updater::in_place_ready() {
-        return false;
-    }
-    let Some(l) = s.screen.launcher_mut() else {
-        return false;
-    };
-    if l.desktop_update_install.is_some() {
-        return true;
-    }
-    let Some(offer) = l.desktop_update_offer.clone().filter(|offer| {
-        offer.installable.is_some()
-            && expected_version.is_none_or(|version| offer.version == version)
-    }) else {
-        return false;
-    };
-    l.desktop_update_install = Some(crate::platform::updater::install_and_restart_async(
-        offer,
-        l.wake.clone(),
-    ));
-    true
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn poll_desktop_updates(s: &mut State, tx: &mut Tx) -> bool {
-    let mut changed = false;
-    let mut open_fallback: Option<String> = None;
-    if let Some(l) = s.screen.launcher_mut() {
-        if let Some((generation, rx)) = &l.desktop_update_check
-            && let Ok(result) = rx.try_recv()
-        {
-            let same_gen = *generation == l.connection_generation;
-            l.desktop_update_check = None;
-            if same_gen {
-                match result {
-                    crate::platform::updater::CheckResult::Available(offer) => {
-                        let update_offer = UpdateOffer {
-                            version: offer.version.clone(),
-                            url: offer.release_url.clone(),
-                        };
-                        l.desktop_update_offer = Some(offer);
-                        if let Some(meta) = l.version_meta.as_mut() {
-                            meta.update = Some(update_offer);
-                        }
-                        changed = true;
-                    }
-                    crate::platform::updater::CheckResult::UpToDate => {
-                        l.desktop_update_offer = None;
-                        if let Some(meta) = l.version_meta.as_mut() {
-                            meta.update = None;
-                        }
-                        changed = true;
-                    }
-                    crate::platform::updater::CheckResult::Busy
-                    | crate::platform::updater::CheckResult::Failed(_) => {}
-                }
-            }
-        }
-        if let Some(rx) = &l.desktop_update_install {
-            loop {
-                match rx.try_recv() {
-                    Ok(crate::platform::updater::InstallProgress::Downloading)
-                    | Ok(crate::platform::updater::InstallProgress::Restarting) => {
-                        changed = true;
-                    }
-                    Ok(crate::platform::updater::InstallProgress::Busy) => {
-                        l.desktop_update_install = None;
-                        changed = true;
-                        break;
-                    }
-                    Ok(crate::platform::updater::InstallProgress::Failed {
-                        release_url, ..
-                    }) => {
-                        l.desktop_update_install = None;
-                        if !release_url.is_empty() {
-                            open_fallback = Some(release_url);
-                        }
-                        changed = true;
-                        break;
-                    }
-                    Err(_) if rx.is_closed() => {
-                        l.desktop_update_install = None;
-                        changed = true;
-                        break;
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-        if !cfg!(test)
-            && !rune_theme_codenomad::shell::is_headless()
-            && l.desktop_update_check.is_none()
-            && l.desktop_update_install.is_none()
-            && let Some(meta) = l.version_meta.as_ref()
-        {
-            let desired_feed = meta.update_feed.clone();
-            if l.desktop_update_feed.as_ref() != Some(&desired_feed) {
-                l.desktop_update_feed = Some(desired_feed.clone());
-                let generation = l.connection_generation;
-                l.desktop_update_check = Some((
-                    generation,
-                    crate::platform::updater::check_async(desired_feed, l.wake.clone()),
-                ));
-            }
-        }
-    }
-    if let Some(url) = open_fallback {
-        let _ = tx.open_url_then(&url, |_: &mut State, _, _| {});
-    }
-    changed
 }
 
 pub struct Launcher {
@@ -420,16 +282,6 @@ pub struct Launcher {
     pub(crate) projects_stale: bool,
     projects_refresh: Option<(u64, Receiver<connection::ProjectsRefresh>)>,
     pub(crate) version_meta: Option<VersionMeta>,
-    meta_flight: Option<(u64, Sender<()>, Receiver<Option<VersionMeta>>)>,
-    meta_retry_count: u8,
-    #[cfg(not(target_arch = "wasm32"))]
-    desktop_update_check: Option<(u64, Receiver<crate::platform::updater::CheckResult>)>,
-    #[cfg(not(target_arch = "wasm32"))]
-    desktop_update_install: Option<Receiver<crate::platform::updater::InstallProgress>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) desktop_update_offer: Option<crate::platform::updater::VerifiedOffer>,
-    #[cfg(not(target_arch = "wasm32"))]
-    desktop_update_feed: Option<Option<String>>,
     pub(crate) github_stars: github_stars::GithubStars,
     pub(crate) server_add: server_add::ServerAddState,
     folders: folders::Browser,
@@ -537,12 +389,6 @@ impl Launcher {
             && (self.catalogue_watch.is_none()
                 || self.workspace_stream_generation == 0
                 || self.workspace_stream_generation % 2 == 1)
-    }
-    #[cfg(test)]
-    pub(crate) fn meta_flight_generation_for_test(&self) -> Option<u64> {
-        self.meta_flight
-            .as_ref()
-            .map(|(generation, _, _)| *generation)
     }
     pub(crate) fn workspace_stream_online_for(&self, workspace_id: &str) -> bool {
         self.detached_reconcile.is_none()
@@ -704,16 +550,6 @@ impl Launcher {
             projects_stale: false,
             projects_refresh: None,
             version_meta: None,
-            meta_flight: None,
-            meta_retry_count: 0,
-            #[cfg(not(target_arch = "wasm32"))]
-            desktop_update_check: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            desktop_update_install: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            desktop_update_offer: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            desktop_update_feed: None,
             github_stars: github_stars::GithubStars::idle(),
             server_add: server_add::ServerAddState::default(),
             folders: Default::default(),
@@ -1156,6 +992,7 @@ pub(crate) fn remove_recent(s: &mut State, folder: &str, tx: &mut Tx) {
 }
 
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let meta_changed = meta::poll(s);
     let menu_unavailable = !crate::shell::launcher_replaces_project(s)
         || s.screen
             .launcher()
@@ -1172,7 +1009,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         false
     };
-    let menu_changed = rune_theme_codenomad::launcher::menu::poll(s, recent_menu_state, tx)
+    let menu_changed = meta_changed
+        | rune_theme_codenomad::launcher::menu::poll(s, recent_menu_state, tx)
         | clone::poll(s, tx)
         | disconnected::poll(s, tx)
         | sidecars_started;
@@ -1548,69 +1386,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         relayed = true;
     }
-    if let Some(l) = s.screen.launcher_mut()
-        && let Some((generation, _, rx)) = &l.meta_flight
-        && let Ok(meta) = rx.try_recv()
-    {
-        let current = l.connection_generation;
-        let same_gen = *generation == current;
-        l.meta_flight = None;
-        if same_gen {
-            if let Some(next) = meta {
-                let retry_delay = if next.update_pending {
-                    let idx = usize::from(l.meta_retry_count);
-                    if idx < META_STARTUP_RETRY_MS.len() {
-                        l.meta_retry_count = l.meta_retry_count.saturating_add(1);
-                        Some(META_STARTUP_RETRY_MS[idx])
-                    } else {
-                        Some(META_REFRESH_INTERVAL_MS)
-                    }
-                } else if next.update_feed.is_some() || next.update.is_some() {
-                    l.meta_retry_count = 0;
-                    Some(META_REFRESH_INTERVAL_MS)
-                } else {
-                    None
-                };
-                if l.version_meta.as_ref() != Some(&next) {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let mut next = next;
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if next.update.is_none()
-                        && let Some(offer) = l.desktop_update_offer.as_ref()
-                        && next.update_feed.as_deref().map(str::to_ascii_lowercase)
-                            == Some(offer.feed.as_str().to_owned())
-                    {
-                        next.update = Some(UpdateOffer {
-                            version: offer.version.clone(),
-                            url: offer.release_url.clone(),
-                        });
-                    }
-                    l.version_meta = Some(next);
-                    relayed = true;
-                }
-                if let Some(delay) = retry_delay {
-                    spawn_meta_fetch(l, Some(delay));
-                }
-            } else if l
-                .version_meta
-                .as_ref()
-                .is_some_and(|m| m.update_feed.is_some() || m.update.is_some())
-            {
-                spawn_meta_fetch(l, Some(META_REFRESH_INTERVAL_MS));
-            }
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if poll_desktop_updates(s, tx) {
-        relayed = true;
-    }
     let blocked = !can_change_session(s)
         || s.screen
             .launcher()
             .is_some_and(|l| l.authentication_required);
     let checked = {
         let Some(l) = s.screen.launcher_mut() else {
-            return relayed;
+            return relayed | browser_changed;
         };
         if !l.pending {
             l.visits.poll_checks()
@@ -1627,7 +1409,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(target_arch = "wasm32")]
     let pairing_required = crate::platform::pairing::required(s);
     let Some(l) = s.screen.launcher_mut() else {
-        return relayed;
+        return relayed | browser_changed;
     };
     let mut changed = relayed | browser_changed | checked.changed;
     let boot_changed = connection::poll_boot(l);
@@ -2344,14 +2126,6 @@ fn apply_connected(
         l.pending_recent_save = None;
         l.last_patched_recents = None;
         l.version_meta = None;
-        l.meta_flight = None;
-        l.meta_retry_count = 0;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            l.desktop_update_check = None;
-            l.desktop_update_offer = None;
-            l.desktop_update_feed = None;
-        }
         l.server_add.reset();
         l.clone.reset_for_connection_change();
         l.disconnected.clear();
@@ -2373,21 +2147,6 @@ fn apply_connected(
     }
     l.connection = Some(b);
     l.server_id = Some(server_id);
-    if l.version_meta.is_none() {
-        l.meta_flight = None;
-        l.meta_retry_count = 0;
-        spawn_meta_fetch(l, None);
-    } else if let Some(meta) = l.version_meta.as_ref()
-        && (meta.update_pending || meta.update_feed.is_some() || meta.update.is_some())
-    {
-        let delay = if meta.update_pending {
-            Some(META_STARTUP_RETRY_MS[0])
-        } else {
-            Some(META_REFRESH_INTERVAL_MS)
-        };
-        l.meta_flight = None;
-        spawn_meta_fetch(l, delay);
-    }
     if let Some(projects) = projects {
         l.projects = projects;
         l.projects_stale = false;
@@ -2399,6 +2158,7 @@ fn apply_connected(
     let has_project = l.project.is_some();
     let job_pending = l.pending;
     l.openings.retry_cleanup(l.connection.as_ref());
+    meta::sync(s);
     if connection_changed {
         dismiss_recent_menu(s, tx);
     }

@@ -36,7 +36,6 @@ enum DesktopUpdateStatus {
 enum DesktopRelease {
     UpToDate { meta_offer_version: Option<String> },
     Available(VerifiedOffer),
-    CachedVersion(String),
 }
 
 #[derive(Default)]
@@ -170,7 +169,7 @@ impl Info {
         {
             let start_check = |feed| platform::updater::check_async(feed, wake.clone());
             let enabled = !cfg!(test) && !rune_theme_codenomad::shell::is_headless();
-            changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check));
+            changed |= self.poll_desktop_updater(wake, enabled.then_some(start_check), backend);
         }
         changed
     }
@@ -180,6 +179,7 @@ impl Info {
         &mut self,
         wake: &Waker,
         start_check: Option<impl FnOnce(Option<String>) -> Receiver<CheckResult>>,
+        backend: Option<&crate::backend::Backend>,
     ) -> bool {
         let meta = self.value.as_ref().unwrap_or(&Value::Null);
         let saved_feed = value_text(&meta["updateFeed"]);
@@ -194,12 +194,6 @@ impl Info {
             if let Some(result) = result {
                 self.updater_check = None;
                 if same_feed && !self.failed {
-                    if matches!(result, CheckResult::Busy | CheckResult::Failed(_))
-                        && let Some(DesktopRelease::Available(offer)) = &self.updater_release
-                    {
-                        self.updater_release =
-                            Some(DesktopRelease::CachedVersion(offer.version.clone()));
-                    }
                     match result {
                         CheckResult::UpToDate => {
                             self.updater_release = Some(DesktopRelease::UpToDate {
@@ -212,7 +206,14 @@ impl Info {
                             self.updater_status = None;
                         }
                         CheckResult::Busy => {
-                            self.updater_status = Some(DesktopUpdateStatus::Busy);
+                            self.updater_status = match &self.updater_release {
+                                Some(DesktopRelease::Available(offer))
+                                    if offer.installable.is_some() =>
+                                {
+                                    None
+                                }
+                                _ => Some(DesktopUpdateStatus::Busy),
+                            };
                         }
                         CheckResult::Failed(_) => {
                             self.updater_status = Some(DesktopUpdateStatus::Failed {
@@ -234,6 +235,15 @@ impl Info {
                     Ok(platform::updater::InstallProgress::Restarting) => {
                         self.updater_status = Some(DesktopUpdateStatus::Restarting);
                         changed = true;
+                    }
+                    Ok(platform::updater::InstallProgress::OfferChanged) => {
+                        self.updater_install = None;
+                        self.updater_release = None;
+                        self.updater_status = None;
+                        self.refresh = true;
+                        self.updater_trigger = true;
+                        wake();
+                        return true;
                     }
                     Ok(platform::updater::InstallProgress::Busy) => {
                         self.updater_install = None;
@@ -271,11 +281,18 @@ impl Info {
             && offer.installable.is_some()
             && platform::updater::in_place_ready()
         {
-            self.updater_status = Some(DesktopUpdateStatus::Downloading);
-            self.updater_install = Some(platform::updater::install_and_restart_async(
+            self.updater_install = platform::updater::install_and_restart_async(
                 offer.clone(),
+                backend.cloned(),
                 wake.clone(),
-            ));
+            );
+            if self.updater_install.is_some() {
+                self.updater_status = Some(DesktopUpdateStatus::Downloading);
+            } else {
+                self.updater_release =
+                    platform::updater::known_offer(offer.feed).map(DesktopRelease::Available);
+                self.updater_trigger = true;
+            }
             changed = true;
         }
         if let Some(start_check) = start_check
@@ -290,7 +307,11 @@ impl Info {
             if !same_feed {
                 self.updater_release = None;
             }
-            self.updater_checked_feed = Some(resolve_feed(saved_feed));
+            let feed = resolve_feed(saved_feed);
+            if let Some(offer) = platform::updater::known_offer(feed) {
+                self.updater_release = Some(DesktopRelease::Available(offer));
+            }
+            self.updater_checked_feed = Some(feed);
             self.updater_status = Some(DesktopUpdateStatus::Checking);
             self.updater_check = Some(start_check(saved_feed.map(str::to_owned)));
             changed = true;
@@ -328,9 +349,6 @@ impl Info {
                         Some(offer.release_url.clone()),
                         offer.installable.is_some() && platform::updater::in_place_ready(),
                     );
-                }
-                Some(DesktopRelease::CachedVersion(version)) => {
-                    return (Some(version), None, false);
                 }
                 _ => {}
             }

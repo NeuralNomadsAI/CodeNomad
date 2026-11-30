@@ -10,21 +10,45 @@ const HISTORY: usize = 50;
 const BUBBLES: usize = 3;
 const LIFETIME: Duration = Duration::from_secs(10);
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn test_update_bubbles(s: &State) -> Vec<(&str, bool)> {
+    s.notifications
+        .in_app
+        .bubbles
+        .iter()
+        .map(|(record, _)| (record.body.as_str(), record.action.is_some()))
+        .collect()
+}
+
 pub(super) enum BubbleOptions {
     Default,
     Toast(u32),
     Compaction,
+    #[cfg(not(target_arch = "wasm32"))]
+    Persistent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum BubbleDeadline {
     Remaining(Duration),
     At(f64),
+    #[cfg(not(target_arch = "wasm32"))]
+    Persistent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RecordAction {
-    OpenUpdate { version: String, url: String },
+    OpenUpdate {
+        url: String,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    ReleasePage {
+        url: String,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    InstallUpdate {
+        version: String,
+    },
 }
 
 struct Record {
@@ -51,7 +75,9 @@ pub(super) struct Inbox {
     viewport: (f32, f32),
     touch: std::cell::Cell<bool>,
     dirty: bool,
-    announced_update: Option<(String, String)>,
+    announced_updates: VecDeque<(String, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_notice: Option<u64>,
     close_control: crate::window_control::WindowCloseState,
     #[cfg(any(test, feature = "test-support"))]
     clock_override_ms: Option<i64>,
@@ -89,13 +115,27 @@ impl Inbox {
     }
 
     pub(super) fn update_announced(&self, server_key: &str, version: &str) -> bool {
-        self.announced_update
-            .as_ref()
-            .is_some_and(|(srv, ver)| srv == server_key && ver == version)
+        self.announced_updates
+            .iter()
+            .any(|(srv, ver)| srv == server_key && ver == version)
     }
 
     pub(super) fn mark_update_announced(&mut self, server_key: String, version: String) {
-        self.announced_update = Some((server_key, version));
+        if self.update_announced(&server_key, &version) {
+            return;
+        }
+        self.announced_updates.push_back((server_key, version));
+        if self.announced_updates.len() > HISTORY {
+            self.announced_updates.pop_front();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn replace_desktop_notice(&mut self) {
+        if let Some(id) = self.desktop_notice.replace(self.next) {
+            self.bubbles.retain(|(record, _)| record.id != id);
+            self.dirty = true;
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -141,14 +181,17 @@ impl Inbox {
             });
         }
         if route.screen {
-            let duration = match options {
+            let deadline = match options {
                 // A supplied zero falls back to the Solid Toaster's eight-second default.
-                BubbleOptions::Toast(0) => Duration::from_secs(8),
-                BubbleOptions::Toast(ms) => Duration::from_millis(u64::from(ms)),
-                _ => LIFETIME,
+                BubbleOptions::Toast(0) => BubbleDeadline::Remaining(Duration::from_secs(8)),
+                BubbleOptions::Toast(ms) => {
+                    BubbleDeadline::Remaining(Duration::from_millis(u64::from(ms)))
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                BubbleOptions::Persistent => BubbleDeadline::Persistent,
+                _ => BubbleDeadline::Remaining(LIFETIME),
             };
-            self.bubbles
-                .push_front((record, BubbleDeadline::Remaining(duration)));
+            self.bubbles.push_front((record, deadline));
             if self.bubbles.len() > BUBBLES {
                 self.bubbles.pop_back();
             }
@@ -207,7 +250,7 @@ impl Inbox {
             .iter()
             .filter_map(|(_, deadline)| match *deadline {
                 BubbleDeadline::At(at) => Some(at),
-                BubbleDeadline::Remaining(_) => None,
+                _ => None,
             })
             .min_by(f64::total_cmp)
     }
@@ -342,7 +385,7 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     inbox.bubbles.retain(|(record, deadline)| {
         let alive = match *deadline {
             BubbleDeadline::At(at) => !visible || at > now,
-            BubbleDeadline::Remaining(_) => true,
+            _ => true,
         };
         alive && current(record)
     });
@@ -572,46 +615,85 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn update_action_label(s: &State, version: &str) -> &'static str {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if s.screen
-            .launcher()
-            .and_then(|l| l.desktop_update_offer.as_ref())
-            .is_some_and(|offer| offer.version == version && offer.installable.is_some())
-            && crate::platform::updater::in_place_ready()
-        {
-            return t("releases.desktop.install");
-        }
+    if s.desktop_updates.installable_offer(version).is_some() {
+        t("releases.desktop.install")
+    } else {
         t("releases.upgradeRequired.action.getUpdate")
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (s, version);
-        t("releases.devUpdateAvailable.action")
     }
 }
 
-fn open_update_url(s: &mut State, id: u64, version: &str, url: &str, tx: &mut Tx) {
+pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordAction, tx: &mut Tx) {
     if s.notifications.in_app.opened {
         close(s, tx);
     }
-    s.notifications.in_app.read(id);
-    s.notifications
-        .in_app
-        .bubbles
-        .retain(|(record, _)| record.id != id);
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::launcher::start_desktop_update_install_for_version(s, Some(version)) {
-        return;
+    if let Some(id) = id {
+        s.notifications.in_app.read(id);
+        s.notifications
+            .in_app
+            .bubbles
+            .retain(|(record, _)| record.id != id);
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = version;
-    let _ = tx.open_url_then(url, |s: &mut State, result, _| {
+    let url = match action {
+        RecordAction::OpenUpdate { url } => {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                crate::launcher::desktop_updates::check_announced(s, url.clone(), tx);
+                return;
+            }
+            #[cfg(target_arch = "wasm32")]
+            url
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        RecordAction::InstallUpdate { version } => {
+            if !crate::launcher::start_desktop_update_install_for_version(s, version, tx) {
+                crate::launcher::desktop_updates::trigger_check(s, tx);
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        RecordAction::ReleasePage { url } => url,
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let fallback = url.clone();
+    let _ = tx.open_url_then(url, move |s: &mut State, result, tx| {
         if result.is_err() {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                super::desktop_notice(s, super::DesktopNotice::Failed(fallback));
+                tx.instant();
+            }
+            #[cfg(target_arch = "wasm32")]
             crate::settings::open_preferences(s);
         }
+        let _ = tx;
     });
+}
+
+fn release_action(
+    _s: &State,
+    action: &RecordAction,
+    id: u64,
+) -> theme::HistoryAction<'static, State> {
+    let label = match action {
+        RecordAction::OpenUpdate { .. } => {
+            if cfg!(target_arch = "wasm32") {
+                t("releases.devUpdateAvailable.action")
+            } else {
+                t("releases.upgradeRequired.action.getUpdate")
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        RecordAction::ReleasePage { .. } => t("releases.upgradeRequired.action.getUpdate"),
+        #[cfg(not(target_arch = "wasm32"))]
+        RecordAction::InstallUpdate { version } => update_action_label(_s, version),
+    };
+    let action = action.clone();
+    theme::HistoryAction {
+        label,
+        invoke: Box::new(move |s, tx| invoke_update(s, Some(id), &action, tx)),
+    }
 }
 
 fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delete: bool) -> El {
@@ -626,16 +708,7 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
         )
     };
     let action = match &record.action {
-        Some(RecordAction::OpenUpdate { version, url }) => {
-            let version = version.clone();
-            let url = url.clone();
-            Some(theme::HistoryAction {
-                label: update_action_label(s, &version),
-                invoke: Box::new(move |s: &mut State, tx: &mut Tx| {
-                    open_update_url(s, id, &version, &url, tx);
-                }),
-            })
-        }
+        Some(action) => Some(release_action(s, action, id)),
         None => record
             .target
             .clone()
@@ -694,18 +767,14 @@ fn bubble_card(s: &State, record: &Record, height: f32) -> El {
     let id = record.id;
     let title = theme::title(&record.title);
     let mut toolbar = layout::action_row();
-    if let Some(RecordAction::OpenUpdate { version, url }) = &record.action {
-        let version = version.clone();
-        let url = url.clone();
+    if let Some(action) = &record.action {
+        let action = release_action(s, action, id);
         toolbar = toolbar.child(
-            layout::button_tx(
-                update_action_label(s, &version),
-                false,
-                move |s: &mut State, tx| {
-                    open_update_url(s, id, &version, &url, tx);
-                },
-            )
-            .tab_index(if skip_tab { -1 } else { 0 }),
+            layout::button_tx(action.label, false, action.invoke).tab_index(if skip_tab {
+                -1
+            } else {
+                0
+            }),
         );
     } else if let Some(target) = record
         .target

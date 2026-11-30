@@ -634,44 +634,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                 ),
             ]
         }
-        Menu::Help => vec![
-            menu_item(
-                "titlebar-menu-help",
-                t("window.menu.native.codenomadHelp"),
-                true,
-                None,
-                None,
-                crate::shell::open_help_home,
-            ),
-            menu_item(
-                "titlebar-menu-sponsor",
-                t("commands.openSponsor.label"),
-                true,
-                None,
-                None,
-                crate::shell::open_sponsor_page,
-            ),
-            TitlebarMenuEntry::Separator,
-            menu_item(
-                "titlebar-menu-get-updates",
-                t("window.menu.native.getUpdates"),
-                true,
-                None,
-                None,
-                |s, _| {
-                    crate::launcher::trigger_desktop_update_check(s);
-                    crate::settings::open_info(s);
-                },
-            ),
-            menu_item(
-                "titlebar-menu-about",
-                t("commands.openAbout.label"),
-                true,
-                None,
-                None,
-                |s, _| crate::settings::open_preferences(s),
-            ),
-        ],
+        Menu::Help => help_entries(),
     };
     shell::titlebar_menu_popover(
         anchor,
@@ -691,6 +654,113 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
         },
         layer,
     );
+}
+
+#[cfg(target_os = "windows")]
+fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
+    vec![
+        menu_item(
+            "titlebar-menu-help",
+            t("window.menu.native.codenomadHelp"),
+            true,
+            None,
+            None,
+            crate::shell::open_help_home,
+        ),
+        menu_item(
+            "titlebar-menu-sponsor",
+            t("commands.openSponsor.label"),
+            true,
+            None,
+            None,
+            crate::shell::open_sponsor_page,
+        ),
+        TitlebarMenuEntry::Separator,
+        menu_item(
+            "titlebar-menu-get-updates",
+            t("window.menu.native.getUpdates"),
+            true,
+            None,
+            None,
+            crate::launcher::trigger_desktop_update_check,
+        ),
+        menu_item(
+            "titlebar-menu-about",
+            t("commands.openAbout.label"),
+            true,
+            None,
+            None,
+            |s, _| crate::settings::open_info(s),
+        ),
+    ]
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::{
+        platform::updater::{self, CheckResult},
+        settings::preferences_requested,
+        shell::notifications,
+    };
+
+    fn select(s: &mut State, tx: &mut Tx, key: &str) {
+        for item in help_entries() {
+            if let TitlebarMenuEntry::Item { id, on_select, .. } = item
+                && id == key
+            {
+                on_select(s, tx);
+                return;
+            }
+        }
+        panic!("missing Help menu item: {key}");
+    }
+
+    #[test]
+    fn get_updates_reports_progress_without_opening_preferences_and_about_opens_info() {
+        let s = crate::init();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.update(|s, tx| {
+            let offer = updater::fixture_offer("2.0.0", updater::resolve_feed(None));
+            for (result, message, action) in [
+                (
+                    CheckResult::Available(offer.clone()),
+                    "releases.desktop.available",
+                    true,
+                ),
+                (CheckResult::Busy, "releases.desktop.busy", false),
+                (
+                    CheckResult::Failed("offline".into()),
+                    "releases.desktop.failed",
+                    true,
+                ),
+                (CheckResult::UpToDate, "releases.desktop.current", false),
+            ] {
+                let check = crate::launcher::fixture_desktop_check(s);
+                select(s, tx, "titlebar-menu-get-updates");
+                assert_eq!(preferences_requested(s), None);
+                assert_eq!(
+                    notifications::test_update_bubbles(s),
+                    [(t("releases.desktop.checking"), false)]
+                );
+                check.try_send((offer.feed, true, result)).unwrap();
+                crate::launcher::desktop_updates::poll(s, tx);
+                let expected = t(message).replace("{version}", &offer.version);
+                assert_eq!(
+                    notifications::test_update_bubbles(s),
+                    [(expected.as_str(), action)]
+                );
+            }
+
+            select(s, tx, "titlebar-menu-about");
+            assert_eq!(preferences_requested(s), Some("info"));
+        });
+    }
 }
 
 #[cfg(target_os = "windows")]

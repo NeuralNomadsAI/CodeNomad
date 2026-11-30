@@ -192,41 +192,19 @@ pub(super) fn claim_routes(
 }
 
 fn poll_app_update(s: &mut State) {
-    let already_announced = {
-        let Some(l) = s.screen.launcher() else {
-            return;
-        };
-        let Some(source) = l.connection.as_ref() else {
-            return;
-        };
-        let Some(offer) = l
-            .version_meta
-            .as_ref()
-            .and_then(|meta| meta.update.as_ref())
-        else {
-            return;
-        };
-        let server_key = source.client.server_identity().unwrap_or(&source.base);
-        s.notifications
-            .in_app
-            .update_announced(server_key, &offer.version)
+    let Some(offer) = crate::launcher::server_update_offer(s) else {
+        return;
     };
-    if already_announced {
+    let Some(source) = crate::launcher::update_backend(s) else {
+        return;
+    };
+    let server_key = release_source_key(Some(&source));
+    if s.notifications
+        .in_app
+        .update_announced(server_key, &offer.version)
+    {
         return;
     }
-    let Some((source, offer)) = s.screen.launcher().and_then(|l| {
-        Some((
-            l.connection.clone()?,
-            l.version_meta.as_ref()?.update.clone()?,
-        ))
-    }) else {
-        return;
-    };
-    let server_key = source
-        .client
-        .server_identity()
-        .unwrap_or(&source.base)
-        .to_owned();
     let ConfirmedRoute::Ready(route, allow_focused) =
         settings::notification_route(s, &source, Category::Updates)
     else {
@@ -234,7 +212,7 @@ fn poll_app_update(s: &mut State) {
     };
     s.notifications
         .in_app
-        .mark_update_announced(server_key, offer.version.clone());
+        .mark_update_announced(server_key.into(), offer.version.clone());
     if !route.screen
         && !route.history
         && (!route.system || !allow_focused && s.notifications.focused())
@@ -258,13 +236,132 @@ fn poll_app_update(s: &mut State) {
         &body,
         Variant::Info,
         None,
-        Some(RecordAction::OpenUpdate {
-            version: offer.version,
-            url: offer.url,
-        }),
+        Some(RecordAction::OpenUpdate { url: offer.url }),
         route,
         allow_focused,
         BubbleOptions::Toast(12_000),
+    );
+}
+
+fn release_source_key(source: Option<&Backend>) -> &str {
+    if cfg!(not(target_arch = "wasm32")) {
+        return "desktop";
+    }
+    source.map_or("desktop", |source| {
+        source.client.server_identity().unwrap_or(&source.base)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) enum DesktopNotice<'a> {
+    Checking,
+    Current,
+    Busy,
+    Available {
+        offer: &'a crate::platform::updater::VerifiedOffer,
+        keep_visible: bool,
+    },
+    Failed(String),
+    Downloading,
+    Restarting,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
+    use crate::settings::notification_routing::Route;
+
+    let locale = settings::app_locale(s);
+    let source = crate::launcher::update_backend(s);
+    let keep_visible = matches!(
+        notice,
+        DesktopNotice::Available {
+            keep_visible: true,
+            ..
+        }
+    );
+    let (key, variant, persistent, action, version) = match notice {
+        DesktopNotice::Checking => ("checking", Variant::Info, true, None, None),
+        DesktopNotice::Current => ("current", Variant::Success, false, None, None),
+        DesktopNotice::Busy => ("busy", Variant::Info, false, None, None),
+        DesktopNotice::Downloading => ("downloading", Variant::Info, true, None, None),
+        DesktopNotice::Restarting => ("restarting", Variant::Info, true, None, None),
+        DesktopNotice::Available { offer, .. } => {
+            let server = release_source_key(source.as_ref());
+            s.notifications
+                .in_app
+                .mark_update_announced(server.into(), offer.version.clone());
+            (
+                "available",
+                Variant::Info,
+                true,
+                Some(
+                    if s.desktop_updates
+                        .installable_offer(&offer.version)
+                        .is_some()
+                    {
+                        RecordAction::InstallUpdate {
+                            version: offer.version.clone(),
+                        }
+                    } else {
+                        RecordAction::ReleasePage {
+                            url: offer.release_url.clone(),
+                        }
+                    },
+                ),
+                Some(offer.version.as_str()),
+            )
+        }
+        DesktopNotice::Failed(url) => (
+            "failed",
+            Variant::Error,
+            true,
+            Some(RecordAction::ReleasePage { url }),
+            None,
+        ),
+    };
+    let retain = action.is_some();
+    let (mut route, allow_focused) = match source
+        .as_ref()
+        .filter(|_| retain)
+        .map(|source| settings::notification_route(s, source, Category::Updates))
+    {
+        Some(ConfirmedRoute::Ready(route, allow_focused)) => (route, allow_focused),
+        _ => (
+            Route {
+                screen: true,
+                history: retain,
+                system: false,
+            },
+            false,
+        ),
+    };
+    if keep_visible {
+        route.screen = true;
+    }
+    if variant == Variant::Error {
+        route.screen = true;
+        route.history = true;
+    }
+    let body = catalogue::format(
+        locale,
+        &format!("releases.desktop.{key}"),
+        &[("version", version.unwrap_or_default())],
+    );
+    s.notifications.in_app.replace_desktop_notice();
+    publish_with_action(
+        s,
+        crate::strings::with_locale(locale, || crate::strings::t("window.title.main")),
+        &body,
+        variant,
+        None,
+        action,
+        route,
+        allow_focused,
+        if persistent {
+            BubbleOptions::Persistent
+        } else {
+            BubbleOptions::Default
+        },
     );
 }
 
@@ -392,7 +489,7 @@ fn publish_with_action(
             body,
             variant,
             target.clone(),
-            action,
+            action.clone(),
             &route,
             bubble,
         );
@@ -405,11 +502,19 @@ fn publish_with_action(
     } else {
         let id = host.next_id;
         host.next_id += 1;
-        if let Some(presented) = host.show_system(id, title, body, || {}) {
+        let actionable = action.is_some() && cfg!(not(target_arch = "wasm32"));
+        let clicks = host.send_click.clone();
+        let wake = s.wake.clone();
+        let activate = move || {
+            if actionable && clicks.try_send((id, 0)).is_ok() {
+                wake();
+            }
+        };
+        if let Some(presented) = host.show_system(id, title, body, activate) {
             if host.system_messages.len() >= RETAINED {
                 host.system_messages.pop_front();
             }
-            host.system_messages.push_back(presented);
+            host.system_messages.push_back((id, presented, action));
         }
     }
 }
