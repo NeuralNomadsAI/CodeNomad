@@ -449,6 +449,63 @@ impl Document {
         self.stage_value(Choice::OpenCodeBinaries, ChoiceValue::OpenCodeBinaries(op));
     }
 
+    pub(super) fn stage_thinking_selection(&mut self, key: String, value: Option<String>) {
+        let mut merged = match self.write.requested.get(&Choice::ThinkingSelections) {
+            Some(ChoiceValue::ThinkingSelections(existing)) => existing.clone(),
+            _ => std::collections::BTreeMap::new(),
+        };
+        merged.insert(key, value);
+        self.stage_value(
+            Choice::ThinkingSelections,
+            ChoiceValue::ThinkingSelections(merged),
+        );
+    }
+
+    pub(super) fn requested_thinking_selection(&self, key: &str) -> Option<Option<&str>> {
+        if !self.choice_failed(Choice::ThinkingSelections)
+            && let Some(ChoiceValue::ThinkingSelections(map)) =
+                self.write.requested.get(&Choice::ThinkingSelections)
+            && let Some(val) = map.get(key)
+        {
+            return Some(val.as_deref());
+        }
+        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Operation::Write(sent) = &flight.operation
+                && let Some(ChoiceValue::ThinkingSelections(map)) =
+                    sent.get(&Choice::ThinkingSelections)
+                && let Some(val) = map.get(key)
+            {
+                return Some(val.as_deref());
+            }
+        }
+        None
+    }
+
+    pub(super) fn thinking_selection_pending(&self) -> bool {
+        (self
+            .write
+            .requested
+            .contains_key(&Choice::ThinkingSelections)
+            || self.write.pending.contains(&Choice::ThinkingSelections)
+            || self
+                .write
+                .uncertain
+                .contains_key(&Choice::ThinkingSelections)
+            || [self.flight.as_ref(), self.barrier.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|flight| {
+                    matches!(
+                        &flight.operation,
+                        Operation::Write(sent) if sent.contains_key(&Choice::ThinkingSelections)
+                    )
+                }))
+            && !self.choice_failed(Choice::ThinkingSelections)
+    }
+
     pub(super) fn transport_epoch(&self) -> u64 {
         self.transport_epoch
     }
@@ -589,6 +646,7 @@ impl Document {
                 | Choice::OpenCodeBinary
                 | Choice::OpenCodeBinaries
                 | Choice::PaletteMutation
+                | Choice::ThinkingSelections
         ) {
             self.write.failed.remove(&choice);
         }
@@ -685,7 +743,8 @@ impl Document {
             | ChoiceValue::Palette(_)
             | ChoiceValue::Environment { .. }
             | ChoiceValue::OpenCodeBinary(_)
-            | ChoiceValue::OpenCodeBinaries(_) => None,
+            | ChoiceValue::OpenCodeBinaries(_)
+            | ChoiceValue::ThinkingSelections(_) => None,
         }
     }
 

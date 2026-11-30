@@ -290,7 +290,7 @@ fn render_body(
     } else if tool.name == "todowrite" {
         split_title(label("todowrite"), todo::title(tool))
     } else if tool.name == "question" {
-        split_title(label("question"), question::title(tool).into())
+        (question::title(tool).into(), None)
     } else if tool.name == "apply_patch" {
         split_title(label("apply_patch"), apply_patch::title(tool))
     } else {

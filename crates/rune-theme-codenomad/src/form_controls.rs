@@ -400,6 +400,7 @@ pub const FORM_FOCUS_ANCHOR: &str = "form-header";
 pub fn form_title(title: &str) -> El {
     let t = tokens(layout::dark());
     text(title)
+        .text_role(TextRole::Label)
         .color(surface_text_color(t, &["text-primary", "text-secondary"]))
         .wrap_anywhere()
 }
@@ -441,7 +442,7 @@ pub fn form_header(eyebrow: &str, title: &str, required: bool) -> El {
     } else {
         form_title(title).key("form-title")
     };
-    col()
+    let mut header = col()
         .key(FORM_FOCUS_ANCHOR)
         .w_full()
         .gap(t.space(Space::Xs).px())
@@ -450,14 +451,20 @@ pub fn form_header(eyebrow: &str, title: &str, required: bool) -> El {
         .keyboard_focus_only()
         .tab_index(-1)
         .focus_ring(2.0, -2.0, focus_color)
-        .focus_ring_radius(0.0)
-        .child(
+        .focus_ring_radius(0.0);
+    if !eyebrow.trim().is_empty() {
+        header = header.child(
             text(eyebrow)
                 .key("form-eyebrow")
+                .text_role(TextRole::Small)
                 .color(eyebrow_color)
                 .wrap_anywhere(),
-        )
-        .child(title_el)
+        );
+    }
+    if !title.trim().is_empty() {
+        header = header.child(title_el);
+    }
+    header
 }
 
 pub fn form_error(message: &str) -> El {
@@ -675,6 +682,60 @@ pub fn form_textarea<S: 'static>(
     invalid: bool,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
+    form_text_field_inner(
+        key,
+        edit,
+        label,
+        None,
+        description,
+        disabled,
+        required,
+        invalid,
+        false,
+        on_edit,
+    )
+}
+
+/// Compact single-line text input with placeholder for custom form values ("Other values").
+#[allow(clippy::too_many_arguments)]
+pub fn form_text_input<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    description: Option<&str>,
+    disabled: bool,
+    required: bool,
+    invalid: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
+    form_text_field_inner(
+        key,
+        edit,
+        label,
+        Some(placeholder),
+        description,
+        disabled,
+        required,
+        invalid,
+        true,
+        on_edit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn form_text_field_inner<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: Option<&str>,
+    description: Option<&str>,
+    disabled: bool,
+    required: bool,
+    invalid: bool,
+    compact: bool,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let k = crate::field_kit(dark);
@@ -810,6 +871,18 @@ pub fn form_textarea<S: 'static>(
         .required(required)
         .invalid(invalid)
         .disabled(disabled);
+    if compact {
+        input = input.single_line();
+    }
+    if let Some(hint) = placeholder.filter(|h| !h.trim().is_empty()) {
+        let hint_color = contrasting_color(
+            t,
+            &["text-muted", "text-secondary", "text-primary"],
+            &fill_bgs,
+            3.0,
+        );
+        input = input.placeholder(hint, hint_color);
+    }
     if let Some(desc) = non_empty(description) {
         input = input.description(desc);
     }
@@ -827,7 +900,8 @@ pub fn form_textarea<S: 'static>(
                 }
                 let incoming: &str = match &ev.key {
                     rune::Key::Text(t) if !ev.mods.alt && !t.is_empty() => t.as_str(),
-                    rune::Key::Enter if ev.mods.shift || ev.mods.alt => "\n",
+                    rune::Key::Enter if !compact && (ev.mods.shift || ev.mods.alt) => "\n",
+                    rune::Key::Enter if compact => return true,
                     _ => return false,
                 };
                 let edit = key_access(s);
@@ -852,18 +926,40 @@ pub fn form_textarea<S: 'static>(
                 if raw.is_empty() {
                     return false;
                 }
+                let flattened: std::borrow::Cow<'_, str> =
+                    if compact && (raw.contains('\n') || raw.contains('\r')) {
+                        let mut out = String::with_capacity(raw.len());
+                        let mut chars = raw.chars().peekable();
+                        while let Some(ch) = chars.next() {
+                            if ch == '\r' {
+                                if chars.peek() == Some(&'\n') {
+                                    chars.next();
+                                }
+                                out.push(' ');
+                            } else if ch == '\n' {
+                                out.push(' ');
+                            } else {
+                                out.push(ch);
+                            }
+                        }
+                        std::borrow::Cow::Owned(out)
+                    } else {
+                        std::borrow::Cow::Borrowed(raw)
+                    };
+                let sanitized = flattened.as_ref();
                 let edit = paste_access(s);
                 clamp_form_text_edit(edit);
                 let (sel_start, sel_end) = safe_edit_range(edit);
                 let kept_utf16 = edit.text[..sel_start].encode_utf16().count()
                     + edit.text[sel_end..].encode_utf16().count();
                 let remaining = MAX_FORM_EDITOR_UTF16.saturating_sub(kept_utf16);
-                let prefix_len = utf16_normalized_paste_prefix_byte_len(raw, remaining);
-                if prefix_len == raw.len() {
+                let prefix_len = utf16_normalized_paste_prefix_byte_len(sanitized, remaining);
+                let needs_override = compact && matches!(flattened, std::borrow::Cow::Owned(_));
+                if !needs_override && prefix_len == sanitized.len() {
                     return false;
                 }
                 if prefix_len > 0 {
-                    edit.paste(&raw[..prefix_len]);
+                    edit.paste(&sanitized[..prefix_len]);
                 } else if sel_start != sel_end {
                     edit.insert("");
                 }
@@ -884,11 +980,17 @@ pub fn form_textarea<S: 'static>(
         .key(key.to_string())
         .w_full()
         .role("textbox")
-        .padding(metrics.padding)
         .radius(0.0)
         .fill(fill)
         .border(1.0, border)
         .child(viewport);
+    box_el = if compact {
+        box_el
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+    } else {
+        box_el.padding(metrics.padding)
+    };
     if !disabled && edit.focused {
         box_el = box_el.outline(2.0, -2.0, focus_color);
     }
@@ -991,6 +1093,7 @@ pub fn clear_choice_button<S: 'static>(
         .focusable(!disabled)
         .disabled(disabled)
         .focus_return(FORM_FOCUS_ANCHOR)
+        .self_start()
         .min_h(t.metric("button", "minHeight").px())
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Xs).px())
@@ -1247,13 +1350,13 @@ pub fn radio_option<S: 'static>(
         .key("indicator")
         .size(16.0, 16.0)
         .center()
-        .radius(0.0)
+        .radius(8.0)
         .fill(indicator_fill)
         .border(1.0, indicator_border)
         .child(
             el().key("mark")
                 .size(8.0, 8.0)
-                .radius(0.0)
+                .radius(4.0)
                 .fill(mark_color)
                 .opacity(if selected { 1.0 } else { 0.0 }),
         )

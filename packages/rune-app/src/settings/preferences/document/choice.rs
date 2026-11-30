@@ -28,6 +28,7 @@ pub(in crate::settings::preferences) enum Choice {
     Mode,
     Palette(bool),
     PaletteMutation,
+    ThinkingSelections,
 }
 
 fn env_key_eq(a: &str, b: &str) -> bool {
@@ -69,6 +70,17 @@ impl Choice {
     ) {
         if self == Self::ShortcutReset {
             patch["settings"]["hotkeyOverrides"] = Value::Null;
+            return;
+        }
+        if self == Self::ThinkingSelections {
+            if let ChoiceValue::ThinkingSelections(entries) = value {
+                for (key, variant) in entries {
+                    patch["models"]["thinkingSelections"][key] = match variant {
+                        Some(v) => Value::String(v.clone()),
+                        None => Value::Null,
+                    };
+                }
+            }
             return;
         }
         if let Self::Shortcut(id) = self {
@@ -154,7 +166,8 @@ impl Choice {
             | Self::Environment
             | Self::OpenCodeBinary
             | Self::OpenCodeBinaries
-            | Self::PaletteMutation => (),
+            | Self::PaletteMutation
+            | Self::ThinkingSelections => (),
             Self::Palette(dark) => {
                 let legacy = crate::settings::palettes::legacy_scheme(snapshot, &Value::Null);
                 crate::settings::palettes::migrate_active_builtin_override(
@@ -177,6 +190,18 @@ impl Choice {
         if self == Self::ShortcutReset {
             let overrides = &snapshot["settings"]["hotkeyOverrides"];
             return overrides.is_null() || overrides.as_object().is_some_and(|map| map.is_empty());
+        }
+        if self == Self::ThinkingSelections {
+            return matches!(value, ChoiceValue::ThinkingSelections(entries) if entries.iter().all(|(key, variant)| {
+                let actual = snapshot
+                    .get("models")
+                    .and_then(|m| m.get("thinkingSelections"))
+                    .and_then(|s| s.get(key))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty());
+                actual == variant.as_deref()
+            }));
         }
         if let Self::Shortcut(id) = self {
             return matches!(value, ChoiceValue::Shortcut(binding)
@@ -272,7 +297,8 @@ impl Choice {
             | Self::Environment
             | Self::OpenCodeBinary
             | Self::OpenCodeBinaries
-            | Self::PaletteMutation => false,
+            | Self::PaletteMutation
+            | Self::ThinkingSelections => false,
             Self::Palette(dark) => {
                 let mode = if dark { "dark" } else { "light" };
                 let slot = &appearance[mode];
@@ -438,6 +464,7 @@ pub(super) enum ChoiceValue {
     },
     OpenCodeBinary(String),
     OpenCodeBinaries(OpenCodeBinariesOp),
+    ThinkingSelections(BTreeMap<String, Option<String>>),
 }
 
 impl ChoiceValue {
@@ -453,4 +480,35 @@ pub(super) type Choices = BTreeMap<Choice, ChoiceValue>;
 
 pub(super) fn is_transcript(choice: Choice) -> bool {
     matches!(choice, Choice::TranscriptPreset | Choice::TranscriptRow(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ba29_thinking_selections_patch_matches_solid_state_owner_shape() {
+        let mut entries = BTreeMap::new();
+        entries.insert("anthropic/claude-opus".to_owned(), Some("high".to_owned()));
+        entries.insert("openai/gpt-5".to_owned(), None);
+        let mut patch = json!({});
+        Choice::ThinkingSelections.put(
+            &mut patch,
+            &ChoiceValue::ThinkingSelections(entries),
+            &json!({}),
+            false,
+        );
+        assert_eq!(
+            patch,
+            json!({
+                "models": {
+                    "thinkingSelections": {
+                        "anthropic/claude-opus": "high",
+                        "openai/gpt-5": null
+                    }
+                }
+            }),
+            "BA29 Owner::State patch must match Solid's root models.thinkingSelections shape (no nested ui key)"
+        );
+    }
 }

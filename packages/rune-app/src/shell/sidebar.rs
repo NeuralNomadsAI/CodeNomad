@@ -3310,30 +3310,34 @@ mod visual_parity_tests {
                 tx.focus("composer", false);
             });
             settle(&mut rt);
+            let is_disabled = |item: &Value| {
+                item["states"]
+                    .as_array()
+                    .is_some_and(|states| states.iter().any(|s| s == "disabled"))
+            };
             click(&mut rt, "window.menu.edit");
-            let edit_menu = rt.popup_menu().expect("SH10 Edit popup menu must open");
-            assert_eq!(
-                edit_menu.find("cut").map(|item| item.is_enabled()),
-                Some(true),
-                "SH10 Edit Cut must be enabled when composer text is selected"
+            assert!(
+                rt.popup_menu().is_none(),
+                "BA14 Windows titlebar menu must render in-window without Win32 TrackPopupMenu"
             );
-            assert_eq!(
-                edit_menu.find("copy").map(|item| item.is_enabled()),
-                Some(true),
-                "SH10 Edit Copy must be enabled when composer text is selected"
+            let edit_tree = rt.accessibility_json();
+            assert!(
+                find_node(&edit_tree, "titlebar-menu-popover").is_some(),
+                "SH10 in-window Edit menu popover must open"
             );
-            assert_eq!(
-                edit_menu.find("paste").map(|item| item.is_enabled()),
-                Some(true),
-                "SH10 Edit Paste must be enabled when composer is focused"
-            );
-            assert_eq!(
-                edit_menu.find("select-all").map(|item| item.is_enabled()),
-                Some(true),
-                "SH10 Edit Select All must be enabled when composer has text"
-            );
-            rt.resolve_popup(Some("cut")).unwrap();
-            settle(&mut rt);
+            for id in [
+                "titlebar-menu-cut",
+                "titlebar-menu-copy",
+                "titlebar-menu-paste",
+                "titlebar-menu-select-all",
+            ] {
+                let item = find_node(&edit_tree, id).unwrap_or_else(|| panic!("missing {id}"));
+                assert!(
+                    !is_disabled(item),
+                    "SH10 Edit {id} must be enabled when composer text is selected: {item}"
+                );
+            }
+            click(&mut rt, "titlebar-menu-cut");
             assert_eq!(
                 rt.state.draft.text, " world",
                 "SH10 Edit Cut must remove selected composer text via TextEdit"
@@ -3350,16 +3354,32 @@ mod visual_parity_tests {
             });
             settle(&mut rt);
             click(&mut rt, "window.menu.edit");
-            let other_menu = rt.popup_menu().expect("SH10 Edit popup menu must open");
-            for id in ["cut", "copy", "paste", "select-all"] {
-                assert_eq!(
-                    other_menu.find(id).map(|item| item.is_enabled()),
-                    Some(false),
-                    "SH10 Edit {id} must stay disabled outside composer focus"
+            let other_tree = rt.accessibility_json();
+            assert!(
+                find_node(&other_tree, "titlebar-menu-popover").is_some(),
+                "SH10 in-window Edit menu popover must open outside composer"
+            );
+            for id in [
+                "titlebar-menu-cut",
+                "titlebar-menu-copy",
+                "titlebar-menu-paste",
+                "titlebar-menu-select-all",
+            ] {
+                let item = find_node(&other_tree, id).unwrap_or_else(|| panic!("missing {id}"));
+                assert!(
+                    is_disabled(item),
+                    "SH10 Edit {id} must stay disabled outside composer focus: {item}"
                 );
             }
-            rt.resolve_popup(None).unwrap();
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Escape,
+                mods: rune::Mods::default(),
+            });
             settle(&mut rt);
+            assert!(
+                rt.find("titlebar-menu-popover").is_none(),
+                "SH10 Escape must close the in-window Edit menu"
+            );
             assert_eq!(
                 rt.state.draft.text, " world",
                 "SH10 Edit menu outside composer must not mutate composer draft"

@@ -36,6 +36,15 @@ pub struct EmptyStateCopy<'a> {
     pub tip_attach_files_prefix: &'a str,
 }
 
+pub fn brand_logo_icon(size: f32) -> El {
+    let glyph = if dark() {
+        &LOGO_ON_DARK
+    } else {
+        &LOGO_ON_LIGHT
+    };
+    icon(glyph, size).a11y_hidden()
+}
+
 pub fn brand_logo(logo_alt: &str, size: f32) -> El {
     let glyph = if dark() {
         &LOGO_ON_DARK

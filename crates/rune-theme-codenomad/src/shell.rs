@@ -6,6 +6,7 @@ pub mod icons;
 pub mod notices;
 pub mod tab_rename;
 pub mod temporary_close;
+mod titlebar_menu;
 pub mod transcript_filters;
 use crate::{
     Length, Space, TextRole, kit,
@@ -21,6 +22,7 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar,
 };
 use std::rc::Rc;
+pub use titlebar_menu::{TitlebarMenuEntry, titlebar_menu_button, titlebar_menu_popover};
 
 // Solid's shell/storage.ts and instance-shell2.tsx own these layout breakpoints.
 pub const CENTER_MIN: f32 = 390.0;
@@ -110,6 +112,71 @@ pub type WindowApp<S> = rune::App<S>;
 pub type WindowFeed<S> = rune::AppHandle<S>;
 pub use rune::CloseResponse;
 
+pub const MIN_UI_ZOOM: f32 = 0.5;
+pub const MAX_UI_ZOOM: f32 = 2.0;
+pub const UI_ZOOM_STEP: f32 = 0.1;
+
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        ((zoom * 10.0).round() / 10.0).clamp(MIN_UI_ZOOM, MAX_UI_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+pub fn apply_zoom<S>(cx: &mut Cx<S>, zoom: f32) {
+    cx.zoom(clamp_zoom(zoom));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SavedWindowPlacement {
+    pub position: (i32, i32),
+    pub content_size: (u32, u32),
+    pub dpi_ratio: f64,
+    pub maximized: bool,
+    pub display: Option<((i32, i32), (u32, u32))>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CapturedWindowPlacement {
+    pub position: (i32, i32),
+    pub content_size: (u32, u32),
+    pub dpi_ratio: f64,
+    pub maximized: bool,
+    pub full_screen: bool,
+    pub minimized_without_restore: bool,
+    pub display: Option<((i32, i32), (u32, u32))>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn capture_window_placement(window: &rune::WindowHandle) -> Option<CapturedWindowPlacement> {
+    let p = window.placement()?;
+    let (position, content_size) = p.restore.unwrap_or((p.position, p.content_size));
+    Some(CapturedWindowPlacement {
+        position,
+        content_size,
+        dpi_ratio: p.scale,
+        maximized: p.maximized,
+        full_screen: p.full_screen,
+        minimized_without_restore: p.minimized && p.restore.is_none(),
+        display: p.display,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn placed_app<S: 'static>(app: App<S>, saved: SavedWindowPlacement) -> App<S> {
+    app.window_placement(rune::WindowPlacement {
+        position: saved.position,
+        content_size: saved.content_size,
+        scale: saved.dpi_ratio,
+        maximized: saved.maximized,
+        display: saved.display,
+        ..Default::default()
+    })
+}
+
 pub fn app<S: 'static>(
     spec: AppSpec<S>,
     close_request: fn(&mut S, &mut Tx) -> CloseResponse,
@@ -186,16 +253,27 @@ pub fn titlebar<S>(cx: &mut Cx<S>, title: &str, rtl: bool, menus: El) -> El {
             rune::Direction::Ltr
         })
         .fill(t.color("surface-shade-strong"));
-    if !cfg!(target_os = "windows") {
+    if cfg!(target_os = "windows") {
+        let logo = crate::empty_state::brand_logo_icon(16.0).key("titlebar-app-logo");
         bar = bar.leading(
-            text(title)
-                .key("app-title")
-                .font(t.text(TextRole::Small))
-                .color(t.color("text-secondary"))
-                .truncate(),
+            row()
+                .center_y()
+                .gap(t.space(Space::Sm).px())
+                .child(logo)
+                .child(menus),
         );
+    } else {
+        bar = bar
+            .leading(
+                text(title)
+                    .key("app-title")
+                    .font(t.text(TextRole::Small))
+                    .color(t.color("text-secondary"))
+                    .truncate(),
+            )
+            .leading(menus);
     }
-    bar.leading(menus).build(&kit(layout::dark()))
+    bar.build(&kit(layout::dark()))
 }
 
 pub fn titlebar_menu<S: 'static>(label: &str, activate: impl Fn(&mut S, &mut Tx) + 'static) -> El {

@@ -1,6 +1,8 @@
 //! Composer container, single-row context footer, and icon action buttons matching Solid PromptInput.
 #[path = "composer_aside.rs"]
 pub mod aside;
+#[path = "composer_model_picker.rs"]
+pub mod model_picker;
 use crate::{
     Length, Space,
     layout::{self, Layout},

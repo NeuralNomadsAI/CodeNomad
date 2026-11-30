@@ -1,0 +1,282 @@
+//! Main desktop window geometry and UI zoom persistence across launches.
+use super::frame_file::{profile_state_file, read_plain_file, write_plain_file};
+use rune::WindowHandle;
+use rune_theme_codenomad::shell;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+const MIN_WIDTH: u32 = 480;
+const MIN_HEIGHT: u32 = 360;
+const MAX_DIM: u32 = 16_384;
+const MIN_DPI_RATIO: f64 = 0.5;
+const MAX_DPI_RATIO: f64 = 8.0;
+
+static LIVE: Mutex<Option<(WindowHandle, PathBuf)>> = Mutex::new(None);
+static LIVE_ZOOM: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
+fn default_window_file() -> Option<PathBuf> {
+    profile_state_file("rune-window", "window-frame.json")
+}
+
+fn clamp_dpi_ratio(ratio: f64) -> f64 {
+    if ratio.is_finite() {
+        ratio.clamp(MIN_DPI_RATIO, MAX_DPI_RATIO)
+    } else {
+        1.0
+    }
+}
+
+fn decode_display(value: &Value) -> Option<((i32, i32), (u32, u32))> {
+    let [dx, dy, dw, dh] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let w = u32::try_from(dw.as_u64()?).ok()?;
+    let h = u32::try_from(dh.as_u64()?).ok()?;
+    if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+        return None;
+    }
+    Some((
+        (dx.as_i64()?.try_into().ok()?, dy.as_i64()?.try_into().ok()?),
+        (w, h),
+    ))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    position: (i32, i32),
+    dimensions: (u32, u32),
+    dpi_ratio: f64,
+    maximized: bool,
+    display: Option<((i32, i32), (u32, u32))>,
+    ui_zoom: f32,
+}
+
+impl Frame {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let value: Value = serde_json::from_slice(bytes).ok()?;
+        if value["version"].as_u64() != Some(1) {
+            return None;
+        }
+        let [x, y] = value["position"].as_array()?.as_slice() else {
+            return None;
+        };
+        let [w, h] = value["contentSize"].as_array()?.as_slice() else {
+            return None;
+        };
+        let width = u32::try_from(w.as_u64()?).ok()?;
+        let height = u32::try_from(h.as_u64()?).ok()?;
+        if !(MIN_WIDTH..=MAX_DIM).contains(&width) || !(MIN_HEIGHT..=MAX_DIM).contains(&height) {
+            return None;
+        }
+        let dpi_ratio = value["dpiRatio"]
+            .as_f64()
+            .map(clamp_dpi_ratio)
+            .unwrap_or(1.0);
+        let display = decode_display(&value["display"]);
+        let ui_zoom = value["zoom"]
+            .as_f64()
+            .map(|z| shell::clamp_zoom(z as f32))
+            .unwrap_or(1.0);
+        Some(Self {
+            position: (x.as_i64()?.try_into().ok()?, y.as_i64()?.try_into().ok()?),
+            dimensions: (width, height),
+            dpi_ratio,
+            maximized: value["maximized"].as_bool()?,
+            display,
+            ui_zoom,
+        })
+    }
+
+    fn encode(self) -> Vec<u8> {
+        let mut object = serde_json::Map::new();
+        object.insert("version".into(), json!(1));
+        object.insert("position".into(), json!(self.position));
+        object.insert("contentSize".into(), json!(self.dimensions));
+        object.insert("dpiRatio".into(), json!(clamp_dpi_ratio(self.dpi_ratio)));
+        object.insert("maximized".into(), json!(self.maximized));
+        if let Some(((dx, dy), (dw, dh))) = self.display {
+            object.insert("display".into(), json!([dx, dy, dw, dh]));
+        }
+        object.insert("zoom".into(), json!(shell::clamp_zoom(self.ui_zoom)));
+        Value::Object(object).to_string().into_bytes()
+    }
+}
+
+fn should_restore_for(args: &[String], headless: bool, test_support: bool) -> bool {
+    !(headless
+        || test_support
+        || args
+            .iter()
+            .any(|arg| arg == "--new-window" || super::launch::is_qualification_arg(arg)))
+}
+
+fn should_restore() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    should_restore_for(
+        &args,
+        shell::is_headless(),
+        cfg!(any(test, feature = "test-support")),
+    )
+}
+
+fn load_saved_frame() -> Option<Frame> {
+    if !should_restore() {
+        return None;
+    }
+    let path = default_window_file()?;
+    let bytes = read_plain_file(&path)?;
+    Frame::decode(&bytes)
+}
+
+pub(crate) fn saved_placement() -> Option<shell::SavedWindowPlacement> {
+    let frame = load_saved_frame()?;
+    set_live_zoom(frame.ui_zoom);
+    Some(shell::SavedWindowPlacement {
+        position: frame.position,
+        content_size: frame.dimensions,
+        dpi_ratio: frame.dpi_ratio,
+        maximized: frame.maximized,
+        display: frame.display,
+    })
+}
+
+pub(crate) fn saved_zoom() -> f32 {
+    load_saved_frame().map_or(1.0, |frame| frame.ui_zoom)
+}
+
+pub(crate) fn set_live_zoom(ui_zoom: f32) {
+    LIVE_ZOOM.store(shell::clamp_zoom(ui_zoom).to_bits(), Ordering::Relaxed);
+}
+
+pub(crate) fn attach(window: WindowHandle) {
+    if !should_restore() {
+        return;
+    }
+    let Some(path) = default_window_file() else {
+        return;
+    };
+    if let Ok(mut live) = LIVE.lock() {
+        *live = Some((window, path));
+    }
+}
+
+fn update_saved_zoom_only(path: &Path, ui_zoom: f32) {
+    let Some(mut existing) = read_plain_file(path).as_deref().and_then(Frame::decode) else {
+        return;
+    };
+    existing.ui_zoom = shell::clamp_zoom(ui_zoom);
+    let bytes = existing.encode();
+    if Frame::decode(&bytes).is_some() {
+        let _ = write_plain_file(path, "window-frame", &bytes);
+    }
+}
+
+pub(crate) fn save() {
+    let Some((window, path)) = LIVE.lock().ok().and_then(|mut live| live.take()) else {
+        return;
+    };
+    let Some(captured) = shell::capture_window_placement(&window) else {
+        return;
+    };
+    let ui_zoom = shell::clamp_zoom(f32::from_bits(LIVE_ZOOM.load(Ordering::Relaxed)));
+    if captured.full_screen || captured.minimized_without_restore {
+        update_saved_zoom_only(&path, ui_zoom);
+        return;
+    }
+    let bytes = Frame {
+        position: captured.position,
+        dimensions: captured.content_size,
+        dpi_ratio: clamp_dpi_ratio(captured.dpi_ratio),
+        maximized: captured.maximized,
+        display: captured.display,
+        ui_zoom,
+    }
+    .encode();
+    if Frame::decode(&bytes).is_some() {
+        let _ = write_plain_file(&path, "window-frame", &bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_dimensions_preserves_negative_coords_and_clamps_zoom() {
+        let frame = Frame {
+            position: (-1920, 40),
+            dimensions: (1440, 920),
+            dpi_ratio: 1.5,
+            maximized: true,
+            display: Some(((-1920, 0), (1920, 1080))),
+            ui_zoom: 1.2,
+        };
+        assert_eq!(Frame::decode(&frame.encode()), Some(frame));
+        let legacy =
+            br#"{"version":1,"position":[100,50],"contentSize":[1280,800],"maximized":false}"#;
+        assert_eq!(
+            Frame::decode(legacy),
+            Some(Frame {
+                position: (100, 50),
+                dimensions: (1280, 800),
+                dpi_ratio: 1.0,
+                maximized: false,
+                display: None,
+                ui_zoom: 1.0,
+            })
+        );
+        assert!(Frame::decode(br#"{"version":2}"#).is_none());
+        assert!(
+            Frame::decode(
+                br#"{"version":1,"position":[0,0],"contentSize":[300,200],"maximized":false}"#
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn file_target_round_trips_window_frame_and_updates_fullscreen_zoom() {
+        let dir = std::env::temp_dir().join(format!(
+            "rune-window-frame-{}",
+            codenomad_client::http::client_id().unwrap()
+        ));
+        let path = dir.join("window-frame.json");
+        let frame = Frame {
+            position: (160, 90),
+            dimensions: (1400, 900),
+            dpi_ratio: 1.25,
+            maximized: false,
+            display: Some(((0, 0), (2560, 1440))),
+            ui_zoom: 1.1,
+        };
+        write_plain_file(&path, "window-frame", &frame.encode()).unwrap();
+        let loaded = read_plain_file(&path).as_deref().and_then(Frame::decode);
+        assert_eq!(loaded, Some(frame));
+
+        update_saved_zoom_only(&path, 1.3);
+        let updated = read_plain_file(&path)
+            .as_deref()
+            .and_then(Frame::decode)
+            .unwrap();
+        assert_eq!(updated.position, frame.position);
+        assert_eq!(updated.dimensions, frame.dimensions);
+        assert_eq!(updated.display, frame.display);
+        assert!((updated.ui_zoom - 1.3).abs() < 1e-3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn skips_restore_for_new_window_headless_and_qualification_launches() {
+        assert!(should_restore_for(&[], false, false));
+        assert!(!should_restore_for(&["--new-window".into()], false, false));
+        assert!(!should_restore_for(&[], true, false));
+        assert!(!should_restore_for(&[], false, true));
+        assert!(!should_restore_for(&["--probe-smoke".into()], false, false));
+    }
+}

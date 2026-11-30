@@ -315,11 +315,11 @@ fn global_form_uses_project_request_eyebrow_and_model_picker_highlights_active_m
 
     assert_eq!(
         find_node(&tree, "model-\"m-1\"").expect("model-1 node")["role"],
-        "button"
+        "list-box-option"
     );
     assert_eq!(
         find_node(&tree, "model-\"m-2\"").expect("model-2 node")["role"],
-        "button"
+        "list-box-option"
     );
     let elements = rt.elements();
     let alpha = elements

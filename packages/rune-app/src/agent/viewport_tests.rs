@@ -2394,41 +2394,35 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         "focused permission reason must remain visible in 56px stack after 2nd permission mounts prev/next nav: reason={reason_23:?}, stack={stack_23:?}, vis={vis_23}"
     );
 
-    // 24. Width-only grow that unwraps a 2-row agent bar to 1 row must keep focused model-search
-    // visible inside a short session-stack.
+    // 24. Width-only grow that unwraps a 2-row agent error row to 1 row must keep a focused
+    // permission reason editor visible inside a short session-stack.
     let mut s = state();
     seed_passages(&mut s, 16);
     let ui = s.agent.as_mut().unwrap();
-    ui.picker = true;
-    ui.models = (0..12)
-        .map(|i| Model {
-            reference: serde_json::json!(format!("m-{i}")),
-            label: if i == 0 {
-                "Model · Long Name For Wrap".into()
-            } else {
-                format!("Model {i}")
-            },
-            included: true,
-            limit: None,
-        })
-        .collect();
-    // Select a model label long enough to wrap `agent-actions` at narrow width and unwrap at 600px
-    // regardless of the host OS locale (e.g., English "Control failed · refresh"+"Refresh" fits in 204px).
-    ui.current = Some(serde_json::json!("m-0"));
-    // Mount the control-error row above model-search so it wraps at 160px and unwraps at 600px
+    ui.selected = "perm-24".into();
+    ui.permissions.push(Permission {
+        tool: None,
+        id: "perm-24".into(),
+        action: "edit".into(),
+        resources: vec![],
+        message: "Edit".into(),
+        supported: true,
+    });
+    ui.reasons.insert("perm-24".into(), TextEdit::new(""));
+    // Mount the control-error row above the permission so it wraps at 160px and unwraps at 600px
     // across all locales (including English, which fits on one line at 220px).
     ui.error = true;
-    let mut rt = Runtime::new(s, view, (160.0, 220.0), Env::new(false, 1.0));
+    let mut rt = Runtime::new(s, view, (160.0, 360.0), Env::new(false, 1.0));
     settle(&mut rt);
     let error_narrow = element_rect(&rt, "agent-error-row");
-    reveal(&mut rt, "model-search");
-    let (mx, my) = rt.find("model-search").unwrap();
+    reveal(&mut rt, "reason-perm-24");
+    let (mx, my) = rt.find("reason-perm-24").unwrap();
     rt.pointer_down(mx, my);
     rt.pointer_up(mx, my);
     settle(&mut rt);
-    // Position model-search right at the top of session-stack.
+    // Position reason-perm-24 right at the top of session-stack.
     let stack_24_before = element_rect(&rt, "session-stack");
-    let search_24_before = element_rect(&rt, "model-search");
+    let search_24_before = element_rect(&rt, "reason-perm-24");
     let cur_stack_y_24 = rt.state.tool_diff_preferences.stack_scroll.get().0;
     let delta_24 = search_24_before[1] - stack_24_before[1];
     rt.update(move |_, tx| {
@@ -2436,20 +2430,36 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         tx.scroll_to_y("session-stack", (cur_stack_y_24 + delta_24).max(0.0));
     });
     settle(&mut rt);
-    assert!(rt.state.agent.as_ref().unwrap().search.focused);
-    resize(&mut rt, (600.0, 220.0));
+    assert!(
+        rt.state
+            .agent
+            .as_ref()
+            .unwrap()
+            .reasons
+            .get("perm-24")
+            .is_some_and(|e| e.focused)
+    );
+    resize(&mut rt, (600.0, 360.0));
     let error_wide = element_rect(&rt, "agent-error-row");
     assert!(
         error_wide[3] < error_narrow[3] - 4.0,
         "expected agent-error-row to unwrap on width grow: narrow={error_narrow:?}, wide={error_wide:?}"
     );
-    assert!(rt.state.agent.as_ref().unwrap().search.focused);
+    assert!(
+        rt.state
+            .agent
+            .as_ref()
+            .unwrap()
+            .reasons
+            .get("perm-24")
+            .is_some_and(|e| e.focused)
+    );
     let stack_24 = element_rect(&rt, "session-stack");
-    let search_24 = element_rect(&rt, "model-search");
+    let search_24 = element_rect(&rt, "reason-perm-24");
     assert!(
         search_24[1] >= stack_24[1] - 1.0
             && search_24[1] + search_24[3] <= stack_24[1] + stack_24[3] + 1.0,
-        "focused model-search must remain visible after width-only grow unwraps agent-error-row: search={search_24:?}, stack={stack_24:?}"
+        "focused reason-perm-24 must remain visible after width-only grow unwraps agent-error-row: reason={search_24:?}, stack={stack_24:?}"
     );
 
     // 25. Clearing attachments.error while the composer is focused near the top of a scrolling
@@ -2618,12 +2628,11 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     assert!(rt.state.agent.as_ref().unwrap().search.focused);
     resize(&mut rt, (730.0, header_27 + 145.0));
     assert!(rt.state.agent.as_ref().unwrap().search.focused);
-    let stack_27 = element_rect(&rt, "session-stack");
     let search_27 = element_rect(&rt, "model-search");
     assert!(
-        search_27[1] >= stack_27[1] - 1.0
-            && search_27[1] + search_27[3] <= stack_27[1] + stack_27[3] + 1.0,
-        "focused model-search must stay visible inside session-stack on width resize with 2 pending requests: search={search_27:?}, stack={stack_27:?}"
+        search_27[1] >= -1.0 && search_27[1] + search_27[3] <= header_27 + 145.0 + 1.0,
+        "focused floating model-search must stay visible in viewport on width resize with 2 pending requests: search={search_27:?}, height={}",
+        header_27 + 145.0
     );
 
     // 28. Focusing an off-screen composer via Tab in a short 56px session-stack without resizing
@@ -3023,7 +3032,19 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
             .into()
         })
         .collect();
-    initial.agent.as_mut().unwrap().picker = true;
+    {
+        let ui = initial.agent.as_mut().unwrap();
+        ui.selected = "perm-banner".into();
+        ui.permissions.push(Permission {
+            tool: None,
+            id: "perm-banner".into(),
+            action: "edit".into(),
+            resources: vec!["/synthetic/banner.rs".into()],
+            message: "Pending permission keeping interruption dock mounted.".into(),
+            supported: true,
+        });
+        ui.reasons.insert("perm-banner".into(), TextEdit::new(""));
+    }
     crate::timeline::tests::set_outline_error(&mut initial, 800.0, false);
     let mut rt = Runtime::new(initial, view, (800.0, 260.0), Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
@@ -3555,7 +3576,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
         tx.scroll_key_to("row-40", -14.0);
     });
     settle_all(&mut rt);
-    reveal(&mut rt, "model-search");
+    reveal(&mut rt, "reason-perm-banner");
     reveal(&mut rt, "history");
 
     rt.update(|s, _| crate::timeline::tests::set_outline_error(s, 800.0, false));
@@ -3574,7 +3595,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
     assert_rail_clickable(&mut rt, restored_rail, "after banner");
 
     reveal(&mut rt, "history");
-    reveal(&mut rt, "model-search");
+    reveal(&mut rt, "reason-perm-banner");
 
     // Compare geometry of the same dock with a short (2-marker) rail vs the 150-marker rail,
     // both with and without the banner, proving rail markers never inflate history height.

@@ -720,3 +720,249 @@ fn tab_strip_uses_short_project_basename_and_new_tab_label() {
         Some(r"D:\cn-cargo\android-native\serve-profile\synthetic")
     );
 }
+
+#[test]
+fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_drive_zoom() {
+    let mut state = init();
+    fixture(&mut state);
+    let project = state.screen.launcher().unwrap().project.clone().unwrap();
+    state.workspace = Some(crate::workspace::Ui::new());
+    crate::workspace::connected(&mut state);
+    crate::workspace::opened(&mut state, &project);
+    state.screen.launcher_mut().unwrap().connection =
+        Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    state.screen.launcher_mut().unwrap().sessions = vec![
+        crate::catalog::Session {
+            id: "sess-a".into(),
+            title: "Session Alpha".into(),
+        },
+        crate::catalog::Session {
+            id: "sess-b".into(),
+            title: "Session Beta".into(),
+        },
+    ];
+    let mut rt = Runtime::new(state, english, (1400.0, 900.0), Env::new(false, 1.0));
+    rt.on_key =
+        Some(|s, event, tx| strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    settle(&mut rt);
+
+    // BA15: keyboard zoom shortcuts work across platforms (Ctrl on Windows/Linux, Cmd on macOS).
+    let primary = Mods {
+        ctrl: !cfg!(target_os = "macos"),
+        cmd: true,
+        logo: cfg!(target_os = "macos"),
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Command('='),
+        mods: primary,
+    });
+    settle(&mut rt);
+    assert!(
+        (rt.state.ui_zoom - 1.1).abs() < 1e-3,
+        "Ctrl+= must zoom in to 1.1, got {}",
+        rt.state.ui_zoom
+    );
+    rt.key(KeyEvent {
+        key: Key::Command('-'),
+        mods: primary,
+    });
+    settle(&mut rt);
+    assert!(
+        (rt.state.ui_zoom - 1.0).abs() < 1e-3,
+        "Ctrl+- must zoom back to 1.0, got {}",
+        rt.state.ui_zoom
+    );
+    rt.key(KeyEvent {
+        key: Key::Command('='),
+        mods: primary,
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Command('0'),
+        mods: primary,
+    });
+    settle(&mut rt);
+    assert!(
+        (rt.state.ui_zoom - 1.0).abs() < 1e-3,
+        "Ctrl+0 must reset zoom to 1.0, got {}",
+        rt.state.ui_zoom
+    );
+
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+
+    // BA12: CodeNomad logo icon renders to the left of the File menu.
+    let logo_rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("titlebar-app-logo"))
+        .expect("BA12 titlebar-app-logo must be mounted on Windows")
+        .rect;
+    let file_rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("window.menu.file"))
+        .expect("window.menu.file")
+        .rect;
+    assert!(
+        logo_rect[2] > 0.0 && logo_rect[0] + logo_rect[2] <= file_rect[0] + 1.0,
+        "BA12 logo must sit left of File menu: logo={logo_rect:?}, file={file_rect:?}"
+    );
+
+    // BA14 + BA16: open View menu (in-window, never Win32 TrackPopupMenu), check its items,
+    // dismiss without selecting via Escape and then via outside click, then click a session row.
+    click(&mut rt, "window.menu.view");
+    assert!(
+        rt.popup_menu().is_none(),
+        "BA14 must never leave a host popup menu active"
+    );
+    for key in [
+        "titlebar-menu-left",
+        "titlebar-menu-right",
+        "titlebar-menu-timeline",
+        "titlebar-menu-reload",
+        "titlebar-menu-force-reload",
+        "titlebar-menu-devtools",
+        "titlebar-menu-reset-zoom",
+        "titlebar-menu-zoom-in",
+        "titlebar-menu-zoom-out",
+        "titlebar-menu-fullscreen",
+    ] {
+        assert!(rt.find(key).is_some(), "BA16 View menu must contain {key}");
+    }
+    assert!(
+        rt.find("titlebar-menu-palette").is_none(),
+        "BA16 Command Palette must live under Window, not View"
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("titlebar-menu-popover").is_none(),
+        "Escape must close titlebar menu"
+    );
+
+    // BA15 via View menu Zoom In.
+    click(&mut rt, "window.menu.view");
+    click(&mut rt, "titlebar-menu-zoom-in");
+    assert!(
+        (rt.state.ui_zoom - 1.1).abs() < 1e-3,
+        "BA15 View -> Zoom In must increment ui_zoom to 1.1, got {}",
+        rt.state.ui_zoom
+    );
+
+    // BA16: verify File, Window, Help menus structure.
+    click(&mut rt, "window.menu.file");
+    for key in [
+        "titlebar-menu-open-folder",
+        "titlebar-menu-open-terminal",
+        "titlebar-menu-open-in",
+        "titlebar-menu-close",
+    ] {
+        assert!(rt.find(key).is_some(), "BA16 File menu must contain {key}");
+    }
+    assert!(
+        rt.find("titlebar-menu-new").is_none(),
+        "BA16 New Instance must live under Window, not File"
+    );
+    // BA14 keyboard nav: Left/Right switches top-level menus without losing popover focus.
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("titlebar-menu-undo").is_some(),
+        "Right arrow from File must switch to Edit menu"
+    );
+    rt.key(KeyEvent {
+        key: Key::Left,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("titlebar-menu-open-in").is_some(),
+        "Left arrow from Edit must return to File menu while keeping focus in popover"
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    click(&mut rt, "window.menu.window");
+    for key in [
+        "titlebar-menu-new-window",
+        "titlebar-menu-new",
+        "titlebar-menu-palette",
+        "titlebar-menu-minimize",
+        "titlebar-menu-maximize",
+        "titlebar-menu-window-close",
+    ] {
+        assert!(
+            rt.find(key).is_some(),
+            "BA16 Window menu must contain {key}"
+        );
+    }
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+    click(&mut rt, "window.menu.help");
+    for key in [
+        "titlebar-menu-help",
+        "titlebar-menu-sponsor",
+        "titlebar-menu-get-updates",
+        "titlebar-menu-about",
+    ] {
+        assert!(rt.find(key).is_some(), "BA16 Help menu must contain {key}");
+    }
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    settle(&mut rt);
+
+    // BA16: Edit Undo/Redo enablement and execution on composer TextEdit history.
+    rt.update(|s, _| s.show_chat());
+    settle(&mut rt);
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("");
+        s.draft.insert("hello");
+        tx.focus("composer", false);
+    });
+    settle(&mut rt);
+    click(&mut rt, "window.menu.edit");
+    click(&mut rt, "titlebar-menu-undo");
+    assert_eq!(rt.state.draft.text, "", "BA16 Edit Undo must revert insert");
+    click(&mut rt, "window.menu.edit");
+    click(&mut rt, "titlebar-menu-redo");
+    assert_eq!(
+        rt.state.draft.text, "hello",
+        "BA16 Edit Redo must restore undone insert"
+    );
+
+    // BA14: open View menu, dismiss by clicking outside, then switch sessions cleanly.
+    click(&mut rt, "window.menu.view");
+    assert!(rt.find("titlebar-menu-popover").is_some());
+    rt.pointer_down(900.0, 500.0);
+    rt.pointer_up(900.0, 500.0);
+    settle(&mut rt);
+    assert!(
+        rt.find("titlebar-menu-popover").is_none(),
+        "outside click must close titlebar menu"
+    );
+    assert!(
+        !rt.state.screen.launcher().unwrap().pending,
+        "launcher must start idle before clicking another session"
+    );
+    click(&mut rt, "session-sess-b");
+    assert!(
+        rt.state.screen.launcher().unwrap().pending,
+        "BA14 clicking a session after dismissing View menu must dispatch session switch"
+    );
+}

@@ -1580,6 +1580,56 @@ impl Preferences {
             .collect()
     }
 
+    pub(super) fn state_loaded(&self) -> bool {
+        self.saved(Owner::State).is_some()
+    }
+
+    pub(super) fn model_thinking_selection(
+        &self,
+        provider_id: &str,
+        model_id: &str,
+    ) -> Option<String> {
+        if provider_id.is_empty() || model_id.is_empty() {
+            return None;
+        }
+        let key = format!("{provider_id}/{model_id}");
+        if let Some(pending) = self.state.requested_thinking_selection(&key) {
+            return pending
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned);
+        }
+        self.saved(Owner::State)?
+            .get("models")?
+            .get("thinkingSelections")?
+            .get(&key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    }
+
+    pub(super) fn thinking_selection_pending(&self) -> bool {
+        self.state.thinking_selection_pending()
+    }
+
+    pub(super) fn set_model_thinking_selection(
+        &mut self,
+        provider_id: &str,
+        model_id: &str,
+        variant: Option<&str>,
+    ) {
+        if provider_id.is_empty() || model_id.is_empty() || self.authentication_required {
+            return;
+        }
+        let key = format!("{provider_id}/{model_id}");
+        let value = variant
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned);
+        self.state.stage_thinking_selection(key, value);
+    }
+
     pub(super) fn recent_folders_raw(&self) -> Option<Vec<Value>> {
         let state = self.saved(Owner::State)?;
         let rows = state.get("recentFolders").and_then(Value::as_array)?;

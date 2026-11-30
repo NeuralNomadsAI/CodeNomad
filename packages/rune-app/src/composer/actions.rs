@@ -23,6 +23,7 @@ pub struct Owner {
     pub shell_mode: bool,
     pub(crate) agent_picker: Option<usize>,
     pub(crate) thinking_picker: Option<usize>,
+    pub(crate) model_picker_active: Option<usize>,
     pub(crate) height_ratio: Option<f32>,
     pub(super) resizing: bool,
     pub(super) resize_start_height: f32,
@@ -54,6 +55,7 @@ impl Default for Owner {
             shell_mode: false,
             agent_picker: None,
             thinking_picker: None,
+            model_picker_active: None,
             height_ratio: None,
             resizing: false,
             resize_start_height: 0.0,
@@ -99,6 +101,7 @@ impl Owner {
     pub(crate) fn exit_shell_mode(&mut self) {
         self.agent_picker = None;
         self.thinking_picker = None;
+        self.model_picker_active = None;
         if self.shell_mode {
             self.shell_mode = false;
             self.mark_edited();
@@ -108,6 +111,7 @@ impl Owner {
         self.shell_mode = false;
         self.agent_picker = None;
         self.thinking_picker = None;
+        self.model_picker_active = None;
         self.resizing = false;
         self.aside.close_and_reset();
         self.voice.reset();
@@ -589,6 +593,12 @@ pub(crate) fn send_voice_prompt(
 }
 
 pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
+    s.composer.agent_picker = None;
+    s.composer.thinking_picker = None;
+    s.composer.model_picker_active = None;
+    if let Some(agent) = s.agent.as_mut() {
+        agent.picker = false;
+    }
     if s.no_session_composer_active() {
         super::auto_session::start(s, tx, alternate);
         return;

@@ -20,7 +20,7 @@ use crate::{
 };
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::edit::TextEdit;
-enum Job {
+pub(crate) enum Job {
     Read(bool, u64),
     Act(Action, u64),
     VerifyIdle(String, String),
@@ -298,6 +298,16 @@ pub struct Handle {
 }
 #[cfg(test)]
 impl Handle {
+    pub(crate) fn test_with_jobs() -> (Self, Receiver<Job>, Box<dyn std::any::Any>) {
+        let (jobs_tx, jobs_rx) = bounded(8);
+        let (stop_tx, _) = bounded(1);
+        let (results_tx, results_rx) = bounded(1);
+        (
+            Self::test(jobs_tx, stop_tx, results_rx),
+            jobs_rx,
+            Box::new(results_tx),
+        )
+    }
     fn test(jobs: Sender<Job>, stop: Sender<()>, results: Receiver<Result>) -> Self {
         let (permissions, _) = bounded(1);
         let (forms, _) = bounded(1);
@@ -325,6 +335,7 @@ pub struct Ui {
     pub agents: Vec<codenomad_client::prompt_catalogue::Named>,
     pub current: Option<serde_json::Value>,
     pub current_agent: Option<String>,
+    pub(crate) synced_thinking: Option<(String, String, Option<String>)>,
     pub recent_models: Vec<serde_json::Value>,
     pub usage: Option<crate::content::Usage>,
     pub directory: Option<String>,
@@ -356,6 +367,7 @@ pub struct Ui {
     catalog_directory: Option<String>,
     models_directory: Option<String>,
     agents_directory: Option<String>,
+    agents_eager_key: Option<(String, u64)>,
     permissions_lane: RequestLane,
     forms_lane: RequestLane,
     pending_deferred_submission: Option<Box<PendingDeferredSubmission>>,
@@ -832,6 +844,7 @@ impl Ui {
         if self.model_locked() || !self.models.iter().any(|model| model.reference == reference) {
             return;
         }
+        self.synced_thinking = None;
         self.act(Action::Model(reference));
         self.picker = false;
     }
@@ -955,6 +968,9 @@ impl Ui {
     #[cfg(test)]
     pub(crate) fn fixture_ready(&mut self) {
         self.reading = false;
+        self.catalog_reading = false;
+        self.trailing = None;
+        self.catalog_trailing = None;
         self.known = true;
         self.pending_known = true;
         self.online = true;
@@ -966,6 +982,7 @@ impl Ui {
             agents: vec![],
             current: None,
             current_agent: None,
+            synced_thinking: None,
             recent_models: vec![],
             usage: None,
             directory: None,
@@ -997,6 +1014,7 @@ impl Ui {
             catalog_directory: None,
             models_directory: None,
             agents_directory: None,
+            agents_eager_key: None,
             permissions_lane: RequestLane::default(),
             forms_lane: RequestLane::default(),
             pending_deferred_submission: None,
@@ -1088,6 +1106,21 @@ impl Ui {
             self.catalog_reading = true;
         }
     }
+    pub(crate) fn request_agents_once(&mut self) {
+        if self.scope_missing || !self.online || self.agents_reading {
+            return;
+        }
+        let Some(directory) = self.catalog_directory.clone() else {
+            return;
+        };
+        let key = (directory, self.catalog_generation);
+        if self.agents_eager_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.agents_eager_key = Some(key);
+        self.request_agents();
+    }
+
     pub fn request_agents(&mut self) {
         if self.scope_missing || !self.online || self.agents_reading {
             return;

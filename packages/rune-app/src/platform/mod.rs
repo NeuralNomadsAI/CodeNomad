@@ -510,7 +510,11 @@ pub fn preferences_window<S: 'static>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod frame_file;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod preferences_placement;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod window_placement;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn preferences_save_warning(

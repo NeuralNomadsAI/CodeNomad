@@ -60,6 +60,8 @@ struct State {
     saved_outlines: Box<workspace::outlines::Cache>,
     rail_filter_revision: u64,
     window_size: [f32; 2],
+    ui_zoom: f32,
+    titlebar_menu: Box<platform::titlebar::MenuState>,
     tool_diff_preferences: Box<chat::ToolDiffPreferences>,
     screen: Screen,
     settings: Box<settings::Host>,
@@ -155,6 +157,8 @@ fn init() -> State {
         saved_outlines: Default::default(),
         rail_filter_revision: 0,
         window_size: [0.0; 2],
+        ui_zoom: platform::titlebar::initial_zoom(),
+        titlebar_menu: Default::default(),
         tool_diff_preferences: Default::default(),
         screen: Screen::Chat { launcher: None },
         settings: Default::default(),
@@ -386,6 +390,17 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= workspace::poll(s, now, tx);
     let transcript_revision = s.revision;
     changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
+    if s.phase == Phase::Ready
+        && let Some(agent) = s.agent.as_mut()
+        && agent.known
+        && agent.online
+        && agent.current_agent.is_none()
+        && agent.agents.is_empty()
+        && !agent.models.is_empty()
+    {
+        agent.request_agents_once();
+    }
+    changed |= composer::view::sync_remembered_thinking(s);
     if s.revision != transcript_revision {
         timeline::filters_changed(s);
     }
@@ -498,6 +513,7 @@ fn main() {
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn on_fast_exit() {
+    platform::window_placement::save();
     platform::finish();
     platform::updater::finish_pending_install();
     platform::automation::finish_pending_relaunch();
@@ -532,6 +548,8 @@ fn run_app() {
             ..layout::app_spec(platform::desktop_window_title(), init, view)
         },
         |s, tx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            platform::window_placement::save();
             #[cfg(not(target_arch = "wasm32"))]
             platform::automation::on_close();
             #[cfg(not(target_arch = "wasm32"))]

@@ -7,6 +7,7 @@ use rune_theme_codenomad::layout;
 use rune_theme_codenomad::layout::Layout;
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
+    rune_theme_codenomad::shell::apply_zoom(cx, s.ui_zoom);
     let shell = settings::render(s, cx, |cx| {
         #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
         if s.git.scene {
@@ -20,6 +21,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         if s.composer_active() {
             composer::view::overlays(s, &mut layer);
         }
+        crate::platform::titlebar::overlay(s, &mut layer);
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
         layer.extend(shell::command_palette::overlay(s));
