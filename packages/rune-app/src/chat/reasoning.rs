@@ -297,14 +297,7 @@ pub(super) fn view_chunk<'a>(
             }),
             title,
         ),
-        None => (
-            "",
-            t(if group.completed {
-                "messageBlock.reasoning.thoughtsFallback"
-            } else {
-                "messageBlock.reasoning.thinkingLabel"
-            }),
-        ),
+        None => ("", t("messageBlock.reasoning.thoughtsFallback")),
     };
     let steps = catalogue::format(
         locale(),

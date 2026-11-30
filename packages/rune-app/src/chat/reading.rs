@@ -913,6 +913,19 @@ impl Reading {
         };
     }
 
+    fn let_down_by_resize(&self) -> bool {
+        let cur = self.scroll_state.get();
+        self.resize_anchor
+            .as_ref()
+            .and_then(|anchor| anchor.observed)
+            .is_some_and(|observed| {
+                observed.at_bottom
+                    && cur.max > observed.max + 0.5
+                    && cur.manual_seq == observed.manual_seq
+                    && !cur.user_scrolled_from(observed)
+            })
+    }
+
     fn on_at_bottom(&mut self, at_bottom: bool, pending_resize: bool, gap: bool) {
         let seq = self.scroll_state.get().seq;
         if let Some(anchor) = &mut self.resize_anchor
@@ -932,7 +945,8 @@ impl Reading {
             let keep_anchor = self
                 .resize_anchor
                 .as_ref()
-                .is_some_and(|anchor| anchor.rescued || anchor.may_rescue);
+                .is_some_and(|anchor| anchor.rescued || anchor.may_rescue)
+                || (pending_resize && self.let_down_by_resize());
             if !keep_anchor {
                 self.resize_anchor = None;
             }
@@ -1107,10 +1121,11 @@ impl Reading {
         if !Self::hits_probe(top, rect) {
             return None;
         }
+        let let_down = self.let_down_by_resize();
         if let Some(anchor) = &mut self.resize_anchor {
             anchor.settling = false;
             anchor.settle_seq = None;
-            if self.at_bottom {
+            if self.at_bottom || let_down {
                 return None;
             }
         }
@@ -1139,10 +1154,11 @@ impl Reading {
             && rect[1] > top + 0.5
             && rect[1] < bottom
         {
+            let let_down = self.let_down_by_resize();
             if let Some(anchor) = &mut self.resize_anchor {
                 anchor.settling = false;
                 anchor.settle_seq = None;
-                if self.at_bottom {
+                if self.at_bottom || let_down {
                     return;
                 }
             }
@@ -2265,11 +2281,17 @@ fn handle_reading_wheel(
         return true;
     }
     let target = (cur.offset - ev.dy).clamp(0.0, cur.max);
-    if cur.seq > 0 && (target - cur.offset).abs() > 0.5 {
-        let reading = s.transcript_display.reading_mut();
-        reading.note_pending_manual_scroll();
-        reading.resize_anchor = None;
-        reading.frame_restore = None;
+    if cur.seq > 0 {
+        if (target - cur.offset).abs() > 0.5 {
+            let reading = s.transcript_display.reading_mut();
+            reading.note_pending_manual_scroll();
+            reading.resize_anchor = None;
+            reading.frame_restore = None;
+        } else if ev.dy < 0.0 && cur.at_bottom() {
+            let reading = s.transcript_display.reading_mut();
+            reading.resize_anchor = None;
+            reading.frame_restore = None;
+        }
     }
     false
 }
@@ -2974,7 +2996,9 @@ pub(crate) fn preserve_on_resize(
     match &bookmark {
         Bookmark::Latest => {}
         Bookmark::Message { id, offset } => {
-            if reading.resize_anchor.is_some() && reading.at_bottom {
+            if reading.resize_anchor.is_some()
+                && (reading.at_bottom || reading.let_down_by_resize())
+            {
                 let cur = reading.scroll_state.get();
                 let user_scrolled = reading
                     .resize_anchor

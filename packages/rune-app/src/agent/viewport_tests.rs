@@ -2249,24 +2249,32 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         "rt.wheel and wheel_event must settle on the same passage: {landed:?}"
     );
 
-    // 22b. Downward wheel at the bottom boundary of history between Frame 1 and Frame 2 on a
-    // scrollable session-stack must chain to session-stack (not swallow the wheel) and must not
-    // snap history back to passage-28.
-    let mut s = state();
-    seed_passages(&mut s, 32);
-    let ui = s.agent.as_mut().unwrap();
-    ui.selected = "perm-22b".into();
-    ui.permissions.push(Permission {
-        tool: None,
-        id: "perm-22b".into(),
-        action: "edit".into(),
-        resources: vec!["/synthetic/22b.rs".into()],
-        message: "Boundary wheel chaining test".into(),
-        supported: true,
-    });
-    ui.reasons.insert("perm-22b".into(), TextEdit::new(""));
-    let mut rt = Runtime::new(s, view, (390.0, 260.0), Env::new(false, 1.0));
-    settle(&mut rt);
+    // 22b. Downward wheel between Frame 1 and Frame 2 on a scrollable session-stack:
+    // - After a bottom-clamped resize from a detached anchor (`ScrollState::let_down`), Rune keeps
+    //   history unpinned when shrinking back, so a downward wheel scrolls history downward and
+    //   cancels the saved passage-28 anchor instead of snapping back to passage-28.
+    // - When history is pinned at the bottom boundary on Frame 1 of the shrink, a downward wheel
+    //   between Frame 1 and Frame 2 chains to session-stack (not swallowed) and keeps history at
+    //   the bottom.
+    let make_22b = || {
+        let mut s = state();
+        seed_passages(&mut s, 32);
+        let ui = s.agent.as_mut().unwrap();
+        ui.selected = "perm-22b".into();
+        ui.permissions.push(Permission {
+            tool: None,
+            id: "perm-22b".into(),
+            action: "edit".into(),
+            resources: vec!["/synthetic/22b.rs".into()],
+            message: "Boundary wheel chaining test".into(),
+            supported: true,
+        });
+        ui.reasons.insert("perm-22b".into(), TextEdit::new(""));
+        let mut rt = Runtime::new(s, view, (390.0, 260.0), Env::new(false, 1.0));
+        settle(&mut rt);
+        rt
+    };
+    let mut rt = make_22b();
     rt.update(|_, tx| {
         tx.instant();
         tx.scroll_key_to("passage-28", -12.0);
@@ -2276,7 +2284,31 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     resize(&mut rt, (390.0, 1600.0));
     assert_eq!(rt.scroll_at_bottom("history"), Some(true));
     rt.set_viewport((390.0, 260.0), 1.0);
-    rt.frame(0.02); // Frame 1: bottom-stuck history on scrollable session-stack, queues Layout
+    rt.frame(0.02); // Frame 1: let_down keeps history unpinned above bottom, queues Layout
+    let hist_22b_unpinned = element_rect(&rt, "history");
+    let before_top_22b = top_passage_key(&rt).expect("visible passage on Frame 1");
+    let before_y_22b = element_rect(&rt, &before_top_22b)[1] - hist_22b_unpinned[1];
+    rt.wheel_event(rune::WheelEvent::new(0.0, -120.0).at(
+        hist_22b_unpinned[0] + hist_22b_unpinned[2] / 2.0,
+        hist_22b_unpinned[1] + hist_22b_unpinned[3] / 2.0,
+    ));
+    settle(&mut rt);
+    let after_top_22b = top_passage_key(&rt).expect("visible passage after downward wheel");
+    let advanced = after_top_22b != before_top_22b
+        || (element_rect(&rt, &before_top_22b)[1] - element_rect(&rt, "history")[1])
+            < before_y_22b - 60.0;
+    assert!(
+        advanced && after_top_22b != "passage-28",
+        "downward wheel during let_down shrink must advance history downward and cancel passage-28 anchor: before={before_top_22b}@{before_y_22b}, after={after_top_22b}"
+    );
+
+    let mut rt = make_22b();
+    resize(&mut rt, (390.0, 1600.0));
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("history"));
+    settle(&mut rt);
+    assert_eq!(rt.scroll_at_bottom("history"), Some(true));
+    rt.set_viewport((390.0, 260.0), 1.0);
+    rt.frame(0.02); // Frame 1: bottom-pinned history on scrollable session-stack, queues Layout
     let hist_22b = element_rect(&rt, "history");
     let stack_before_22b = rt.state.tool_diff_preferences.stack_scroll.get().0;
     rt.wheel_event(rune::WheelEvent::new(0.0, -120.0).at(
@@ -2292,7 +2324,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     assert_eq!(
         rt.scroll_at_bottom("history"),
         Some(true),
-        "downward wheel at bottom boundary must keep history at bottom instead of snapping back to passage-28"
+        "downward wheel at bottom boundary must keep history at bottom"
     );
 
     // 23. A second interruption arriving while a permission reason field is focused near the
