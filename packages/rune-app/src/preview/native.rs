@@ -3,7 +3,7 @@
 use crate::backend::Backend;
 use codenomad_desktop_webview::{
     Bounds, CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind,
-    WebViewError, WebViewEvent, resolve_current_storage,
+    WebViewError, WebViewEvent,
 };
 use rune::WindowHandle;
 
@@ -99,16 +99,12 @@ fn sidecar_cookie_seeds(backend: &Backend, url: &str) -> Vec<CookieSeed> {
 }
 
 fn storage_for_kind(kind: ViewKind) -> Result<ResolvedStorage, WebViewError> {
-    let profile = crate::platform::setting("CODENOMAD_PROFILE");
-    let legacy_channel = crate::platform::setting("CODENOMAD_UPDATE_CHANNEL");
-    let cli_config = crate::platform::setting("CLI_CONFIG");
-    resolve_current_storage(
-        profile.as_deref(),
-        legacy_channel.as_deref(),
-        cli_config.as_deref(),
-        !cfg!(debug_assertions),
-        kind,
-    )
+    if !crate::platform::data_profiles::presence::available() {
+        return Err(WebViewError::StorageInitFailed);
+    }
+    crate::platform::data_profiles::active()
+        .map(|profile| profile.storage(kind))
+        .map_err(|_| WebViewError::StorageInitFailed)
 }
 
 impl PlatformHost {

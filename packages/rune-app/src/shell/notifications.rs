@@ -159,13 +159,10 @@ pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delive
     if !rune_theme_codenomad::shell::live_caption() || cfg!(any(test, feature = "test-support")) {
         return None;
     }
-    let profile = crate::platform::setting("CODENOMAD_PROFILE");
-    let profile = profile
-        .as_deref()
-        .map(crate::host::profile_name)
-        .transpose()
-        .ok()?;
-    crate::platform::notifications::Delivery::for_rune_profile(profile.as_deref()).ok()
+    let profile = crate::platform::data_profiles::active().ok()?;
+    let key = (profile.key != codenomad_desktop_webview::DEFAULT_PROFILE_KEY)
+        .then_some(profile.key.as_str());
+    crate::platform::notifications::Delivery::for_rune_profile(key).ok()
 }
 
 impl Host {

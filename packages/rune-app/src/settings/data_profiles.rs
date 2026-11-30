@@ -213,6 +213,7 @@ impl DataProfiles {
                 name: "default".into(),
                 scope_dir_name: None,
                 is_default: true,
+                selectable: true,
                 status: ProfileStatus::Available,
                 size_bytes: 4_200_000,
                 size_complete: true,
@@ -290,14 +291,14 @@ impl DataProfiles {
             } else {
                 other.name.clone()
             };
-            let is_next = !listing.pinned && next_name == other.name;
+            let is_next = other.selectable && !listing.pinned && next_name == other.name;
             let other_name = other.name.clone();
             let select_wake = wake.clone();
             let delete_target = other.clone();
             let delete_label =
                 t("settings.appearance.startup.profiles.delete").replace("{name}", &other_label);
             let rm_disabled = self.busy || other.status != ProfileStatus::Available;
-            let delete_action = (!other.is_default).then(|| {
+            let delete_action = other.scope_dir_name.is_some().then(|| {
                 (
                     format!("data-profile-delete-{}", other.id),
                     delete_label,
@@ -331,7 +332,7 @@ impl DataProfiles {
                 &row_details,
                 is_next.then_some((t("settings.appearance.startup.profiles.next"), false)),
                 is_next,
-                listing.pinned || self.busy,
+                !other.selectable || listing.pinned || self.busy,
                 move |s| access(s).start_choose(other_name.clone(), select_wake.clone()),
                 delete_action,
             ));
@@ -440,6 +441,7 @@ impl DataProfiles {
                 .key("data-profile-new-button"),
             );
             if !listing.pinned && next_name != listing.current.name {
+                let expected = next_name.to_owned();
                 let next_label = if next_name == "default" {
                     t("settings.appearance.startup.profiles.default").to_owned()
                 } else {
@@ -448,8 +450,10 @@ impl DataProfiles {
                 let restart_label = t("settings.appearance.startup.profiles.restart")
                     .replace("{name}", &next_label);
                 actions = actions.child(
-                    chrome::secondary_action(&restart_label, self.busy, move |s: &mut S| {
-                        if !data_profiles::relaunch() {
+                    chrome::secondary_action_tx(&restart_label, self.busy, move |s: &mut S, tx| {
+                        if data_profiles::relaunch(&expected) {
+                            tx.quit();
+                        } else {
                             access(s).feedback = Some((
                                 t("settings.appearance.startup.profiles.restartError").to_owned(),
                                 true,

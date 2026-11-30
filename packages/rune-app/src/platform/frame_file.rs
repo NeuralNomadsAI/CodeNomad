@@ -68,34 +68,6 @@ pub(super) fn write_plain_file(path: &Path, tmp_prefix: &str, bytes: &[u8]) -> s
     Ok(())
 }
 
-pub(super) fn profile_key_for_placement() -> String {
-    if let Some(raw) = super::setting("CODENOMAD_PROFILE")
-        && let Ok(key) = crate::host::profile_name(&raw)
-    {
-        return key;
-    }
-    if let Some(raw) = super::setting("CODENOMAD_UPDATE_CHANNEL")
-        && !raw.trim().is_empty()
-    {
-        let mut normalized = String::new();
-        for ch in raw.trim().to_ascii_lowercase().chars() {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
-                normalized.push(ch);
-            } else if !normalized.ends_with('-') {
-                normalized.push('-');
-            }
-        }
-        if !normalized.is_empty() {
-            return normalized;
-        }
-    }
-    if cfg!(debug_assertions) {
-        "dev".to_owned()
-    } else {
-        "stable".to_owned()
-    }
-}
-
 pub(super) fn profile_state_file(subdir: &str, filename: &str) -> Option<PathBuf> {
     if let Some(dir) = super::setting("RUNE_STATE_DIR")
         .map(PathBuf::from)
@@ -129,10 +101,14 @@ pub(super) fn profile_state_file(subdir: &str, filename: &str) -> Option<PathBuf
     if !base.is_absolute() {
         return None;
     }
-    Some(
-        base.join("CodeNomad")
-            .join(subdir)
-            .join(profile_key_for_placement())
-            .join(filename),
-    )
+    let profile = super::data_profiles::active().ok()?;
+    // The legacy channel accepts "." and ".."; only their complete scope names are directory keys.
+    let scope;
+    let key = if matches!(profile.key.as_str(), "." | "..") {
+        scope = profile.scope_dir()?;
+        &scope
+    } else {
+        &profile.key
+    };
+    Some(base.join("CodeNomad").join(subdir).join(key).join(filename))
 }
