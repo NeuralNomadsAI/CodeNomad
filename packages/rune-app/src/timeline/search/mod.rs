@@ -149,6 +149,12 @@ pub(crate) fn available(s: &State) -> bool {
     visible(s)
 }
 
+/// Whether the header Search icon is shown (`BA49`): stays visible even while a file, Git diff,
+/// or mission summary preview covers the transcript, matching Solid `instance-shell2.tsx`.
+pub(crate) fn header_visible(s: &State) -> bool {
+    !s.screen.is_launcher() && s.transcript_display.timeline.backend.is_some()
+}
+
 fn visible(s: &State) -> bool {
     !s.screen.is_launcher()
         && !crate::files::has_preview(s)

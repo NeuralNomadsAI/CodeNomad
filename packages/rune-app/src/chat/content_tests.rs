@@ -257,7 +257,7 @@ fn markdown_and_specialized_tools_use_native_content_in_the_runtime() {
             "return 8;",
             "Print result",
             "printf",
-            "Grep return",
+            "grep return",
             "Offset: 4",
         ] {
             assert!(tree.contains(label), "label missing: {label}: {tree}");
@@ -861,9 +861,9 @@ fn reasoning_header_copies_full_thoughts_and_tool_headers_keep_full_labels() {
     let tree = rt.accessibility_json().to_string();
     for expected in [
         "Inspect parser",
-        "Read parser.rs",
-        "Shell Run parser tests",
-        "Plan Updating plan",
+        "read parser.rs",
+        "bash Run parser tests",
+        "todowrite Updating plan",
         "Step A",
         "Step B",
         "Step C",

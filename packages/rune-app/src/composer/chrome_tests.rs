@@ -1342,3 +1342,162 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         "BA29 selecting a thinking variant must update per-model thinkingSelections"
     );
 }
+
+#[test]
+fn ba33_composer_field_is_compact_bordered_and_blue_on_focus() {
+    use rune_theme_codenomad::kit;
+
+    let (mut rt, _rx) = chat_runtime((960.0, 640.0));
+    rt.update(|s, _| {
+        s.draft.focused = false;
+    });
+    rt.frame(0.02);
+
+    let slot_r = rect(&rt, "composer-editor-slot");
+    let field_r = rect(&rt, "composer");
+    let input_r = rect(&rt, "input");
+    assert!(
+        slot_r[3] <= 108.0,
+        "BA33 composer editor slot must stay compact (~104px, no vertical bloat): slot={slot_r:?}"
+    );
+    assert!(
+        (slot_r[3] - field_r[3]).abs() <= 2.0,
+        "BA33 composer editor slot must wrap the editor cleanly without dead padding: slot={slot_r:?} field={field_r:?}"
+    );
+    assert!(
+        input_r[1] - slot_r[1] <= 12.0,
+        "BA33 prompt placeholder/input must sit near the top of the editor slot: input={input_r:?} slot={slot_r:?}"
+    );
+
+    let k = kit(false);
+    let rest_slot = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-editor-slot"))
+        .expect("composer-editor-slot");
+    assert_eq!(
+        rest_slot.border_color,
+        Some(k.c.border_base),
+        "BA33 unfocused composer slot must have 1px border-base border"
+    );
+
+    click(&mut rt, "composer");
+    assert!(rt.state.draft.focused);
+    let focused_slot = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-editor-slot"))
+        .expect("focused composer-editor-slot");
+    let focused_border = focused_slot
+        .border_color
+        .expect("BA33 focused composer slot must carry a border");
+    assert_ne!(
+        focused_border, k.c.border_base,
+        "BA33 focused border must differ from resting border"
+    );
+    assert!(
+        focused_border.b > focused_border.r && focused_border.b > focused_border.g,
+        "BA33 focused composer slot must display blue accent-primary border: {focused_border:?}"
+    );
+
+    // Shell mode switches the composer border to the green status-success-ring accent.
+    rt.update(|s, _| {
+        s.composer.shell_mode = true;
+    });
+    rt.frame(0.02);
+    let shell_slot = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-editor-slot"))
+        .expect("shell-mode composer-editor-slot");
+    let shell_border = shell_slot
+        .border_color
+        .expect("BA33 shell-mode composer slot must carry a border");
+    assert_ne!(
+        shell_border, focused_border,
+        "BA33 shell-mode border must differ from normal focus border"
+    );
+    assert!(
+        shell_border.g > shell_border.r && shell_border.g > shell_border.b,
+        "BA33 shell-mode composer slot must display green status-success-ring border: {shell_border:?}"
+    );
+}
+
+#[test]
+fn ba46_agent_menu_has_search_input_and_two_line_rows() {
+    use codenomad_client::prompt_catalogue::Named;
+
+    let (mut rt, _rx) = chat_runtime((960.0, 640.0));
+    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    ui.current_agent = Some("build".into());
+    ui.agents = vec![
+        Named {
+            id: "build".into(),
+            name: "Build".into(),
+            description: "Default coding agent".into(),
+            primary: true,
+        },
+        Named {
+            id: "plan".into(),
+            name: "Plan".into(),
+            description: "Read-only planning mode".into(),
+            primary: true,
+        },
+    ];
+    rt.update(|s, _| s.agent = Some(ui));
+    rt.frame(0.02);
+
+    click(&mut rt, "composer-agent-selector");
+    assert!(
+        rt.find("composer-agent-menu").is_some(),
+        "BA46 agent menu popover must open"
+    );
+    assert!(
+        rt.find("agent-search").is_some(),
+        "BA46 agent menu must render a search input at the top"
+    );
+    let search_r = rect(&rt, "agent-search");
+    let build_r = rect(&rt, "agent-option-build");
+    let plan_r = rect(&rt, "agent-option-plan");
+    assert!(
+        search_r[1] + search_r[3] <= build_r[1] + 2.0,
+        "BA46 search input must sit above agent rows: search={search_r:?} build={build_r:?}"
+    );
+    assert!(
+        build_r[3] >= 30.0 && plan_r[3] >= 30.0,
+        "BA46 agent rows with descriptions must render on two lines: build={build_r:?} plan={plan_r:?}"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Read-only planning mode")),
+        "BA46 second line must render the agent description"
+    );
+
+    // Typing filters the list by description or name; Enter commits the matching agent.
+    for ch in "planning".chars() {
+        press_key(&mut rt, Key::Text(ch.to_string()));
+    }
+    assert!(
+        rt.find("agent-option-build").is_none(),
+        "BA46 search query 'planning' must filter out Build"
+    );
+    assert!(
+        rt.find("agent-option-plan").is_some(),
+        "BA46 search query 'planning' must keep Plan"
+    );
+    press_key(&mut rt, Key::Enter);
+    assert!(
+        rt.find("composer-agent-menu").is_none(),
+        "BA46 Enter must commit choice and close agent menu"
+    );
+    let mut chosen = None;
+    while let Ok(job) = jobs_rx.try_recv() {
+        if let crate::agent::Job::Act(crate::agent_api::Action::Agent(id), _) = job {
+            chosen = Some(id);
+        }
+    }
+    assert_eq!(chosen.as_deref(), Some("plan"));
+}

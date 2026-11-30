@@ -4,7 +4,10 @@
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    Mutex, MutexGuard,
+    atomic::{AtomicU32, Ordering},
+};
 use std::time::Duration;
 
 use windows_registry::CURRENT_USER;
@@ -14,15 +17,26 @@ use super::*;
 const IDENTITIES: &str = r"Software\Classes\AppUserModelId";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Serializes `HKCU` registry writes and subkey enumerations across parallel tests.
+/// `windows-registry 0.6.1`'s `KeyIterator` sizes its buffer once via `RegQueryInfoKeyW`
+/// before calling `RegEnumKeyExW`, so concurrent key insertions/deletions under
+/// `Software\Classes\AppUserModelId` can trigger `ERROR_MORE_DATA` (234) and panic.
+static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+
 /// A scratch install: a folder holding an install root and a shortcut folder, and an identity no
 /// other test or install has. Dropping it removes the folder and whatever it registered.
 struct Scratch {
     dir: PathBuf,
     product: Product,
+    // Kept as the last field so `Drop::drop` finishes registry cleanup before releasing the lock.
+    _registry_guard: MutexGuard<'static, ()>,
 }
 
 impl Scratch {
     fn new() -> Self {
+        let registry_guard = REGISTRY_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let tag = format!("test-{}-{n}", std::process::id());
@@ -35,7 +49,11 @@ impl Scratch {
             id: format!("{APP_ID}.{tag}"),
             version: "1.2.3".into(),
         };
-        Self { dir, product }
+        Self {
+            dir,
+            product,
+            _registry_guard: registry_guard,
+        }
     }
 
     fn root(&self) -> PathBuf {

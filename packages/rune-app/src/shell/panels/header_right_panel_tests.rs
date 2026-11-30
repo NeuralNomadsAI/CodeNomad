@@ -1288,3 +1288,122 @@ fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_i
         "TR27 live-workspace session return must not flash Connexion...: {tree}"
     );
 }
+
+#[test]
+fn ba27_ba28_fixed_60px_header_with_closed_sidebar_long_title_and_narrow_overflow() {
+    fn french(s: &State, cx: &mut Cx<State>) -> El {
+        strings::with_locale("fr", || crate::view(s, cx))
+    }
+
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "context": 100000 }
+    });
+    let mut s = project_state(model);
+    s.chat_title = "M#12 · portage vers Rune".into();
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "project".into();
+    backend.session = "ses_m12".into();
+    crate::workspace::bound(&mut s, &backend);
+    crate::timeline::search::fixture_scope_open(&mut s, Some(backend), false);
+    // Close the left sidebar so the active title displays inside the session header alongside the open right panel.
+    s.shell.preferred[0] = 300.0;
+    s.shell.preferred[1] = 360.0;
+
+    let mut rt = Runtime::new(s, french, (1280.0, 720.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    // Toggle left panel closed.
+    let (lx, ly) = rt.find("sessions-panel-toggle").expect("left toggle");
+    rt.pointer_down(lx, ly);
+    rt.pointer_up(lx, ly);
+    settle(&mut rt);
+
+    let elements = rt.elements();
+    let session_header = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("session-header"))
+        .expect("session-header mounted");
+    let right_tabs = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("right-panel-tabs"))
+        .expect("right-panel-tabs mounted");
+    let title = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("chat-title"))
+        .expect("chat-title mounted when left sidebar is closed");
+    assert!(
+        (session_header.rect[3] - 60.0).abs() <= 0.5,
+        "BA27/BA28 session-header must stay fixed at 60px even with a long title: {:?}",
+        session_header.rect
+    );
+    assert!(
+        ((session_header.rect[1] + session_header.rect[3])
+            - (right_tabs.rect[1] + right_tabs.rect[3]))
+            .abs()
+            <= 1.5
+            && right_tabs.rect[1] >= session_header.rect[1] - 0.5,
+        "BA28 right-panel tabs must sit on the same horizontal 60px header band as session-header: center={:?} right_tabs={:?}",
+        session_header.rect,
+        right_tabs.rect
+    );
+    assert!(
+        title.rect[1] + title.rect[3] <= session_header.rect[1] + session_header.rect[3] + 0.5,
+        "BA27 title must stay inside the 60px header band: title={:?} header={:?}",
+        title.rect,
+        session_header.rect
+    );
+
+    // Narrow desktop window: header icons collapse into the `…` overflow menu while keeping 60px height.
+    rt.set_viewport((860.0, 720.0), 1.0);
+    settle(&mut rt);
+    let narrow_header = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("session-header"))
+        .expect("narrow session-header");
+    assert!(
+        (narrow_header.rect[3] - 60.0).abs() <= 0.5,
+        "BA28 narrow desktop header must stay fixed at 60px: {:?}",
+        narrow_header.rect
+    );
+    assert!(
+        rt.find("session-header-actions-menu").is_some(),
+        "BA28 narrow desktop header must collapse action icons into overflow button"
+    );
+    assert!(
+        rt.find("transcript-filters-trigger").is_none(),
+        "BA28 collapsed narrow desktop header must not duplicate inline filter icon"
+    );
+}
+
+#[test]
+fn ba49_search_and_filter_icons_stay_visible_during_diff_preview() {
+    let model = json!({
+        "id": "model-a",
+        "providerID": "provider-a",
+        "limit": { "context": 100000 }
+    });
+    let mut s = project_state(model);
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "project".into();
+    backend.session = "ses_ba49".into();
+    crate::workspace::bound(&mut s, &backend);
+    crate::timeline::search::fixture_scope_open(&mut s, Some(backend), false);
+    crate::git::fixture_open_preview(&mut s);
+    assert!(
+        crate::git::has_preview(&s),
+        "precondition: diff preview must be open"
+    );
+
+    let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(
+        rt.find("history-search-toggle").is_some(),
+        "BA49: Search icon must remain visible in session header while a diff preview covers the transcript"
+    );
+    assert!(
+        rt.find("transcript-filters-trigger").is_some(),
+        "BA49: Filter icon must remain visible in session header while a diff preview covers the transcript"
+    );
+}

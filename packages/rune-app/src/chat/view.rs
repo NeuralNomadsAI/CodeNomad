@@ -258,9 +258,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
                         .child(transcript::rows(s, touch)),
                 );
-                crate::timeline::view(
+                crate::timeline::transcript_area(
                     s,
-                    cx,
                     rune_theme_codenomad::layout::thin_scroll_bar(chat::reading::viewport(
                         s,
                         history,
@@ -298,6 +297,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
             ),
     );
+    let body = crate::timeline::wrap_session_with_rail(s, cx, body);
     crate::timeline::search::overlay(s, cx, &mut overlays);
     if s.paging {
         overlays.push(rune_theme_codenomad::timeline::navigation_status(

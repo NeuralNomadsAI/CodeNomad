@@ -192,10 +192,11 @@ pub fn resize_handle<S: 'static>(
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
     let grip_color = t.color("accent-primary");
-    let rule_color = if resizing {
-        t.color("accent-primary")
+    let mut rule = el().w_full().h(1.0).fill(grip_color).a11y_hidden();
+    rule = if disabled {
+        rule.opacity(0.0)
     } else {
-        t.color("border-base")
+        rule.group_opacity(if resizing { 1.0 } else { 0.0 }, 1.0)
     };
     let mut grip = el()
         .w(if resizing { 48.0 } else { 32.0 })
@@ -213,13 +214,13 @@ pub fn resize_handle<S: 'static>(
         .label(title)
         .help(title)
         .w_full()
-        .h(7.0)
+        .h(4.0)
         .disabled(disabled)
         .aria_disabled(disabled)
         .focusable(!disabled)
         .hover_group()
         .motion(rune::Spring::NONE)
-        .child(el().w_full().h(1.0).fill(rule_color))
+        .child(rule)
         .child(row().w_full().grow(1.0).center().child(grip));
     if !disabled {
         handle = handle
@@ -264,20 +265,29 @@ pub fn attachments_section(bar: El) -> El {
         .child(horizontal_rule("border-divider"))
 }
 
-/// Padded writing-area wrapper around the prompt editor matching Solid's input breathing room
-/// and preserving `interruption::session_layout`'s composer chrome reserve.
+/// Bordered writing-area wrapper around the prompt editor matching Solid's compact ~104 px
+/// input field height, 1 px edge border, and blue focus border (`BA33`).
 pub fn editor_slot_focusable<S: 'static>(
     editor: El,
+    focused: bool,
+    shell_mode: bool,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
+    let border_color = if shell_mode {
+        t.color("status-success-ring")
+    } else if focused {
+        t.color("accent-primary")
+    } else {
+        t.color("border-base")
+    };
     col()
         .key("composer-editor-slot")
         .w_full()
         .content_direction()
-        .px(t.space(Space::Md).px())
-        .pt(t.space(Space::Xxs).px())
-        .pb(t.space(Space::Lg).px() + t.space(Space::Xxs).px())
+        .border(1.0, border_color)
+        .border_layout()
+        .motion(rune::Spring::NONE)
         .on_press_tx(on_press)
         .child(editor)
 }
@@ -538,7 +548,12 @@ pub fn scroll_corner<S: 'static>(
             .pr(pad_right)
             .fill(rune::Color::TRANSPARENT)
             .motion(rune::Spring::NONE)
-            .child(rune::icon(icon, 9.0).color(ink).a11y_hidden());
+            .child(
+                rune::icon(icon, 9.0)
+                    .color(ink)
+                    .motion(rune::Spring::NONE)
+                    .a11y_hidden(),
+            );
         if reached {
             button = button.opacity(0.25);
         } else if disabled {
@@ -557,7 +572,10 @@ pub fn scroll_corner<S: 'static>(
         .key("composer-scroll-corner")
         .center_y()
         .w(40.0)
-        .h(h)
+        .h(h + 1.0)
+        .pt(1.0)
+        .fill(t.color("surface-chrome"))
+        .border_sides([1.0, 0.0, 0.0, 1.0], t.color("border-divider"))
         .child(corner_button(
             "composer-scroll-first",
             first_label,
@@ -768,26 +786,6 @@ pub fn thinking_menu<S: 'static>(
                 .into_iter()
                 .map(|(id, name)| rune_kit::PopupItem::new(id, name)),
         )
-}
-
-/// Anchored popup list for the Agent selector with optional descriptions.
-pub fn agent_menu<S: 'static>(
-    anchor: &str,
-    label: &str,
-    active: Option<usize>,
-    items: impl IntoIterator<Item = (String, String, String)>,
-) -> rune_kit::PopupList<S> {
-    rune_kit::PopupList::new("composer-agent-menu", anchor)
-        .label(label)
-        .active(active)
-        .items(items.into_iter().map(|(id, name, desc)| {
-            let item = rune_kit::PopupItem::new(id, name);
-            if desc.is_empty() {
-                item
-            } else {
-                item.description(desc)
-            }
-        }))
 }
 
 /// Compact section heading for model picker groups (Recents / Models).

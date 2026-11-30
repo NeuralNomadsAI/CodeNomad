@@ -341,7 +341,16 @@ impl Panels {
             let docked = self.docked(self.wanted());
             let center =
                 (self.width - docked[0].unwrap_or(0.0) - docked[1].unwrap_or(0.0)).max(0.0);
-            if !((center > 0.0 && center < 480.0) || (self.touch && self.portrait)) {
+            let reserve_left = docked[0].is_none();
+            let reserve_right = docked[1].is_none();
+            if !header_actions_collapsed_budget(
+                center,
+                reserve_left,
+                reserve_right,
+                self.touch,
+                self.portrait,
+                true,
+            ) {
                 self.header_menu_open = false;
                 self.pending_header_palette = false;
             }
@@ -393,6 +402,7 @@ impl Panels {
             changed = true;
         }
         if s.composer.agent_picker.take().is_some() {
+            s.composer.agent_search = rune::edit::TextEdit::new("");
             changed = true;
         }
         if s.composer.thinking_picker.take().is_some() {
@@ -543,6 +553,10 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         0.0
     };
     let mobile_two_row = is_compact_mobile_at(s, center_width, touch);
+    let reserve_left = project && docked[0].is_none();
+    let reserve_right = project && docked[1].is_none();
+    let collapsed_actions =
+        header_actions_collapsed_at(s, center_width, reserve_left, reserve_right, touch);
     if show_header {
         center = center.child(header(
             s,
@@ -551,6 +565,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             touch,
             center_width,
             mobile_two_row,
+            collapsed_actions,
         ));
     } else if let Some(warning) = connection_warning(s) {
         center = center.child(shell::floating_notice(warning).key("connection-warning"));
@@ -558,10 +573,10 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     let center = center.child(body.remaining());
     let mut header_overlays = Vec::new();
     if show_header {
-        if mobile_two_row {
+        if collapsed_actions {
             header_menu::overlay(s, &center_key, &mut header_overlays);
         }
-        let filters_anchor = if mobile_two_row {
+        let filters_anchor = if collapsed_actions {
             header_menu::TRIGGER
         } else {
             crate::settings::transcript_filters::TRIGGER
@@ -626,7 +641,10 @@ impl Panels {
         } else {
             0.0
         };
-        if is_compact_mobile_at(s, center_width, s.shell.touch) {
+        let reserve_left = project && docked[0].is_none();
+        let reserve_right = project && docked[1].is_none();
+        if header_actions_collapsed_at(s, center_width, reserve_left, reserve_right, s.shell.touch)
+        {
             header_menu::TRIGGER
         } else {
             "history-search-toggle"
@@ -636,6 +654,49 @@ impl Panels {
 
 fn is_compact_mobile_at(s: &State, center_width: f32, touch: bool) -> bool {
     (center_width > 0.0 && center_width < 480.0) || (touch && s.shell.portrait)
+}
+
+fn header_actions_collapsed_budget(
+    center_width: f32,
+    reserve_left: bool,
+    reserve_right: bool,
+    touch: bool,
+    portrait: bool,
+    has_status_pill: bool,
+) -> bool {
+    if (center_width > 0.0 && center_width < 480.0) || (touch && portrait) {
+        return true;
+    }
+    if center_width <= 0.0 {
+        return false;
+    }
+    let inset_w = |reserved: bool| {
+        if reserved {
+            if touch { 56.0 } else { 44.0 }
+        } else {
+            12.0
+        }
+    };
+    let row_budget = (center_width - inset_w(reserve_left) - inset_w(reserve_right)).max(0.0);
+    let threshold = if has_status_pill { 460.0 } else { 380.0 };
+    row_budget < threshold
+}
+
+fn header_actions_collapsed_at(
+    s: &State,
+    center_width: f32,
+    reserve_left: bool,
+    reserve_right: bool,
+    touch: bool,
+) -> bool {
+    header_actions_collapsed_budget(
+        center_width,
+        reserve_left,
+        reserve_right,
+        touch,
+        s.shell.portrait,
+        header_status_pill(s).is_some(),
+    )
 }
 
 pub(crate) fn header_mounted(s: &State) -> bool {
@@ -711,6 +772,7 @@ fn header(
     touch: bool,
     center_width: f32,
     mobile_two_row: bool,
+    collapsed_actions: bool,
 ) -> El {
     let title = if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {
@@ -753,11 +815,15 @@ fn header(
         } else {
             (shell::ContextMeterDensity::DialOnly, false)
         };
-        let mut top_actions = Vec::with_capacity(5);
+        let mut top_actions = Vec::with_capacity(6);
         if project || active_conversation {
             top_actions.push(context_meter(s, meter_density));
         }
         top_actions.push(shell::spacer());
+        if let Some(pill) = header_status_pill(s) {
+            top_actions.push(pill);
+            top_actions.push(shell::spacer());
+        }
         top_actions.push(header_menu::trigger(s, touch));
         top_actions.push(shell::connection_indicator(
             connection_dot(s),
@@ -775,7 +841,7 @@ fn header(
             ""
         };
         let title_row = (!heading_text.is_empty()).then(|| {
-            shell::panel_title(heading_text)
+            shell::header_active_title(heading_text)
                 .key("chat-title")
                 .role("heading")
         });
@@ -800,46 +866,36 @@ fn header(
     };
     let meter = (project || active_conversation).then(|| context_meter(s, meter_density));
     let show_center_title = !left_open && !title.is_empty();
-    let center_title =
-        show_center_title.then(|| shell::panel_title(title).key("chat-title").role("heading"));
+    let title_row = show_center_title.then(|| {
+        shell::header_active_title(title)
+            .key("chat-title")
+            .role("heading")
+    });
     let status_pill = header_status_pill(s);
-    let compact_actions =
-        row_budget > 0.0 && (row_budget < 220.0 || (retry.is_some() && row_budget < 270.0));
     let mut actions = Vec::with_capacity(10);
     if let Some(meter) = meter {
         actions.push(meter);
     }
     actions.push(shell::spacer());
-    match (status_pill, center_title) {
-        (Some(pill), Some(heading)) => {
-            actions.push(
-                rune_theme_codenomad::shell::notices::sidebar::header_center(Some(pill), heading),
-            );
-            actions.push(shell::spacer());
+    if let Some(pill) = status_pill {
+        actions.push(pill);
+        actions.push(shell::spacer());
+    }
+    if collapsed_actions {
+        actions.push(header_menu::trigger(s, touch));
+    } else {
+        actions.push(super::command_palette::trigger(s, touch));
+        if let Some(search) = crate::timeline::search::trigger(s) {
+            actions.push(search);
         }
-        (Some(pill), None) => {
-            actions.push(pill);
-            actions.push(shell::spacer());
+        if let Some(preview_btn) = crate::preview::view::header_toggle(s, touch) {
+            actions.push(preview_btn);
         }
-        (None, Some(heading)) => {
-            actions.push(heading);
-            actions.push(shell::spacer());
+        if let Some(filters) = crate::settings::transcript_filters::trigger(s, touch) {
+            actions.push(filters);
         }
-        (None, None) => {}
+        actions.push(crate::files::view::toggle(s));
     }
-    actions.push(super::command_palette::trigger(s, touch));
-    if let Some(search) = crate::timeline::search::trigger(s) {
-        actions.push(search);
-    }
-    if let Some(preview_btn) = crate::preview::view::header_toggle(s, touch) {
-        actions.push(preview_btn);
-    }
-    if !compact_actions
-        && let Some(filters) = crate::settings::transcript_filters::trigger(s, touch)
-    {
-        actions.push(filters);
-    }
-    actions.push(crate::files::view::toggle(s));
     actions.push(shell::connection_indicator(
         connection_dot(s),
         connection(s),
@@ -848,7 +904,12 @@ fn header(
     if let Some(retry) = retry {
         actions.push(retry);
     }
-    shell::header(reserve_left, reserve_right, touch, actions).key("session-header")
+    if title_row.is_some() {
+        shell::header_two_row(reserve_left, reserve_right, touch, actions, title_row)
+            .key("session-header")
+    } else {
+        shell::header(reserve_left, reserve_right, touch, actions).key("session-header")
+    }
 }
 
 pub(crate) fn context_avail_tokens(s: &State) -> Option<u64> {

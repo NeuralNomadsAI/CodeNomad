@@ -1,4 +1,4 @@
-use super::format::{error, header_parts, input_json, label, output, path, split_title};
+use super::format::{error, header_parts, input_json, output, path, split_tool_title};
 use super::{
     Tool, apply_patch,
     clipboard::{Section, copy},
@@ -286,13 +286,13 @@ fn render_body(
             _ => "toolCall.status.unknown",
         });
     let (tool_type, tool_detail) = if tool.name == "execute" {
-        split_title(label("execute"), execute::title(tool))
+        split_tool_title(tool, execute::title(tool))
     } else if tool.name == "todowrite" {
-        split_title(label("todowrite"), todo::title(tool))
+        split_tool_title(tool, todo::title(tool))
     } else if tool.name == "question" {
-        (question::title(tool).into(), None)
+        split_tool_title(tool, question::title(tool).into())
     } else if tool.name == "apply_patch" {
-        split_title(label("apply_patch"), apply_patch::title(tool))
+        split_tool_title(tool, apply_patch::title(tool))
     } else {
         header_parts(tool)
     };

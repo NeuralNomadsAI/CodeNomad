@@ -49,11 +49,11 @@ fn specialized_titles_prose_and_header_controls() {
     rt.use_clipboard(&clipboard);
     rt.frame(0.0);
     let tree = rt.accessibility_json().to_string();
-    assert!(tree.contains("Fetch https://example.test/report"));
+    assert!(tree.contains("webfetch https://example.test/report"));
     assert!(
-        tree.contains("\"name\":\"Invalid missing_custom\"")
-            && tree.contains("\"name\":\"Invalid Shell\"")
-            && tree.contains("\"name\":\"Invalid\"")
+        tree.contains("\"name\":\"invalid missing_custom\"")
+            && tree.contains("\"name\":\"invalid Shell\"")
+            && tree.contains("\"name\":\"invalid\"")
     );
     assert!(tree.contains("\"3s\""));
     let skill_running_key = super::tool_key("result", "skill_running");
@@ -934,7 +934,7 @@ fn webfetch_structured_output_execute_search_and_localized_patch_title() {
         "{tree}"
     );
     assert!(tree.contains("EXEC_SEARCH_NEEDLE.rs"), "{tree}");
-    assert!(tree.contains("Apply patch (1 file)"), "{tree}");
+    assert!(tree.contains("apply_patch (1 file)"), "{tree}");
     assert!(rt.find("history-search-match").is_some());
     let (cx, cy) = rt.find(&format!("copy-{wf_key}-output")).unwrap();
     rt.pointer_down(cx, cy);

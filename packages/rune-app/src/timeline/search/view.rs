@@ -1,4 +1,4 @@
-use super::{close, is_open, select, state, visible};
+use super::{close, header_visible, is_open, select, state, visible};
 use crate::{
     State, screen,
     strings::{locale, t},
@@ -13,7 +13,7 @@ use rune_theme_codenomad::{
 };
 
 pub(crate) fn trigger(s: &State) -> Option<El> {
-    visible(s).then(|| {
+    header_visible(s).then(|| {
         let open = is_open(s);
         let keyboard = screen::action_tx(&s.input_scope, toggle);
         search::toggle(
@@ -45,6 +45,19 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     if is_open(s) {
         close(s);
     } else {
+        if !visible(s) && header_visible(s) {
+            if crate::git::has_preview(s) {
+                crate::git::close_preview(s);
+            }
+            if crate::files::has_preview(s)
+                && let Some(files) = &mut s.files
+            {
+                files.close_reader();
+            }
+            if crate::workspace::mission_has_reader(s) {
+                let _ = crate::workspace::close_mission_reader(s);
+            }
+        }
         state(s).open = true;
         state(s).query.focused = true;
         tx.focus_when_shown(super::FOCUS, true);

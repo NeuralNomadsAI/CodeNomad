@@ -252,24 +252,30 @@ static CHEVRON_DOWN: rune::Icon = rune::Icon {
 };
 
 pub fn panel() -> El {
-    let t = tokens(layout::dark());
-    rune::col()
-        .w_full()
-        .max_w(POPOVER_MAX_WIDTH)
-        .fill(t.color("surface-overlay"))
-        .border(1.0, t.color("border-base"))
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let k = crate::kit(dark);
+    k.elevate(
+        rune::col()
+            .w_full()
+            .max_w(POPOVER_MAX_WIDTH)
+            .fill(t.color("surface-overlay"))
+            .border(1.0, t.color("border-base")),
+        &k.elevation.md,
+    )
 }
 
 pub fn toolbar_row(children: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
     rune::row()
+        .key("history-search-toolbar")
         .w_full()
         .min_w(0.0)
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .center_y()
         .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-chrome"))
+        .fill(t.color("surface-overlay"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .children(children)
 }
@@ -277,12 +283,13 @@ pub fn toolbar_row(children: impl IntoIterator<Item = El>) -> El {
 pub fn toolbar_stacked(top: impl IntoIterator<Item = El>, bottom: El) -> El {
     let t = tokens(layout::dark());
     rune::col()
+        .key("history-search-toolbar")
         .w_full()
         .min_w(0.0)
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-chrome"))
+        .fill(t.color("surface-overlay"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .child(
             rune::row()
@@ -300,31 +307,20 @@ pub fn toolbar_wraps(host_width: f32) -> bool {
 }
 
 pub fn build_query(input: rune_kit::TextInput) -> El {
-    let dark = layout::dark();
-    let mut kit = crate::field_kit(dark).clone();
-    kit.elevation = kit.elevation.with_input(Vec::new());
-    kit.c.border_base = rune::Color::TRANSPARENT;
-    kit.c.border_hover = rune::Color::TRANSPARENT;
-    kit.c.border_active = rune::Color::TRANSPARENT;
-    kit.c.border_focus = rune::Color::TRANSPARENT;
-    if let Some(field) = &mut kit.metrics.field {
-        field.padding_x = 0.0;
-        field.focus_width = 0.0;
-        field.focus_offset = 0.0;
-    }
-    input.build(&kit)
+    input.build(&crate::field_kit(layout::dark()))
 }
 
 pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El {
     let t = tokens(layout::dark());
     let row = rune::row()
+        .key("history-search-row")
         .w_full()
         .min_w(0.0)
-        .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
         .center_y()
-        .gap(t.space(Space::Sm).px())
-        .fill(t.color("surface-field"))
+        .gap(t.space(Space::Xs).px())
+        .fill(t.color("surface-overlay"))
         .child(
             rune::icon(
                 &crate::shell::icons::SEARCH,
@@ -458,13 +454,57 @@ pub fn build_scope(picker: rune_kit::Select, layer: &mut Vec<El>) -> El {
 pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S) + 'static) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let mut kit = crate::kit(dark).clone();
-    kit.c.border_weak = t.color("border-strong");
-    kit.c.border_hover = t.color("border-strong");
-    rune_kit::Checkbox::new(checked)
+    let k = crate::kit(dark);
+    let (box_fill, box_border) = if checked {
+        (t.color("accent-primary"), t.color("accent-primary"))
+    } else {
+        (t.color("surface-control"), t.color("border-strong"))
+    };
+    let indicator = rune::el()
+        .size(14.0, 14.0)
+        .center()
+        .radius(0.0)
+        .fill(box_fill)
+        .border(1.0, box_border)
+        .border_layout()
+        .child(
+            rune::icon(k.glyph.check, 10.0)
+                .color(t.color("text-on-accent"))
+                .opacity(if checked { 1.0 } else { 0.0 }),
+        )
+        .a11y_hidden();
+    let toggle = std::rc::Rc::new(action);
+    let key_toggle = toggle.clone();
+    rune::row()
+        .role("checkbox")
+        .checked(checked)
         .label(label)
-        .on_toggle(action)
-        .build(&kit)
+        .focusable(true)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .py(t.space(Space::Xxs).px())
+        .px(t.space(Space::Xxs).px())
+        .hover(t.color("surface-hover-overlay"))
+        .focus_ring(1.0, -1.0, k.c.border_focus)
+        .child(indicator)
+        .child(
+            rune::text(label)
+                .text_role(crate::TextRole::Small)
+                .color(t.color("text-secondary"))
+                .a11y_hidden(),
+        )
+        .on_press(move |s: &mut S| toggle(s))
+        .on_key(move |s: &mut S, key, tx| {
+            let activate =
+                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
+            if !activate || key.mods != rune::Mods::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                key_toggle(s);
+            }
+            true
+        })
         .min_w(0.0)
         .shrink()
 }

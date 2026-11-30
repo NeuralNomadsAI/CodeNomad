@@ -2059,9 +2059,9 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
             && caret_home_28[1] + caret_home_28[3] <= stack_28[1] + stack_28[3] + 1.0,
         "line-1 caret after Ctrl+Home must stay unclipped inside 28px session-stack: caret={caret_home_28:?}, stack={stack_28:?}"
     );
-    // Manual wheel scrolling up inside session-stack must not be fought by caret follow.
+    // Manual wheel scrolling up on session-stack's outer 1px composer border must not be fought by caret follow.
     let stack_y_before_wheel = rt.state.tool_diff_preferences.stack_scroll.get().0;
-    rt.wheel(stack_28[0] + 4.0, stack_28[1] + 4.0, 80.0);
+    rt.wheel(stack_28[0] + 0.5, stack_28[1] + 4.0, 80.0);
     settle(&mut rt);
     let stack_y_after_wheel = rt.state.tool_diff_preferences.stack_scroll.get().0;
     assert!(
@@ -2863,11 +2863,11 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     rt.frame(0.02);
     let before_wheel_32 = rt.state.tool_diff_preferences.stack_scroll.get().0;
     assert!(before_wheel_32 > 40.0);
-    // Queue a manual upward wheel on session-stack's side margin BEFORE Frame 2 drains on_layout_tx.
+    // Queue a manual upward wheel on session-stack's outer 1px composer border BEFORE Frame 2 drains on_layout_tx.
     let stack_32 = element_rect(&rt, "session-stack");
-    let margin_x = stack_32[0] + 2.0;
+    let margin_x = stack_32[0] + 0.5;
     let margin_y = stack_32[1] + stack_32[3] * 0.5;
-    assert!(margin_x < comp_32[0] || margin_x >= stack_32[0]);
+    assert!(margin_x < comp_32[0]);
     rt.wheel_event(rune::WheelEvent::new(0.0, 80.0).at(margin_x, margin_y));
     settle(&mut rt);
     let after_wheel_32 = rt.state.tool_diff_preferences.stack_scroll.get().0;
@@ -3130,40 +3130,44 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
             },
         }
     };
-    let find_unclipped_offscreen_rail_button = |rt: &Runtime<State>| {
-        let elements = rt.elements();
-        let history = elements
-            .iter()
-            .find(|node| node.key.as_deref() == Some("history"))
-            .expect("missing history");
-        let is_row_in_history = |row: &str| {
-            elements.iter().any(|n| {
-                n.key.as_deref() == Some(row)
-                    && n.visible[2] > 0.0
-                    && n.visible[3] > 0.0
-                    && n.rect[1] + n.rect[3] > history.rect[1] + 0.5
-                    && n.rect[1] < history.rect[1] + history.rect[3] - 0.5
-            })
+    let find_unclipped_offscreen_rail_button =
+        |rt: &Runtime<State>, excluded: &std::collections::HashSet<String>| {
+            let elements = rt.elements();
+            let history = elements
+                .iter()
+                .find(|node| node.key.as_deref() == Some("history"))
+                .expect("missing history");
+            let is_row_in_history = |row: &str| {
+                elements.iter().any(|n| {
+                    n.key.as_deref() == Some(row)
+                        && n.visible[2] > 0.0
+                        && n.visible[3] > 0.0
+                        && n.rect[1] + n.rect[3] > history.rect[1] + 0.5
+                        && n.rect[1] < history.rect[1] + history.rect[3] - 0.5
+                })
+            };
+            elements
+                .iter()
+                .filter(|node| {
+                    node.path.contains("/timeline/")
+                        && node.role == "button"
+                        && node.rect[2] > 0.0
+                        && node.rect[3] > 0.0
+                        && (node.visible[2] - node.rect[2]).abs() <= 0.5
+                        && (node.visible[3] - node.rect[3]).abs() <= 0.5
+                })
+                .filter_map(|node| {
+                    let key = node.key.as_deref()?;
+                    if excluded.contains(key) {
+                        return None;
+                    }
+                    key.split(':')
+                        .next()
+                        .filter(|row| *row != "row-40" && !is_row_in_history(row))
+                        .map(|row| (row.to_string(), node.rect))
+                })
+                .next()
         };
-        elements
-            .iter()
-            .filter(|node| {
-                node.path.contains("/timeline/")
-                    && node.role == "button"
-                    && node.rect[2] > 0.0
-                    && node.rect[3] > 0.0
-                    && (node.visible[2] - node.rect[2]).abs() <= 0.5
-                    && (node.visible[3] - node.rect[3]).abs() <= 0.5
-            })
-            .filter_map(|node| {
-                node.key
-                    .as_deref()
-                    .and_then(|key| key.split(':').next())
-                    .filter(|row| *row != "row-40" && !is_row_in_history(row))
-                    .map(|row| (row.to_string(), node.rect))
-            })
-            .next()
-    };
     let anchor = |rt: &Runtime<State>| {
         let history = rt.presented("history").unwrap().0;
         let row = rt.presented("row-40").unwrap().0;
@@ -3175,8 +3179,8 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
 
     let assert_rail_geometry = |rail: [f32; 4], history: [f32; 4], label: &str| {
         assert!(
-            (rail[1] - history[1]).abs() <= 1.0 && (rail[3] - history[3]).abs() <= 1.0,
-            "{label}: rail vertical bounds {rail:?} must match history {history:?}"
+            rail[1] <= history[1] + 1.0 && rail[1] + rail[3] >= history[1] + history[3] - 1.0,
+            "{label}: BA20 full-height rail {rail:?} must span history {history:?} down beside composer"
         );
         assert!(
             (rail[2] - RAIL_WIDTH).abs() <= 0.5,
@@ -3207,11 +3211,12 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
             })
             .filter_map(|n| n.key)
             .collect();
+        let wheel_delta = -(rail[3] + 40.0).max(160.0);
         rt.wheel_xy(
             rail[0] + rail[2] / 2.0,
             rail[1] + rail[3] / 2.0,
             0.0,
-            -160.0,
+            wheel_delta,
         );
         settle_all(rt);
         let offset_after = crate::timeline::tests::rail_scroll_offset(&rt.state);
@@ -3268,7 +3273,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
                 "{label}: gap in visible rail markers: {visible_indices:?}"
             );
         }
-        let (target_row, [x, y, w, h]) = find_unclipped_offscreen_rail_button(rt)
+        let (target_row, [x, y, w, h]) = find_unclipped_offscreen_rail_button(rt, &before_visible)
             .unwrap_or_else(|| panic!("{label}: missing unclipped off-screen rail button"));
         assert!(
             !before_visible.contains(&format!("{target_row}:User:0:false")),

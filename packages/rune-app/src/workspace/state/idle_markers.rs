@@ -41,6 +41,7 @@ struct ParentLookup {
 #[derive(Default)]
 pub(super) struct Tracker {
     sessions: HashMap<String, SessionMarker>,
+    seen_interrupted: HashMap<String, u64>,
     pending_parents: VecDeque<String>,
     parent_lookup: Option<ParentLookup>,
     bound_working: Option<(String, bool)>,
@@ -49,8 +50,18 @@ pub(super) struct Tracker {
 }
 
 impl Tracker {
+    pub(super) fn hydrate_seen_interrupted(
+        &mut self,
+        saved: &std::collections::BTreeMap<String, u64>,
+    ) {
+        for (id, &boundary) in saved {
+            self.seen_interrupted.entry(id.clone()).or_insert(boundary);
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.sessions.clear();
+        self.seen_interrupted.clear();
         self.pending_parents.clear();
         self.parent_lookup = None;
         self.bound_working = None;
@@ -59,6 +70,7 @@ impl Tracker {
 
     pub(super) fn remove(&mut self, session_id: &str) {
         self.sessions.remove(session_id);
+        self.seen_interrupted.remove(session_id);
         self.pending_parents.retain(|id| id != session_id);
         if self
             .parent_lookup
@@ -105,6 +117,7 @@ impl Tracker {
         entry.compacting = false;
         entry.interrupted = false;
         entry.idle_since = None;
+        self.seen_interrupted.remove(session_id);
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
@@ -129,6 +142,7 @@ impl Tracker {
         entry.compacting = true;
         entry.interrupted = false;
         entry.idle_since = None;
+        self.seen_interrupted.remove(session_id);
         if !entry.parent_known {
             self.queue_parent_lookup(session_id);
         }
@@ -498,6 +512,7 @@ fn apply_hints(
     keep_unseen: bool,
 ) -> bool {
     let mut archive_changed = false;
+    let mut seen_changed = false;
     let active = ui.active;
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if entry.idle_markers.watch_generation != generation {
@@ -527,6 +542,15 @@ fn apply_hints(
                         now,
                         keep_unseen,
                     );
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
+                    }
                 }
                 SessionActivityKind::Compacting => {
                     entry.idle_markers.observe_compacting(
@@ -535,6 +559,15 @@ fn apply_hints(
                         now,
                         keep_unseen,
                     );
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
+                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
+                        conn.client
+                            .set_session_interrupted_boundary(&ws_id, &hint.session, None);
+                    }
                 }
                 SessionActivityKind::Interrupted => {
                     entry.idle_markers.observe_interrupted(
@@ -551,6 +584,11 @@ fn apply_hints(
                 }
                 SessionActivityKind::Deleted => {
                     entry.idle_markers.remove(&hint.session);
+                    if let Tab::Workspace(w) = &mut entry.saved
+                        && w.view.seen_interruptions.remove(&hint.session).is_some()
+                    {
+                        seen_changed = true;
+                    }
                     s.session_snapshots.remove_session(&ws_id, &hint.session);
                     if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
                         conn.client.remove_session_node(&ws_id, &hint.session);
@@ -576,26 +614,92 @@ fn apply_hints(
             }
         }
     }
+    if seen_changed {
+        ui.changed();
+    }
     archive_changed
+}
+
+fn native_interrupted_boundary(s: &State, entry: &Entry, session_id: &str) -> Option<u64> {
+    let l = s.screen.launcher()?;
+    let conn = l.connection.as_ref()?;
+    let project = entry.project.as_ref().or(l.project.as_ref())?;
+    conn.session_interrupted_boundary(project, session_id)
+}
+
+fn session_has_blocking_activity(s: &State, session_id: &str) -> bool {
+    if super::active_session(s) != Some(session_id) {
+        return false;
+    }
+    s.agent
+        .as_ref()
+        .is_some_and(|a| !a.permissions.is_empty() || !a.forms.is_empty())
 }
 
 pub(crate) fn session_badge_state(s: &State, session_id: &str) -> Option<SessionRowStatus> {
     let ui = s.workspace.as_ref()?;
     let entry = ui.entries.get(ui.active)?;
     let keep_unseen = settings::keep_unseen_subagent_idle_status(s);
-    entry
+    if let Some(status) = entry
         .idle_markers
         .row_status(session_id, ui.clock, keep_unseen)
+    {
+        if status == SessionRowStatus::Interrupted && session_has_blocking_activity(s, session_id) {
+            return None;
+        }
+        return Some(status);
+    }
+    if !session_has_blocking_activity(s, session_id)
+        && let Some(boundary) = native_interrupted_boundary(s, entry, session_id)
+        && entry
+            .idle_markers
+            .seen_interrupted
+            .get(session_id)
+            .is_none_or(|&seen| boundary > seen)
+    {
+        return Some(SessionRowStatus::Interrupted);
+    }
+    None
 }
 
 pub(crate) fn clear_session_badge(s: &mut State, session_id: &str) -> bool {
+    let boundary = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .and_then(|entry| native_interrupted_boundary(s, entry, session_id));
     let Some(ui) = &mut s.workspace else {
         return false;
     };
     let Some(entry) = ui.entries.get_mut(ui.active) else {
         return false;
     };
-    entry.idle_markers.clear_badge(session_id)
+    let mut changed = entry.idle_markers.clear_badge(session_id);
+    let mut persisted_changed = false;
+    if let Some(boundary) = boundary
+        && entry
+            .idle_markers
+            .seen_interrupted
+            .get(session_id)
+            .is_none_or(|&seen| boundary > seen)
+    {
+        entry
+            .idle_markers
+            .seen_interrupted
+            .insert(session_id.to_owned(), boundary);
+        if let Tab::Workspace(w) = &mut entry.saved {
+            w.view
+                .seen_interruptions
+                .insert(session_id.to_owned(), boundary);
+            crate::workspace::trim_seen_interruptions(&mut w.view.seen_interruptions);
+            persisted_changed = true;
+        }
+        changed = true;
+    }
+    if persisted_changed {
+        ui.changed();
+    }
+    changed
 }
 
 #[cfg(any(test, feature = "test-support"))]

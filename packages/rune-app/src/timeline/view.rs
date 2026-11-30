@@ -108,6 +108,27 @@ fn directed_delta(
 
 #[cfg(test)]
 #[test]
+fn ba44_shell_tools_use_terminal_icon_in_timeline() {
+    for name in [
+        "bash",
+        "shell",
+        "terminal",
+        "command",
+        "opencode_bash",
+        "SHELL",
+    ] {
+        assert_eq!(
+            icons::for_tool(Some(name)).name,
+            icons::TERMINAL.name,
+            "expected terminal icon for tool {name}"
+        );
+    }
+    assert_eq!(icons::for_tool(Some("read")).name, icons::LAYOUT_GRID.name);
+    assert_eq!(icons::for_tool(None).name, icons::LAYOUT_GRID.name);
+}
+
+#[cfg(test)]
+#[test]
 fn only_outward_motion_on_a_measured_edge_requests_a_page() {
     let mut pos = timeline::ScrollPosition::default();
     assert_eq!(boundary(pos, -1.0), None);
@@ -429,14 +450,11 @@ pub(crate) fn notice_key(s: &State) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn view(
+pub(crate) fn transcript_area(
     s: &State,
-    cx: &rune::Cx<State>,
     history: El,
     layout: rune_theme_codenomad::interruption::SessionLayout,
 ) -> El {
-    let t = &s.transcript_display.timeline;
-    let scope = s.input_scope.clone();
     let locale = locale();
     let scroll_controls = if super::uses_scroll_corner(s) {
         None
@@ -462,64 +480,10 @@ pub(crate) fn view(
         });
         transcript::scroll_controls(locale, oldest, latest)
     };
-    let measured_fits = cx.layout_with("conversation-history", |rect| timeline::fits(rect[2]));
-    let threshold_probe = measured_fits
-        .filter(|&fits| fits != timeline::fits(t.width))
-        .and_then(|fits| {
-            let width = layout::layout_rect(cx, "conversation-history")?[2];
-            let scope = s.input_scope.clone();
-            let key = format!(
-                "timeline-width-{}-{}",
-                if fits { "fits" } else { "narrow" },
-                t.width_probe.0,
-            );
-            Some(
-                layout::layout_probe(key).on_layout_tx(move |s: &mut State, _, tx| {
-                    if !s.current_scope(&scope) {
-                        super::bump_width_probe(s);
-                    } else if !super::apply_width(s, width, tx) {
-                        tx.live_only();
-                    }
-                }),
-            )
-        });
-    let mut area = timeline::conversation(layout)
-        .key("conversation-history")
-        .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
-            if !s.current_scope(&scope) {
-                super::bump_width_probe(s);
-            } else if !super::apply_width(s, width, tx) {
-                tx.live_only();
-            }
-        })
-        .child(timeline::transcript_lane_with_controls(
-            history,
-            scroll_controls,
-        ));
-    let scope = s.input_scope.clone();
-    if super::demanded(s)
-        && (t.has_raw_markers || !t.markers.is_empty())
-        && let Some(rail) = timeline::view(
-            t.width,
-            locale,
-            t.markers.len(),
-            t.version,
-            |s: &State, i| s.transcript_display.timeline.markers[i].id.as_str().into(),
-            move |s: &State, i| crate::strings::with_locale(locale, || glyph(s, i)),
-            move |s, id, tx| {
-                if s.current_scope(&scope) {
-                    super::dismiss_preview(s);
-                    super::navigation::select(s, id, tx);
-                }
-            },
-            move |s, i, button| {
-                crate::strings::with_locale(locale, || super::preview::marker(s, i, button))
-            },
-        )
-    {
-        area = area.child(timeline::rail_slot(rail_scroll(s, rail)));
-    }
-    area = area.children(threshold_probe);
+    let area = timeline::conversation(layout).child(timeline::transcript_lane_with_controls(
+        history,
+        scroll_controls,
+    ));
     let notice = match notice_key(s) {
         Some("timeline-destination-filtered") => Some(timeline::filtered_notice(
             "timeline-destination-filtered",
@@ -547,6 +511,85 @@ pub(crate) fn view(
         None => None,
     };
     timeline::panel(layout, notice, area)
+}
+
+pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: El) -> El {
+    let t = &s.transcript_display.timeline;
+    let scope = s.input_scope.clone();
+    let locale = locale();
+    let measured_fits = cx.layout_with("conversation-history", |rect| timeline::fits(rect[2]));
+    let threshold_probe = measured_fits
+        .filter(|&fits| fits != timeline::fits(t.width))
+        .and_then(|fits| {
+            let width = layout::layout_rect(cx, "conversation-history")?[2];
+            let scope = s.input_scope.clone();
+            let key = format!(
+                "timeline-width-{}-{}",
+                if fits { "fits" } else { "narrow" },
+                t.width_probe.0,
+            );
+            Some(
+                layout::layout_probe(key).on_layout_tx(move |s: &mut State, _, tx| {
+                    if !s.current_scope(&scope) {
+                        super::bump_width_probe(s);
+                    } else if !super::apply_width(s, width, tx) {
+                        tx.live_only();
+                    }
+                }),
+            )
+        });
+    let rail_scope = s.input_scope.clone();
+    let rail_col = (super::demanded(s) && (t.has_raw_markers || !t.markers.is_empty()))
+        .then(|| {
+            timeline::view(
+                t.width,
+                locale,
+                t.markers.len(),
+                t.version,
+                |s: &State, i| s.transcript_display.timeline.markers[i].id.as_str().into(),
+                move |s: &State, i| crate::strings::with_locale(locale, || glyph(s, i)),
+                move |s, id, tx| {
+                    if s.current_scope(&rail_scope) {
+                        super::dismiss_preview(s);
+                        super::navigation::select(s, id, tx);
+                    }
+                },
+                move |s, i, button| {
+                    crate::strings::with_locale(locale, || super::preview::marker(s, i, button))
+                },
+            )
+        })
+        .flatten()
+        .map(|rail| {
+            let scroll_corner = (!s.no_session_composer_active() && super::uses_scroll_corner(s))
+                .then(|| {
+                    let (show_first, show_latest) = scroll_button_visibility(s);
+                    let first_disabled = s.paging
+                        || s.phase.reconnecting()
+                        || s.phase == Phase::Failed
+                        || s.stream_offline;
+                    rune_theme_codenomad::composer::scroll_corner(
+                        crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
+                        !show_first,
+                        first_disabled,
+                        screen::action_tx(&s.input_scope, crate::chat::reader::oldest),
+                        crate::strings::t("messageSection.scroll.toLatestAriaLabel"),
+                        !show_latest,
+                        screen::action_tx(&s.input_scope, crate::latest),
+                    )
+                });
+            timeline::rail_column(rail_scroll(s, rail), scroll_corner)
+        });
+    timeline::session_with_rail(session, rail_col)
+        .key("conversation-history")
+        .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+            if !s.current_scope(&scope) {
+                super::bump_width_probe(s);
+            } else if !super::apply_width(s, width, tx) {
+                tx.live_only();
+            }
+        })
+        .children(threshold_probe)
 }
 
 fn retry_outline(s: &mut State, _: &mut rune::Tx) {
@@ -579,7 +622,7 @@ fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
         ),
         Tool => (
             "messageTimeline.tool.fallbackLabel",
-            &icons::LAYOUT_GRID,
+            icons::for_tool(m.tool.as_deref()),
             if m.pending {
                 "session-status-permission-fg"
             } else {

@@ -288,7 +288,7 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
     owner(&mut s).width = 800.0;
     let mut rt = Runtime::new(s, view, (800.0, 320.0), Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
-    for _ in 0..30 {
+    for _ in 0..45 {
         rt.frame(0.016);
     }
     let offset_before = owner(&mut rt.state).scroll.get().at.offset[1];
@@ -304,7 +304,9 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
     assert!(
         rt.wake_deadline().is_none()
             && (owner(&mut rt.state).scroll.get().at.offset[1] - offset_before).abs() <= 0.5,
-        "precondition: no pending wake and rail still at bottom before reveal_active"
+        "precondition: no pending wake and rail still at bottom before reveal_active (wake={:?}, before={offset_before}, after={})",
+        rt.wake_deadline(),
+        owner(&mut rt.state).scroll.get().at.offset[1]
     );
     let mut deferred = true;
     let mut clock_at_defer = 0.0;
