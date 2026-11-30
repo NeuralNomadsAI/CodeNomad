@@ -1,6 +1,6 @@
 //! Transcript visual chrome primitives aligned with the shared CodeNomad theme.
 use crate::{
-    Space, TextRole,
+    Length, Space, TextRole,
     file_row_actions::icons as file_icons,
     git_panel, kit,
     layout::{self, Layout, dark},
@@ -23,10 +23,16 @@ const SCROLL_BUTTON_RADIUS: f32 = 14.0;
 const SCROLL_ICON_SIZE: f32 = 14.0;
 const HEADER_BAR_MIN_HEIGHT: f32 = 26.0;
 const INLINE_ACTIONS_MIN_WIDTH: f32 = 280.0;
+const QUEUED_INLINE_ACTIONS_MIN_WIDTH: f32 = 420.0;
 
 /// Whether the transcript lane is wide enough to show message actions inline.
 pub fn inline_actions_fit(width: f32) -> bool {
     width <= 0.0 || width >= INLINE_ACTIONS_MIN_WIDTH
+}
+
+/// The queue badge needs additional space alongside the speaker and timestamp.
+pub fn queued_inline_actions_fit(width: f32) -> bool {
+    width <= 0.0 || width >= QUEUED_INLINE_ACTIONS_MIN_WIDTH
 }
 
 // Lucide glyphs matching Solid's tool-call.tsx and message-section.tsx.
@@ -79,6 +85,11 @@ static UNDO: Icon = Icon {
     name: "lucide-undo",
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></g>"#,
+};
+static PLAY: Icon = Icon {
+    name: "lucide-play",
+    view: 24.0,
+    body: r#"<polygon points="5 3 19 12 5 21 5 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 static ERASER: Icon = Icon {
     name: "lucide-eraser",
@@ -316,6 +327,38 @@ fn bare_action<S: 'static>(
         button
     } else {
         button.on_key(layout::enter_action(action))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum QueuedActionIcon {
+    Steer,
+    Requeue,
+    Edit,
+    Remove,
+}
+
+impl QueuedActionIcon {
+    fn glyph(self) -> &'static Icon {
+        match self {
+            Self::Steer => &PLAY,
+            Self::Requeue => &UNDO,
+            Self::Edit => &shell_icons::PENCIL,
+            Self::Remove => &shell_icons::TRASH,
+        }
+    }
+
+    pub fn button<S: 'static>(
+        self,
+        label: &str,
+        disabled: bool,
+        press: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> El {
+        bare_action(self.glyph(), label, None, disabled, press)
+    }
+
+    pub fn menu_icon(self) -> El {
+        crate::launcher::menu_icon(self.glyph())
     }
 }
 
@@ -1253,6 +1296,17 @@ pub fn message_header(
     actions: Vec<El>,
     reveal_actions: bool,
 ) -> El {
+    message_header_with_status(is_user, speaker, timestamp, None, actions, reveal_actions)
+}
+
+pub fn message_header_with_status(
+    is_user: bool,
+    speaker: &str,
+    timestamp: Option<&str>,
+    status: Option<El>,
+    actions: Vec<El>,
+    reveal_actions: bool,
+) -> El {
     let t = tokens(dark());
     let (glyph, accent) = if is_user {
         (&timeline_icons::USER, t.color("message-user-border"))
@@ -1266,6 +1320,8 @@ pub fn message_header(
         .lh((TIMESTAMP_FONT_SIZE * t.number("line-height-tight").px()).ceil());
     let speaker_group = row()
         .items_center()
+        .shrink()
+        .min_w(0.0)
         .gap(t.space(Space::Xxs).px())
         .child(icon(glyph, SPEAKER_ICON_SIZE).color(accent).a11y_hidden())
         .child(text(speaker).font(speaker_style).color(accent).truncate());
@@ -1280,6 +1336,8 @@ pub fn message_header(
             text(stamp)
                 .font(timestamp_style)
                 .color(t.color("text-muted"))
+                .shrink()
+                .min_w(0.0)
                 .truncate()
         }));
     row()
@@ -1288,7 +1346,37 @@ pub fn message_header(
         .justify_between()
         .gap(t.space(Space::Sm).px())
         .child(left)
+        .children(status)
         .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
+}
+
+/// Solid `.message-queued-badge`: the already-localized queue label on the primary accent.
+pub fn queued_badge(label: &str) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-xs").px();
+    row()
+        .center_y()
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Xs).px())
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(t.color("accent-primary"))
+        .child(
+            text(label)
+                .font(
+                    TextStyle::new(size, t.number("font-weight-bold").px())
+                        .lh(size)
+                        .tracking(size * 0.025),
+                )
+                .color(t.color("text-inverted")),
+        )
+}
+
+pub fn message_action_error(label: &str) -> El {
+    text(label)
+        .text_role(TextRole::Small)
+        .color(tokens(dark()).color("status-error"))
+        .wrap()
+        .role("alert")
 }
 
 /// Message stream block matching Solid `.message-stream-block` (1px vertical gap + bottom hairline

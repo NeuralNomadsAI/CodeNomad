@@ -38,6 +38,7 @@ pub fn appearance_key() -> (bool, bool, Option<crate::palettes::PaletteKey>) {
 pub fn tooltip_look(dark: bool) -> rune::HelpLook {
     let t = tokens(dark);
     rune::HelpLook::system(dark)
+        .on_focus(true)
         .fill(t.color("surface-overlay"))
         .ink(t.color("text-primary"))
         .ring(1.0, t.color("border-base"))
@@ -746,6 +747,7 @@ mod tests {
             assert_eq!(
                 look,
                 rune::HelpLook::system(dark)
+                    .on_focus(true)
                     .fill(t.color("surface-overlay"))
                     .ink(t.color("text-primary"))
                     .ring(1.0, t.color("border-base"))

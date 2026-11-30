@@ -441,6 +441,18 @@ impl Reading {
         (rect[3] > 0.0 && rect[1].is_finite()).then_some(rect[1] - history_top)
     }
 
+    pub(super) fn row_end_is_visible(&self, id: &str, [_, top, _, height]: [f32; 4]) -> bool {
+        let rows = self.live_rows.borrow();
+        rows.get(id).is_some_and(|(alive, rect)| {
+            let [_, y, _, h] = rect.get();
+            alive.strong_count() > 0
+                && h > 0.0
+                && height > 0.0
+                && y + h <= top + height
+                && y + h > top
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn has_pending_restore_probe(&self) -> bool {
         self.frame_restore.as_ref().is_some_and(|fr| {
