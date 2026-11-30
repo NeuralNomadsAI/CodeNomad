@@ -107,7 +107,7 @@ test("reattachment during abort preserves the replacement's reactive authority",
 
 test("all CodeNomad envelope identities are scoped, with native identities and local objects intact", () => {
   const workspace = { id: "ws", path: "/same", proxyPath: "/workspaces/ws/instance" } as WorkspaceDescriptor
-  const native = { id: "event", type: "server.connected" as const, location: { directory: "/same", workspaceID: "native" }, data: { daemon: "opaque" } }
+  const native = { id: "event", type: "server.connected" as const, location: { directory: "/same", workspaceID: "native" }, data: { stream: "opaque" } }
   const events: WorkspaceEventPayload[] = [
     ...(["workspace.created", "workspace.started", "workspace.error"] as const).map(type => ({ type, workspace })),
     { type: "workspace.log", entry: { workspaceId: "ws", level: "info", timestamp: "now", message: "log" } },
