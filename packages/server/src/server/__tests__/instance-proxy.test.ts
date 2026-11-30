@@ -81,6 +81,12 @@ async function harness(
     if (sessionPages === "bad-cursor") return { data: [], cursor: { next: "foreign" } }
     if (sessionPages === "error") return reply.code(400).send({ _tag: "InvalidCursorError", message: "foreign", data: ["foreign"] })
     if (sessionPages === "native-error") return reply.code(400).send({ _tag: "InvalidCursorError", message: "foreign" })
+    if (sessionPages === "alias") {
+      return { data: [
+        { id: "owned-alias", projectID: "owned-project", location: { directory: "/checkout-alias" } },
+        { id: "foreign-clone", projectID: "owned-project", location: { directory: "/other" } },
+      ], cursor: {} }
+    }
     if (sessionPages === "1") {
       const reqUrl = new URL(request.raw.url ?? "/api/session", "http://127.0.0.1")
       const rows = [
@@ -1210,6 +1216,21 @@ describe("instance proxy location enforcement", () => {
     assert.equal(nativeError.statusCode, 400)
     assert.deepEqual(nativeError.json(), { _tag: "InvalidCursorError", message: "Invalid session list cursor" })
     assert.equal(invalidationCount(), 0)
+  })
+
+  it("keeps the stored directory of an owned project session opened through an alias", async () => {
+    const { app } = await harness(
+      "/repo/worktree", {}, {}, "/repo", "/repo", {}, {}, {}, { "/checkout-alias": "/repo/worktree" }, {},
+      async () => ({ available: true }),
+    )
+    const response = await app.inject({
+      url: "/workspaces/workspace/instance/api/session?project=owned-project",
+      headers: { "x-test-session-pages": "alias" },
+    })
+    assert.equal(response.statusCode, 200)
+    assert.deepEqual(response.json().data, [
+      { id: "owned-alias", projectID: "owned-project", location: { directory: "/checkout-alias" } },
+    ])
   })
 
   it("uses the cursor scope and rejects malformed or forged session-list cursors", async () => {

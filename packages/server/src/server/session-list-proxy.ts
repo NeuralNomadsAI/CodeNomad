@@ -289,7 +289,6 @@ export function readFilteredSessionList(args: {
         return INVALID_LIST_RESPONSE
       }
     }
-    const serviceRoot = workspaceManager.getServiceDirectory?.(workspaceId) ?? workspaceManager.get(workspaceId)?.path
     const ownership = new Map<string, boolean>()
     const data: unknown[] = []
     for (const item of payload.data) {
@@ -299,7 +298,7 @@ export function readFilteredSessionList(args: {
       if (filter.directory !== undefined && directory !== filter.directory) continue
       let owned = ownership.get(directory)
       if (owned === undefined) {
-        owned = await matchesAuthorizedServiceDirectory(workspaceManager, workspaceId, directory, serviceRoot, client, signal)
+        owned = await workspaceManager.ownsLocation(workspaceId, { directory }, client, { signal })
         signal.throwIfAborted()
         ownership.set(directory, owned)
       }

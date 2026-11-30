@@ -94,10 +94,7 @@ async function harness(phase: Phase, nativePreflight = false) {
     getSharedServiceFetch: async () => connection.fetch,
     getInstanceAuthorizationHeader: () => undefined,
     getServiceDirectory: () => "/repo",
-    getServiceDirectoryForPath: async (_id: string, directory: string) => {
-      if (calls.forward) await hold("list-filter")
-      return directory
-    },
+    getServiceDirectoryForPath: async (_id: string, directory: string) => directory,
     getServicePathForPath: async () => "/repo",
     getWorktreeIdentityForPath: async () => "repo",
     getSessionEnvironment: async (_id: string, requestSignal?: AbortSignal) => {
@@ -108,6 +105,7 @@ async function harness(phase: Phase, nativePreflight = false) {
     ownsDirectory: async () => true,
     ownsLocation: async (_id: string, _location: unknown, _client?: unknown, { signal: requestSignal }: { signal?: AbortSignal } = {}) => {
       await hold("ownership", requestSignal)
+      if (calls.forward) await hold("list-filter", requestSignal)
       return true
     },
     ownsPath: async () => true,
@@ -147,6 +145,7 @@ test("disconnect during scoped list filtering preserves the shared connection", 
     await h.started.promise
     pending.request.destroy()
     await h.closed.promise
+    assert.equal(h.signal()?.aborted, true)
     h.blocked.resolve()
     assert.equal(await send(`${h.base}/witness`, "GET").result, 200)
     assert.equal(h.calls.invalidation, 0)
