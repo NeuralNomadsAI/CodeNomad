@@ -96,7 +96,9 @@ export function decodeSessionListScope(cursor: string): SessionListScope | null 
     if (typeof value.directory === "string" && value.directory.trim()
       && (value.project === undefined || value.project === "global")
       && value.subpath === undefined) {
-      return { directory: value.directory }
+      return value.project === "global"
+        ? { directory: value.directory, project: "global" }
+        : { directory: value.directory }
     }
     if (typeof value.project === "string" && value.project.trim() && value.directory === undefined) {
       if (value.subpath === undefined) return { project: value.project }
