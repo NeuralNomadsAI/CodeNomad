@@ -791,6 +791,7 @@ version = "0.1.0"
 dependencies = [
  "rune",
  "rune-luau",
+ "rune-theme-codenomad",
 ]
 
 [[package]]

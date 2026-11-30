@@ -29,6 +29,7 @@ pub mod markdown;
 mod markdown_math;
 pub mod missions;
 pub mod palettes;
+pub mod panel_script;
 pub mod provider_usage;
 pub mod settings;
 pub mod shell;
