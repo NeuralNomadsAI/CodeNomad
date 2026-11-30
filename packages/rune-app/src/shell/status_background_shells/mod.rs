@@ -74,6 +74,20 @@ impl Default for BackgroundShellsPanel {
 }
 
 impl BackgroundShellsPanel {
+    pub(crate) fn switch_session(&mut self, backend: &Backend) {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|old| old.same_checkout(backend))
+        {
+            self.backend = Some(backend.clone());
+            self.confirm_remove_id = None;
+            self.output_dialog = None;
+        } else {
+            self.bind(backend);
+        }
+    }
+
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         if backend.is_some_and(|next| self.same_scope(next)) {
             self.online(false);
@@ -611,6 +625,9 @@ fn confirm_remove_card(s: &State, shell: &ShellInfo, busy: bool) -> El {
 }
 
 pub(super) fn view(s: &State) -> Option<El> {
+    if crate::chat::reader::placement_pending(s) {
+        return None;
+    }
     let panel = &s.status_services.background_shells;
     if !panel.supported() {
         return None;

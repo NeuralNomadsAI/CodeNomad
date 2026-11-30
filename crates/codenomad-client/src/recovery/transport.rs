@@ -209,6 +209,17 @@ pub(crate) async fn run_with_reading(
     wake: crate::Wake,
     reading: Option<ReadingLane>,
 ) -> history::Result<()> {
+    run_with_reading_fenced(backend, out, commands, wake, reading, None).await
+}
+
+pub(crate) async fn run_with_reading_fenced(
+    backend: Backend,
+    out: Sender<Event>,
+    commands: Receiver<Command>,
+    wake: crate::Wake,
+    reading: Option<ReadingLane>,
+    mut placement: Option<crate::backend::HistoryFence>,
+) -> history::Result<()> {
     let reading = reading.as_ref();
     let pending_commands = commands.clone();
     let (tx, rx) = crate::bounded(128);
@@ -245,6 +256,7 @@ pub(crate) async fn run_with_reading(
     let mut opened = false;
     let mut ever_opened = false;
     let mut stream_gap = false;
+    let mut upstream_gap = false;
     let mut connection_lost = false;
     let mut connection_closed = false;
     let mut retry: Option<Instant> = None;
@@ -333,14 +345,28 @@ pub(crate) async fn run_with_reading(
                 return Ok(());
             }
             Some(Input::Opened(e)) if e == epoch => {
+                if placement
+                    .take()
+                    .is_some_and(|fence| !fence.placement_current())
+                {
+                    wire.cancel();
+                    close_and_reject_queued(&pending_commands, &rx, &forward_done, &out, &wake)
+                        .await;
+                    publish(
+                        &out,
+                        &wake,
+                        Event::Workspace(crate::transport::WorkspaceEvent::SessionMoved {
+                            workspace_id: backend.workspace.clone(),
+                            session_id: backend.session.clone(),
+                        }),
+                    )
+                    .await;
+                    return Err("session scope changed".into());
+                }
                 opened = true;
+                reader.stream_opened(!ever_opened && backend.client.supports("history-prefetch"));
                 ever_opened = true;
                 publish(&out, &wake, Event::AgentHint(true)).await;
-                reader.dirty = true;
-                reader.unpark();
-                reader.quiet = Instant::now() + Duration::from_millis(100);
-                reader.inbox_published = false;
-                reader.schedule_inbox_sync(Duration::from_millis(100));
             }
             Some(Input::Closed(e)) if e == epoch => {
                 ReadingLane::invalidate_connection(reading);
@@ -379,6 +405,7 @@ pub(crate) async fn run_with_reading(
                 return Ok(());
             }
             Some(Input::Unavailable(e, mark)) if e == epoch => {
+                upstream_gap = true;
                 // Upstream SSE unavailability over an open backend SSE stream is always a stream gap,
                 // never a revocation of HTTP send authority. Always publish ConnectionLost so detached
                 // history also reflects stream_offline for pagination buttons.
@@ -409,6 +436,7 @@ pub(crate) async fn run_with_reading(
                 wire.inbox.advance_applied(mark);
             }
             Some(Input::Available(e, v, mark)) if e == epoch => {
+                let recovered_upstream = std::mem::take(&mut upstream_gap);
                 publish(
                     &out,
                     &wake,
@@ -420,15 +448,15 @@ pub(crate) async fn run_with_reading(
                 .await;
                 if reading.is_some() {
                     publish(&out, &wake, Event::UpstreamReady).await;
-                    publish(&out, &wake, Event::AgentHint(true)).await;
+                    if recovered_upstream || !backend.client.supports("history-prefetch") {
+                        publish(&out, &wake, Event::AgentHint(true)).await;
+                    }
                 } else if !stream_gap && v > reader.fence && !reader.historical {
                     publish(&out, &wake, Event::Reconnecting).await;
                 }
-                reader.dirty = true;
-                reader.unpark();
-                reader.quiet = Instant::now() + Duration::from_millis(100);
-                reader.inbox_published = false;
-                reader.schedule_inbox_sync(Duration::from_millis(100));
+                if recovered_upstream || !backend.client.supports("history-prefetch") {
+                    reader.stream_opened(false);
+                }
                 wire.inbox.advance_applied(mark);
             }
             Some(Input::Hint(e, v, mark)) if e == epoch => {
@@ -801,7 +829,10 @@ pub(crate) async fn run_with_reading(
                     publish(&out, &wake, Event::SessionDeleted).await;
                     return Err("session scope changed".into());
                 }
-                if kind == "session.revert.committed" {
+                if matches!(
+                    kind,
+                    "session.revert.committed" | "rpc.codenomad.session-pruning.pruned"
+                ) {
                     publish(&out, &wake, Event::HistoryInvalidated).await;
                     reader.clear_window_on_revert();
                     reader.unpark();

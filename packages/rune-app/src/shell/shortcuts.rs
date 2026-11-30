@@ -143,10 +143,15 @@ pub(super) fn has_project(s: &State) -> bool {
 }
 
 pub(crate) fn is_session_busy(s: &State) -> bool {
-    !s.screen.is_launcher() && (s.phase.running() || s.agent.as_ref().is_some_and(|a| a.running))
+    !s.screen.is_launcher()
+        && !crate::chat::reader::placement_pending(s)
+        && (s.phase.running() || s.agent.as_ref().is_some_and(|a| a.running))
 }
 
 pub(crate) fn confirm_escape_abort(s: &mut State, tx: &mut Tx) {
+    if crate::chat::reader::placement_pending(s) {
+        return;
+    }
     const ESCAPE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(1000);
     let now = codenomad_client::runtime::Instant::now();
     if let Some(first) = s.composer.escape_abort_at
@@ -556,7 +561,9 @@ fn open_help_page(s: &mut State, tx: &mut Tx, page: HelpPage) {
 }
 
 pub(super) fn select_session_index(s: &mut State, index: usize, tx: &mut Tx) {
-    if !launcher::can_change_session(s) || s.screen.launcher().is_none_or(|l| l.pending) {
+    if !launcher::can_change_session(s)
+        || s.screen.launcher().is_none_or(|l| !l.can_select_session())
+    {
         return;
     }
     let Some(target) = sidebar::visible_session_ids(s).into_iter().nth(index) else {
@@ -566,19 +573,25 @@ pub(super) fn select_session_index(s: &mut State, index: usize, tx: &mut Tx) {
 }
 
 pub(super) fn select_relative_session(s: &mut State, next: bool, tx: &mut Tx) {
-    if !launcher::can_change_session(s) || s.screen.launcher().is_none_or(|l| l.pending) {
+    if !launcher::can_change_session(s)
+        || s.screen.launcher().is_none_or(|l| !l.can_select_session())
+    {
         return;
     }
     let ids = sidebar::visible_session_ids(s);
     if ids.is_empty() {
         return;
     }
-    let current = (!s.screen.is_launcher())
-        .then(|| {
-            workspace::active_session(s)
-                .or_else(|| s.screen.launcher().and_then(|l| l.visits.current()))
-        })
-        .flatten();
+    let current = launcher::pending_selection(s)
+        .map(|(id, _)| id)
+        .or_else(|| {
+            (!s.screen.is_launcher())
+                .then(|| {
+                    workspace::active_session(s)
+                        .or_else(|| s.screen.launcher().and_then(|l| l.visits.current()))
+                })
+                .flatten()
+        });
     let current_index = current.and_then(|id| ids.iter().position(|row| row == id));
     let target = if next {
         match current_index {

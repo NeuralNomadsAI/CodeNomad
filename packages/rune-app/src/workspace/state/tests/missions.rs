@@ -197,6 +197,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         s.wake = std::sync::Arc::new(move || {
             let _ = wake.try_send(());
         });
+        s.reads = crate::platform::reads::Reads::with_shared_limit(2);
         let mut ui = Ui::new();
         ui.ready = true;
         s.workspace = Some(ui);

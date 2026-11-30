@@ -298,7 +298,7 @@ pub(super) async fn pump_shared_with<C: Clock + Clone + Send + Sync + 'static>(
                     }
                     Ok(Some(Parsed::Skipped)) => {
                         b.client.children().invalidate_all(&b);
-                        shared.broadcast_skipped();
+                        shared.broadcast_skipped(&hub);
                     }
                     Ok(None) => {}
                     Err(_) => {

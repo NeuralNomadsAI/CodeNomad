@@ -7,6 +7,99 @@ use std::{
 const MAX_SESSION_PAGES: usize = 1_000;
 const MAX_SESSION_TEXT_BYTES: usize = 24 * 1024 * 1024;
 
+type WindowPrefetch =
+    codenomad_client::Receiver<crate::history::Result<(String, crate::history::Page)>>;
+type OutlinePrefetch = codenomad_client::Receiver<
+    crate::history::Result<codenomad_client::timeline::PrefetchedOutlinePage>,
+>;
+
+pub(super) struct ColdSelection {
+    id: String,
+    title: String,
+    stamp: codenomad_client::Receiver<String>,
+    window: Option<WindowPrefetch>,
+    outline: Option<OutlinePrefetch>,
+    fence: codenomad_client::backend::HistoryFence,
+}
+
+pub(super) struct ColdHistory {
+    stamp: Option<String>,
+    window: Option<WindowPrefetch>,
+    outline: Option<OutlinePrefetch>,
+    fence: codenomad_client::backend::HistoryFence,
+}
+
+impl ColdSelection {
+    pub(super) fn placement_current(&self) -> bool {
+        self.fence.placement_current()
+    }
+
+    pub(super) fn confirmed(self, backend: &Backend) -> Option<ColdHistory> {
+        if self.id != backend.session {
+            return None;
+        }
+        let reusable = self.fence.history_current();
+        Some(ColdHistory {
+            stamp: self.stamp.try_recv().ok().filter(|_| reusable),
+            window: self.window.filter(|_| reusable),
+            outline: self.outline.filter(|_| reusable),
+            fence: self.fence,
+        })
+    }
+}
+
+pub(super) fn retry_cold_selection(
+    s: &mut State,
+    pending: ColdSelection,
+    dismiss: Option<u64>,
+    ticket: Option<u64>,
+    close_mission_reader: bool,
+) {
+    let Some(l) = s.screen.launcher_mut() else {
+        return;
+    };
+    if pending.window.is_none() {
+        l.error = Some("sessionList.reload.error");
+        return;
+    }
+    let (Some(b), Some(p)) = (l.connection.clone(), l.project.clone()) else {
+        return;
+    };
+    let Some(candidate) = b.history_selection_candidate(&p, &pending.id) else {
+        return;
+    };
+    let id = pending.id.clone();
+    let (_, stamp) = bounded(1);
+    l.cold_selection = Some(ColdSelection {
+        id: pending.id,
+        title: pending.title,
+        stamp,
+        window: None,
+        outline: None,
+        fence: candidate.history_fence(),
+    });
+    l.selection_ticket = ticket;
+    l.close_mission_reader_on_bind = close_mission_reader;
+    l.launch_job("sessionList.reload.error", true, async move {
+        let started = Instant::now();
+        let (bound, session, slug) = b.bind_session_placed(&p, &id, false).await?;
+        Ok(Reply::Selected(
+            vec![],
+            Some((bound, session.title, None, started, slug)),
+            dismiss,
+        ))
+    });
+}
+
+pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
+    let l = s.screen.launcher()?;
+    let selection = l.cold_selection.as_ref()?;
+    (l.selection_ticket == Some(s.notifications.navigation_ticket())
+        && l.pending_connection_generation == l.connection_generation
+        && !l.authentication_required)
+        .then_some((&selection.id, &selection.title))
+}
+
 fn cursor_hash(cursor: &str) -> u64 {
     let mut hash = DefaultHasher::new();
     cursor.hash(&mut hash);
@@ -574,6 +667,14 @@ pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>,
         && crate::workspace::active_session(s) == Some(id.as_str())
         && s.phase != Phase::Failed
     {
+        if let Some(l) = s.screen.launcher_mut()
+            && l.cold_selection.take().is_some()
+        {
+            l.pending = false;
+            l.result = None;
+            l.selection_ticket = None;
+            tx.instant();
+        }
         if s.shell.floating_sessions().is_some() {
             s.shell.close_floating(tx);
         }
@@ -612,20 +713,49 @@ fn choose_from_inner(
     let (Some(b), Some(p)) = (l.connection.clone(), l.project.clone()) else {
         return;
     };
-    if l.pending {
+    if !l.can_select_session() {
         return;
     }
     candidates.retain(|(id, _)| !crate::shell::blank_cleanup::is_deleting_session(s, &p.id, id));
     if candidates.is_empty() {
         return;
     }
+    let known = s
+        .screen
+        .launcher()
+        .and_then(|l| {
+            let (id, visit) = candidates.first()?;
+            (candidates.len() == 1
+                && visit.is_none()
+                && !recovery
+                && crate::workspace::active_session(s) != Some(id.as_str())
+                && !b.client.has_unattested_stream_drop()
+                && !b.client.server_identity_mismatch()
+                && b.client.supports("history-prefetch"))
+            .then(|| {
+                l.sessions
+                    .iter()
+                    .chain(&l.linked.rows)
+                    .find(|row| &row.id == id)
+            })
+            .flatten()
+            .cloned()
+        })
+        .filter(|row| s.session_snapshots.get(&b.base, &p.id, &row.id).is_none())
+        .and_then(|row| Some((b.history_selection_candidate(&p, &row.id)?, row)));
     for (id, _) in &candidates {
         crate::shell::blank_cleanup::abort_for_session(s, id);
     }
     crate::timeline::search::cancel_destination(s);
+    let prefetch_outline = crate::timeline::prefetch_wanted(s);
+    let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
+    if l.cold_selection.take().is_some() {
+        l.result = None;
+        l.pending = false;
+    }
     l.selection_ticket = ticket;
     l.close_mission_reader_on_bind = close_mission_reader;
     l.mission_navigation = mission_navigation;
@@ -638,12 +768,53 @@ fn choose_from_inner(
         l.adopt_recovered_for = None;
     }
     l.rebinding_failed = recovery;
-    l.job("sessionList.reload.error", async move {
+    let stamp = known.map(|(candidate, row)| {
+        let fence = candidate.history_fence();
+        let (window_out, window) = bounded(1);
+        let (stamp_out, stamp) = bounded(1);
+        let wake = l.wake.clone();
+        let outline = prefetch_outline.then(|| {
+            let (out, outline) = bounded(1);
+            let candidate = candidate.clone();
+            crate::platform::spawn(async move {
+                if let Some(result) =
+                    codenomad_client::runtime::until_closed(&out, candidate.prefetch_outline())
+                        .await
+                {
+                    let _ = out.try_send(result);
+                }
+            });
+            outline
+        });
+        crate::platform::spawn(async move {
+            if let Some(result) =
+                codenomad_client::runtime::until_closed(&window_out, candidate.prefetch_window())
+                    .await
+                && window_out.try_send(result).is_ok()
+            {
+                wake();
+            }
+        });
+        l.cold_selection = Some(ColdSelection {
+            id: row.id,
+            title: row.title,
+            stamp,
+            window: Some(window),
+            outline,
+            fence,
+        });
+        (l.wake)();
+        stamp_out
+    });
+    l.launch_job("sessionList.reload.error", true, async move {
         let mut missing = Vec::new();
         for (id, step) in candidates {
             let started = Instant::now();
-            match b.bind_session_placed(&p, &id, false).await {
-                Ok((bound, session, slug)) => {
+            match b.bind_history_selection(&p, &id).await {
+                Ok((bound, session, slug, proof)) => {
+                    if let Some(stamp) = &stamp {
+                        let _ = stamp.try_send(proof);
+                    }
                     return Ok(Reply::Selected(
                         missing,
                         Some((bound, session.title, step, started, slug)),
@@ -665,6 +836,12 @@ fn choose_from_inner(
         s.commands = None;
         s.incoming = None;
         s.phase = Phase::Reconnecting;
+    }
+    if s.screen
+        .launcher()
+        .is_some_and(|l| l.cold_selection.is_some())
+    {
+        s.renew_scope();
     }
 }
 fn session_switch_allowed(s: &State) -> bool {
@@ -834,11 +1011,23 @@ pub(crate) fn bind(
     slug: &str,
     tx: &mut Tx,
 ) {
-    bind_at(s, b, title, visit, slug, None, false, tx);
+    bind_selected(s, b, title, visit, slug, None, tx);
+}
+
+pub(super) fn bind_selected(
+    s: &mut State,
+    b: Backend,
+    title: String,
+    visit: Option<usize>,
+    slug: &str,
+    cold: Option<ColdHistory>,
+    tx: &mut Tx,
+) {
+    bind_at(s, b, title, visit, slug, None, false, cold, tx);
 }
 
 pub(super) fn bind_created(s: &mut State, b: Backend, title: String, slug: &str, tx: &mut Tx) {
-    bind_at(s, b, title, None, slug, None, true, tx);
+    bind_at(s, b, title, None, slug, None, true, None, tx);
 }
 
 pub(crate) fn bind_search(
@@ -849,7 +1038,7 @@ pub(crate) fn bind_search(
     message: String,
     tx: &mut Tx,
 ) {
-    bind_at(s, b, title, None, slug, Some(message), false, tx);
+    bind_at(s, b, title, None, slug, Some(message), false, None, tx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -861,10 +1050,16 @@ fn bind_at(
     slug: &str,
     anchor: Option<String>,
     adopt_recovered: bool,
+    cold: Option<ColdHistory>,
     tx: &mut Tx,
 ) {
     let same_session =
         !s.screen.is_launcher() && crate::workspace::active_session(s) == Some(b.session.as_str());
+    let changed_placement = same_session
+        && s.transcript_display
+            .messages
+            .backend()
+            .is_some_and(|old| old.session_directory != b.session_directory);
     let same_workspace = s
         .transcript_display
         .scope()
@@ -875,12 +1070,21 @@ fn bind_at(
         && !s.stream_offline
         && (matches!(s.phase, Phase::Ready | Phase::Streaming)
             || (s.phase == Phase::Loading && s.loading_from_connected_workspace));
+    let same_checkout = was_connected_workspace
+        && s.transcript_display
+            .messages
+            .backend()
+            .is_some_and(|old| old.same_checkout(&b));
     if !same_session
         && !s.screen.is_launcher()
         && !s.messages.is_empty()
         && matches!(s.phase, Phase::Ready | Phase::Streaming)
         && !s.history_error
         && !s.history_detached
+        && !s
+            .reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::provisional)
         && let Some((out_base, out_ws, out_ses)) = s
             .transcript_display
             .scope()
@@ -934,17 +1138,36 @@ fn bind_at(
     {
         s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
+    let picker = same_checkout.then(|| std::mem::take(&mut s.composer.picker));
     let draft = crate::workspace::bound_with_adopt(s, &b, should_adopt);
+    if let Some(picker) = picker {
+        s.composer.picker.reuse_checkout(picker, &b);
+    }
     let timeline_rebind = crate::timeline::rebind_state(s);
     s.transcript_display.bind(&b.base, &b.workspace, &b.session);
     crate::timeline::restore_rebind_state(s, timeline_rebind);
     s.chat_title = title;
-    if !same_session {
+    if !same_session || changed_placement {
         s.reader = None;
-        crate::files::bind(s, &b);
-        s.agent = None;
+        if same_checkout {
+            if let Some(files) = &mut s.files {
+                files.switch_session(&b);
+            }
+            if let Some(agent) = &mut s.agent {
+                agent.switch_session(b.clone(), s.wake.clone());
+                if let Some((drafts, reasons)) =
+                    s.saved_form_drafts.take(&b.base, &b.workspace, &b.session)
+                {
+                    agent.restore_saved_drafts(drafts, reasons);
+                }
+            }
+        } else {
+            crate::files::bind(s, &b);
+            s.agent = None;
+        }
         s.attachments = Default::default();
-        if anchor.is_none()
+        if !changed_placement
+            && anchor.is_none()
             && let Some(snapshot) = s.session_snapshots.get(&b.base, &b.workspace, &b.session)
         {
             s.messages = snapshot.messages;
@@ -983,14 +1206,33 @@ fn bind_at(
         s.phase = Phase::Loading;
     }
     s.loading_from_connected_workspace = was_connected_workspace;
-    crate::git::online(s, false);
+    if !same_checkout {
+        crate::git::online(s, false);
+    }
     crate::git::connected_placed(s, &b, slug);
     crate::workspace::restore_files_mode(s);
     s.paging = false;
     s.history_error = false;
     s.history_detached = false;
     s.revision += 1;
-    crate::transport::start_bound_at(s, b, anchor);
+    let fence = cold.as_ref().map(|cold| cold.fence.clone());
+    crate::transport::start_bound_at(s, b, anchor, same_checkout, fence);
+    if let Some(ColdHistory {
+        stamp: Some(stamp),
+        window,
+        outline,
+        fence,
+    }) = cold
+    {
+        if let (Some(reader), Some(window)) = (&mut s.reader, window) {
+            reader.prefetch(stamp.clone(), window, fence.clone());
+        }
+        if let Some(outline) = outline {
+            s.transcript_display
+                .timeline
+                .prefetch((stamp, outline, fence));
+        }
+    }
     s.show_chat();
     crate::workspace::capture(s);
     if !same_session {

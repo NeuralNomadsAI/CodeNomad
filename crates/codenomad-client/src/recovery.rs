@@ -8,7 +8,7 @@ mod transport;
 mod wake_tests;
 
 pub use reader::ReadingLane;
-pub(crate) use transport::run_with_reading;
+pub(crate) use transport::{run_with_reading, run_with_reading_fenced};
 
 use crate::{
     Receiver, Sender,

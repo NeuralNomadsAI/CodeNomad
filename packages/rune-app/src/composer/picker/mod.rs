@@ -27,6 +27,7 @@ pub struct Picker {
     pub selected: usize,
     selection_moved: bool,
     attachments_supported: bool,
+    skip_initial_command_refresh: bool,
     pub generation: u64,
 }
 
@@ -94,12 +95,29 @@ impl Picker {
     }
 
     pub fn bind(&mut self, backend: Backend) {
+        if self.skip_initial_command_refresh
+            && self
+                .backend
+                .as_ref()
+                .is_some_and(|prev| prev.session == backend.session && prev.same_checkout(&backend))
+        {
+            self.backend = Some(backend);
+            return;
+        }
         let intent = self.commands.intent.take();
         *self = Self {
             backend: Some(backend),
             ..Self::default()
         };
         self.commands.intent = intent;
+    }
+
+    pub(crate) fn reuse_checkout(&mut self, previous: Self, backend: &Backend) {
+        let intent = self.commands.intent.take();
+        self.commands = previous.commands;
+        self.skip_initial_command_refresh = self.commands_settled() || self.commands.loading();
+        self.commands.intent = intent;
+        self.backend = Some(backend.clone());
     }
 
     pub fn open(&self) -> bool {

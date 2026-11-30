@@ -48,6 +48,7 @@ struct MockState {
     calls: Vec<String>,
     quota_calls: Vec<String>,
     quota_responses: HashMap<String, (u16, Value)>,
+    plugin_response: Option<(Status, Value)>,
 }
 
 fn codex_entry(id: &str, active: bool, label: &str) -> Value {
@@ -120,6 +121,25 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
             .find(|(k, _)| k == "location[directory]")
             .map(|(_, v)| v.into_owned())
     });
+    if path == "/api/rpc/provider-usage.agy-agent/read" {
+        let (directory, response) = {
+            let mut s = state.lock().unwrap();
+            s.calls.push(format!("{method} {path}"));
+            (s.directory.clone(), s.plugin_response.clone())
+        };
+        assert_eq!(method, Method::POST);
+        assert_eq!(query_dir.as_deref(), Some(directory.as_str()));
+        assert_eq!(req.headers()[header::CONTENT_TYPE], "application/json");
+        assert!(req.headers()[header::AUTHORIZATION].to_str().unwrap().starts_with("Basic "));
+        assert!(!req.headers().contains_key("x-codenomad-location"));
+        let bytes = axum::body::to_bytes(req.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body, json!({"input":{"modelId":"gemini-neon"}}));
+        return response.map_or_else(
+            || Status::NOT_FOUND.into_response(),
+            |(status, value)| (status, Json(value)).into_response(),
+        );
+    }
     if method == Method::POST && path.starts_with("/api/credential/") && path.ends_with("/activate") {
         let (release, received, seen) = {
             let mut s = state.lock().unwrap();
@@ -265,6 +285,7 @@ async fn setup_harness_with_timeout(
         calls: Vec::new(),
         quota_calls: Vec::new(),
         quota_responses: HashMap::new(),
+        plugin_response: None,
     }));
     let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let native_addr = native_listener.local_addr().unwrap();
@@ -368,6 +389,72 @@ async fn send_route(
     task.abort();
     let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, cc, json)
+}
+
+#[tokio::test]
+async fn antigravity_plugin_usage_relays_the_owned_location_and_projects_the_snapshot() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness("agy-agent", "agy-agent", vec![]).await;
+    h.state.lock().unwrap().plugin_response = Some((
+        Status::OK,
+        json!({"output":{
+            "providerName":" Antigravity Agent ", "configured":true, "ok":true, "fetchedAt":1795478400000_u64,
+            "windows":{
+                "5h":{"usedPercent":1.005,"windowSeconds":18000,"resetAt":1795496400000_u64},
+                "weekly":{"remainingPercent":97.65,"windowSeconds":604800}
+            }
+        }}),
+    ));
+    let uri = format!("/api/usage/agy-agent?instanceId={}&sessionId=session&modelId=gemini-neon", h.workspace_id);
+    let (status, cache, body) = send_route(h.app.clone(), h.principal.clone(), Method::GET, &uri, None).await;
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(cache, "no-store");
+    assert_eq!(
+        body,
+        json!({
+            "requestedProviderId":"agy-agent", "providerId":"agy-agent", "providerName":"Antigravity Agent",
+            "modelId":"gemini-neon", "supported":true, "configured":true, "ok":true, "fetchedAt":1795478400000_u64,
+            "windows":{
+                "5h":{"usedPercent":1.01,"remainingPercent":98.99,"windowSeconds":18000,"resetAt":1795496400000_u64},
+                "weekly":{"usedPercent":2.35,"remainingPercent":97.65,"windowSeconds":604800,"resetAt":null}
+            }
+        })
+    );
+    let s = h.state.lock().unwrap();
+    assert_eq!(s.calls.iter().filter(|call| call.starts_with("POST /api/rpc/")).count(), 1);
+    assert!(!s.calls.iter().any(|call| call.contains("/api/credential") || call.contains("/api/provider/")));
+}
+
+#[tokio::test]
+async fn absence_returns_unsupported_and_builtin_providers_never_dispatch_the_plugin_rpc() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness("agy-agent", "agy-agent", vec![]).await;
+    let uri = |id| format!("/api/usage/{id}?instanceId={}&sessionId=session&modelId=gemini-neon", h.workspace_id);
+    for missing in [
+        None,
+        Some((
+            Status::BAD_REQUEST,
+            json!({
+                "_tag":"RpcError", "type":"rpc.method_not_found", "message":"not installed"
+            }),
+        )),
+    ] {
+        h.state.lock().unwrap().plugin_response = missing;
+        let (status, _, body) =
+            send_route(h.app.clone(), h.principal.clone(), Method::GET, &uri("agy-agent"), None).await;
+        assert_eq!(status, Status::OK, "{body}");
+        assert_eq!(body["supported"], false);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["windows"], json!({}));
+    }
+    h.state.lock().unwrap().calls.clear();
+    let (status, _, body) = send_route(h.app.clone(), h.principal.clone(), Method::GET, &uri("openrouter"), None).await;
+    assert_eq!(status, Status::OK, "{body}");
+    assert_eq!(body["supported"], true);
+    assert_eq!(body["providerId"], "openrouter");
+    let calls = &h.state.lock().unwrap().calls;
+    assert!(!calls.iter().any(|call| call.starts_with("POST /api/rpc/")));
+    assert!(calls.iter().any(|call| call == "GET /api/credential"));
 }
 
 #[tokio::test]

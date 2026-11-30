@@ -673,20 +673,23 @@ impl Display {
             | super::tools::children::Children::poll_actions(s, tx)
             | clock;
         let dirty = timeline | focus_changed;
-        let stream = &mut s.transcript_display.stream;
         if changed {
-            stream.pending = s.messages.last().is_some_and(|row| {
+            s.transcript_display.stream.pending = s.messages.last().is_some_and(|row| {
+                let index = s.messages.len() - 1;
                 !row.completed
-                    && row.parts.iter().any(|part| {
+                    && row.parts.iter().enumerate().any(|(part_index, part)| {
                         matches!(part, crate::content::Part::Text(t)
                     if t.provenance != crate::content::TextProvenance::Closed
-                    && t.text.encode_utf16().nth(super::document::TOOL_LIMIT).is_some())
+                        && super::transcript::paints_part(s, index, part_index)
+                        && t.text.encode_utf16().nth(super::document::TOOL_LIMIT).is_some())
                             || matches!(part, crate::content::Part::Reasoning(t)
                             if t.provenance != crate::content::TextProvenance::Closed
-                                && t.units > super::document::TOOL_LIMIT)
+                                && t.units > super::document::TOOL_LIMIT
+                                && super::transcript::reasoning_body_visible(s, index, part_index))
                     })
             });
         }
+        let stream = &mut s.transcript_display.stream;
         if !stream.pending {
             return dirty;
         }

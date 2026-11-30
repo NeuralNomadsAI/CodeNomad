@@ -131,6 +131,7 @@ fn active_session(s: &State) -> Option<(String, String)> {
 
 pub(crate) fn can_run(s: &State) -> bool {
     active_session(s).is_some()
+        && crate::chat::message_actions::has_authoritative_history(s)
         && s.phase == Phase::Ready
         && !s.stream_offline
         && !s.history_detached

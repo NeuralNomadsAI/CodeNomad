@@ -3,12 +3,34 @@ use crate::{App, Error, Shared, error};
 use axum::http::StatusCode as Status;
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::Duration,
 };
+
+type Capture = tokio::sync::OnceCell<Result<Placement, Error>>;
+
+#[derive(Default)]
+pub struct PlacementFlights(Mutex<HashMap<(String, String), Weak<Capture>>>);
+
+impl PlacementFlights {
+    pub(super) fn flight(&self, id: &str, session: &str) -> Arc<Capture> {
+        let key = (id.into(), session.into());
+        let mut flights = self.0.lock().unwrap();
+        if let Some(flight) = flights.get(&key).and_then(Weak::upgrade)
+            && flight.get().is_none()
+        {
+            return flight;
+        }
+        flights.retain(|_, flight| flight.strong_count() > 0);
+        let flight = Arc::new(Capture::new());
+        flights.insert(key, Arc::downgrade(&flight));
+        flight
+    }
+}
 #[derive(Clone, PartialEq, Eq)]
 enum DirIdentity {
     #[cfg(unix)]
@@ -51,6 +73,12 @@ pub(in crate::sessions) struct Placement {
 }
 
 impl Placement {
+    pub(super) fn history_stamp(&self) -> String {
+        let row = &self.source;
+        let fields = serde_json::json!([row["id"], row["projectID"], row["location"]["directory"], row["revert"]]);
+        super::user_files::digest(fields.to_string().as_bytes())
+    }
+
     pub(super) async fn capture(app: &Shared, id: &str, session: &str, references: bool) -> Result<Self, Error> {
         Self::capture_inner(app, id, session, false, false, references).await
     }
@@ -59,14 +87,9 @@ impl Placement {
         Self::capture_inner(app, id, session, true, true, false).await
     }
 
-    pub(super) async fn capture_with_media(
-        app: &Shared,
-        id: &str,
-        session: &str,
-        media: bool,
-        fenced: bool,
-    ) -> Result<Self, Error> {
-        Self::capture_inner(app, id, session, media, false, fenced).await
+    pub(super) async fn capture_navigation(app: &Shared, id: &str, session: &str) -> Result<Self, Error> {
+        // Both navigation lanes use the stronger physical workspace proof required by deferred media.
+        Self::capture_inner(app, id, session, true, false, true).await
     }
 
     async fn capture_inner(
@@ -224,7 +247,9 @@ impl Placement {
 
     pub(super) fn operation_current_fast(&self, app: &App, id: &str) -> bool {
         app.native.current(&self.endpoint)
-            && app.workspace(id).is_ok_and(|w| w.id == self.workspace.id && w.path == self.workspace.path)
+            && app.workspace(id).is_ok_and(|w| {
+                w.id == self.workspace.id && w.path == self.workspace.path && w.created_at == self.workspace.created_at
+            })
             && self.displays.iter().all(|display| display.load(Relaxed))
     }
 
@@ -489,4 +514,23 @@ pub(in crate::sessions) async fn prepare(
     .await
     .ok()?;
     crate::extensions::lifecycle::ready_at(app, endpoint, directory, deadline, still_valid).await.ok()
+}
+
+#[tokio::test]
+async fn overlapping_routes_share_one_capture_and_later_routes_recapture() {
+    let flights = PlacementFlights::default();
+    let window = flights.flight("workspace", "session");
+    let outline = flights.flight("workspace", "session");
+    assert!(Arc::ptr_eq(&window, &outline));
+    assert!(!Arc::ptr_eq(&window, &flights.flight("workspace", "other")));
+    let capture = async {
+        tokio::task::yield_now().await;
+        Err(error(Status::SERVICE_UNAVAILABLE, "fixture ended"))
+    };
+    let (one, two) = tokio::join!(
+        window.get_or_init(|| capture),
+        outline.get_or_init(|| async { panic!("duplicate placement capture") })
+    );
+    assert!(std::ptr::eq(one, two));
+    assert!(!Arc::ptr_eq(&window, &flights.flight("workspace", "session")));
 }

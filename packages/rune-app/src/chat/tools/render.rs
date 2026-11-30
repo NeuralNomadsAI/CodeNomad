@@ -162,6 +162,41 @@ fn has_tool_input(tool: &Tool) -> bool {
     }
 }
 
+pub(super) fn collapsed_header_unchanged(
+    s: &State,
+    message: &str,
+    old: &Tool,
+    next: &Tool,
+) -> bool {
+    if matches!(
+        next.name.as_str(),
+        "apply_patch" | "patch" | "execute" | "question" | "skill" | "todowrite"
+    ) || task::is_task(next)
+        || tool_query(s, message, next).is_some_and(|query| query.active)
+        || s.transcript_display.expanded(
+            &tool_key(message, &next.id),
+            next.status == "error"
+                || settings::transcript_mode(s, TranscriptRow::tool(&next.name)) == "expanded",
+        )
+        || !old.metadata["diagnostics"].is_null()
+        || !next.metadata["diagnostics"].is_null()
+    {
+        return false;
+    }
+    fn copyable(tool: &Tool) -> bool {
+        if matches!(tool.status.as_str(), "pending" | "streaming") {
+            return false;
+        }
+        let mut parts = [""; 4];
+        output(tool, &mut parts);
+        super::format::structured_output(tool).is_some()
+            || parts.iter().any(|part| !part.trim().is_empty())
+    }
+    header_parts(old) == header_parts(next)
+        && has_tool_input(old) == has_tool_input(next)
+        && copyable(old) == copyable(next)
+}
+
 pub(in crate::chat) fn match_hidden_by_inputs(
     s: &State,
     message: &str,

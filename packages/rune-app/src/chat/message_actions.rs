@@ -108,7 +108,7 @@ impl Actions {
         self.boundary.is_some()
     }
 
-    pub(super) fn backend(&self) -> Option<&Backend> {
+    pub(crate) fn backend(&self) -> Option<&Backend> {
         self.backend.as_ref()
     }
 
@@ -268,6 +268,7 @@ pub(in crate::chat) fn delete_parts(s: &mut State, targets: Vec<PrunePartTarget>
 
 fn available(s: &State) -> bool {
     s.phase == Phase::Ready
+        && has_authoritative_history(s)
         && !s.screen.is_launcher()
         && !s.composer.pending()
         && s.composer.unconfirmed_id().is_none()
@@ -275,6 +276,14 @@ fn available(s: &State) -> bool {
         && crate::workspace::input_ready(s)
         && s.reader.as_ref().is_none_or(|reader| !reader.blocks_send())
         && !s.transcript_display.messages.pending()
+}
+
+pub(crate) fn has_authoritative_history(s: &State) -> bool {
+    crate::launcher::pending_selection(s).is_none()
+        && !s
+            .reader
+            .as_ref()
+            .is_some_and(crate::chat::reader::Reader::provisional)
 }
 
 fn empty_draft(s: &State) -> bool {

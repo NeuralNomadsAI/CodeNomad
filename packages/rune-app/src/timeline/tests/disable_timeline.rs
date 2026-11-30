@@ -179,7 +179,7 @@ fn disabling_timeline_while_search_open_cancels_rail_jump_and_clears_retry_banne
         }));
         t.changed = true;
         t.index_changed = true;
-        t.scan = Some((scan_cancel, scan_rx));
+        t.scan = Some((scan_cancel, scan_rx, None));
     });
     for _ in 0..5 {
         rt.frame(0.016);
@@ -475,7 +475,7 @@ fn disabling_timeline_while_search_open_cancels_rail_jump_and_clears_retry_banne
     let (files_scan_cancel, files_scan_cancelled) = codenomad_client::bounded(1);
     let (_files_scan_out, files_scan_inbox) = codenomad_client::bounded(1);
     rt.update(|s, _| {
-        owner(s).scan = Some((files_scan_cancel, files_scan_inbox));
+        owner(s).scan = Some((files_scan_cancel, files_scan_inbox, None));
         let mut files = crate::files::Ui::new(
             crate::backend::Backend {
                 client: codenomad_client::http::Http::new().unwrap(),
@@ -581,7 +581,7 @@ fn disabling_timeline_while_search_open_cancels_rail_jump_and_clears_retry_banne
     let (git_scan_cancel, git_scan_cancelled) = codenomad_client::bounded(1);
     let (_git_scan_out, git_scan_inbox) = codenomad_client::bounded(1);
     rt.update(|s, _| {
-        owner(s).scan = Some((git_scan_cancel, git_scan_inbox));
+        owner(s).scan = Some((git_scan_cancel, git_scan_inbox, None));
         crate::git::fixture_open_preview(s);
     });
     assert!(

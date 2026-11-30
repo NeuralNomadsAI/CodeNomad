@@ -170,6 +170,19 @@ impl PluginsPanel {
         self.confirm_remove = None;
     }
 
+    pub(super) fn switch_session(&mut self, backend: &Backend) {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|old| old.same_checkout(backend))
+        {
+            self.backend = Some(backend.clone());
+            self.revoke_consent();
+        } else {
+            self.bind(backend);
+        }
+    }
+
     pub(super) fn attach(&mut self, backend: Option<&Backend>) {
         if backend.is_some_and(|next| self.same_scope(next)) {
             self.online(false);

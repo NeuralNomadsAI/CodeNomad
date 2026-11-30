@@ -1,6 +1,7 @@
 //! Commands and display events for the native prototype.
 #[cfg(any(test, feature = "test-support"))]
 use crate::{CODE, Message};
+use codenomad_client::backend::HistoryFence;
 pub use codenomad_client::transport::{
     Command, Event, HistoryEdge, PromptOutcome, publish, run_backend,
 };
@@ -29,35 +30,44 @@ pub fn synthetic() -> Vec<crate::history::Row> {
 }
 pub fn start(s: &mut crate::State, bootstrap: bool) {
     s.agent = None;
-    launch(s, Startup::Configured { bootstrap }, None);
+    launch(s, Startup::Configured { bootstrap }, None, false, None);
 }
 
 pub(crate) fn start_bound(s: &mut crate::State, backend: crate::backend::Backend) {
-    start_bound_at(s, backend, None);
+    start_bound_at(s, backend, None, false, None);
 }
 
 pub(crate) fn start_bound_at(
     s: &mut crate::State,
     backend: crate::backend::Backend,
     anchor: Option<String>,
+    same_checkout: bool,
+    placement: Option<HistoryFence>,
 ) {
-    launch(s, Startup::Bound(backend), anchor);
+    launch(s, Startup::Bound(backend), anchor, same_checkout, placement);
 }
 enum Startup {
     Configured { bootstrap: bool },
     Bound(crate::backend::Backend),
 }
 
-fn launch(s: &mut crate::State, startup: Startup, anchor: Option<String>) {
+fn launch(
+    s: &mut crate::State,
+    startup: Startup,
+    anchor: Option<String>,
+    same_checkout: bool,
+    placement: Option<HistoryFence>,
+) {
     s.status_usage.attach();
     s.status_permissions.attach(match &startup {
         Startup::Bound(backend) => Some(backend),
         Startup::Configured { .. } => None,
     });
-    s.status_services.attach(match &startup {
-        Startup::Bound(backend) => Some(backend),
-        Startup::Configured { .. } => None,
-    });
+    match &startup {
+        Startup::Bound(backend) if same_checkout => s.status_services.switch_session(backend),
+        Startup::Bound(backend) => s.status_services.attach(Some(backend)),
+        Startup::Configured { .. } => s.status_services.attach(None),
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Startup::Bound(backend) = &startup {
         s.panel_scripts.attach(Some(backend));
@@ -75,6 +85,7 @@ fn launch(s: &mut crate::State, startup: Startup, anchor: Option<String>) {
     let reading = match &startup {
         Startup::Bound(backend) => {
             let (mut reader, mut lane) = super::reader::Reader::open();
+            reader.pending_placement = placement.is_some();
             lane.on_session_deleted = crate::workspace::session_deleted_hook(s, &backend.session);
             if let Some(id) = anchor {
                 reader.resume(super::reading::Bookmark::Message { id, offset: 0.0 });
@@ -107,7 +118,9 @@ fn launch(s: &mut crate::State, startup: Startup, anchor: Option<String>) {
         }
         match startup {
             Startup::Configured { bootstrap } => run_configured(out, input, wake, bootstrap).await,
-            Startup::Bound(backend) => run_bound(Ok(backend), out, input, wake, reading).await,
+            Startup::Bound(backend) => {
+                run_bound(Ok(backend), out, input, wake, reading, placement).await
+            }
         }
     });
 }
@@ -132,7 +145,7 @@ async fn run_configured(
                     .flatten();
                 authenticate_and_run(target, password, token, out, input, wake).await;
             }
-            Err(error) => run_bound(Err(error), out, input, wake, None).await,
+            Err(error) => run_bound(Err(error), out, input, wake, None, None).await,
         }
         return;
     }
@@ -162,21 +175,21 @@ pub(crate) async fn authenticate_and_run(
         Ok(()) => match target.prompt_directory().await {
             Ok(directory) => {
                 target.session_directory = Some(directory);
-                run_bound(Ok(target), out, input, wake, None).await;
+                run_bound(Ok(target), out, input, wake, None, None).await;
             }
             Err(error) if codenomad_client::http::authentication_expired(&error) => {
                 publish(&out, &wake, Event::authentication_required(target)).await;
                 drop(out);
                 wake();
             }
-            Err(error) => run_bound(Err(error), out, input, wake, None).await,
+            Err(error) => run_bound(Err(error), out, input, wake, None, None).await,
         },
         Err(error) if codenomad_client::http::authentication_expired(&error) => {
             publish(&out, &wake, Event::authentication_required(target)).await;
             drop(out);
             wake();
         }
-        Err(error) => run_bound(Err(error), out, input, wake, None).await,
+        Err(error) => run_bound(Err(error), out, input, wake, None, None).await,
     }
 }
 
@@ -186,15 +199,17 @@ async fn run_bound(
     input: Receiver<Command>,
     wake: rune::Waker,
     reading: Option<codenomad_client::recovery::ReadingLane>,
+    placement: Option<HistoryFence>,
 ) {
     let result = match (backend, reading) {
         (Ok(backend), Some(reading)) => {
-            codenomad_client::transport::run_backend_reading(
+            codenomad_client::transport::run_backend_reading_fenced(
                 backend,
                 out.clone(),
                 input,
                 wake.clone(),
                 reading,
+                placement,
             )
             .await
         }

@@ -250,7 +250,7 @@ pub(super) async fn pump_shared(
                     shared_msg.broadcast_frame(&hub_msg, "message".into(), data);
                 } else {
                     backend_msg.client.children().invalidate_all(&backend_msg);
-                    shared_msg.broadcast_skipped();
+                    shared_msg.broadcast_skipped(&hub_msg);
                 }
             });
 

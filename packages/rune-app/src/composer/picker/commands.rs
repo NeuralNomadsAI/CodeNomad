@@ -107,6 +107,9 @@ impl Picker {
     }
 
     pub fn reconnect_commands(&mut self, reads: &Reads, wake: &Waker) {
+        if std::mem::take(&mut self.skip_initial_command_refresh) {
+            return;
+        }
         self.commands.read = None;
         self.commands.dirty = false;
         self.refresh_commands(reads, wake);

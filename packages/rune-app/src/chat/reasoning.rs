@@ -121,6 +121,22 @@ fn body_totals(part: &Reasoning, summary: &Summary<'_>) -> (usize, usize) {
     )
 }
 
+fn has_body(part: &Reasoning, summary: &Summary<'_>) -> bool {
+    let (retained, total) = body_totals(part, summary);
+    !summary.body.is_empty() || total > retained
+}
+
+pub(super) fn delta_header(part: &Reasoning) -> (bool, Option<String>, bool) {
+    let summary = parse_summary(&part.text);
+    (
+        part.visible(),
+        summary
+            .title
+            .map(|title| bounded_prefix(title, document::TOOL_LIMIT).to_owned()),
+        has_body(part, &summary),
+    )
+}
+
 pub(super) struct GroupView<'a> {
     pub key: &'a str,
     pub keys: &'a [String],
@@ -521,7 +537,7 @@ fn reasoning_card(
         });
         let summary = parse_summary(&part.text);
         let (retained, total) = body_totals(part, &summary);
-        let has_body = !summary.body.is_empty() || total > retained;
+        let has_body = has_body(part, &summary);
         let open = has_body && expanded;
         let distinct_title = summary
             .title
@@ -553,14 +569,31 @@ fn reasoning_card(
             .filter(|(_, end)| end.is_some() || streaming);
         let meta = super::tools::duration::view(s, fragment, timing, title_el);
         let mut card_actions = Vec::new();
-        let copy_text = part.text.trim().to_owned();
-        if !copy_text.is_empty() {
+        if !part.text.trim().is_empty() {
+            let owner = message.to_owned();
+            let ordinal = part.ordinal;
             card_actions.push(
                 transcript::copy_action(
                     t("messageBlock.reasoning.copyAriaLabel"),
                     screen::action_tx(&s.input_scope, move |s, tx| {
                         s.transcript_display.children.cancel_copy();
-                        tx.copy(copy_text.as_str());
+                        if let Some(part) =
+                            s.messages
+                                .iter()
+                                .rfind(|row| row.id == owner)
+                                .and_then(|row| {
+                                    row.parts.iter().find_map(|part| match part {
+                                        crate::content::Part::Reasoning(part)
+                                            if part.ordinal == ordinal =>
+                                        {
+                                            Some(part)
+                                        }
+                                        _ => None,
+                                    })
+                                })
+                        {
+                            tx.copy(part.text.trim());
+                        }
                     }),
                 )
                 .key(format!("copy-{fragment}")),

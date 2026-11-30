@@ -198,6 +198,9 @@ fn drain_chat(
             }
             Event::AgentHint(catalog) => {
                 if catalog {
+                    if let Some(reader) = &mut s.reader {
+                        reader.pending_placement = false;
+                    }
                     if s.history_detached {
                         s.stream_offline = false;
                     }
@@ -228,9 +231,10 @@ fn drain_chat(
                     && !a.is_scope_missing()
                 {
                     if catalog {
-                        a.online = true;
+                        a.stream_opened();
+                    } else {
+                        a.refresh(false);
                     }
-                    a.refresh(catalog)
                 }
             }
             Event::UpstreamReady => {
@@ -596,7 +600,9 @@ fn drain_chat(
                     && (!a.online || a.running != page.running)
                 {
                     a.online = true;
-                    s.composer.picker.refresh_commands(&s.reads, &s.wake);
+                    if !s.composer.picker.commands_settled() {
+                        s.composer.picker.refresh_commands(&s.reads, &s.wake);
+                    }
                     a.refresh(false);
                 }
                 s.composer.clear_optimistic(None);
@@ -717,7 +723,19 @@ fn drain_chat(
                 s.paging = false;
                 s.history_error = true;
             }
-            Event::RevertChanged => s.transcript_display.messages.invalidate_boundary(),
+            Event::RevertChanged => {
+                if s.reader
+                    .as_mut()
+                    .is_some_and(chat::reader::Reader::revoke_prefetch)
+                {
+                    s.messages.clear();
+                    s.transcript_display
+                        .reading_mut()
+                        .note_content_layout_change();
+                    crate::timeline::structure_changed(s);
+                }
+                s.transcript_display.messages.invalidate_boundary();
+            }
             Event::PageFailed(cancelled) => {
                 chat::reader::admit_page(s, &cancelled, || false);
             }
@@ -750,6 +768,9 @@ fn drain_chat(
                 s.transcript_display.children.clear();
                 s.transcript_display.tool_clock.reset();
                 s.transcript_display.pictures.clear();
+                if let Some(reader) = &mut s.reader {
+                    reader.revoke_prefetch();
+                }
                 chat::reader::invalidate(s);
                 s.composer.picker.set_attachments_supported(false);
                 s.attachments.cancel();
@@ -912,11 +933,31 @@ fn drain_chat(
                 }
             }
             Event::Text(id, event) => {
-                let mut touched = false;
+                let Some(row) = s.messages.iter().rposition(|m| m.id == id) else {
+                    continue;
+                };
+                let paints_row = visible && chat::transcript::paints_row(s, row);
+                let delta_part = if let content::TextEvent::Delta { ordinal, .. } = &event {
+                    let mut texts = s.messages[row]
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, p)| matches!(p, content::Part::Text(_)).then_some(i));
+                    match ordinal {
+                        Some(ordinal) => texts.nth(*ordinal),
+                        None => texts.next_back(),
+                    }
+                } else {
+                    None
+                };
+                let paints_delta = delta_part
+                    .is_none_or(|part| chat::transcript::paints_part(s, row, part))
+                    || s.transcript_display.timeline.excerpt_target_message() == Some(id.as_str());
+                let had_error = s.history_error;
                 let mut applied = false;
                 let mut group_neutral = false;
-                if let Some(m) = s.messages.iter_mut().rev().find(|m| m.id == id) {
-                    touched = true;
+                {
+                    let m = &mut s.messages[row];
                     let before_parts_len = m.parts.len();
                     let before_nonempty = match &event {
                         content::TextEvent::Delta { ordinal, .. } => match ordinal {
@@ -973,67 +1014,75 @@ fn drain_chat(
                             group_neutral = true;
                         }
                     }
-                    if new_text {
+                    if new_text && paints_row {
                         crate::timeline::structure_changed(s);
                     }
                 }
-                if touched {
+                if let Some(reader) = &mut s.reader {
+                    reader.clear_sync_undo();
+                }
+                if !applied || !paints_row || (group_neutral && !paints_delta) {
+                    changed |= had_error != s.history_error;
+                    continue;
+                }
+                {
                     s.transcript_display.note_in_place_row_update();
                     if group_neutral {
                         s.transcript_display.note_group_neutral_delta();
                     }
-                    if applied {
-                        s.transcript_display
-                            .reading_mut()
-                            .note_content_layout_change();
-                    }
-                    if let Some(reader) = &mut s.reader {
-                        reader.clear_sync_undo();
-                    }
+                    s.transcript_display
+                        .reading_mut()
+                        .note_content_layout_change();
                 }
             }
             Event::Reasoning(id, event) => {
-                let row_index = s.messages.iter().rposition(|m| m.id == id);
-                let before_delta = row_index.and_then(|idx| {
+                let Some(idx) = s.messages.iter().rposition(|m| m.id == id) else {
+                    continue;
+                };
+                let row_paints = visible && chat::transcript::paints_row(s, idx);
+                let before_delta = (|| {
                     let content::ReasoningEvent::Delta { ordinal, .. } = &event else {
                         return None;
                     };
                     let row = &s.messages[idx];
-                    let state = row.parts.iter().rev().find_map(|part| match part {
-                        content::Part::Reasoning(r) if r.ordinal == *ordinal => {
-                            Some((r.visible(), chat::reasoning::extract_title(&r.text)))
-                        }
-                        _ => None,
-                    })?;
-                    Some((row.parts.len(), *ordinal, state))
-                });
-                if row_index.is_some() {
-                    s.transcript_display.note_in_place_row_update();
-                    s.transcript_display
-                        .reading_mut()
-                        .note_content_layout_change();
-                    if let Some(reader) = &mut s.reader {
-                        reader.clear_sync_undo();
-                    }
-                }
-                let changed = chat::anchors::reasoning_changed(&s.messages, &id, &event);
+                    let (part_index, state) = row.parts.iter().enumerate().rev().find_map(
+                        |(index, part)| match part {
+                            content::Part::Reasoning(r) if r.ordinal == *ordinal => {
+                                Some((index, chat::reasoning::delta_header(r)))
+                            }
+                            _ => None,
+                        },
+                    )?;
+                    Some((row.parts.len(), part_index, state))
+                })();
+                let structure = chat::anchors::reasoning_changed(&s.messages, &id, &event);
                 content::apply_reasoning(&mut s.messages, &id, &event);
-                if let (Some(idx), Some((before_len, ordinal, before_state))) =
-                    (row_index, before_delta)
-                    && let Some(row) = s.messages.get(idx)
-                    && row.parts.len() == before_len
-                {
-                    let after_state = row.parts.iter().rev().find_map(|part| match part {
-                        content::Part::Reasoning(r) if r.ordinal == ordinal => {
-                            Some((r.visible(), chat::reasoning::extract_title(&r.text)))
-                        }
-                        _ => None,
-                    });
-                    if after_state.as_ref() == Some(&before_state) {
-                        s.transcript_display.note_group_neutral_delta();
-                    }
+                if let Some(reader) = &mut s.reader {
+                    reader.clear_sync_undo();
                 }
-                if changed {
+                if !row_paints {
+                    continue;
+                }
+                let row = &s.messages[idx];
+                if let Some((before_len, part, before_state)) = before_delta
+                    && row.parts.len() == before_len
+                    && let Some(content::Part::Reasoning(fragment)) = row.parts.get(part)
+                    && chat::reasoning::delta_header(fragment) == before_state
+                {
+                    if !structure
+                        && !chat::transcript::reasoning_body_visible(s, idx, part)
+                        && s.transcript_display.timeline.excerpt_target_message()
+                            != Some(id.as_str())
+                    {
+                        continue;
+                    }
+                    s.transcript_display.note_group_neutral_delta();
+                }
+                s.transcript_display.note_in_place_row_update();
+                s.transcript_display
+                    .reading_mut()
+                    .note_content_layout_change();
+                if structure {
                     crate::timeline::structure_changed(s);
                 }
             }
@@ -1043,7 +1092,7 @@ fn drain_chat(
                     .messages
                     .iter_mut()
                     .rev()
-                    .find(|row| row.id == id && !row.completed)
+                    .find(|row| row.id == id && !row.completed && row.usage != Some(usage))
                 {
                     touched = true;
                     std::sync::Arc::make_mut(row).usage = Some(usage);
@@ -1057,11 +1106,12 @@ fn drain_chat(
                     if let Some(reader) = &mut s.reader {
                         reader.clear_sync_undo();
                     }
+                } else {
+                    continue;
                 }
             }
             Event::Tool(id, tool) => {
-                let mut touched = false;
-                if let Some(row) = s.messages.iter_mut().rev().find(|row| {
+                let Some(index) = s.messages.iter().rposition(|row| {
                     row.id == id
                         && (!row.completed
                             || (tool.ended.is_some()
@@ -1076,23 +1126,36 @@ fn drain_chat(
                                                 )
                                     )
                                 })))
-                }) {
-                    touched = true;
-                    let inserted = !row.parts.iter().any(|part| matches!(part, content::Part::Tool(existing) if existing.id == tool.id));
-                    content::install_tool(std::sync::Arc::make_mut(row), tool);
-                    if inserted {
-                        crate::timeline::structure_changed(s);
-                    }
+                }) else {
+                    continue;
+                };
+                let old = s.messages[index]
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .find_map(|(part, content)| match content {
+                        content::Part::Tool(old) if old.id == tool.id => Some((part, old)),
+                        _ => None,
+                    });
+                let paints = visible
+                    && old.is_none_or(|(part, old)| {
+                        chat::tools::tool_delta_visible(s, index, part, old, &tool)
+                    });
+                let inserted = old.is_none();
+                content::install_tool(std::sync::Arc::make_mut(&mut s.messages[index]), tool);
+                if let Some(reader) = &mut s.reader {
+                    reader.clear_sync_undo();
                 }
-                if touched {
-                    s.transcript_display.note_in_place_row_update();
-                    s.transcript_display
-                        .reading_mut()
-                        .note_content_layout_change();
-                    if let Some(reader) = &mut s.reader {
-                        reader.clear_sync_undo();
-                    }
+                if !paints {
+                    continue;
                 }
+                if inserted {
+                    crate::timeline::structure_changed(s);
+                }
+                s.transcript_display.note_in_place_row_update();
+                s.transcript_display
+                    .reading_mut()
+                    .note_content_layout_change();
             }
             Event::Done => s.phase = Phase::Ready,
             Event::Failed if content => {
@@ -1210,6 +1273,36 @@ fn drain_chat(
             }
             changed = true;
         }
+    }
+    if let Some(reader) = &mut s.reader
+        && reader.provisional_expired()
+    {
+        reader.revoke_prefetch();
+        s.messages.clear();
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
+    }
+    if visible
+        && s.messages.is_empty()
+        && s.transcript_display.messages.backend().is_some()
+        && let Some(page) = s
+            .reader
+            .as_mut()
+            .and_then(chat::reader::Reader::take_prefetched)
+    {
+        // The broker and point read agree on placement. The live reader still owns activity,
+        // attachments, pagination and settlement until its fenced sync completes.
+        s.messages = page.rows;
+        s.transcript_display
+            .reading_mut()
+            .note_content_layout_change();
+        crate::timeline::structure_changed(s);
+        s.revision += 1;
+        changed = true;
     }
     if super::tools::children::Children::poll_and_promote(s)
         | s.transcript_display.pictures.poll_in_view(

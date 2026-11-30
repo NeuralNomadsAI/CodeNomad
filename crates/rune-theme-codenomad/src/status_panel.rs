@@ -1316,7 +1316,7 @@ pub fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
         .gap(5.0)
         .px(t.space(Space::Sm).px())
         .py(2.0)
-        .radius(0.0)
+        .radius(t.length(Length::ChipRadius).px())
         .border(1.0, t.color("border-base"))
         .border_layout()
         .label(caption.clone())
@@ -1499,7 +1499,7 @@ mod tests {
                             |_: &mut (), _, _| {},
                             |_: &mut (), _, _| {},
                         ))
-                        .child(token_metric_chip("Input", "669K", "669,000").key("rect-chip"))
+                        .child(token_metric_chip("Input", "669K", "669,000").key("token-chip"))
                         .child(
                             compact_ghost_icon_button(
                                 &MORE_HORIZONTAL,
@@ -1519,9 +1519,9 @@ mod tests {
         let elements = rt.elements();
         let chip = elements
             .iter()
-            .find(|el| el.key.as_deref() == Some("rect-chip"))
+            .find(|el| el.key.as_deref() == Some("token-chip"))
             .expect("token chip");
-        assert_eq!(chip.radius, 0.0, "BA35: token chip must be rectangular");
+        assert_eq!(chip.radius, tokens(true).length(Length::ChipRadius).px());
         let trigger = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("trigger"))

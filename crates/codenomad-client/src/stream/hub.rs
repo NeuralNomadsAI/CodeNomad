@@ -5,7 +5,6 @@ use super::opened;
 use super::{
     Backend, Input, Result, Sender, State,
     limits::{FRAME_LIMIT, reread_marked},
-    opened_at,
     routing::dispatch_marked,
 };
 use crate::{Receiver, bounded, http::StreamDropGuard, runtime};
@@ -544,7 +543,14 @@ impl SharedStream {
                 } => {
                     hub.note_session_location_change(workspace, session);
                 }
-                FrameClass::SessionDeleted { .. } | FrameClass::None => {}
+                FrameClass::SessionDeleted { workspace, session } => {
+                    hub.note_session_location_change(workspace, session);
+                    hub.note_history_change(workspace, session);
+                }
+                FrameClass::HistoryChanged { workspace, session } => {
+                    hub.note_history_change(workspace, session)
+                }
+                FrameClass::None => {}
             }
             inner.subscribers.retain(|sub| {
                 let session_moved = matches!(
@@ -617,13 +623,14 @@ impl SharedStream {
         }
     }
 
-    pub(super) fn broadcast_skipped(&self) {
+    pub(super) fn broadcast_skipped(&self, hub: &Hub) {
         let mut wakes = Vec::new();
         {
             let inner = self.inner.lock().unwrap();
             if matches!(inner.phase, Phase::Closing | Phase::Closed { .. }) {
                 return;
             }
+            hub.note_history_gap();
             for sub in &inner.subscribers {
                 let mark = sub.note_inbox_skipped();
                 sub.push_skipped(mark);
@@ -741,6 +748,10 @@ enum FrameClass {
         workspace: String,
         session: String,
     },
+    HistoryChanged {
+        workspace: String,
+        session: String,
+    },
 }
 
 fn classify_frame(kind: &str, data: &str) -> FrameClass {
@@ -753,6 +764,11 @@ fn classify_frame(kind: &str, data: &str) -> FrameClass {
         && !data.contains("\"worktree.updated\"")
         && !data.contains("\"session.moved\"")
         && !data.contains("\"session.deleted\"")
+        && !data.contains("\"session.revert.")
+        && !data.contains("\"session.compaction.")
+        && !data.contains("\"session.inbox.")
+        && !data.contains("\"rpc.codenomad.session-pruning.pruned\"")
+        && !data.contains("\\u")
     {
         return FrameClass::None;
     }
@@ -803,11 +819,13 @@ fn classify_frame(kind: &str, data: &str) -> FrameClass {
     }
     if value["type"] == "instance.event"
         && let Some(workspace) = value["instanceId"].as_str()
+        && crate::history::valid_id(workspace)
     {
         if value["event"]["type"] == "session.moved" {
             let session = value["event"]["data"]["sessionID"]
                 .as_str()
                 .or_else(|| value["event"]["data"]["id"].as_str())
+                .filter(|value| crate::history::valid_id(value))
                 .unwrap_or("");
             let dest = &value["event"]["data"]["location"];
             let foreign_workspace = dest.get("workspaceID").is_some();
@@ -823,10 +841,22 @@ fn classify_frame(kind: &str, data: &str) -> FrameClass {
         }
         if value["event"]["type"] == "session.deleted"
             && let Some(session) = value["event"]["data"]["sessionID"].as_str()
+            && crate::history::valid_id(session)
         {
             return FrameClass::SessionDeleted {
                 workspace: workspace.to_owned(),
                 session: session.to_owned(),
+            };
+        }
+        if value["event"]["type"]
+            .as_str()
+            .is_some_and(super::sessions::is_history_mutation)
+            && let Some(session) = value["event"]["data"]["sessionID"].as_str()
+            && crate::history::valid_id(session)
+        {
+            return FrameClass::HistoryChanged {
+                workspace: workspace.into(),
+                session: session.into(),
             };
         }
     }
@@ -844,6 +874,10 @@ const MAX_TRACKED_LOCATIONS: usize = 1024;
 struct LocationRevisions {
     workspace: HashMap<String, u64>,
     session: HashMap<(String, String), u64>,
+    history: HashMap<(String, String), u64>,
+    history_overflow: u64,
+    placement_workspace: HashMap<String, u64>,
+    placement_gap: u64,
     overflow: u64,
     upstream_unhealthy: HashSet<String>,
     upstream_verified_healthy: HashSet<String>,
@@ -859,6 +893,57 @@ pub(crate) struct Hub {
 }
 
 impl Hub {
+    fn note_history_gap(&self) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        // A skipped frame can carry a session move as well as a history change.
+        rev.overflow = rev.overflow.wrapping_add(1);
+        rev.placement_gap = rev.placement_gap.wrapping_add(1);
+    }
+
+    fn note_history_change(&self, workspace: &str, session: &str) {
+        let mut rev = self.location_revisions.lock().unwrap();
+        let key = (workspace.to_owned(), session.to_owned());
+        if let Some(mark) = rev.history.get_mut(&key) {
+            *mark = mark.wrapping_add(1);
+        } else if rev.history.len() < MAX_TRACKED_LOCATIONS {
+            rev.history.insert(key, 1);
+        } else {
+            rev.history_overflow = rev.history_overflow.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn history_revision(&self, workspace: &str, session: &str) -> u64 {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.history_overflow.wrapping_add(
+            rev.history
+                .get(&(workspace.into(), session.into()))
+                .copied()
+                .unwrap_or(0),
+        )
+    }
+
+    pub(crate) fn placement_revision(&self, workspace: &str, session: &str) -> u64 {
+        let rev = self.location_revisions.lock().unwrap();
+        rev.placement_gap
+            .wrapping_add(rev.placement_workspace.get(workspace).copied().unwrap_or(0))
+            .wrapping_add(
+                rev.session
+                    .get(&(workspace.into(), session.into()))
+                    .copied()
+                    .unwrap_or(0),
+            )
+    }
+
+    fn bump_workspace_placement(rev: &mut LocationRevisions, workspace: &str) {
+        if let Some(entry) = rev.placement_workspace.get_mut(workspace) {
+            *entry = entry.wrapping_add(1);
+        } else if rev.placement_workspace.len() < MAX_TRACKED_LOCATIONS {
+            rev.placement_workspace.insert(workspace.into(), 1);
+        } else {
+            rev.placement_gap = rev.placement_gap.wrapping_add(1);
+        }
+    }
+
     fn bump_workspace_revision(rev: &mut LocationRevisions, workspace: &str) {
         if let Some(entry) = rev.workspace.get_mut(workspace) {
             *entry = entry.wrapping_add(1);
@@ -872,11 +957,13 @@ impl Hub {
     pub(crate) fn note_workspace_location_change(&self, workspace: &str) {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
+        Self::bump_workspace_placement(&mut rev, workspace);
     }
 
     pub(crate) fn note_workspace_stopped(&self, workspace: &str) {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
+        Self::bump_workspace_placement(&mut rev, workspace);
         rev.upstream_unhealthy.remove(workspace);
         rev.upstream_verified_healthy.remove(workspace);
     }
@@ -895,6 +982,7 @@ impl Hub {
                 rev.upstream_verified_healthy.insert(workspace.to_owned());
             }
         } else {
+            Self::bump_workspace_placement(&mut rev, workspace);
             rev.upstream_verified_healthy.remove(workspace);
             if rev.upstream_unhealthy.len() < MAX_TRACKED_LOCATIONS {
                 rev.upstream_unhealthy.insert(workspace.to_owned());
@@ -948,6 +1036,7 @@ impl Hub {
             rev.session.insert(key, 1);
         } else {
             rev.overflow = rev.overflow.wrapping_add(1);
+            rev.placement_gap = rev.placement_gap.wrapping_add(1);
         }
     }
 
@@ -985,6 +1074,7 @@ impl Hub {
                             && !inner.subscribers.is_empty()
                         {
                             let mut wake_quota = None;
+                            let mut seeded_open = false;
                             if inner.phase == Phase::Open {
                                 if let Some(hook) = &sub.guard_hook {
                                     hook.mark_open();
@@ -994,6 +1084,8 @@ impl Hub {
                                     && !backend.workspace.is_empty()
                                     && !inner.replays.contains_key(&backend.workspace);
                                 let skipped = sub.seed_opened(&replays, missing_replay);
+                                seeded_open =
+                                    !skipped && self.workspace_upstream_healthy(&backend.workspace);
                                 #[cfg(not(target_arch = "wasm32"))]
                                 let chunk_active = inner.chunk_active;
                                 #[cfg(target_arch = "wasm32")]
@@ -1019,6 +1111,7 @@ impl Hub {
                                 shared: existing,
                                 sub,
                                 closed: false,
+                                seeded_open,
                             };
                         }
                         Some(existing.done.clone())
@@ -1068,6 +1161,7 @@ impl Hub {
                         shared,
                         sub,
                         closed: false,
+                        seeded_open: false,
                     };
                 }
             };
@@ -1083,6 +1177,7 @@ struct Subscription {
     shared: Arc<SharedStream>,
     sub: Arc<Subscriber>,
     closed: bool,
+    seeded_open: bool,
 }
 
 impl Subscription {
@@ -1194,11 +1289,19 @@ pub(super) async fn read_shared(
             Ok(())
         },
         async {
+            let mut seeded_open = sub.seeded_open;
             loop {
                 match sub.sub.recv_marked().await {
                     (HubItem::Opened, mark) => {
                         backend.client.children().invalidate_all(backend);
-                        opened_at(epoch, out, state, mark).await?;
+                        super::opened_at_with_preferences(
+                            epoch,
+                            out,
+                            state,
+                            mark,
+                            !std::mem::take(&mut seeded_open),
+                        )
+                        .await?;
                     }
                     (HubItem::Frame(frame), mark) => {
                         dispatch_marked(

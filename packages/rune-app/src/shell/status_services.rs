@@ -38,6 +38,13 @@ impl Default for Services {
 }
 
 impl Services {
+    pub(crate) fn switch_session(&mut self, backend: &Backend) {
+        self.mcp.switch_session(backend);
+        self.plugins.switch_session(backend);
+        self.automations.bind(backend);
+        self.background_shells.switch_session(backend);
+    }
+
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         self.mcp.attach(backend);
         self.plugins.attach(backend);
@@ -258,10 +265,16 @@ pub(super) fn watch_customization(s: &State, cx: &rune::Cx<State>, shell: El) ->
 }
 
 pub(super) fn view_mcp(s: &State) -> Option<El> {
+    if crate::chat::reader::placement_pending(s) {
+        return None;
+    }
     mcp::view(s)
 }
 
 pub(super) fn view_plugins(s: &State) -> Option<El> {
+    if crate::chat::reader::placement_pending(s) {
+        return None;
+    }
     plugins_view::view(s)
 }
 

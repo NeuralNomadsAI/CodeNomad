@@ -5,6 +5,17 @@ use super::{
 };
 
 impl Backend {
+    pub fn history_selection_candidate(&self, project: &Project, id: &str) -> Option<Self> {
+        if !valid_id(&project.id) || !valid_id(id) || id.starts_with("ses_cn_schedule_") {
+            return None;
+        }
+        let mut candidate = self.clone();
+        candidate.workspace.clone_from(&project.id);
+        candidate.session = id.into();
+        candidate.session_directory = None;
+        Some(candidate)
+    }
+
     pub async fn bind(&self, project: &Project, id: &str, fresh: bool) -> Result<Self> {
         Ok(self.bind_session(project, id, fresh).await?.0)
     }
@@ -86,7 +97,7 @@ impl Backend {
         expected: Option<&str>,
         fresh: bool,
     ) -> Result<(Self, Session)> {
-        let (backend, session, _) = self
+        let (backend, session, _, _) = self
             .bind_at_placed(project, id, expected, fresh, true, false, false)
             .await?;
         Ok((backend, session))
@@ -98,7 +109,18 @@ impl Backend {
         id: &str,
         fresh: bool,
     ) -> Result<(Self, Session, String)> {
-        self.bind_at_placed(project, id, None, fresh, false, false, false)
+        let (backend, session, slug, _) = self
+            .bind_at_placed(project, id, None, fresh, false, false, false)
+            .await?;
+        Ok((backend, session, slug))
+    }
+
+    pub async fn bind_history_selection(
+        &self,
+        project: &Project,
+        id: &str,
+    ) -> Result<(Self, Session, String, String)> {
+        self.bind_at_placed(project, id, None, false, false, false, false)
             .await
     }
 
@@ -108,16 +130,18 @@ impl Backend {
         id: &str,
         expected_directory: &str,
     ) -> Result<(Self, Session, String)> {
-        self.bind_at_placed(
-            project,
-            id,
-            Some(expected_directory),
-            true,
-            true,
-            false,
-            true,
-        )
-        .await
+        let (backend, session, slug, _) = self
+            .bind_at_placed(
+                project,
+                id,
+                Some(expected_directory),
+                true,
+                true,
+                false,
+                true,
+            )
+            .await?;
+        Ok((backend, session, slug))
     }
 
     pub async fn session_directory(&self, project: &Project, id: &str) -> Result<String> {
@@ -156,7 +180,7 @@ impl Backend {
     }
 
     pub(crate) async fn bind_root_session(&self, project: &Project, id: &str) -> Result<Session> {
-        let (_, session, _) = self
+        let (_, session, _, _) = self
             .bind_at_placed(project, id, None, false, false, true, false)
             .await?;
         Ok(session)
@@ -172,7 +196,7 @@ impl Backend {
         verify_directory: bool,
         require_root: bool,
         allow_linked_fresh: bool,
-    ) -> Result<(Self, Session, String)> {
+    ) -> Result<(Self, Session, String, String)> {
         if !valid_id(id) || id.starts_with("ses_cn_schedule_") {
             return Err("invalid session".into());
         }
@@ -211,7 +235,11 @@ impl Backend {
         }
         let directory = row["location"]["directory"]
             .as_str()
+            .filter(|dir| crate::server_path::absolute(dir))
             .ok_or("missing session directory")?;
+        if row["location"].get("workspaceID").is_some() {
+            return Err("foreign session location".into());
+        }
         let placement = row["listWorktreeSlug"]
             .as_str()
             .filter(|slug| valid_id(slug));
@@ -251,6 +279,7 @@ impl Backend {
         backend.session_directory = Some(directory.into());
         backend.fresh_mode = fresh;
         backend.client_id = crate::http::client_id()?;
-        Ok((backend, info, placement.unwrap_or("root").into()))
+        let stamp = crate::backend::history_stamp(row);
+        Ok((backend, info, placement.unwrap_or("root").into(), stamp))
     }
 }

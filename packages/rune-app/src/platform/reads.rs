@@ -26,9 +26,8 @@ struct BudgetState {
     background: VecDeque<(u64, Arc<Waiter>)>,
 }
 
-/// Shared 2-permit budget where interactive visible-panel reads preempt queued background scans
-/// without expanding total concurrency past the 2-request budget (`CACHE_REFRESH_CONVENTIONS.md`),
-/// yielding to background scans after `MAX_VISIBLE_STREAK` consecutive preemptions to prevent starvation.
+/// Visible reads preempt queued background work within the platform's connection budget,
+/// yielding after `MAX_VISIBLE_STREAK` consecutive preemptions to prevent starvation.
 struct PriorityBudget {
     state: Mutex<BudgetState>,
 }
@@ -181,19 +180,30 @@ pub struct Reads {
 impl Default for Reads {
     fn default() -> Self {
         Self {
+            #[cfg(target_arch = "wasm32")]
             shared: Arc::new(PriorityBudget::new(2)),
+            #[cfg(not(target_arch = "wasm32"))]
+            shared: Arc::new(PriorityBudget::new(8)),
             preview: Arc::new(Semaphore::new(1)),
         }
     }
 }
 impl Reads {
+    #[cfg(test)]
+    pub(crate) fn with_shared_limit(permits: usize) -> Self {
+        Self {
+            shared: Arc::new(PriorityBudget::new(permits)),
+            ..Self::default()
+        }
+    }
+
     pub async fn background(&self, cancelled: &Receiver<()>) -> Option<ReadPermit> {
         cancellable(cancelled, self.shared.acquire(false))
             .await
             .map(|permit| ReadPermit(PermitKind::Shared(permit)))
     }
     /// Interactive reads for the currently visible panel (e.g. Files › Changes / Commits),
-    /// sharing the same 2-request budget as background scans while jumping ahead of queued
+    /// sharing the platform budget with background scans while jumping ahead of queued
     /// background reads.
     pub async fn visible(&self, cancelled: &Receiver<()>) -> Option<ReadPermit> {
         cancellable(cancelled, self.shared.acquire(true))
@@ -247,12 +257,16 @@ mod tests {
     }
 
     #[test]
-    fn visible_reads_share_two_permit_budget_and_preempt_queued_background_reads() {
+    fn visible_reads_share_platform_budget_and_preempt_queued_background_reads() {
         crate::platform::block_on(async {
             let reads = Reads::default();
             let (_cancel, alive) = bounded(1);
             let bg1 = reads.background(&alive).await.unwrap();
             let bg2 = reads.background(&alive).await.unwrap();
+            let mut other = Vec::new();
+            for _ in 0..6 {
+                other.push(reads.background(&alive).await.unwrap());
+            }
 
             // Queue a background scan first, then an interactive visible-panel read.
             let mut queued_bg = std::pin::pin!(reads.background(&alive));
@@ -260,11 +274,11 @@ mod tests {
             poll_fn(|cx| {
                 assert!(
                     queued_bg.as_mut().poll(cx).is_pending(),
-                    "third read must stay within the 2-request budget"
+                    "ninth read must stay within the desktop budget"
                 );
                 assert!(
                     queued_visible.as_mut().poll(cx).is_pending(),
-                    "visible read must also stay within the shared 2-request budget"
+                    "visible read must also stay within the shared desktop budget"
                 );
                 Poll::Ready(())
             })

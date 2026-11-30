@@ -313,6 +313,8 @@ impl Ui {
             self.requests.renew(backend.clone());
             self.invalidate_index();
         }
+        let keep_checkout = self.backend.same_checkout(backend)
+            && placement.is_none_or(|slug| self.session_slug == slug);
         if self.backend.session != backend.session
             || self.backend.session_directory != backend.session_directory
             || placement.is_some_and(|slug| self.session_slug != slug)
@@ -325,7 +327,10 @@ impl Ui {
                 self.session_slug = slug.into();
             }
             self.close_preview();
-            if self.slug != self.session_slug && self.changes.draft.text.is_empty() {
+            if !keep_checkout
+                && self.slug != self.session_slug
+                && self.changes.draft.text.is_empty()
+            {
                 self.slug.clone_from(&self.session_slug);
                 self.reset_tree();
             }

@@ -114,6 +114,18 @@ impl Reader {
         self.inbox_flight.is_some()
     }
 
+    pub(super) fn stream_opened(&mut self, first_connection: bool) {
+        self.dirty = true;
+        self.unpark();
+        self.quiet = Instant::now()
+            + if first_connection && self.initial {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(100)
+            };
+        self.schedule_inbox_sync(Duration::from_millis(100));
+    }
+
     pub(super) fn invalidate_inbox_flight(&mut self) {
         self.inbox_version = self.inbox_version.wrapping_add(1);
         if let Some((_, _, _, cancel)) = self.inbox_flight.take() {

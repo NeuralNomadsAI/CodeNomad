@@ -58,10 +58,18 @@ impl Http {
         request
     }
     pub async fn accept(&self) -> Request {
+        loop {
+            if let Some(request) = self.accept_request().await {
+                return request;
+            }
+        }
+    }
+
+    async fn accept_request(&self) -> Option<Request> {
         let (mut socket, _) = wait(self.listener.accept()).await.unwrap();
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
-            bytes.push(wait(socket.read_u8()).await.unwrap());
+            bytes.push(wait(socket.read_u8()).await.ok()?);
             assert!(bytes.len() <= 32768);
         }
         let header = String::from_utf8(bytes).unwrap();
@@ -75,17 +83,17 @@ impl Http {
             .unwrap_or(0);
         assert!(length <= 4096);
         let mut body = vec![0; length];
-        wait(socket.read_exact(&mut body)).await.unwrap();
+        wait(socket.read_exact(&mut body)).await.ok()?;
         let body = if body.is_empty() {
             serde_json::Value::Null
         } else {
             serde_json::from_slice(&body).unwrap()
         };
-        Request {
+        Some(Request {
             socket,
             header,
             body,
-        }
+        })
     }
     pub async fn quiet(&self) {
         assert!(
@@ -103,6 +111,10 @@ impl Request {
     }
 
     pub async fn send(mut self, header: &str, body: &[u8]) {
+        self.send_open(header, body).await;
+    }
+
+    pub async fn send_open(&mut self, header: &str, body: &[u8]) {
         wait(self.socket.write_all(header.as_bytes()))
             .await
             .unwrap();
