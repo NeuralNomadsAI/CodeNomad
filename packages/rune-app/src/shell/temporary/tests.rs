@@ -25,6 +25,8 @@ struct MockReply {
     body: String,
 }
 
+const TEMPORARY_CAPABILITIES: &str = r#"["temporary-workspaces"]"#;
+
 struct MockServer {
     backend: Backend,
     addr: std::net::SocketAddr,
@@ -45,10 +47,14 @@ impl Drop for MockServer {
 
 impl MockServer {
     fn start(replies: Vec<MockReply>) -> Self {
-        Self::start_with_caps(replies, r#"["temporary-workspaces"]"#)
+        Self::start_with(replies, TEMPORARY_CAPABILITIES, None)
     }
 
-    fn start_with_caps(replies: Vec<MockReply>, capabilities_json: &str) -> Self {
+    fn start_with(
+        replies: Vec<MockReply>,
+        capabilities_json: &str,
+        temporary_list_body: Option<&'static str>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -60,6 +66,7 @@ impl MockServer {
         );
         let mut queue = VecDeque::from(replies);
         let handle = thread::spawn(move || {
+            let mut event_streams = Vec::new();
             while !stop_flag.load(Ordering::SeqCst) {
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
@@ -110,13 +117,24 @@ impl MockServer {
                 let body = String::from_utf8_lossy(&buf[header_end..end]).into_owned();
                 let method = request_line.split_whitespace().next().unwrap_or("");
                 let path = request_line.split_whitespace().nth(1).unwrap_or("");
-                let is_tracked = (method == "POST"
-                    && (path == "/api/workspaces/temporary"
-                        || path == "/api/workspaces/temporary/abandon"
-                        || path == "/api/workspaces"
-                        || (path.starts_with("/api/workspaces/")
-                            && (path.ends_with("/keep") || path.ends_with("/discard")))))
-                    || (method == "GET" && path == "/api/workspaces/temporary")
+                if method == "GET" && path.split('?').next() == Some("/api/events") {
+                    // Closing the stream would race the initial preferences reads and hide the shell.
+                    if stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ready\n\n")
+                        .is_ok()
+                    {
+                        event_streams.push(stream);
+                    }
+                    continue;
+                }
+                let is_temporary_list = method == "GET" && path == "/api/workspaces/temporary";
+                let is_tracked = is_temporary_list
+                    || (method == "POST"
+                        && (path == "/api/workspaces/temporary"
+                            || path == "/api/workspaces/temporary/abandon"
+                            || path == "/api/workspaces"
+                            || (path.starts_with("/api/workspaces/")
+                                && (path.ends_with("/keep") || path.ends_with("/discard")))))
                     || (method == "DELETE"
                         && path.starts_with("/api/workspaces/")
                         && !path.contains("/creation/"))
@@ -125,10 +143,22 @@ impl MockServer {
                     seen.lock()
                         .unwrap()
                         .push((request_line.clone(), body.clone()));
-                    let mut reply = queue.pop_front().unwrap_or(MockReply {
-                        status: "204 No Content",
-                        body: String::new(),
-                    });
+                    let mut reply = if is_temporary_list {
+                        // Background reconciliation must never consume a scripted action reply.
+                        MockReply {
+                            status: if temporary_list_body.is_some() {
+                                "200 OK"
+                            } else {
+                                "503 Service Unavailable"
+                            },
+                            body: temporary_list_body.unwrap_or_default().into(),
+                        }
+                    } else {
+                        queue.pop_front().unwrap_or(MockReply {
+                            status: "204 No Content",
+                            body: String::new(),
+                        })
+                    };
                     if method == "POST"
                         && path == "/api/workspaces"
                         && reply.status.starts_with("200")
@@ -701,7 +731,7 @@ fn stopped_and_temporary_changed_sync_tabs_without_second_delete_and_snapshot_pe
 
 #[test]
 fn missing_capability_hides_launcher_button_and_blocks_shortcut_and_palette() {
-    let server = MockServer::start_with_caps(vec![], "[]");
+    let server = MockServer::start_with(vec![], "[]", None);
     let mut rt = connected_runtime(server.backend.clone());
     assert!(
         rt.find("new-temporary-tab").is_none(),
@@ -723,23 +753,22 @@ fn missing_capability_hides_launcher_button_and_blocks_shortcut_and_palette() {
 #[test]
 fn discard_refusal_cancels_neighbour_restore_preserves_exit_snapshot_and_handles_401_and_not_found()
 {
-    let server = MockServer::start(vec![
-        // 1. Discard ws-sib-1 -> 404 temporary_not_found (must NOT clear ws-sib-2's temporary mark)
-        MockReply {
-            status: "404 Not Found",
-            body: r#"{"error":"temporary_not_found"}"#.into(),
-        },
-        // 2. Discard ws-sib-2 -> 401 Unauthorized (must restore without dialog and trigger auth)
-        MockReply {
-            status: "401 Unauthorized",
-            body: r#"{"error":"Authentication required"}"#.into(),
-        },
-        // 3. Reconnect reconcile -> GET /api/workspaces/temporary returns [] -> clears mark
-        MockReply {
-            status: "200 OK",
-            body: r#"{"folders":[]}"#.into(),
-        },
-    ]);
+    let server = MockServer::start_with(
+        vec![
+            // Discard ws-sib-1 must leave ws-sib-2's temporary mark.
+            MockReply {
+                status: "404 Not Found",
+                body: r#"{"error":"temporary_not_found"}"#.into(),
+            },
+            // Discard ws-sib-2 restores the tab and requires sign-in.
+            MockReply {
+                status: "401 Unauthorized",
+                body: r#"{"error":"Authentication required"}"#.into(),
+            },
+        ],
+        TEMPORARY_CAPABILITIES,
+        Some(r#"{"folders":[]}"#),
+    );
     let mut rt = connected_runtime(server.backend.clone());
     open_fixture_tab(
         &mut rt,
@@ -1495,6 +1524,7 @@ fn discard_404_protecting_in_memory_draft_clears_dead_binding() {
             let _ = open_dialog(s, &dead_key, Some(format!("t-{dead_key}")), tx);
             choose_discard(s, tx);
         });
+        assert!(s.temporary.in_flight());
     });
     wait_until(&mut rt, |s| !s.temporary.in_flight());
 

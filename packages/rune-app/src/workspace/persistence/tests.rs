@@ -128,21 +128,19 @@ fn panel_layout_takes_priority_over_state_json_when_restore_is_enabled() {
     crate::workspace::panel_layout::save_native(&root, [None, Some(582)]);
 
     let mut reader = Persistence::new();
-    reader.start(Some(root), &Documents::default(), Arc::new(|| {}));
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let (saved, restored_widths, _) = loop {
-        if let Some(loaded) = reader.poll_load() {
-            break loaded;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    };
+    let (loaded, wake) = std::sync::mpsc::sync_channel(1);
+    reader.start(
+        Some(root),
+        &Documents::default(),
+        Arc::new(move || {
+            let _ = loaded.try_send(());
+        }),
+    );
+    wake.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (saved, restored_widths, _) = reader.poll_load().expect("profile load must succeed");
     let saved = saved.expect("state.json snapshot must load when restore is enabled");
     assert_eq!(saved.panel_widths, [Some(310), Some(340)]);
-    // panel-layout.json (582) overrides state.json (340), while left side falls back to state.json (310).
-    let effective =
-        crate::workspace::panel_layout::merge_widths(restored_widths, saved.panel_widths);
-    assert_eq!(effective, [Some(310), Some(582)]);
+    assert_eq!(restored_widths, [Some(310), Some(582)]);
     drop(reader);
     fs::remove_dir_all(parent).unwrap();
 }
