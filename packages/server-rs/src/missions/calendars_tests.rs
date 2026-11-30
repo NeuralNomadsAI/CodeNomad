@@ -893,7 +893,9 @@ async fn remote_control_admits_calendar_routes_and_rejects_unlisted_actions() {
         .unwrap();
     assert_eq!(browser_resume.status(), Status::OK);
 
-    // Unknown action & unlisted method rejected for browsers with 404.
+    // Unknown action reaches the mounted handler for paired browsers (400 calendar-input-invalid,
+    // matching TS mission-calendars.ts where browsers are not gated by SERVER_DEVICE_ROUTES);
+    // an unlisted method on the collection returns 404.
     let bad_action = client
         .post(format!("{cal_root}/cal_remote/unknown"))
         .header(header::HOST, host)
@@ -902,7 +904,8 @@ async fn remote_control_admits_calendar_routes_and_rejects_unlisted_actions() {
         .send()
         .await
         .unwrap();
-    assert_eq!(bad_action.status(), Status::NOT_FOUND);
+    assert_eq!(bad_action.status(), Status::BAD_REQUEST);
+    assert_eq!(bad_action.json::<Value>().await.unwrap()["code"], "calendar-input-invalid");
 
     let bad_method = client
         .post(&cal_root)
@@ -915,7 +918,7 @@ async fn remote_control_admits_calendar_routes_and_rejects_unlisted_actions() {
     assert_eq!(bad_method.status(), Status::NOT_FOUND);
 
     // Paired server device is admitted ONLY on GET /calendars (TS gate.ts parity);
-    // PUT/DELETE and POST /{pause|resume} return 404 with or without server header.
+    // PUT/DELETE and POST /{pause|resume|unknown} return 404 with or without server header.
     let srv_get = client
         .get(&cal_root)
         .header(header::HOST, host)
@@ -930,6 +933,7 @@ async fn remote_control_admits_calendar_routes_and_rejects_unlisted_actions() {
         (Method::PUT, format!("{cal_root}/cal_srv"), Some(json!({ "configuration": sample_config("Srv", cron) }))),
         (Method::POST, format!("{cal_root}/cal_remote/pause"), None),
         (Method::POST, format!("{cal_root}/cal_remote/resume"), None),
+        (Method::POST, format!("{cal_root}/cal_remote/unknown"), None),
         (Method::DELETE, format!("{cal_root}/cal_remote"), None),
     ] {
         // With x-codenomad-server-request header

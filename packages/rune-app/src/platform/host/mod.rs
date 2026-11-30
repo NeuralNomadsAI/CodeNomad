@@ -9,6 +9,8 @@ use codenomad_host_process::OwnedProcess;
 pub use config::LaunchConfig;
 pub(crate) use config::{discover_sibling_server, profile_name, standalone_state_directory};
 #[cfg(not(target_os = "android"))]
+pub(crate) use lease::{AttachHold, has_attached_windows, hold_attached};
+#[cfg(not(target_os = "android"))]
 pub(crate) use protocol::loopback_url;
 use std::{
     io::{self, BufReader, Write},
@@ -94,13 +96,35 @@ impl Controller {
         config: LaunchConfig,
         on_lease: impl FnOnce(),
     ) -> io::Result<ChildHost> {
+        let never = AtomicBool::new(false);
+        self.launch_cancellable(config, &never, on_lease)
+    }
+
+    pub(crate) fn launch_cancellable(
+        &self,
+        config: LaunchConfig,
+        cancel: &AtomicBool,
+        on_lease: impl FnOnce(),
+    ) -> io::Result<ChildHost> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Backend startup cancelled",
+            ));
+        }
         let lease = match persistent::acquire(&config)? {
             Some(lease) => Some(HostLease::Persistent(lease)),
             None => lease::acquire(&config)?.map(HostLease::Desktop),
         };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Backend startup cancelled",
+            ));
+        }
         on_lease();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        ChildHost::start(config, self.generation.clone(), generation, lease)
+        ChildHost::start(config, self.generation.clone(), generation, lease, cancel)
     }
 }
 impl ChildHost {
@@ -109,6 +133,7 @@ impl ChildHost {
         authority: Arc<AtomicU64>,
         generation: u64,
         lease: Option<HostLease>,
+        cancel: &AtomicBool,
     ) -> io::Result<Self> {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -268,9 +293,18 @@ impl ChildHost {
             stopped: false,
             lease,
         };
+        const STARTUP_ABORT_GRACE: Duration = Duration::from_millis(250);
         let deadline = Instant::now() + config.startup_timeout;
         loop {
+            if cancel.load(Ordering::SeqCst) {
+                let _ = host.stop_with_grace(STARTUP_ABORT_GRACE);
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Backend startup cancelled",
+                ));
+            }
             if !host.current() {
+                let _ = host.stop_with_grace(STARTUP_ABORT_GRACE);
                 return Err(io::Error::other("Backend launch superseded"));
             }
             {
@@ -280,13 +314,17 @@ impl ChildHost {
                     break;
                 }
                 if output.failed {
+                    drop(output);
+                    let _ = host.stop_with_grace(STARTUP_ABORT_GRACE);
                     return Err(io::Error::other("Backend output failed"));
                 }
             }
             if host.process.try_wait()?.is_some() {
+                let _ = host.stop_with_grace(STARTUP_ABORT_GRACE);
                 return Err(io::Error::other("Backend exited before readiness"));
             }
             if Instant::now() >= deadline {
+                let _ = host.stop_with_grace(STARTUP_ABORT_GRACE);
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     "Backend startup timed out",
@@ -298,6 +336,9 @@ impl ChildHost {
     }
     fn current(&self) -> bool {
         self.authority.load(Ordering::SeqCst) == self.generation
+    }
+    pub fn has_exited(&mut self) -> bool {
+        self.stopped || self.process.try_wait().ok().flatten().is_some()
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -373,6 +414,14 @@ impl ChildHost {
         }
     }
     pub fn stop(&mut self) -> io::Result<StopReport> {
+        let grace = if cfg!(windows) {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_secs(30)
+        };
+        self.stop_with_grace(grace)
+    }
+    fn stop_with_grace(&mut self, grace: Duration) -> io::Result<StopReport> {
         self.pending_renewal.lock().unwrap().take();
         if self.stopped {
             return Ok(StopReport {
@@ -384,11 +433,6 @@ impl ChildHost {
         // Keep this generation active during graceful drain so its final cleanup
         // receipt is consumed; an already replaced generation remains fenced.
         self.shutdown.store(true, Ordering::SeqCst);
-        let grace = if cfg!(windows) {
-            Duration::from_secs(2)
-        } else {
-            Duration::from_secs(30)
-        };
         let mut deadline = Instant::now() + grace;
         let mut forced = false;
         let status = loop {

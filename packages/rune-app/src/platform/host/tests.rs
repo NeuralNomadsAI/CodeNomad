@@ -1094,3 +1094,72 @@ fn standalone_state_directory_isolates_remote_backends_from_local_desktop_profil
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn launch_cancellable_aborts_slow_startup_promptly_without_waiting_startup_timeout() {
+    let root = fresh_root("cancel-slow-boot");
+    let config_dir = root.join("config");
+    let working_dir = root.join("working");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::create_dir_all(&working_dir).unwrap();
+    let config_file = config_dir.join("config.yaml");
+    fs::write(&config_file, b"{}\n").unwrap();
+
+    #[cfg(unix)]
+    let executable = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = root.join("slow-server");
+        // Ignore stdin shutdown so the test proves fast abort during unready startup.
+        fs::write(&path, "#!/bin/sh\nsleep 60\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    #[cfg(windows)]
+    let executable = {
+        std::env::var_os("COMSPEC")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_file())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+    };
+
+    let mut env = std::collections::BTreeMap::new();
+    for (k, v) in std::env::vars_os() {
+        let upper = k.to_string_lossy().to_ascii_uppercase();
+        if matches!(
+            upper.as_str(),
+            "PATH" | "PATHEXT" | "SYSTEMROOT" | "WINDIR" | "COMSPEC" | "SYSTEMDRIVE"
+        ) {
+            env.insert(k, v);
+        }
+    }
+    let mut config = LaunchConfig::explicit(
+        executable,
+        working_dir,
+        config_file,
+        "trial-slow-cancel",
+        env,
+    )
+    .unwrap();
+    config.startup_timeout = Duration::from_secs(60);
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let trigger = cancel.clone();
+    let stopper = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(80));
+        trigger.store(true, Ordering::SeqCst);
+    });
+
+    let started = Instant::now();
+    let err = Controller::default()
+        .launch_cancellable(config, &cancel, || {})
+        .err()
+        .expect("cancelled slow boot must return Interrupted");
+    let elapsed = started.elapsed();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "cancelled startup blocked for {elapsed:?} instead of exiting promptly"
+    );
+    stopper.join().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

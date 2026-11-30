@@ -84,7 +84,10 @@ fn focus_registered_window() {
 /// Immediately claims the scope coordinator as `Booting` when this process acquires `DesktopLease`,
 /// preventing concurrent second launches from stealing coordinator ownership with `Inactive`.
 #[cfg(not(target_os = "android"))]
-pub(crate) fn claim_desktop_owner(scope_id: Option<&str>) {
+pub(crate) fn claim_desktop_owner(
+    scope_id: Option<&str>,
+    on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
+) {
     set_owner_attach(AttachState::Booting);
     if cfg!(any(test, feature = "test-support")) {
         return;
@@ -95,11 +98,12 @@ pub(crate) fn claim_desktop_owner(scope_id: Option<&str>) {
     if let Ok(mut slot) = owner_coordinator_slot().lock()
         && slot.is_none()
     {
-        *slot = codenomad_host_process::LaunchCoordinator::start_with_attach(
+        *slot = codenomad_host_process::LaunchCoordinator::start_with_attach_and_renew(
             scope_id,
             Arc::clone(owner_focus_slot()),
             Arc::clone(owner_attach_slot()),
             focus_registered_window,
+            on_renew,
         );
     }
 }
@@ -117,6 +121,16 @@ pub(crate) fn set_owner_attach(state: AttachState) {
     if let Ok(mut slot) = owner_attach_slot().lock() {
         *slot = state;
     }
+}
+
+/// Atomically switches the owner's advertised attach state to `Inactive` and returns the
+/// previous state so shutdown can re-check for late attached windows without a TOCTOU window.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn take_owner_attach_for_retire() -> AttachState {
+    owner_attach_slot()
+        .lock()
+        .map(|mut slot| std::mem::replace(&mut *slot, AttachState::Inactive))
+        .unwrap_or(AttachState::Inactive)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -565,7 +579,8 @@ pub(crate) fn release(s: &mut State) {
         if let Ok(mut slot) = window_handle_slot().lock() {
             *slot = None;
         }
-        release_desktop_owner();
+        // Keep the desktop owner coordinator alive until `boot::finish()` stops the owned server
+        // (after any attached secondary windows close).
         s.launch.coordinator = None;
     }
     #[cfg(target_os = "android")]

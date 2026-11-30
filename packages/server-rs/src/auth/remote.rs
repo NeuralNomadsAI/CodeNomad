@@ -13,13 +13,18 @@ use regex::Regex;
 use serde_json::json;
 use std::sync::LazyLock;
 
-// Intersection of the reviewed TS server-device catalog and Rust's
-// implemented endpoints. Host switches, outbound, account secrets, push,
-// and unported routes are never admitted by the destination.
+// Intersection of the reviewed TS server-device catalog (`SERVER_DEVICE_ROUTES`)
+// and Rust's implemented endpoints. Enforced for server-device requests; paired
+// browsers are filtered by `is_host_only_path` to match `gate.ts`.
 static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     [
     ("GET",r"^/api/(?:meta|events|auth/status|filesystem|storage/(?:state/ui|config/(?:ui|server))|panel-extensions|workspaces)$"),
-    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|worktrees|pending-requests|sessions/[^/]+/permission-receipts))?$"),
+    ("POST",r"^/api/filesystem/folders$"),
+    ("POST",r"^/api/panel-extensions(?:/inspect)?$"),
+    ("PATCH DELETE",r"^/api/panel-extensions/[^/]+$"),
+    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|sessions/[^/]+/(?:permission-receipts|automations)))?$"),
+    ("POST",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+/(?:pause|resume)$"),
+    ("DELETE",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),
     ("GET",r"^/api/workspaces/[^/]+/(?:files(?:/preview|/search)?|worktrees/[^/]+/(?:git-status|git-diff|git-history(?:/[a-f0-9]+)?))$"),
     ("PUT",r"^/api/workspaces/[^/]+/files/content$"),
@@ -29,6 +34,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     // `instance/api` delegates route and ownership enforcement to `opencode::proxy::relay`.
     ("GET POST PUT PATCH DELETE",r"^/workspaces/[^/]+/instance/api/.+$"),
     ("GET",r"^/api/(?:missions/playbooks|workspaces/[^/]+/missions(?:/msn_[a-z0-9]+(?:/(?:content|tasks))?)?)$"),
+    ("PATCH DELETE",r"^/api/workspaces/[^/]+/missions/msn_[a-z0-9]+$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/[^/]+/admission$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/creation/[A-Za-z0-9_-]+$"),
     ("GET POST",r"^/api/workspaces/[^/]+/missions/recurrence$"),
@@ -38,11 +44,12 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("GET",r"^/api/workspaces/[^/]+/missions/scheduled/(?:capabilities|requests/[a-zA-Z0-9_-]+)$"),
     ("GET POST",r"^/api/workspaces/[^/]+/missions/msn_[a-z0-9]+/schedule-settings$"),
     ("GET",r"^/api/workspaces/[^/]+/missions/calendars$"),
-    ("POST",r"^/api/workspaces/[^/]+/missions(?:/panel-page|/msn_[a-z0-9]+/control)?$"),
+    ("POST",r"^/api/workspaces/[^/]+/missions(?:/panel-page|/msn_[a-z0-9]+/(?:control|recover))?$"),
     ("GET PUT DELETE",r"^/api/storage/instances/[^/]+$"),
     ("PATCH",r"^/api/storage/(?:state/ui|config/[^/]+)$"),
-    ("GET",r"^/api/(?:remote-control/status|config-files|opencode/update)$"),
-    ("POST",r"^/api/opencode/(?:service|update)$"),
+    ("GET",r"^/api/(?:remote-control/status|config-files)$"),
+    ("GET POST",r"^/api/opencode/(?:update|login-start)$"),
+    ("POST",r"^/api/opencode/service$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/provider-accounts/[^/]+$"),
     ("GET PUT",r"^/api/config-files/[^/]+/content$"),
     ("POST",r"^/api/storage/binaries/validate$"),
@@ -64,7 +71,6 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("POST",r"^/api/workspaces/[^/]+/integrations/[^/]+/(?:install|attach|detach|install-host)$"),
     ("GET POST",r"^/api/sidecars$"),
     ("GET",r"^/api/speech/capabilities$"),
-    ("GET",r"^/api/speech/conversation/live$"),
     ("POST",r"^/api/speech/(?:transcribe|synthesize/stream)$"),
     ("POST",r"^/api/previews$"),
     ("DELETE",r"^/api/previews/[^/]+$"),
@@ -74,16 +80,49 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 ].into_iter().map(|(method,path)|(method,Regex::new(path).unwrap())).collect()
 });
 
+fn in_catalog(method: &Method, path: &str) -> bool {
+    let effective = if *method == Method::HEAD { "GET" } else { method.as_str() };
+    CATALOG.iter().any(|(methods, pat)| methods.split(' ').any(|m| m == effective) && pat.is_match(path))
+}
+
+/// Host-only remote gate matching `packages/server/src/remote-control/gate.ts`'s `isHostOnlyPath`.
+fn is_host_only_path(path: &str, method: &Method) -> bool {
+    // Paired browsers can clear their device cookie.
+    if path == "/api/auth/logout" && *method == Method::POST {
+        return false;
+    }
+    // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
+    if matches!(*method, Method::GET | Method::HEAD) && path == "/api/remote-control/status" {
+        return false;
+    }
+    if matches!(
+        path,
+        "/login"
+            | "/api/auth/login"
+            | "/api/auth/token"
+            | "/api/auth/password"
+            | "/api/auth/logout"
+            | "/api/opencode/logs"
+    ) || (path.starts_with("/api/auth/") && path != "/api/auth/status")
+    {
+        return true;
+    }
+    const LOCAL_ONLY_PREFIXES: &[&str] = &[
+        "/auth/",
+        "/api/backends/",
+        "/api/remote-control/",
+        "/api/remote-proxy/",
+        "/api/remote-servers/",
+        "/api/opencode-plugin/",
+        "/sidecars/",
+        "/previews/",
+        "/api/push/",
+    ];
+    LOCAL_ONLY_PREFIXES.iter().any(|prefix| path.starts_with(prefix) || path == prefix.trim_end_matches('/'))
+}
+
 #[derive(Clone)]
 pub(crate) struct BrowserDevice(pub uuid::Uuid);
-
-// Browser-only workspace routes omitted from TS `SERVER_DEVICE_ROUTES`.
-static BROWSER_ONLY_SESSION_CLEANUP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^/api/workspaces/[^/]+/session-cleanup/[^/]+$").unwrap());
-static BROWSER_ONLY_MISSION_CALENDAR_ITEM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^/api/workspaces/[^/]+/missions/calendars/[^/]+$").unwrap());
-static BROWSER_ONLY_MISSION_CALENDAR_ACTION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^/api/workspaces/[^/]+/missions/calendars/[^/]+/(?:pause|resume)$").unwrap());
 
 /// Per-device preview logout epoch captured at remote middleware admission time so a concurrent
 /// `POST /api/auth/logout` between admission and preview creation still fences publication.
@@ -289,10 +328,6 @@ async fn admit_inner(
     // Direct HTTPS server-device catalog retains authenticated memory relay; ingress stays closed.
     let server_memory = server && !channel.ingress && memory_route;
     let remote_logout = !server && method == Method::POST && path == "/api/auth/logout";
-    let browser_only_cleanup = !server && method == Method::POST && BROWSER_ONLY_SESSION_CLEANUP.is_match(&path);
-    let browser_only_calendars = !server
-        && ((matches!(method, Method::PUT | Method::DELETE) && BROWSER_ONLY_MISSION_CALENDAR_ITEM.is_match(&path))
-            || (method == Method::POST && BROWSER_ONLY_MISSION_CALENDAR_ACTION.is_match(&path)));
     if entry && path == "/remote-pair" {
         if let Some(crate::host::ui::RemoteBundle::Rune(dir)) = &bundle
             && let Some(page) = crate::host::ui::rune_pair_page(dir, method).await
@@ -345,29 +380,13 @@ async fn admit_inner(
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
     let preview_ui = multi_backend && preview_control(&path, &method);
     let memory_ui = multi_backend && memory_route;
-    if path.starts_with("/api/auth/") && path != "/api/auth/status" && !remote_logout
-        || (path.starts_with("/api/backends/") && !preview_ui)
-        || (memory_path && !memory_ui && !server_memory)
-        // `REMOTE_MANAGEMENT_READS`: the status is the one management read open to devices.
-        || path.starts_with("/api/remote-control/") && path != "/api/remote-control/status"
-        || path == "/api/remote-control"
-        || path.starts_with("/api/push/")
-    {
+    let catalog_ok = in_catalog(&method, &path);
+    if (is_host_only_path(&path, &method) && !preview_ui) || (memory_path && !memory_ui && !server_memory) {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
-    if !entry
-        && !preview_ui
-        && !memory_ui
-        && !server_memory
-        && !browser_only_cleanup
-        && !browser_only_calendars
-        && !remote_logout
-        && ui.is_none()
-        && !CATALOG.iter().any(|(methods, pat)| {
-            methods.split(' ').any(|m| m == if method == Method::HEAD { "GET" } else { method.as_str() })
-                && pat.is_match(&path)
-        })
-    {
+    // Server-device requests are restricted to the reviewed server-device catalog (`TS gate.ts:138, 190`);
+    // paired browsers are filtered by `is_host_only_path` above and reach mounted non-host routes directly.
+    if server && !server_memory && !catalog_ok {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
@@ -418,7 +437,7 @@ async fn admit_inner(
         return cors(r, supplied);
     };
     let paired_server = app.devices.as_ref().is_some_and(|d| d.lock().unwrap().is_server_device(id));
-    if (browser_only_cleanup || browser_only_calendars || remote_logout || live_voice_upgrade) && paired_server {
+    if paired_server && ((!server_memory && !catalog_ok) || remote_logout || live_voice_upgrade) {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if live_voice_upgrade && (server || !origin_ok) {
@@ -464,6 +483,11 @@ async fn admit_inner(
     };
     if response.status() == Status::SWITCHING_PROTOCOLS {
         return response;
+    }
+    if response.status() == Status::METHOD_NOT_ALLOWED
+        && response.extensions().get::<crate::opencode::NativeBody>().is_none()
+    {
+        return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     let (parts, body) = response.into_parts();
     let body = axum::body::Body::from_stream(body.into_data_stream().take_until(principal.cancelled_owned()));

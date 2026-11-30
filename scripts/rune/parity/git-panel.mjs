@@ -37,6 +37,7 @@ function native(scene, theme, stem, script, mark = "end", width, locale = "fr", 
   const png = path.join(out, `${stem}.png`)
   const env = { ...process.env, RUNE_LOCALE: locale, CODENOMAD_PROFILE: "trial-git-parity" }
   for (const key of Object.keys(env)) if (key.startsWith("RUNE_") && key !== "RUNE_LOCALE") delete env[key]
+  env.RUNE_STATE_DIR = path.join(out, "rune-state")
   if (width) env.RUNE_GIT_PANEL_WIDTH = String(width)
   if (detail === "commit" || detail === "hash") env.RUNE_GIT_COMMIT_DETAIL = detail
   else if (detail === "subject") env.RUNE_GIT_LONG_SUBJECT = "1"

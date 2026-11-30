@@ -22,7 +22,7 @@ pub struct Presentation {
     pub copied_until: Option<f64>,
     cache: rune::ImageCache,
     receipt: u64,
-    ready: bool,
+    pub(crate) ready: bool,
 }
 impl Presentation {
     pub fn new(wake: rune::Waker) -> Self {
@@ -110,6 +110,7 @@ impl Presentation {
             .preview()
             .filter(|_| self.kind == Some(Kind::Image))
             .map(|preview| self.cache.load(preview.bytes.clone()));
+        self.ready = self.image.as_ref().is_some_and(rune::Image::is_ready);
         true
     }
 }

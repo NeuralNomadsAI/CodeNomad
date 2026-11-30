@@ -169,6 +169,7 @@ mod win {
 
     const CONNECT_DEADLINE: Duration = Duration::from_millis(1000);
     const IO_TIMEOUT: Duration = Duration::from_millis(500);
+    const RENEW_TIMEOUT: Duration = Duration::from_secs(4);
     const PIPE_RETRY_LIMIT: usize = 50;
     const PIPE_RETRY_DELAY_MS: u32 = 10;
     const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
@@ -572,6 +573,7 @@ mod win {
         focus_existing: &AtomicBool,
         attach_state: &Mutex<AttachState>,
         on_focus: &dyn Fn(),
+        on_renew: &dyn Fn() -> Option<AttachState>,
     ) {
         let mut client_pid = 0u32;
         // SAFETY: Queries the kernel-attested PID of the connected local pipe client.
@@ -584,6 +586,15 @@ mod win {
         let Some(n) = read_overlapped(pipe, &mut req, Some(stop_event), IO_TIMEOUT) else {
             return;
         };
+        if req[..n].starts_with(b"RENEW\n") {
+            let state = on_renew().unwrap_or(AttachState::Inactive);
+            let reply = format_attach_line(&state);
+            if write_overlapped(pipe, reply.as_bytes(), Some(stop_event), IO_TIMEOUT) {
+                let mut eof = [0u8; 4];
+                let _ = read_overlapped(pipe, &mut eof, Some(stop_event), IO_TIMEOUT);
+            }
+            return;
+        }
         let want_attach_only = if req[..n].starts_with(b"ASK\n") {
             false
         } else if req[..n].starts_with(b"ATTACH\n") {
@@ -668,14 +679,22 @@ mod win {
     }
 
     pub fn query_attach(scope_id: &str) -> AttachProbe {
+        query_command(scope_id, b"ATTACH\n", IO_TIMEOUT)
+    }
+
+    pub fn request_renew(scope_id: &str) -> AttachProbe {
+        query_command(scope_id, b"RENEW\n", RENEW_TIMEOUT)
+    }
+
+    fn query_command(scope_id: &str, command: &[u8], read_timeout: Duration) -> AttachProbe {
         let Some((pipe, _)) = connect_owner_pipe(scope_id) else {
             return AttachProbe::None;
         };
-        if !write_overlapped(pipe.raw(), b"ATTACH\n", None, IO_TIMEOUT) {
+        if !write_overlapped(pipe.raw(), command, None, IO_TIMEOUT) {
             return AttachProbe::None;
         }
         let mut buf = [0u8; 512];
-        let Some(n) = read_overlapped(pipe.raw(), &mut buf, None, IO_TIMEOUT) else {
+        let Some(n) = read_overlapped(pipe.raw(), &mut buf, None, read_timeout) else {
             return AttachProbe::None;
         };
         let Ok(text) = std::str::from_utf8(&buf[..n]) else {
@@ -761,6 +780,7 @@ mod win {
             focus_existing: Arc<AtomicBool>,
             attach_state: Arc<Mutex<AttachState>>,
             on_focus: impl Fn() + Send + 'static,
+            on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
         ) -> Option<Self> {
             let stop = Arc::new(create_event(true)?);
             let worker_stop = Arc::clone(&stop);
@@ -803,6 +823,7 @@ mod win {
                                     &focus_existing,
                                     &attach_state,
                                     &on_focus,
+                                    &on_renew,
                                 );
                                 // SAFETY: Disconnect completed client before accepting the next one.
                                 unsafe {
@@ -873,6 +894,22 @@ impl LaunchCoordinator {
         }
     }
 
+    pub fn request_renew(scope_id: &str) -> AttachProbe {
+        #[cfg(windows)]
+        {
+            win::request_renew(scope_id)
+        }
+        #[cfg(all(unix, not(target_os = "android")))]
+        {
+            unix_launch::request_renew(scope_id)
+        }
+        #[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
+        {
+            let _ = scope_id;
+            AttachProbe::None
+        }
+    }
+
     pub fn try_focus_existing(scope_id: &str) -> bool {
         matches!(
             Self::try_enter(scope_id, true),
@@ -899,19 +936,35 @@ impl LaunchCoordinator {
         attach_state: Arc<Mutex<AttachState>>,
         on_focus: impl Fn() + Send + 'static,
     ) -> Option<Self> {
+        Self::start_with_attach_and_renew(scope_id, focus_existing, attach_state, on_focus, || None)
+    }
+
+    pub fn start_with_attach_and_renew(
+        scope_id: &str,
+        focus_existing: Arc<AtomicBool>,
+        attach_state: Arc<Mutex<AttachState>>,
+        on_focus: impl Fn() + Send + 'static,
+        on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
+    ) -> Option<Self> {
         #[cfg(windows)]
         {
-            win::Coordinator::start(scope_id, focus_existing, attach_state, on_focus)
+            win::Coordinator::start(scope_id, focus_existing, attach_state, on_focus, on_renew)
                 .map(|_inner| Self { _inner })
         }
         #[cfg(all(unix, not(target_os = "android")))]
         {
-            unix_launch::Coordinator::start(scope_id, focus_existing, attach_state, on_focus)
-                .map(|_inner| Self { _inner })
+            unix_launch::Coordinator::start(
+                scope_id,
+                focus_existing,
+                attach_state,
+                on_focus,
+                on_renew,
+            )
+            .map(|_inner| Self { _inner })
         }
         #[cfg(not(any(windows, all(unix, not(target_os = "android")))))]
         {
-            let _ = (scope_id, focus_existing, attach_state, on_focus);
+            let _ = (scope_id, focus_existing, attach_state, on_focus, on_renew);
             None
         }
     }
@@ -1091,5 +1144,60 @@ mod tests {
         );
 
         drop(owner);
+    }
+
+    #[test]
+    fn request_renew_invokes_owner_callback_and_returns_refreshed_target() {
+        let scope = unique_scope("renew");
+        let focus = Arc::new(AtomicBool::new(false));
+        let initial = AttachTarget {
+            url: "http://127.0.0.1:43211/".to_owned(),
+            cookie_name: "codenomad_session_42".to_owned(),
+            session_id: "sess_initial_1".to_owned(),
+        };
+        let refreshed = AttachTarget {
+            url: "http://127.0.0.1:43211/".to_owned(),
+            cookie_name: "codenomad_session_42".to_owned(),
+            session_id: "sess_refreshed_2".to_owned(),
+        };
+        let attach = Arc::new(Mutex::new(AttachState::Ready(initial.clone())));
+        let attach_cb = Arc::clone(&attach);
+        let refreshed_cb = refreshed.clone();
+        let deny_next = Arc::new(AtomicBool::new(false));
+        let deny_cb = Arc::clone(&deny_next);
+        let owner = LaunchCoordinator::start_with_attach_and_renew(
+            &scope,
+            focus,
+            attach,
+            || {},
+            move || {
+                if deny_cb.load(Ordering::Acquire) {
+                    return None;
+                }
+                let next = AttachState::Ready(refreshed_cb.clone());
+                *attach_cb.lock().unwrap() = next.clone();
+                Some(next)
+            },
+        )
+        .expect("coordinator must start");
+
+        wait_for_owner(&scope);
+        assert_eq!(
+            LaunchCoordinator::query_attach(&scope),
+            AttachProbe::Ready(initial)
+        );
+        assert_eq!(
+            LaunchCoordinator::request_renew(&scope),
+            AttachProbe::Ready(refreshed.clone())
+        );
+        assert_eq!(
+            LaunchCoordinator::query_attach(&scope),
+            AttachProbe::Ready(refreshed)
+        );
+        // A denied renewal (`None`) must report `AttachProbe::None`, never stale `Ready`.
+        deny_next.store(true, Ordering::Release);
+        assert_eq!(LaunchCoordinator::request_renew(&scope), AttachProbe::None);
+        drop(owner);
+        assert_eq!(LaunchCoordinator::request_renew(&scope), AttachProbe::None);
     }
 }

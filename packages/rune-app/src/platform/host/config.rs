@@ -38,6 +38,7 @@ pub struct LaunchConfig {
     pub(super) persistent_root: Option<PathBuf>,
     pub(super) state_directory: Option<PathBuf>,
     pub(super) desktop_lock: Option<PathBuf>,
+    pub(super) attach_lock: Option<PathBuf>,
 }
 impl LaunchConfig {
     pub fn explicit(
@@ -69,6 +70,7 @@ impl LaunchConfig {
             persistent_root: None,
             state_directory: None,
             desktop_lock: None,
+            attach_lock: None,
         })
     }
     /// Standard autonomous desktop launch for the sibling `codenomad-rs` binary.
@@ -106,7 +108,7 @@ impl LaunchConfig {
         let environment = desktop_environment(inherited);
         let mut config =
             Self::explicit(executable, home.clone(), config_file, &profile, environment)?;
-        let (state_root, state_dir, lock_path) = desktop_state_directory(
+        let (state_root, state_dir, lock_path, attach_lock_path) = desktop_state_directory(
             inherited,
             &home,
             &profile,
@@ -116,6 +118,7 @@ impl LaunchConfig {
         ensure_state_parent(&state_root, &state_dir)?;
         config.state_directory = Some(state_dir);
         config.desktop_lock = Some(lock_path);
+        config.attach_lock = Some(attach_lock_path);
         Ok(config)
     }
     /// Allocate one fresh test profile. Its root must not already exist.
@@ -132,6 +135,10 @@ impl LaunchConfig {
         self.state_directory
             .clone()
             .or_else(|| self.persistent_root.as_ref().map(|root| root.join("rune")))
+    }
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn attach_lock(&self) -> Option<&Path> {
+        self.attach_lock.as_deref()
     }
     pub(super) fn trial_profile(root: &Path, profile: &str) -> io::Result<String> {
         let profile = profile_name(profile)?;
@@ -541,7 +548,7 @@ fn desktop_state_directory(
     profile: &str,
     config_identity: &str,
     default_identity: &str,
-) -> (PathBuf, PathBuf, PathBuf) {
+) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let root = desktop_state_root(env, home);
     let leaf = if profile == "stable" && config_identity == default_identity {
         "default".to_owned()
@@ -550,8 +557,9 @@ fn desktop_state_directory(
     };
     let base = root.join("CodeNomad").join("rune");
     let lock_path = base.join(format!("{leaf}.host.lock"));
+    let attach_lock_path = base.join(format!("{leaf}.attach.lock"));
     let state_dir = base.join(leaf);
-    (root, state_dir, lock_path)
+    (root, state_dir, lock_path, attach_lock_path)
 }
 
 fn ensure_state_parent(root: &Path, state_dir: &Path) -> io::Result<()> {

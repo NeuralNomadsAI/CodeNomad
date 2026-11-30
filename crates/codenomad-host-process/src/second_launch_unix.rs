@@ -23,6 +23,7 @@ use std::{
 };
 
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
+const RENEW_TIMEOUT: Duration = Duration::from_secs(4);
 const CONNECT_DEADLINE: Duration = Duration::from_millis(1000);
 const TAKEOVER_POLL_MS: i32 = 50;
 
@@ -222,6 +223,7 @@ fn serve_client(
     focus_existing: &AtomicBool,
     attach_state: &Mutex<AttachState>,
     on_focus: &dyn Fn(),
+    on_renew: &dyn Fn() -> Option<AttachState>,
 ) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
@@ -233,6 +235,15 @@ fn serve_client(
         return;
     };
     let req = &req[..n];
+    if req.starts_with(b"RENEW\n") {
+        let state = on_renew().unwrap_or(AttachState::Inactive);
+        let reply = format_attach_line(&state);
+        if stream.write_all(reply.as_bytes()).is_ok() {
+            let mut eof = [0u8; 4];
+            let _ = stream.read(&mut eof);
+        }
+        return;
+    }
     let want_attach_only = if req.starts_with(b"ASK\n") {
         false
     } else if req.starts_with(b"ATTACH\n") {
@@ -338,10 +349,19 @@ pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
 }
 
 pub fn query_attach(scope_id: &str) -> AttachProbe {
+    query_command(scope_id, b"ATTACH\n", IO_TIMEOUT)
+}
+
+pub fn request_renew(scope_id: &str) -> AttachProbe {
+    query_command(scope_id, b"RENEW\n", RENEW_TIMEOUT)
+}
+
+fn query_command(scope_id: &str, command: &[u8], read_timeout: Duration) -> AttachProbe {
     let Some(mut stream) = connect_owner(scope_id) else {
         return AttachProbe::None;
     };
-    if stream.write_all(b"ATTACH\n").is_err() {
+    let _ = stream.set_read_timeout(Some(read_timeout));
+    if stream.write_all(command).is_err() {
         return AttachProbe::None;
     }
     let mut buf = [0u8; 512];
@@ -371,6 +391,7 @@ impl Coordinator {
         focus_existing: Arc<AtomicBool>,
         attach_state: Arc<Mutex<AttachState>>,
         on_focus: impl Fn() + Send + 'static,
+        on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
     ) -> Option<Self> {
         let (lock_path, sock_path) = scope_paths(scope_id)?;
         let (stop_read, stop_write) = create_stop_pipe()?;
@@ -429,7 +450,13 @@ impl Coordinator {
                     if (pfds[1].revents & libc::POLLIN) != 0 {
                         while let Ok((stream, _)) = listener.accept() {
                             let _ = stream.set_nonblocking(false);
-                            serve_client(stream, &focus_existing, &attach_state, &on_focus);
+                            serve_client(
+                                stream,
+                                &focus_existing,
+                                &attach_state,
+                                &on_focus,
+                                &on_renew,
+                            );
                         }
                     }
                 }

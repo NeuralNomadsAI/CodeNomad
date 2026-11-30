@@ -514,7 +514,9 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
             l.pending = true;
         }
         rt.state.show_launcher();
-        let renewed = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let hold_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hold_url = format!("http://{}/", hold_listener.local_addr().unwrap());
+        let renewed = Backend::unauthenticated(&hold_url).unwrap();
         assert!(
             out.try_send(Ok(Reply::Connected(
                 renewed.clone(),
@@ -593,6 +595,80 @@ fn reauthentication_settles_pending_prompt_and_rebinds_active_session() {
         rt.state.phase = Phase::Ready;
         assert!(crate::composer::can_send(&rt.state));
         assert_eq!(rt.state.draft.text, "unsent prompt");
+        drop(hold_listener);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn deferred_rebind_does_not_drain_fast_failure_in_same_poll_tick() {
+    crate::platform::block_on(async {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let fast_fail_url = format!("http://{}/", listener.local_addr().unwrap());
+        let acceptor = std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                drop(stream);
+            }
+        });
+
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let backend = Backend::unauthenticated(&fast_fail_url).unwrap();
+        let project = Project {
+            id: "proj-fast".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+            l.project = Some(project.clone());
+            l.rebind_after_send = Some("ses-fast".into());
+        }
+        crate::workspace::opened(&mut s, &project);
+        let bound = Backend {
+            workspace: project.id.clone(),
+            session: "ses-fast".into(),
+            ..backend
+        };
+        crate::workspace::bound(&mut s, &bound);
+        let (_cmd_tx, _cmd_rx) = bounded::<crate::transport::Command>(1);
+        s.commands = Some(_cmd_tx);
+        let (_ev_tx, ev_rx) = bounded::<crate::transport::Event>(1);
+        s.incoming = Some(ev_rx);
+        s.phase = Phase::Ready;
+
+        let mut rt =
+            rune::Runtime::new(s, crate::view, (1000.0, 800.0), rune::Env::new(false, 1.0));
+        // The triggering poll starts deferred_rebind and must not drain the just-launched job
+        // in the same tick even when the peer drops the connection immediately.
+        rt.update(|s, tx| {
+            assert!(poll(s, tx));
+        });
+        assert!(rt.state.screen.launcher().unwrap().pending);
+        assert!(
+            rt.state
+                .screen
+                .launcher()
+                .unwrap()
+                .rebind_after_send
+                .is_none()
+        );
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while rt.state.screen.launcher().unwrap().pending && Instant::now() < deadline {
+            crate::platform::sleep(std::time::Duration::from_millis(10)).await;
+            rt.update(|s, tx| {
+                let _ = poll(s, tx);
+            });
+        }
+        assert!(
+            !rt.state.screen.launcher().unwrap().pending,
+            "subsequent poll must settle the fast-failing rebind job"
+        );
+        let _ = acceptor.join();
     });
 }
 
