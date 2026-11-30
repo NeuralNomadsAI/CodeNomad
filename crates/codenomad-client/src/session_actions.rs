@@ -204,19 +204,65 @@ impl Backend {
         Ok(())
     }
 
-    /// Delete a session (`DELETE /workspaces/{id}/instance/api/session/{session}`).
-    pub async fn delete_session(&self, project: &Project, session_id: &str) -> Result<()> {
+    /// Recheck the confirmed row immediately before sending a queued bulk delete.
+    pub async fn delete_matching_session(
+        &self,
+        project: &Project,
+        session_id: &str,
+        directory: &str,
+        title: &str,
+        archived: bool,
+    ) -> Result<()> {
         if !valid_id(session_id) {
             return Err("invalid session id".into());
         }
-        self.client
-            .delete(format!(
+        let response = self
+            .client
+            .get(format!(
                 "{}workspaces/{}/instance/api/session/{session_id}",
-                self.base, project.id
+                self.base, project.id,
             ))
             .send()
             .await?
             .error_for_status()?;
+        let data = read_json(response).await?;
+        let row = &data["data"];
+        if row["id"].as_str() != Some(session_id)
+            || !row["location"]["directory"]
+                .as_str()
+                .is_some_and(|actual| crate::same_server_path(actual, directory))
+            || row["title"].as_str().unwrap_or_default() != title
+            || row["time"]["archived"].is_null() == archived
+        {
+            return Err("session changed since confirmation".into());
+        }
+        self.delete_session_at(project, session_id, Some(directory))
+            .await
+    }
+
+    /// Delete a session (`DELETE /workspaces/{id}/instance/api/session/{session}`).
+    pub async fn delete_session(&self, project: &Project, session_id: &str) -> Result<()> {
+        self.delete_session_at(project, session_id, None).await
+    }
+
+    async fn delete_session_at(
+        &self,
+        project: &Project,
+        session_id: &str,
+        directory: Option<&str>,
+    ) -> Result<()> {
+        if !valid_id(session_id) {
+            return Err("invalid session id".into());
+        }
+        let request = self.client.delete(format!(
+            "{}workspaces/{}/instance/api/session/{session_id}",
+            self.base, project.id
+        ));
+        let request = match directory {
+            Some(directory) => request.query(&[("directory", directory)]),
+            None => request,
+        };
+        request.send().await?.error_for_status()?;
         self.client
             .remove_session_archived_flag(&project.id, session_id);
         self.client.remove_session_node(&project.id, session_id);

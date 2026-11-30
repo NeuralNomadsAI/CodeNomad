@@ -18,7 +18,7 @@ mod projects;
 pub(crate) mod recent;
 #[cfg(target_arch = "wasm32")]
 mod reopen;
-mod search;
+pub(crate) mod search;
 pub(crate) mod server_add;
 mod sessions;
 #[cfg(test)]
@@ -1226,10 +1226,15 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let session_menu_changed = poll_session_menu(s, tx);
+    let search_changed = search::poll(s);
+    if search_changed {
+        crate::shell::session_actions::prune_filtered_selection(s);
+    }
     let browser_changed = menu_changed
         | session_menu_changed
         | save_changed
-        | (cfg!(target_arch = "wasm32") && (search::poll(s) | linked::poll(s)));
+        | search_changed
+        | (cfg!(target_arch = "wasm32") && linked::poll(s));
     let selected = crate::workspace::active_session(s).map(str::to_owned);
     let stream_update = s.screen.launcher_mut().and_then(|l| {
         let watch = l.catalogue_watch.as_ref()?;

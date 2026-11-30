@@ -127,7 +127,7 @@ pub(crate) fn remove_cleaned_session(s: &mut State, project_id: &str, session_id
         l.sessions.retain(|row| row.id != session_id);
         l.linked.rows.retain(|row| row.id != session_id);
         l.listed_sessions.remove(session_id);
-        l.search_results.rows.retain(|row| row.id != session_id);
+        l.search_results.forget_session(session_id);
         l.visits.forget(&[session_id.to_owned()]);
         if l.sessions.len() + l.linked.rows.len() + l.search_results.rows.len() != before {
             removed = true;

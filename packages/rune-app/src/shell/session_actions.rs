@@ -68,6 +68,16 @@ pub(crate) enum ArchiveFilter {
     All,
 }
 
+impl ArchiveFilter {
+    pub(crate) fn constraint(self) -> Option<bool> {
+        match self {
+            Self::Active => Some(false),
+            Self::Archived => Some(true),
+            Self::All => None,
+        }
+    }
+}
+
 impl Default for ArchiveFilter {
     fn default() -> Self {
         Self::Active
@@ -116,22 +126,12 @@ impl Default for FilterBarState {
 }
 
 impl FilterBarState {
-    fn is_non_default(&self) -> bool {
-        self.sort_by != SessionSort::Activity
-            || self.sort_open
-            || !self.worktree_directory.is_empty()
-            || self.worktree_open
-            || self.archive_filter != ArchiveFilter::Active
-            || self.archive_filter_open
-            || !self.include_main_sessions
-            || self.include_subsessions
-            || self.favorites_only
-    }
-
-    fn close_menus(&mut self) {
+    fn close_menus(&mut self) -> bool {
+        let changed = self.sort_open || self.worktree_open || self.archive_filter_open;
         self.sort_open = false;
         self.worktree_open = false;
         self.archive_filter_open = false;
+        changed
     }
 }
 
@@ -363,6 +363,7 @@ pub(crate) fn close_worktree_filter(s: &mut State) {
 pub(crate) fn set_worktree_filter(s: &mut State, directory: String, tx: &mut Tx) {
     s.session_actions.filters.worktree_directory = directory;
     s.session_actions.filters.worktree_open = false;
+    prune_filtered_selection(s);
     tx.instant();
 }
 
@@ -387,7 +388,20 @@ pub(crate) fn close_archive_filter(s: &mut State) {
 pub(crate) fn set_archive_filter(s: &mut State, filter: ArchiveFilter, tx: &mut Tx) {
     s.session_actions.filters.archive_filter = filter;
     s.session_actions.filters.archive_filter_open = false;
+    prune_filtered_selection(s);
     tx.instant();
+}
+
+pub(crate) fn archive_changed(s: &mut State, id: &str, archived: bool) {
+    if archive_filter(s)
+        .constraint()
+        .is_some_and(|want| want != archived)
+    {
+        s.session_actions.selected_sessions.remove(id);
+    }
+    if let Some(l) = s.screen.launcher_mut() {
+        l.search_results.invalidate();
+    }
 }
 
 pub(crate) fn include_main_sessions(s: &State) -> bool {
@@ -397,6 +411,7 @@ pub(crate) fn include_main_sessions(s: &State) -> bool {
 pub(crate) fn toggle_include_main_sessions(s: &mut State, tx: &mut Tx) {
     s.session_actions.filters.include_main_sessions =
         !s.session_actions.filters.include_main_sessions;
+    prune_filtered_selection(s);
     tx.instant();
 }
 
@@ -406,6 +421,7 @@ pub(crate) fn include_subsessions(s: &State) -> bool {
 
 pub(crate) fn toggle_include_subsessions(s: &mut State, tx: &mut Tx) {
     s.session_actions.filters.include_subsessions = !s.session_actions.filters.include_subsessions;
+    prune_filtered_selection(s);
     tx.instant();
 }
 
@@ -420,6 +436,7 @@ pub(crate) fn toggle_favorites_only(s: &mut State, tx: &mut Tx) {
         s.session_actions.filters.include_subsessions = true;
     }
     s.session_actions.filters.favorites_only = !s.session_actions.filters.favorites_only;
+    prune_filtered_selection(s);
     tx.instant();
 }
 
@@ -449,6 +466,23 @@ pub(crate) fn compare_locale(s: &State, a: &str, b: &str) -> std::cmp::Ordering 
 
 pub(crate) fn is_selected(s: &State, session_id: &str) -> bool {
     s.session_actions.selected_sessions.contains(session_id)
+}
+
+pub(crate) fn close_filter_bar(s: &mut State) -> bool {
+    let changed = !s.session_actions.selected_sessions.is_empty();
+    s.session_actions.selected_sessions.clear();
+    s.session_actions.filters.close_menus() || changed
+}
+
+pub(crate) fn prune_filtered_selection(s: &mut State) -> bool {
+    if s.session_actions.selected_sessions.is_empty() {
+        return false;
+    }
+    let visible: HashSet<_> = super::sidebar::visible_session_ids(s).into_iter().collect();
+    let selected = &mut s.session_actions.selected_sessions;
+    let before = selected.len();
+    selected.retain(|id| visible.contains(id));
+    selected.len() != before
 }
 
 pub(crate) fn toggle_selected_many(s: &mut State, ids: Vec<String>, selected: bool, tx: &mut Tx) {
@@ -615,9 +649,26 @@ fn active_session_navigation_blocked(s: &State, session_id: &str) -> bool {
 }
 
 pub(crate) fn delete_disabled(s: &State, session_id: &str) -> bool {
-    s.session_actions.deleting.contains(session_id)
-        || active_scope(s).is_none()
-        || active_session_navigation_blocked(s, session_id)
+    let Some((backend, project, _)) = active_scope(s) else {
+        return true;
+    };
+    if s.session_actions.deleting.contains(session_id) {
+        return true;
+    }
+    let Some(active) =
+        workspace::active_session(s).filter(|id| active_session_navigation_blocked(s, id))
+    else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    let mut id = active.to_owned();
+    while id != session_id && seen.insert(id.clone()) {
+        let Some(parent) = backend.session_parent_id(&project, &id) else {
+            return false;
+        };
+        id = parent;
+    }
+    id == session_id
 }
 
 pub(crate) fn rename_disabled(s: &State, session_id: &str) -> bool {
@@ -861,6 +912,25 @@ pub(crate) fn cancel_delete(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
+    let titles = if let Some(dialog) = &s.session_actions.delete_confirm
+        && dialog.is_bulk
+    {
+        let visible = super::sidebar::visible_session_titles(s);
+        if s.screen
+            .launcher()
+            .is_none_or(|l| !l.show_search || !crate::launcher::search::Search::confirmed(s, l))
+            || dialog
+                .session_ids
+                .iter()
+                .any(|id| !visible.contains_key(id))
+        {
+            cancel_delete(s, tx);
+            return;
+        }
+        visible
+    } else {
+        Default::default()
+    };
     let valid = s.session_actions.delete_confirm.as_ref().is_some_and(|d| {
         s.current_scope(&d.scope) && d.session_ids.iter().any(|id| !delete_disabled(s, id))
     });
@@ -874,26 +944,45 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
     let project = dialog.project;
     let is_bulk = dialog.is_bulk;
     let mut return_focus = dialog.return_focus;
-    for session_id in dialog.session_ids {
+    let mut ids = dialog.session_ids;
+    if is_bulk {
+        ids.sort_by_cached_key(|id| {
+            let mut seen = HashSet::new();
+            let mut parent = backend.session_parent_id(&project, id);
+            while let Some(id) = parent {
+                if !seen.insert(id.clone()) {
+                    break;
+                }
+                parent = backend.session_parent_id(&project, &id);
+            }
+            std::cmp::Reverse(seen.len())
+        });
+    }
+    let mut writes = Vec::new();
+    for session_id in ids {
         if delete_disabled(s, &session_id) {
             continue;
         }
+        let snapshot = if is_bulk {
+            let Some(title) = titles.get(&session_id).cloned() else {
+                continue;
+            };
+            let Some(directory) = backend.cached_session_directory(&project, &session_id) else {
+                continue;
+            };
+            Some((
+                directory,
+                title,
+                backend.is_session_archived(&project, &session_id),
+            ))
+        } else {
+            None
+        };
         blank_cleanup::abort_for_session(s, &session_id);
         s.session_actions.selected_sessions.remove(&session_id);
         s.session_actions.deleting.insert(session_id.clone());
         let (done_tx, done_rx) = bounded(1);
-        let wake = s.wake.clone();
-        let req_id = session_id.clone();
-        let req_backend = backend.clone();
-        let req_project = project.clone();
-        platform::spawn(async move {
-            let result = req_backend
-                .delete_session(&req_project, &req_id)
-                .await
-                .map_err(|err| is_unauthorized(err.as_ref()));
-            let _ = done_tx.send(result).await;
-            wake();
-        });
+        writes.push((session_id.clone(), snapshot, done_tx));
         s.session_actions.delete_writes.push((
             session_id,
             return_focus.take(),
@@ -902,6 +991,26 @@ pub(crate) fn confirm_delete(s: &mut State, tx: &mut Tx) {
             done_rx,
         ));
     }
+    let wake = s.wake.clone();
+    platform::spawn(async move {
+        for (id, snapshot, done) in writes {
+            let result = match snapshot {
+                Some((directory, title, archived)) => {
+                    backend
+                        .delete_matching_session(&project, &id, &directory, &title, archived)
+                        .await
+                }
+                None => backend.delete_session(&project, &id).await,
+            }
+            .map_err(|err| is_unauthorized(err.as_ref()));
+            let failed = result.is_err();
+            let _ = done.send(result).await;
+            wake();
+            if failed {
+                break;
+            }
+        }
+    });
     tx.instant();
 }
 
@@ -1011,7 +1120,7 @@ fn apply_deleted_session(
         }
         l.sessions.retain(|r| r.id != session_id);
         l.linked.rows.retain(|r| r.id != session_id);
-        l.search_results.rows.retain(|r| r.id != session_id);
+        l.search_results.forget_session(session_id);
         let first_remaining = visible
             .iter()
             .find(|id| id.as_str() != session_id)
@@ -1078,12 +1187,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    if s.screen.launcher().is_none_or(|l| !l.show_search)
-        && (s.session_actions.filters.is_non_default()
-            || !s.session_actions.selected_sessions.is_empty())
-    {
-        reset_filter_bar(s);
-        changed = true;
+    if s.screen.launcher().is_none_or(|l| !l.show_search) {
+        changed |= close_filter_bar(s);
+    } else if !s.shell.visible(0) {
+        changed |= s.session_actions.filters.close_menus();
     }
 
     // Dismiss open modals if input scope changed.
@@ -1242,6 +1349,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match rx.try_recv() {
             Ok(Ok(())) => {
                 s.session_actions.archiving.remove(&id);
+                archive_changed(s, &id, archived);
                 workspace::schedule_catalogue_refresh(s);
                 changed = true;
             }
@@ -1513,6 +1621,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     // SH7: expand ancestor rows when navigating directly to a sub-session.
     changed |= expand_ancestors_for_active(s);
+    if changed {
+        prune_filtered_selection(s);
+    }
 
     changed
 }

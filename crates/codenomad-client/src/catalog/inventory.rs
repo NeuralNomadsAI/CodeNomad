@@ -59,6 +59,7 @@ impl Backend {
         project: &Project,
         scope: InventoryScope<'_>,
     ) -> Result<InventoryPage> {
+        let archive_read = self.client.begin_session_archive_read();
         let request = self.client.get(format!(
             "{}workspaces/{}/instance/api/session",
             self.base, project.id
@@ -84,7 +85,7 @@ impl Backend {
         };
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
-        record_page_archived(&self.client, &project.id, &page.members);
+        record_page_archived(&self.client, &project.id, &page.members, &archive_read);
         record_page_interrupted(&self.client, &project.id, &page.members);
         record_page_meta(&self.client, &project.id, &page.members);
         Ok(page)
@@ -132,6 +133,7 @@ pub(super) fn record_page_archived(
     client: &crate::http::Http,
     project_id: &str,
     members: &[Member],
+    archive_read: &crate::http::SessionArchiveRead,
 ) {
     let entries = members.iter().filter_map(|member| {
         if member.session.id.starts_with("ses_cn_schedule_") {
@@ -139,7 +141,7 @@ pub(super) fn record_page_archived(
         }
         Some((member.session.id.clone(), member.archived))
     });
-    client.record_archived_flags(project_id, entries);
+    client.record_archived_flags(project_id, archive_read, entries);
 }
 
 pub(super) fn record_page_interrupted(

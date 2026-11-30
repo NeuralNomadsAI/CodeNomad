@@ -209,6 +209,16 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     if let Some(watch) = &l.catalogue_watch {
         let changes = watch.take();
+        if l.show_search
+            && l.project.as_ref().is_some_and(|project| match &changes {
+                CatalogueChanges::None => false,
+                CatalogueChanges::All => true,
+                CatalogueChanges::Workspaces(ids) => ids.contains(&project.id),
+            })
+        {
+            l.search_results.invalidate_catalogue();
+            (s.wake)();
+        }
         for entry in ui
             .entries
             .iter_mut()

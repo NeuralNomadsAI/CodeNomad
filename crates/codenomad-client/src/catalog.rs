@@ -10,6 +10,18 @@ mod binding;
 mod inventory;
 pub use inventory::{InventoryPage, InventoryScope, Member};
 
+#[derive(Clone)]
+pub struct FilterCursor {
+    directories: std::collections::VecDeque<String>,
+    cursor: Option<String>,
+    seen: std::collections::HashSet<String>,
+}
+
+pub struct FilterPage {
+    pub rows: Vec<Member>,
+    pub next: Option<FilterCursor>,
+}
+
 #[derive(Debug)]
 pub struct CreationRefused;
 impl std::fmt::Display for CreationRefused {
@@ -346,8 +358,7 @@ impl Backend {
         )
     }
     pub async fn sessions(&self, project: &Project, cursor: Option<&str>) -> Result<Sessions> {
-        self.session_page(project, &project.path, None, cursor)
-            .await
+        self.session_page(project, &project.path, cursor).await
     }
     pub async fn linked_session_directories(&self, project: &Project) -> Result<Vec<String>> {
         Ok(self
@@ -363,7 +374,7 @@ impl Backend {
         directory: &str,
         cursor: Option<&str>,
     ) -> Result<Sessions> {
-        self.session_page(project, directory, None, cursor).await
+        self.session_page(project, directory, cursor).await
     }
     pub async fn workspace_missing(&self, id: &str) -> Result<bool> {
         Ok(self
@@ -376,24 +387,66 @@ impl Backend {
         &self,
         project: &Project,
         directory: &str,
-        search: Option<&str>,
         cursor: Option<&str>,
     ) -> Result<Sessions> {
+        let archive_read = self.client.begin_session_archive_read();
+        let page = self
+            .read_session_page(project, directory, None, cursor, true, None)
+            .await?;
+        let mut sessions = vec![];
+        for member in &page.members {
+            if member.parent.is_none() && !member.session.id.starts_with("ses_cn_schedule_") {
+                sessions.push((member.updated, member.session.clone()));
+            }
+        }
+        inventory::record_page_archived(&self.client, &project.id, &page.members, &archive_read);
+        inventory::record_page_interrupted(&self.client, &project.id, &page.members);
+        inventory::record_page_children(&self.client, &project.id, &page.members);
+        inventory::record_page_meta(&self.client, &project.id, &page.members);
+        sort_root_sessions(&mut sessions);
+        Ok(Sessions {
+            rows: sessions.into_iter().map(|(_, row)| row).collect(),
+            next: page.next,
+        })
+    }
+
+    async fn read_session_page(
+        &self,
+        project: &Project,
+        directory: &str,
+        search: Option<&str>,
+        cursor: Option<&str>,
+        roots_only: bool,
+        archived: Option<bool>,
+    ) -> Result<inventory::InventoryPage> {
         let request = self.client.get(format!(
             "{}workspaces/{}/instance/api/session",
             self.base, project.id
         ));
         let request = match cursor {
-            Some(cursor) => request.query(&[("cursor", cursor), ("limit", "200")]),
+            Some(cursor) => {
+                let request = request.query(&[("cursor", cursor), ("limit", "200")]);
+                if crate::server_path::same(directory, &project.path) {
+                    request
+                } else {
+                    // The proxy authorizes the location before forwarding the cursor.
+                    request.query(&[("directory", directory)])
+                }
+            }
             None => {
                 let request = request.query(&[("directory", directory)]);
-                match search {
+                let request = match search {
                     Some(search) => {
                         request.query(&[("limit", "200"), ("order", "desc"), ("search", search)])
                     }
-                    None => {
+                    None if roots_only => {
                         request.query(&[("parentID", "null"), ("limit", "200"), ("order", "desc")])
                     }
+                    None => request.query(&[("limit", "200"), ("order", "desc")]),
+                };
+                match archived {
+                    Some(archived) => request.query(&[("archived", archived)]),
+                    None => request,
                 }
             }
         };
@@ -403,24 +456,14 @@ impl Backend {
         }
         let data = read_json(response.error_for_status()?).await?;
         let page = inventory::decode_page(&data)?;
-        let mut sessions = vec![];
-        for member in &page.members {
-            if !crate::server_path::same(&member.directory, directory) {
-                return Err("foreign session location".into());
-            }
-            if member.parent.is_none() && !member.session.id.starts_with("ses_cn_schedule_") {
-                sessions.push((member.updated, member.session.clone()));
-            }
+        if page
+            .members
+            .iter()
+            .any(|member| !crate::server_path::same(&member.directory, directory))
+        {
+            return Err("foreign session location".into());
         }
-        inventory::record_page_archived(&self.client, &project.id, &page.members);
-        inventory::record_page_interrupted(&self.client, &project.id, &page.members);
-        inventory::record_page_children(&self.client, &project.id, &page.members);
-        inventory::record_page_meta(&self.client, &project.id, &page.members);
-        sort_root_sessions(&mut sessions);
-        Ok(Sessions {
-            rows: sessions.into_iter().map(|(_, row)| row).collect(),
-            next: page.next,
-        })
+        Ok(page)
     }
     async fn session_directories(&self, project: &Project) -> Result<Vec<String>> {
         let data = read_json(
@@ -457,33 +500,78 @@ impl Backend {
         }
         Ok(directories)
     }
-    pub async fn search_sessions(&self, project: &Project, query: &str) -> Result<Vec<Session>> {
+    pub async fn filter_sessions(
+        &self,
+        project: &Project,
+        query: Option<&str>,
+        directory: Option<&str>,
+        archived: Option<bool>,
+        continuation: Option<FilterCursor>,
+    ) -> Result<FilterPage> {
         use std::collections::HashSet;
-        if query.is_empty() || query.len() > 4096 {
+        if query.is_some_and(|query| query.is_empty() || query.len() > 4096) {
             return Err("invalid session search query".into());
         }
-        let mut matches = Vec::new();
+        let mut rows = Vec::new();
         let mut ids = HashSet::new();
-        for directory in self.session_directories(project).await? {
-            let mut cursor = None;
-            let mut cursors = HashSet::new();
-            loop {
-                let page = self
-                    .session_page(project, &directory, Some(query), cursor.as_deref())
-                    .await?;
-                matches.extend(page.rows.into_iter().filter(|r| ids.insert(r.id.clone())));
-                if matches.len() > 2000 {
-                    return Err("session search result limit reached".into());
+        let mut next = match continuation {
+            Some(cursor) => cursor,
+            None => FilterCursor {
+                directories: match directory {
+                    Some(directory) => vec![directory.to_owned()],
+                    None => self.session_directories(project).await?,
                 }
-                let Some(next) = page.next else { break };
-                if cursors.len() >= 10 || !cursors.insert(next.clone()) {
+                .into(),
+                cursor: None,
+                seen: HashSet::new(),
+            },
+        };
+        for _ in 0..10 {
+            let Some(directory) = next.directories.front() else {
+                break;
+            };
+            let page = self
+                .read_session_page(
+                    project,
+                    directory,
+                    query,
+                    next.cursor.as_deref(),
+                    false,
+                    archived,
+                )
+                .await?;
+            rows.extend(page.members.into_iter().filter(|r| {
+                !r.session.id.starts_with("ses_cn_schedule_") && ids.insert(r.session.id.clone())
+            }));
+            if let Some(cursor) = page.next {
+                if next.seen.len() >= 128 || !next.seen.insert(cursor.clone()) {
                     return Err("invalid or excessive session search cursors".into());
                 }
-                cursor = Some(next);
+                next.cursor = Some(cursor);
+            } else {
+                next.directories.pop_front();
+                next.seen.clear();
+                next.cursor = None;
             }
         }
-        Ok(matches)
+        Ok(FilterPage {
+            rows,
+            next: (!next.directories.is_empty()).then_some(next),
+        })
     }
+
+    /// Publish metadata only after the search owner accepts this query's complete result.
+    pub fn publish_session_search(
+        &self,
+        project_id: &str,
+        rows: &[inventory::Member],
+        archive_read: &crate::http::SessionArchiveRead,
+    ) {
+        inventory::record_page_archived(&self.client, project_id, rows, archive_read);
+        inventory::record_page_children(&self.client, project_id, rows);
+        inventory::record_page_meta(&self.client, project_id, rows);
+    }
+
     async fn primary_agent_model(
         &self,
         project: &Project,
