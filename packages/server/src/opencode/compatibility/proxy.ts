@@ -13,7 +13,7 @@ export async function forwardRuntimeRequest(args: {
   retainMutation?: (confirmed: boolean) => void
   invalidate: () => void
   /** Rewrites a successful JSON response in place before it is relayed whole. */
-  transform?: (body: unknown) => void
+  transform?: (body: unknown) => void | Promise<void>
 }) {
   const controller = new AbortController()
   let released = false
@@ -89,7 +89,8 @@ export async function forwardRuntimeRequest(args: {
       release()
       let value: unknown
       try { value = JSON.parse(text) } catch { return args.reply.send(text) }
-      args.transform(value)
+      await args.transform(value)
+      if (detached) return
       return args.reply.send(JSON.stringify(value))
     }
     const stream = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream)

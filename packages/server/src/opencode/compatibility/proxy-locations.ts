@@ -75,6 +75,8 @@ export function prepareLocationImport(body: unknown, directory: string): Request
   return result
 }
 
+export const GLOBAL_DIRECTORY_CURSOR_PREFIX = "cn_global_"
+
 export interface SessionListScope {
   directory?: string
   project?: string
@@ -93,10 +95,12 @@ export function decodeSessionListScope(cursor: string): SessionListScope | null 
     if (value.search !== undefined && typeof value.search !== "string") return null
     if (value.order !== undefined && value.order !== "asc" && value.order !== "desc") return null
     if (value.parentID !== undefined && value.parentID !== null && typeof value.parentID !== "string") return null
-    if (typeof value.directory === "string" && value.directory.length > 0 && value.directory === value.directory.trim()
+    if (typeof value.directory === "string" && value.directory.trim()
       && (value.project === undefined || value.project === "global")
       && value.subpath === undefined) {
-      return { directory: value.directory }
+      return value.project === "global"
+        ? { directory: value.directory, project: "global" }
+        : { directory: value.directory }
     }
     if (typeof value.project === "string" && value.project.trim() && value.directory === undefined) {
       if (value.subpath === undefined) return { project: value.project }
