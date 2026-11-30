@@ -35,15 +35,18 @@ async function harness(
   shellDirectories: Record<string, string | Error> = {},
   directoryMappings: Record<string, string> = {},
   shellSessions: Record<string, string> = {},
+  readGitStatus?: () => Promise<{ available: boolean }>,
 ) {
   const upstream = Fastify({ bodyLimit: PROMPT_INLINE_FILE_LIMITS.maxRequestBodyBytes })
   apps.push(upstream)
   let requests = 0
+  let lastUpstreamUrl = ""
   let releaseDelayedUpstream: (() => void) | undefined
   let markDelayedUpstreamStarted!: () => void
   const delayedUpstreamStarted = new Promise<void>((resolve) => { markDelayedUpstreamStarted = resolve })
   upstream.all("/*", async (request, reply) => {
     requests++
+    lastUpstreamUrl = request.url
     if (request.headers["x-test-delay-upstream-body"] === "1") {
       let started = false
       const stream = new Readable({
@@ -70,6 +73,48 @@ async function harness(
         state: { status: "completed", content: [{ type: "file", mime: "image/png", uri }] } }] }], cursor: {},
         forwarded: request.headers["x-codenomad-media"] ?? null }
     }
+    const sessionPages = request.headers["x-test-session-pages"]
+    if (sessionPages === "malformed") return reply.type("application/json").send('{"data": foreign')
+    if (sessionPages === "text") return reply.type("text/plain").send("foreign")
+    if (sessionPages === "array") return [{ id: "foreign" }]
+    if (sessionPages === "no-cursor") return { data: [{ id: "foreign" }] }
+    if (sessionPages === "bad-cursor") return { data: [], cursor: { next: "foreign" } }
+    if (sessionPages === "error") return reply.code(400).send({ _tag: "InvalidCursorError", message: "foreign", data: ["foreign"] })
+    if (sessionPages === "native-error") return reply.code(400).send({ _tag: "InvalidCursorError", message: "foreign" })
+    if (sessionPages === "alias") {
+      return { data: [
+        { id: "owned-alias", projectID: "owned-project", location: { directory: "/checkout-alias" } },
+        { id: "foreign-clone", projectID: "owned-project", location: { directory: "/other" } },
+      ], cursor: {} }
+    }
+    if (sessionPages === "1") {
+      const reqUrl = new URL(request.raw.url ?? "/api/session", "http://127.0.0.1")
+      const rows = [
+        { id: "ses_owned_global_1", projectID: "global", location: { directory: "/srv/repo" } },
+        { id: "ses_owned_project_1", projectID: "owned-project", location: { directory: "/srv/repo" } },
+        { id: "ses_foreign_global_1", projectID: "global", location: { directory: "/other" } },
+        { id: "ses_foreign_clone_1", projectID: "owned-project", location: { directory: "/other" } },
+        { id: "ses_owned_global_2", projectID: "global", location: { directory: "/srv/repo" } },
+        { id: "ses_owned_project_2", projectID: "owned-project", location: { directory: "/srv/worktree" } },
+      ]
+      const limit = Number(reqUrl.searchParams.get("limit") ?? "20")
+      const rawCursor = reqUrl.searchParams.get("cursor")
+      const parsed = rawCursor ? JSON.parse(Buffer.from(rawCursor, "base64url").toString("utf8")) as {
+        project?: string; directory?: string; anchor: { id: string; direction: "previous" | "next" }
+      } : undefined
+      const project = parsed ? parsed.project : reqUrl.searchParams.get("project")
+      const directory = parsed ? parsed.directory : reqUrl.searchParams.get("directory")
+      const filtered = rows.filter(row => (!project || row.projectID === project) && (!directory || row.location.directory === directory))
+      const anchor = parsed ? filtered.findIndex(row => row.id === parsed.anchor.id) : -1
+      const page = parsed?.anchor.direction === "previous"
+        ? filtered.slice(Math.max(0, anchor - limit), Math.max(0, anchor))
+        : filtered.slice(anchor + 1, anchor + 1 + limit)
+      // Native directory cursors drop `project` and nonempty pages give both anchors.
+      const makeCursor = (row: typeof rows[number] | undefined, direction: "previous" | "next") => row
+        ? cursor({ ...(directory ? { directory } : { project }), anchor: { id: row.id, time: 1, direction } })
+        : null
+      return { data: page, cursor: { previous: makeCursor(page[0], "previous"), next: makeCursor(page.at(-1), "next") } }
+    }
     reply.header("set-cookie", "upstream_session=secret; Path=/")
     reply.header("www-authenticate", 'Basic realm="OpenCode"')
     reply.header("proxy-authenticate", 'Basic realm="OpenCode proxy"')
@@ -81,7 +126,7 @@ async function harness(
   const address = upstream.server.address()
   assert.ok(address && typeof address === "object")
 
-  const owned = new Set([workspacePath, serviceDirectory, "/repo", "/repo/worktree", ...Object.keys(directoryMappings)])
+  const owned = new Set([workspacePath, serviceDirectory, "/repo", "/repo/worktree", ...Object.keys(directoryMappings), ...Object.values(directoryMappings)])
   const sessionGets: string[] = []
   const pathOwnershipChecks: string[] = []
   const servicePathCalls: string[] = []
@@ -92,6 +137,7 @@ async function harness(
       list: async () => [
         { id: "owned-project", canonical: serviceDirectory, time: { created: 1, updated: 1 }, sandboxes: [sessionDirectory, "/other"] },
         { id: "foreign-project", canonical: "/other", time: { created: 1, updated: 1 }, sandboxes: [] },
+        { id: "global", canonical: "/", time: { created: 1, updated: 1 }, sandboxes: [] },
       ],
     },
     session: {
@@ -173,7 +219,7 @@ async function harness(
   const sessionCleanup = new SessionCleanupFence()
   apps.push(app)
   await app.register(replyFrom)
-  registerInstanceProxyRoutes(app, { workspaceManager: manager, logger: logger(), worktreeDeletionFence, sessionCleanup })
+  registerInstanceProxyRoutes(app, { workspaceManager: manager, logger: logger(), worktreeDeletionFence, sessionCleanup, readGitStatus })
   await app.ready()
   return {
     app,
@@ -183,6 +229,7 @@ async function harness(
     worktreeDeletionFence,
     sessionCleanup,
     requestCount: () => requests,
+    lastUpstreamUrl: () => new URL(lastUpstreamUrl, "http://127.0.0.1"),
     delayedUpstreamStarted,
     releaseDelayedUpstream: () => releaseDelayedUpstream?.(),
     invalidationCount: () => invalidations,
@@ -930,19 +977,260 @@ describe("instance proxy location enforcement", () => {
   })
 
   it("authorizes project-only session lists without adding a directory", async () => {
-    const { app } = await harness()
+    const { app, lastUpstreamUrl } = await harness(
+      "/repo/worktree", {}, {}, "/repo", "/srv/repo", {}, {}, {}, {}, {}, async () => ({ available: true }),
+    )
     const response = await app.inject({
       method: "GET",
       url: "/workspaces/workspace/instance/api/session?project=owned-project",
+      headers: { "x-test-session-pages": "1" },
     })
     assert.equal(response.statusCode, 200)
-    assert.equal(JSON.parse(response.body).url, "/api/session?project=owned-project")
+    assert.equal(lastUpstreamUrl().search, "?project=owned-project")
 
     const foreign = await app.inject({
       method: "GET",
       url: "/workspaces/workspace/instance/api/session?project=foreign-project",
     })
     assert.equal(foreign.statusCode, 403)
+  })
+
+  it("authorizes directory-scoped project=global session lists and cursors only for owned literal directories", async () => {
+    let gitAvailable = true
+    const { app, manager, requestCount, lastUpstreamUrl } = await harness(
+      "/repo/worktree", {}, {}, "/repo", "/srv/repo", {}, {}, {},
+      { "/repo/worktree": "/srv/worktree", "/repo-alias": "/srv/repo" }, {},
+      async () => ({ available: gitAvailable }),
+    )
+
+    // Trailing-slash session list route still injects native `directory` rather than `location[directory]`.
+    const trailingSlash = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session/",
+    })
+    assert.equal(trailingSlash.statusCode, 200)
+    const trailingUrl = new URL(JSON.parse(trailingSlash.body).url, "http://127.0.0.1")
+    assert.equal(trailingUrl.searchParams.get("directory"), "/srv/repo")
+    assert.equal(trailingUrl.searchParams.get("location[directory]"), null)
+
+    const ownedRoot = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo&order=desc&limit=200",
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(ownedRoot.statusCode, 200)
+    const rootUrl = lastUpstreamUrl()
+    assert.equal(rootUrl.searchParams.get("project"), "global")
+    assert.equal(rootUrl.searchParams.get("directory"), "/srv/repo")
+    assert.equal(rootUrl.searchParams.get("order"), "desc")
+    assert.equal(rootUrl.searchParams.get("limit"), "200")
+
+    const ownedWorktree = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo%2Fworktree",
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(ownedWorktree.statusCode, 200)
+    const worktreeUrl = lastUpstreamUrl()
+    assert.equal(worktreeUrl.searchParams.get("project"), "global")
+    assert.equal(worktreeUrl.searchParams.get("directory"), "/srv/worktree")
+
+    const serviceWorktreeCursor = cursor({ project: "global", directory: "/srv/worktree", anchor: { id: "session-1", time: 1, direction: "next" } })
+    const cursorResponse = await app.inject({
+      method: "GET",
+      url: `/workspaces/workspace/instance/api/session?cursor=${serviceWorktreeCursor}&directory=%2Fother`,
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(cursorResponse.statusCode, 200)
+    assert.equal(lastUpstreamUrl().search, `?cursor=${serviceWorktreeCursor}`)
+
+    // Native OpenCode 2.4.2 codec drops `project` from directory cursors; proxy preserves
+    // the `project=global` filter across continuation pages without rewriting the native cursor.
+    const page1 = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo&order=desc&limit=1",
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(page1.statusCode, 200)
+    const page1Body = JSON.parse(page1.body) as { data: Array<{ id: string }>; cursor: { next: string | null } }
+    assert.deepEqual(page1Body.data.map(row => row.id), ["ses_owned_global_1"])
+    assert.ok(page1Body.cursor.next)
+    assert.match(page1Body.cursor.next, /^cn_sl_[a-f0-9]{32}$/)
+
+    const page2 = await app.inject({
+      method: "GET",
+      url: `/workspaces/workspace/instance/api/session?cursor=${page1Body.cursor.next}&limit=5`,
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(page2.statusCode, 200)
+    const page2Body = page2.json<{ data: Array<{ id: string }>; cursor: { next: string; previous: string } }>()
+    assert.deepEqual(page2Body.data.map(row => row.id), ["ses_owned_global_2"])
+    assert.equal(lastUpstreamUrl().searchParams.get("cursor"),
+      cursor({ directory: "/srv/repo", anchor: { id: "ses_owned_global_1", time: 1, direction: "next" } }))
+    assert.match(page2Body.cursor.previous, /^cn_sl_[a-f0-9]{32}$/)
+    const terminal = await app.inject({
+      url: `/workspaces/workspace/instance/api/session?cursor=${page2Body.cursor.next}`,
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.deepEqual(terminal.json(), { data: [], cursor: { previous: null, next: null } })
+
+    // Plain directory listing is not filtered to global and keeps native cursors unwrapped.
+    const plainDir = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?directory=%2Frepo&limit=2",
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(plainDir.statusCode, 200)
+    const plainDirBody = JSON.parse(plainDir.body) as { data: Array<{ id: string }>; cursor: { next: string | null } }
+    assert.deepEqual(plainDirBody.data.map(row => row.id), ["ses_owned_global_1", "ses_owned_project_1"])
+    assert.equal(plainDirBody.cursor.next,
+      cursor({ directory: "/srv/repo", anchor: { id: "ses_owned_project_1", time: 1, direction: "next" } }))
+
+    // Project-scoped pages and continuations filter out foreign-clone rows sharing the native project ID.
+    const projPage1 = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=owned-project&limit=2",
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(projPage1.statusCode, 200)
+    const projPage1Body = JSON.parse(projPage1.body) as { data: Array<{ id: string }>; cursor: { next: string | null } }
+    assert.deepEqual(projPage1Body.data.map(row => row.id), ["ses_owned_project_1"])
+    assert.match(projPage1Body.cursor.next!, /^cn_sl_[a-f0-9]{32}$/)
+    const otherWorkspace = await app.inject({ url: `/workspaces/other/instance/api/session?cursor=${projPage1Body.cursor.next}` })
+    assert.equal(otherWorkspace.statusCode, 403)
+
+    const projPage2 = await app.inject({
+      method: "GET",
+      url: `/workspaces/workspace/instance/api/session?cursor=${projPage1Body.cursor.next}&limit=2`,
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(projPage2.statusCode, 200)
+    assert.equal(lastUpstreamUrl().searchParams.get("cursor"),
+      cursor({ project: "owned-project", anchor: { id: "ses_foreign_clone_1", time: 1, direction: "next" } }))
+    const projPage2Body = projPage2.json<{ data: Array<{ id: string }>; cursor: { previous: string } }>()
+    assert.deepEqual(projPage2Body.data.map(row => row.id), ["ses_owned_project_2"])
+    const previous = await app.inject({
+      url: `/workspaces/workspace/instance/api/session?cursor=${projPage2Body.cursor.previous}&limit=1`,
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(previous.statusCode, 200)
+    assert.deepEqual(previous.json().data, [])
+    assert.match(previous.json().cursor.previous, /^cn_sl_[a-f0-9]{32}$/)
+
+    const mixed = await app.inject({
+      url: "/workspaces/workspace/instance/api/session?project=owned-project&directory=%2Frepo&limit=1",
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(mixed.statusCode, 200)
+    assert.deepEqual(mixed.json().data.map((row: { id: string }) => row.id), ["ses_owned_project_1"])
+    const mixedNext = await app.inject({
+      url: `/workspaces/workspace/instance/api/session?cursor=${mixed.json().cursor.next}`,
+      headers: { "x-test-session-pages": "1" },
+    })
+    assert.equal(mixedNext.statusCode, 200)
+    assert.deepEqual(mixedNext.json().data, [])
+
+    // Simulate real resolveDirectoryPath trimming to verify trailing-space cursor aliases are still rejected.
+    const baseOwnsLocation = manager.ownsLocation.bind(manager)
+    const baseGetServiceDir = manager.getServiceDirectoryForPath!.bind(manager)
+    manager.ownsLocation = (id, location, c, opts) => baseOwnsLocation(id, { ...location, directory: location.directory.trim() }, c, opts)
+    manager.getServiceDirectoryForPath = (id, dir) => baseGetServiceDir(id, dir.trim())
+
+    const allowedBeforeRejections = requestCount()
+
+    for (const [url, expected] of [
+      ["/workspaces/workspace/instance/api/session?project=global", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&location%5Bdirectory%5D=%2Frepo", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&subpath=repo", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&directory=%2Fother", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo&subpath=sub", 403],
+      ["/workspaces/workspace/instance/api/session?project=foreign-project&directory=%2Frepo", 403],
+      ["/workspaces/workspace/instance/api/session?location%5Bdirectory%5D=%2Frepo", 400],
+      ["/workspaces/workspace/instance/api/session?project=global&project=global&directory=%2Frepo", 400],
+      ["/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo&directory=%2Frepo", 400],
+      ["/workspaces/workspace/instance/api/session?project=global&directory=%20", 400],
+      // Project-only global cursors and prefixed non-directory cursors are rejected.
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", subpath: "repo", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=cn_global_${cursor({ project: "owned-project", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 400],
+      // Untranslated host paths and trimmed trailing-space aliases cannot pass cursor authorization.
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ directory: "/repo", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", directory: "/repo/worktree", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", directory: "/other", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", directory: "/srv/repo ", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ directory: "/srv/repo ", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "owned-project", directory: "/srv/repo", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 400],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", directory: "/srv/repo", subpath: "sub", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 400],
+    ] as const) {
+      assert.equal((await app.inject({ method: "GET", url })).statusCode, expected, url)
+    }
+    assert.equal(requestCount(), allowedBeforeRejections)
+
+    // Losing Git after worktree warmup revokes cached non-root and project cursors/selectors
+    // while preserving exact root (including resolved path aliases) and project-only narrowing.
+    gitAvailable = false
+    for (const url of [
+      "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo%2Fworktree",
+      "/workspaces/workspace/instance/api/session?directory=%2Frepo%2Fworktree",
+      "/workspaces/workspace/instance/api/session?project=owned-project&directory=%2Frepo%2Fworktree",
+      `/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "owned-project", anchor: { id: "session-1", time: 1, direction: "next" } })}`,
+      `/workspaces/workspace/instance/api/session?cursor=${serviceWorktreeCursor}`,
+      `/workspaces/workspace/instance/api/session?cursor=${cursor({ directory: "/srv/worktree", anchor: { id: "session-1", time: 1, direction: "next" } })}`,
+    ]) {
+      assert.equal((await app.inject({ method: "GET", url })).statusCode, 403, url)
+    }
+    assert.equal(requestCount(), allowedBeforeRejections)
+
+    const narrowedProject = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=owned-project",
+    })
+    assert.equal(narrowedProject.statusCode, 200)
+    const narrowedUrl = new URL(JSON.parse(narrowedProject.body).url, "http://127.0.0.1")
+    assert.equal(narrowedUrl.searchParams.get("project"), null)
+    assert.equal(narrowedUrl.searchParams.get("directory"), "/srv/repo")
+
+    assert.equal((await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo-alias",
+      headers: { "x-test-session-pages": "1" },
+    })).statusCode, 200)
+    const serviceRootCursor = cursor({ project: "global", directory: "/srv/repo", anchor: { id: "session-1", time: 1, direction: "next" } })
+    assert.equal((await app.inject({
+      method: "GET",
+      url: `/workspaces/workspace/instance/api/session?cursor=${serviceRootCursor}`,
+      headers: { "x-test-session-pages": "1" },
+    })).statusCode, 200)
+    assert.equal(requestCount(), allowedBeforeRejections + 3)
+  })
+
+  it("sanitizes malformed and error responses from a scoped session list", async () => {
+    const { app, invalidationCount } = await harness()
+    const url = "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo"
+    for (const shape of ["text", "malformed", "array", "no-cursor", "bad-cursor", "error"]) {
+      const response = await app.inject({ url, headers: { "x-test-session-pages": shape } })
+      assert.equal(response.statusCode, 502, shape)
+      assert.deepEqual(response.json(), { error: "Invalid upstream session list response" })
+    }
+    const nativeError = await app.inject({ url, headers: { "x-test-session-pages": "native-error" } })
+    assert.equal(nativeError.statusCode, 400)
+    assert.deepEqual(nativeError.json(), { _tag: "InvalidCursorError", message: "Invalid session list cursor" })
+    assert.equal(invalidationCount(), 0)
+  })
+
+  it("keeps the stored directory of an owned project session opened through an alias", async () => {
+    const { app } = await harness(
+      "/repo/worktree", {}, {}, "/repo", "/repo", {}, {}, {}, { "/checkout-alias": "/repo/worktree" }, {},
+      async () => ({ available: true }),
+    )
+    const response = await app.inject({
+      url: "/workspaces/workspace/instance/api/session?project=owned-project",
+      headers: { "x-test-session-pages": "alias" },
+    })
+    assert.equal(response.statusCode, 200)
+    assert.deepEqual(response.json().data, [
+      { id: "owned-alias", projectID: "owned-project", location: { directory: "/checkout-alias" } },
+    ])
   })
 
   it("uses the cursor scope and rejects malformed or forged session-list cursors", async () => {

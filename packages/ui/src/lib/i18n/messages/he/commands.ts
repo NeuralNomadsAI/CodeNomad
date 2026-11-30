@@ -1,5 +1,5 @@
 export const commandMessages = {
-  "commands.openHelp.failed": "לא ניתן לפתוח את העזרה בדפדפן. פתחו את https://neuralnomadsai.github.io/CodeNomad/ ידנית.",
+  "commands.openHelp.failed": "לא ניתן לפתוח את העזרה בדפדפן. פתחו את https://codenomad.neuralnomadsai.org/ ידנית.",
   "commands.openSponsor.failed": "לא ניתן לפתוח בדפדפן את הדף תמכו ב־CodeNomad. פתחו את {url} ידנית.",
   "commandPalette.title": "לוח פקודות",
   "commandPalette.description": "חיפוש והפעלה של פקודות",

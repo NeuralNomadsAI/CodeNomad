@@ -16,7 +16,7 @@ export async function precompressUi(directory, { includeHtml = true } = {}) {
       await unlink(file)
       continue
     }
-    if (/\.(?:br|gz|deflate)$/i.test(entry.name) || !includeHtml && /\.html?$/i.test(entry.name)) continue
+    if (/\.(?:br|gz|deflate|map)$/i.test(entry.name) || !includeHtml && /\.html?$/i.test(entry.name)) continue
     if ((await stat(file)).size < 1024) continue
     const raw = await readFile(file)
     await Promise.all(codecs.map(async ([suffix, compress, options]) => {

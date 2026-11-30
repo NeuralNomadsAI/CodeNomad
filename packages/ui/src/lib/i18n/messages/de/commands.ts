@@ -1,5 +1,5 @@
 export const commandMessages = {
-  "commands.openHelp.failed": "Die Hilfe konnte nicht im Browser geöffnet werden. Öffnen Sie https://neuralnomadsai.github.io/CodeNomad/ manuell.",
+  "commands.openHelp.failed": "Die Hilfe konnte nicht im Browser geöffnet werden. Öffnen Sie https://codenomad.neuralnomadsai.org/ manuell.",
   "commands.openSponsor.failed": "Die Seite „CodeNomad unterstützen“ konnte nicht im Browser geöffnet werden. Öffnen Sie {url} manuell.",
   "commandPalette.title": "Befehlspalette",
   "commandPalette.description": "Befehle suchen und ausführen",

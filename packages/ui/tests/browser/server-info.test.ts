@@ -263,13 +263,13 @@ test("Support CodeNomad opens the sponsor page of the UI locale and reports a fa
     assert.match(await button.getAttribute("class") ?? "", /\bselector-button-secondary\b/)
     await button.click()
     await page.waitForFunction(() => (window as any).openedUrls?.length === 1)
-    assert.deepEqual(await page.evaluate(() => (window as any).openedUrls), ["https://neuralnomadsai.github.io/CodeNomad/en/sponsor.html"])
+    assert.deepEqual(await page.evaluate(() => (window as any).openedUrls), ["https://codenomad.neuralnomadsai.org/en/sponsor.html"])
     assert.equal(await card.getByRole("alert").count(), 0)
     await page.evaluate(() => { (window as any).failOpen = true })
     await button.click()
     await card.getByRole("alert").waitFor()
     assert.equal(await card.getByRole("alert").innerText(),
-      "Could not open the Support CodeNomad page in your browser. Visit https://neuralnomadsai.github.io/CodeNomad/en/sponsor.html manually.")
+      "Could not open the Support CodeNomad page in your browser. Visit https://codenomad.neuralnomadsai.org/en/sponsor.html manually.")
     assert.equal(await page.evaluate(() => (window as any).openedUrls.length), 1, "a failed opening is never replayed")
   } finally { await page.close() }
 })

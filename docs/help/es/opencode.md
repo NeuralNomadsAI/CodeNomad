@@ -18,7 +18,7 @@ La tarjeta **Versión de OpenCode** muestra **Servicio en ejecución** por separ
 | Clasificación | Requisito actual | Significado |
 | --- | --- | --- |
 | Mínima | OpenCode **2.4.2** | Necesaria para esta versión de CodeNomad. Las conversaciones guardadas con versiones anteriores siguen siendo legibles tras actualizar. |
-| Recomendada | OpenCode **2.4.2** | Para CodeNomad **1.2.0**. |
+| Recomendada | OpenCode **2.4.3** | Para CodeNomad **1.2.1**. |
 | No verificada | Una versión más nueva o personalizada no validada por completo | No se rechaza simplemente por no estar probada; se comprueban los contratos API reales del servicio conectado. |
 
 ## Equipo, WSL y ámbito del servicio compartido {#execution-host}
@@ -41,10 +41,12 @@ Desactivarlo solo retira esa tarea, ese LaunchAgent o ese servicio; un OpenCode 
 
 ## Actualizar, reiniciar o recargar {#maintenance}
 
-1. En **Configuración → OpenCode**, elige **Comprobar estado y actualizaciones**.
+1. En **Configuración → OpenCode**, elige **Servidor** cuando haya servidores remotos configurados (**Este equipo** de forma predeterminada) y después elige **Comprobar estado y actualizaciones**.
 2. Para reemplazar los archivos de la CLI instalada, elige **Actualizar a OpenCode {version}** cuando se ofrezca. Espera a que termine.
 3. Revisa el estado del servicio en ejecución. Usa **Reiniciar servicio compartido** solo cuando quieras activar la instalación seleccionada para todos los clientes conectados.
 4. Para reiniciar el proceso sin instalar nada, expande **Solución de problemas**, elige **Reiniciar servicio OpenCode** y confirma.
+
+Para un servidor remoto, **Configuración → OpenCode** gestiona su entorno OpenCode, las actualizaciones, el servicio compartido e **Iniciar al arrancar**; la selección del ejecutable, el nivel de registro y los registros permanecen en ese host.
 
 | Acción | Ámbito y efecto |
 | --- | --- |

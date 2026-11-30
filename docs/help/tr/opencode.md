@@ -18,7 +18,7 @@ PATH üzerinde önce eski bir OpenCode geliyorsa, sunulan eylem nasıl kurulduğ
 | Sınıflandırma | Mevcut gereksinim | Anlamı |
 | --- | --- | --- |
 | Asgari | OpenCode **2.4.2** | Bu CodeNomad sürümü için gereklidir. Önceki sürümlerle kaydedilen konuşmalar güncellemeden sonra da okunabilir. |
-| Önerilen | OpenCode **2.4.2** | CodeNomad **1.2.0** için. |
+| Önerilen | OpenCode **2.4.3** | CodeNomad **1.2.1** için. |
 | Doğrulanmamış | Tam olarak doğrulanmamış daha yeni veya özel bir sürüm | Yalnızca denenmemiş olduğu için reddedilmez; bağlı hizmetin gerçek API sözleşmeleri kontrol edilir. |
 
 ## Ana bilgisayar, WSL ve paylaşılan hizmet kapsamı {#execution-host}
@@ -41,10 +41,12 @@ Kapatmak yalnızca o görevi, LaunchAgent'ı veya hizmeti kaldırır; çalışan
 
 ## Güncelleme, yeniden başlatma veya yeniden yükleme {#maintenance}
 
-1. **Ayarlar → OpenCode** bölümünde **Durumu ve güncellemeleri denetle** öğesini seçin.
+1. **Ayarlar → OpenCode** bölümünde uzak sunucular yapılandırılmışsa **Sunucu** seçin (varsayılan **Bu bilgisayar**), ardından **Durumu ve güncellemeleri denetle** öğesini seçin.
 2. Yüklü CLI dosyalarını değiştirmek için teklif edildiğinde **OpenCode {version} sürümüne güncelle** öğesini seçin. Tamamlanmasını bekleyin.
 3. Çalışan hizmet durumunu gözden geçirin. **Paylaşılan hizmeti yeniden başlat** öğesini yalnızca seçilen kurulumu bağlı her istemci için etkinleştirmek istediğinizde kullanın.
 4. Hiçbir şey yüklemeden işlemi yeniden başlatmak için **Sorun giderme** öğesini genişletin ve **OpenCode hizmetini yeniden başlat** öğesini seçip onaylayın.
+
+Uzak bir sunucu için **Ayarlar → OpenCode** bölümü onun OpenCode çalışma zamanını, güncellemelerini, paylaşılan hizmetini ve **Başlangıçta başlat** ayarını yönetir; yürütülebilir dosya seçimi, günlük düzeyi ve günlükler o ana bilgisayarda kalır.
 
 | Eylem | Kapsam ve etki |
 | --- | --- |

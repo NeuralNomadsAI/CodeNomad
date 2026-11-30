@@ -2,6 +2,7 @@ import { For, Index, Match, Show, Suspense, Switch, createEffect, createMemo, cr
 import { ChevronRight, Copy, ExternalLink, FoldVertical, Layers3, Loader2, Trash2, XCircle } from "lucide-solid"
 import MessageItem from "./message-item"
 import SystemMessage from "./system-message"
+import ShellMessageCard from "./shell-message"
 import type { SessionInboxUser } from "@opencode/client"
 import type { InstanceMessageStore } from "../stores/message-v2/instance-store"
 import type { ClientPart, Message, MessageInfo, TextPart } from "../types/message"
@@ -510,8 +511,9 @@ type CompactionDisplayItem = {
 }
 
 type SystemDisplayItem = { type: "system"; key: string; part: Extract<ClientPart, { type: "system" }> }
+type ShellDisplayItem = { type: "shell"; key: string; part: Extract<ClientPart, { type: "shell" }> }
 type HiddenPartsDisplayItem = { type: "hidden-parts"; key: string; messageId: string; count: number; start: number }
-type MessageBlockItem = ContentDisplayItem | ToolDisplayItem | ExplorationDisplayItem | ReasoningDisplayItem | CompactionDisplayItem | SystemDisplayItem | HiddenPartsDisplayItem
+type MessageBlockItem = ContentDisplayItem | ToolDisplayItem | ExplorationDisplayItem | ReasoningDisplayItem | CompactionDisplayItem | SystemDisplayItem | ShellDisplayItem | HiddenPartsDisplayItem
 
 interface MessageDisplayBlock {
   messageId: string
@@ -781,6 +783,10 @@ export default function MessageBlock(props: MessageBlockProps) {
         }
         return
       }
+      if (part.type === "shell") {
+        items.push({ type: "shell", key: `${current.id}:shell`, part })
+        return
+      }
       if (part.type === "tool") {
         const item = toolItem(part as ToolCallPart)
         if (item) items.push(item)
@@ -1017,6 +1023,16 @@ export default function MessageBlock(props: MessageBlockProps) {
                   <SystemMessage part={(item() as SystemDisplayItem).part} visibility={props.systemMessagesVisibility?.() ?? "hidden"}
                     activeSearchMatch={isActiveSearchResult()}
                     onDisclosureChange={() => setSystemDisclosureRevision(value => value + 1)} />
+                </Match>
+                <Match when={item().type === "shell"}>
+                  <div class="tool-call-message" data-key={(item() as ShellDisplayItem).key} data-part-id={(item() as ShellDisplayItem).part.id}>
+                    <ShellMessageCard part={(item() as ShellDisplayItem).part}
+                      instanceId={props.instanceId}
+                      sessionId={props.sessionId}
+                      messageId={resolvedBlock().messageId}
+                      isActive={props.isActive}
+                      onContentRendered={props.onContentRendered} />
+                  </div>
                 </Match>
                 <Match when={item().type === "compaction"}>
                   <CompactionCard

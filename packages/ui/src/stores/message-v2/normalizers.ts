@@ -160,8 +160,22 @@ export function normalizeSessionMessage(sessionId: string, source: SessionMessag
       sessionID: sessionId,
       messageID: source.id,
     } as ClientPart]
+  } else if (source.type === "shell") {
+    // A user-run shell command keeps its native shape: the transcript renders
+    // the command and its output from the dedicated shell part.
+    parts = [{
+      id: source.id,
+      type: "shell",
+      command: source.command,
+      status: source.status,
+      exit: source.exit,
+      output: source.output?.output,
+      sessionID: sessionId,
+      messageID: source.id,
+      time: source.time,
+    } as ClientPart]
   } else {
-    const text = "text" in source ? source.text : source.type === "shell" ? source.output?.output ?? source.command : source.type
+    const text = "text" in source ? source.text : source.type
     parts = [normalizeMessagePart({
       id: source.id,
       type: "text",

@@ -18,7 +18,7 @@ Die Karte **OpenCode-Version** zeigt **Laufender Dienst** separat an, wenn seine
 | Einstufung | Aktuelle Anforderung | Bedeutung |
 | --- | --- | --- |
 | Minimum | OpenCode **2.4.2** | Für diese CodeNomad-Version erforderlich. Mit früheren Versionen gespeicherte Unterhaltungen bleiben nach dem Update lesbar. |
-| Empfohlen | OpenCode **2.4.2** | Für CodeNomad **1.2.0**. |
+| Empfohlen | OpenCode **2.4.3** | Für CodeNomad **1.2.1**. |
 | Ungeprüft | Neuere oder angepasste, nicht vollständig validierte Version | Nicht allein wegen fehlender Tests abgelehnt; geprüft werden die tatsächlichen API-Verträge des verbundenen Dienstes. |
 
 ## Host, WSL und gemeinsamer Dienst {#execution-host}
@@ -41,10 +41,12 @@ Ausschalten entfernt nur diese Aufgabe, diesen LaunchAgent oder Dienst; ein lauf
 
 ## Aktualisieren, neu starten oder neu laden {#maintenance}
 
-1. Wählen Sie unter **Einstellungen → OpenCode** die Aktion **Status und Updates prüfen**.
+1. Wählen Sie unter **Einstellungen → OpenCode** bei konfigurierten Remote-Servern zunächst **Server** (standardmäßig **Dieser Computer**) und dann **Status und Updates prüfen**.
 2. Um installierte CLI-Dateien zu ersetzen, wählen Sie gegebenenfalls **Auf OpenCode {version} aktualisieren**. Warten Sie den Abschluss ab.
 3. Prüfen Sie den Status des laufenden Dienstes. Verwenden Sie **Gemeinsamen Dienst neu starten** nur, wenn Sie die ausgewählte Installation für jeden verbundenen Client aktivieren möchten.
 4. Für einen Prozessneustart ohne Installation klappen Sie **Fehlerbehebung** auf, wählen **OpenCode-Dienst neu starten** und bestätigen.
+
+Für einen Remote-Server verwaltet **Einstellungen → OpenCode** dessen OpenCode-Laufzeit, Updates, gemeinsamen Dienst und **Beim Systemstart starten**; Auswahl der ausführbaren Datei, Protokollstufe und Protokolle bleiben auf diesem Host.
 
 | Aktion | Umfang und Wirkung |
 | --- | --- |

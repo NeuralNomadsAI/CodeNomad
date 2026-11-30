@@ -18,7 +18,7 @@ The **OpenCode version** card shows **Running service** separately when it diffe
 | Classification | Current requirement | Meaning |
 | --- | --- | --- |
 | Minimum | OpenCode **2.4.2** | Required for this CodeNomad release. Conversations saved by earlier versions stay readable after updating. |
-| Recommended | OpenCode **2.4.2** | For CodeNomad **1.2.0**. |
+| Recommended | OpenCode **2.4.3** | For CodeNomad **1.2.1**. |
 | Unverified | A newer or custom version not fully validated | Not rejected merely for being untested; the connected service's actual API contracts are checked. |
 
 ## Host, WSL and shared-service scope {#execution-host}
@@ -41,10 +41,12 @@ Turning it off removes only that task, LaunchAgent or service; a running OpenCod
 
 ## Update, restart or reload {#maintenance}
 
-1. In **Settings → OpenCode**, choose **Check status and updates**.
+1. In **Settings → OpenCode**, pick **Server** when remote servers are configured (**This computer** by default), then choose **Check status and updates**.
 2. To replace installed CLI files, choose **Update to OpenCode {version}** when offered. Wait for completion.
 3. Review the running-service status. Use **Restart shared service** only when you intend to activate the selected installation for every connected client.
 4. For a process restart without installing anything, expand **Troubleshooting** and choose **Restart OpenCode service**, then confirm.
+
+For a remote server, **Settings → OpenCode** manages its OpenCode runtime, updates, shared service and **Launch at startup**; executable selection, log level and logs stay on that host.
 
 | Action | Scope and effect |
 | --- | --- |

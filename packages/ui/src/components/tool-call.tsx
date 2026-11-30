@@ -90,6 +90,12 @@ interface ToolCallProps {
    * Users can still expand/collapse manually.
    */
   forceCollapsed?: boolean
+  /**
+   * When true, the card ignores the per-tool Message content visibility and
+   * stays visible: used by user-authored shell messages, which render through
+   * this card but must not disappear when agent shell tool calls are hidden.
+   */
+  ignoreToolVisibility?: boolean
   headerAction?: JSXElement
   headerMenuItems?: () => ActionOverflowMenuItem[]
  }
@@ -670,6 +676,7 @@ export default function ToolCall(props: ToolCallProps) {
   const isToolVisible = createMemo(() => {
     if (hasPendingForm()) return false
     if (toolName() === "question" && (toolState()?.status === "running" || toolState()?.status === "pending")) return false
+    if (props.ignoreToolVisibility) return true
     return toolVisibility() !== "hidden"
   })
 

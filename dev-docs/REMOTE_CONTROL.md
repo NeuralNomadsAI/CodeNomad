@@ -111,7 +111,7 @@ override them. An unknown value refuses startup.
   its preview entry. Static UI bundle files stay public, as on local listeners,
   because browsers fetch the PWA manifest without cookies. Packaged and
   downloadable bundles include smaller `.br` and `.gz` variants beside
-  originals of at least 1 KiB. Downloadable bundles keep HTML at its
+  originals of at least 1 KiB (excluding `.map` source maps). Downloadable bundles keep HTML at its
   original paths for compatible servers. Custom bundles can supply static
   variants. The server negotiates on the original URL with `Accept-Encoding`
   and preserves its media type; equal weights prefer Brotli to gzip.

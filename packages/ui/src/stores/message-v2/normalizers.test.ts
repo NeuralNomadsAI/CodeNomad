@@ -150,6 +150,15 @@ describe("native session message normalization", () => {
     })
 
     assert.equal(shell.status, "complete")
+    assert.deepEqual((shell.parts[0] as any).type === "shell" ? {
+      type: (shell.parts[0] as any).type,
+      command: (shell.parts[0] as any).command,
+      status: (shell.parts[0] as any).status,
+      exit: (shell.parts[0] as any).exit,
+      output: (shell.parts[0] as any).output,
+    } : { type: (shell.parts[0] as any).type, text: (shell.parts[0] as any).text }, {
+      type: "shell", command: "pwd", status: "exited", exit: 0, output: "/repo",
+    })
     assert.equal(compacted.status, "complete")
     assert.equal((compacted.parts[0] as any).text, "summary")
     assert.deepEqual((compacted.parts[0] as any).model, { providerID: "anthropic", id: "claude", variant: "high" })

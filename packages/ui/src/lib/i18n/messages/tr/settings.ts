@@ -1,5 +1,6 @@
 export const settingsMessages = {
   "settings.nav.servers": "Sunucular",
+  "settings.opencode.server.title": "Sunucu",
   "settings.servers.open": "Aç",
   "settings.servers.dialog.name": "Ad",
   "settings.servers.dialog.url": "URL",
