@@ -1,15 +1,9 @@
-//! Live Rune runtime automation driver backed by `rune::compose::Compositor<S>`:
-//! executes real pointer gestures (`click`, right-click, `hover`, `drag`), wheel scrolling,
-//! popup-menu resolution, visibility/occlusion checks, and on-demand GPU offscreen PNG capture.
-//!
-//! When no automation request is active, `AutomationCompositor` returns `false` from both
-//! `draws_own` and `animating`, and `LiveChannel::complete_frame_settled` returns after a single
-//! atomic load without locking.
-use rune::{
-    App, ElementInfo, Pick, Picked, PopupEntry, PopupMenu, Runtime,
-    compose::{Compositor, Frame},
-    render::{Offscreen, write_png},
-};
+//! Live Rune automation: drive the owning window's runtime on app wakes, independently of
+//! platform redraw and presentation.
+mod offscreen;
+pub use offscreen::AutomationCompositor;
+
+use rune::{ElementInfo, Pick, Picked, PopupEntry, PopupMenu, Runtime, render::write_png};
 use std::{
     collections::VecDeque,
     fs::DirBuilder,
@@ -23,6 +17,7 @@ use std::{
 };
 
 pub const SCREENSHOT_BYTES: usize = 5 * 1024 * 1024;
+pub const STATUS_TRIGGER_ID_PREFIX: &str = "status-trigger:";
 const DRAG_STEPS: usize = 6;
 const RECT_TOLERANCE: f32 = 2.0;
 
@@ -60,6 +55,7 @@ pub enum LivePointerAction {
 #[derive(Clone, Debug)]
 pub enum LiveCommand {
     Pointer(LivePointerAction),
+    Keys(Vec<rune::KeyEvent>),
     Wheel {
         target: Option<LiveTarget>,
         fallback_point: Option<[f32; 2]>,
@@ -84,6 +80,7 @@ pub struct LiveJob {
     steps: VecDeque<GestureStep>,
     started: bool,
     resolved_popup: Option<Vec<String>>,
+    drop_target: Option<DropTarget>,
     cancelled: Arc<AtomicBool>,
     pressed: Option<(bool, f32, f32)>,
 }
@@ -96,6 +93,7 @@ impl LiveJob {
             steps: VecDeque::new(),
             started: false,
             resolved_popup: None,
+            drop_target: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             pressed: None,
         }
@@ -121,12 +119,56 @@ enum GestureStep {
     PrimaryUp { x: f32, y: f32 },
     SecondaryDown { x: f32, y: f32 },
     SecondaryUp { x: f32, y: f32 },
+    AimAtDrop,
+    Drop,
     Wheel { x: f32, y: f32, dx: f32, dy: f32 },
     Settle,
 }
 
+struct DropTarget {
+    path: String,
+    role: &'static str,
+    anonymous: Option<(u64, Option<String>)>,
+}
+
+fn element_name(element: &ElementInfo) -> Option<&str> {
+    element.label.as_deref().or(element.text.as_deref())
+}
+
+thread_local! {
+    static INPUT_REFUSAL: std::cell::Cell<Option<Option<&'static str>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Refuses an application command that would activate or open a separate native window.
+pub fn refuse_native_activation(message: &'static str) -> bool {
+    INPUT_REFUSAL.with(|refusal| {
+        if refusal.get().is_none() {
+            return false;
+        }
+        refusal.set(Some(Some(message)));
+        true
+    })
+}
+
 struct PendingScreenshotRequest {
     reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    permit: ScreenshotPermit,
+}
+
+impl PendingScreenshotRequest {
+    fn fail(self, message: String) {
+        let Self { reply, permit } = self;
+        drop(permit);
+        let _ = reply.try_send(Err(message));
+    }
+}
+
+struct ScreenshotPermit(Arc<AtomicBool>);
+
+impl Drop for ScreenshotPermit {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 struct ArmedReadback {
@@ -134,20 +176,23 @@ struct ArmedReadback {
     height: u32,
     format_debug: String,
     read_pixels: Box<dyn FnOnce() -> Vec<u8> + Send>,
-    reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
+    request: PendingScreenshotRequest,
 }
 
 impl ArmedReadback {
     fn complete(self) {
-        let raw = (self.read_pixels)();
         let width = self.width;
         let height = self.height;
         let format_debug = self.format_debug;
-        let reply = self.reply;
+        let read_pixels = self.read_pixels;
+        let PendingScreenshotRequest { reply, permit } = self.request;
         let fallback_reply = reply.clone();
         let encode = move || {
-            let result = pixels_to_rgba8(&raw, width, height, &format_debug)
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read_pixels))
+                .map_err(|_| "CodeNomad graphics readback failed".to_owned())
+                .and_then(|raw| pixels_to_rgba8(&raw, width, height, &format_debug))
                 .and_then(|rgba| encode_png_bytes(width, height, &rgba));
+            drop(permit);
             let _ = reply.try_send(result);
         };
         if let Err(err) = std::thread::Builder::new()
@@ -159,10 +204,6 @@ impl ArmedReadback {
             )));
         }
     }
-
-    fn fail(self, message: &str) {
-        let _ = self.reply.try_send(Err(message.to_owned()));
-    }
 }
 
 #[derive(Default)]
@@ -170,7 +211,6 @@ struct LiveSlot {
     active_job: Option<LiveJob>,
     completed_jobs: VecDeque<(LiveJob, Result<LiveOutcome, String>)>,
     screenshot_request: Option<PendingScreenshotRequest>,
-    armed_readback: Option<ArmedReadback>,
 }
 
 /// Thread-safe channel connecting the automation bridge to `AutomationCompositor` on the main
@@ -180,6 +220,7 @@ pub struct LiveChannel {
     slot: Mutex<LiveSlot>,
     live_pending: AtomicBool,
     screenshot_pending: AtomicBool,
+    screenshot_in_flight: Arc<AtomicBool>,
     settled_pending: AtomicBool,
 }
 
@@ -190,7 +231,7 @@ impl LiveChannel {
 
     pub fn install_job(&self, job: LiveJob) -> Result<Arc<AtomicBool>, String> {
         let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.active_job.is_some() {
+        if self.live_pending.load(Ordering::Acquire) {
             return Err("Another live automation gesture is already running".to_owned());
         }
         let token = job.cancel_token();
@@ -219,10 +260,13 @@ impl LiveChannel {
         reply: mpsc::SyncSender<Result<Vec<u8>, String>>,
     ) -> Result<(), String> {
         let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
-        if guard.screenshot_request.is_some() || guard.armed_readback.is_some() {
+        if self.screenshot_in_flight.swap(true, Ordering::AcqRel) {
             return Err("Another screenshot capture is already in progress".to_owned());
         }
-        guard.screenshot_request = Some(PendingScreenshotRequest { reply });
+        guard.screenshot_request = Some(PendingScreenshotRequest {
+            reply,
+            permit: ScreenshotPermit(self.screenshot_in_flight.clone()),
+        });
         self.screenshot_pending.store(true, Ordering::Release);
         Ok(())
     }
@@ -230,76 +274,32 @@ impl LiveChannel {
     pub fn clear_pending_screenshot(&self) {
         let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
         guard.screenshot_request = None;
-        if guard.armed_readback.is_none() {
-            self.screenshot_pending.store(false, Ordering::Release);
-        }
-    }
-
-    pub fn draws_own(&self) -> bool {
-        self.has_live_work()
-    }
-
-    pub fn animating(&self) -> bool {
-        self.live_pending.load(Ordering::Acquire) || self.screenshot_pending.load(Ordering::Acquire)
+        self.screenshot_pending.store(false, Ordering::Release);
     }
 
     pub fn has_live_work(&self) -> bool {
         self.live_pending.load(Ordering::Acquire) || self.screenshot_pending.load(Ordering::Acquire)
     }
 
-    /// Complete any armed GPU screenshot readback right after the frame's command buffer has been
-    /// submitted, without waiting on accessibility tree serialization.
-    ///
-    /// Returns after a single atomic load when idle (no mutex lock on normal frames).
-    pub fn complete_screenshot_readback(&self) {
-        if !self.screenshot_pending.load(Ordering::Acquire) {
-            return;
-        }
-        let readback = {
-            let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
-            let readback = guard.armed_readback.take();
-            if guard.screenshot_request.is_none() && guard.armed_readback.is_none() {
-                self.screenshot_pending.store(false, Ordering::Release);
-            }
-            if guard.completed_jobs.is_empty() && guard.armed_readback.is_none() {
-                self.settled_pending.store(false, Ordering::Release);
-            }
-            readback
-        };
-        if let Some(readback) = readback {
-            readback.complete();
-        }
-    }
-
-    /// Complete any settled jobs and GPU screenshot readback after the post-action frame has been
-    /// submitted, presented, and its accessibility tree published.
-    ///
-    /// Returns after a single atomic load when idle (no mutex lock on normal frames).
-    pub fn complete_frame_settled(&self) {
+    /// Reply after publishing the post-action accessibility tree.
+    fn complete_frame_settled(&self) {
         if !self.settled_pending.load(Ordering::Acquire) {
             return;
         }
-        let (completed_jobs, readback) = {
+        let completed_jobs = {
             let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
             let jobs = std::mem::take(&mut guard.completed_jobs);
-            let readback = guard.armed_readback.take();
             self.settled_pending.store(false, Ordering::Release);
-            if guard.screenshot_request.is_none() && guard.armed_readback.is_none() {
-                self.screenshot_pending.store(false, Ordering::Release);
-            }
-            (jobs, readback)
+            jobs
         };
         for (job, result) in completed_jobs {
             job.finish(result);
-        }
-        if let Some(readback) = readback {
-            readback.complete();
         }
     }
 
     /// Abort any in-flight live gestures or screenshot captures (e.g. when the window closes).
     pub fn abort_all(&self, message: &str) {
-        let (active, completed, shot_req, readback) = {
+        let (active, completed, shot_req) = {
             let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
             self.live_pending.store(false, Ordering::Release);
             self.screenshot_pending.store(false, Ordering::Release);
@@ -308,7 +308,6 @@ impl LiveChannel {
                 guard.active_job.take(),
                 std::mem::take(&mut guard.completed_jobs),
                 guard.screenshot_request.take(),
-                guard.armed_readback.take(),
             )
         };
         if let Some(job) = active {
@@ -319,65 +318,66 @@ impl LiveChannel {
             job.finish(Err(message.to_owned()));
         }
         if let Some(req) = shot_req {
-            let _ = req.reply.try_send(Err(message.to_owned()));
-        }
-        if let Some(readback) = readback {
-            readback.fail(message);
+            req.fail(message.to_owned());
         }
     }
 
     pub fn on_gpu_released(&self) {
-        let (req, readback) = {
+        let req = {
             let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
             let req = guard.screenshot_request.take();
-            let armed = guard.armed_readback.take();
             self.screenshot_pending.store(false, Ordering::Release);
-            if guard.completed_jobs.is_empty() {
-                self.settled_pending.store(false, Ordering::Release);
-            }
-            (req, armed)
+            req
         };
         if let Some(req) = req {
-            let _ = req.reply.try_send(Err(
-                "CodeNomad graphics device reset before screenshot completed".to_owned(),
-            ));
-        }
-        if let Some(readback) = readback {
-            readback.fail("CodeNomad graphics device reset before screenshot completed");
+            req.fail("CodeNomad graphics device reset before screenshot completed".to_owned());
         }
     }
 
-    fn on_compositor_render<S: 'static>(&self, f: &mut Frame<'_, S>) {
-        let (screenshot_req, mut active_job) = {
-            let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
-            (guard.screenshot_request.take(), guard.active_job.take())
-        };
-
-        // Capture offscreen pixels of the already-rendered frame before mutating `f.rt` with any
-        // new input step.
-        if let Some(req) = screenshot_req {
-            if let Some(armed) = arm_frame_screenshot(f, req) {
-                let mut guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(prev) = guard.armed_readback.replace(armed) {
-                    prev.fail("Superseded screenshot capture");
-                }
-                self.settled_pending.store(true, Ordering::Release);
-            } else {
-                let guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
-                if guard.screenshot_request.is_none() && guard.armed_readback.is_none() {
-                    self.screenshot_pending.store(false, Ordering::Release);
-                }
-            }
-        }
-
-        if let Some(mut job) = active_job.take() {
+    fn advance_pending_job<S: 'static>(&self, rt: &mut Runtime<S>) -> bool {
+        let active_job = self
+            .slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .active_job
+            .take();
+        if let Some(mut job) = active_job {
             // Live compositor windows never fake answers to OS/host popup menus through
             // `rt.resolve_popup` (which would leave the native menu open and desync Rune's
             // popup presenter queue).
-            match advance_live_job_with_mode(f.rt, &mut job, false) {
+            let was_pressed = job.pressed.is_some();
+            let mut result = advance_live_job_with_mode(rt, &mut job, false);
+            if matches!(result, Ok(None)) || (was_pressed && job.pressed.is_none()) {
+                // Consume input before a native RedrawRequested can run its handlers with
+                // the ordinary popup presenter enabled.
+                INPUT_REFUSAL.with(|refusal| {
+                    refusal.set(Some(None));
+                    rt.frame(0.0);
+                    if let Some(Some(message)) = refusal.replace(None) {
+                        result = Err(message.to_owned());
+                    }
+                });
+            }
+            let popup = rt.popup_menu().is_some();
+            if rt.refuse_offscreen_dialogs() || popup {
+                release_pressed_pointer(rt, &mut job);
+                rt.frame(0.0);
+                result = Err(if popup {
+                    "Automation cannot open a native popup menu; use an in-window control"
+                } else {
+                    "Automation cannot open a native file dialog or system menu"
+                }
+                .into());
+            }
+            if result.is_err() && job.pressed.is_some() {
+                release_pressed_pointer(rt, &mut job);
+                rt.frame(0.0);
+            }
+            match result {
                 Ok(None) => {
                     if job.is_cancelled() {
-                        release_pressed_pointer(f.rt, &mut job);
+                        release_pressed_pointer(rt, &mut job);
+                        rt.frame(0.0);
                         let guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
                         if guard.active_job.is_none() {
                             self.live_pending.store(false, Ordering::Release);
@@ -409,11 +409,13 @@ impl LiveChannel {
                     }
                 }
             }
+            true
         } else {
             let guard = self.slot.lock().unwrap_or_else(|p| p.into_inner());
             if guard.active_job.is_none() {
                 self.live_pending.store(false, Ordering::Release);
             }
+            false
         }
     }
 }
@@ -425,68 +427,6 @@ fn release_pressed_pointer<S: 'static>(rt: &mut Runtime<S>, job: &mut LiveJob) {
         rt.cancel_pointer();
     }
     job.steps.clear();
-}
-
-struct AutomationCompositor {
-    channel: Arc<LiveChannel>,
-}
-
-impl<S: 'static> Compositor<S> for AutomationCompositor {
-    fn draws_own(&self) -> bool {
-        self.channel.draws_own()
-    }
-
-    fn animating(&self) -> bool {
-        self.channel.animating()
-    }
-
-    fn render(&mut self, f: &mut Frame<'_, S>) {
-        // Always draw the window surface normally first so partial damage and presentation
-        // run on the main pass before any automation step or offscreen capture.
-        f.draw_ui();
-
-        if !self.channel.has_live_work() {
-            return;
-        }
-        self.channel.on_compositor_render(f);
-    }
-
-    fn release_gpu(&mut self) {
-        self.channel.on_gpu_released();
-    }
-}
-
-/// Attach the automation compositor to a Rune desktop `App<S>`.
-pub fn attach_compositor<S: 'static>(app: App<S>, channel: Arc<LiveChannel>) -> App<S> {
-    app.compositor(AutomationCompositor { channel })
-}
-
-fn arm_frame_screenshot<S: 'static>(
-    f: &mut Frame<'_, S>,
-    req: PendingScreenshotRequest,
-) -> Option<ArmedReadback> {
-    let (width, height) = f.size;
-    if width == 0 || height == 0 {
-        let _ = req
-            .reply
-            .try_send(Err("CodeNomad window surface has zero size".to_owned()));
-        return None;
-    }
-    let format = f.ui.format();
-    let format_debug = format!("{format:?}");
-    let offscreen = Offscreen::with_format(f.device, width, height, format);
-    // Draw the full frame directly into the offscreen target, bypassing any partial-damage
-    // state armed on the swapchain pass if a screenshot request arrived mid-frame.
-    f.ui.draw_timed(f.encoder, &offscreen.view, f.rt.clear_color(), None);
-    offscreen.copy(f.encoder);
-    let device = f.device.clone();
-    Some(ArmedReadback {
-        width,
-        height,
-        format_debug,
-        read_pixels: Box::new(move || offscreen.read(&device)),
-        reply: req.reply,
-    })
 }
 
 /// Advance one step of `job` against any live `rune::Runtime<S>` (headless test mode, where
@@ -562,18 +502,71 @@ pub fn advance_live_job_with_mode<S: 'static>(
                         ));
                     }
                     PopupMatch::Missing => {
+                        let mut items = Vec::new();
+                        collect_popup_items(menu, &mut items);
+                        let message = missing_option_error(
+                            target_label,
+                            "menu",
+                            items
+                                .iter()
+                                .map(|item| (item.title(), item.id(), !item.is_enabled())),
+                        );
                         if *dismiss_on_miss {
                             let _ = rt.resolve_popup(None);
                         }
-                        return Err(format!(
-                            "No option matching {} in menu",
-                            serde_json::Value::from(target_label.as_str())
-                        ));
+                        return Err(message);
                     }
                 }
             }
             LiveCommand::Pointer(action) => {
                 plan_pointer_steps(rt, action, &mut job.steps)?;
+                if let LivePointerAction::Drag { to, .. } = action {
+                    let elements = rt.elements();
+                    let target = find_live_element(&elements, to).ok_or_else(|| {
+                        format!("{} has no live drop target; inspect again", to.ref_id)
+                    })?;
+                    if !live_key_matches(&elements, target, to) {
+                        return Err(format!(
+                            "{} has no live drop target; inspect again",
+                            to.ref_id
+                        ));
+                    }
+                    // An anonymous path identifies a slot, not an element, across a view commit.
+                    let anonymous = if to.key.is_none() || to.key_ambiguous {
+                        let name = element_name(target).filter(|name| {
+                            !name.is_empty()
+                                && elements
+                                    .iter()
+                                    .filter(|el| {
+                                        !el.exiting
+                                            && el.key == to.key
+                                            && el.role == target.role
+                                            && element_name(el) == Some(*name)
+                                    })
+                                    .take(2)
+                                    .count()
+                                    == 1
+                        });
+                        Some((rt.stats.commits, name.map(str::to_owned)))
+                    } else {
+                        None
+                    };
+                    job.drop_target = Some(DropTarget {
+                        path: target.path.clone(),
+                        role: target.role,
+                        anonymous,
+                    });
+                }
+            }
+            LiveCommand::Keys(keys) => {
+                rt.update_if(|_, tx| {
+                    for key in keys {
+                        tx.send_key(key.clone());
+                    }
+                    false
+                });
+                job.steps.push_back(GestureStep::Settle);
+                return Ok(None);
             }
             LiveCommand::Wheel {
                 target,
@@ -622,6 +615,28 @@ pub fn advance_live_job_with_mode<S: 'static>(
             rt.secondary_up(x, y);
             job.pressed = None;
         }
+        GestureStep::AimAtDrop | GestureStep::Drop => {
+            let LiveCommand::Pointer(LivePointerAction::Drag { to, .. }) = &job.command else {
+                unreachable!("only a drag gesture plans a drop")
+            };
+            let point = job
+                .drop_target
+                .as_ref()
+                .ok_or_else(|| format!("{} is no longer in the page; inspect again", to.ref_id))
+                .and_then(|target| resolve_point(rt, to, "drop", Some(target)));
+            let (x, y) = match point {
+                Ok(point) => point,
+                Err(error) => {
+                    release_pressed_pointer(rt, job);
+                    return Err(error);
+                }
+            };
+            rt.pointer_move(x, y);
+            if matches!(step, GestureStep::Drop) {
+                rt.pointer_up(x, y);
+                job.pressed = None;
+            }
+        }
         GestureStep::Wheel { x, y, dx, dy } => {
             rt.pointer_move(x, y);
             rt.wheel_began();
@@ -649,6 +664,19 @@ fn plan_pointer_steps<S: 'static>(
     action: &LivePointerAction,
     steps: &mut VecDeque<GestureStep>,
 ) -> Result<(), String> {
+    let source = match action {
+        LivePointerAction::Click { target, .. } => Some(target),
+        LivePointerAction::Drag { from, .. } => Some(from),
+        LivePointerAction::Hover { .. } => None,
+    };
+    if source.is_some_and(|target| {
+        matches!(
+            target.key.as_deref(),
+            Some("rune-caption-minimize" | "rune-caption-maximize" | "rune-caption-close")
+        )
+    }) {
+        return Err("Automation cannot change window state through the native caption".into());
+    }
     match action {
         LivePointerAction::Click {
             target,
@@ -681,14 +709,15 @@ fn plan_pointer_steps<S: 'static>(
             let (fx, fy) = resolve_visible_unoccluded_point(rt, from, "drag from")?;
             let (tx, ty) = resolve_visible_unoccluded_point(rt, to, "drag to")?;
             steps.push_back(GestureStep::PrimaryDown { x: fx, y: fy });
-            for step in 1..=DRAG_STEPS {
+            for step in 1..DRAG_STEPS {
                 let frac = step as f32 / DRAG_STEPS as f32;
                 steps.push_back(GestureStep::Move {
                     x: fx + (tx - fx) * frac,
                     y: fy + (ty - fy) * frac,
                 });
             }
-            steps.push_back(GestureStep::PrimaryUp { x: tx, y: ty });
+            steps.push_back(GestureStep::AimAtDrop);
+            steps.push_back(GestureStep::Drop);
             steps.push_back(GestureStep::Settle);
             Ok(())
         }
@@ -703,7 +732,7 @@ fn resolve_wheel_point<S: 'static>(
     if let Some(target) = target {
         return resolve_visible_unoccluded_point(rt, target, "scroll");
     }
-    let (vw, vh) = rt.window_viewport();
+    let (vw, vh) = rt.viewport;
     if vw <= 0.0 || vh <= 0.0 {
         return Err("CodeNomad window viewport has zero size".to_owned());
     }
@@ -718,16 +747,62 @@ fn resolve_wheel_point<S: 'static>(
     Ok((vw * 0.5, vh * 0.5))
 }
 
-/// Resolve the visible centre of `target` in window points and verify it is neither clipped off
+/// Resolve the visible centre of `target` in view points and verify it is neither clipped off
 /// screen, hidden/inert, nor covered by another element or modal.
 fn resolve_visible_unoccluded_point<S: 'static>(
     rt: &Runtime<S>,
     target: &LiveTarget,
     verb: &str,
 ) -> Result<(f32, f32), String> {
+    resolve_point(rt, target, verb, None)
+}
+
+fn resolve_point<S: 'static>(
+    rt: &Runtime<S>,
+    target: &LiveTarget,
+    verb: &str,
+    drop_target: Option<&DropTarget>,
+) -> Result<(f32, f32), String> {
     let elements = rt.elements();
-    let matched = find_live_element(&elements, target);
-    let (vw, vh) = rt.window_viewport();
+    let matched = if let Some(drop_target) = drop_target {
+        let matches = |element: &&ElementInfo| {
+            !element.exiting
+                && live_key_matches(&elements, element, target)
+                && element.role == drop_target.role
+        };
+        let error = || format!("{} is no longer in the page; inspect again", target.ref_id);
+        let mut candidates = elements.iter().filter(matches);
+        let element = if drop_target.anonymous.is_some() {
+            candidates.find(|element| element.path == drop_target.path)
+        } else {
+            candidates.next().filter(|_| candidates.next().is_none())
+        }
+        .ok_or_else(error)?;
+        if let Some((commit, name)) = &drop_target.anonymous
+            && *commit != rt.stats.commits
+        {
+            let name = name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(error)?;
+            let has_name = |element: &&ElementInfo| element_name(element) == Some(name);
+            if !has_name(&element)
+                || elements
+                    .iter()
+                    .filter(matches)
+                    .filter(has_name)
+                    .take(2)
+                    .count()
+                    != 1
+            {
+                return Err(error());
+            }
+        }
+        Some(element)
+    } else {
+        find_live_element(&elements, target)
+    };
+    let (vw, vh) = rt.viewport;
 
     let (raw_rect, visible_rect, target_path) = if let Some(el) = matched {
         if el.exiting {
@@ -746,7 +821,9 @@ fn resolve_visible_unoccluded_point<S: 'static>(
             ));
         }
         (el.rect, el.visible, Some(el.path.as_str()))
-    } else if let Some(bounds) = target.bounds {
+    } else if status_header_key(target).is_none()
+        && let Some(bounds) = target.bounds
+    {
         (bounds, bounds, None)
     } else {
         return Err(format!("{} has no visible box to {verb}", target.ref_id));
@@ -873,6 +950,12 @@ fn find_live_element<'a>(
     elements: &'a [ElementInfo],
     target: &LiveTarget,
 ) -> Option<&'a ElementInfo> {
+    if status_header_key(target).is_some() {
+        let mut matches = elements
+            .iter()
+            .filter(|el| !el.exiting && live_key_matches(elements, el, target));
+        return matches.next().filter(|_| matches.next().is_none());
+    }
     if let Some(ref key) = target.key
         && !target.key_ambiguous
         && let Some(found) = elements
@@ -911,6 +994,25 @@ fn find_live_element<'a>(
         }
     }
     best.map(|(el, _)| el)
+}
+
+fn status_header_key(target: &LiveTarget) -> Option<&str> {
+    target
+        .key
+        .as_deref()?
+        .strip_prefix(STATUS_TRIGGER_ID_PREFIX)
+}
+
+fn live_key_matches(elements: &[ElementInfo], element: &ElementInfo, target: &LiveTarget) -> bool {
+    if let Some(header) = status_header_key(target) {
+        return element.key.as_deref() == Some("trigger")
+            && element.path.rsplit_once('/').is_some_and(|(parent, _)| {
+                elements
+                    .iter()
+                    .any(|el| !el.exiting && el.path == parent && el.key.as_deref() == Some(header))
+            });
+    }
+    element.key == target.key
 }
 
 fn describe_picked(picked: &Picked, elements: &[ElementInfo]) -> String {
@@ -993,6 +1095,47 @@ fn collect_popup_items<'a>(menu: &'a PopupMenu, out: &mut Vec<&'a rune::PopupIte
             _ => {}
         }
     }
+}
+
+pub fn missing_option_error<'a>(
+    wanted: &str,
+    target: &str,
+    options: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
+) -> String {
+    const MAX_OPTIONS: usize = 12;
+    const MAX_LABEL_CHARS: usize = 80;
+    let quote = |raw: &str| {
+        let mut chars = raw.char_indices();
+        let bounded = match chars.nth(MAX_LABEL_CHARS - 1) {
+            Some((end, _)) if chars.next().is_some() => format!("{}…", &raw[..end]),
+            _ => raw.to_owned(),
+        };
+        serde_json::Value::from(bounded).to_string()
+    };
+    let mut options = options.into_iter().take(MAX_OPTIONS + 1);
+    let mut available = options
+        .by_ref()
+        .take(MAX_OPTIONS)
+        .map(|(label, value, disabled)| {
+            let label = if label.is_empty() { value } else { label };
+            let mut option = quote(label);
+            if !value.is_empty() && value != label {
+                option.push_str(&format!(" ({})", quote(value)));
+            }
+            if disabled {
+                option.push_str(" [disabled]");
+            }
+            option
+        })
+        .collect::<Vec<_>>();
+    if options.next().is_some() {
+        available.push("…".to_owned());
+    }
+    format!(
+        "No option matching {} in {target}. Available options: {}",
+        quote(wanted),
+        available.join(", ")
+    )
 }
 
 /// Convert raw GPU offscreen pixels (`Rgba8Unorm*`, `Bgra8Unorm*`, `Rgba16Float`, `Rgb10a2Unorm`)
@@ -1127,12 +1270,14 @@ impl PrivateShotDir {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
             let dir = root.join(format!("codenomad-rune-shot-{pid}-{nanos:x}-{seq}"));
-            let mut builder = DirBuilder::new();
+            let builder = DirBuilder::new();
             #[cfg(unix)]
-            {
+            let builder = {
                 use std::os::unix::fs::DirBuilderExt;
+                let mut builder = builder;
                 builder.mode(0o700);
-            }
+                builder
+            };
             match builder.create(&dir) {
                 Ok(()) => {
                     let file = dir.join("frame.png");
@@ -1175,7 +1320,209 @@ pub fn encode_png_bytes(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Color, Cx, El, Env, el};
+    use rune::{Color, Compositor, Cx, El, Env, el};
+
+    #[test]
+    fn a_drag_can_aim_past_the_unzoomed_edge_when_zoomed_out() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                cx.zoom(0.8);
+                rune::row()
+                    .child(el().key("source").size(30.0, 30.0).role("button"))
+                    .child(el().w(180.0))
+                    .child(el().key("destination").size(30.0, 30.0).role("button"))
+            },
+            (200.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let target = |key: &str| LiveTarget {
+            ref_id: key.into(),
+            role: "button".into(),
+            key: Some(key.into()),
+            key_ambiguous: false,
+            disabled: false,
+            bounds: None,
+            in_modal: false,
+        };
+        let action = LivePointerAction::Drag {
+            from: target("source"),
+            to: target("destination"),
+        };
+        assert!(rt.find("destination").unwrap().0 > rt.window_viewport().0);
+        assert!(plan_pointer_steps(&rt, &action, &mut VecDeque::new()).is_ok());
+    }
+
+    #[test]
+    fn click_and_self_drag_cannot_activate_a_window_by_its_caption() {
+        let rt = Runtime::new((), |_, _| el(), (200.0, 100.0), Env::new(true, 1.0));
+        for key in [
+            "rune-caption-minimize",
+            "rune-caption-maximize",
+            "rune-caption-close",
+        ] {
+            let target = LiveTarget {
+                ref_id: "e1".into(),
+                role: "button".into(),
+                key: Some(key.into()),
+                key_ambiguous: false,
+                disabled: false,
+                bounds: None,
+                in_modal: false,
+            };
+            for action in [
+                LivePointerAction::Click {
+                    target: target.clone(),
+                    right_button: false,
+                },
+                LivePointerAction::Drag {
+                    from: target.clone(),
+                    to: target.clone(),
+                },
+            ] {
+                let mut steps = VecDeque::new();
+                assert!(
+                    plan_pointer_steps(&rt, &action, &mut steps)
+                        .unwrap_err()
+                        .contains("native caption")
+                );
+                assert!(steps.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn drag_follows_a_target_that_reflows_and_cancels_if_it_disappears() {
+        #[derive(Default)]
+        struct State {
+            shift: f32,
+            target_visible: bool,
+            anonymous: bool,
+            drop: Option<[f32; 2]>,
+            cancelled: bool,
+        }
+        fn view(state: &State, _: &mut Cx<State>) -> El {
+            let mut root = rune::col()
+                .child(el().key("source").size(50.0, 25.0).role("button").on_drag(
+                    |s: &mut State, drag, _| {
+                        if drag.phase == rune::Phase::Up {
+                            s.cancelled = drag.cancelled();
+                            if !s.cancelled {
+                                s.drop = Some(drag.window_point());
+                            }
+                        }
+                    },
+                ))
+                .child(el().h(state.shift));
+            if state.target_visible {
+                let target = el().label("Destination").size(50.0, 25.0).role("button");
+                root = root.child(if state.anonymous {
+                    target
+                } else {
+                    target.key("target")
+                });
+            }
+            root
+        }
+        let target = |key: &str| LiveTarget {
+            ref_id: key.into(),
+            role: "button".into(),
+            key: Some(key.into()),
+            key_ambiguous: false,
+            disabled: false,
+            bounds: None,
+            in_modal: false,
+        };
+        for (remove, anonymous) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut rt = Runtime::new(
+                State {
+                    shift: 25.0,
+                    target_visible: true,
+                    anonymous,
+                    ..State::default()
+                },
+                view,
+                (400.0, 300.0),
+                Env::new(true, 1.0),
+            );
+            rt.frame(0.0);
+            let (tx, rx) = mpsc::sync_channel(1);
+            let channel = Arc::new(LiveChannel::new());
+            let mut compositor =
+                AutomationCompositor::new(channel.clone(), || false, |_| {}, || {});
+            let mut to = target("target");
+            let destination = |rt: &Runtime<State>| {
+                let rect = rt
+                    .elements()
+                    .into_iter()
+                    .find(|el| el.label.as_deref() == Some("Destination") && !el.exiting)
+                    .unwrap()
+                    .rect;
+                rect
+            };
+            if anonymous {
+                to.key = None;
+                to.bounds = Some(destination(&rt));
+            }
+            channel
+                .install_job(LiveJob::new(
+                    LiveCommand::Pointer(LivePointerAction::Drag {
+                        from: target("source"),
+                        to,
+                    }),
+                    tx,
+                ))
+                .unwrap();
+            let mut wake = |rt: &mut Runtime<State>| {
+                compositor.offscreen_wake(rt, None).unwrap();
+                compositor.offscreen_wake_finished(rt);
+            };
+            wake(&mut rt);
+            if !anonymous || remove {
+                rt.update(|state, tx| {
+                    state.shift += 100.0;
+                    state.target_visible = !remove;
+                    tx.instant();
+                });
+            }
+            while channel.has_live_work() {
+                wake(&mut rt);
+            }
+            let result = rx.try_recv().unwrap();
+            if remove {
+                assert!(result.unwrap_err().contains("no longer in the page"));
+                assert_eq!(rt.state.drop, None);
+                assert!(rt.state.cancelled);
+            } else {
+                assert_eq!(result, Ok(LiveOutcome::Done));
+                let [x, y, w, h] = destination(&rt);
+                assert_eq!(rt.state.drop, Some([x + w / 2.0, y + h / 2.0]));
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_option_error_bounds_count_and_label_and_reports_disabled_options() {
+        let long = "é".repeat(100);
+        let message = missing_option_error(
+            "Missing",
+            "e2",
+            [
+                ("Name", "byName", false),
+                ("Activity", "", true),
+                (&long, "", false),
+            ]
+            .into_iter()
+            .chain(std::iter::repeat(("Remaining", "id", false)).take(30)),
+        );
+        assert!(message.starts_with("No option matching \"Missing\" in e2. Available options: "));
+        assert!(message.contains("\"Name\" (\"byName\"), \"Activity\" [disabled]"));
+        assert!(message.contains(&format!("{}…", "é".repeat(79))));
+        assert!(!message.contains(&long));
+        assert_eq!(message.matches("\"Remaining\"").count(), 9);
+        assert!(message.ends_with(", …"));
+    }
 
     #[test]
     fn pixel_format_conversions_and_png_roundtrip_work() {
@@ -1213,8 +1560,6 @@ mod tests {
     #[test]
     fn live_channel_idle_flags_cancel_and_gpu_release_behave_safely() {
         let channel = LiveChannel::new();
-        assert!(!channel.draws_own());
-        assert!(!channel.animating());
         assert!(!channel.has_live_work());
         // Idle settle is a no-op fast path.
         channel.complete_frame_settled();
@@ -1231,18 +1576,16 @@ mod tests {
             tx,
         );
         let cancel = channel.install_job(job).expect("install");
-        assert!(channel.draws_own());
-        assert!(channel.animating());
+        assert!(channel.has_live_work());
         channel.cancel_job(&cancel);
-        assert!(!channel.draws_own());
-        assert!(!channel.animating());
+        assert!(!channel.has_live_work());
 
         // GPU release fails any pending screenshot and resets flags.
         let (shot_tx, shot_rx) = mpsc::sync_channel(1);
         channel.install_screenshot(shot_tx).expect("install shot");
-        assert!(channel.draws_own());
+        assert!(channel.has_live_work());
         channel.on_gpu_released();
-        assert!(!channel.draws_own());
+        assert!(!channel.has_live_work());
         assert!(shot_rx.try_recv().expect("error reply").is_err());
 
         // Abort wakes pending jobs cleanly.
@@ -1263,29 +1606,6 @@ mod tests {
             job_rx.try_recv().expect("abort reply"),
             Err("window closed".to_owned())
         );
-
-        // `complete_screenshot_readback` drains an armed screenshot independently of settled
-        // pointer jobs so screenshots never wait behind accessibility tree serialization.
-        let (readback_tx, readback_rx) = mpsc::sync_channel(1);
-        {
-            let mut guard = channel.slot.lock().unwrap();
-            guard.armed_readback = Some(ArmedReadback {
-                width: 1,
-                height: 1,
-                format_debug: "Rgba8Unorm".into(),
-                read_pixels: Box::new(|| vec![0x11, 0x22, 0x33, 0xff]),
-                reply: readback_tx,
-            });
-            channel.screenshot_pending.store(true, Ordering::Release);
-            channel.settled_pending.store(true, Ordering::Release);
-        }
-        channel.complete_screenshot_readback();
-        assert!(!channel.has_live_work());
-        let png = readback_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("screenshot channel")
-            .expect("valid png");
-        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
 
     #[test]
@@ -1364,27 +1684,31 @@ mod tests {
             popup_picked: bool,
         }
         fn view(_s: &DragPopupState, _cx: &mut Cx<DragPopupState>) -> El {
-            el().key("drag")
-                .size(100.0, 40.0)
-                .role("button")
-                .label("Draggable")
-                .fill(Color {
-                    r: 0.2,
-                    g: 0.3,
-                    b: 0.5,
-                    a: 1.0,
-                })
-                .on_drag(|s: &mut DragPopupState, d: &mut Drag, _| {
-                    if d.phase == Phase::Up && d.cancelled() {
-                        s.drag_cancelled = true;
-                    }
-                })
-                .on_press_tx(|_s: &mut DragPopupState, tx: &mut Tx| {
-                    let menu = PopupMenu::new().item(PopupItem::new("a", "Alpha"));
-                    tx.popup_menu(menu, "drag", |st: &mut DragPopupState, _, _| {
-                        st.popup_picked = true;
-                    });
-                })
+            rune::row()
+                .child(
+                    el().key("drag")
+                        .size(100.0, 40.0)
+                        .role("button")
+                        .label("Draggable")
+                        .fill(Color {
+                            r: 0.2,
+                            g: 0.3,
+                            b: 0.5,
+                            a: 1.0,
+                        })
+                        .on_drag(|s: &mut DragPopupState, d: &mut Drag, _| {
+                            if d.phase == Phase::Up && d.cancelled() {
+                                s.drag_cancelled = true;
+                            }
+                        })
+                        .on_press_tx(|_s: &mut DragPopupState, tx: &mut Tx| {
+                            let menu = PopupMenu::new().item(PopupItem::new("a", "Alpha"));
+                            tx.popup_menu(menu, "drag", |st: &mut DragPopupState, _, _| {
+                                st.popup_picked = true;
+                            });
+                        }),
+                )
+                .child(el().key("drop").size(80.0, 40.0).role("region"))
         }
 
         let mut rt = Runtime::new(
@@ -1407,7 +1731,7 @@ mod tests {
         let to = LiveTarget {
             ref_id: "e2".into(),
             role: "region".into(),
-            key: None,
+            key: Some("drop".into()),
             key_ambiguous: false,
             disabled: false,
             bounds: Some([150.0, 0.0, 80.0, 40.0]),

@@ -692,7 +692,7 @@ async fn http_read_core(
                 let root_live = if let HttpSnapshot::Git(cat) = &candidate.snapshot {
                     let cat = Arc::clone(cat);
                     let opened = w.path.clone();
-                    tokio::task::spawn_blocking(move || cat.root_live_for(&opened)).await.unwrap_or(false)
+                    super::inventory_read(move || cat.root_live_for(&opened)).await.unwrap_or(false)
                 } else {
                     true
                 };

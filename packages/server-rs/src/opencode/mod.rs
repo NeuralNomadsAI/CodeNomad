@@ -714,7 +714,66 @@ pub async fn session_record_with_timeout_at(
     if !valid_id(id) {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    session_record_segment_at(app, endpoint, id, timeout, true, 2 * 1024 * 1024, false).await
+    session_record_segment_at(&app.native, endpoint, id, timeout, true, 2 * 1024 * 1024, false, upstream_error).await
+}
+
+/// Desktop discovery treats an absent, replaced or temporarily unreachable daemon as a miss.
+/// A probe must not publish a server fault for an HTTP error it never returns to the caller.
+pub(crate) async fn probe_session_record(native: &Native, id: &str) -> Option<Value> {
+    if !valid_id(id) {
+        return None;
+    }
+    let endpoint = native.endpoint()?;
+    fn unavailable() -> Error {
+        (Status::SERVICE_UNAVAILABLE, Json(Value::Null))
+    }
+    let record = session_record_segment_at(
+        native,
+        &endpoint,
+        id,
+        Duration::from_secs(4),
+        true,
+        2 * 1024 * 1024,
+        false,
+        unavailable,
+    );
+    tokio::select! {
+        biased;
+        _ = native.wait_retired(&endpoint) => None,
+        result = record => result.ok().filter(|_| native.current(&endpoint)),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn desktop_session_probe_recovers_after_absent_and_unavailable_endpoints() {
+    let native = Native::test_connection("127.0.0.1:1".parse().unwrap());
+    *native.inner.endpoint.write().unwrap() = None;
+    assert!(probe_session_record(&native, "ses_relaunch").await.is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    native.replace_test_endpoint(listener.local_addr().unwrap());
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let upstream = {
+        let attempts = attempts.clone();
+        Router::new().route(
+            "/api/session/ses_relaunch",
+            get(move || {
+                let first = attempts.fetch_add(1, Ordering::Relaxed) == 0;
+                async move {
+                    if first {
+                        return (Status::SERVICE_UNAVAILABLE, Json(Value::Null));
+                    }
+                    (Status::OK, Json(json!({"data":{"id":"ses_relaunch","location":{"directory":"fixture"}}})))
+                }
+            }),
+        )
+    };
+    let server = tokio::spawn(async { axum::serve(listener, upstream).await.unwrap() });
+    assert!(probe_session_record(&native, "ses_relaunch").await.is_none());
+    assert_eq!(probe_session_record(&native, "ses_relaunch").await.unwrap()["location"]["directory"], "fixture");
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    server.abort();
 }
 
 /// Variant for opaque session IDs (`navigation-contract.ts` / `session-media-contract.ts`)
@@ -734,7 +793,7 @@ pub async fn session_record_opaque_at(
     {
         return Err(error(Status::BAD_REQUEST, "Invalid session ID"));
     }
-    session_record_segment_at(app, endpoint, id, timeout, strict_id, max_bytes, true).await
+    session_record_segment_at(&app.native, endpoint, id, timeout, strict_id, max_bytes, true, upstream_error).await
 }
 
 /// Variant for `GET /api/session/:id/message` admission checks: accepts opaque session IDs with
@@ -755,34 +814,31 @@ pub async fn session_record_media_raw_at(app: &App, endpoint: &Endpoint, id: &st
     session_record_opaque_at(app, endpoint, id, Duration::from_secs(30), false, 16 * 1024 * 1024).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn session_record_segment_at(
-    app: &App,
+    native: &Native,
     endpoint: &Endpoint,
     id: &str,
     timeout: Duration,
     strict_id: bool,
     max_bytes: usize,
     compact: bool,
+    upstream_error: fn() -> Error,
 ) -> Result<Value, Error> {
     let mut url = endpoint.url.clone();
     url.path_segments_mut().map_err(|_| upstream_error())?.clear().extend(["api", "session", id]);
-    let response = app
-        .native
-        .client
-        .get(url)
-        .basic_auth("opencode", Some(&endpoint.password))
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| {
-            bench::route_trace(format_args!(
-                "session-record send-failed timeout={} connect={} chain={:?}",
-                e.is_timeout(),
-                e.is_connect(),
-                std::error::Error::source(&e)
-            ));
-            upstream_error()
-        })?;
+    let response =
+        native.client.get(url).basic_auth("opencode", Some(&endpoint.password)).timeout(timeout).send().await.map_err(
+            |e| {
+                bench::route_trace(format_args!(
+                    "session-record send-failed timeout={} connect={} chain={:?}",
+                    e.is_timeout(),
+                    e.is_connect(),
+                    std::error::Error::source(&e)
+                ));
+                upstream_error()
+            },
+        )?;
     if !response.status().is_success() {
         bench::route_trace(format_args!("session-record native-status {}", response.status().as_u16()));
     }

@@ -459,7 +459,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         && crate::platform::titlebar::available()
     {
         if !tx.key_repeat() {
-            tx.toggle_full_screen();
+            crate::platform::titlebar::toggle_full_screen(tx);
         }
         return true;
     }

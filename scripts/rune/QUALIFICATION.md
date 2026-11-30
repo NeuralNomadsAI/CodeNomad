@@ -15,6 +15,8 @@ Le scénario `headless-interaction.json` utilise la scène synthétique de 10 00
 
 Le lanceur retire les variables `RUNE_*` héritées et impose la scène synthétique ; les essais utilisent `trial-rune-headless`. Les interactions restent internes au runtime, y compris le collage simulé. Le script reçoit un chemin absolu de binaire compilé et effectue uniquement des lancements avec `--tree` et `--snap`.
 
+Sous Windows, `cargo run --locked -p codenomad-rune-app --features test-support --example automation-hidden` crée une fenêtre native cachée, la rend iconique sans l’afficher et vérifie son inspection, un clic, le refus d’un menu système et les pixels du PNG avec zéro image présentée et sans activation.
+
 La CI restaure les téléchargements Cargo vérifiés par l'action partagée, puis reconstruit ses artefacts. Elle compile aussi `packages/server-rs` et exerce `launcher-fixture.mjs --workspace-claims`, `launcher-fixture.mjs --restore-state`, `launcher-fixture.mjs --files-state` et `recovery-fixture.mjs` sur les trois systèmes. Ces essais relient le vrai client et le vrai serveur Rust à un OpenCode simulé isolé ; les preuves JSON des profils possédés sont jointes aux artefacts du job.
 
 Le mode `--files-state` ouvre un projet privé et sa session synthétique existante. Des ACK JSON synchronisent les créations, renommages et suppressions du runner avec les observations du contrôleur via les watches et le SSE réels. Repli, masquage et retour d'onglet vérifient la rétention de sélection et d'expansion ; le scénario exige zéro prompt, zéro session native créée et la libération des records. Il qualifie le modèle et ses hooks, avec un parcours d'ouverture réel ; la vue Files, les requêtes masquées et l'annulation de corps HTTP ont leurs essais séparés.

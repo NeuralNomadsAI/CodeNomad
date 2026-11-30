@@ -79,6 +79,11 @@ pub(crate) fn open_info(s: &mut State) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot activate the separate Preferences window",
+    ) {
+        return;
+    }
     let host = &s.settings;
     if let Some((window, token, request)) = &host.window
         && Rc::strong_count(token) > 1
@@ -174,6 +179,11 @@ pub(crate) fn close_request(
             || request.config_reopen.borrow().is_some()
             || request.palette_reopen.borrow().is_some();
         if (alive && request.guard_close.get()) || has_reopen {
+            if rune_theme_codenomad::automation::refuse_native_activation(
+                "Close requires a decision in the separate Preferences window",
+            ) {
+                return rune_theme_codenomad::shell::CloseResponse::Defer;
+            }
             request.close_main_after.set(true);
             request.requested.set(true);
             if alive {

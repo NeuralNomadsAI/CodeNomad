@@ -161,10 +161,17 @@ fn run_wait(
     // Flush any already-queued UI turn before judging the current frame so `wait` after `press`
     // or `type` observes the post-action UI rather than a pre-action frame.
     let barrier_deadline = expires.min(Instant::now() + Duration::from_millis(200));
+    let start_gen = bridge.frame_generation();
     let barrier_gen = bridge.sync_ui_turn(barrier_deadline, cancelled);
 
     let mut checked_once = false;
-    let mut observed_gen = barrier_gen.unwrap_or(0);
+    let mut observed_gen = barrier_gen.unwrap_or_else(|| {
+        if bridge.dispatcher().is_some() {
+            start_gen
+        } else {
+            0
+        }
+    });
 
     loop {
         if cancelled() || Instant::now() >= expires {
@@ -198,8 +205,11 @@ fn run_wait(
                 }
                 break;
             }
-            Err(SnapshotRequestError::NoFrame | SnapshotRequestError::Stale) => {
+            Err(err @ (SnapshotRequestError::NoFrame | SnapshotRequestError::Stale)) => {
                 if Instant::now() >= wait_deadline {
+                    if !checked_once {
+                        return snapshot_error(err);
+                    }
                     break;
                 }
             }
@@ -640,9 +650,12 @@ fn run_select(
         let matched = find_matching_option(&options, wanted);
         let Some(option) = matched else {
             dismiss_if_opened(opened_by_us);
-            return action_error(&format!(
-                "No option matching {} in {ref_id}",
-                Value::from(wanted.as_str())
+            return action_error(&rune_theme_codenomad::automation::missing_option_error(
+                wanted,
+                ref_id,
+                options
+                    .iter()
+                    .map(|option| (option.name.as_str(), option.value.as_str(), option.disabled)),
             ));
         };
         if option.disabled {
@@ -774,7 +787,14 @@ fn focus_ref(
         return Err(action_error("Target element is disabled"));
     }
 
-    let Some(key) = target.key.clone().filter(|_| !target.key_ambiguous) else {
+    let status_header = target
+        .identity
+        .strip_prefix(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX);
+    // Rune focuses a group's first focusable descendant. Use the uniquely keyed header
+    // for a Status trigger rather than activating its accordion with a pointer click.
+    let focus_key =
+        status_header.or_else(|| target.key.as_deref().filter(|_| !target.key_ambiguous));
+    let Some(focus_key) = focus_key else {
         // Element is unkeyed or shares a duplicate key: focus via a real left-click at its
         // visible unoccluded centre through the live Rune driver.
         return bridge
@@ -802,7 +822,8 @@ fn focus_ref(
     };
 
     let _demand = bridge.hold_inspect_demand();
-    let focus_key = key.clone();
+    let confirmed_key = status_header.map_or(focus_key, |_| target.identity.as_str());
+    let focus_key = focus_key.to_owned();
     let _ = bridge.dispatch_tx(
         move |_s, tx| {
             tx.focus(focus_key, ring);
@@ -818,7 +839,7 @@ fn focus_ref(
     let settle_deadline = (Instant::now() + FOCUS_SETTLE_TIMEOUT).min(expires);
     loop {
         let (cur_gen, cur_focus, stale) = bridge.frame_focus_snapshot();
-        if !stale && cur_focus.as_deref() == Some(key.as_str()) {
+        if !stale && cur_focus.as_deref() == Some(confirmed_key) {
             return Ok(());
         }
         let remaining = settle_deadline.saturating_duration_since(Instant::now());
@@ -830,7 +851,7 @@ fn focus_ref(
         }
     }
     let (_, cur_focus, stale) = bridge.frame_focus_snapshot();
-    if !stale && cur_focus.as_deref() == Some(key.as_str()) {
+    if !stale && cur_focus.as_deref() == Some(confirmed_key) {
         return Ok(());
     }
     Err(action_error("Target element did not accept keyboard focus"))
@@ -843,6 +864,13 @@ fn send_keys(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), Value> {
     let _demand = bridge.hold_inspect_demand();
+    if bridge
+        .live_driver()
+        .inject_keys(&events, expires, cancelled)
+        .map_err(|message| action_error(&message))?
+    {
+        return Ok(());
+    }
     let gen_at_apply = bridge.dispatch_tx(
         move |_s, tx| {
             for event in events {
@@ -869,10 +897,10 @@ pub(super) fn snapshot_error(err: SnapshotRequestError) -> Value {
             target_error("CodeNomad window is unavailable; inspect again")
         }
         SnapshotRequestError::Expired => action_error("Native request expired before execution"),
-        SnapshotRequestError::NoFrame => action_error("CodeNomad window has not drawn a frame yet"),
-        SnapshotRequestError::Stale => action_error(
-            "CodeNomad window accessibility tree is stale (window may be covered or minimised); inspect again after the window updates",
-        ),
+        SnapshotRequestError::NoFrame => action_error("CodeNomad window layout is unavailable"),
+        SnapshotRequestError::Stale => {
+            action_error("CodeNomad window accessibility tree is stale; inspect again")
+        }
     }
 }
 
