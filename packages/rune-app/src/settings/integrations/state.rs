@@ -1,4 +1,4 @@
-use super::{format_template, host_action_key};
+use super::{Install, InstallReply, ScopeChoices, format_template};
 use crate::{
     backend::Backend,
     platform,
@@ -9,7 +9,7 @@ use codenomad_client::{
     Receiver, Sender, bounded,
     settings::integrations::{
         self as api, AttachOutcome, BindingState, DetachOutcome, HostOffer, HostState,
-        InstallOutcome, IntegrationError, IntegrationFamily, IntegrationScope, IntegrationView,
+        IntegrationError, IntegrationFamily, IntegrationScope, IntegrationView,
         IntegrationsSnapshot, RuntimeState,
     },
 };
@@ -36,26 +36,11 @@ pub(super) struct Notice {
     pub error: bool,
 }
 
-pub(super) enum PendingConfirm {
-    CatalogInstall {
-        id: String,
-        display_name: String,
-        scope: IntegrationScope,
-        authority: u64,
-        epoch: u64,
-        directory: String,
-    },
-    HostInstall {
-        id: String,
-        display_name: String,
-        app_name: String,
-        version: String,
-        action_key: &'static str,
-        signature: Box<IntegrationView>,
-        authority: u64,
-        epoch: u64,
-        directory: String,
-    },
+pub(super) struct PendingConfirm {
+    pub(super) install: Install,
+    authority: u64,
+    epoch: u64,
+    directory: String,
 }
 
 pub(super) struct OfferChooser {
@@ -120,8 +105,7 @@ fn same_mutation_server(a: &Backend, b: &Backend) -> bool {
 }
 
 enum MutationReply {
-    CatalogInstall(Result<(), IntegrationError>),
-    HostInstall(Result<InstallOutcome, IntegrationError>),
+    Install(InstallReply),
     Attach(Result<AttachOutcome, IntegrationError>),
     Detach(Result<DetachOutcome, IntegrationError>),
 }
@@ -159,7 +143,8 @@ pub(in crate::settings) struct Panel {
     pub(super) confirm: Option<PendingConfirm>,
     mutation: Option<MutationFlight>,
     pub(super) notice: Option<Notice>,
-    scopes: BTreeMap<String, IntegrationScope>,
+    pub(super) scopes: ScopeChoices,
+    pub(super) open_picker: Option<String>,
     pub(super) open_info: Option<String>,
     pub(super) docs_link: ExternalLink,
 }
@@ -190,13 +175,7 @@ impl Panel {
     }
 
     pub(super) fn selected_scope(&self, entry: &IntegrationView) -> IntegrationScope {
-        if entry.family == IntegrationFamily::Native {
-            return IntegrationScope::Global;
-        }
-        self.scopes
-            .get(&entry.id)
-            .copied()
-            .unwrap_or(IntegrationScope::Global)
+        self.scopes.get(entry, true)
     }
 
     pub(super) fn set_scope(&mut self, id: &str, scope: IntegrationScope) {
@@ -205,7 +184,7 @@ impl Panel {
         {
             return;
         }
-        self.scopes.insert(id.to_owned(), scope);
+        self.scopes.set(id, scope);
     }
 
     pub(super) fn toggle_info(&mut self, id: &str) {
@@ -264,53 +243,31 @@ impl Panel {
     }
 
     pub(super) fn request_catalog_install(&mut self, id: &str) {
-        if !self.fresh() || self.busy() || self.confirm.is_some() {
-            return;
+        if let Some(install) = self
+            .entry(id)
+            .and_then(|entry| Install::catalog(entry, self.selected_scope(entry)))
+        {
+            self.request_install(install);
         }
-        let Some(directory) = self.directory.clone() else {
-            return;
-        };
-        let Some(entry) = self.entry(id).filter(|e| e.installable()).cloned() else {
-            return;
-        };
-        let scope = self.selected_scope(&entry);
-        self.chooser = None;
-        self.notice = None;
-        self.confirm = Some(PendingConfirm::CatalogInstall {
-            id: entry.id,
-            display_name: entry.display_name,
-            scope,
-            authority: self.authority,
-            epoch: self.epoch,
-            directory,
-        });
     }
 
     pub(super) fn request_host_install(&mut self, id: &str) {
+        if let Some(install) = self.entry(id).and_then(Install::host) {
+            self.request_install(install);
+        }
+    }
+
+    fn request_install(&mut self, install: Install) {
         if !self.fresh() || self.busy() || self.confirm.is_some() {
             return;
         }
         let Some(directory) = self.directory.clone() else {
             return;
         };
-        let Some(entry) = self.entry(id).cloned() else {
-            return;
-        };
-        let Some(action_key) = host_action_key(&entry) else {
-            return;
-        };
-        let Some(version) = entry.status.as_ref().map(|s| s.version.clone()) else {
-            return;
-        };
         self.chooser = None;
         self.notice = None;
-        self.confirm = Some(PendingConfirm::HostInstall {
-            id: entry.id.clone(),
-            display_name: entry.display_name.clone(),
-            app_name: entry.app.name.clone(),
-            version,
-            action_key,
-            signature: Box::new(entry),
+        self.confirm = Some(PendingConfirm {
+            install,
             authority: self.authority,
             epoch: self.epoch,
             directory,
@@ -333,71 +290,31 @@ impl Panel {
         else {
             return;
         };
-        let mutation_scope = (backend.base.clone(), workspace.clone());
-        match pending {
-            PendingConfirm::CatalogInstall {
-                id,
-                scope,
-                authority,
-                epoch,
-                directory,
-                ..
-            } => {
-                if authority != self.authority
-                    || epoch != self.epoch
-                    || self.directory.as_deref() != Some(directory.as_str())
-                    || !self.entry(&id).is_some_and(IntegrationView::installable)
-                {
-                    return;
-                }
-                let (out, rx) = bounded(1);
-                self.mutation = Some(MutationFlight {
-                    rx,
-                    scope: mutation_scope,
-                    backend: backend.clone(),
-                });
-                platform::spawn(async move {
-                    let result =
-                        api::install_catalog(&backend, &workspace, &directory, &id, scope).await;
-                    if out
-                        .send(MutationReply::CatalogInstall(result))
-                        .await
-                        .is_ok()
-                    {
-                        wake();
-                    }
-                });
-            }
-            PendingConfirm::HostInstall {
-                id,
-                signature,
-                authority,
-                epoch,
-                directory,
-                ..
-            } => {
-                if authority != self.authority
-                    || epoch != self.epoch
-                    || self.directory.as_deref() != Some(directory.as_str())
-                    || self.entry(&id) != Some(signature.as_ref())
-                    || host_action_key(&signature).is_none()
-                {
-                    return;
-                }
-                let (out, rx) = bounded(1);
-                self.mutation = Some(MutationFlight {
-                    rx,
-                    scope: mutation_scope,
-                    backend: backend.clone(),
-                });
-                platform::spawn(async move {
-                    let result = api::install_host(&backend, &workspace, &directory, &id).await;
-                    if out.send(MutationReply::HostInstall(result)).await.is_ok() {
-                        wake();
-                    }
-                });
-            }
+        let LoadState::Ready(snapshot) = &self.load else {
+            return;
+        };
+        if pending.authority != self.authority
+            || pending.epoch != self.epoch
+            || self.directory.as_deref() != Some(pending.directory.as_str())
+            || !pending.install.applies(&snapshot.integrations, true)
+        {
+            return;
         }
+        let (out, rx) = bounded(1);
+        self.mutation = Some(MutationFlight {
+            rx,
+            scope: (backend.base.clone(), workspace.clone()),
+            backend: backend.clone(),
+        });
+        platform::spawn(async move {
+            let result = pending
+                .install
+                .send(&backend, &workspace, &pending.directory)
+                .await;
+            if out.send(MutationReply::Install(result)).await.is_ok() {
+                wake();
+            }
+        });
     }
 
     pub(super) fn request_attach(&mut self, id: &str, expected_offer: Option<String>) {
@@ -800,24 +717,12 @@ impl Panel {
     }
 
     fn reconcile_intents(&mut self, snapshot: &IntegrationsSnapshot) {
-        if let Some(pending) = &self.confirm {
-            let valid = match pending {
-                PendingConfirm::CatalogInstall { id, .. } => snapshot
-                    .integrations
-                    .iter()
-                    .find(|item| item.id == *id)
-                    .is_some_and(IntegrationView::installable),
-                PendingConfirm::HostInstall { id, signature, .. } => snapshot
-                    .integrations
-                    .iter()
-                    .find(|item| item.id == *id)
-                    .is_some_and(|item| {
-                        item == signature.as_ref() && host_action_key(item).is_some()
-                    }),
-            };
-            if !valid {
-                self.confirm = None;
-            }
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|pending| !pending.install.applies(&snapshot.integrations, true))
+        {
+            self.confirm = None;
         }
     }
 
@@ -1095,62 +1000,15 @@ impl Panel {
         };
         self.mutation = None;
         match reply {
-            MutationReply::CatalogInstall(Ok(())) => {
-                self.notice = Some(Notice {
-                    text: t("integrations.message.installRequested").to_owned(),
-                    error: false,
-                });
-                self.reconcile_after_mutation();
-            }
-            MutationReply::CatalogInstall(Err(IntegrationError::RouteUnsupported)) => {
-                self.mark_unsupported();
-            }
-            MutationReply::CatalogInstall(Err(IntegrationError::Code(code)))
-                if code == "global-only" =>
-            {
-                self.notice = Some(Notice {
-                    text: t("integrations.section.scopeGlobalOnly").to_owned(),
-                    error: true,
-                });
-                self.reconcile_after_mutation();
-            }
-            MutationReply::CatalogInstall(Err(_)) => {
-                self.notice = Some(Notice {
-                    text: t("integrations.install.error").to_owned(),
-                    error: true,
-                });
-                self.reconcile_after_mutation();
-            }
-            MutationReply::HostInstall(Ok(outcome)) => {
-                let (key, error) = match outcome {
-                    InstallOutcome::Installed => ("integrations.installHost.installed", false),
-                    InstallOutcome::Updated => ("integrations.installHost.updated", false),
-                    InstallOutcome::Unchanged => ("integrations.installHost.unchanged", false),
-                    InstallOutcome::Refused => ("integrations.installHost.refused", true),
-                    InstallOutcome::Failed => ("integrations.installHost.failed", true),
-                };
+            MutationReply::Install(
+                InstallReply::Catalog(Err(IntegrationError::RouteUnsupported))
+                | InstallReply::Host(Err(IntegrationError::RouteUnsupported)),
+            ) => self.mark_unsupported(),
+            MutationReply::Install(reply) => {
+                let (key, error) = reply.notice();
                 self.notice = Some(Notice {
                     text: t(key).to_owned(),
                     error,
-                });
-                self.reconcile_after_mutation();
-            }
-            MutationReply::HostInstall(Err(IntegrationError::RouteUnsupported)) => {
-                self.mark_unsupported();
-            }
-            MutationReply::HostInstall(Err(IntegrationError::Code(code)))
-                if code == "unsupported" =>
-            {
-                self.notice = Some(Notice {
-                    text: t("integrations.installHost.unsupported").to_owned(),
-                    error: true,
-                });
-                self.reconcile_after_mutation();
-            }
-            MutationReply::HostInstall(Err(_)) => {
-                self.notice = Some(Notice {
-                    text: t("integrations.installHost.error").to_owned(),
-                    error: true,
                 });
                 self.reconcile_after_mutation();
             }

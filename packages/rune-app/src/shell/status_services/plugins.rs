@@ -1,8 +1,13 @@
 //! Right-panel Status: Plugins controls, source add/remove, and package actions state.
+mod integration_actions;
+pub(super) use integration_actions::{ADD_TRIGGER, CATALOG_CLOSE, CONFIRM_CANCEL};
+
 use super::barrier::{self, Kind};
 use crate::{backend::Backend, platform, strings::t};
 use codenomad_client::{
-    Receiver, Sender, bounded,
+    Receiver, Sender,
+    backend::HistoryFence,
+    bounded,
     plugins::{
         self, ActionError, ActivationControl, ActivationResult, ConfigScope, RemovalTarget, Scope,
         Snapshot,
@@ -11,6 +16,7 @@ use codenomad_client::{
         self, ConfiguredSourceRef, IntegrationScope, IntegrationView, IntegrationsSnapshot,
     },
 };
+use integration_actions::IntegrationActions;
 use rune::TextEdit;
 use std::collections::{HashMap, HashSet};
 
@@ -25,7 +31,13 @@ enum ReadOutcome {
     Failed,
 }
 
-type ReadFlight = (Sender<()>, Receiver<ReadOutcome>, u64, HashMap<String, u64>);
+type ReadFlight = (
+    Sender<()>,
+    Receiver<ReadOutcome>,
+    u64,
+    HashMap<String, u64>,
+    HistoryFence,
+);
 
 #[derive(Clone, Debug)]
 pub(super) struct ConfirmRemove {
@@ -97,6 +109,7 @@ pub(crate) struct PluginsPanel {
     unconfirmed_packages: HashSet<String>,
     pub(super) runtime_unconfirmed: HashSet<String>,
     read: Option<ReadFlight>,
+    controls_placement: Option<HistoryFence>,
     pending_activation: Option<PendingActivation>,
     pending_add: Option<PendingAdd>,
     pending_remove: Option<PendingRemove>,
@@ -113,7 +126,9 @@ pub(crate) struct PluginsPanel {
     pub(super) add_info_open: bool,
     pub(super) open_info_key: Option<String>,
     pub(super) open_overflow_key: Option<String>,
+    pub(super) integration_actions: IntegrationActions,
     pub(super) integrations: Option<IntegrationsSnapshot>,
+    pub(super) integrations_failed: bool,
     integrations_dirty: bool,
     integrations_opened: bool,
     integrations_handoff: bool,
@@ -148,6 +163,7 @@ impl Default for PluginsPanel {
             unconfirmed_packages: HashSet::new(),
             runtime_unconfirmed: HashSet::new(),
             read: None,
+            controls_placement: None,
             pending_activation: None,
             pending_add: None,
             pending_remove: None,
@@ -164,7 +180,9 @@ impl Default for PluginsPanel {
             add_info_open: false,
             open_info_key: None,
             open_overflow_key: None,
+            integration_actions: IntegrationActions::default(),
             integrations: None,
+            integrations_failed: false,
             integrations_dirty: true,
             integrations_opened: false,
             integrations_handoff: false,
@@ -182,6 +200,7 @@ impl PluginsPanel {
     fn revoke_consent(&mut self) {
         self.consent_epoch = self.consent_epoch.wrapping_add(1);
         self.confirm_remove = None;
+        self.integration_actions.revoke();
     }
 
     pub(super) fn switch_session(&mut self, backend: &Backend) {
@@ -198,6 +217,7 @@ impl PluginsPanel {
                 self.pause_integrations_read();
                 self.integrations_handoff = true;
                 self.integrations_dirty = true;
+                self.integration_actions.close();
             }
             self.backend = Some(backend.clone());
             self.revoke_consent();
@@ -315,6 +335,7 @@ impl PluginsPanel {
         self.add_info_open = false;
         self.open_info_key = None;
         self.open_overflow_key = None;
+        self.integration_actions.close_after_move();
         self.runtime_unconfirmed.clear();
         self.revoke_consent();
         if let Some(backend) = &mut self.backend {
@@ -336,14 +357,25 @@ impl PluginsPanel {
     }
 
     pub(super) fn invalidate_integrations(&mut self, directory: Option<&str>) {
-        self.integrations_dirty |= directory.is_none_or(|directory| {
+        if directory.is_none_or(|directory| {
             self.snapshot
                 .as_ref()
                 .is_none_or(|snapshot| plugins::location_matches(&snapshot.directory, directory))
-        });
+        }) {
+            self.integrations_dirty = true;
+            self.integration_actions.revoke();
+        }
     }
 
     pub(super) fn integration_catalog_changed(&mut self, fetched_at: &str) {
+        if self
+            .integrations
+            .as_ref()
+            .and_then(|snap| snap.fetched_at.as_deref())
+            != Some(fetched_at)
+        {
+            self.integration_actions.revoke();
+        }
         self.integrations_catalog_stamp = Some(fetched_at.to_owned());
     }
 
@@ -363,6 +395,7 @@ impl PluginsPanel {
                 self.add_info_open = false;
                 self.open_info_key = None;
                 self.open_overflow_key = None;
+                self.integration_actions.close();
                 self.revoke_consent();
             }
         }
@@ -379,6 +412,7 @@ impl PluginsPanel {
         } else {
             self.read = None;
             self.pause_integrations_read();
+            self.integration_actions.close();
             self.revoke_consent();
         }
     }
@@ -395,7 +429,12 @@ impl PluginsPanel {
         let Some(key) = self.open_overflow_key.take() else {
             return false;
         };
-        tx.return_focus(format!("plugin-actions-{key}"), tx.focus_visible());
+        let trigger = if key == "add" {
+            "plugins-add-toggle".to_owned()
+        } else {
+            format!("plugin-actions-{key}")
+        };
+        tx.return_focus(trigger, tx.focus_visible());
         true
     }
 
@@ -463,7 +502,7 @@ impl PluginsPanel {
         trigger_key: String,
         tx: &mut rune::Tx,
     ) {
-        if self.mutations_locked() {
+        if self.mutations_locked() || self.integration_actions.confirm_open() {
             return;
         }
         self.add_open = false;
@@ -764,7 +803,7 @@ impl PluginsPanel {
         tx: &mut rune::Tx,
     ) -> bool {
         self.clock = now;
-        let mut changed = false;
+        let mut changed = self.poll_integration_actions(wake, tx);
 
         if let Some(confirm) = &mut self.confirm_remove {
             let elapsed = now - confirm.opened_at;
@@ -828,7 +867,7 @@ impl PluginsPanel {
                 let in_flight_covers = self
                     .read
                     .as_ref()
-                    .is_some_and(|(_, _, read_gen, _)| *read_gen == obs.settled_id);
+                    .is_some_and(|(_, _, read_gen, _, _)| *read_gen == obs.settled_id);
                 let already_failed = self.failed && self.attempted_settled_id == obs.settled_id;
                 if foreign_settled {
                     if self.pending_activation.is_none()
@@ -859,9 +898,10 @@ impl PluginsPanel {
                         .get(target)
                         .copied()
                         .unwrap_or(0);
-                    let in_flight_covers = self.read.as_ref().is_some_and(|(_, _, _, pkg_gens)| {
-                        pkg_gens.get(target).copied().unwrap_or(0) == obs.settled_id
-                    });
+                    let in_flight_covers =
+                        self.read.as_ref().is_some_and(|(_, _, _, pkg_gens, _)| {
+                            pkg_gens.get(target).copied().unwrap_or(0) == obs.settled_id
+                        });
                     let already_failed = self.failed
                         && self
                             .attempted_package_generations
@@ -882,13 +922,15 @@ impl PluginsPanel {
             }
         }
 
-        if let Some((_, rx, _, _)) = &self.read {
+        if let Some((_, rx, _, _, placement)) = &self.read {
             match rx.try_recv() {
                 Ok(outcome) => {
+                    let placement = placement.clone();
                     self.read = None;
                     if !self.dirty && !self.write_active {
                         match outcome {
                             ReadOutcome::Snapshot(snap, read_gen, pkg_gens) => {
+                                self.controls_placement = Some(placement);
                                 let snap = *snap;
                                 if self.unconfirmed_revision_scope.is_some_and(|scope| {
                                     snap.targets
@@ -971,7 +1013,11 @@ impl PluginsPanel {
                                 }
                                 self.integrations_dirty |=
                                     self.snapshot.as_ref().is_some_and(|old| old != &snap);
+                                let controls_available = snap.controls_available;
                                 self.snapshot = Some(snap);
+                                if moved || !controls_available {
+                                    self.close_catalog(tx);
+                                }
                                 self.unsupported = false;
                                 self.failed = false;
                                 if !active && live_gen == read_gen {
@@ -991,7 +1037,9 @@ impl PluginsPanel {
                             ReadOutcome::Unsupported => {
                                 self.unconfirmed_revision_scope = None;
                                 self.snapshot = None;
+                                self.controls_placement = None;
                                 self.open_overflow_key = None;
+                                self.close_catalog(tx);
                                 self.unsupported = true;
                                 self.failed = false;
                                 self.write_unconfirmed = false;
@@ -1032,7 +1080,8 @@ impl PluginsPanel {
             self.attempted_settled_id = read_gen;
             self.attempted_package_generations = pkg_gens.clone();
             self.dirty = false;
-            self.read = Some((cancel, rx, read_gen, pkg_gens.clone()));
+            let placement = backend.history_fence();
+            self.read = Some((cancel, rx, read_gen, pkg_gens.clone(), placement));
             let (reads, wake) = (reads.clone(), wake.clone());
             platform::spawn(async move {
                 let Some(_slot) = reads.background(&cancelled).await else {
@@ -1070,6 +1119,7 @@ impl PluginsPanel {
             if self.write_active || self.write_unconfirmed {
                 self.integrations_dirty = true;
             } else if !self.integrations_dirty {
+                self.integrations_failed = outcome.is_none();
                 self.integrations_loaded_at = outcome.as_ref().map(|_| now);
                 if let Some(snap) = outcome {
                     self.integrations = Some(snap);

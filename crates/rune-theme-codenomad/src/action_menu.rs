@@ -278,6 +278,7 @@ pub(crate) fn surface<S: 'static>(
     key: String,
     label: &str,
     trigger_key: &str,
+    placement: Placement,
     viewport_width: Option<f32>,
     touch: bool,
     rows: impl IntoIterator<Item = El>,
@@ -349,7 +350,7 @@ pub(crate) fn surface<S: 'static>(
         &k,
         k.elevate(content, &k.elevation.floating),
         trigger_key,
-        Placement::BottomEnd,
+        placement,
         t.metric("actionMenu", "gutter").px(),
     )
     .transition(rune::Transition::identity())
@@ -474,6 +475,7 @@ pub fn view<S: 'static>(
         format!("{}:menu", menu.key),
         &menu.label,
         &trigger_key,
+        Placement::BottomEnd,
         Some(viewport_width),
         false,
         rows,
