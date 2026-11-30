@@ -4,13 +4,14 @@ pub(crate) use super::selectors::{
 };
 use super::{can_send, picker::Item, send};
 use crate::{Phase, State, platform, screen, strings::t};
-use rune::{El, Key, KeyEvent, Tx};
+use codenomad_client::files::EntryKind;
+use rune::{El, Key, KeyEvent, Tx, col};
 use rune_theme_codenomad::{
-    attachment, catalogue,
-    composer::{self as theme_composer, Selector},
+    Space, attachment, catalogue,
+    composer::{self as theme_composer, Selector, model_picker, prompt_picker},
     form_controls,
     git_panel::{self, ButtonLook},
-    kit, layout,
+    layout::{self, Layout},
     timeline::{icons as timeline_icons, search as timeline_search},
     workspace_tree::{self, icons as tree_icons},
 };
@@ -184,8 +185,7 @@ pub(super) fn active_variant_index(
 }
 
 pub(super) fn thinking_can_open(s: &State) -> bool {
-    !s.composer.shell_mode
-        && matches!(s.phase, Phase::Ready | Phase::Streaming)
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
 }
 
@@ -936,7 +936,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
         let variants = thinking_variants(agent);
         let locale = crate::strings::locale();
         let current_variant = effective_thinking_variant(s, agent);
-        let active = Some(highlighted.min(variants.len() - 1));
+        let active = (!variants.is_empty()).then(|| highlighted.min(variants.len() - 1));
         let label = catalogue::format(
             locale,
             "thinkingSelector.label",
@@ -947,89 +947,229 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     .unwrap_or(t("thinkingSelector.variant.default")),
             )],
         );
-        let items = variants
-            .iter()
-            .enumerate()
-            .map(|(index, (_, name, _))| (index.to_string(), name.clone()));
-        let active_scope = scope.clone();
-        let choose_scope = scope.clone();
-        theme_composer::thinking_menu("composer-thinking-selector", &label, active, items)
-            .on_close(screen::action(&scope, |s| {
-                s.composer.thinking_picker = None;
-            }))
-            .on_active(move |s: &mut State, index| {
-                if s.current_scope(&active_scope) && s.composer.thinking_picker.is_some() {
-                    s.composer.thinking_picker = Some(index);
+        let mut list = col()
+            .key("thinking-items")
+            .full_width()
+            .separate(Space::Xxs);
+        for (index, (variant, name, reference)) in variants.iter().enumerate() {
+            let selected = variant.as_deref() == current_variant.as_deref();
+            let is_highlighted = active == Some(index);
+            let chosen_variant = variant.clone();
+            let chosen_ref = reference.clone();
+            let press_scope = scope.clone();
+            let hover_scope = scope.clone();
+            list = list.child(model_picker::model_picker_row(
+                format!("thinking-option-{index}"),
+                name,
+                None,
+                selected,
+                is_highlighted,
+                false,
+                move |s: &mut State, tx| {
+                    if !s.current_scope(&press_scope) {
+                        return;
+                    }
+                    s.composer.thinking_picker = None;
+                    if matches!(s.phase, Phase::Ready | Phase::Streaming)
+                        && s.agent.as_ref().is_some_and(|a| !a.model_locked())
+                    {
+                        persist_and_apply_thinking(s, chosen_variant.clone(), chosen_ref.clone());
+                    }
+                    tx.focus("composer-thinking-selector", false);
+                    tx.instant();
+                },
+                move |s: &mut State, inside, tx| {
+                    if inside
+                        && s.current_scope(&hover_scope)
+                        && s.composer.thinking_picker.is_some()
+                    {
+                        s.composer.thinking_picker = Some(index);
+                        tx.live_only();
+                    }
+                },
+            ));
+        }
+        let key_scope = scope.clone();
+        let dismiss_scope = scope.clone();
+        model_picker::thinking_picker_popover(
+            "composer-thinking-selector",
+            &label,
+            move |s: &mut State, event, tx| {
+                s.current_scope(&key_scope) && thinking_selector_key(s, event, tx)
+            },
+            move |s: &mut State, tx| {
+                if s.current_scope(&dismiss_scope) {
+                    s.composer.thinking_picker = None;
+                    tx.instant();
                 }
-            })
-            .on_choose(move |s: &mut State, id, tx| {
-                if !s.current_scope(&choose_scope) {
-                    return;
-                }
-                s.composer.thinking_picker = None;
-                if !matches!(s.phase, Phase::Ready | Phase::Streaming) {
-                    return;
-                }
-                let picked = id.parse::<usize>().ok().and_then(|index| {
-                    let agent = s.agent.as_ref().filter(|agent| !agent.model_locked())?;
-                    let variants = thinking_variants(agent);
-                    variants
-                        .get(index)
-                        .map(|(variant, _, reference)| (variant.clone(), reference.clone()))
-                });
-                if let Some((variant, reference)) = picked {
-                    persist_and_apply_thinking(s, variant, reference);
-                }
-                tx.focus("composer-thinking-selector", false);
-            })
-            .build(&kit(layout::dark()), layer);
+            },
+            list,
+            layer,
+        );
     }
     let picker = &s.composer.picker;
     if s.composer.shell_mode || !picker.open() {
         return;
     }
-    let click_scope = scope.clone();
-    let hover_scope = scope.clone();
+    let measured_width = s.tool_diff_preferences.composer_bounds.get()[2];
+    let panel_width = if measured_width.is_finite() && measured_width > 0.0 {
+        measured_width + 2.0
+    } else {
+        s.shell.width()
+    };
     let generation = picker.generation;
-    let items = picker
-        .entries
-        .iter()
-        .map(|item| (item.label().to_owned(), item.description().to_owned()));
-    layout::suggestion_list(
-        "prompt-picker",
-        "composer",
-        t(if picker.slash() {
-            "unifiedPicker.title.command"
-        } else {
-            "unifiedPicker.title.mention"
-        }),
-        t(if picker.loading() {
+    let mut list = col().key("prompt-picker-items").full_width();
+    let mut last_section: Option<&'static str> = None;
+
+    for (index, item) in picker.entries.iter().enumerate() {
+        let (section_id, section_title) = match item {
+            Item::Command(_) => ("commands", t("unifiedPicker.sections.commands")),
+            Item::File(_) => ("files", t("unifiedPicker.sections.files")),
+            Item::Agent(_) => ("agents", t("unifiedPicker.sections.agents")),
+            Item::Skill(_) => ("skills", t("unifiedPicker.sections.skills")),
+        };
+        if last_section != Some(section_id) {
+            list = list.child(prompt_picker::section_heading(
+                format!("prompt-picker-section-{section_id}"),
+                section_title,
+                last_section.is_some(),
+            ));
+            last_section = Some(section_id);
+        }
+        let selected = index == picker.selected;
+        let click_scope = scope.clone();
+        let hover_scope = scope.clone();
+        let on_press = move |s: &mut State, tx: &mut Tx| {
+            if s.current_scope(&click_scope) && generation == s.composer.picker.generation {
+                choose(s, tx, index, false, false);
+            }
+        };
+        let on_hover = move |s: &mut State, inside: bool, tx: &mut Tx| {
+            if inside && s.current_scope(&hover_scope) {
+                s.composer.picker.activate(index, generation);
+                tx.live_only();
+            }
+        };
+        let row_key = format!("prompt-picker-item-{index}");
+        let row_el = match item {
+            Item::Command(cmd) => {
+                let primary = format!("/{}", cmd.name);
+                let desc = (!cmd.description.trim().is_empty()).then_some(cmd.description.as_str());
+                prompt_picker::picker_row(
+                    row_key,
+                    prompt_picker::RowKind::Command,
+                    &primary,
+                    desc,
+                    None,
+                    &primary,
+                    selected,
+                    on_press,
+                    on_hover,
+                )
+            }
+            Item::File(file) => {
+                let is_dir = file.kind == EntryKind::Directory;
+                let (primary, secondary) = split_display_path(&file.path, is_dir);
+                let kind = if is_dir {
+                    prompt_picker::RowKind::Folder
+                } else {
+                    prompt_picker::RowKind::File
+                };
+                prompt_picker::picker_row(
+                    row_key,
+                    kind,
+                    &primary,
+                    secondary.as_deref(),
+                    None,
+                    &file.path,
+                    selected,
+                    on_press,
+                    on_hover,
+                )
+            }
+            Item::Agent(agent) => {
+                let desc =
+                    (!agent.description.trim().is_empty()).then_some(agent.description.as_str());
+                let badge = (!agent.primary).then(|| t("unifiedPicker.badge.subagent"));
+                prompt_picker::picker_row(
+                    row_key,
+                    prompt_picker::RowKind::Agent,
+                    &agent.name,
+                    desc,
+                    badge,
+                    &agent.name,
+                    selected,
+                    on_press,
+                    on_hover,
+                )
+            }
+            Item::Skill(skill) => {
+                let desc =
+                    (!skill.description.trim().is_empty()).then_some(skill.description.as_str());
+                prompt_picker::picker_row(
+                    row_key,
+                    prompt_picker::RowKind::Skill,
+                    &skill.name,
+                    desc,
+                    None,
+                    &skill.name,
+                    selected,
+                    on_press,
+                    on_hover,
+                )
+            }
+        };
+        list = list.child(row_el);
+    }
+
+    if picker.entries.is_empty() {
+        let empty = t(if picker.loading() {
             "unifiedPicker.loading.searching"
         } else if picker.error() {
             "promptInput.skills.error"
         } else {
             "unifiedPicker.empty"
-        }),
-        picker.selected,
-        items,
-    )
-    .on_close(screen::action(&scope, |s| {
-        s.composer.picker.close(&s.draft.text)
-    }))
-    .on_active(move |s: &mut State, index| {
-        if s.current_scope(&hover_scope) {
-            s.composer.picker.activate(index, generation);
-        }
-    })
-    .on_choose(move |s: &mut State, id, tx| {
-        if s.current_scope(&click_scope)
-            && generation == s.composer.picker.generation
-            && let Ok(index) = id.parse()
-        {
-            choose(s, tx, index, false, false);
-        }
-    })
-    .build(&kit(layout::dark()), layer);
+        });
+        list = list.child(prompt_picker::empty_row(empty));
+    }
+
+    let title = t(if picker.slash() {
+        "unifiedPicker.title.command"
+    } else {
+        "unifiedPicker.title.mention"
+    });
+    let loading_note = (picker.loading() && !picker.entries.is_empty())
+        .then(|| t("unifiedPicker.loading.searching"));
+    prompt_picker::popover::<State>(
+        "prompt-picker",
+        "session-composer",
+        panel_width,
+        title,
+        loading_note,
+        list,
+        layer,
+    );
+}
+
+fn split_display_path(raw: &str, directory: bool) -> (String, Option<String>) {
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed == "." || trimmed.is_empty() {
+        return (
+            format!(". {}", t("unifiedPicker.sections.workspaceRoot")),
+            None,
+        );
+    }
+    let (parent, name) = match trimmed.rsplit_once('/') {
+        Some((parent, name)) if !name.is_empty() => (Some(parent), name),
+        _ => (None, trimmed),
+    };
+    let primary = if directory {
+        format!("{name}/")
+    } else {
+        name.to_owned()
+    };
+    let secondary = parent.filter(|p| !p.is_empty()).map(|p| format!("{p}/"));
+    (primary, secondary)
 }
 
 #[cfg(any(target_arch = "wasm32", test))]

@@ -17,6 +17,7 @@ pub struct Named {
     pub name: String,
     pub description: String,
     pub primary: bool,
+    pub model: Option<(String, String)>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectMatch {
@@ -135,6 +136,21 @@ fn decode(rows: &Value, kind: Catalogue) -> Result<Vec<Named>> {
         if !seen.insert(id) {
             continue;
         }
+        let model = matches!(kind, Catalogue::Agents)
+            .then(|| {
+                let model = &item["model"];
+                let model_id = model["id"]
+                    .as_str()
+                    .or_else(|| model["modelID"].as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty() && v.len() <= 512)?;
+                let provider_id = model["providerID"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty() && v.len() <= 512)?;
+                Some((provider_id.to_owned(), model_id.to_owned()))
+            })
+            .flatten();
         output.push(Named {
             id: id.into(),
             name: name.into(),
@@ -145,6 +161,7 @@ fn decode(rows: &Value, kind: Catalogue) -> Result<Vec<Named>> {
                 .into(),
             primary: matches!(kind, Catalogue::Agents)
                 && matches!(item["mode"].as_str(), Some("primary" | "all")),
+            model,
         });
     }
     Ok(output)
@@ -191,7 +208,7 @@ mod tests {
     fn catalogues_project_names_and_descriptions_without_hidden_agents_or_skill_content() {
         let rows = decode(
             &json!([
-                {"name":"build","mode":"primary","request":{"key":"private"}},
+                {"name":"build","mode":"primary","request":{"key":"private"},"model":{"providerID":"anthropic","id":"claude-opus"}},
                 {"name":"hidden","mode":"all","hidden":true},
                 {"name":"review","mode":"subagent","description":"Review changes"}
             ]),
@@ -200,9 +217,16 @@ mod tests {
         .unwrap();
         assert_eq!(
             rows.iter()
-                .map(|row| (row.name.as_str(), row.primary))
+                .map(|row| (row.name.as_str(), row.primary, row.model.clone()))
                 .collect::<Vec<_>>(),
-            [("build", true), ("review", false)]
+            [
+                (
+                    "build",
+                    true,
+                    Some(("anthropic".to_owned(), "claude-opus".to_owned()))
+                ),
+                ("review", false, None)
+            ]
         );
         let skills = decode(
             &json!([{"id":"some/id","name":"visible","content":"private"}]),

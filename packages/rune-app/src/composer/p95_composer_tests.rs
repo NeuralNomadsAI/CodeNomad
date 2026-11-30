@@ -328,6 +328,7 @@ fn voice_button_fits_four_selectors_on_desktop_and_mobile_and_reflects_real_capa
                 name: "Build".into(),
                 description: "Default coding agent".into(),
                 primary: true,
+                model: None,
             }];
             agent.current =
                 Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}));

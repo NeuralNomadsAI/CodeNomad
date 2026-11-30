@@ -93,6 +93,69 @@ pub(super) fn browse(ui: &Ui, width: f32, overlay: &mut Vec<El>) -> El {
     )
 }
 
+fn normalize_worktree_path(value: &str) -> String {
+    let mut out = value.replace('\\', "/");
+    while out.len() > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    out
+}
+
+pub(crate) fn relative_worktree_path(root: &str, target: &str) -> String {
+    let normalized_root = normalize_worktree_path(root);
+    let normalized_target = normalize_worktree_path(target);
+    if normalized_root.is_empty() || normalized_target.is_empty() {
+        return normalized_target;
+    }
+    let case_insensitive = normalized_root
+        .split('/')
+        .find(|s| !s.is_empty())
+        .is_some_and(|s| s.ends_with(':'));
+    let eq_part = |a: &str, b: &str| {
+        if case_insensitive {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    if eq_part(&normalized_root, &normalized_target) {
+        return ".".to_owned();
+    }
+    let root_parts: Vec<&str> = normalized_root
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let target_parts: Vec<&str> = normalized_target
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if case_insensitive
+        && root_parts
+            .first()
+            .zip(target_parts.first())
+            .is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b))
+    {
+        return normalized_target;
+    }
+    let mut common = 0usize;
+    while common < root_parts.len()
+        && common < target_parts.len()
+        && eq_part(root_parts[common], target_parts[common])
+    {
+        common += 1;
+    }
+    if common == 0 {
+        return normalized_target;
+    }
+    let mut rel: Vec<&str> = vec![".."; root_parts.len() - common];
+    rel.extend_from_slice(&target_parts[common..]);
+    if rel.is_empty() {
+        ".".to_owned()
+    } else {
+        rel.join("/")
+    }
+}
+
 pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
     let Some(ui) = s.git.owner.as_ref().filter(|ui| {
         ui.repository() == git::Repository::Git
@@ -110,7 +173,18 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
         let workspace_label = t("sessionList.worktree.workspace");
         let can_create = crate::shell::worktree_dialogs::can_create(s);
         let can_delete = crate::shell::worktree_dialogs::can_delete_tree(s);
-        let owned_entries: Vec<(String, String, String, bool, bool)> = ui
+        let repo_root = ui
+            .inventory
+            .as_ref()
+            .and_then(|list| {
+                list.trees
+                    .iter()
+                    .find(|tree| tree.slug == "root")
+                    .map(|tree| tree.directory.as_str())
+            })
+            .or(ui.root.as_deref())
+            .unwrap_or("");
+        let mut owned_entries: Vec<(String, String, String, String, bool, bool)> = ui
             .inventory
             .iter()
             .flat_map(|list| &list.trees)
@@ -126,20 +200,31 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                         .unwrap_or(&tree.slug)
                         .to_owned()
                 };
+                let display_path = relative_worktree_path(repo_root, &tree.directory);
                 let selected = tree.slug == ui.session_slug;
                 let removable = tree.slug != "root" && can_delete;
                 (
                     tree.slug.clone(),
                     label,
                     tree.directory.clone(),
+                    display_path,
                     selected,
                     removable,
                 )
             })
             .collect();
-        let fallback_entries: Vec<(String, String, String, bool, bool)> =
+        owned_entries.sort_by(|a, b| {
+            let a_root = a.0 == "root";
+            let b_root = b.0 == "root";
+            b_root
+                .cmp(&a_root)
+                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let fallback_entries: Vec<(String, String, String, String, bool, bool)> =
             if owned_entries.is_empty() {
-                ui.placement_picker
+                let mut items: Vec<_> = ui
+                    .placement_picker
                     .clone()
                     .unwrap_or_default()
                     .into_iter()
@@ -151,29 +236,48 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                         } else {
                             label
                         };
-                        (slug, display, String::new(), selected, removable)
+                        (
+                            slug,
+                            display,
+                            String::new(),
+                            String::new(),
+                            selected,
+                            removable,
+                        )
                     })
-                    .collect()
+                    .collect();
+                items.sort_by(|a, b| {
+                    let a_root = a.0 == "root";
+                    let b_root = b.0 == "root";
+                    b_root
+                        .cmp(&a_root)
+                        .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+                        .then_with(|| a.0.cmp(&b.0))
+                });
+                items
             } else {
                 owned_entries
             };
         let entries: Vec<theme::WorktreeMenuEntry<'_>> = fallback_entries
             .iter()
             .map(
-                |(slug, label, directory, selected, removable)| theme::WorktreeMenuEntry {
-                    slug,
-                    label,
-                    directory,
-                    selected: *selected,
-                    removable: *removable,
-                    selectable: *selected || can_place,
+                |(slug, label, directory, display_path, selected, removable)| {
+                    theme::WorktreeMenuEntry {
+                        slug,
+                        label,
+                        directory,
+                        display_path,
+                        selected: *selected,
+                        removable: *removable,
+                        selectable: *selected || can_place,
+                    }
                 },
             )
             .collect();
         let current_label = fallback_entries
             .iter()
-            .find(|(slug, _, _, _, _)| slug == &ui.session_slug)
-            .map(|(_, label, _, _, _)| label.as_str());
+            .find(|(slug, _, _, _, _, _)| slug == &ui.session_slug)
+            .map(|(_, label, _, _, _, _)| label.as_str());
         let create_scope = toggle_scope.clone();
         let copy_scope = toggle_scope.clone();
         let delete_scope = toggle_scope.clone();

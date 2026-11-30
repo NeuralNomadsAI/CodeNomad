@@ -18,7 +18,7 @@ use codenomad_client::{
     session_actions::{SessionFavoritesSnapshot, is_unauthorized},
 };
 use rune::{El, Key, KeyEvent, Mods, Tx, edit::TextEdit};
-use rune_theme_codenomad::{catalogue, field_kit, layout, shell::notices::sidebar as theme};
+use rune_theme_codenomad::{catalogue, field_kit, layout, shell::dialogs as theme};
 use std::{
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},

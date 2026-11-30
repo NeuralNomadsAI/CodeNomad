@@ -110,6 +110,7 @@ fn named(name: &str) -> Named {
         name: name.into(),
         description: String::new(),
         primary: false,
+        model: None,
     }
 }
 

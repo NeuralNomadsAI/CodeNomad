@@ -21,6 +21,8 @@ pub(crate) mod menu;
 mod model_picker;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod p95_composer_tests;
+#[cfg(test)]
+mod parity_batch3_tests;
 mod picker;
 pub(crate) mod recall;
 mod selectors;

@@ -5,7 +5,7 @@ pub(super) use choice::Choice;
 use choice::{ChoiceValue, Choices, is_transcript};
 pub(in crate::settings) use choice::{
     OpenCodeBinariesOp, OpenCodeBinaryEntry, env_var_is_masked, normalize_opencode_binary,
-    parse_opencode_binaries,
+    parse_model_list, parse_opencode_binaries,
 };
 
 use crate::settings::transcript_preset::{self, Row};
@@ -461,6 +461,53 @@ impl Document {
         );
     }
 
+    pub(super) fn stage_model_list(&mut self, choice: Choice, items: Vec<(String, String)>) {
+        self.stage_value(choice, ChoiceValue::ModelList(items));
+    }
+
+    pub(super) fn requested_model_list(&self, choice: Choice) -> Option<&[(String, String)]> {
+        if !self.choice_failed(choice)
+            && let Some(ChoiceValue::ModelList(items)) = self.write.requested.get(&choice)
+        {
+            return Some(items.as_slice());
+        }
+        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Operation::Write(sent) = &flight.operation
+                && let Some(ChoiceValue::ModelList(items)) = sent.get(&choice)
+            {
+                return Some(items.as_slice());
+            }
+        }
+        None
+    }
+
+    pub(super) fn stage_model_favorites_only(&mut self, enabled: bool) {
+        self.stage_value(Choice::ModelFavoritesOnly, ChoiceValue::Bool(enabled));
+    }
+
+    pub(super) fn requested_model_favorites_only(&self) -> Option<bool> {
+        if !self.choice_failed(Choice::ModelFavoritesOnly)
+            && let Some(ChoiceValue::Bool(enabled)) =
+                self.write.requested.get(&Choice::ModelFavoritesOnly)
+        {
+            return Some(*enabled);
+        }
+        for flight in [self.flight.as_ref(), self.barrier.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Operation::Write(sent) = &flight.operation
+                && let Some(ChoiceValue::Bool(enabled)) = sent.get(&Choice::ModelFavoritesOnly)
+            {
+                return Some(*enabled);
+            }
+        }
+        None
+    }
+
     pub(super) fn requested_thinking_selection(&self, key: &str) -> Option<Option<&str>> {
         if !self.choice_failed(Choice::ThinkingSelections)
             && let Some(ChoiceValue::ThinkingSelections(map)) =
@@ -647,6 +694,9 @@ impl Document {
                 | Choice::OpenCodeBinaries
                 | Choice::PaletteMutation
                 | Choice::ThinkingSelections
+                | Choice::ModelFavorites
+                | Choice::ModelFavoritesOnly
+                | Choice::ModelRecents
         ) {
             self.write.failed.remove(&choice);
         }
@@ -744,7 +794,9 @@ impl Document {
             | ChoiceValue::Environment { .. }
             | ChoiceValue::OpenCodeBinary(_)
             | ChoiceValue::OpenCodeBinaries(_)
-            | ChoiceValue::ThinkingSelections(_) => None,
+            | ChoiceValue::ThinkingSelections(_)
+            | ChoiceValue::ModelList(_)
+            | ChoiceValue::Bool(_) => None,
         }
     }
 

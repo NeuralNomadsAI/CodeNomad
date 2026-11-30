@@ -262,10 +262,7 @@ pub fn prune_confirm_dialog<S: 'static>(
     let k = crate::kit(dark);
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 440.0);
-    let left = ((vw - width) / 2.0).max(inset);
-    let top = (vh * 0.16).clamp(inset, 128.0);
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
     let on_confirm = Rc::new(on_confirm);
@@ -324,9 +321,9 @@ pub fn prune_confirm_dialog<S: 'static>(
         .border_layout()
         .child(header)
         .child(body);
-    k.elevate(surface, &k.elevation.overlay)
-        .pin(Some(left), Some(top), None, None)
+    let card = k
+        .elevate(surface, &k.elevation.overlay)
         .on_key(on_key)
-        .modal_tx(true, |_: &mut S, _: &mut Tx| {})
-        .raise()
+        .modal_tx(true, |_: &mut S, _: &mut Tx| {});
+    super::dialogs::centered_modal_backdrop(PRUNE_DIALOG, card)
 }

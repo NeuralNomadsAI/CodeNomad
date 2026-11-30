@@ -57,6 +57,50 @@ impl Document {
         self.message_history.truncate(MAX_ENTRIES);
     }
 
+    pub fn agent_models(&self) -> std::collections::BTreeMap<String, (String, String)> {
+        let mut out = std::collections::BTreeMap::new();
+        for (agent, value) in &self.agent_model_selections {
+            let Some(provider) = value
+                .get("providerId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(model) = value
+                .get("modelId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            out.insert(agent.clone(), (provider.to_owned(), model.to_owned()));
+        }
+        out
+    }
+
+    pub fn set_agent_model(
+        &mut self,
+        agent: String,
+        provider_id: String,
+        model_id: String,
+    ) -> bool {
+        if agent.is_empty() || provider_id.is_empty() || model_id.is_empty() {
+            return false;
+        }
+        let next = serde_json::json!({
+            "providerId": provider_id,
+            "modelId": model_id,
+        });
+        if self.agent_model_selections.get(&agent) == Some(&next) {
+            return false;
+        }
+        self.agent_model_selections.insert(agent, next);
+        true
+    }
+
     /// One whole-document PUT. An unconfirmed write is not replayed automatically.
     pub async fn write(&self, backend: &Backend) -> Result<bool> {
         let body = serde_json::to_vec(self)?;

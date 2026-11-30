@@ -2,11 +2,15 @@ use super::{Entry, MAX_ENTRIES, Project, scope};
 use crate::{Phase, State, backend::Backend, platform};
 use codenomad_client::{Receiver, Sender, bounded, prompt_history};
 use rune::edit::TextEdit;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+type AgentModelMap = BTreeMap<String, (String, String)>;
+type ReadPayload = (Vec<String>, AgentModelMap);
 
 enum Job {
     Read(Backend, Project),
     Append(Backend, Project, String),
+    SetAgentModel(Backend, Project, String, String, String),
 }
 
 #[derive(Default)]
@@ -18,31 +22,62 @@ impl FailedWrites {
         self.0.remove(index).map(|(_, document)| document)
     }
 
+    fn store(&mut self, key: Project, document: prompt_history::Document) {
+        // A failed PUT remains local until the next explicit submission.
+        if self.0.len() == 16 {
+            self.0.pop_front();
+        }
+        self.0.push_back((key, document));
+    }
+
+    async fn load_or_read(
+        &mut self,
+        backend: &Backend,
+        key: &Project,
+    ) -> Option<prompt_history::Document> {
+        match self.take(key) {
+            Some(document) => Some(document),
+            None => prompt_history::read_document(backend).await.ok(),
+        }
+    }
+
     async fn append(&mut self, backend: &Backend, key: Project, text: String) {
-        let mut document = match self.take(&key) {
-            Some(document) => document,
-            None => match prompt_history::read_document(backend).await {
-                Ok(document) => document,
-                Err(_) => return,
-            },
+        let Some(mut document) = self.load_or_read(backend, &key).await else {
+            return;
         };
         document.prepend(text);
         if document.write(backend).await.is_err() {
-            // A failed PUT remains local until the next explicit submission.
-            if self.0.len() == 16 {
-                self.0.pop_front();
-            }
-            self.0.push_back((key, document));
+            self.store(key, document);
+        }
+    }
+
+    async fn set_agent_model(
+        &mut self,
+        backend: &Backend,
+        key: Project,
+        agent: String,
+        provider_id: String,
+        model_id: String,
+    ) {
+        let Some(mut document) = self.load_or_read(backend, &key).await else {
+            return;
+        };
+        if !document.set_agent_model(agent, provider_id, model_id) {
+            return;
+        }
+        if document.write(backend).await.is_err() {
+            self.store(key, document);
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Storage {
-    pipe: Option<(Sender<Job>, Receiver<(Project, Option<Vec<String>>)>)>,
+    pipe: Option<(Sender<Job>, Receiver<(Project, Option<ReadPayload>)>)>,
     last_binding: Option<(Project, Backend)>,
     loading: Vec<Project>,
     loaded: Vec<Project>,
+    agent_models: HashMap<Project, AgentModelMap>,
 }
 
 impl Storage {
@@ -55,14 +90,22 @@ impl Storage {
                 while let Ok(job) = jobs.recv().await {
                     match job {
                         Job::Read(backend, project) => {
-                            let history = prompt_history::read(&backend).await.ok();
-                            if results.send((project, history)).await.is_err() {
+                            let payload = prompt_history::read_document(&backend)
+                                .await
+                                .ok()
+                                .map(|doc| (doc.history().to_vec(), doc.agent_models()));
+                            if results.send((project, payload)).await.is_err() {
                                 return;
                             }
                             wake();
                         }
                         Job::Append(backend, project, text) => {
                             failed.append(&backend, project, text).await;
+                        }
+                        Job::SetAgentModel(backend, project, agent, provider_id, model_id) => {
+                            failed
+                                .set_agent_model(&backend, project, agent, provider_id, model_id)
+                                .await;
                         }
                     }
                 }
@@ -116,8 +159,83 @@ pub(super) fn append(s: &mut State, text: &str) {
     }
 }
 
+pub(crate) fn agent_model_selection(s: &State, agent_id: &str) -> Option<(String, String)> {
+    if agent_id.is_empty() {
+        return None;
+    }
+    let (project, _, _) = scope(s)?;
+    s.prompt_history
+        .persistence
+        .agent_models
+        .get(&project)?
+        .get(agent_id)
+        .cloned()
+}
+
+pub(crate) fn set_agent_model_selection(
+    s: &mut State,
+    agent_id: &str,
+    provider_id: &str,
+    model_id: &str,
+) {
+    if agent_id.is_empty() || provider_id.is_empty() || model_id.is_empty() {
+        return;
+    }
+    let Some((project, _, _)) = scope(s) else {
+        return;
+    };
+    let next = (provider_id.to_owned(), model_id.to_owned());
+    let entry = s
+        .prompt_history
+        .persistence
+        .agent_models
+        .entry(project.clone())
+        .or_default();
+    if entry.get(agent_id) == Some(&next) {
+        return;
+    }
+    entry.insert(agent_id.to_owned(), next);
+    let Some(backend) = s.composer.picker.backend().cloned() else {
+        return;
+    };
+    if backend.session_directory.is_some() {
+        s.prompt_history.persistence.enqueue(
+            Job::SetAgentModel(
+                backend,
+                project,
+                agent_id.to_owned(),
+                provider_id.to_owned(),
+                model_id.to_owned(),
+            ),
+            s.wake.clone(),
+        );
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_agent_model_selection(
+    s: &mut State,
+    agent_id: &str,
+    provider_id: &str,
+    model_id: &str,
+) {
+    if let Some((project, _, _)) = scope(s) {
+        s.prompt_history
+            .persistence
+            .agent_models
+            .entry(project)
+            .or_default()
+            .insert(
+                agent_id.to_owned(),
+                (provider_id.to_owned(), model_id.to_owned()),
+            );
+    }
+}
+
 pub(crate) fn poll(s: &mut State) -> bool {
-    if s.draft.focused
+    if (s.draft.focused
+        || s.composer.agent_picker.is_some()
+        || s.agent.as_ref().is_some_and(|a| a.picker))
         && !s.screen.is_launcher()
         && matches!(s.phase, Phase::Ready | Phase::Streaming)
         // Activity can make a rebinding conversation Ready before its window arrives.
@@ -127,15 +245,25 @@ pub(crate) fn poll(s: &mut State) -> bool {
     }
     let history = &mut s.prompt_history;
     let mut changed = false;
-    while let Some((project, texts)) = history
+    while let Some((project, payload)) = history
         .persistence
         .pipe
         .as_ref()
         .and_then(|(_, read)| read.try_recv().ok())
     {
         history.persistence.loading.retain(|p| p != &project);
-        let Some(texts) = texts else { continue };
+        let Some((texts, agent_models)) = payload else {
+            continue;
+        };
         history.persistence.loaded.push(project.clone());
+        let slot = history
+            .persistence
+            .agent_models
+            .entry(project.clone())
+            .or_default();
+        for (agent, model) in agent_models {
+            slot.entry(agent).or_insert(model);
+        }
         let available = MAX_ENTRIES.saturating_sub(history.count(&project));
         for resolved in texts
             .into_iter()
@@ -239,13 +367,16 @@ mod tests {
         results
             .try_send((
                 Project::Direct("different".into(), "project".into()),
-                Some(vec!["foreign".into()]),
+                Some((vec!["foreign".into()], BTreeMap::new())),
             ))
             .unwrap();
         results
             .try_send((
                 Project::Unbound,
-                Some((0..100).map(|n| format!("stored {n}")).collect()),
+                Some((
+                    (0..100).map(|n| format!("stored {n}")).collect(),
+                    BTreeMap::new(),
+                )),
             ))
             .unwrap();
         assert!(poll(&mut s));

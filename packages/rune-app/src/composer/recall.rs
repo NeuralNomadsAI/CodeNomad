@@ -4,7 +4,9 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::VecDeque;
 
 mod persistence;
-pub(crate) use persistence::poll;
+#[cfg(test)]
+pub(crate) use persistence::fixture_agent_model_selection;
+pub(crate) use persistence::{agent_model_selection, poll, set_agent_model_selection};
 
 use codenomad_client::prompt_history::MAX_ENTRIES;
 const MAX_WINDOW_ENTRIES: usize = 3200;
@@ -14,7 +16,7 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BYTES: usize = 80 * 1024 * 1024;
 const MAX_INLINE_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Project {
     Workspace(Option<String>, Option<String>, String),
     Direct(String, String),

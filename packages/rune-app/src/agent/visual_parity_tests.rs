@@ -339,7 +339,7 @@ fn global_form_uses_project_request_eyebrow_and_model_picker_highlights_active_m
 }
 
 #[test]
-fn ba22_question_dock_header_hierarchy_actions_and_hidden_pending_transcript_row() {
+fn ba22_question_dock_header_hierarchy_actions_and_transcript_visibility() {
     let mut s = ready_state();
     s.chat_title = "Vérification question".into();
     let row = crate::history::decode_message(&json!({
@@ -483,14 +483,14 @@ fn ba22_question_dock_header_hierarchy_actions_and_hidden_pending_transcript_row
         actions_el.rect
     );
 
-    // Pending `question` tool row is hidden from transcript while completed `question` stays visible.
+    // Both running and completed `question` tool rows follow normal transcript visibility.
     assert!(
         find_node(
             &tree,
             &crate::chat::tools::tool_key("msg-q", "call-q-running")
         )
-        .is_none(),
-        "running question tool must be hidden from transcript while waiting in dock"
+        .is_some(),
+        "running question tool must follow normal transcript visibility"
     );
     assert!(
         find_node(&tree, &crate::chat::tools::tool_key("msg-q", "call-q-done")).is_some(),

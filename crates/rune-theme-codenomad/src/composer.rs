@@ -3,6 +3,8 @@
 pub mod aside;
 #[path = "composer_model_picker.rs"]
 pub mod model_picker;
+#[path = "composer_prompt_picker.rs"]
+pub mod prompt_picker;
 use crate::{
     Length, Space,
     layout::{self, Layout},
@@ -68,6 +70,42 @@ pub mod icons {
         name: "composer-scroll-latest",
         view: 10.0,
         body: r#"<path fill="currentColor" stroke="none" d="M0 8.4h10V10H0zM5 7 0 0h10z"/>"#,
+    };
+
+    pub const PAPERCLIP: Icon = Icon {
+        name: "composer-paperclip",
+        view: 24.0,
+        body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>"#,
+    };
+
+    pub const ARROW_UP: Icon = Icon {
+        name: "composer-arrow-up",
+        view: 24.0,
+        body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m5 12 7-7 7 7M12 19V5"/>"#,
+    };
+
+    pub const ARROW_DOWN: Icon = Icon {
+        name: "composer-arrow-down",
+        view: 24.0,
+        body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M19 12l-7 7-7-7"/>"#,
+    };
+
+    pub const CLOSE_X: Icon = Icon {
+        name: "composer-close-x",
+        view: 24.0,
+        body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18 6 6 18M6 6l12 12"/>"#,
+    };
+
+    pub const CHECK_SQUARE: Icon = Icon {
+        name: "composer-check-square",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></g>"#,
+    };
+
+    pub const SQUARE: Icon = Icon {
+        name: "composer-square",
+        view: 24.0,
+        body: r#"<rect fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" x="3" y="3" rx="2"/>"#,
     };
 }
 

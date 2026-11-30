@@ -1645,6 +1645,86 @@ impl Preferences {
         self.state.stage_thinking_selection(key, value);
     }
 
+    pub(super) fn model_favorites(&self) -> Vec<(String, String)> {
+        if let Some(pending) = self.state.requested_model_list(Choice::ModelFavorites) {
+            return pending.to_vec();
+        }
+        document::parse_model_list(
+            self.saved(Owner::State)
+                .and_then(|state| state.get("models"))
+                .and_then(|models| models.get("favorites")),
+        )
+    }
+
+    pub(super) fn toggle_favorite_model(&mut self, provider_id: &str, model_id: &str) {
+        const MAX_FAVORITE_MODELS: usize = 50;
+        if provider_id.is_empty() || model_id.is_empty() || self.authentication_required {
+            return;
+        }
+        let mut list = self.model_favorites();
+        if let Some(pos) = list
+            .iter()
+            .position(|(p, id)| p == provider_id && id == model_id)
+        {
+            list.remove(pos);
+        } else {
+            list.insert(0, (provider_id.to_owned(), model_id.to_owned()));
+            if list.len() > MAX_FAVORITE_MODELS {
+                list.drain(MAX_FAVORITE_MODELS..);
+            }
+        }
+        self.state.stage_model_list(Choice::ModelFavorites, list);
+    }
+
+    pub(super) fn model_favorites_only(&self) -> bool {
+        if let Some(pending) = self.state.requested_model_favorites_only() {
+            return pending;
+        }
+        self.saved(Owner::State)
+            .and_then(|state| state.get("models"))
+            .and_then(|models| models.get("favoritesOnly"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub(super) fn set_model_favorites_only(&mut self, enabled: bool) {
+        if self.authentication_required || self.model_favorites_only() == enabled {
+            return;
+        }
+        self.state.stage_model_favorites_only(enabled);
+    }
+
+    pub(super) fn recent_models(&self) -> Vec<(String, String)> {
+        if let Some(pending) = self.state.requested_model_list(Choice::ModelRecents) {
+            return pending.to_vec();
+        }
+        document::parse_model_list(
+            self.saved(Owner::State)
+                .and_then(|state| state.get("models"))
+                .and_then(|models| models.get("recents")),
+        )
+    }
+
+    pub(super) fn add_recent_model(&mut self, provider_id: &str, model_id: &str) {
+        const MAX_RECENT_MODELS: usize = 5;
+        if provider_id.is_empty() || model_id.is_empty() || self.authentication_required {
+            return;
+        }
+        let mut list = self.recent_models();
+        if list
+            .first()
+            .is_some_and(|(p, id)| p == provider_id && id == model_id)
+        {
+            return;
+        }
+        list.retain(|(p, id)| !(p == provider_id && id == model_id));
+        list.insert(0, (provider_id.to_owned(), model_id.to_owned()));
+        if list.len() > MAX_RECENT_MODELS {
+            list.drain(MAX_RECENT_MODELS..);
+        }
+        self.state.stage_model_list(Choice::ModelRecents, list);
+    }
+
     pub(super) fn recent_folders_raw(&self) -> Option<Vec<Value>> {
         let state = self.saved(Owner::State)?;
         let rows = state.get("recentFolders").and_then(Value::as_array)?;

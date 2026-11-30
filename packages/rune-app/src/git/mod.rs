@@ -739,6 +739,8 @@ impl Ui {
 mod amend_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod discard_amend_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod parity_batch3_tests;
 mod settle;
 #[cfg(test)]
 mod tests;

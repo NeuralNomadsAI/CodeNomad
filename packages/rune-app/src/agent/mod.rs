@@ -32,6 +32,7 @@ enum PendingJob {
 enum CatalogJob {
     Models(String, u64),
     Agents(String, u64),
+    Providers(String, u64),
 }
 enum Result {
     #[cfg(test)]
@@ -45,6 +46,7 @@ enum Result {
         String,
         u64,
     ),
+    ProviderNames(std::collections::BTreeMap<String, String>, String, u64),
     Act(bool, Snapshot, Option<String>, u64),
     ActPermission(bool, Option<Vec<Permission>>, u64),
     ActForm(
@@ -460,10 +462,13 @@ pub struct Ui {
     reading: bool,
     catalog_reading: bool,
     agents_reading: bool,
+    providers_reading: bool,
     catalog_generation: u64,
     catalog_directory: Option<String>,
     models_directory: Option<String>,
     agents_directory: Option<String>,
+    providers_directory: Option<String>,
+    pub provider_names: std::collections::BTreeMap<String, String>,
     agents_eager_key: Option<(String, u64)>,
     permissions_lane: RequestLane,
     forms_lane: RequestLane,
@@ -700,6 +705,16 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
                     }
                     w();
                 }
+                CatalogJob::Providers(directory, generation) => {
+                    let names = b.provider_names(&directory).await;
+                    if o.send(Result::ProviderNames(names, directory, generation))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    w();
+                }
             }
         }
     });
@@ -729,6 +744,17 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
                             Result::Act(false, snapshot, catalog_dir, generation)
                         }
                     },
+                    Action::AgentModel(agent, reference) => {
+                        match backend.apply_agent_and_model(&agent, &reference).await {
+                            Ok((snapshot, catalog_dir)) => {
+                                Result::Act(true, snapshot, catalog_dir, generation)
+                            }
+                            Err(_) => {
+                                let (snapshot, catalog_dir) = backend.session_snapshot().await;
+                                Result::Act(false, snapshot, catalog_dir, generation)
+                            }
+                        }
+                    }
                     other => {
                         let ok = backend.agent_action(&other).await.is_ok();
                         let (snapshot, catalog_dir) = backend.session_snapshot().await;
@@ -848,14 +874,17 @@ impl Ui {
         self.handle = handle;
         self.models.clear();
         self.agents.clear();
+        self.provider_names.clear();
         self.models_directory = None;
         self.agents_directory = None;
+        self.providers_directory = None;
         self.current = None;
         self.current_agent = None;
         self.directory = None;
         self.reading = false;
         self.catalog_reading = false;
         self.agents_reading = false;
+        self.providers_reading = false;
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
         self.catalog_directory = None;
         self.permissions_lane.reset();
@@ -932,6 +961,7 @@ impl Ui {
     pub fn toggle_picker(&mut self) {
         self.picker = !self.picker;
         if self.picker {
+            self.request_providers();
             self.refresh(true)
         }
     }
@@ -942,6 +972,7 @@ impl Ui {
         self.catalog_error = false;
         self.stop_error = false;
         self.agents_directory = None;
+        self.providers_directory = None;
         self.sync_error();
         self.refresh(true)
     }
@@ -987,7 +1018,7 @@ impl Ui {
             .filter(|entry| entry.primary || current == Some(entry.id.as_str()))
             .collect()
     }
-    pub fn choose_agent(&mut self, id: String) {
+    pub fn choose_agent_with_model(&mut self, id: String, model: Option<serde_json::Value>) {
         if self.model_locked() {
             return;
         }
@@ -997,7 +1028,15 @@ impl Ui {
         if self.current_agent.as_deref() == Some(id.as_str()) {
             return;
         }
-        self.act(Action::Agent(id));
+        let valid_model =
+            model.filter(|reference| self.models.iter().any(|m| &m.reference == reference));
+        match valid_model {
+            Some(reference) => {
+                self.synced_thinking = None;
+                self.act(Action::AgentModel(id, reference));
+            }
+            None => self.act(Action::Agent(id)),
+        }
     }
     pub fn select_request(&mut self, id: String) {
         if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
@@ -1142,10 +1181,13 @@ impl Ui {
             reading: false,
             catalog_reading: false,
             agents_reading: false,
+            providers_reading: false,
             catalog_generation: 0,
             catalog_directory: None,
             models_directory: None,
             agents_directory: None,
+            providers_directory: None,
+            provider_names: std::collections::BTreeMap::new(),
             agents_eager_key: None,
             permissions_lane: RequestLane::default(),
             forms_lane: RequestLane::default(),
@@ -1273,6 +1315,27 @@ impl Ui {
             self.agents_reading = true;
         }
     }
+    pub fn request_providers(&mut self) {
+        if self.scope_missing || !self.online || self.providers_reading {
+            return;
+        }
+        let Some(directory) = self.catalog_directory.clone() else {
+            return;
+        };
+        if self.providers_directory.as_deref() == Some(directory.as_str())
+            && !self.provider_names.is_empty()
+        {
+            return;
+        }
+        if self
+            .handle
+            .catalog
+            .try_send(CatalogJob::Providers(directory, self.catalog_generation))
+            .is_ok()
+        {
+            self.providers_reading = true;
+        }
+    }
     fn refresh_catalog(&mut self, directory: String) {
         self.catalog_generation = self.catalog_generation.wrapping_add(1);
         self.catalog_directory = Some(directory.clone());
@@ -1299,8 +1362,10 @@ impl Ui {
         if dir_changed {
             self.models.clear();
             self.agents.clear();
+            self.provider_names.clear();
             self.models_directory = None;
             self.agents_directory = None;
+            self.providers_directory = None;
             self.catalog_generation = self.catalog_generation.wrapping_add(1);
             self.catalog_trailing = None;
             self.catalog_directory = catalog_dir.clone();
@@ -1308,6 +1373,9 @@ impl Ui {
         if let Some(dir) = catalog_dir {
             if force_refresh || dir_changed {
                 self.refresh_catalog(dir);
+            }
+            if self.picker {
+                self.request_providers();
             }
         } else if force_refresh {
             self.catalog_error = true;
@@ -1342,7 +1410,7 @@ impl Ui {
     }
     pub fn act(&mut self, action: Action) {
         match action {
-            Action::Model(_) | Action::Agent(_) => {
+            Action::Model(_) | Action::Agent(_) | Action::AgentModel(_, _) => {
                 if self.model_locked() {
                     return;
                 }
@@ -1738,6 +1806,9 @@ impl Ui {
                         if let Some(models) = models {
                             self.models = models;
                             self.models_directory = Some(directory);
+                            if self.picker {
+                                self.request_providers();
+                            }
                         }
                     }
                 }
@@ -1750,6 +1821,16 @@ impl Ui {
                     {
                         self.agents = agents;
                         self.agents_directory = Some(directory);
+                    }
+                }
+                Result::ProviderNames(names, directory, _generation) => {
+                    self.providers_reading = false;
+                    if !self.scope_missing
+                        && self.catalog_directory.as_deref() == Some(directory.as_str())
+                        && !names.is_empty()
+                    {
+                        self.provider_names = names;
+                        self.providers_directory = Some(directory);
                     }
                 }
                 Result::Act(ok, s, catalog_dir, generation) => {

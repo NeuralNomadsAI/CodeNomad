@@ -29,6 +29,9 @@ pub(in crate::settings::preferences) enum Choice {
     Palette(bool),
     PaletteMutation,
     ThinkingSelections,
+    ModelFavorites,
+    ModelFavoritesOnly,
+    ModelRecents,
 }
 
 fn env_key_eq(a: &str, b: &str) -> bool {
@@ -80,6 +83,33 @@ impl Choice {
                         None => Value::Null,
                     };
                 }
+            }
+            return;
+        }
+        if matches!(self, Self::ModelFavorites | Self::ModelRecents) {
+            if let ChoiceValue::ModelList(entries) = value {
+                let field = if self == Self::ModelFavorites {
+                    "favorites"
+                } else {
+                    "recents"
+                };
+                patch["models"][field] = Value::Array(
+                    entries
+                        .iter()
+                        .map(|(provider_id, model_id)| {
+                            json!({
+                                "providerId": provider_id,
+                                "modelId": model_id,
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            return;
+        }
+        if self == Self::ModelFavoritesOnly {
+            if let ChoiceValue::Bool(enabled) = value {
+                patch["models"]["favoritesOnly"] = Value::Bool(*enabled);
             }
             return;
         }
@@ -167,7 +197,10 @@ impl Choice {
             | Self::OpenCodeBinary
             | Self::OpenCodeBinaries
             | Self::PaletteMutation
-            | Self::ThinkingSelections => (),
+            | Self::ThinkingSelections
+            | Self::ModelFavorites
+            | Self::ModelFavoritesOnly
+            | Self::ModelRecents => (),
             Self::Palette(dark) => {
                 let legacy = crate::settings::palettes::legacy_scheme(snapshot, &Value::Null);
                 crate::settings::palettes::migrate_active_builtin_override(
@@ -202,6 +235,23 @@ impl Choice {
                     .filter(|v| !v.is_empty());
                 actual == variant.as_deref()
             }));
+        }
+        if matches!(self, Self::ModelFavorites | Self::ModelRecents) {
+            let field = if self == Self::ModelFavorites {
+                "favorites"
+            } else {
+                "recents"
+            };
+            let actual = parse_model_list(snapshot.get("models").and_then(|m| m.get(field)));
+            return matches!(value, ChoiceValue::ModelList(expected) if &actual == expected);
+        }
+        if self == Self::ModelFavoritesOnly {
+            let actual = snapshot
+                .get("models")
+                .and_then(|m| m.get("favoritesOnly"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            return matches!(value, ChoiceValue::Bool(expected) if actual == *expected);
         }
         if let Self::Shortcut(id) = self {
             return matches!(value, ChoiceValue::Shortcut(binding)
@@ -298,7 +348,10 @@ impl Choice {
             | Self::OpenCodeBinary
             | Self::OpenCodeBinaries
             | Self::PaletteMutation
-            | Self::ThinkingSelections => false,
+            | Self::ThinkingSelections
+            | Self::ModelFavorites
+            | Self::ModelFavoritesOnly
+            | Self::ModelRecents => false,
             Self::Palette(dark) => {
                 let mode = if dark { "dark" } else { "light" };
                 let slot = &appearance[mode];
@@ -452,6 +505,27 @@ fn apply_opencode_binaries_patch(snapshot: &Value, op: &OpenCodeBinariesOp) -> V
     Value::Array(next)
 }
 
+pub(in crate::settings) fn parse_model_list(value: Option<&Value>) -> Vec<(String, String)> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let provider = entry
+                .get("providerId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let model = entry
+                .get("modelId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            Some((provider.to_owned(), model.to_owned()))
+        })
+        .collect()
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) enum ChoiceValue {
     Text(&'static str),
@@ -465,6 +539,8 @@ pub(super) enum ChoiceValue {
     OpenCodeBinary(String),
     OpenCodeBinaries(OpenCodeBinariesOp),
     ThinkingSelections(BTreeMap<String, Option<String>>),
+    ModelList(Vec<(String, String)>),
+    Bool(bool),
 }
 
 impl ChoiceValue {

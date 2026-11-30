@@ -1,11 +1,7 @@
 //! Floating anchored model picker overlay with deduplicated base models grouped by provider.
 use crate::{Phase, State, screen, strings::t};
 use rune::{El, Key, KeyEvent, Tx, col};
-use rune_theme_codenomad::{
-    Space,
-    composer::{self as theme_composer, model_picker},
-    layout::Layout,
-};
+use rune_theme_codenomad::{Space, composer::model_picker, layout::Layout};
 
 #[derive(Clone)]
 struct BaseModel {
@@ -17,7 +13,7 @@ struct BaseModel {
     has_variant: bool,
 }
 
-fn ref_pair(reference: &serde_json::Value) -> Option<(&str, &str)> {
+pub(super) fn ref_pair(reference: &serde_json::Value) -> Option<(&str, &str)> {
     let provider = reference.get("providerID")?.as_str()?;
     let id = reference.get("id")?.as_str()?;
     (!provider.is_empty() && !id.is_empty()).then_some((provider, id))
@@ -49,7 +45,12 @@ fn base_models(agent: &crate::agent::Ui) -> Vec<BaseModel> {
             None => (String::new(), model.label.clone()),
         };
         let has_variant = ref_variant(&model.reference).is_some();
-        let (provider_label, name) = split_provider_and_name(&model.label, &provider_id);
+        let (parsed_provider, name) = split_provider_and_name(&model.label, &provider_id);
+        let provider_label = agent
+            .provider_names
+            .get(&provider_id)
+            .cloned()
+            .unwrap_or(parsed_provider);
         if let Some(existing) = out
             .iter_mut()
             .find(|item| item.provider_id == provider_id && item.model_id == model_id)
@@ -71,7 +72,27 @@ fn base_models(agent: &crate::agent::Ui) -> Vec<BaseModel> {
             });
         }
     }
+    out.sort_by(|a, b| {
+        a.provider_label
+            .to_lowercase()
+            .cmp(&b.provider_label.to_lowercase())
+            .then_with(|| {
+                a.provider_id
+                    .to_lowercase()
+                    .cmp(&b.provider_id.to_lowercase())
+            })
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.model_id.to_lowercase().cmp(&b.model_id.to_lowercase()))
+    });
     out
+}
+
+fn is_favorite(favorites: &[(String, String)], provider_id: &str, model_id: &str) -> bool {
+    !provider_id.is_empty()
+        && !model_id.is_empty()
+        && favorites
+            .iter()
+            .any(|(p, m)| p == provider_id && m == model_id)
 }
 
 fn matches_query(model: &BaseModel, query: &str) -> bool {
@@ -84,10 +105,37 @@ fn matches_query(model: &BaseModel, query: &str) -> bool {
         || model.model_id.to_lowercase().contains(query)
 }
 
+fn provider_heading(model: &BaseModel) -> String {
+    let label = model.provider_label.trim();
+    let id = model.provider_id.trim();
+    match (label.is_empty(), id.is_empty()) {
+        (false, false) if label != id => format!("{label} · {id}"),
+        (false, _) => label.to_owned(),
+        (true, false) => id.to_owned(),
+        (true, true) => t("settings.providers.models.title").to_owned(),
+    }
+}
+
+fn model_subtitle(model: &BaseModel) -> Option<String> {
+    let provider = model.provider_label.trim();
+    if !model.provider_id.is_empty() && !model.model_id.is_empty() {
+        let full_id = format!("{}/{}", model.provider_id, model.model_id);
+        if provider.is_empty() {
+            Some(full_id)
+        } else {
+            Some(format!("{provider} • {full_id}"))
+        }
+    } else if !provider.is_empty() {
+        Some(provider.to_owned())
+    } else {
+        None
+    }
+}
+
 /// Resolves the concrete catalog reference when picking a base model, applying the remembered
 /// per-model thinking selection from `Owner::State` (or falling back to the current variant
 /// when state preferences are unavailable).
-fn resolve_model_choice(
+pub(super) fn resolve_model_choice(
     s: &State,
     agent: &crate::agent::Ui,
     provider_id: &str,
@@ -112,6 +160,19 @@ fn resolve_model_choice(
         {
             return matched.reference.clone();
         }
+        if let Some(base) = agent.models.iter().find(|m| {
+            ref_pair(&m.reference) == Some((provider_id, model_id))
+                && ref_variant(&m.reference).is_none()
+        }) {
+            return base.reference.clone();
+        }
+        if let Some(first) = agent
+            .models
+            .iter()
+            .find(|m| ref_pair(&m.reference) == Some((provider_id, model_id)))
+        {
+            return first.reference.clone();
+        }
     }
     fallback.clone()
 }
@@ -127,52 +188,36 @@ fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mu
     tx.instant();
 }
 
-fn visible_choices(agent: &crate::agent::Ui) -> (Vec<BaseModel>, Vec<(String, Vec<BaseModel>)>) {
-    let all = base_models(agent);
-    let query = agent.search.text.trim().to_lowercase();
-    let recents: Vec<BaseModel> = if query.is_empty() {
-        let mut seen: Vec<(String, String)> = Vec::new();
-        agent
-            .recent_models
-            .iter()
-            .filter_map(|recent| {
-                let (p, id) = ref_pair(recent)?;
-                if seen.iter().any(|(ep, eid)| ep == p && eid == id) {
-                    return None;
-                }
-                let found = all
-                    .iter()
-                    .find(|m| m.provider_id == p && m.model_id == id)?
-                    .clone();
-                seen.push((p.to_owned(), id.to_owned()));
-                Some(found)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
+fn visible_groups(
+    all: Vec<BaseModel>,
+    query: &str,
+    favorites: &[(String, String)],
+    favorites_only: bool,
+    current_pair: Option<(&str, &str)>,
+) -> Vec<(String, Vec<BaseModel>)> {
+    let has_favorites = all
+        .iter()
+        .any(|m| is_favorite(favorites, &m.provider_id, &m.model_id));
+    let filter_favorites = favorites_only && has_favorites;
     let mut groups: Vec<(String, Vec<BaseModel>)> = Vec::new();
-    for model in all.into_iter().filter(|m| matches_query(m, &query)) {
-        let heading = if model.provider_label.trim().is_empty() {
-            t("settings.providers.models.title").to_owned()
-        } else {
-            model.provider_label.clone()
-        };
+    for model in all.into_iter().filter(|m| {
+        let in_mode = !filter_favorites
+            || is_favorite(favorites, &m.provider_id, &m.model_id)
+            || current_pair == Some((m.provider_id.as_str(), m.model_id.as_str()));
+        in_mode && matches_query(m, query)
+    }) {
+        let heading = provider_heading(&model);
         if let Some((_, items)) = groups.iter_mut().find(|(label, _)| label == &heading) {
             items.push(model);
         } else {
             groups.push((heading, vec![model]));
         }
     }
-    (recents, groups)
+    groups
 }
 
-fn flat_choices(recents: &[BaseModel], groups: &[(String, Vec<BaseModel>)]) -> Vec<BaseModel> {
-    let mut flat = Vec::with_capacity(
-        recents.len() + groups.iter().map(|(_, items)| items.len()).sum::<usize>(),
-    );
-    flat.extend(recents.iter().cloned());
+fn flat_choices(groups: &[(String, Vec<BaseModel>)]) -> Vec<BaseModel> {
+    let mut flat = Vec::with_capacity(groups.iter().map(|(_, items)| items.len()).sum::<usize>());
     for (_, items) in groups {
         flat.extend(items.iter().cloned());
     }
@@ -185,6 +230,11 @@ fn choose_base(s: &mut State, choice: &BaseModel, focus_visible: bool, tx: &mut 
     if disabled {
         return;
     }
+    let effective_agent = s
+        .agent
+        .as_ref()
+        .and_then(super::selectors::effective_agent_id)
+        .map(str::to_owned);
     let reference = s.agent.as_ref().map(|agent| {
         resolve_model_choice(
             s,
@@ -198,6 +248,17 @@ fn choose_base(s: &mut State, choice: &BaseModel, focus_visible: bool, tx: &mut 
         agent.choose_model(reference);
         agent.picker = false;
     }
+    if !choice.provider_id.is_empty() && !choice.model_id.is_empty() {
+        crate::settings::add_recent_model(s, &choice.provider_id, &choice.model_id);
+        if let Some(agent_id) = effective_agent {
+            super::recall::set_agent_model_selection(
+                s,
+                &agent_id,
+                &choice.provider_id,
+                &choice.model_id,
+            );
+        }
+    }
     s.composer.model_picker_active = None;
     tx.focus("composer-model-selector", focus_visible);
     tx.instant();
@@ -210,36 +271,92 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
     let disabled = agent.model_locked() || s.phase != Phase::Ready;
     let current_pair = agent.current.as_ref().and_then(ref_pair);
-    let (recents, groups) = visible_choices(agent);
-    let flat = flat_choices(&recents, &groups);
+    let all = base_models(agent);
+    let query = agent.search.text.trim().to_lowercase();
+    let favorites = crate::settings::model_favorites(s);
+    let favorites_only = crate::settings::model_favorites_only(s);
+    let has_favorites = all
+        .iter()
+        .any(|m| is_favorite(&favorites, &m.provider_id, &m.model_id));
+    let groups = visible_groups(all, &query, &favorites, favorites_only, current_pair);
+    let flat = flat_choices(&groups);
     let highlighted = (!flat.is_empty()).then(|| {
         s.composer
             .model_picker_active
             .map_or(0, |idx| idx.min(flat.len() - 1))
     });
 
+    let toggle_scope = scope.clone();
+    let toggle_disabled = !has_favorites && !favorites_only;
+    let toggle_label = if favorites_only {
+        t("modelSelector.favoritesOnly.showAll")
+    } else {
+        t("modelSelector.favoritesOnly.toggle.ariaLabel")
+    };
+    let favorites_toggle = model_picker::favorites_toggle_button(
+        toggle_label,
+        favorites_only,
+        toggle_disabled,
+        move |s: &mut State, tx| {
+            if !s.current_scope(&toggle_scope) {
+                return;
+            }
+            let next = !crate::settings::model_favorites_only(s);
+            crate::settings::set_model_favorites_only(s, next);
+            s.composer.model_picker_active = Some(0);
+            tx.live_only();
+        },
+    );
+
     let mut list = col().key("model-items").full_width().separate(Space::Xxs);
     let mut flat_index = 0usize;
 
-    let push_row =
-        |list: El, item: &BaseModel, key_prefix: &str, show_provider_sub: bool, idx: usize| {
+    for (group_idx, (heading, items)) in groups.iter().enumerate() {
+        list = list.child(model_picker::provider_section_heading(
+            format!("model-group-{group_idx}"),
+            heading,
+        ));
+        for item in items {
             let selected = current_pair
                 == Some((item.provider_id.as_str(), item.model_id.as_str()))
                 || (current_pair.is_none() && Some(&item.reference) == agent.current.as_ref());
-            let is_highlighted = highlighted == Some(idx);
-            let subtitle = show_provider_sub
-                .then_some(item.provider_label.as_str())
-                .filter(|p| !p.trim().is_empty());
+            let is_highlighted = highlighted == Some(flat_index);
+            let subtitle = model_subtitle(item);
+            let favorite = is_favorite(&favorites, &item.provider_id, &item.model_id);
+            let trailing = (!item.provider_id.is_empty() && !item.model_id.is_empty()).then(|| {
+                let fav_scope = scope.clone();
+                let fav_provider = item.provider_id.clone();
+                let fav_model = item.model_id.clone();
+                let fav_label = if favorite {
+                    t("modelSelector.favorite.remove")
+                } else {
+                    t("modelSelector.favorite.add")
+                };
+                model_picker::model_favorite_button(
+                    format!("model-fav-{}/{}", item.provider_id, item.model_id),
+                    fav_label,
+                    favorite,
+                    move |s: &mut State, tx| {
+                        if !s.current_scope(&fav_scope) {
+                            return;
+                        }
+                        crate::settings::toggle_favorite_model(s, &fav_provider, &fav_model);
+                        tx.live_only();
+                    },
+                )
+            });
             let choice = item.clone();
             let press_scope = scope.clone();
             let hover_scope = scope.clone();
-            list.child(model_picker::model_picker_row(
-                format!("{key_prefix}{}", item.reference),
+            let idx = flat_index;
+            list = list.child(model_picker::model_picker_row_with_trailing(
+                format!("model-{}", item.reference),
                 &item.name,
-                subtitle,
+                subtitle.as_deref(),
                 selected,
                 is_highlighted,
                 disabled,
+                trailing,
                 move |s: &mut State, tx| {
                     if !s.current_scope(&press_scope) {
                         return;
@@ -252,26 +369,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                         tx.live_only();
                     }
                 },
-            ))
-        };
-
-    if !recents.is_empty() {
-        list = list.child(
-            theme_composer::model_section_heading(t("promptInput.overlay.history"))
-                .key("model-recents-heading"),
-        );
-        for item in &recents {
-            list = push_row(list, item, "model-recent-", true, flat_index);
-            flat_index += 1;
-        }
-    }
-
-    for (group_idx, (heading, items)) in groups.iter().enumerate() {
-        list = list.child(
-            theme_composer::model_section_heading(heading).key(format!("model-group-{group_idx}")),
-        );
-        for item in items {
-            list = push_row(list, item, "model-", false, flat_index);
+            ));
             flat_index += 1;
         }
     }
@@ -283,6 +381,18 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
     let list = crate::chat::reading::track_other_scroller_hover(
         list,
         crate::chat::reading::HOVER_MODEL_LIST,
+    );
+
+    let footer_scope = scope.clone();
+    let footer = model_picker::manage_providers_footer(
+        t("modelSelector.manageProviders"),
+        move |s: &mut State, tx| {
+            if !s.current_scope(&footer_scope) {
+                return;
+            }
+            close_picker(s, false, false, tx);
+            crate::settings::open_providers(s);
+        },
     );
 
     let key_scope = scope.clone();
@@ -365,7 +475,9 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 close_picker(s, false, false, tx);
             }
         },
+        Some(favorites_toggle),
         list,
+        Some(footer),
         layer,
     );
 }

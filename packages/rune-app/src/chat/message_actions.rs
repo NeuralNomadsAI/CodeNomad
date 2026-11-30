@@ -14,6 +14,15 @@ pub(in crate::chat) use codenomad_client::message_actions::{
 };
 pub(super) use menu::{actions, actions_with_id, overlays, restore};
 
+pub(super) enum PruneConfirmation {
+    Single(PrunePreview),
+    Turn {
+        tools: usize,
+        reasoning: usize,
+        targets: Vec<PrunePartTarget>,
+    },
+}
+
 #[derive(Default)]
 pub(crate) struct Actions {
     backend: Option<Backend>,
@@ -21,7 +30,7 @@ pub(crate) struct Actions {
     refresh_boundary: bool,
     read: Option<Receiver<codenomad_client::history::Result<Option<String>>>>,
     job: Option<Job>,
-    confirmation: Option<(Weak<()>, PrunePreview)>,
+    confirmation: Option<(Weak<()>, PruneConfirmation)>,
     pub(super) error: Option<&'static str>,
     menu: rune_theme_codenomad::action_menu::State<State>,
     open_menu: Option<String>,
@@ -155,7 +164,8 @@ impl Actions {
 
     #[cfg(test)]
     pub(crate) fn fixture_confirmation(&mut self, scope: &Rc<()>, preview: Option<PrunePreview>) {
-        self.confirmation = preview.map(|preview| (Rc::downgrade(scope), preview));
+        self.confirmation =
+            preview.map(|preview| (Rc::downgrade(scope), PruneConfirmation::Single(preview)));
     }
 
     #[cfg(test)]
@@ -383,8 +393,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     Ok(Outcome::Fork(id)) => crate::launcher::choose(s, id, tx),
                     Ok(Outcome::PreviewPrune(preview)) => {
-                        s.transcript_display.messages.confirmation =
-                            Some((Rc::downgrade(&s.input_scope), preview));
+                        s.transcript_display.messages.confirmation = Some((
+                            Rc::downgrade(&s.input_scope),
+                            PruneConfirmation::Single(preview),
+                        ));
                     }
                     Err(err) => {
                         s.transcript_display.messages.error =
