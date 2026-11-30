@@ -1322,7 +1322,7 @@
     "packages/ui/src/styles/components/live-voice-conversation.css": "85ad998cd2a79c6b85e5cb41a7c898e9a3e20e9dbcc1f2f74ae0572985957927",
     "packages/ui/src/styles/components/native-select.css": "98a3ec1970eb50c3fc4b7f335259218f121557c4ca7d00b3832163d231a4bdfe",
     "packages/ui/src/styles/components/native-titlebar-macos.css": "cb78aef2ace528d5b6c926311ad1b27e6233bdc0ca6d537a7c3057106ea8b342",
-    "packages/ui/src/styles/components/native-titlebar.css": "8470659d13d1d8ab4922d35b9fbfffc36875a71747394ff89783cbe3281f6487",
+    "packages/ui/src/styles/components/native-titlebar.css": "df1fb22ab75cccf753f96f5af15a662e2bea02b9e976ff46d04a9bd909c30dd7",
     "packages/ui/src/styles/components/new-instance-launcher.css": "1722f7c1a4f0308b6929c67ac1f87e8e694a307c07e04e516189f31528faa3eb",
     "packages/ui/src/styles/components/notification-routing.css": "25b6d447bc5d13b0958389eaba05867ee35de37b10ce89b2683bce3166aff1c9",
     "packages/ui/src/styles/components/opencode-setup.css": "8fddba08b48cf38d4b51ee027b4ad0473254258223135c3b90b3da6c768b2b05",
