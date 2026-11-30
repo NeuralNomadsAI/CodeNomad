@@ -478,6 +478,8 @@ pub struct Ui {
     usage_during_job: bool,
     trailing: Option<bool>,
     catalog_trailing: Option<String>,
+    reused_catalog_results: Option<Receiver<Result>>,
+    skip_initial_catalog_refresh: bool,
     pub(crate) panel_mounted: std::cell::Cell<bool>,
     pub(crate) dock_collapsed: bool,
 }
@@ -586,10 +588,17 @@ fn extract_rejected_field_keys(body: &str, valid_keys: &[&str]) -> Vec<String> {
 }
 
 pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
+    start_with_catalog(backend, wake, None)
+}
+
+fn start_with_catalog(
+    backend: Backend,
+    wake: rune::Waker,
+    catalog: Option<Sender<CatalogJob>>,
+) -> Handle {
     let (jobs, rx) = bounded(1);
     let (permissions, prx) = bounded(1);
     let (forms, frx) = bounded(1);
-    let (catalog, crx) = bounded::<CatalogJob>(2);
     let (stop, srx) = bounded(1);
     let (out, results) = bounded(16);
     let connection = Some(backend.client.clone());
@@ -679,44 +688,35 @@ pub fn start(backend: Backend, wake: rune::Waker) -> Handle {
             }
         }
     });
-    let b = backend.clone();
-    let w = wake.clone();
-    let o = out.clone();
-    crate::platform::spawn(async move {
-        while let Ok(job) = crx.recv().await {
-            match job {
-                CatalogJob::Models(directory, generation) => {
-                    let models = b.model_catalog(&directory).await;
-                    if o.send(Result::Catalog(models, directory, generation))
-                        .await
-                        .is_err()
-                    {
-                        break;
+    let catalog = catalog.unwrap_or_else(|| {
+        let (catalog, crx) = bounded::<CatalogJob>(2);
+        let b = backend.clone();
+        let w = wake.clone();
+        let o = out.clone();
+        crate::platform::spawn(async move {
+            while let Ok(job) = crx.recv().await {
+                let result = match job {
+                    CatalogJob::Models(directory, generation) => {
+                        Result::Catalog(b.model_catalog(&directory).await, directory, generation)
                     }
-                    w();
+                    CatalogJob::Agents(directory, generation) => Result::AgentCatalog(
+                        b.prompt_agent_catalog(&directory).await,
+                        directory,
+                        generation,
+                    ),
+                    CatalogJob::Providers(directory, generation) => Result::ProviderNames(
+                        b.provider_names(&directory).await,
+                        directory,
+                        generation,
+                    ),
+                };
+                if o.send(result).await.is_err() {
+                    break;
                 }
-                CatalogJob::Agents(directory, generation) => {
-                    let agents = b.prompt_agent_catalog(&directory).await;
-                    if o.send(Result::AgentCatalog(agents, directory, generation))
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                    w();
-                }
-                CatalogJob::Providers(directory, generation) => {
-                    let names = b.provider_names(&directory).await;
-                    if o.send(Result::ProviderNames(names, directory, generation))
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                    w();
-                }
+                w();
             }
-        }
+        });
+        catalog
     });
     crate::platform::spawn(async move {
         while let Ok(job) = rx.recv().await {
@@ -872,6 +872,8 @@ impl Ui {
 
     pub fn rebind(&mut self, handle: Handle) {
         self.handle = handle;
+        self.reused_catalog_results = None;
+        self.skip_initial_catalog_refresh = false;
         self.models.clear();
         self.agents.clear();
         self.provider_names.clear();
@@ -921,6 +923,41 @@ impl Ui {
         replacement.reasons = std::mem::take(&mut self.reasons);
         replacement.attention = std::mem::take(&mut self.attention);
         *self = replacement;
+    }
+
+    pub(crate) fn switch_session(&mut self, backend: Backend, wake: rune::Waker) {
+        let handle = start_with_catalog(backend, wake, Some(self.handle.catalog.clone()));
+        let mut next = Self::new_session(handle, false);
+        next.reused_catalog_results = self
+            .reused_catalog_results
+            .take()
+            .or_else(|| Some(self.handle.results.clone()));
+        next.skip_initial_catalog_refresh = true;
+        next.models = std::mem::take(&mut self.models);
+        next.agents = std::mem::take(&mut self.agents);
+        next.provider_names = std::mem::take(&mut self.provider_names);
+        next.catalog_directory = self.catalog_directory.take();
+        next.models_directory = self.models_directory.take();
+        next.agents_directory = self.agents_directory.take();
+        next.providers_directory = self.providers_directory.take();
+        next.recent_models = std::mem::take(&mut self.recent_models);
+        next.catalog_generation = self.catalog_generation;
+        next.catalog_reading = self.catalog_reading;
+        next.agents_reading = self.agents_reading;
+        next.providers_reading = self.providers_reading;
+        next.catalog_trailing = self.catalog_trailing.take();
+        next.agents_eager_key = self.agents_eager_key.take();
+        next.catalog_error = self.catalog_error;
+        next.sync_error();
+        *self = next;
+    }
+
+    pub(crate) fn stream_opened(&mut self) {
+        let was_online = self.online;
+        self.online = true;
+        let refresh_catalog =
+            !std::mem::take(&mut self.skip_initial_catalog_refresh) && !was_online;
+        self.refresh(refresh_catalog);
     }
 
     pub fn navigation_blocked(&self) -> bool {
@@ -1147,6 +1184,9 @@ impl Ui {
         self.online = true;
     }
     pub fn new(handle: Handle) -> Self {
+        Self::new_session(handle, true)
+    }
+    fn new_session(handle: Handle, refresh_catalog: bool) -> Self {
         let mut ui = Self {
             handle,
             models: vec![],
@@ -1197,10 +1237,12 @@ impl Ui {
             usage_during_job: false,
             trailing: None,
             catalog_trailing: None,
+            reused_catalog_results: None,
+            skip_initial_catalog_refresh: false,
             panel_mounted: std::cell::Cell::new(false),
             dock_collapsed: false,
         };
-        ui.refresh(true);
+        ui.refresh(refresh_catalog);
         ui
     }
     pub fn refresh(&mut self, catalog: bool) {
@@ -1749,7 +1791,22 @@ impl Ui {
 
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(result) = self.handle.results.try_recv() {
+        loop {
+            let result = self.handle.results.try_recv().ok().or_else(|| {
+                let catalog = self.reused_catalog_results.as_ref()?;
+                // This mailbox belonged to the departed session. Only directory-scoped replies
+                // may cross the switch; old permission, form and model selections are discarded.
+                while let Ok(result) = catalog.try_recv() {
+                    if matches!(
+                        result,
+                        Result::Catalog(..) | Result::AgentCatalog(..) | Result::ProviderNames(..)
+                    ) {
+                        return Some(result);
+                    }
+                }
+                None
+            });
+            let Some(result) = result else { break };
             match result {
                 #[cfg(test)]
                 Result::Read(s, catalog, generation) => {

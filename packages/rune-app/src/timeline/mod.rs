@@ -68,7 +68,11 @@ enum ScanUpdate {
     Seed(Option<Arc<Outline>>),
     Complete(crate::history::Result<Outline>),
 }
-type Scan = (Sender<()>, Receiver<ScanUpdate>);
+type Scan = (
+    Sender<()>,
+    Receiver<ScanUpdate>,
+    Option<codenomad_client::backend::HistoryFence>,
+);
 
 struct RailBounds(rune_theme_codenomad::layout::DrawnRect);
 
@@ -113,6 +117,7 @@ pub(crate) struct Timeline {
     mutation: Option<(Rc<Cell<u64>>, u64)>,
     cold_only: bool,
     scan: Option<Scan>,
+    prefetched: Option<codenomad_client::timeline::PrefetchedOutline>,
     outline_lane: OutlineLane,
     revision: Arc<OutlineRevision>,
     refresh: bool,
@@ -151,6 +156,10 @@ pub(crate) struct Timeline {
 }
 
 impl Timeline {
+    pub(crate) fn prefetch(&mut self, outline: codenomad_client::timeline::PrefetchedOutline) {
+        self.prefetched = Some(outline);
+    }
+
     pub(crate) fn excerpt_scope(&self) -> Option<u64> {
         self.previews.cache_scope()
     }
@@ -274,6 +283,7 @@ pub(crate) fn filters_changed(s: &mut State) {
 }
 
 fn cancel_scan(t: &mut Timeline) {
+    t.prefetched = None;
     t.revision.invalidate();
     t.scan = None;
 }
@@ -372,9 +382,11 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             if !same {
                 let width = t.width;
                 let outline_lane = t.outline_lane.clone();
+                let prefetched = t.prefetched.take();
                 *t = Timeline::default();
                 t.width = width;
                 t.outline_lane = outline_lane;
+                t.prefetched = prefetched;
                 t.changed = has_messages;
             }
             // Renewing input_scope on Connected can invalidate an in-flight threshold_probe
@@ -387,9 +399,20 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
                 });
             }
             t.backend = Some(backend.clone());
+            t.online |= t.prefetched.is_some();
             t.refresh = true;
         }
         Event::HistoryInvalidated | Event::SessionDeleted => invalidate_outline(s),
+        Event::Workspace(codenomad_client::transport::WorkspaceEvent::SessionMoved { .. }) => {
+            invalidate_outline(s);
+            owner(s).online = false;
+        }
+        Event::RevertChanged
+            if t.prefetched.is_some()
+                || t.scan.as_ref().is_some_and(|(_, _, fence)| fence.is_some()) =>
+        {
+            invalidate_outline(s);
+        }
         Event::ConnectionLost
         | Event::Reconnecting
         | Event::AuthenticationRequired(_)
@@ -502,6 +525,12 @@ pub(crate) fn demanded(s: &State) -> bool {
     conversation_shown(s)
         && crate::settings::show_timeline(s)
         && rune_theme_codenomad::timeline::fits(t.width)
+}
+
+pub(crate) fn prefetch_wanted(s: &State) -> bool {
+    let width = s.transcript_display.timeline.width;
+    crate::settings::show_timeline(s)
+        && rune_theme_codenomad::timeline::fits(if width > 0.0 { width } else { s.shell.width() })
 }
 
 pub(crate) fn rail_layout_pending(s: &State, history_w: f32) -> bool {
@@ -695,6 +724,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if !demanded(s) {
         let on_conversation = conversation_shown(s);
         owner(s).previews.hide();
+        if !crate::settings::show_timeline(s) || owner(s).width > 0.0 {
+            owner(s).prefetched = None;
+        }
         let was_visible = std::mem::take(&mut owner(s).visible);
         let was_shown = std::mem::take(&mut owner(s).rail_shown);
         owner(s).rail_bounds.0.set([0.0; 4]);
@@ -742,7 +774,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     t.visible = true;
     t.live = true;
     let mut remember = None;
-    while let Some(update) = t.scan.as_ref().and_then(|(_, in_)| in_.try_recv().ok()) {
+    if t.scan
+        .as_ref()
+        .and_then(|(_, _, fence)| fence.as_ref())
+        .is_some_and(|fence| !fence.is_current())
+    {
+        cancel_scan(t);
+        t.refresh = true;
+    }
+    while let Some(update) = t.scan.as_ref().and_then(|(_, in_, _)| in_.try_recv().ok()) {
         changed = true;
         match update {
             ScanUpdate::Seed(Some(seed)) if t.outline.is_none() => {
@@ -783,8 +823,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         let revision = t.revision.clone();
         let (cancel, cancelled) = bounded(1);
         let prior = t.outline.clone();
+        let prefetched = t.prefetched.take();
         let (out, in_) = bounded(2);
-        t.scan = Some((cancel, in_));
+        t.scan = Some((
+            cancel,
+            in_,
+            prefetched.as_ref().map(|(_, _, fence)| fence.clone()),
+        ));
         let outline_lane = t.outline_lane.0.clone();
         let seed = (!t.cold_only)
             .then_some(project.as_deref())
@@ -802,11 +847,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             else {
                 return;
             };
-            let read = backend.read_outline_cached(&revision, project.as_deref(), seed, |index| {
-                if out.try_send(ScanUpdate::Seed(index)).is_ok() {
-                    wake();
-                }
-            });
+            let read = backend.read_outline_prefetched(
+                &revision,
+                project.as_deref(),
+                seed,
+                |index| {
+                    if out.try_send(ScanUpdate::Seed(index)).is_ok() {
+                        wake();
+                    }
+                },
+                prefetched,
+            );
             if let Some(result) = platform::reads::cancellable(&cancelled, read).await
                 && out.send(ScanUpdate::Complete(result)).await.is_ok()
             {

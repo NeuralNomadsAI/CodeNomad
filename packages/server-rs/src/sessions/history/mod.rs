@@ -14,6 +14,7 @@ use axum::{
 };
 use bytes::Bytes;
 use payload::{blocked, parse_envelope, process_history_payload, raw_str_eq};
+pub use placement::PlacementFlights;
 use placement::Recheck;
 pub(super) use placement::{Placement, prepare};
 use serde_json::{Value, json};
@@ -127,7 +128,14 @@ pub async fn handle(
         // Bound concurrent 16 MiB `session.get` admissions, 24 MiB RPC reads, and
         // `spawn_blocking` parses across all three navigation actions (`window`, `outline`,
         // `outlinePreview`).
-        static HISTORY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+        static WINDOW_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        static OUTLINE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        use crate::shared::ResponsePool;
+        let (slots, pool) = if action == "window" {
+            (&WINDOW_SLOTS, ResponsePool::HistoryWindow)
+        } else {
+            (&OUTLINE_SLOTS, ResponsePool::HistoryOutline)
+        };
         let initial_workspace = match app.workspace(&id) {
             Ok(workspace) => workspace,
             Err(_) => return blocked("unavailable"),
@@ -148,16 +156,17 @@ pub async fn handle(
             tokio::select! {
                 biased;
                 _ = workspace_closed => return blocked("unavailable"),
-                permit = HISTORY_SLOTS.acquire() => match permit {
+                permit = slots.acquire() => match permit {
                     Ok(permit) => permit,
                     Err(_) => return blocked("unavailable"),
                 }
             }
         };
         // Always capture deletion fences for history navigation (TS `session-navigation.ts:48-55`).
-        let placement = match Placement::capture_with_media(&app, &id, session, defer, true).await {
+        let flight = app.history_placements.flight(&id, session);
+        let placement = match flight.get_or_init(|| Placement::capture_navigation(&app, &id, session)).await {
             Ok(placement) => placement,
-            Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body).into_response(),
+            Err((Status::FORBIDDEN, body)) => return (Status::FORBIDDEN, body.clone()).into_response(),
             Err(_) => return blocked("unavailable"),
         };
         let work = async {
@@ -171,11 +180,8 @@ pub async fn handle(
                 return blocked("unavailable");
             }
             let rpc_limit = 24 * 1024 * 1024 + 64 * 1024;
-            // Reserve `ResponsePool::History` (64 MiB) memory BEFORE reading the up-to-24 MiB RPC
-            // payload: `outline`/`outlinePreview` expand JSON into a `serde_json::Value` tree, so
-            // reserve 56 MiB to serialize concurrent full-size parses under the 64 MiB pool;
-            // `window` projects bytes in-place (+ 8 MiB peak for one decoded deferred image URI),
-            // then shrinks the permit down to the serialized payload size.
+            // Outline expands JSON into a `Value` tree. Window projects bytes in place,
+            // with up to 8 MiB more for decoding one deferred image URI.
             let reserve_bytes =
                 if action == "window" { rpc_limit + if defer { 8 * 1024 * 1024 } else { 0 } } else { 56 * 1024 * 1024 };
             let mut mem = {
@@ -191,7 +197,7 @@ pub async fn handle(
                 tokio::select! {
                     biased;
                     _ = workspace_closed => return blocked("unavailable"),
-                    permit = crate::shared::reserve_response_memory(crate::shared::ResponsePool::History, reserve_bytes) => {
+                    permit = crate::shared::reserve_response_memory(pool, reserve_bytes) => {
                         match permit {
                             Ok(permit) => Some(permit),
                             Err(_) => return blocked("unavailable"),
@@ -233,7 +239,7 @@ pub async fn handle(
                 };
                 if fallback {
                     // Release the first RPC buffer before reading the fallback so two ~24 MiB
-                    // bodies never coexist under a single `ResponsePool::History` reservation.
+                    // bodies never coexist under a single outline reservation.
                     body.clear();
                     body.shrink_to_fit();
                     match placement.current(&app, &id, session).await {
@@ -286,11 +292,8 @@ pub async fn handle(
             };
             if defer || body_len > 32 * 1024 {
                 let keep_bytes = projected.as_ref().map_or(0, |(p, _)| p.len().saturating_add(4096));
-                let keep_units = if keep_bytes == 0 {
-                    0
-                } else {
-                    crate::shared::response_memory_units(crate::shared::ResponsePool::History, keep_bytes) as usize
-                };
+                let keep_units =
+                    if keep_bytes == 0 { 0 } else { crate::shared::response_memory_units(pool, keep_bytes) as usize };
                 if keep_units == 0 {
                     mem = None;
                 } else if let Some(permit) = &mut mem {
@@ -334,6 +337,11 @@ pub async fn handle(
                 response_body,
             )
                 .into_response();
+            if parts.headers.contains_key("x-codenomad-history-placement")
+                && let Ok(stamp) = axum::http::HeaderValue::from_str(&placement.history_stamp())
+            {
+                response.headers_mut().insert("x-codenomad-history-placement", stamp);
+            }
             let write_abort = crate::shared::materialized_stream_abort(principal.0.clone(), HISTORY_STREAM_MAX);
             response.extensions_mut().insert(crate::shared::CancelWrite::new(write_abort));
             response
@@ -500,4 +508,17 @@ fn directory_anchor_accepts_existing_or_missing_descendant_and_rejects_files() {
     assert_eq!(directory_anchor(&file), Ok(None));
     assert_eq!(directory_anchor(&file.join("child")), Ok(None));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn an_outline_reservation_leaves_room_for_a_maximum_deferred_window() {
+    use crate::shared::{ResponsePool, reserve_response_memory};
+    let _outline = reserve_response_memory(ResponsePool::HistoryOutline, 56 * 1024 * 1024).await.unwrap();
+    let _window = tokio::time::timeout(
+        Duration::from_secs(1),
+        reserve_response_memory(ResponsePool::HistoryWindow, 32 * 1024 * 1024 + 64 * 1024),
+    )
+    .await
+    .expect("outline must not block window admission")
+    .unwrap();
 }

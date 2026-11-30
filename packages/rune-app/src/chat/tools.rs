@@ -30,6 +30,34 @@ mod write;
 use format::{bounded_json, error, input_json, output, string};
 pub(super) use render::{match_hidden_by_inputs, view};
 
+pub(super) fn tool_delta_visible(
+    s: &State,
+    row: usize,
+    part: usize,
+    old: &Tool,
+    next: &Tool,
+) -> bool {
+    if old.name != next.name || old.part_index != next.part_index || old.pictures != next.pictures {
+        return true;
+    }
+    let message = &s.messages[row].id;
+    if s.transcript_display.timeline.excerpt_target_message() == Some(message.as_str()) {
+        return true;
+    }
+    if !super::transcript::paints_part(s, row, part)
+        || !visible_in_rows(s, &s.messages, message, next)
+    {
+        return false;
+    }
+    if old.status != next.status || old.started != next.started || old.ended != next.ended {
+        return true;
+    }
+    super::tool_groups::Groups::project(s)
+        .collapsed_target(s, row, part)
+        .is_none()
+        && !render::collapsed_header_unchanged(s, message, old, next)
+}
+
 pub(super) fn visible(s: &State, message: &str, tool: &Tool) -> bool {
     settings::transcript_mode(s, TranscriptRow::tool(&tool.name)) != "hidden"
         || awaiting_input(s, message, tool)

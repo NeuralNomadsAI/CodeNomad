@@ -1026,6 +1026,7 @@ fn voluntary_detach_revokes_guard_immediately_without_outage_before_pump_exits()
                 shared: shared.clone(),
                 sub,
                 closed: false,
+                seeded_open: false,
             };
             // Voluntary detach while pump has NOT exited yet (done_tx still held):
             // open_streams must immediately drop to 0 and bump drop_generation without outage.
@@ -1538,6 +1539,82 @@ fn read_shared_delivers_session_moved_before_closed_after_overflow() {
             shared.finish(hub, false);
         },
     );
+}
+
+#[test]
+fn history_fence_observes_revert_and_deletion_without_a_session_subscriber() {
+    let backend = Backend {
+        workspace: "workspace".into(),
+        session: "session".into(),
+        ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+    };
+    let hub = backend.client.sse_hub();
+    let (_done, done) = bounded(1);
+    let shared = SharedStream {
+        base: backend.base.clone(),
+        inner: Mutex::new(StreamInner {
+            phase: Phase::Open,
+            subscribers: Vec::new(),
+            replays: HashMap::new(),
+            replays_overflowed: false,
+            chunk_active: false,
+            stop: None,
+        }),
+        done,
+    };
+    for kind in [
+        "session.revert.staged",
+        "session.revert.committed",
+        "session.revert.cleared",
+        "rpc.codenomad.session-pruning.pruned",
+        "session.deleted",
+    ] {
+        let before = backend.history_fence();
+        let data = serde_json::json!({
+            "type":"instance.event", "instanceId":"workspace",
+            "event":{"type":kind,"data":{"sessionID":"session"}}
+        })
+        .to_string();
+        shared.broadcast_frame(&hub, String::new(), data);
+        assert!(!before.is_current());
+        assert_eq!(before.placement_current(), kind != "session.deleted");
+        assert!(backend.history_fence().is_current());
+    }
+    let before = backend.history_fence();
+    shared.broadcast_skipped(&hub);
+    assert!(!before.is_current());
+    assert!(!before.placement_current());
+
+    let before = backend.history_fence();
+    let other = Backend {
+        workspace: "other".into(),
+        ..backend.clone()
+    }
+    .history_fence();
+    for status in ["error", "connected"] {
+        shared.broadcast_frame(
+            &hub,
+            String::new(),
+            json!({
+                "type":"instance.eventStatus", "instanceId":"workspace", "status":status
+            })
+            .to_string(),
+        );
+    }
+    assert!(!before.placement_current());
+    assert!(other.placement_current());
+
+    for (workspace, session) in [
+        ("x".repeat(257), "session".into()),
+        ("workspace".into(), "x".repeat(257)),
+    ] {
+        let frame = serde_json::json!({
+            "type":"instance.event", "instanceId":workspace,
+            "event":{"type":"rpc.codenomad.session-pruning.pruned","data":{"sessionID":session}}
+        })
+        .to_string();
+        assert!(matches!(classify_frame("", &frame), FrameClass::None));
+    }
 }
 
 #[test]

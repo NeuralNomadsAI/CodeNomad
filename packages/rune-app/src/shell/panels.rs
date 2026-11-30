@@ -774,7 +774,9 @@ fn header(
     mobile_two_row: bool,
     collapsed_actions: bool,
 ) -> El {
-    let title = if s.chat_title.is_empty() && project {
+    let title = if let Some((_, title)) = crate::launcher::pending_selection(s) {
+        title
+    } else if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {
             s.screen
                 .launcher()

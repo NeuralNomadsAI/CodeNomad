@@ -59,6 +59,45 @@ fn reasoning_group_uses_native_block_keys_and_reveals_its_parts() {
 }
 
 #[test]
+fn collapsed_reasoning_retains_live_text_without_invalidating_its_header() {
+    use crate::{content::ReasoningEvent, transport::Event};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    let mut s = crate::init();
+    crate::settings::fixture_transcript(&mut s, json!({"showThinkingBlocks":true}));
+    s.messages = vec![crate::history::decode_message(&json!({
+        "id":"step","type":"assistant","content":[{"type":"reasoning","text":"**Title**\n\nBody"}]
+    })).unwrap().into()];
+    s.phase = crate::Phase::Streaming;
+    let (out, incoming) = crate::bounded(4);
+    s.incoming = Some(incoming);
+    let mut rt = Runtime::new(s, crate::view, (960.0, 800.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let revision = rt.state.revision;
+    out.try_send(Event::Reasoning(
+        "step".into(),
+        ReasoningEvent::Delta {
+            ordinal: 0,
+            text: " latest fragment".into(),
+        },
+    ))
+    .unwrap();
+    assert!(!crate::chat::events::poll_chat(&mut rt.state, 16));
+    assert_eq!(rt.state.revision, revision);
+
+    let (x, y) = rt.find("toggle-reasoning-step:0").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("Body latest fragment")
+    );
+}
+
+#[test]
 fn rail_reasoning_ordinals_count_visible_runs_not_fragments() {
     use serde_json::json;
     let row = crate::history::decode_message(&json!({"id":"step","type":"assistant","content":[

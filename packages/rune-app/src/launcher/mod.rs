@@ -1,5 +1,7 @@
 //! One serialized opening action at a time; HTTP never runs on the UI thread.
 pub(crate) mod clone;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cold_switch_tests;
 mod connection;
 pub(crate) mod disconnected;
 mod folders;
@@ -21,6 +23,7 @@ pub(crate) mod server_add;
 mod sessions;
 #[cfg(test)]
 pub(crate) use sessions::bind as bind_for_test;
+pub(crate) use sessions::pending_selection;
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;
@@ -405,6 +408,7 @@ pub struct Launcher {
     pub(crate) connection_generation: u64,
     pending_connection_generation: u64,
     selection_ticket: Option<u64>,
+    cold_selection: Option<sessions::ColdSelection>,
     close_mission_reader_on_bind: bool,
     rebinding_failed: bool,
     boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
@@ -470,6 +474,9 @@ impl Launcher {
     pub fn blocks_prompt(&self) -> bool {
         self.pending && !self.listing
     }
+    pub(crate) fn can_select_session(&self) -> bool {
+        !self.pending || self.cold_selection.is_some()
+    }
     pub(crate) fn is_listing(&self) -> bool {
         self.listing
     }
@@ -514,6 +521,7 @@ pub(crate) fn cancel_pending_restore(s: &mut State) -> bool {
     l.listing = false;
     l.pending_restore_intent = None;
     l.selection_ticket = None;
+    l.cold_selection = None;
     l.resume_after_job = false;
     l.stopped_during_pending.clear();
     l.stopped_during_pending_overflow = false;
@@ -683,6 +691,7 @@ impl Launcher {
             connection_generation: 0,
             pending_connection_generation: 0,
             selection_ticket: None,
+            cold_selection: None,
             close_mission_reader_on_bind: false,
             rebinding_failed: false,
             boot,
@@ -717,6 +726,7 @@ impl Launcher {
     pub(crate) fn clear_pending_for_test(&mut self) {
         self.pending = false;
         self.result = None;
+        self.cold_selection = None;
     }
 
     pub(crate) fn renewing_managed_session(&self) -> bool {
@@ -728,6 +738,15 @@ impl Launcher {
     fn job(
         &mut self,
         error: &'static str,
+        f: impl Future<Output = Result<Reply>> + crate::platform::TaskBound + 'static,
+    ) {
+        self.launch_job(error, false, f);
+    }
+
+    fn launch_job(
+        &mut self,
+        error: &'static str,
+        cancel_on_close: bool,
         f: impl Future<Output = Result<Reply>> + crate::platform::TaskBound + 'static,
     ) {
         if self.pending {
@@ -749,7 +768,15 @@ impl Launcher {
         let wake = self.wake.clone();
         crate::platform::spawn(async move {
             // Only the operation label reaches the UI; responses and credentials stay private.
-            let result = match f.await {
+            let result = if cancel_on_close {
+                let Some(result) = codenomad_client::runtime::until_closed(&out, f).await else {
+                    return;
+                };
+                result
+            } else {
+                f.await
+            };
+            let result = match result {
                 Ok(reply) => Ok(reply),
                 Err(err)
                     if codenomad_client::http::authentication_expired(&err)
@@ -1635,10 +1662,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let stopped_during_pending_overflow = std::mem::take(&mut l.stopped_during_pending_overflow);
     let close_mission_reader = std::mem::take(&mut l.close_mission_reader_on_bind);
     let rebinding_failed = std::mem::take(&mut l.rebinding_failed);
-    if l.selection_ticket
-        .take()
-        .is_some_and(|ticket| ticket != s.notifications.navigation_ticket())
-    {
+    let cold_selection = l.cold_selection.take();
+    let selection_ticket = l.selection_ticket.take();
+    if selection_ticket.is_some_and(|ticket| ticket != s.notifications.navigation_ticket()) {
         l.adopt_recovered_for = None;
         if rebinding_failed && s.phase == Phase::Reconnecting {
             s.phase = Phase::Failed;
@@ -2034,11 +2060,25 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         choose_destination(s, b.session, retry_ticket, tx);
                     }
                 } else {
+                    if let Some(selection) = cold_selection.as_ref()
+                        && !selection.placement_current()
+                    {
+                        sessions::retry_cold_selection(
+                            s,
+                            cold_selection.unwrap(),
+                            dismiss,
+                            selection_ticket,
+                            close_mission_reader,
+                        );
+                        tx.instant();
+                        return true;
+                    }
+                    let cold = cold_selection.and_then(|pending| pending.confirmed(&b));
                     dismiss_origin_panel(s, dismiss, tx);
                     if close_mission_reader {
                         crate::workspace::close_mission_reader(s);
                     }
-                    bind(s, b, title, visit, &slug, tx);
+                    sessions::bind_selected(s, b, title, visit, &slug, cold, tx);
                 }
             } else {
                 if let Some(l) = s.screen.launcher_mut() {

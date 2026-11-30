@@ -2,6 +2,7 @@
 mod accounts;
 mod google;
 mod plans;
+mod plugin;
 mod quota_marks;
 pub(crate) mod selection;
 #[cfg(test)]
@@ -423,6 +424,17 @@ async fn owned_read(app: &App, q: &Query, requested: &str, until: Instant) -> Re
     owned.directory = tokio::time::timeout_at(until, owned.session()).await.map_err(|_| Refusal::Unavailable)??;
     let free = special::free_model(requested, q.model.as_deref());
     let provider = if free { Some(&FREE) } else { resolve(requested) };
+    if provider.is_none() && plugin::valid_id(requested) {
+        if let Some(snapshot) = plugin::read(&owned, requested, until - Duration::from_secs(3)).await? {
+            if owned.session().await? != owned.directory {
+                return Err(Refusal::Foreign);
+            }
+            return Ok(snapshot);
+        }
+        if owned.session().await? != owned.directory {
+            return Err(Refusal::Foreign);
+        }
+    }
     let state = &app.provider_usage;
     let native =
         if !free && provider.is_none_or(|p| p.id == "codex") { codex(state, &owned, requested).await } else { None };

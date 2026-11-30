@@ -2,7 +2,9 @@ use super::*;
 
 impl Children {
     pub(in crate::chat) fn background_session(s: &mut State) {
-        if s.transcript_display.children.background_pending.is_some() {
+        if crate::chat::reader::placement_pending(s)
+            || s.transcript_display.children.background_pending.is_some()
+        {
             return;
         }
         let Some(backend) = s.transcript_display.children.backend.clone() else {

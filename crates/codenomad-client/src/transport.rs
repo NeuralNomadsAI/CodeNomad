@@ -251,8 +251,20 @@ pub async fn run_backend_reading(
     wake: Wake,
     reading: crate::recovery::ReadingLane,
 ) -> crate::history::Result<()> {
+    run_backend_reading_fenced(backend, out, input, wake, reading, None).await
+}
+
+pub async fn run_backend_reading_fenced(
+    backend: crate::backend::Backend,
+    out: Sender<Event>,
+    input: Receiver<Command>,
+    wake: Wake,
+    reading: crate::recovery::ReadingLane,
+    placement: Option<crate::backend::HistoryFence>,
+) -> crate::history::Result<()> {
     if !publish(&out, &wake, Event::Connected(backend.clone())).await {
         return Ok(());
     }
-    crate::recovery::run_with_reading(backend, out, input, wake, Some(reading)).await
+    crate::recovery::run_with_reading_fenced(backend, out, input, wake, Some(reading), placement)
+        .await
 }

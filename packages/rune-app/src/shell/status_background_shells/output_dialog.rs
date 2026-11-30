@@ -177,17 +177,18 @@ pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
     let scope_stop = s.input_scope.clone();
     let scope_close = s.input_scope.clone();
 
-    let stop_handler: Option<ActionFn> = running.then(|| {
-        let handler: ActionFn = Box::new(move |s: &mut State, _tx| {
-            if s.current_scope(&scope_stop) {
-                let wake = s.wake.clone();
-                s.status_services
-                    .background_shells
-                    .terminate_shell(shell_id.clone(), &wake);
-            }
+    let stop_handler: Option<ActionFn> = (running && !crate::chat::reader::placement_pending(s))
+        .then(|| {
+            let handler: ActionFn = Box::new(move |s: &mut State, _tx| {
+                if s.current_scope(&scope_stop) && !crate::chat::reader::placement_pending(s) {
+                    let wake = s.wake.clone();
+                    s.status_services
+                        .background_shells
+                        .terminate_shell(shell_id.clone(), &wake);
+                }
+            });
+            handler
         });
-        handler
-    });
 
     shell_output::shell_output_dialog(
         t("backgroundProcessOutputDialog.title"),

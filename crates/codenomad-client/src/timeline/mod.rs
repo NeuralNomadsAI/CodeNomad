@@ -4,7 +4,7 @@ use crate::{
     history::{Result, valid_id},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     collections::HashSet,
     sync::{
@@ -86,6 +86,17 @@ pub struct Outline {
 /// The view invalidates this revision on undo and on revocation of its history read.
 #[derive(Default)]
 pub struct OutlineRevision(AtomicU64);
+
+pub type PrefetchedOutline = (
+    String,
+    crate::Receiver<Result<PrefetchedOutlinePage>>,
+    crate::backend::HistoryFence,
+);
+
+pub struct PrefetchedOutlinePage {
+    stamp: String,
+    page: Page,
+}
 
 impl OutlineRevision {
     pub fn invalidate(&self) {
@@ -171,6 +182,37 @@ impl Backend {
         saved: Option<Arc<Outline>>,
         show_saved: impl FnOnce(Option<Arc<Outline>>),
     ) -> Result<Outline> {
+        self.read_outline_prefetched(revision, project, saved, show_saved, None)
+            .await
+    }
+
+    pub async fn prefetch_outline(&self) -> Result<PrefetchedOutlinePage> {
+        let response = self
+            .client
+            .post(format!(
+                "{}api/workspaces/{}/session-history/outline",
+                self.base, self.workspace
+            ))
+            .header(crate::backend::HISTORY_PLACEMENT_HEADER, "1")
+            .json(&json!({"sessionID":self.session}))
+            .send()
+            .await?
+            .error_for_status()?;
+        let stamp = crate::backend::history_stamp_header(&response)
+            .ok_or("unattested history outline")?
+            .to_owned();
+        let page = serde_json::from_value(read_json_limited(response, PAGE_BYTES).await?)?;
+        Ok(PrefetchedOutlinePage { stamp, page })
+    }
+
+    pub async fn read_outline_prefetched(
+        &self,
+        revision: &OutlineRevision,
+        project: Option<&str>,
+        saved: Option<Arc<Outline>>,
+        show_saved: impl FnOnce(Option<Arc<Outline>>),
+        mut prefetch: Option<PrefetchedOutline>,
+    ) -> Result<Outline> {
         if !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err("invalid outline scope".into());
         }
@@ -179,12 +221,15 @@ impl Backend {
             self.base, self.workspace
         );
         let stamp = revision.0.load(SeqCst);
+        let (placement, identity) = self.outline_session(project).await?;
+        prefetch = prefetch.filter(|(stamp, _, fence)| stamp == &placement && fence.is_current());
+        let fence = prefetch.as_ref().map(|(_, _, fence)| fence.clone());
         let current = || {
-            (revision.0.load(SeqCst) == stamp)
-                .then_some(())
-                .ok_or(Blocked::Conflict)
+            (revision.0.load(SeqCst) == stamp
+                && fence.as_ref().is_none_or(|fence| fence.is_current()))
+            .then_some(())
+            .ok_or(Blocked::Conflict)
         };
-        let (undo, identity) = self.outline_session(project).await?;
         current()?;
         let check_seed = saved.is_some();
         let saved = saved.filter(|seed| {
@@ -210,19 +255,39 @@ impl Backend {
             if !known.is_empty() {
                 body["known"] = json!(known);
             }
-            let response = self.client.post(&url).json(&body).send().await?;
-            if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
-                known = &[];
-                scan = Scan::default();
-                continue;
-            }
-            let response = response.error_for_status()?;
-            let page = serde_json::from_value(read_json_limited(response, PAGE_BYTES).await?)?;
+            let prefetched = if known.is_empty() {
+                if let Some((stamp, received, _)) = prefetch.take() {
+                    received
+                        .recv()
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .filter(|page| page.stamp == stamp)
+                        .map(|page| page.page)
+                } else {
+                    None
+                }
+            } else {
+                prefetch = None;
+                None
+            };
+            let page = if let Some(page) = prefetched {
+                page
+            } else {
+                let response = self.client.post(&url).json(&body).send().await?;
+                if response.status() == reqwest::StatusCode::BAD_REQUEST && !known.is_empty() {
+                    known = &[];
+                    scan = Scan::default();
+                    continue;
+                }
+                let response = response.error_for_status()?;
+                serde_json::from_value(read_json_limited(response, PAGE_BYTES).await?)?
+            };
             current()?;
             let total = scan.accept_with(page, saved.as_deref().filter(|_| !known.is_empty()))?;
             // Each broker page is stable within its own request. The native undo boundary
             // and the live revision together fence the complete multi-page scan.
-            if self.outline_session(project).await? != (undo.clone(), identity.clone()) {
+            if self.outline_session(project).await? != (placement.clone(), identity.clone()) {
                 return Err(OutlineIdentityChanged.into());
             }
             current()?;
@@ -247,7 +312,7 @@ impl Backend {
         }
     }
 
-    async fn outline_session(&self, project: Option<&str>) -> Result<(Value, Option<Identity>)> {
+    async fn outline_session(&self, project: Option<&str>) -> Result<(String, Option<Identity>)> {
         let value = read_json(
             self.client
                 .get(format!(
@@ -264,7 +329,7 @@ impl Backend {
             return Err(OutlineIdentityChanged.into());
         }
         Ok((
-            record["revert"].clone(),
+            crate::backend::history_stamp(record),
             project.and_then(|root| Identity::from_session(self, root, record)),
         ))
     }

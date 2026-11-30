@@ -31,6 +31,7 @@ pub(super) fn note_inbox_frame(
             || data.contains("session.deleted")
             || data.contains("session.revert.")
             || data.contains("session.compaction.")
+            || data.contains("rpc.codenomad.session-pruning.pruned")
             || data.contains("\\u"))
     {
         return 0;
@@ -72,19 +73,24 @@ fn matches_history_boundary(
     own_session
         && match native["type"].as_str() {
             Some("session.moved") => session_moved_away_in(session, session_directory, native),
-            Some(
-                "session.deleted"
-                | "session.revert.committed"
-                | "session.revert.staged"
-                | "session.revert.cleared"
-                | "session.inbox.cancelled"
-                | "session.inbox.delivered"
-                | "session.compaction.started"
-                | "session.compaction.ended"
-                | "session.compaction.failed",
-            ) => true,
-            _ => false,
+            kind => kind.is_some_and(is_history_mutation),
         }
+}
+
+pub(super) fn is_history_mutation(kind: &str) -> bool {
+    matches!(
+        kind,
+        "session.deleted"
+            | "session.revert.committed"
+            | "session.revert.staged"
+            | "session.revert.cleared"
+            | "session.inbox.cancelled"
+            | "session.inbox.delivered"
+            | "session.compaction.started"
+            | "session.compaction.ended"
+            | "session.compaction.failed"
+            | "rpc.codenomad.session-pruning.pruned"
+    )
 }
 
 fn matches_inbox_value(

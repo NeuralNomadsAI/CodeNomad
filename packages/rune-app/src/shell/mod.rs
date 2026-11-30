@@ -176,6 +176,15 @@ fn body(
     }
     let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
     let body = match &s.screen {
+        _ if crate::launcher::pending_selection(s).is_some() => {
+            let loading = crate::strings::t("history.navigation.loading");
+            rune::col()
+                .full_width()
+                .pad(rune_theme_codenomad::Space::Md)
+                .role("status")
+                .label_static(loading)
+                .child(rune::text(loading))
+        }
         Screen::Launcher(_) if crate::git::has_preview(s) => crate::git::reader(s),
         Screen::Launcher(_) if workspace::mission_has_reader(s) => workspace::mission_reader(s),
         Screen::Launcher(_) => crate::chat::view::no_session_view(s, cx),

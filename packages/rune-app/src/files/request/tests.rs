@@ -40,7 +40,7 @@ impl Fixture {
         Self {
             listener,
             backend,
-            reads: Reads::default(),
+            reads: Reads::with_shared_limit(2),
         }
     }
     fn start(&self) -> (Tree, Flight) {

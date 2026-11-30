@@ -47,6 +47,30 @@ pub(super) fn part_window(len: usize, steps: usize) -> (usize, usize) {
     )
 }
 
+pub(super) fn paints_row(s: &State, index: usize) -> bool {
+    let rows = s.transcript_display.messages.visible(&s.messages);
+    rows.get(index).is_some_and(|row| {
+        !is_hidden_control_row(row) && super::anchors::context_visible(s, &row.role)
+    })
+}
+
+pub(super) fn paints_part(s: &State, row: usize, part: usize) -> bool {
+    if !paints_row(s, row) {
+        return false;
+    }
+    let row = &s.messages[row];
+    let (head, tail) = part_window(row.parts.len(), super::anchors::steps(s, &row.id));
+    part < head || part >= tail
+}
+
+pub(super) fn reasoning_body_visible(s: &State, row: usize, part: usize) -> bool {
+    paints_part(s, row, part)
+        && super::anchors::reasoning_visible(s)
+        && super::tool_groups::Groups::project(s)
+            .collapsed_target(s, row, part)
+            .is_none()
+}
+
 #[derive(Clone, Copy)]
 enum RowSource {
     Committed(usize),

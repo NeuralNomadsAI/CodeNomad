@@ -397,15 +397,27 @@ pub(crate) async fn read(
     result
 }
 
+#[cfg(test)]
 pub(super) async fn opened(epoch: u64, out: &Sender<Input>, state: &State) -> Result<()> {
     opened_at(epoch, out, state, state.inbox.current_ingress()).await
 }
 
+#[cfg(test)]
 pub(super) async fn opened_at(
     epoch: u64,
     out: &Sender<Input>,
     state: &State,
     mark: u64,
+) -> Result<()> {
+    opened_at_with_preferences(epoch, out, state, mark, true).await
+}
+
+pub(super) async fn opened_at_with_preferences(
+    epoch: u64,
+    out: &Sender<Input>,
+    state: &State,
+    mark: u64,
+    refresh_workspace_preferences: bool,
 ) -> Result<()> {
     if let Some(signals) = &state.catalogue {
         signals.reconnected();
@@ -415,14 +427,15 @@ pub(super) async fn opened_at(
         state.upstream.store(true, SeqCst);
     }
     out.send(Input::Opened(epoch)).await?;
-    if state.preferences.is_some() {
+    if state.preferences.is_some() && refresh_workspace_preferences {
         state
             .notify_preferences(crate::settings::Owner::Config, out)
             .await?;
         state
             .notify_preferences(crate::settings::Owner::State, out)
             .await?;
-    } else if state.catalogue.is_none()
+    } else if state.preferences.is_none()
+        && state.catalogue.is_none()
         && let Some(notices) = state.preferences_notices.get()
     {
         for owner in [

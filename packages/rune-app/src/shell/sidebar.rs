@@ -814,7 +814,7 @@ fn visible_rows_with_options(
 ) -> (bool, Vec<VisibleRow>, usize) {
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
-    let selected_id = workspace::active_session(s);
+    let selected_id = selected_session(s);
     if !l.show_search {
         let (first, linked) = session_rows(l, false);
         let mut seen_roots = HashSet::new();
@@ -949,6 +949,12 @@ fn visible_rows_with_options(
         })
         .collect();
     (remote_search, rows, hidden_match_count)
+}
+
+fn selected_session(s: &State) -> Option<&str> {
+    crate::launcher::pending_selection(s)
+        .map(|(id, _)| id)
+        .or_else(|| workspace::active_session(s))
 }
 
 pub(super) fn visible_session_ids(s: &State) -> Vec<String> {
@@ -1405,44 +1411,48 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
             };
             let id = entry.id.clone();
             let raw_title = entry.title.clone();
-            let selected = workspace::active_session(s) == Some(id.as_str());
+            let selected = selected_session(s) == Some(id.as_str());
             let row_key = format!("session-{id}");
-            let (status_pill, status_clearable) =
-                match row_badge_info(s, &id, selected, &row_labels) {
-                    Some((kind, badge_label, clearable)) => {
-                        let pill = if clearable {
-                            let clear_id = id.clone();
-                            let clear_aria = catalogue::format(
-                                render_locale,
-                                "sessionList.status.clearAriaLabel",
-                                &[("status", badge_label)],
-                            );
-                            theme::session_status_pill(
-                                &format!("session-status-{id}"),
-                                kind,
-                                badge_label,
-                                Some(row_labels.status_clear),
-                                Some(&clear_aria),
-                                Some(Rc::new(move |s: &mut State, tx: &mut Tx| {
-                                    if workspace::clear_session_badge(s, &clear_id) {
-                                        tx.instant();
-                                    }
-                                })),
-                            )
-                        } else {
-                            theme::session_status_pill::<State>(
-                                &format!("session-status-{id}"),
-                                kind,
-                                badge_label,
-                                None,
-                                None,
-                                None,
-                            )
-                        };
-                        (Some((pill, badge_label)), clearable)
-                    }
-                    None => (None, false),
-                };
+            let (status_pill, status_clearable) = match row_badge_info(
+                s,
+                &id,
+                workspace::active_session(s) == Some(id.as_str()),
+                &row_labels,
+            ) {
+                Some((kind, badge_label, clearable)) => {
+                    let pill = if clearable {
+                        let clear_id = id.clone();
+                        let clear_aria = catalogue::format(
+                            render_locale,
+                            "sessionList.status.clearAriaLabel",
+                            &[("status", badge_label)],
+                        );
+                        theme::session_status_pill(
+                            &format!("session-status-{id}"),
+                            kind,
+                            badge_label,
+                            Some(row_labels.status_clear),
+                            Some(&clear_aria),
+                            Some(Rc::new(move |s: &mut State, tx: &mut Tx| {
+                                if workspace::clear_session_badge(s, &clear_id) {
+                                    tx.instant();
+                                }
+                            })),
+                        )
+                    } else {
+                        theme::session_status_pill::<State>(
+                            &format!("session-status-{id}"),
+                            kind,
+                            badge_label,
+                            None,
+                            None,
+                            None,
+                        )
+                    };
+                    (Some((pill, badge_label)), clearable)
+                }
+                None => (None, false),
+            };
             let expander = if entry.has_children {
                 let activity = descendant_activity(s, entry.parent_archived, &entry.descendants);
                 let base_aria = catalogue::format(
@@ -1694,7 +1704,7 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                 },
                 screen::action_tx(&s.input_scope, move |s, tx| {
                     tx.focus(format!("session-{id}"), tx.focus_visible());
-                    if s.screen.launcher().is_some_and(|l| l.pending) {
+                    if s.screen.launcher().is_some_and(|l| !l.can_select_session()) {
                         return;
                     }
                     launcher::choose(s, id.clone(), tx)

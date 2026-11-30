@@ -97,7 +97,7 @@ impl Host {
 }
 
 pub(super) fn active_session_backend(s: &State) -> Option<Backend> {
-    if !shortcuts::has_active_session(s) {
+    if !shortcuts::has_active_session(s) || crate::chat::reader::placement_pending(s) {
         return None;
     }
     if let Some(backend) = s.composer.picker.backend()
@@ -123,7 +123,8 @@ pub(super) fn can_compact(s: &State) -> bool {
 }
 
 pub(super) fn can_undo(s: &State) -> bool {
-    active_session_backend(s).is_some()
+    crate::chat::message_actions::has_authoritative_history(s)
+        && active_session_backend(s).is_some()
         && !s.command_palette.actions.busy()
         && s.messages.iter().any(|m| m.role == "user")
 }

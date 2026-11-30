@@ -5,6 +5,7 @@ use reqwest::Response;
 use serde_json::{Value, json};
 const DEFERRED_MEDIA_HEADER: &str = "x-codenomad-media";
 const DEFERRED_MEDIA_VALUE: &str = "deferred";
+pub const HISTORY_PLACEMENT_HEADER: &str = "x-codenomad-history-placement";
 
 #[derive(Clone)]
 pub struct Backend {
@@ -201,6 +202,21 @@ pub struct AuthStatus {
 }
 
 impl Backend {
+    pub fn history_fence(&self) -> HistoryFence {
+        HistoryFence {
+            backend: self.clone(),
+            location: self
+                .client
+                .sse_hub()
+                .placement_revision(&self.workspace, &self.session),
+            history: self
+                .client
+                .sse_hub()
+                .history_revision(&self.workspace, &self.session),
+            transport: self.client.stream_drop_epoch(),
+        }
+    }
+
     pub async fn connect(address: &str, password: &str) -> Result<Self> {
         Self::connect_with_bootstrap(address, password, None).await
     }
@@ -468,23 +484,39 @@ impl Backend {
             .filter(|ms| *ms > 0)
     }
 
+    async fn window_response(&self, target: &Value, prefetch: bool) -> Result<Response> {
+        let mut request = self
+            .client
+            .post(format!(
+                "{}api/workspaces/{}/session-history/window",
+                self.base, self.workspace
+            ))
+            .header(
+                "x-codenomad-user-files",
+                crate::attachments::USER_FILES_REFERENCE,
+            )
+            .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
+            .json(&json!({"sessionID":self.session,"target":target}));
+        if prefetch {
+            request = request.header(HISTORY_PLACEMENT_HEADER, "1");
+        }
+        Ok(request.send().await?.error_for_status()?)
+    }
+
+    pub async fn prefetch_window(&self) -> Result<(String, Page)> {
+        let target = json!({"kind":"latest"});
+        let response = self.window_response(&target, true).await?;
+        let stamp = history_stamp_header(&response)
+            .ok_or("unattested history window")?
+            .to_owned();
+        let value = read_json_limited(response, history::WINDOW_BYTES).await?;
+        Ok((stamp, history::decode_target(value, &target)?))
+    }
+
     pub async fn page(&self, target: Value) -> Result<Page> {
         // Match the broker's window envelope; other endpoints retain their own limits.
         let value = read_json_limited(
-            self.client
-                .post(format!(
-                    "{}api/workspaces/{}/session-history/window",
-                    self.base, self.workspace
-                ))
-                .header(
-                    "x-codenomad-user-files",
-                    crate::attachments::USER_FILES_REFERENCE,
-                )
-                .header(DEFERRED_MEDIA_HEADER, DEFERRED_MEDIA_VALUE)
-                .json(&json!({"sessionID":self.session,"target":target}))
-                .send()
-                .await?
-                .error_for_status()?,
+            self.window_response(&target, false).await?,
             history::WINDOW_BYTES,
         )
         .await?;
@@ -915,6 +947,67 @@ impl Backend {
         }
         out
     }
+}
+
+#[derive(Clone)]
+pub struct HistoryFence {
+    backend: Backend,
+    location: u64,
+    history: u64,
+    transport: u64,
+}
+
+impl HistoryFence {
+    pub fn placement_current(&self) -> bool {
+        let b = &self.backend;
+        self.location
+            == b.client
+                .sse_hub()
+                .placement_revision(&b.workspace, &b.session)
+            && self.transport == b.client.stream_drop_epoch()
+            && !b.client.has_unattested_stream_drop()
+            && !b.client.server_identity_mismatch()
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.placement_current() && self.history_current()
+    }
+
+    pub fn history_current(&self) -> bool {
+        let b = &self.backend;
+        self.history
+            == b.client
+                .sse_hub()
+                .history_revision(&b.workspace, &b.session)
+    }
+}
+
+impl Backend {
+    pub fn same_checkout(&self, next: &Self) -> bool {
+        self.base == next.base
+            && self.workspace == next.workspace
+            && self.session_directory.is_some()
+            && self.session_directory == next.session_directory
+            && self.client.same_connection(&next.client)
+    }
+}
+
+pub(crate) fn history_stamp_header(response: &Response) -> Option<&str> {
+    response
+        .headers()
+        .get(HISTORY_PLACEMENT_HEADER)?
+        .to_str()
+        .ok()
+}
+
+pub(crate) fn history_stamp(row: &Value) -> String {
+    let fields = json!([
+        row["id"],
+        row["projectID"],
+        row["location"]["directory"],
+        row["revert"]
+    ]);
+    crate::speech::sha256_bytes_hex(fields.to_string().as_bytes())
 }
 
 const MAX_ERROR_SESSIONS: usize = 64;

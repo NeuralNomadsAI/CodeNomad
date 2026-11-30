@@ -403,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn ba35_status_token_metric_chips_stay_rectangular() {
+    fn status_token_metric_chips_use_the_shared_chip_radius() {
         for dark in [false, true] {
             let mut rt = Runtime::new(
                 dark,
@@ -422,8 +422,9 @@ mod tests {
                 .find(|el| el.key.as_deref() == Some("status-chip"))
                 .expect("status token chip");
             assert_eq!(
-                chip.radius, 0.0,
-                "BA35: usage::metric Status token chip must be rectangular (dark={dark})"
+                chip.radius,
+                tokens(dark).length(Length::ChipRadius).px(),
+                "Status token chip radius in dark={dark}"
             );
         }
     }

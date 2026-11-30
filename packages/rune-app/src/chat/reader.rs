@@ -66,6 +66,9 @@ pub(crate) struct Reader {
     connection: Arc<AtomicU64>,
     revoked: Arc<AtomicBool>,
     generation: u64,
+    prefetched: Option<PrefetchedWindow>,
+    provisional: Option<codenomad_client::backend::HistoryFence>,
+    pub(super) pending_placement: bool,
     bookmark: Bookmark,
     bookmark_width: f32,
     width_grew_while_deferred: bool,
@@ -86,6 +89,12 @@ pub(crate) struct Reader {
     settling: bool,
     settled_inbox: Vec<String>,
     settled_confirmations: Vec<String>,
+}
+
+struct PrefetchedWindow {
+    stamp: String,
+    response: Receiver<crate::history::Result<(String, crate::history::Page)>>,
+    fence: codenomad_client::backend::HistoryFence,
 }
 
 impl Reader {
@@ -121,6 +130,9 @@ impl Reader {
                 connection: connection.clone(),
                 revoked: revoked.clone(),
                 generation: 0,
+                prefetched: None,
+                provisional: None,
+                pending_placement: false,
                 bookmark: Bookmark::Latest,
                 bookmark_width: 0.0,
                 width_grew_while_deferred: false,
@@ -225,6 +237,7 @@ impl Reader {
     }
 
     pub(crate) fn stop_content(&mut self) {
+        self.prefetched = None;
         self.hidden = true;
         self.pending_scroll = false;
         self.last_taken = None;
@@ -418,7 +431,8 @@ impl Reader {
     }
 
     pub(crate) fn blocks_send_while(&self, stream_offline: bool) -> bool {
-        self.hidden
+        self.pending_placement
+            || self.hidden
             || self.gap
             || self.parked
             || self.settling
@@ -499,12 +513,63 @@ impl Reader {
     }
 
     pub(crate) fn install(&mut self, gap: bool) {
+        self.prefetched = None;
+        self.provisional = None;
         self.installed = true;
         self.gap = gap;
         self.parked = false;
         self.pending_scroll |= self.resume_pending;
         self.resume_pending = false;
         self.offline_send = false;
+    }
+
+    pub(crate) fn prefetch(
+        &mut self,
+        stamp: String,
+        window: Receiver<crate::history::Result<(String, crate::history::Page)>>,
+        fence: codenomad_client::backend::HistoryFence,
+    ) {
+        self.prefetched = Some(PrefetchedWindow {
+            stamp,
+            response: window,
+            fence,
+        });
+    }
+
+    pub(super) fn take_prefetched(&mut self) -> Option<crate::history::Page> {
+        if self.generation != 0 || self.connection.load(SeqCst) != 0 || self.installed {
+            self.prefetched = None;
+        }
+        let pending = self.prefetched.as_ref()?;
+        if !pending.fence.is_current() {
+            self.prefetched = None;
+            return None;
+        }
+        let result = match pending.response.try_recv() {
+            Err(codenomad_client::TryRecvError::Empty) => return None,
+            Ok(Ok((stamp, page))) if stamp == pending.stamp && !page.rows.is_empty() => {
+                self.provisional = Some(pending.fence.clone());
+                Some(page)
+            }
+            _ => None,
+        };
+        self.prefetched = None;
+        result
+    }
+
+    pub(crate) fn provisional(&self) -> bool {
+        self.pending_placement || self.provisional.is_some()
+    }
+
+    pub(super) fn provisional_expired(&self) -> bool {
+        self.provisional
+            .as_ref()
+            .is_some_and(|fence| !fence.is_current())
+    }
+
+    pub(super) fn revoke_prefetch(&mut self) -> bool {
+        self.prefetched = None;
+        self.provisional.take().is_some()
     }
 
     pub(crate) fn stream_reconnected(&mut self) {
@@ -745,6 +810,13 @@ impl Reader {
         }
         false
     }
+}
+
+pub(crate) fn placement_pending(s: &State) -> bool {
+    crate::launcher::pending_selection(s).is_some()
+        || s.reader
+            .as_ref()
+            .is_some_and(|reader| reader.pending_placement)
 }
 
 pub(crate) fn renderer_ready(s: &mut State, tx: &mut Tx) -> bool {
