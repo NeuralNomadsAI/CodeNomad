@@ -622,7 +622,9 @@ impl SideCarsSection {
                     t("remoteAccess.address.open"),
                     !running || row_busy,
                     move |_: &mut S, tx| {
-                        let _ = tx.open_url(&external_url);
+                        if !super::refuse_external_activation() {
+                            let _ = tx.open_url(&external_url);
+                        }
                     },
                 )
                 .key(format!("sidecar-open-external-{}", sidecar.id));

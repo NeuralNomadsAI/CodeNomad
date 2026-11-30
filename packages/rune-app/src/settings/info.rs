@@ -419,7 +419,10 @@ impl Info {
                     t("releases.desktop.install"),
                     busy || self.failed,
                     move |s: &mut S| {
-                        if let Some(info) = access(s) {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot install and restart the desktop app",
+                        ) && let Some(info) = access(s)
+                        {
                             info.install_requested = true;
                             info.release_open.clear();
                         }

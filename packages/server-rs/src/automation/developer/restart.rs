@@ -58,6 +58,9 @@ pub(in crate::automation) async fn dispatch(pins: &Pins, session: &str, body: &V
     if !pins.is_current(session, token) {
         return stale_inspection();
     }
+    if target.native_identity.starts_with("rune:") && target.window.window_id != "main" {
+        return refuse(Status::CONFLICT, "Select the main Rune window before restarting CodeNomad");
+    }
     let Some(access) = pins.access(run, false) else {
         return stale_inspection();
     };

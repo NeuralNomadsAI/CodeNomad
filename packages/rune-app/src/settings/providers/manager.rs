@@ -598,10 +598,15 @@ impl Manager {
         if self.can_submit_auth()
             && let Some(flow) = &mut self.connect
         {
-            #[cfg(target_arch = "wasm32")]
             if matches!(flow.selected_method(), Some(AuthMethod::OAuth { .. })) {
-                flow.close_pending_popup();
-                flow.pending_popup = reserve_oauth_popup();
+                if crate::settings::refuse_external_activation() {
+                    return;
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    flow.close_pending_popup();
+                    flow.pending_popup = reserve_oauth_popup();
+                }
             }
             flow.pending_submit = true;
         }

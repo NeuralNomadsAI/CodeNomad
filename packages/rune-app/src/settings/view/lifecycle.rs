@@ -274,7 +274,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             } else {
                 let cancelled = s.shared.borrow_mut().memory.cancel_cleanup_confirmation();
                 if !cancelled {
-                    s.request_close(tx);
+                    s.request_close_from_input(tx);
                 }
             }
             true
@@ -399,6 +399,8 @@ pub(in crate::settings) fn focus(s: &mut Window, focused: bool, _: &mut rune::Tx
 }
 
 pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {
+    use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
+    close_secondary(SETTINGS_WINDOW_ID);
     s.focused.set(false);
     crate::platform::preferences_placement::closed();
     {

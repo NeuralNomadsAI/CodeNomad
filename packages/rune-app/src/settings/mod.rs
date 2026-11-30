@@ -183,6 +183,8 @@ pub(crate) fn fixture_state(s: &mut crate::State, value: serde_json::Value) {
 }
 #[cfg(not(target_arch = "wasm32"))]
 mod view;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use view::automation_window_fixture;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
@@ -845,6 +847,15 @@ pub(super) struct ExternalLink {
     seq: u64,
 }
 
+fn refuse_external_activation() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot open an external application",
+    );
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
 impl ExternalLink {
     pub(super) fn failed(&self) -> bool {
         self.failed
@@ -861,6 +872,9 @@ impl ExternalLink {
         tx: &mut rune::Tx,
         access: impl Fn(&mut S) -> Option<&mut Self> + 'static,
     ) {
+        if refuse_external_activation() {
+            return;
+        }
         self.clear();
         let seq = self.seq;
         let launch = tx.open_url_then(url, move |s: &mut S, result, _| {

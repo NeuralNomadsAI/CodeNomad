@@ -75,6 +75,15 @@ impl Target {
         params
     }
 
+    fn selector(&self) -> String {
+        let mut selector = format!("{}/{}/{}", self.native_identity, self.run_id, self.window.window_id);
+        if let Some(instance) = &self.window.window_instance {
+            selector.push('/');
+            selector.push_str(instance);
+        }
+        selector
+    }
+
     async fn still_available(&self) -> bool {
         self.window.window_instance.is_none()
             || native_parent::request("developer.status", self.native_params(), PROBE)
@@ -179,8 +188,8 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
     };
     let fresh = selects_window(&command);
     let explicit = match body.get("target") {
-        Some(_) if !(fresh || probe && body["purpose"] == "target") => {
-            return refuse(Status::BAD_REQUEST, "Select another window in a fresh inspection");
+        Some(_) if probe && body["purpose"] != "target" => {
+            return refuse(Status::BAD_REQUEST, "List windows or select an exact window");
         }
         Some(target) => match Target::parse(target) {
             Some(target) => Some(target),
@@ -189,7 +198,7 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
         None => None,
     };
     let pin = (!probe).then(|| pins.get(session, &body["pin"])).flatten();
-    if !probe && pin.is_none() {
+    if !probe && pin.is_none() && explicit.is_none() {
         if body.get("pin").is_some() {
             return coded(
                 Status::NOT_FOUND,
@@ -227,6 +236,10 @@ pub(super) async fn handle(pins: &Pins, session: &str, mode: &str, body: &Value,
             selected["windowId"] = json!(target.window.window_id);
         }
         return result(selected);
+    }
+
+    if !fresh && pin.as_ref().is_none_or(|pin| pin.target != target) {
+        return coded(Status::NOT_FOUND, "inspect-required", "Run codenomad.inspect before acting on this window");
     }
 
     let Some(access) = pins.access(run, explicit.is_some() && fresh) else {
@@ -289,15 +302,30 @@ async fn inventory_windows(native: &Value, target: &Target, session: &str) -> Ve
         .take(TARGETS)
         .filter_map(|row| {
             let window: Window = serde_json::from_value(row.clone()).ok()?;
-            Some((Target { window, ..target.clone() }, row["focused"] == true))
+            let title = row["title"].as_str().map(str::to_owned);
+            Some((Target { window, ..target.clone() }, row["focused"] == true, row["state"] == "open", title))
         })
         .collect();
     stream::iter(windows)
-        .map(|(target, focused)| async move {
-            let read = target.context(session).await.ok();
-            inventory_row(&target.window, focused, session, read.as_ref().map(|done| &done["context"]))
+        .map(|(target, focused, open, title)| async move {
+            let context = match target.context(session).await {
+                Ok(done) => Some(done),
+                Err(Failure::Target(_)) if open => return None,
+                Err(_) => None,
+            };
+            let mut row =
+                inventory_row(&target.window, focused, session, context.as_ref().map(|done| &done["context"]));
+            if let Some(title) = title {
+                row["title"] = json!(title);
+            }
+            if open {
+                row["state"] = json!("open");
+                row["target"] = json!(target.selector());
+            }
+            Some(row)
         })
         .buffered(TARGETS)
+        .filter_map(std::future::ready)
         .collect()
         .await
 }
@@ -322,6 +350,7 @@ fn inventory_row(window: &Window, focused: bool, session: &str, context: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn exact_target_includes_native_run_and_window_incarnation() {
@@ -363,5 +392,132 @@ mod tests {
         assert_eq!(row(Some(json!({"instanceId": "host~remote", "sessionId": "caller"})))["session"], "elsewhere");
         assert_eq!(row(Some(json!({"sessionId": "other", "sessionOpen": true})))["session"], "open");
         assert_eq!(row(None)["session"], "unknown");
+    }
+
+    #[tokio::test]
+    async fn secondary_window_routes_actions_and_capture_only_with_its_own_receipt() {
+        use crate::host::native_parent::tests::REQUEST;
+        const SETTINGS: &str = "rune:fixture/run/settings/s1";
+        const MAIN: &str = "rune:fixture/run/main/m1";
+        let open = std::sync::Arc::new(AtomicBool::new(true));
+        let fake_open = open.clone();
+        let host = move |method: &str, params: &Value| {
+            let main = json!({"windowId":"main", "windowInstance":"m1", "focused":true,
+                              "title":"CodeNomad Rune", "state":"open"});
+            let settings = json!({"windowId":"settings", "windowInstance":"s1", "focused":false,
+                                  "title":"Paramètres", "state":"open"});
+            let is_open = fake_open.load(Ordering::Acquire);
+            let selected = match params.get("windowId") {
+                None => Some(&main),
+                Some(id) if id == "main" && params["windowInstance"] == "m1" => Some(&main),
+                Some(id) if id == "settings" && params["windowInstance"] == "s1" && is_open => Some(&settings),
+                _ => None,
+            };
+            let mut status = json!({"nativeIdentity":"rune:fixture", "runId":"run", "state":"starting"});
+            if let Some(selected) = selected {
+                status["state"] = json!("ready");
+                status["windowId"] = selected["windowId"].clone();
+                status["windowInstance"] = selected["windowInstance"].clone();
+            }
+            Ok(match method {
+                "developer.targets" => {
+                    json!({"status":status, "windows":if is_open { vec![main,settings] } else { vec![main] }})
+                }
+                "developer.status" => json!({"status":status}),
+                "developer.execute" => {
+                    let selected = selected.expect("must not dispatch any action to a closed target");
+                    assert_eq!(params["runId"], "run");
+                    assert_eq!(params["sessionID"], "caller");
+                    let context = json!({"windowId":selected["windowId"],"windowInstance":selected["windowInstance"]});
+                    let section = selected["windowId"].as_str().unwrap();
+                    match params["command"]["action"].as_str().unwrap() {
+                        "context" => json!({"context":context}),
+                        "inspect" => json!({"context":context,"snapshot":section,"diagnostics":[],"document":section}),
+                        "click" | "screenshot" => {
+                            assert_eq!(params["document"], "settings");
+                            assert_eq!(section, "settings");
+                            if params["command"]["action"] == "click" {
+                                assert_eq!(params["command"]["ref"], "e1");
+                                json!({})
+                            } else {
+                                json!({"image":{"data":"cG5n","mime":"image/png"}})
+                            }
+                        }
+                        action => panic!("unexpected action {action}"),
+                    }
+                }
+                method => panic!("unexpected request {method}"),
+            })
+        };
+        REQUEST
+            .scope(Box::new(host), async {
+                let pins = Pins::default();
+                let call = async |mode, body: Value| {
+                    let ticket = selects_window(&body["command"]).then(|| pins.begin("caller", None).unwrap());
+                    let response = if mode == "developer-restart" {
+                        restart::dispatch(&pins, "caller", &body).await
+                    } else {
+                        handle(&pins, "caller", mode, &body, ticket).await
+                    };
+                    let status = response.status();
+                    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                    (status, serde_json::from_slice::<Value>(&body).unwrap())
+                };
+                let (_, inventory) = call("developer-probe", json!({"purpose":"targets"})).await;
+                let rows = inventory["result"]["windows"].as_array().unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(
+                    rows[1],
+                    json!({
+                        "target":SETTINGS, "windowId":"settings","windowInstance":"s1","focused":false,
+                        "session":"elsewhere","title":"Paramètres","state":"open",
+                    })
+                );
+
+                let (status, main) = call("developer-execute", json!({"command":{"action":"inspect"}})).await;
+                assert_eq!(status, Status::OK);
+                assert_eq!(main["result"]["context"]["windowId"], "main");
+                let (status, settings) =
+                    call("developer-execute", json!({"target":SETTINGS,"command":{"action":"inspect"}})).await;
+                assert_eq!(status, Status::OK);
+                assert_eq!(settings["result"]["context"]["windowId"], "settings");
+                let pin = &settings["result"]["pin"];
+                let click = json!({"action":"click","ref":"e1"});
+                let screenshot = json!({"action":"screenshot"});
+                let (status, _) = call(
+                    "developer-restart",
+                    json!({
+                        "pin":pin,"command":{
+                            "nativeIdentity":"rune:fixture","runId":"run","windowId":"settings","windowInstance":"s1",
+                            "restartId":"7c3e5066-017d-4ce1-a371-187ac459c4b2",
+                        }
+                    }),
+                )
+                .await;
+                assert_eq!(status, Status::CONFLICT);
+                assert!(pins.is_current("caller", pin.as_str().unwrap()));
+                let (_, wrong) = call("developer-execute", json!({"target":MAIN,"pin":pin,"command":click})).await;
+                assert_eq!(wrong["code"], "inspect-required");
+                assert_eq!(
+                    call("developer-execute", json!({"target":SETTINGS,"pin":pin,"command":click})).await.0,
+                    Status::OK
+                );
+                let (status, capture) =
+                    call("developer-execute", json!({"target":SETTINGS,"pin":pin,"command":screenshot})).await;
+                assert_eq!(status, Status::OK);
+                assert_eq!(capture["result"]["image"]["mime"], "image/png");
+                assert_eq!(call("developer-execute", json!({"pin":pin,"command":screenshot})).await.0, Status::OK);
+
+                open.store(false, Ordering::Release);
+                let (_, inventory) = call("developer-probe", json!({"purpose":"targets"})).await;
+                assert_eq!(inventory["result"]["windows"].as_array().unwrap().len(), 1);
+                for command in [json!({"action":"inspect"}), click, screenshot] {
+                    let (status, failure) =
+                        call("developer-execute", json!({"target":SETTINGS,"pin":pin,"command":command})).await;
+                    assert_eq!(status, Status::NOT_FOUND);
+                    assert_eq!(failure["code"], "target-gone");
+                }
+            })
+            .await;
     }
 }
