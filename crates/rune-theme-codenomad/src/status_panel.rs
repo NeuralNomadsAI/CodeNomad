@@ -64,6 +64,24 @@ pub static PLUS: Icon = Icon {
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></g>"#,
 };
 
+pub static PLUGIN_BLOCKS: Icon = Icon {
+    name: "lucide-blocks",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></g>"#,
+};
+
+pub static PLUGIN_PACKAGE: Icon = Icon {
+    name: "lucide-package",
+    view: 24.0,
+    body: r#"<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5m-9 5L3 8m9 5v8m-4.5-15.5 9 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub static PLUGIN_APP_WINDOW: Icon = Icon {
+    name: "lucide-app-window",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M6 6.5h.01M10 6.5h.01"/></g>"#,
+};
+
 pub static ARROW_UP: Icon = Icon {
     name: "lucide-chevron-up-sm",
     view: 24.0,
@@ -1759,12 +1777,77 @@ pub fn plugin_confirmation(card: El) -> Option<El> {
     None
 }
 
+pub fn plugin_dialog<S: 'static>(
+    key: &str,
+    title: &str,
+    description: Option<&str>,
+    close: Option<El>,
+    body: El,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let k = kit(layout::dark());
+    let confirming = close.is_none();
+    let card = col()
+        .key(key)
+        .role(if confirming { "alertdialog" } else { "dialog" })
+        .label(title)
+        .description(description.unwrap_or_default())
+        .full_width()
+        .max_w(if confirming { 480.0 } else { 544.0 })
+        .shrink()
+        .min_h(0.0)
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .modal_tx(true, dismiss)
+        .child(
+            row()
+                .full_width()
+                .items_center()
+                .pad(Space::Sm)
+                .child(
+                    text(title)
+                        .text_role(TextRole::Title)
+                        .role("heading")
+                        .grow(1.0)
+                        .shrink()
+                        .wrap(),
+                )
+                .children(close),
+        )
+        .child(
+            col()
+                .full_width()
+                .shrink()
+                .min_h(0.0)
+                .pad(Space::Md)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body),
+        );
+    col()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .padding(t.space(Space::Md).px())
+        .center()
+        .fill(t.color("overlay-scrim"))
+        .child(k.elevate(card, &k.elevation.overlay))
+}
+
+#[derive(Clone, Copy)]
+pub enum PluginMenuTrigger {
+    Add,
+    Row,
+}
+
 /// A compact trigger and, when open, the shared menu outside the scrolling Status pane.
 #[allow(clippy::too_many_arguments)]
 pub fn plugin_actions<S: 'static>(
     menu_key: String,
     trigger_key: &str,
     label: &str,
+    kind: PluginMenuTrigger,
     open: bool,
     disabled: bool,
     touch: bool,
@@ -1773,12 +1856,18 @@ pub fn plugin_actions<S: 'static>(
     change: impl Fn(&mut S, bool, &mut Tx) -> bool + 'static,
     close: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    // An installing source may have no native action until it appears in inventory.
-    if disabled || items.is_empty() {
-        return compact_icon_trigger(&MORE_HORIZONTAL, label, true, false).key(trigger_key);
+    let (glyph, placement) = match kind {
+        PluginMenuTrigger::Add => (&PLUS, rune_kit::Placement::BottomStart),
+        PluginMenuTrigger::Row => (&MORE_HORIZONTAL, rune_kit::Placement::BottomEnd),
+    };
+    if items.is_empty() && connection.is_none() {
+        return el();
+    }
+    if disabled {
+        return compact_icon_trigger(glyph, label, true, false).key(trigger_key);
     }
     let trigger = action_menu::trigger(
-        compact_icon_trigger(&MORE_HORIZONTAL, label, false, open)
+        compact_icon_trigger(glyph, label, false, open)
             .key(trigger_key)
             .has_popup(rune::HasPopup::Menu)
             .controls(&menu_key),
@@ -1791,13 +1880,24 @@ pub fn plugin_actions<S: 'static>(
     }
     let t = tokens(layout::dark());
     let connection = connection.map(|message| {
-        text(message)
-            .text_role(TextRole::Small)
-            .color(t.color("text-muted"))
-            .wrap_anywhere()
+        row()
+            .items_center()
+            .separate(Space::Xs)
             .padding(t.space(Space::Xs).px())
             .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
             .border_layout()
+            .child(
+                icon(&crate::settings::INFO_ICON, 14.0)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            )
+            .child(
+                text(message)
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-muted"))
+                    .wrap_anywhere()
+                    .shrink(),
+            )
     });
     let rows = items.into_iter().map(|item| {
         let row = action_menu::item_row(item.key.clone(), &item);
@@ -1811,6 +1911,7 @@ pub fn plugin_actions<S: 'static>(
         menu_key,
         label,
         trigger_key,
+        placement,
         None,
         touch,
         connection.into_iter().chain(rows),
@@ -1884,6 +1985,7 @@ mod tests {
                             "plugin-popup".into(),
                             "trigger",
                             "Actions for example",
+                            PluginMenuTrigger::Row,
                             *open,
                             false,
                             false,

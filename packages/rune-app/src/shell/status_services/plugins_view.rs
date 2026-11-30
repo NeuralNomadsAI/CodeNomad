@@ -1,11 +1,12 @@
 //! Right-panel Status: Plugins section view.
+pub(super) mod catalog;
 mod menu;
 
 use super::{
     plugins::PluginsPanel,
     plugins_cards::{add_source_panel, remove_confirm_card, system_attention_block},
 };
-use crate::{State, screen, strings::t};
+use crate::{State, screen, settings::integrations::connection_text, strings::t};
 use codenomad_client::{
     plugins::{
         ActivationControl, ConfigScope, RuntimeEntry, RuntimeSource, RuntimeState, Scope,
@@ -135,21 +136,7 @@ fn header_row(
         .key("plugins-refresh"),
     );
     if controls_available {
-        let scope_add = s.input_scope.clone();
-        actions = actions.child(
-            status_panel::compact_icon_button(
-                &status_panel::PLUS,
-                t("instanceServiceStatus.plugins.sources.add"),
-                locked,
-                panel.add_open,
-                move |s: &mut State, _tx: &mut Tx| {
-                    if s.current_scope(&scope_add) {
-                        s.status_services.plugins.open_add();
-                    }
-                },
-            )
-            .key("plugins-add-toggle"),
-        );
+        actions = actions.child(menu::add_button(s, panel, locked));
     }
     let project_available = panel
         .snapshot
@@ -219,7 +206,7 @@ fn control_row(
         .is_some_and(|r| matches!(r.state, RuntimeState::Failed { .. }));
 
     let state_line = integration.map(integration_state_line);
-    let connection_info = integration.map(integration_connection_message);
+    let connection_info = integration.map(connection_text);
     let removals = snap.removable_for_control(control);
     let pkg = control.runtime.as_ref().map(|r| &r.source);
     let overflow_key = format!("ctrl:{}", control.id);
@@ -237,6 +224,7 @@ fn control_row(
             },
             docs: integration.and_then(|e| e.docs.as_deref()),
             connection: connection_info.as_deref(),
+            host: integration,
             refresh: true,
         },
         locked,
@@ -329,7 +317,8 @@ fn runtime_row(
             package: snap.controls_available.then_some(&entry.source),
             removals: &removals,
             docs: integration.and_then(|i| i.docs.as_deref()),
-            connection: integration.map(integration_connection_message).as_deref(),
+            connection: None,
+            host: None,
             refresh: true,
         },
         locked,
@@ -382,8 +371,9 @@ fn source_row(s: &State, panel: &PluginsPanel, snap: &Snapshot, target: &str, lo
         menu::Actions {
             package: None,
             removals: &removals,
-            docs: integration.and_then(|i| i.docs.as_deref()),
+            docs: None,
             connection: None,
+            host: None,
             refresh: !installing,
         },
         locked,
@@ -561,68 +551,6 @@ fn integration_state_line(entry: &IntegrationView) -> (String, PluginStateTone) 
                 }
             }
         },
-    }
-}
-
-fn integration_connection_message(entry: &IntegrationView) -> String {
-    let app = entry.app.name.as_str();
-    if entry.state != IntegrationRuntimeState::Ok {
-        return t("integrations.connection.unknown").replace("{app}", app);
-    }
-    match entry.family {
-        IntegrationFamily::Native => {
-            let host = entry
-                .status
-                .as_ref()
-                .and_then(|st| st.host.as_ref())
-                .map(|h| h.state);
-            if host == Some(HostState::Unsupported) {
-                return t("integrations.connection.unsupported").replace("{app}", app);
-            }
-            let offers = entry
-                .status
-                .as_ref()
-                .and_then(|st| st.connection.as_ref())
-                .and_then(|c| c.offers)
-                .unwrap_or(0);
-            if offers == 1 {
-                t("integrations.connection.offers.one").replace("{app}", app)
-            } else if offers > 1 {
-                t("integrations.connection.offers.other")
-                    .replace("{app}", app)
-                    .replace("{count}", &offers.to_string())
-            } else if host == Some(HostState::Unknown) {
-                t("integrations.connection.hostClosed").replace("{app}", app)
-            } else {
-                t("integrations.connection.noOffer").replace("{app}", app)
-            }
-        }
-        IntegrationFamily::VendorMcp => {
-            let connected = entry
-                .status
-                .as_ref()
-                .and_then(|st| st.connection.as_ref())
-                .is_some_and(|c| c.state == Some(ConnectionState::Connected));
-            t(if connected {
-                "integrations.connection.detected"
-            } else {
-                "integrations.connection.absent"
-            })
-            .replace("{app}", app)
-        }
-        IntegrationFamily::Api => {
-            let connected = entry
-                .status
-                .as_ref()
-                .and_then(|st| st.connection.as_ref())
-                .is_some_and(|c| c.state == Some(ConnectionState::Connected));
-            t(if connected {
-                "integrations.connection.connected"
-            } else {
-                "integrations.connection.disconnected"
-            })
-            .replace("{app}", app)
-        }
     }
 }
 

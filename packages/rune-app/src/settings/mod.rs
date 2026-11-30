@@ -10,7 +10,7 @@ mod general;
 mod host_support;
 mod info;
 #[allow(dead_code)]
-mod integrations;
+pub(crate) mod integrations;
 mod memory;
 mod missions;
 pub(crate) mod notification_routing;

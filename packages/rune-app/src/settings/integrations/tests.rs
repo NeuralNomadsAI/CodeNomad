@@ -129,8 +129,8 @@ async fn settle_next(rt: &mut Runtime<Harness>, now: f64) {
     poll_frame(rt, now);
 }
 
-fn tree_contains_name(node: &Value, needle: &str) -> bool {
-    if node["name"]
+fn tree_contains(node: &Value, field: &str, needle: &str) -> bool {
+    if node[field]
         .as_str()
         .is_some_and(|name| name.contains(needle))
     {
@@ -139,7 +139,7 @@ fn tree_contains_name(node: &Value, needle: &str) -> bool {
     node["children"].as_array().is_some_and(|children| {
         children
             .iter()
-            .any(|child| tree_contains_name(child, needle))
+            .any(|child| tree_contains(child, field, needle))
     })
 }
 
@@ -198,12 +198,15 @@ fn catalog_load_d18_global_only_localized_and_no_polling() {
         rt.update(|s, _| s.locale = "fr");
         rt.frame(0.12);
         let tree = rt.accessibility_json();
-        assert!(tree_contains_name(&tree, "Actualiser"), "{tree}");
+        assert!(tree_contains(&tree, "name", "Actualiser"), "{tree}");
         assert!(
-            tree_contains_name(&tree, "Ajouter une intégration"),
+            tree_contains(&tree, "name", "Ajouter une intégration"),
             "{tree}"
         );
-        assert!(tree_contains_name(&tree, "Global uniquement"), "{tree}");
+        assert!(
+            tree_contains(&tree, "description", "Global uniquement"),
+            "{tree}"
+        );
         rt.update(|s, _| s.locale = "en");
         rt.frame(0.14);
 
@@ -221,8 +224,11 @@ fn catalog_load_d18_global_only_localized_and_no_polling() {
         rt.state.panel.request_catalog_install("godot");
         assert!(matches!(
             rt.state.panel.confirm,
-            Some(PendingConfirm::CatalogInstall {
-                scope: IntegrationScope::Global,
+            Some(PendingConfirm {
+                install: super::Install::Catalog {
+                    scope: IntegrationScope::Global,
+                    ..
+                },
                 ..
             })
         ));
@@ -324,7 +330,10 @@ fn host_install_revokes_consent_on_sse_and_handles_unsupported_code() {
         rt.state.panel.request_host_install("blender");
         assert!(matches!(
             rt.state.panel.confirm,
-            Some(PendingConfirm::HostInstall { .. })
+            Some(PendingConfirm {
+                install: super::Install::Host { .. },
+                ..
+            })
         ));
         rt.state
             .target
