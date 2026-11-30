@@ -164,6 +164,15 @@ impl Backend {
         self.client.session_updated(&project.id, session_id)
     }
 
+    /// Snapshot effective family activity (`latestUpdated` across unarchived descendants) for all
+    /// cached sessions in `project` with a single pass.
+    pub fn cached_session_activity_map(
+        &self,
+        project: &Project,
+    ) -> std::collections::HashMap<String, u64> {
+        self.client.session_activity_map(&project.id)
+    }
+
     /// Archive or restore a session (`PATCH /workspaces/{id}/instance/api/session/{session}`).
     pub async fn set_session_archived(
         &self,

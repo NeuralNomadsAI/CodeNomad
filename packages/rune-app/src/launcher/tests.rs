@@ -915,6 +915,76 @@ fn sh16_favorite_and_parent_sessions_survive_passive_and_page1_refreshes() {
     );
 }
 
+#[test]
+fn ba9_preserved_favorite_keeps_activity_order_when_timestamps_known() {
+    let mut launcher = Launcher::fixture();
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let project = crate::catalog::Project {
+        id: "ws-1".into(),
+        path: "/project".into(),
+        temporary: false,
+    };
+    backend.client.record_session_meta(
+        &project.id,
+        [
+            ("newest".into(), "/project".into(), 500),
+            ("favorite-lifted".into(), "/project".into(), 100),
+            ("favorite-archived-child".into(), "/project".into(), 150),
+            ("older".into(), "/project".into(), 200),
+        ],
+    );
+    backend.client.record_session_children(
+        &project.id,
+        [
+            codenomad_client::http::ChildSession {
+                id: "child-active".into(),
+                title: "Active child".into(),
+                parent_id: "favorite-lifted".into(),
+                updated: 400,
+            },
+            codenomad_client::http::ChildSession {
+                id: "child-archived".into(),
+                title: "Archived child".into(),
+                parent_id: "favorite-archived-child".into(),
+                updated: 900,
+            },
+        ],
+    );
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "child-archived", true);
+    launcher.connection = Some(backend);
+    launcher.project = Some(project);
+    launcher.sessions = vec![row("favorite-lifted"), row("favorite-archived-child")];
+    let protected = std::collections::HashSet::from([
+        "favorite-lifted".to_owned(),
+        "favorite-archived-child".to_owned(),
+    ]);
+
+    launcher.apply_passive_listing_preserving(
+        Sessions {
+            rows: vec![row("newest"), row("older")],
+            next: None,
+        },
+        None,
+        &protected,
+        true,
+        true,
+        false,
+    );
+    let ids: Vec<_> = launcher.sessions.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "newest",
+            "favorite-lifted",
+            "older",
+            "favorite-archived-child"
+        ],
+        "BA9: preserved favorites must slot by unarchived family activity rather than own updated or tail"
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 struct CatalogueFixture {
     base_url: String,

@@ -8,6 +8,7 @@ pub struct Member {
     pub directory: String,
     pub parent: Option<String>,
     pub updated: u64,
+    pub archived: bool,
 }
 
 pub struct InventoryPage {
@@ -82,7 +83,7 @@ impl Backend {
         };
         let value = read_json(request.send().await?.error_for_status()?).await?;
         let page = decode_page(&value)?;
-        record_page_archived(&self.client, &project.id, &value);
+        record_page_archived(&self.client, &project.id, &page.members);
         record_page_meta(&self.client, &project.id, &page.members);
         Ok(page)
     }
@@ -125,17 +126,16 @@ pub(super) fn record_page_meta(client: &crate::http::Http, project_id: &str, mem
     client.record_session_meta(project_id, entries);
 }
 
-pub(super) fn record_page_archived(client: &crate::http::Http, project_id: &str, value: &Value) {
-    let Some(rows) = value["data"].as_array() else {
-        return;
-    };
-    let entries = rows.iter().take(200).filter_map(|row| {
-        let id = row["id"].as_str().filter(|id| valid_id(id))?;
-        if id.starts_with("ses_cn_schedule_") {
+pub(super) fn record_page_archived(
+    client: &crate::http::Http,
+    project_id: &str,
+    members: &[Member],
+) {
+    let entries = members.iter().filter_map(|member| {
+        if member.session.id.starts_with("ses_cn_schedule_") {
             return None;
         }
-        let archived = row["time"].get("archived").is_some_and(|v| !v.is_null());
-        Some((id.to_owned(), archived))
+        Some((member.session.id.clone(), member.archived))
     });
     client.record_archived_flags(project_id, entries);
 }
@@ -172,6 +172,7 @@ pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {
             return Err("oversized session title".into());
         }
         let updated = session_updated(row);
+        let archived = row["time"].get("archived").is_some_and(|v| !v.is_null());
         members.push(Member {
             session: Session {
                 id: id.into(),
@@ -180,6 +181,7 @@ pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {
             parent,
             directory: directory.into(),
             updated,
+            archived,
         });
     }
     let cursor = match &value["cursor"] {
@@ -195,6 +197,8 @@ pub(super) fn decode_page(value: &Value) -> Result<InventoryPage> {
     Ok(InventoryPage { members, next })
 }
 
+/// Sort on `time.updated` (matching Solid `session-tree.ts`), falling back to `time.created`
+/// only when `time.updated` is absent so `idle`/`busy` timestamps never perturb activity order.
 fn session_updated(row: &Value) -> u64 {
     let time = &row["time"];
     let num = |key| {
@@ -205,11 +209,40 @@ fn session_updated(row: &Value) -> u64 {
                 .map(|v| v as u64)
         })
     };
-    num("updated")
-        .into_iter()
-        .chain(num("busy"))
-        .chain(num("idle"))
-        .chain(num("created"))
-        .max()
-        .unwrap_or(0)
+    num("updated").or_else(|| num("created")).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn decode_page_tracks_archived_and_uses_time_updated_without_idle_busy_override() {
+        let payload = json!({
+            "data": [
+                {
+                    "id": "ses-a",
+                    "title": "A",
+                    "parentID": null,
+                    "location": { "directory": "/project" },
+                    "time": { "created": 100, "updated": 200, "busy": 900, "idle": 950 }
+                },
+                {
+                    "id": "ses-b",
+                    "title": "B",
+                    "parentID": "ses-a",
+                    "location": { "directory": "/project" },
+                    "time": { "created": 150, "archived": 500 }
+                }
+            ],
+            "cursor": null
+        });
+        let page = decode_page(&payload).expect("valid inventory page");
+        assert_eq!(page.members.len(), 2);
+        assert_eq!(page.members[0].updated, 200);
+        assert!(!page.members[0].archived);
+        assert_eq!(page.members[1].updated, 150);
+        assert!(page.members[1].archived);
+    }
 }

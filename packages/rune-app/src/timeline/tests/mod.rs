@@ -3,6 +3,7 @@ use rune::{Cx, El, Env, Runtime, TouchPhase};
 use serde_json::json;
 
 mod anchors_and_paging;
+mod ba1_ba4_regressions;
 mod banners;
 mod banners_edges;
 mod banners_rail;

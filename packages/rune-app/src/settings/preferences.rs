@@ -166,6 +166,14 @@ impl Preferences {
             .unwrap_or(true)
     }
 
+    pub(super) fn scroll_controls_in_timeline_corner(&self) -> bool {
+        self.config
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot["settings"]["scrollControlsInTimelineCorner"].as_bool())
+            == Some(true)
+    }
+
     pub(super) fn usage_visibility(&self, pending: bool) -> &'static str {
         self.transcript_mode(Row::Usage, pending)
     }

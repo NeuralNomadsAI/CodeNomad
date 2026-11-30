@@ -17,7 +17,10 @@ pub(crate) use navigation::{
 pub(crate) use preview::{ExcerptCache, window_layout as preview_window_layout};
 pub(crate) use preview::{dismiss as dismiss_preview, overlay as preview_overlay};
 pub(crate) use reading_line::watch as watch_block;
-pub(crate) use view::{notice_key, observe_history_scroll, observe_history_wheel, poll_edge, view};
+pub(crate) use view::{
+    notice_key, observe_history_scroll, observe_history_wheel, poll_edge, scroll_button_visibility,
+    view,
+};
 
 use crate::{State, backend::Backend, platform, transport::Event};
 use codenomad_client::{
@@ -75,6 +78,34 @@ impl Default for RailBounds {
     }
 }
 
+static NEXT_WIDTH_PROBE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_width_probe() -> u64 {
+    NEXT_WIDTH_PROBE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+struct WidthProbe(u64);
+
+impl Default for WidthProbe {
+    fn default() -> Self {
+        Self(next_width_probe())
+    }
+}
+
+#[derive(Clone)]
+struct OutlineLane(Arc<async_lock::Semaphore>);
+
+impl Default for OutlineLane {
+    fn default() -> Self {
+        Self(Arc::new(async_lock::Semaphore::new(1)))
+    }
+}
+
+pub(crate) struct RebindState {
+    width: f32,
+    outline_lane: OutlineLane,
+}
+
 #[derive(Default)]
 pub(crate) struct Timeline {
     backend: Option<Backend>,
@@ -82,6 +113,7 @@ pub(crate) struct Timeline {
     mutation: Option<(Rc<Cell<u64>>, u64)>,
     cold_only: bool,
     scan: Option<Scan>,
+    outline_lane: OutlineLane,
     revision: Arc<OutlineRevision>,
     refresh: bool,
     changed: bool,
@@ -94,6 +126,7 @@ pub(crate) struct Timeline {
     keep_passage_deferred: Option<(String, f32)>,
     live: bool,
     width: f32,
+    width_probe: WidthProbe,
     markers: Vec<Marker>,
     folded: HashMap<String, String>,
     filters_changed: bool,
@@ -102,6 +135,7 @@ pub(crate) struct Timeline {
     pending: BTreeSet<crate::agent_api::ToolSource>,
     version: u64,
     outline_error: bool,
+    projection_error: bool,
     jump: navigation::Navigation,
     scroll: Rc<Cell<view::Scroll>>,
     scroll_edges: (bool, bool, bool),
@@ -262,6 +296,7 @@ fn invalidate_outline(s: &mut State) {
     t.cold_only = true;
     t.refresh = true;
     t.outline_error = false;
+    t.projection_error = false;
     if let Some((clock, seen)) = &mut t.mutation {
         *seen = clock.get();
     }
@@ -324,6 +359,7 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
         _ => None,
     };
     let detached = s.history_detached;
+    let has_messages = !s.messages.is_empty();
     let t = owner(s);
     match event {
         Event::Connected(backend) => {
@@ -334,8 +370,16 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
                     && old.session_directory == backend.session_directory
             });
             if !same {
+                let width = t.width;
+                let outline_lane = t.outline_lane.clone();
                 *t = Timeline::default();
+                t.width = width;
+                t.outline_lane = outline_lane;
+                t.changed = has_messages;
             }
+            // Renewing input_scope on Connected can invalidate an in-flight threshold_probe
+            // layout callback; bumping width_probe guarantees a fresh probe key if width is unset.
+            t.width_probe = WidthProbe::default();
             if t.mutation.is_none() {
                 t.mutation = mutation.map(|clock| {
                     let seen = clock.get();
@@ -423,6 +467,34 @@ pub(super) fn apply_width(s: &mut State, width: f32, tx: &mut rune::Tx) -> bool 
     }
     (s.wake)();
     true
+}
+
+pub(crate) fn rebind_state(s: &State) -> RebindState {
+    let t = &s.transcript_display.timeline;
+    RebindState {
+        width: t.width,
+        outline_lane: t.outline_lane.clone(),
+    }
+}
+
+pub(crate) fn restore_rebind_state(s: &mut State, saved: RebindState) {
+    let t = owner(s);
+    if saved.width.is_finite() && saved.width > 0.0 {
+        t.width = saved.width;
+    }
+    t.outline_lane = saved.outline_lane;
+}
+
+pub(super) fn bump_width_probe(s: &mut State) {
+    owner(s).width_probe = WidthProbe::default();
+    (s.wake)();
+}
+
+pub(crate) fn uses_scroll_corner(s: &State) -> bool {
+    let t = &s.transcript_display.timeline;
+    crate::settings::scroll_controls_in_timeline_corner(s)
+        && demanded(s)
+        && (t.has_raw_markers || !t.markers.is_empty())
 }
 
 pub(crate) fn demanded(s: &State) -> bool {
@@ -513,6 +585,17 @@ fn reproject(s: &mut State) -> bool {
         let (markers, folded) = filters::project(s, markers);
         (has_raw, markers, folded)
     });
+    let fallback = if !index.is_empty()
+        && matches!(&projected, Err(e) if !e.is::<timeline::UnplacedWindow>())
+    {
+        timeline::project(&[], &rows, position).ok().map(|markers| {
+            let has_raw = !markers.is_empty();
+            let (markers, folded) = filters::project(s, markers);
+            (has_raw, markers, folded)
+        })
+    } else {
+        None
+    };
     let detached = s.history_detached;
     let t = owner(s);
     let new_index = std::mem::take(&mut t.index_changed);
@@ -520,23 +603,39 @@ fn reproject(s: &mut State) -> bool {
     t.detached = detached;
     t.resident = owned;
     match projected {
-        Ok((has_raw, markers, folded))
-            if has_raw != t.has_raw_markers || markers != t.markers || folded != t.folded =>
-        {
-            t.has_raw_markers = has_raw;
-            t.markers = markers;
-            t.folded = folded;
-            t.version = t.version.wrapping_add(1);
-            filters::reselect(s);
-            true
+        Ok((has_raw, markers, folded)) => {
+            let mut changed = std::mem::take(&mut t.projection_error);
+            if has_raw != t.has_raw_markers || markers != t.markers || folded != t.folded {
+                t.has_raw_markers = has_raw;
+                t.markers = markers;
+                t.folded = folded;
+                t.version = t.version.wrapping_add(1);
+                filters::reselect(s);
+                changed = true;
+            }
+            changed
         }
         Err(e) if e.is::<timeline::UnplacedWindow>() => {
-            let changed = !t.outline_error;
-            t.outline_error = true;
+            let changed = !t.projection_error;
+            t.projection_error = true;
             t.refresh |= !new_index;
             changed
         }
-        _ => false,
+        Err(_) => {
+            let mut changed = !t.projection_error;
+            t.projection_error = true;
+            if let Some((has_raw, markers, folded)) = fallback
+                && (has_raw != t.has_raw_markers || markers != t.markers || folded != t.folded)
+            {
+                t.has_raw_markers = has_raw;
+                t.markers = markers;
+                t.folded = folded;
+                t.version = t.version.wrapping_add(1);
+                filters::reselect(s);
+                changed = true;
+            }
+            changed
+        }
     }
 }
 
@@ -629,7 +728,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         changed |= navigation::cancel_rail_jump(s, !crate::settings::show_timeline(s));
         return changed | navigation::poll(s, tx);
     }
-    let reads = s.reads.clone();
     let wake = s.wake.clone();
     let pending = filters::pending(s);
     let filter_revision = s.rail_filter_revision;
@@ -687,6 +785,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         let prior = t.outline.clone();
         let (out, in_) = bounded(2);
         t.scan = Some((cancel, in_));
+        let outline_lane = t.outline_lane.0.clone();
         let seed = (!t.cold_only)
             .then_some(project.as_deref())
             .flatten()
@@ -696,7 +795,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     .or_else(|| crate::workspace::outlines::seed(s, &backend, root))
             });
         platform::spawn(async move {
-            let Some(_permit) = reads.background(&cancelled).await else {
+            // Dedicated 1-permit lane: active outline scans never starve behind background
+            // inventory sweeps and never block file/diff preview reads.
+            let Some(_permit) =
+                platform::reads::cancellable(&cancelled, outline_lane.acquire_arc()).await
+            else {
                 return;
             };
             let read = backend.read_outline_cached(&revision, project.as_deref(), seed, |index| {
@@ -712,7 +815,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         });
     }
     let t = owner(s);
-    if std::mem::take(&mut t.changed) {
+    if std::mem::take(&mut t.changed) || (t.resident.is_empty() && !s.messages.is_empty()) {
         changed |= reproject(s);
     }
     let shown = owner(s).has_raw_markers || !owner(s).markers.is_empty();

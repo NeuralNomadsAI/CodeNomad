@@ -34,6 +34,13 @@ pub(crate) fn show_timeline(s: &crate::State) -> bool {
     s.settings.shared.borrow().show_timeline()
 }
 
+pub(crate) fn scroll_controls_in_timeline_corner(s: &crate::State) -> bool {
+    s.settings
+        .shared
+        .borrow()
+        .scroll_controls_in_timeline_corner()
+}
+
 pub(crate) fn auto_cleanup_blank_sessions(s: &crate::State) -> bool {
     s.settings.shared.borrow().auto_cleanup_blank_sessions()
 }
