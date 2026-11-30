@@ -31,6 +31,7 @@ const entry = '/tests/browser/fixtures/reveal-truncated-text.tsx'
 const env = {...process.env, CODENOMAD_PROFILE: 'trial-transcript-parity'}
 for (const name of Object.keys(env)) if (name.startsWith('RUNE_')) delete env[name]
 env.RUNE_LOCALE = 'en'
+env.RUNE_STATE_DIR = path.join(out, 'rune-state')
 let server, browser
 try {
   server = await createServer({

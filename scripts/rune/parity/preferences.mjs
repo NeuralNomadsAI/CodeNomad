@@ -84,6 +84,7 @@ try {
     const png=path.join(out,`rune-${theme}.png`)
     const env={...process.env,CODENOMAD_PROFILE:'trial-settings-parity',RUNE_LOCALE:locale}
     for(const key of Object.keys(env))if(key.startsWith('RUNE_')&&key!=='RUNE_LOCALE')delete env[key]
+    env.RUNE_STATE_DIR=path.join(out,'rune-state')
     if(contrast)env.RUNE_INCREASE_CONTRAST='1'
     await new Promise((resolve,reject)=>{
       const child=spawn(binary,['--gallery-preferences','--scene',section==='general'?'settings':'opencode','--theme',theme,'--tree',tree,'--snap',png,

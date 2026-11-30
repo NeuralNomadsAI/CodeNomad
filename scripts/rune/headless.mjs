@@ -19,6 +19,7 @@ const out = path.resolve(root, values.out)
 await mkdir(out, {recursive: true})
 const env = {...process.env, CODENOMAD_PROFILE: 'trial-rune-headless'}
 for (const key of Object.keys(env)) if (key.startsWith('RUNE_')) delete env[key]
+env.RUNE_STATE_DIR = path.join(out, 'rune-state')
 const script = path.join(root, 'scripts/rune/headless-interaction.json')
 const files = []
 const canvasByTheme = new Map()

@@ -1,6 +1,8 @@
 // Synthetic loopback backend with CodeNomad's HTTP/SSE wire shapes.
 import assert from 'node:assert/strict'
+import {mkdtemp,rm} from 'node:fs/promises'
 import {createServer} from 'node:http'
+import os from 'node:os'
 import {spawnFixtureChild as spawn} from '../../../scripts/native-fixture-guards.mjs'
 import {randomUUID} from 'node:crypto'
 import path from 'node:path'
@@ -67,14 +69,20 @@ const server = createServer(async (req, res) => {
   res.statusCode = 404; res.end('{}')
 })
 await new Promise(r => server.listen(0,'127.0.0.1',r))
-const child = spawn(clientBinary, process.argv.slice(2), {
-  cwd: path.resolve(import.meta.dirname,'..'), windowsHide:true, stdio:'inherit', env:{...process.env,
-    RUNE_BACKEND:`http://127.0.0.1:${server.address().port}/`,RUNE_WORKSPACE:workspace,RUNE_SESSION:session,
-    RUNE_BOOTSTRAP_TOKEN:'',RUNE_LOCALE:'fr',CODENOMAD_PROFILE:'trial-rune-fixture'},
-})
-const result = await new Promise((resolve,reject) => { child.on('exit',resolve); child.on('error',reject) })
-for (const stream of streams) stream.end()
-server.closeAllConnections(); server.close()
+const stateDir = await mkdtemp(path.join(os.tmpdir(), 'rune-fixture-state-'))
+let result
+try {
+  const child = spawn(clientBinary, process.argv.slice(2), {
+    cwd: path.resolve(import.meta.dirname,'..'), windowsHide:true, stdio:'inherit', env:{...process.env,
+      RUNE_BACKEND:`http://127.0.0.1:${server.address().port}/`,RUNE_WORKSPACE:workspace,RUNE_SESSION:session,
+      RUNE_BOOTSTRAP_TOKEN:'',RUNE_LOCALE:'fr',RUNE_STATE_DIR:stateDir,CODENOMAD_PROFILE:'trial-rune-fixture'},
+  })
+  result = await new Promise((resolve,reject) => { child.on('exit',resolve); child.on('error',reject) })
+} finally {
+  for (const stream of streams) stream.end()
+  server.closeAllConnections(); server.close()
+  await rm(stateDir, {recursive:true, force:true})
+}
 console.log(JSON.stringify({fixture:'synthetic-http-sse',exitCode:result,prompts:count,requests},null,2))
 if(process.argv.includes('--probe-contract')) assert(requests.includes('POST /api/client-connections/pong'))
 process.exitCode = result ?? 1

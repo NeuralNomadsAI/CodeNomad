@@ -831,7 +831,8 @@ fn opencode_login_start_single_initial_read_and_reconnect_reload() {
 
         let mut login_reads = 0usize;
         let mut login_value = "off";
-        for _ in 0..8 {
+        let initial_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < initial_deadline {
             let mut handled = 0usize;
             while let Ok(Ok(req)) = timeout(Duration::from_millis(60), async {
                 Ok::<_, ()>(request(&listener).await)
@@ -883,7 +884,8 @@ fn opencode_login_start_single_initial_read_and_reconnect_reload() {
         poll_frame(&mut rt);
         shared.borrow_mut().revalidate_transport();
         shared.borrow_mut().poll();
-        for _ in 0..10 {
+        let reconnect_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < reconnect_deadline {
             let mut handled = 0usize;
             while let Ok(Ok(req)) = timeout(Duration::from_millis(60), async {
                 Ok::<_, ()>(request(&listener).await)

@@ -90,6 +90,7 @@ try {
       const snap=path.join(out,`rune-${theme}-${state}.png`)
       const env={...process.env,CODENOMAD_PROFILE:'trial-rune-parity',RUNE_LOCALE:'en'}
       for(const key of Object.keys(env))if(key.startsWith('RUNE_')&&key!=='RUNE_LOCALE')delete env[key]
+      env.RUNE_STATE_DIR=path.join(out,'rune-state')
       const output=await new Promise((resolve,reject)=>{
         const child=spawn(values.binary,['--gallery-window-close','--script',script,'--theme',theme,
           '--tree',tree,'--snap',snap,'--size','24x24','--scale','1','--at','0.5'],

@@ -454,6 +454,11 @@ pub(crate) fn has_valid_relaunch_handoff() -> bool {
     lock_recover(&global().previous_restart).is_some()
 }
 
+/// True when a scoped automation relaunch is queued for process exit.
+pub(crate) fn has_pending_relaunch() -> bool {
+    lock_recover(&global().pending_relaunch).is_some()
+}
+
 /// Spawn any pending scoped relaunch after the desktop window and child server have released all
 /// locks and exited cleanly.
 pub(crate) fn finish_pending_relaunch() {

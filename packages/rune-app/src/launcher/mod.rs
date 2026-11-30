@@ -1483,6 +1483,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         None
     });
+    let mut started_deferred_rebind = false;
     if let Some(action) = deferred_rebind {
         if let Some(l) = s.screen.launcher_mut() {
             l.rebind_after_send = None;
@@ -1493,6 +1494,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 s.phase = Phase::Failed;
             }
             choose_destination(s, id, None, tx);
+            started_deferred_rebind = s.screen.launcher().is_some_and(|l| l.pending);
             relayed = true;
         }
     }
@@ -1605,7 +1607,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return changed;
     };
-    let Some(result) = l.result.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+    let Some(result) = (!started_deferred_rebind)
+        .then(|| l.result.as_ref().and_then(|rx| rx.try_recv().ok()))
+        .flatten()
+    else {
         if changed {
             tx.instant();
         }

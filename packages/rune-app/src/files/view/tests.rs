@@ -339,16 +339,15 @@ fn private_image_bytes_decode_and_fit_the_public_pixel_size() {
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 rt.update_if(|state, _| state.files.as_mut().unwrap().poll(20.0));
-                let image = rt
-                    .state
-                    .files
-                    .as_ref()
-                    .unwrap()
-                    .presentation
-                    .image
-                    .as_ref()
-                    .unwrap();
-                if image.is_ready() {
+                let files = rt.state.files.as_ref().unwrap();
+                let image = files.presentation.image.as_ref().unwrap();
+                // Wait until `poll` itself observed `image.is_ready()` (`presentation.ready == true`)
+                // so `rt.update_if` has marked the tree dirty before `rt.frame` renders the `img` node.
+                if files.presentation.ready {
+                    assert!(
+                        image.is_ready(),
+                        "{name}: presentation.ready without ready image"
+                    );
                     assert!(image.error().is_none(), "{name}: {:?}", image.error());
                     break;
                 }
