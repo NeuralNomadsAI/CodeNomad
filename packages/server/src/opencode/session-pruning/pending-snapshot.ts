@@ -62,7 +62,7 @@ const mapShape = Schema.Struct({
 const contextShape = Schema.declare<NativeContext>(Context.isContext)
 const contextOption = Schema.Option(contextShape)
 const nativeRef = Schema.toType(Location.Ref).check(Schema.makeFilter((ref) => Schema.is(directory)(ref.directory)))
-const nativeRefs = Schema.Array(nativeRef).check(Schema.isMaxLength(MAX_LOADED_KEYS))
+const nativeRefs = Schema.Array(nativeRef)
 const nativeForms = Schema.Array(Schema.toType(Form.Info)).check(Schema.isMaxLength(MAX_REQUESTS))
 const nativePermissions = Schema.Array(Schema.toType(Permission.Request)).check(Schema.isMaxLength(MAX_REQUESTS))
 
@@ -87,6 +87,7 @@ const loadedRefs = Effect.fn("pendingSnapshot.loadedRefs")(function* (map: Nativ
   const inventory = map.keys ?? (map.rcMap && Effect.map(RcMap.keys(map.rcMap), (keys) => Array.from(keys)))
   if (!inventory) return yield* unavailable()
   const keys = yield* inventory
+  if (!Array.isArray(keys) || keys.length > MAX_LOADED_KEYS) return yield* unavailable()
   // Validate every key before filtering: a changed key representation must not become cold coverage.
   if (!Schema.is(nativeRefs)(keys)) return yield* unavailable()
   return keys.filter((ref) => requested.has(directoryKey(ref.directory)))
