@@ -1937,9 +1937,13 @@ async function authorizeSessionList(
   const project = projects[0]
   const subpath = subpaths[0]
   if (!project || (subpath !== undefined && !isSafeRelativePath(subpath))) return "invalid"
-  const ownership = await ownsSessionListScope(manager, workspaceId, { project, subpath }, client, signal)
+  // Legacy V1 global-project scans pass a literal `directory` query parameter so
+  // upstream filters by both `project=global` and that owned directory.
+  const globalDirectoryScope = project === "global" && directory !== undefined && subpath === undefined
+  const scope: SessionListScope = globalDirectoryScope ? { directory } : { project, subpath }
+  const ownership = await ownsSessionListScope(manager, workspaceId, scope, client, signal)
   if (ownership !== "allowed") return ownership
-  if (!(await readGitStatus()).available) {
+  if (!globalDirectoryScope && !(await readGitStatus()).available) {
     signal?.throwIfAborted()
     if (directory && !await manager.ownsLocation(workspaceId, { directory }, client, { signal })) return "foreign"
     // Narrow the initial query, preserving native directory-scoped pagination.

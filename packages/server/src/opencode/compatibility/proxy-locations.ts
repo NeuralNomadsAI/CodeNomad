@@ -93,7 +93,9 @@ export function decodeSessionListScope(cursor: string): SessionListScope | null 
     if (value.search !== undefined && typeof value.search !== "string") return null
     if (value.order !== undefined && value.order !== "asc" && value.order !== "desc") return null
     if (value.parentID !== undefined && value.parentID !== null && typeof value.parentID !== "string") return null
-    if (typeof value.directory === "string" && value.directory.trim() && value.project === undefined && value.subpath === undefined) {
+    if (typeof value.directory === "string" && value.directory.trim()
+      && (value.project === undefined || value.project === "global")
+      && value.subpath === undefined) {
       return { directory: value.directory }
     }
     if (typeof value.project === "string" && value.project.trim() && value.directory === undefined) {
