@@ -101,7 +101,7 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo fmt --manifest-path packages/server-rs/Cargo.toml -- --check
-          cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious
+          cargo clippy --locked --workspace --all-targets --features codenomad-panel-script/preview -- -D clippy::correctness -D clippy::suspicious
           cargo clippy --locked --manifest-path packages/server-rs/Cargo.toml --bins -- -D clippy::correctness -D clippy::suspicious
           cargo run --locked -p rune-style-policy
       - name: Run Rust workspace tests
