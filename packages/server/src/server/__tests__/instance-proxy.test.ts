@@ -92,6 +92,7 @@ async function harness(
       list: async () => [
         { id: "owned-project", canonical: serviceDirectory, time: { created: 1, updated: 1 }, sandboxes: [sessionDirectory, "/other"] },
         { id: "foreign-project", canonical: "/other", time: { created: 1, updated: 1 }, sandboxes: [] },
+        { id: "global", canonical: "/", time: { created: 1, updated: 1 }, sandboxes: [] },
       ],
     },
     session: {
@@ -943,6 +944,48 @@ describe("instance proxy location enforcement", () => {
       url: "/workspaces/workspace/instance/api/session?project=foreign-project",
     })
     assert.equal(foreign.statusCode, 403)
+  })
+
+  it("authorizes directory-scoped project=global session lists and cursors only for owned literal directories", async () => {
+    const { app, requestCount } = await harness("/repo/worktree", {}, {}, "/repo", "/srv/repo")
+    const ownedRoot = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo&order=desc&limit=200",
+    })
+    assert.equal(ownedRoot.statusCode, 200)
+    const rootUrl = new URL(JSON.parse(ownedRoot.body).url, "http://127.0.0.1")
+    assert.equal(rootUrl.searchParams.get("project"), "global")
+    assert.equal(rootUrl.searchParams.get("directory"), "/srv/repo")
+    assert.equal(rootUrl.searchParams.get("order"), "desc")
+    assert.equal(rootUrl.searchParams.get("limit"), "200")
+
+    const ownedWorktree = await app.inject({
+      method: "GET",
+      url: "/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo%2Fworktree",
+    })
+    assert.equal(ownedWorktree.statusCode, 200)
+
+    const ownedCursor = cursor({ project: "global", directory: "/repo/worktree", anchor: { id: "session-1", time: 1, direction: "next" } })
+    const cursorResponse = await app.inject({
+      method: "GET",
+      url: `/workspaces/workspace/instance/api/session?cursor=${ownedCursor}&directory=%2Fother`,
+    })
+    assert.equal(cursorResponse.statusCode, 200)
+    assert.equal(JSON.parse(cursorResponse.body).url, `/api/session?cursor=${ownedCursor}`)
+
+    for (const [url, expected] of [
+      ["/workspaces/workspace/instance/api/session?project=global", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&location%5Bdirectory%5D=%2Frepo", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&directory=%2Fother", 403],
+      ["/workspaces/workspace/instance/api/session?project=global&directory=%2Frepo&subpath=sub", 403],
+      ["/workspaces/workspace/instance/api/session?project=foreign-project&directory=%2Frepo", 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", directory: "/other", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 403],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "owned-project", directory: "/repo", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 400],
+      [`/workspaces/workspace/instance/api/session?cursor=${cursor({ project: "global", directory: "/repo", subpath: "sub", anchor: { id: "session-1", time: 1, direction: "next" } })}`, 400],
+    ] as const) {
+      assert.equal((await app.inject({ method: "GET", url })).statusCode, expected, url)
+    }
+    assert.equal(requestCount(), 3)
   })
 
   it("uses the cursor scope and rejects malformed or forged session-list cursors", async () => {
