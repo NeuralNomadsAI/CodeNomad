@@ -7,7 +7,9 @@ use url::Url;
 
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
-    manifest::{parse_repository, select_release_candidate, validate_update_url},
+    manifest::{
+        latest_rune_release, parse_repository, select_release_candidate, validate_update_url,
+    },
     stage::build_http_client,
 };
 
@@ -62,34 +64,16 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             let mut candidates = Vec::new();
             if let Some(value) =
                 fetch_json(&client, latest_url, MAX_SINGLE_RELEASE_JSON_BYTES).await?
-                && let Some(release) = parse_github_release(&value)
             {
-                candidates.push(release);
+                candidates.push(parse_release(&value)?);
             }
-            if select_release_candidate(&candidates, None, current_version, feed).is_none() {
-                let list_url = api_url(&api_base, owner, repo, &["releases"], Some("per_page=30"))?;
-                if let Some(value) = fetch_json(&client, list_url, MAX_RELEASES_JSON_BYTES).await?
-                    && let Some(array) = value.as_array()
-                {
-                    candidates = array.iter().filter_map(parse_github_release).collect();
-                }
+            if latest_rune_release(&candidates, feed).is_none() {
+                candidates = fetch_releases(&client, &api_base, owner, repo).await?;
             }
             (candidates, None)
         }
         UpdateFeed::Preview | UpdateFeed::Alpha => {
-            let list_url = api_url(&api_base, owner, repo, &["releases"], Some("per_page=30"))?;
-            let list = match fetch_json(&client, list_url, MAX_RELEASES_JSON_BYTES).await? {
-                Some(Value::Array(items)) => items
-                    .iter()
-                    .filter_map(parse_github_release)
-                    .collect::<Vec<_>>(),
-                Some(_) => {
-                    return Err(UpdateError::InvalidManifest {
-                        reason: "GitHub releases response must be a JSON array".into(),
-                    });
-                }
-                None => Vec::new(),
-            };
+            let list = fetch_releases(&client, &api_base, owner, repo).await?;
             let listed_installed = list
                 .iter()
                 .find(|release| release.is_installed(current_version))
@@ -100,11 +84,17 @@ pub(crate) async fn fetch_release_candidate_with_policy(
                 let tag = format!("v{}", current_version.trim());
                 let tag_url = api_url(&api_base, owner, repo, &["releases", "tags", &tag], None)?;
                 fetch_json(&client, tag_url, MAX_SINGLE_RELEASE_JSON_BYTES)
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(|value| parse_github_release(&value))
-                    .filter(|release| release.is_installed(current_version))
+                    .await?
+                    .map(|value| {
+                        let release = parse_release(&value)?;
+                        if !release.is_installed(current_version) {
+                            return Err(UpdateError::InvalidManifest {
+                                reason: "GitHub release does not match the installed tag".into(),
+                            });
+                        }
+                        Ok(release)
+                    })
+                    .transpose()?
             } else {
                 None
             };
@@ -154,6 +144,24 @@ pub(crate) async fn fetch_release_candidate_with_policy(
         manifest_url,
         release_url,
     }))
+}
+
+async fn fetch_releases(
+    client: &reqwest::Client,
+    api_base: &Url,
+    owner: &str,
+    repo: &str,
+) -> Result<Vec<GithubRelease>, UpdateError> {
+    let url = api_url(api_base, owner, repo, &["releases"], Some("per_page=30"))?;
+    match fetch_json(client, url, MAX_RELEASES_JSON_BYTES).await? {
+        Some(Value::Array(items)) => items.iter().map(parse_release).collect(),
+        Some(_) => Err(UpdateError::InvalidManifest {
+            reason: "GitHub releases response must be a JSON array".into(),
+        }),
+        None => Err(UpdateError::Http {
+            reason: "GitHub releases list returned HTTP 404".into(),
+        }),
+    }
 }
 
 fn api_url(
@@ -233,38 +241,37 @@ async fn fetch_json(
         })
 }
 
+fn parse_release(value: &Value) -> Result<GithubRelease, UpdateError> {
+    parse_github_release(value).ok_or_else(|| UpdateError::InvalidManifest {
+        reason: "GitHub response contains an invalid release".into(),
+    })
+}
+
 fn parse_github_release(value: &Value) -> Option<GithubRelease> {
     let obj = value.as_object()?;
     let tag_name = obj.get("tag_name").and_then(Value::as_str)?.trim();
     if tag_name.is_empty() {
         return None;
     }
-    let draft = obj.get("draft").and_then(Value::as_bool).unwrap_or(false);
-    let prerelease = obj
-        .get("prerelease")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let draft = obj.get("draft")?.as_bool()?;
+    let prerelease = obj.get("prerelease")?.as_bool()?;
     let published_at = obj
         .get("published_at")
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let asset_names = obj
-        .get("assets")
-        .and_then(Value::as_array)
-        .map(|assets| {
-            assets
-                .iter()
-                .filter_map(|asset| asset.get("name").and_then(Value::as_str))
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(GithubRelease {
+        .get("assets")?
+        .as_array()?
+        .iter()
+        .map(|asset| asset.get("name")?.as_str().map(str::to_string))
+        .collect::<Option<_>>()?;
+    let release = GithubRelease {
         tag_name: tag_name.to_string(),
         draft,
         prerelease,
         published_at,
         asset_names,
-    })
+    };
+    (draft || release.published().is_some()).then_some(release)
 }
