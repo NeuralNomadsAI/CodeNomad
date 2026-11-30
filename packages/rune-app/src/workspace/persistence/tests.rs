@@ -7,6 +7,25 @@ use std::{
     },
     time::Duration,
 };
+
+fn completion_signal() -> (rune::Waker, std::sync::mpsc::Receiver<()>) {
+    let (done, completion) = std::sync::mpsc::sync_channel(1);
+    (
+        Arc::new(move || {
+            let _ = done.try_send(());
+        }),
+        completion,
+    )
+}
+
+fn start_and_wait(state: &mut Persistence, root: PathBuf, documents: &Documents) {
+    let (wake, loaded) = completion_signal();
+    state.start(Some(root), documents, wake);
+    loaded
+        .recv_timeout(Duration::from_secs(3))
+        .expect("profile load must finish");
+}
+
 #[test]
 fn failed_profile_open_keeps_file_draft_updates_blocked_until_hydration() {
     let parent = std::env::temp_dir().join(codenomad_client::http::client_id().unwrap());
@@ -16,27 +35,15 @@ fn failed_profile_open_keeps_file_draft_updates_blocked_until_hydration() {
     owner.save_file_drafts(b"[]").unwrap();
     let documents = Documents::default();
     let mut state = Persistence::new();
-    state.start(Some(root.clone()), &documents, Arc::new(|| {}));
+    start_and_wait(&mut state, root.clone(), &documents);
     assert!(documents.file_draft_updates_blocked());
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while state.loading {
-        state.poll_load();
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    assert!(state.poll_load().is_none());
     assert!(state.read_error);
     assert!(documents.file_draft_updates_blocked());
     drop(owner);
     state.retry();
-    state.start(Some(root), &documents, Arc::new(|| {}));
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let (_, _, drafts) = loop {
-        if let Some(loaded) = state.poll_load() {
-            break loaded;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    };
+    start_and_wait(&mut state, root, &documents);
+    let (_, _, drafts) = state.poll_load().expect("profile retry must succeed");
     assert_eq!(drafts.unwrap().unwrap(), b"[]");
     assert!(documents.file_draft_updates_blocked());
     drop(state);
@@ -52,15 +59,8 @@ fn corrupt_window_snapshot_does_not_hide_the_file_sidecar() {
     fs::write(root.join("state.json"), b"broken window snapshot").unwrap();
     fs::write(root.join("workspace-file-drafts.json"), b"[]").unwrap();
     let mut state = Persistence::new();
-    state.start(Some(root), &Documents::default(), Arc::new(|| {}));
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let loaded = loop {
-        if let Some(loaded) = state.poll_load() {
-            break loaded;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    };
+    start_and_wait(&mut state, root, &Documents::default());
+    let loaded = state.poll_load().expect("profile load must succeed");
     assert!(state.read_error);
     assert!(loaded.0.is_none());
     assert_eq!(loaded.2.unwrap().unwrap(), b"[]");
@@ -78,32 +78,25 @@ fn panel_widths_persist_and_restore_even_when_session_restore_is_disabled() {
     drop(owner);
 
     let mut writer = Persistence::new();
-    writer.start(Some(root.clone()), &Documents::default(), Arc::new(|| {}));
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        if writer.poll_load().is_some() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    start_and_wait(&mut writer, root.clone(), &Documents::default());
+    writer.poll_load().expect("profile load must succeed");
     assert!(!writer.restore_enabled);
-    writer.save_panel_widths([Some(340), Some(582)], Arc::new(|| {}));
-    writer.flush_panel_widths([Some(340), Some(582)]);
+    let expected = [Some(340), Some(582)];
+    let (wake, save_finished) = completion_signal();
+    writer.save_panel_widths(expected, wake);
+    writer.flush_panel_widths(expected);
     drop(writer);
 
     let mut reader = Persistence::new();
-    reader.start(Some(root), &Documents::default(), Arc::new(|| {}));
-    let (saved, widths, _) = loop {
-        if let Some(loaded) = reader.poll_load() {
-            break loaded;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    };
+    start_and_wait(&mut reader, root, &Documents::default());
+    let (saved, widths, _) = reader.poll_load().expect("profile reopen must succeed");
     assert!(saved.is_none());
-    assert_eq!(widths, [Some(340), Some(582)]);
+    assert_eq!(widths, expected);
     drop(reader);
+    // The superseded save may still be cleaning up its temporary file after the flush.
+    save_finished
+        .recv_timeout(Duration::from_secs(3))
+        .expect("background layout save must finish before deleting the profile");
     fs::remove_dir_all(parent).unwrap();
 }
 
@@ -128,15 +121,7 @@ fn panel_layout_takes_priority_over_state_json_when_restore_is_enabled() {
     crate::workspace::panel_layout::save_native(&root, [None, Some(582)]);
 
     let mut reader = Persistence::new();
-    let (loaded, wake) = std::sync::mpsc::sync_channel(1);
-    reader.start(
-        Some(root),
-        &Documents::default(),
-        Arc::new(move || {
-            let _ = loaded.try_send(());
-        }),
-    );
-    wake.recv_timeout(Duration::from_secs(3)).unwrap();
+    start_and_wait(&mut reader, root, &Documents::default());
     let (saved, restored_widths, _) = reader.poll_load().expect("profile load must succeed");
     let saved = saved.expect("state.json snapshot must load when restore is enabled");
     assert_eq!(saved.panel_widths, [Some(310), Some(340)]);
