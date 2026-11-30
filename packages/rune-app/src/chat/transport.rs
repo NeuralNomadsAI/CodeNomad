@@ -58,6 +58,11 @@ fn launch(s: &mut crate::State, startup: Startup, anchor: Option<String>) {
         Startup::Bound(backend) => Some(backend),
         Startup::Configured { .. } => None,
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Startup::Bound(backend) = &startup {
+        let wake = s.wake.clone();
+        s.panel_scripts.bind(Some(backend), &wake);
+    }
     let (out, incoming) = bounded(64);
     let (commands, input) = bounded(1);
     s.incoming = Some(incoming);

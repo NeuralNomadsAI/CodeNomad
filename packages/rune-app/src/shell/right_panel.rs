@@ -234,31 +234,70 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .copied()
             .unwrap_or(RightPanelTab::Status)
     };
-    let tab_labels: Vec<&'static str> = visible_tabs
+    let mut tab_labels: Vec<String> = visible_tabs
         .iter()
         .copied()
-        .map(right_panel_customize::tab_label)
+        .map(|tab| right_panel_customize::tab_label(tab).to_owned())
         .collect();
+    // Panel scripts follow the panel's own tabs; the active one covers them.
+    #[cfg(not(target_arch = "wasm32"))]
+    let scripts: Vec<String> = s
+        .panel_scripts
+        .enabled()
+        .map(|package| {
+            tab_labels.push(package.name.clone());
+            package.id.clone()
+        })
+        .collect();
+    #[cfg(target_arch = "wasm32")]
+    let scripts: Vec<String> = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let script_view = crate::panel_scripts::view(s);
+    #[cfg(target_arch = "wasm32")]
+    let script_view: Option<El> = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let active_script = s
+        .panel_scripts
+        .active
+        .as_ref()
+        .filter(|_| script_view.is_some())
+        .and_then(|id| scripts.iter().position(|script| script == id));
+    #[cfg(target_arch = "wasm32")]
+    let active_script: Option<usize> = None;
+    let tab_labels: Vec<&str> = tab_labels.iter().map(String::as_str).collect();
+    let core_tabs = visible_tabs.len();
     let tabs_for_click = visible_tabs.clone();
     let rtl = rune_theme_codenomad::catalogue::direction(crate::strings::locale()) == "rtl";
     let picker = shell::panel_tabs_in_direction(
         t("instanceShell.rightPanel.tabs.ariaLabel"),
         &tab_labels,
-        visible_tabs
-            .iter()
-            .position(|tab| *tab == active_tab)
-            .unwrap_or(0),
+        active_script.map_or_else(
+            || {
+                visible_tabs
+                    .iter()
+                    .position(|tab| *tab == active_tab)
+                    .unwrap_or(0)
+            },
+            |index| core_tabs + index,
+        ),
         rtl,
         {
             let owner = s.input_scope.clone();
             move |s: &mut State, index, tx: &mut Tx| {
-                if s.current_scope(&owner)
-                    && let Some(tab) = tabs_for_click.get(index).copied()
+                if !s.current_scope(&owner) {
+                    return;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 {
+                    s.panel_scripts.active = index
+                        .checked_sub(core_tabs)
+                        .and_then(|at| scripts.get(at).cloned());
+                }
+                if let Some(tab) = tabs_for_click.get(index).copied() {
                     s.status_services.customize.popover_open = false;
                     workspace::set_right_panel_tab(s, tab);
-                    tx.instant();
                 }
+                tx.instant();
             }
         },
     )
@@ -326,12 +365,13 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 customize_btn,
                 picker,
             ))
-            .child(match active_tab {
-                RightPanelTab::Files => {
+            .child(match (script_view, active_tab) {
+                (Some(script), _) => script.remaining(),
+                (None, RightPanelTab::Files) => {
                     crate::git::panel(s, width, crate::files::tree(s, width, touch)).remaining()
                 }
-                RightPanelTab::Missions => workspace::mission_panel(s, touch).remaining(),
-                RightPanelTab::Status => {
+                (None, RightPanelTab::Missions) => workspace::mission_panel(s, touch).remaining(),
+                (None, RightPanelTab::Status) => {
                     let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
                     col()
                         .remaining()

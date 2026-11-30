@@ -138,6 +138,27 @@ impl Context {
     }
 }
 
+/// A JSON answer as the plain value a script receives.
+pub fn data(value: &serde_json::Value) -> Data {
+    use serde_json::Value;
+    match value {
+        Value::Null => Data::Nil,
+        Value::Bool(flag) => Data::Bool(*flag),
+        Value::Number(number) => number.as_i64().map_or_else(
+            || Data::Number(number.as_f64().unwrap_or_default()),
+            Data::Integer,
+        ),
+        Value::String(text) => Data::String(text.clone()),
+        Value::Array(items) => Data::List(items.iter().map(data).collect()),
+        Value::Object(fields) => Data::Map(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), data(value)))
+                .collect(),
+        ),
+    }
+}
+
 fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
     Data::Map(
         fields
@@ -161,6 +182,7 @@ pub trait Services {
 
 const CONTEXT_CHANGED: &str = "codenomad.contextChanged";
 const IMAGES_CHANGED: &str = "codenomad.images.changed";
+const REDRAW: &str = "codenomad.redraw";
 
 /// One running panel script.
 pub struct Panel {
@@ -269,6 +291,10 @@ impl Panel {
                 lua.create_function(move |_, ()| Ok(read.borrow().data()))?,
             )?;
             module.set("contextChanged", host.signal(CONTEXT_CHANGED)?)?;
+            // A connection that does nothing: firing it runs script code, which is what makes
+            // the panel draw again when the application holds something new for a host node.
+            lua.load("(...):Connect(function() end)")
+                .call::<()>(host.signal(REDRAW)?)?;
             let format = format.clone();
             let format_time =
                 lua.create_function(move |_, (time, style): (f64, Option<String>)| {
@@ -324,6 +350,12 @@ impl Panel {
         let data = context.data();
         *self.context.borrow_mut() = context;
         self.script.fire(CONTEXT_CHANGED, [data]);
+    }
+
+    /// Draws the panel again: the application holds something new for one of its nodes, such
+    /// as an image that arrived.
+    pub fn redraw(&self) {
+        self.script.fire(REDRAW, []);
     }
 
     /// Tells the panel what to read again: the gallery from its first page, the status, or both.

@@ -10,7 +10,7 @@
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use codenomad_panel_script::{
-    Completer, Context, Data, Method, Panel, Permission, Services, Sources,
+    Completer, Context, Data, Method, Panel, Permission, Services, Sources, data,
 };
 use rune::{AppSpec, Cx, El, ImageCache, Tx, Waker, col};
 use serde_json::Value;
@@ -27,25 +27,6 @@ struct StandIn {
     cache: RefCell<Option<ImageCache>>,
     loaded: RefCell<HashMap<String, rune::Image>>,
     logged: std::cell::Cell<usize>,
-}
-
-fn data(value: &Value) -> Data {
-    match value {
-        Value::Null => Data::Nil,
-        Value::Bool(flag) => Data::Bool(*flag),
-        Value::Number(number) => number.as_i64().map_or_else(
-            || Data::Number(number.as_f64().unwrap_or_default()),
-            Data::Integer,
-        ),
-        Value::String(text) => Data::String(text.clone()),
-        Value::Array(items) => Data::List(items.iter().map(data).collect()),
-        Value::Object(fields) => Data::Map(
-            fields
-                .iter()
-                .map(|(key, value)| (key.clone(), data(value)))
-                .collect(),
-        ),
-    }
 }
 
 impl Services for StandIn {
