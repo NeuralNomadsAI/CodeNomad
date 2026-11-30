@@ -415,11 +415,14 @@ pub fn view(
                     value: &model_value,
                     show_prefix,
                     open: agent.picker,
-                    disabled: agent.busy,
+                    disabled: !super::model_picker::can_open(s),
                     weight: 1.35,
                     compact,
                 },
                 screen::action_tx(&scope, |s, tx| {
+                    if !super::model_picker::can_open(s) {
+                        return;
+                    }
                     s.composer.agent_picker = None;
                     s.composer.thinking_picker = None;
                     if let Some(agent) = s.agent.as_mut() {
@@ -970,9 +973,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                         return;
                     }
                     s.composer.thinking_picker = None;
-                    if matches!(s.phase, Phase::Ready | Phase::Streaming)
-                        && s.agent.as_ref().is_some_and(|a| !a.model_locked())
-                    {
+                    if thinking_can_open(s) {
                         persist_and_apply_thinking(s, chosen_variant.clone(), chosen_ref.clone());
                     }
                     tx.focus("composer-thinking-selector", false);

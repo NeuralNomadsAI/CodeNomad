@@ -93,6 +93,7 @@ fn searchable_picker_popover<S: 'static>(
         .radius(0.0)
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
+        .preserve_focus_on_press(true)
         .on_press(|_: &mut S| {})
         .child(search_header)
         .child(scroll);

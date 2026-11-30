@@ -23,6 +23,7 @@ use rune::edit::TextEdit;
 pub(crate) enum Job {
     Read(bool, u64),
     Act(Action, u64),
+    PickModel(serde_json::Value, u64, Sender<bool>),
     VerifyIdle(String, String),
 }
 enum PendingJob {
@@ -391,14 +392,20 @@ pub struct Handle {
 }
 #[cfg(test)]
 impl Handle {
-    pub(crate) fn test_with_jobs() -> (Self, Receiver<Job>, Box<dyn std::any::Any>) {
+    pub(crate) fn test_with_jobs() -> (Self, Receiver<Job>, impl Fn(Snapshot, u64)) {
         let (jobs_tx, jobs_rx) = bounded(8);
         let (stop_tx, _) = bounded(1);
         let (results_tx, results_rx) = bounded(1);
         (
             Self::test(jobs_tx, stop_tx, results_rx),
             jobs_rx,
-            Box::new(results_tx),
+            move |snapshot, generation| {
+                assert!(
+                    results_tx
+                        .try_send(Result::Act(true, snapshot, None, generation))
+                        .is_ok()
+                );
+            },
         )
     }
     pub(crate) fn test_with_stop() -> (Self, Receiver<()>) {
@@ -433,6 +440,8 @@ pub struct Ui {
     pub models: Vec<Model>,
     pub agents: Vec<codenomad_client::prompt_catalogue::Named>,
     pub current: Option<serde_json::Value>,
+    model_pick: bool,
+    departed_model_pick: bool,
     pub current_agent: Option<String>,
     pub(crate) synced_thinking: Option<(String, String, Option<String>)>,
     pub recent_models: Vec<serde_json::Value>,
@@ -729,16 +738,18 @@ fn start_with_catalog(
                     let (snapshot, catalog_dir) = backend.session_snapshot().await;
                     Result::Session(snapshot, catalog_dir, catalog, generation)
                 }
+                Job::PickModel(reference, generation, receipt) => {
+                    let result = apply_model(&backend, &reference, generation).await;
+                    if receipt
+                        .try_send(matches!(result, Result::Act(true, ..)))
+                        .is_ok()
+                    {
+                        wake();
+                    }
+                    result
+                }
                 Job::Act(action, generation) => match action {
-                    Action::Model(reference) => match backend.apply_model(&reference).await {
-                        Ok((snapshot, catalog_dir)) => {
-                            Result::Act(true, snapshot, catalog_dir, generation)
-                        }
-                        Err(_) => {
-                            let (snapshot, catalog_dir) = backend.session_snapshot().await;
-                            Result::Act(false, snapshot, catalog_dir, generation)
-                        }
-                    },
+                    Action::Model(reference) => apply_model(&backend, &reference, generation).await,
                     Action::Agent(agent) => match backend.apply_agent(&agent).await {
                         Ok((snapshot, catalog_dir)) => {
                             Result::Act(true, snapshot, catalog_dir, generation)
@@ -786,6 +797,16 @@ fn start_with_catalog(
         results,
     }
 }
+async fn apply_model(backend: &Backend, reference: &serde_json::Value, generation: u64) -> Result {
+    match backend.apply_model(reference).await {
+        Ok((snapshot, directory)) => Result::Act(true, snapshot, directory, generation),
+        Err(_) => {
+            let (snapshot, directory) = backend.session_snapshot().await;
+            Result::Act(false, snapshot, directory, generation)
+        }
+    }
+}
+
 impl Ui {
     pub(crate) fn includes_cost(&self, provider: &str, id: &str) -> bool {
         self.models.iter().any(|model| {
@@ -819,6 +840,8 @@ impl Ui {
     }
 
     pub(crate) fn mark_scope_missing(&mut self) {
+        self.model_pick = false;
+        self.departed_model_pick = false;
         self.scope_missing = true;
         self.online = false;
         self.known = false;
@@ -885,6 +908,8 @@ impl Ui {
         self.agents_directory = None;
         self.providers_directory = None;
         self.current = None;
+        self.model_pick = false;
+        self.departed_model_pick = false;
         self.current_agent = None;
         self.directory = None;
         self.reading = false;
@@ -1048,13 +1073,54 @@ impl Ui {
             self.recent_models.drain(MAX_RECENT_MODELS..);
         }
     }
+    fn can_choose_model(&self, reference: &serde_json::Value) -> bool {
+        !self.model_locked()
+            && self
+                .models
+                .iter()
+                .any(|model| &model.reference == reference)
+    }
+
     pub fn choose_model(&mut self, reference: serde_json::Value) {
-        if self.model_locked() || !self.models.iter().any(|model| model.reference == reference) {
+        if !self.can_choose_model(&reference) {
             return;
         }
         self.synced_thinking = None;
         self.act(Action::Model(reference));
         self.picker = false;
+    }
+
+    pub(crate) fn pick_model(&mut self, reference: serde_json::Value) -> Option<Receiver<bool>> {
+        if !self.can_choose_model(&reference) {
+            return None;
+        }
+        let (receipt, result) = bounded(1);
+        if !self.dispatch_session_job(Job::PickModel(reference, self.model_generation, receipt)) {
+            return None;
+        }
+        self.model_pick = true;
+        self.synced_thinking = None;
+        Some(result)
+    }
+
+    pub(crate) fn model_pick_pending(&self) -> bool {
+        self.model_pick
+            && (self.busy
+                || self.reading
+                || self.model_generation != self.confirmed_model_generation)
+    }
+
+    pub(crate) fn observe_departed_model_pick(&mut self, waiting: bool) -> bool {
+        let next = waiting && !self.model_pick;
+        if self.departed_model_pick == next {
+            return false;
+        }
+        self.departed_model_pick = next;
+        if !next {
+            self.refresh_session(false);
+            self.model_pick = true;
+        }
+        true
     }
     pub fn selectable_agents(&self) -> Vec<&codenomad_client::prompt_catalogue::Named> {
         let current = self.current_agent.as_deref();
@@ -1200,6 +1266,8 @@ impl Ui {
             models: vec![],
             agents: vec![],
             current: None,
+            model_pick: false,
+            departed_model_pick: false,
             current_agent: None,
             synced_thinking: None,
             recent_models: vec![],
@@ -1493,22 +1561,20 @@ impl Ui {
         self.usage = Some(usage);
         self.usage_during_job |= self.reading || self.busy;
     }
+    fn dispatch_session_job(&mut self, job: Job) -> bool {
+        if self.model_locked() || self.handle.jobs.try_send(job).is_err() {
+            return false;
+        }
+        self.busy = true;
+        self.session_error = false;
+        self.sync_error();
+        true
+    }
+
     pub fn act(&mut self, action: Action) {
         match action {
             Action::Model(_) | Action::Agent(_) | Action::AgentModel(_, _) => {
-                if self.model_locked() {
-                    return;
-                }
-                if self
-                    .handle
-                    .jobs
-                    .try_send(Job::Act(action, self.model_generation))
-                    .is_ok()
-                {
-                    self.busy = true;
-                    self.session_error = false;
-                    self.sync_error();
-                }
+                self.dispatch_session_job(Job::Act(action, self.model_generation));
             }
             Action::Permission(_, _, _) => {
                 if self.permissions_locked() {
@@ -1564,6 +1630,8 @@ impl Ui {
     pub(crate) fn blocks_prompt(&self, stream_disconnected: bool) -> bool {
         self.scope_missing
             || self.busy
+            || self.model_pick_pending()
+            || self.departed_model_pick
             || self.permissions_lane.mutation_pending()
             || self.forms_lane.mutation_pending()
             || !self.known
@@ -1573,6 +1641,7 @@ impl Ui {
     pub fn model_locked(&self) -> bool {
         self.scope_missing
             || self.busy
+            || self.departed_model_pick
             || self.reading
             || self.catalog_reading
             || !self.online
@@ -1632,6 +1701,9 @@ impl Ui {
         if generation == self.model_generation {
             self.directory = s.directory;
             if s.session_known {
+                if !self.busy && self.trailing.is_none() {
+                    self.model_pick = false;
+                }
                 if let Some(ref current) = s.current {
                     self.record_recent_model(current);
                 }
@@ -1944,6 +2016,9 @@ impl Ui {
                 }
                 Result::Act(ok, s, catalog_dir, generation) => {
                     self.busy = false;
+                    if !ok {
+                        self.model_pick = false;
+                    }
                     if !self.scope_missing {
                         let session_known = s.session_known;
                         self.session_error = !ok || !session_known;

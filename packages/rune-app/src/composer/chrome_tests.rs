@@ -1119,6 +1119,16 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
                 );
             }
 
+            if phase == Phase::Streaming {
+                click(&mut rt, "session-worktree-trigger");
+                let tree = rt.accessibility_json();
+                let other = node(&tree, "session-worktree-option-review").expect("worktree menu");
+                assert!(has_state(other, "disabled"));
+                click(&mut rt, "session-worktree-option-review");
+                assert!(rt.find("session-worktree-option-review").is_some());
+                press_key(&mut rt, Key::Escape);
+            }
+
             // Truly disabled selectors (in-flight agent.busy) adopt muted disabled styling.
             rt.update(|s, _| {
                 if let Some(a) = s.agent.as_mut() {
@@ -1367,7 +1377,7 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
     );
     let mut chosen_ref = None;
     while let Ok(job) = jobs_rx.try_recv() {
-        if let crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) = job {
+        if let crate::agent::Job::PickModel(reference, _, _) = job {
             chosen_ref = Some(reference);
         }
     }
@@ -1396,6 +1406,113 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
         Some("low"),
         "BA29 selecting a thinking variant must update per-model thinkingSelections"
     );
+}
+
+#[test]
+fn ba108_streaming_can_change_agent_thinking_and_available_models() {
+    use crate::{agent::Job, agent_api::Action};
+    use codenomad_client::prompt_catalogue::Named;
+
+    let active = json!({"id": "legacy", "providerID": "a"});
+    let available = json!({"id": "active", "providerID": "b"});
+    let (handle, jobs, _results) = crate::agent::Handle::test_with_jobs();
+    let mut agent = crate::agent::Ui::new(handle);
+    agent.fixture_ready();
+    agent.running = true;
+    agent.current = Some(active.clone());
+    agent.current_agent = Some("build".into());
+    agent.agents = ["build", "plan"]
+        .into_iter()
+        .map(|id| Named {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            primary: true,
+            model: None,
+        })
+        .collect();
+    let high = json!({"id": "active", "providerID": "b", "variant": "high"});
+    let hidden = json!({"id": "hidden", "providerID": "b"});
+    agent.models = [available.clone(), high.clone(), hidden.clone()]
+        .into_iter()
+        .map(|reference| crate::agent_api::Model {
+            reference,
+            label: "Available".into(),
+            included: false,
+            limit: None,
+        })
+        .collect();
+    let (mut rt, _) = chat_runtime((1280.0, 800.0));
+    rt.update(|s, _| {
+        s.agent = Some(agent);
+        s.phase = Phase::Streaming;
+        crate::settings::fixture_config_doc(
+            s,
+            json!({"settings": {"modelVisibility": {"b": {"hiddenModelIds": ["hidden"]}}}}),
+        );
+    });
+    rt.frame(0.0);
+    assert!(matches!(jobs.try_recv(), Ok(Job::Read(..))));
+
+    click(&mut rt, "composer-agent-selector");
+    click(&mut rt, "agent-option-plan");
+    assert!(matches!(jobs.try_recv(), Ok(Job::Act(Action::Agent(id), _)) if id == "plan"));
+
+    let open = |rt: &mut Runtime<State>| {
+        rt.update(|s, _| s.agent.as_mut().unwrap().busy = false);
+        rt.frame(0.0);
+        click(rt, "composer-model-selector");
+        assert!(matches!(jobs.try_recv(), Ok(Job::Read(..))));
+        rt.update(|s, _| s.agent.as_mut().unwrap().fixture_ready());
+        rt.frame(0.0);
+    };
+    open(&mut rt);
+    let unavailable_key = format!("model-{active}");
+    let available_key = format!("model-{available}");
+    let tree = rt.accessibility_json();
+    assert!(
+        node(&tree, &unavailable_key).unwrap()["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|state| state == "disabled")
+    );
+    click(&mut rt, &unavailable_key);
+    assert!(jobs.try_recv().is_err());
+    assert!(rt.find("composer-model-menu").is_some());
+    assert!(rt.find(&format!("model-{hidden}")).is_none());
+    let modified_enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+    };
+    rt.key(modified_enter.clone());
+    rt.key_up(modified_enter);
+    rt.frame(0.02);
+    assert!(matches!(jobs.try_recv(), Ok(Job::PickModel(model, _, _)) if model == available));
+    assert!(rt.find("composer-model-menu").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| { el.focused && el.key.as_deref() == Some("composer-model-selector") })
+    );
+
+    open(&mut rt);
+    click(&mut rt, &available_key);
+    assert!(matches!(jobs.try_recv(), Ok(Job::PickModel(model, _, _)) if model == available));
+    assert!(rt.find("composer-model-menu").is_none());
+    rt.update(|s, _| {
+        let agent = s.agent.as_mut().unwrap();
+        agent.busy = false;
+        agent.current = Some(available.clone());
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-thinking-selector");
+    click(&mut rt, "thinking-option-1");
+    assert!(matches!(jobs.try_recv(), Ok(Job::Act(Action::Model(model), _)) if model == high));
+    assert!(rt.state.phase == Phase::Streaming);
 }
 
 #[test]
