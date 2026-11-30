@@ -26,6 +26,12 @@ pub static PLUS: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></g>"#,
 };
+// Lucide SquarePlus (PlusSquare), matching Solid SessionSidebar new-session icon.
+pub static PLUS_SQUARE: Icon = Icon {
+    name: "lucide-square-plus",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 12h8"/><path d="M12 8v8"/></g>"#,
+};
 pub static BACK: Icon = Icon {
     name: "lucide-arrow-left",
     view: 24.0,

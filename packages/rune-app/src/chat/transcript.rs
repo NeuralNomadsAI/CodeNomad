@@ -437,17 +437,30 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
                 marker(None),
             ));
         }
+        let mut attachments = Vec::new();
+        let flush_attachments = |view: El, attachments: &mut Vec<El>| -> El {
+            if attachments.is_empty() {
+                view
+            } else {
+                view.child(
+                    rune_theme_codenomad::attachment::attachments_row()
+                        .children(std::mem::take(attachments)),
+                )
+            }
+        };
         for (index, part) in m.parts.iter().enumerate() {
             if index == head && head < tail {
+                view = flush_attachments(view, &mut attachments);
                 view = view.child(make_gap_row());
             }
             let visible = index < head || index >= tail;
-            let body = match part {
+            match part {
                 Part::Text(body) => {
                     let key = format!("fragment-{}:{ordinal}", m.id);
                     ordinal += 1;
                     if visible && !body.text.trim().is_empty() {
-                        Some(super::reading::passage(
+                        view = flush_attachments(view, &mut attachments);
+                        let passage = super::reading::passage(
                             s,
                             rune_theme_codenomad::markdown::with_prose_accent(prose_accent, || {
                                 document::prose_claimed(
@@ -464,19 +477,28 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
                             key,
                             None,
                             marker(Some(index)),
-                        ))
-                    } else {
-                        None
+                        );
+                        view = view.child(wrap_reveal(passage, index, &mut reveal_start));
                     }
                 }
-                Part::Skill(skill) if visible => Some(super::attachments::skill_chip(skill)),
-                Part::File(file) if visible => Some(super::attachments::file_chip(s, file)),
-                _ => None,
-            };
-            if let Some(body) = body {
-                view = view.child(wrap_reveal(body, index, &mut reveal_start));
+                Part::Skill(skill) if visible => {
+                    view = view.child(wrap_reveal(
+                        super::attachments::skill_chip(skill),
+                        index,
+                        &mut reveal_start,
+                    ));
+                }
+                Part::File(file) if visible => {
+                    attachments.push(wrap_reveal(
+                        super::attachments::file_chip(s, file),
+                        index,
+                        &mut reveal_start,
+                    ));
+                }
+                _ => {}
             }
         }
+        view = flush_attachments(view, &mut attachments);
         return view;
     }
 

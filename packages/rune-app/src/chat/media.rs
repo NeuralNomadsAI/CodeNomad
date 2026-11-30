@@ -895,6 +895,100 @@ fn source_key_with_origin(
     format!("{key}-{:x}", stamp.finish())
 }
 
+/// Compact user-message image attachment chip matching Solid `message-item.tsx` `.attachment-chip`
+/// (20×20 thumbnail + truncated filename + download icon + hover preview + click-to-enlarge, BA2).
+pub fn attachment_chip(
+    s: &State,
+    key: String,
+    source: &PictureSource,
+    name: &str,
+    mime: &str,
+    download_button: Option<El>,
+) -> El {
+    let key = source_key(&key, source, mime);
+    let entry = s
+        .transcript_display
+        .pictures
+        .images
+        .get(&key)
+        .filter(|entry| entry.media == *source);
+    let lease = entry
+        .and_then(|entry| entry.lease.upgrade())
+        .unwrap_or_default();
+    let image = entry
+        .and_then(|entry| entry.image.as_ref())
+        .filter(|image| {
+            attachment::decoded_size(image).is_none_or(|[width, height]| {
+                codenomad_client::files::images::transcript_dimensions(
+                    width as usize,
+                    height as usize,
+                )
+            })
+        });
+    let ready = image.filter(|image| image.is_ready() && image.error().is_none());
+    let leading = ready.and_then(|image| {
+        let (preview_name, anchor, lookup) =
+            (name.to_owned(), format!("{key}-enlarge"), key.clone());
+        attachment::chip_thumbnail(
+            image,
+            name,
+            t("messageItem.attachment.enlarge"),
+            anchor.clone(),
+            screen::action(&s.input_scope, move |s| {
+                let pictures = &mut s.transcript_display.pictures;
+                pictures.hover = None;
+                if let Some(image) = pictures
+                    .images
+                    .get(&lookup)
+                    .and_then(|entry| entry.image.clone())
+                {
+                    pictures.preview = Some((anchor.clone(), preview_name.clone(), image));
+                }
+            }),
+        )
+    });
+    let mut chip = attachment::file_chip_with_leading(
+        name,
+        leading,
+        Some(&rune_theme_codenomad::workspace_tree::icons::IMAGE),
+        download_button,
+    );
+    if ready.is_some() {
+        let (anchor, label, scope) = (key.clone(), name.to_owned(), s.input_scope.clone());
+        chip = chip.on_hover_change(move |s: &mut State, inside, _| {
+            if !s.current_scope(&scope) {
+                return;
+            }
+            let pictures = &mut s.transcript_display.pictures;
+            if inside && pictures.preview.is_none() {
+                pictures.hover = Some((anchor.clone(), label.clone()));
+            } else if pictures
+                .hover
+                .as_ref()
+                .is_some_and(|(key, _)| key == &anchor)
+            {
+                pictures.hover = None;
+            }
+        });
+    }
+    let (request, mime, scope, target) = (
+        source.clone(),
+        mime.to_owned(),
+        s.input_scope.clone(),
+        key.clone(),
+    );
+    chip.key(key).on_visible(move |s: &mut State, visible, tx| {
+        if s.current_scope(&scope)
+            && s.transcript_display
+                .pictures
+                .visibility(&target, &request, &mime, &lease, visible)
+        {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        tx.live_only();
+    })
+}
+
 fn view_on_platform(
     s: &State,
     key: String,

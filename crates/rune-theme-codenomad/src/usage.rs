@@ -65,15 +65,17 @@ fn summary_strip(key: &str, items: &[Metric<'_>], theme: &Tokens) -> El {
         spans.push(Span::new(value_start, value_end).color(value_ink));
         boxes.push((start..end, chip_box));
     }
+    let summary_font =
+        rune::TextStyle::new(10.0, theme.number("font-weight-regular").px()).lh(14.0);
     rich(line, spans)
-        .text_role(TextRole::Label)
+        .font(summary_font)
         .color(theme.color("text-muted"))
         .span_boxes(boxes)
         .truncate()
         .remaining()
         .shrink()
         .min_w(0.0)
-        .py(theme.space(Space::Xs).px())
+        .py(theme.space(Space::Xxs).px())
         .help(metrics_caption(items))
         .key(format!("summary-{key}"))
 }
@@ -268,7 +270,7 @@ mod tests {
                     rtl,
                 },
                 view,
-                (220.0, 120.0),
+                (160.0, 120.0),
                 Env::new(false, 1.0),
             );
             rt.frame(0.0);
@@ -280,13 +282,13 @@ mod tests {
             assert!(summary.truncate, "summary strip must truncate");
             assert!(
                 summary.text_cut,
-                "narrow 220px summary must ellipsize (heading={heading}, rtl={rtl}): rect={:?}",
+                "narrow 160px summary must ellipsize (heading={heading}, rtl={rtl}): rect={:?}",
                 summary.rect
             );
             assert!(
                 rt.elements()
                     .iter()
-                    .all(|el| el.target[0] >= -0.5 && el.target[0] + el.target[2] <= 220.5),
+                    .all(|el| el.target[0] >= -0.5 && el.target[0] + el.target[2] <= 160.5),
                 "narrow collapsed row overflowed (heading={heading}, rtl={rtl})"
             );
             assert_eq!(

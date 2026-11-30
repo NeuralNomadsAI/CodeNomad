@@ -21,8 +21,8 @@ use rune_theme_codenomad::{
     shell::{
         self,
         icons::{
-            ARCHIVE, ARCHIVE_RESTORE, BACK, COPY, FORWARD, PENCIL, PLUS, ROTATE_CW, SEARCH, STAR,
-            STAR_FILLED, TRASH,
+            ARCHIVE, ARCHIVE_RESTORE, BACK, COPY, FORWARD, PENCIL, PLUS_SQUARE, ROTATE_CW, SEARCH,
+            STAR, STAR_FILLED, TRASH,
         },
         notices::sidebar::{
             self as theme, RowActionTone, SelectAllState, SessionBadgeKind, SessionRowSlots,
@@ -1010,23 +1010,27 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
             shell::spacer(),
             theme::title(title),
             shell::spacer(),
-            shell::control(&PLUS, t("sessionList.actions.newSession.ariaLabel"), touch)
-                .help(crate::settings::with_shortcut_label_excluding(
-                    s,
-                    t("sessionList.actions.newSession.title"),
-                    "session-new",
-                    if crate::timeline::search::available(s) {
-                        &["session-search"]
-                    } else {
-                        &[]
-                    },
-                ))
-                .disabled(disabled || l.creation_uncertain || crate::git::placement_unconfirmed(s))
-                .on_press_tx(screen::action_tx(scope, |s, _| {
-                    launcher::create_blank(s);
-                }))
-                .build(&kit(layout::dark()))
-                .key("session-new"),
+            shell::control(
+                &PLUS_SQUARE,
+                t("sessionList.actions.newSession.ariaLabel"),
+                touch,
+            )
+            .help(crate::settings::with_shortcut_label_excluding(
+                s,
+                t("sessionList.actions.newSession.title"),
+                "session-new",
+                if crate::timeline::search::available(s) {
+                    &["session-search"]
+                } else {
+                    &[]
+                },
+            ))
+            .disabled(disabled || l.creation_uncertain || crate::git::placement_unconfirmed(s))
+            .on_press_tx(screen::action_tx(scope, |s, _| {
+                launcher::create_blank(s);
+            }))
+            .build(&kit(layout::dark()))
+            .key("session-new"),
             shell::control(&SEARCH, t("sessionList.filter.ariaLabel"), touch)
                 .help(t("sessionList.filter.open"))
                 .expanded(l.show_search)
@@ -1965,17 +1969,19 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
     let list_scroll = s.tool_diff_preferences.session_list_scroll.clone();
     let pane = pane
         .child(crate::chat::reading::track_other_scroller_hover(
-            col()
-                .full_width()
-                .remaining()
-                .key("session-list")
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .on_scroll_offset(move |at| {
-                    list_scroll.set((at.offset[1], at.max[1]));
-                })
-                .child(items),
+            layout::thin_scroll_bar(
+                col()
+                    .full_width()
+                    .remaining()
+                    .key("session-list")
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .on_scroll_offset(move |at| {
+                        list_scroll.set((at.offset[1], at.max[1]));
+                    })
+                    .child(items),
+            ),
             crate::chat::reading::HOVER_SESSION_LIST,
         ))
         .children(open_menu_overlay);

@@ -683,9 +683,73 @@ pub fn reasoning_header<S: 'static>(
         .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
 }
 
-/// Borderless reasoning card matching Solid `.message-reasoning-card` with single bordered body.
+/// Borderless reasoning card matching Solid `.message-reasoning-card` with `.message-reasoning-body`
+/// + `.message-reasoning-output` (dark `--surface-code` fill, bordered frame, wider 12 px inner padding).
 pub fn reasoning_card(header: El, body: Option<El>) -> El {
-    tool_card(header, body, None)
+    let t = tokens(dark());
+    let card = col()
+        .w_full()
+        .fill(t.color("message-assistant-bg"))
+        .child(header);
+    if let Some(body) = body {
+        let inset = t.space(Space::Md).px();
+        card.child(
+            col().w_full().px(inset).pb(inset).child(
+                col()
+                    .w_full()
+                    .fill(t.color("surface-code"))
+                    .border(1.0, t.color("border-strong"))
+                    .border_layout()
+                    .pad(Space::Md)
+                    .separate(Space::Sm)
+                    .child(body),
+            ),
+        )
+    } else {
+        card
+    }
+}
+
+/// Indented children container for an expanded reasoning group matching Solid
+/// `.message-technical-group-parts.message-reasoning-group-parts` (BA3).
+pub fn reasoning_group_parts(rtl: bool) -> El {
+    let t = tokens(dark());
+    let margin = 7.0;
+    let pad = t.space(Space::Md).px();
+    let borders = if rtl {
+        [0.0, 1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    };
+    let base = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(1.0)
+        .border_sides(borders, t.color("border-base"))
+        .border_layout();
+    if rtl {
+        base.mr(margin).pr(pad)
+    } else {
+        base.ml(margin).pl(pad)
+    }
+}
+
+/// Indented children container for an expanded tool group matching Solid
+/// `.message-technical-group-parts` (BA3).
+pub fn technical_group_parts(rtl: bool) -> El {
+    let t = tokens(dark());
+    let pad = 20.0;
+    let borders = if rtl {
+        [0.0, 1.0, 0.0, 0.0]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    };
+    let base = col()
+        .w_full()
+        .min_w(0.0)
+        .border_sides(borders, t.color("border-base"))
+        .border_layout();
+    if rtl { base.pr(pad) } else { base.pl(pad) }
 }
 
 /// Bordered todo list matching Solid `.tool-call-todos`.

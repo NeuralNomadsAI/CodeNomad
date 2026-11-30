@@ -83,20 +83,51 @@ fn toolbar_icon_button<S: 'static>(
 }
 
 /// Session header globe button toggling Web Preview <-> Chat.
+/// Flat borderless `.icon-toggle` matching neighboring session header buttons (BA19).
 pub fn header_toggle<S: 'static>(
     label: &str,
     active: bool,
     disabled: bool,
+    touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    toolbar_icon_button(
-        "session-preview-toggle",
-        &GLOBE,
-        label,
-        Some(active),
-        disabled,
-        press,
-    )
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let active_on = active && !disabled;
+    let k = crate::shell::icon_toggle_kit(dark, active_on);
+    let action = Rc::new(press);
+    let enter = action.clone();
+    let mut btn = rune_kit::IconButton::new(&GLOBE)
+        .label(label)
+        .help(label)
+        .variant(rune_kit::IconButtonVariant::GhostMuted)
+        .control_size(if touch {
+            rune_kit::ControlSize::Large
+        } else {
+            rune_kit::ControlSize::Regular
+        })
+        .disabled(disabled);
+    if !disabled {
+        let click = action.clone();
+        btn = btn.on_press_tx(move |s, tx| click(s, tx));
+    }
+    let mut built = btn.build(&k).checked(active).key("session-preview-toggle");
+    if active_on {
+        built = built.fill(t.color("icon-toggle-active-bg"));
+    }
+    if disabled {
+        built
+    } else {
+        built.on_key(move |s: &mut S, event, tx| {
+            if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                enter(s, tx);
+            }
+            true
+        })
+    }
 }
 
 /// Top navigation toolbar for Web Preview and SideCar views, hosting `close_button` at upper right.

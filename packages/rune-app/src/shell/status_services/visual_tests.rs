@@ -17,6 +17,7 @@ fn render_with_refs(s: &State, cx: &mut rune::Cx<State>) -> El {
             .full_height()
             .children(view(s))
             .child(col().inset_surface().key("ref-inset"))
+            .child(col().secondary_surface().key("ref-secondary"))
             .child(col().field_surface().key("ref-field"))
             .child(git_panel::note("ref-muted", "status").key("ref-muted"))
             .child(settings::palette::save_error("ref-error").key("ref-error"))
@@ -213,6 +214,7 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                         .unwrap_or_else(|| panic!("missing `{key}` in dark={dark}"))
                 };
                 let ref_inset = find("ref-inset");
+                let ref_secondary = find("ref-secondary");
                 let ref_field = find("ref-field");
                 let ref_error = find("ref-error");
                 let ref_title = find("ref-title");
@@ -262,15 +264,21 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                     "scope labels must sit to the right of plugins-refresh without overlap"
                 );
 
-                // Plugins cards (control, failed runtime, pending source, attention, add form)
-                // share square inset surface.
+                // Plugins rows share square surface-secondary matching Solid plugin-controls.css (BA26).
                 for key in [
                     "plugin-row-acme-plugin",
                     "plugin-rt-broken-runtime",
                     "plugin-src-@acme/pending@2.0.0",
-                    "plugins-system-attention",
-                    "plugins-add-card",
                 ] {
+                    let card = find(key);
+                    assert_eq!(
+                        card.fill, ref_secondary.fill,
+                        "{key} must use secondary surface"
+                    );
+                    assert_eq!(card.radius, 0.0, "{key} must keep square corners");
+                }
+                // System attention and add form cards keep square inset surface.
+                for key in ["plugins-system-attention", "plugins-add-card"] {
                     let card = find(key);
                     assert_eq!(card.fill, ref_inset.fill, "{key} must use inset surface");
                     assert_eq!(card.radius, 0.0, "{key} must keep square corners");

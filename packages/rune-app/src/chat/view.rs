@@ -261,7 +261,11 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 crate::timeline::view(
                     s,
                     cx,
-                    chat::reading::viewport(s, history, scroll_stack),
+                    rune_theme_codenomad::layout::thin_scroll_bar(chat::reading::viewport(
+                        s,
+                        history,
+                        scroll_stack,
+                    )),
                     layout,
                 )
             }))

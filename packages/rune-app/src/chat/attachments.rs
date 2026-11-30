@@ -294,7 +294,7 @@ pub fn file_chip_static(s: &State, file: &crate::content::File) -> rune::El {
 }
 
 fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -> rune::El {
-    use rune_theme_codenomad::{Space, attachment, layout::Layout, workspace_tree::icons};
+    use rune_theme_codenomad::{attachment, workspace_tree::icons};
     let icon = if file.mime.starts_with("image/") {
         &icons::IMAGE
     } else {
@@ -310,8 +310,8 @@ fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -
             let label = download_label(name);
             let name = name.to_owned();
             let disabled = !s.attachments.available_for(&source);
-            crate::components::button(
-                &format!("download-{}", file.id),
+            attachment::download_icon_button(
+                format!("download-{}", file.id),
                 &label,
                 disabled,
                 crate::screen::action(&s.input_scope, move |s| {
@@ -319,7 +319,6 @@ fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -
                 }),
             )
         });
-    let chip = attachment::chip(name, Some(icon), button);
     if let Some(picture) = &file.picture
         && (downloadable
             || (file.reference.is_none()
@@ -329,20 +328,17 @@ fn file_chip_inner(s: &State, file: &crate::content::File, downloadable: bool) -
                         | crate::content::PictureSource::Deferred(_)
                 )))
     {
-        rune::col()
-            .full_width()
-            .separate(Space::Sm)
+        rune::row()
             .key(file.id.clone())
-            .child(chip)
-            .child(super::media::view(
+            .child(super::media::attachment_chip(
                 s,
                 format!("{}-image", file.id),
                 picture,
                 name,
                 &file.mime,
-                true,
+                button,
             ))
     } else {
-        chip.key(file.id.clone())
+        attachment::file_chip(name, Some(icon), button).key(file.id.clone())
     }
 }

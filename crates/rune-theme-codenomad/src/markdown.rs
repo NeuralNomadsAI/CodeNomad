@@ -309,13 +309,15 @@ fn codenomad_markdown_links(
                 t.color("border-strong"),
             )
             .table_column_align(true)
-            .table_outline(None)
+            .table_outline(Some(t.color("border-base")))
             .table_rules(t.color("border-base"))
             .table_column_rules(Some(t.color("border-base")))
             .table_header_fill(t.color("surface-secondary"))
-            .table_header_rule(t.color("border-strong"))
+            .table_header_rule(t.color("border-base"))
             .table_header_text(t.color("text-primary"))
             .table_header_weight(t.number("font-weight-semibold").px())
+            .table_cell_padding(t.space(Space::Md).px(), t.space(Space::Sm).px())
+            .table_header_pad(t.space(Space::Md).px(), t.space(Space::Sm).px())
             .table_row_hover(Some(t.color("surface-hover")))
             .table_full_width(true)
             .table_tabular_figures(true)
@@ -1259,9 +1261,10 @@ pub fn steps_pane<S: 'static>(
 }
 
 pub fn diff_pane(content: El, lines: usize) -> El {
+    const DIFF_LINE_HEIGHT: f32 = 18.0;
     rune::col()
         .w_full()
-        .h(tool_lines(lines.clamp(2, 30)))
+        .h(lines.clamp(2, 30) as f32 * DIFF_LINE_HEIGHT)
         .child(content)
 }
 

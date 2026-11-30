@@ -914,15 +914,18 @@ impl Cache {
             self.entries.remove(index);
         }
         let files = parse_patch(patch, path);
+        let single_file = files.len() == 1;
         let lines = files
             .iter()
             .filter(|file| !file.hunks.is_empty())
             .map(|file| {
-                2 + file
-                    .hunks
-                    .iter()
-                    .map(|hunk| 1 + hunk.lines.len())
-                    .sum::<usize>()
+                let header_rows = if single_file { 0 } else { 2 };
+                header_rows
+                    + file
+                        .hunks
+                        .iter()
+                        .map(|hunk| 2 + hunk.lines.len())
+                        .sum::<usize>()
             })
             .sum();
         let mut state = DiffState::new(files);

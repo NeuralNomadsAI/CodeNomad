@@ -12,7 +12,7 @@ use crate::{
 };
 use rune::{El, col, text};
 use rune_theme_codenomad::{
-    Space, catalogue, layout::Layout, markdown, timeline::search::Query, transcript,
+    catalogue, layout::Layout, markdown, timeline::search::Query, transcript,
 };
 
 #[cfg(test)]
@@ -249,7 +249,8 @@ pub(super) fn view_chunk<'a>(
         ));
     }
     if !group.first {
-        let mut container = col().full_width().separate(Space::Sm);
+        let rtl = catalogue::direction(locale()) == "rtl";
+        let mut container = transcript::reasoning_group_parts(rtl);
         let mut any = false;
         for (offset, part) in parts.iter().enumerate() {
             let crate::content::Part::Reasoning(part) = part else {
@@ -350,8 +351,10 @@ pub(super) fn view_chunk<'a>(
             }
         }),
     );
-    let mut container = col().full_width().separate(Space::Sm).child(header);
+    let mut container = col().full_width().child(header);
     if expanded {
+        let rtl = catalogue::direction(locale()) == "rtl";
+        let mut group_parts = transcript::reasoning_group_parts(rtl);
         let mut is_first_visible = true;
         for (offset, part) in parts.iter().enumerate() {
             let crate::content::Part::Reasoning(part) = part else {
@@ -372,9 +375,9 @@ pub(super) fn view_chunk<'a>(
             );
             if is_first_visible {
                 is_first_visible = false;
-                container = container.child(card);
+                group_parts = group_parts.child(card);
             } else {
-                container = container.child(super::reading::passage(
+                group_parts = group_parts.child(super::reading::passage(
                     s,
                     card,
                     message,
@@ -384,6 +387,7 @@ pub(super) fn view_chunk<'a>(
                 ));
             }
         }
+        container = container.child(group_parts);
     }
     Some(super::reading::passage(
         s,

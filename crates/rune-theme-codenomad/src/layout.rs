@@ -536,6 +536,29 @@ pub fn transcript_rows<S: 'static>(
             },
         )
 }
+
+/// Wraps a vertical scroll viewport with a thin always-visible scrollbar matching Solid
+/// `--scrollbar-thumb` / `--scrollbar-thumb-hover` (BA17).
+#[track_caller]
+pub fn thin_scroll_bar(viewport: El) -> El {
+    use rune_kit::{ScrollBar, ScrollBarStyle};
+    let t = tokens(dark());
+    let style =
+        ScrollBarStyle::native(t.color("scrollbar-thumb"), t.color("scrollbar-thumb-hover"))
+            .inside()
+            .always_visible();
+    viewport.scroll_bar_styled(style)
+}
+
+/// 1 px vertical border separating docked panels from the conversation column (BA18).
+pub fn panel_divider() -> El {
+    rune::el()
+        .w(1.0)
+        .h_full()
+        .fill(tokens(dark()).color("border-base"))
+        .a11y_hidden()
+}
+
 pub fn composer<S>(editor: El, scroll_stack: Option<&rune::Cx<S>>) -> El {
     composer_bounds(editor, 104.0, scroll_stack)
 }
@@ -582,6 +605,7 @@ pub trait Layout {
     fn reading_surface(self) -> Self;
     fn field_surface(self) -> Self;
     fn inset_surface(self) -> Self;
+    fn secondary_surface(self) -> Self;
     fn text_role(self, role: TextRole) -> Self;
     fn hint(self, label: &str) -> Self;
 }
@@ -1111,6 +1135,9 @@ impl Layout for El {
     }
     fn inset_surface(self) -> Self {
         self.fill(tokens(dark()).color("surface-inset"))
+    }
+    fn secondary_surface(self) -> Self {
+        self.fill(tokens(dark()).color("surface-secondary"))
     }
     fn text_role(self, role: TextRole) -> Self {
         self.font(tokens(dark()).text(role))

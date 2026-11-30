@@ -133,6 +133,145 @@ pub fn picture_preview<S: 'static>(
     )
 }
 
+/// Lucide Download icon matching Solid `.attachment-download` inside `.attachment-chip`.
+pub static DOWNLOAD: Icon = Icon {
+    name: "lucide-download",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="m8 12 4 4 4-4"/><path d="M12 4v12"/></g>"#,
+};
+
+/// Horizontal wrapped attachments row matching Solid `.message-attachments` (BA2).
+pub fn attachments_row() -> El {
+    let t = tokens(layout::dark());
+    row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(6.0)
+        .pt(t.space(Space::Sm).px())
+        .mt(t.space(Space::Xs).px())
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+        .border_layout()
+}
+
+/// Compact 20×20 image thumbnail inside a user attachment chip, clickable to enlarge (BA2).
+pub fn chip_thumbnail<S: 'static>(
+    image: &rune::Image,
+    label: &str,
+    enlarge_label: &str,
+    enlarge_key: String,
+    press: impl Fn(&mut S) + 'static,
+) -> Option<El> {
+    let [width, height] = image.size()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let t = tokens(layout::dark());
+    let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| press(s));
+    let on_press = action.clone();
+    Some(
+        row()
+            .key(enlarge_key)
+            .size(20.0, 20.0)
+            .center()
+            .role("button")
+            .label(enlarge_label)
+            .help(enlarge_label)
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(layout::enter_action(action))
+            .child(
+                rune::el()
+                    .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                    .size(20.0, 20.0)
+                    .role("img")
+                    .label(label),
+            ),
+    )
+}
+
+/// Compact square icon-only download button inside `.attachment-chip` matching Solid `.attachment-download` (BA2).
+pub fn download_icon_button<S: 'static>(
+    key: String,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let ink = t.color("attachment-chip-text");
+    let mut btn = row()
+        .key(key)
+        .ml(2.0)
+        .size(16.0, 16.0)
+        .center()
+        .role("button")
+        .label(label)
+        .help(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
+        .child(icon(&DOWNLOAD, 12.0).color(ink).a11y_hidden());
+    if disabled {
+        btn = btn.opacity(0.45);
+    } else {
+        let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| press(s));
+        let on_press = action.clone();
+        btn = btn
+            .cursor(rune::Cursor::Pointer)
+            .hover(t.color("attachment-chip-ring"))
+            .on_press_tx(move |s, tx| on_press(s, tx))
+            .on_key(layout::enter_action(action));
+    }
+    btn
+}
+
+/// Compact pill attachment chip for message files matching Solid `message-item.tsx` `.attachment-chip`:
+/// truncated at 180 px with full filename tooltip, optional leading thumbnail or fallback icon.
+pub fn file_chip_with_leading(
+    name: &str,
+    leading: Option<El>,
+    fallback_glyph: Option<&'static Icon>,
+    action: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let ink = t.color("attachment-chip-text");
+    let size = t.number("font-size-xs").px();
+    let leading =
+        leading.or_else(|| fallback_glyph.map(|glyph| icon(glyph, size).color(ink).a11y_hidden()));
+    row()
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .gap(t.space(Space::Xs).px())
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .radius(t.length(Length::ChipRadius).px())
+        .fill(t.color("attachment-chip-bg"))
+        .border(1.0, t.color("attachment-chip-ring"))
+        .help(name)
+        .children(leading)
+        .child(
+            text(name)
+                .shrink()
+                .min_w(0.0)
+                .max_w(180.0)
+                .truncate()
+                .dir(rune::Direction::Auto)
+                .font(TextStyle::new(size, t.number("font-weight-medium").px()))
+                .color(ink),
+        )
+        .children(action)
+}
+
+/// Compact pill attachment chip for non-image message files (truncated at 180 px with tooltip).
+pub fn file_chip(name: &str, glyph: Option<&'static Icon>, action: Option<El>) -> El {
+    file_chip_with_leading(name, None, glyph, action)
+}
+
+/// General attachment / skill / composer chip keeping full wrapped text (no 180 px truncation).
 pub fn chip(name: &str, glyph: Option<&'static Icon>, action: Option<El>) -> El {
     let t = tokens(layout::dark());
     let ink = t.color("attachment-chip-text");

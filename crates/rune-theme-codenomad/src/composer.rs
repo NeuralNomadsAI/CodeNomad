@@ -189,15 +189,21 @@ pub fn resize_handle<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
-    let grip_color = if resizing {
-        t.color("accent-primary")
-    } else {
-        t.color("border-strong")
-    };
+    let grip_color = t.color("accent-primary");
     let rule_color = if resizing {
         t.color("accent-primary")
     } else {
         t.color("border-base")
+    };
+    let mut grip = el()
+        .w(if resizing { 48.0 } else { 32.0 })
+        .h(2.0)
+        .fill(grip_color)
+        .a11y_hidden();
+    grip = if disabled {
+        grip.opacity(0.0)
+    } else {
+        grip.group_opacity(if resizing { 1.0 } else { 0.0 }, 1.0)
     };
     let mut handle = col()
         .key("composer-resize-handle")
@@ -209,23 +215,10 @@ pub fn resize_handle<S: 'static>(
         .disabled(disabled)
         .aria_disabled(disabled)
         .focusable(!disabled)
+        .hover_group()
         .motion(rune::Spring::NONE)
         .child(el().w_full().h(1.0).fill(rule_color))
-        .child(
-            row().w_full().grow(1.0).center().child(
-                el().w(if resizing { 48.0 } else { 32.0 })
-                    .h(2.0)
-                    .fill(grip_color)
-                    .opacity(if disabled {
-                        disabled_opacity()
-                    } else if resizing {
-                        1.0
-                    } else {
-                        0.7
-                    })
-                    .a11y_hidden(),
-            ),
-        );
+        .child(row().w_full().grow(1.0).center().child(grip));
     if !disabled {
         handle = handle
             .cursor(rune::Cursor::ResizeNs)
@@ -665,7 +658,7 @@ pub fn stop_button<S: 'static>(
                 .a11y_hidden(),
         );
     if disabled {
-        button = button.opacity(disabled_opacity());
+        button = button.opacity(0.6);
     } else {
         button = button
             .hover(t.color("button-danger-hover-bg"))
@@ -748,7 +741,7 @@ pub fn send_button<S: 'static>(
         button = button.description_static(description);
     }
     if disabled {
-        button = button.opacity(disabled_opacity());
+        button = button.opacity(0.4);
     } else {
         button = button
             .hover(hover_fill)
