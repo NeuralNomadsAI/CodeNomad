@@ -32,7 +32,11 @@ if ((await readFile(values.lib)).includes(runtime)) {
   assert(ndk, `Set ANDROID_NDK_HOME: the application library needs the NDK's ${runtime}`)
   const prebuilt = path.join(ndk, 'toolchains/llvm/prebuilt')
   const [host] = await readdir(prebuilt)
-  await copyFile(path.join(prebuilt, host, 'sysroot/usr/lib', triples[values.abi], runtime), path.join(libraries, values.abi, runtime))
+  const stagedRuntime = path.join(libraries, values.abi, runtime)
+  await copyFile(path.join(prebuilt, host, 'sysroot/usr/lib', triples[values.abi], runtime), stagedRuntime)
+  // The APK maps this library directly; preserve its loadable segments and remove only debug data.
+  const strip = process.platform === 'win32' ? 'llvm-strip.exe' : 'llvm-strip'
+  execFileSync(path.join(prebuilt, host, 'bin', strip), ['--strip-debug', stagedRuntime], {windowsHide: true})
 }
 
 const project = path.join(root, 'packages/rune-app/android')
