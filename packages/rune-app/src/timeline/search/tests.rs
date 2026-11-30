@@ -256,7 +256,9 @@ fn the_short_search_body_scrolls_to_its_cursor_without_moving_the_toolbar() {
     let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     backend.session = "here".into();
     super::super::observe(&mut s, &crate::transport::Event::Connected(backend));
-    let mut rt = Runtime::new(s, view, (844., 245.), Env::new(false, 1.));
+    // Short viewport well below the 288px results cap while leaving room for one hit row
+    // plus the pagination button beneath the two-row Solid-parity header (~102px).
+    let mut rt = Runtime::new(s, view, (844., 275.), Env::new(false, 1.));
     rt.update(|s, _| {
         let m = state(s);
         m.open = true;

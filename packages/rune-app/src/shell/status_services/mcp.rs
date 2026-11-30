@@ -446,7 +446,10 @@ pub(super) fn view(s: &State) -> Option<El> {
                 .is_some_and(|snap| snap.servers.is_empty())
         {
             body = body.child(
-                git_panel::note(t("instanceServiceStatus.mcp.empty"), "status").key("mcp-status"),
+                rune_theme_codenomad::status_panel::empty_state_note(t(
+                    "instanceServiceStatus.mcp.empty",
+                ))
+                .key("mcp-status"),
             );
         } else if panel.failed && panel.snapshot.is_none() {
             body = body.child(failed_banner(s, panel));

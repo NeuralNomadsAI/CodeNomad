@@ -103,8 +103,8 @@ fn unified_markdown_style_matches_solid_values() {
             "list/quote/rule margins must match Solid: {debug}"
         );
         assert!(
-            debug.contains("list_indent: 24.0") && debug.contains("list_gap: 4.0"),
-            "list indent/gap must match Solid (24, 4): {debug}"
+            debug.contains("list_indent: 36.0") && debug.contains("list_gap: 4.0"),
+            "BA56: list indent/gap must match Solid outside markers (36, 4): {debug}"
         );
         assert!(
             debug.contains(
@@ -114,15 +114,15 @@ fn unified_markdown_style_matches_solid_values() {
         );
         assert!(
             debug.contains(
-                "body: TextStyle { size: 13.0, weight: 400.0, family: Sans, line_height: 19.5"
+                "body: TextStyle { size: 13.351, weight: 400.0, family: Sans, line_height: 20.0"
             ),
-            "markdown body font must be 13px / 19.5px Sans w400: {debug}"
+            "BA59: markdown body font must match Solid optical measure (~13.35px / 20px Sans w400): {debug}"
         );
         assert!(
             debug.contains(
-                "code_block: TextStyle { size: 12.0, weight: 400.0, family: Mono, line_height: 18.0"
+                "code_block: TextStyle { size: 12.0, weight: 400.0, family: Mono, line_height: 19.0"
             ),
-            "markdown code block font must be 12px / 18px Mono w400: {debug}"
+            "BA61: markdown code block font must be 12px / 19px Mono w400: {debug}"
         );
         assert!(
             debug.contains(

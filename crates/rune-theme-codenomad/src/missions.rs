@@ -528,7 +528,7 @@ pub fn empty_state(title: &str, detail: Option<&str>) -> El {
 /// Compact single-line Mission tree row matching `MissionRows` in `mission-picker.tsx`:
 /// chevron (or leaf spacer), semantic status flag, truncated title, and optional trailing action.
 /// Matches Solid's 37 px row height (36 px `.session-item-base` + 1 px bottom border) and carries
-/// localized state in accessible description/tooltip rather than a duplicate status pill.
+/// localized state in accessible description rather than a duplicate status pill.
 #[allow(clippy::too_many_arguments)]
 pub fn mission_row<S: 'static>(
     container_key: String,
@@ -538,7 +538,7 @@ pub fn mission_row<S: 'static>(
     flag_glyph: &'static Icon,
     title: &str,
     description: &str,
-    help_text: &str,
+    help_text: Option<&str>,
     status_tone: StatusTone,
     eye_button: Option<El>,
     on_select: impl Fn(&mut S, &mut Tx) + 'static,
@@ -562,7 +562,7 @@ pub fn mission_row<S: 'static>(
     let action = Rc::new(on_select);
     let press = action.clone();
     let leading = chevron.unwrap_or_else(|| row().w(CHEVRON_SLOT_WIDTH).h(TOOLBAR_BUTTON_SIZE));
-    let select_btn = row()
+    let mut select_btn = row()
         .remaining()
         .min_w(0.0)
         .center_y()
@@ -570,7 +570,6 @@ pub fn mission_row<S: 'static>(
         .role("button")
         .label(title)
         .description(description)
-        .help(help_text)
         .focus_selected(selected)
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(layout::enter_action(action))
@@ -584,6 +583,9 @@ pub fn mission_row<S: 'static>(
                 .remaining()
                 .min_w(0.0),
         );
+    if let Some(tip) = help_text {
+        select_btn = select_btn.help(tip);
+    }
     let mut line = row()
         .full_width()
         .min_w(0.0)
@@ -949,36 +951,54 @@ pub fn search_field_height(touch: bool) -> f32 {
         .px()
 }
 
-/// Centered narrow reading column (`~640px`, matching Solid `.mission-reader article` `90ch`).
+/// Left-aligned narrow reading column (`~640px`, matching Solid `.mission-reader article` `90ch`).
 pub fn reader_column(content: El) -> El {
     let t = tokens(dark());
-    row().full_width().justify_center().child(
+    row().full_width().child(
         content
             .full_width()
             .max_w(640.0)
-            .px(t.space(Space::Md).px())
+            .pl(13.0)
+            .pr(t.space(Space::Md).px())
             .py(t.space(Space::Sm).px()),
     )
 }
 
-/// Compact section heading inside the Mission Reader body.
+/// Standalone info icon row rendered below the Mission Reader header band (BA49).
+pub fn reader_info_row(tip: &str) -> El {
+    let t = tokens(dark());
+    row().full_width().center_y().child(
+        row()
+            .key("mission-reader-info")
+            .size(20.0, 20.0)
+            .center()
+            .focusable(true)
+            .role("button")
+            .label(tip)
+            .help(tip)
+            .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+            .child(
+                icon(&crate::timeline::icons::INFO, 14.0)
+                    .color(t.color("text-muted"))
+                    .a11y_hidden(),
+            ),
+    )
+}
+
+/// Section heading inside the Mission Reader body, rendered in white body text (BA49).
 pub fn reader_section_heading(label: &str) -> El {
     let t = tokens(dark());
-    let size = t.number("font-size-sm").px();
-    let style = TextStyle::new(size, t.number("font-weight-semibold").px())
-        .lh(size * t.number("line-height-tight").px());
     text(label)
-        .font(style)
-        .color(t.color("text-secondary"))
+        .font(t.text(TextRole::Body))
+        .color(t.color("text-primary"))
         .role("heading")
 }
 
-/// Mission Reader top toolbar with heading, optional info cue or status pill, optional subtitle,
+/// Mission Reader top toolbar with heading, optional status pill, optional subtitle,
 /// and close button.
 pub fn reader_header(
     title: &str,
     status: Option<(&str, StatusTone)>,
-    info_help: Option<&str>,
     subtitle: Option<&str>,
     close_button: El,
 ) -> El {
@@ -1002,24 +1022,6 @@ pub fn reader_header(
                 .shrink()
                 .min_w(0.0),
         );
-    if let Some(tip) = info_help {
-        heading_row = heading_row.child(
-            row()
-                .key("mission-reader-info")
-                .size(20.0, 20.0)
-                .center()
-                .focusable(true)
-                .role("button")
-                .label(tip)
-                .help(tip)
-                .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
-                .child(
-                    icon(&crate::timeline::icons::INFO, 14.0)
-                        .color(t.color("text-muted"))
-                        .a11y_hidden(),
-                ),
-        );
-    }
     if let Some((status_label, status_tone)) = status {
         heading_row = heading_row.child(status_badge(status_label, status_tone));
     }
@@ -1101,7 +1103,7 @@ mod tests {
                             &HOURGLASS,
                             "Sync serveur Rust · dev",
                             "Waiting for scheduled run · next due tomorrow",
-                            "Sync serveur Rust · dev — Waiting",
+                            None,
                             StatusTone::Prepared,
                             None,
                             |_, _| {},
@@ -1114,7 +1116,7 @@ mod tests {
                             &FLAG,
                             LONG_TITLE,
                             "In progress",
-                            LONG_TITLE,
+                            None,
                             StatusTone::Running,
                             None,
                             |_, _| {},
@@ -1240,6 +1242,104 @@ mod tests {
             create.rect[1] <= 12.0,
             "row 1 must sit at top of header: {:?}",
             create.rect
+        );
+    }
+
+    #[test]
+    fn ba57_and_ba49_mission_row_tooltip_and_reader_layout() {
+        use rune::{Env, Runtime};
+
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                layout::with_appearance(true, || {
+                    col()
+                        .w_full()
+                        .h_full()
+                        .child(mission_row::<()>(
+                            "row-item".into(),
+                            "row-btn".into(),
+                            false,
+                            Some(row_chevron::<()>(false, "Expand", |_, _| {})),
+                            &FLAG,
+                            "Mission alpha",
+                            "In progress · today",
+                            None,
+                            StatusTone::Running,
+                            None,
+                            |_, _| {},
+                        ))
+                        .child(
+                            reader_header(
+                                "Overview",
+                                None,
+                                None,
+                                row().size(24.0, 24.0).key("close"),
+                            )
+                            .key("reader-hdr"),
+                        )
+                        .child(reader_column(
+                            col()
+                                .full_width()
+                                .separate(Space::Lg)
+                                .child(reader_info_row("Mission alpha · In progress"))
+                                .child(reader_section_heading("Résumé").key("hdr-summary"))
+                                .child(reader_section_heading("Objectif").key("hdr-objective")),
+                        ))
+                })
+            },
+            (1200.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let t = tokens(true);
+
+        // BA57: mission row has no hover tooltip while keeping accessible description.
+        let row_btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("row-btn"))
+            .expect("mission row button");
+        assert_eq!(
+            row_btn.help, None,
+            "BA57: mission row must not expose hover tooltip"
+        );
+
+        // BA49: info icon sits alone below the header band and left-aligned near x=13px.
+        let hdr = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("reader-hdr"))
+            .expect("reader header");
+        let info = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("mission-reader-info"))
+            .expect("mission reader info icon");
+        assert!(
+            info.rect[1] >= hdr.rect[1] + hdr.rect[3],
+            "BA49: info icon must sit below the header band: hdr={:?} info={:?}",
+            hdr.rect,
+            info.rect
+        );
+        assert!(
+            (info.rect[0] - 13.0).abs() <= 2.0,
+            "BA49: reader column must be left-aligned near ~13px (not centered at 1200px), got {:?}",
+            info.rect
+        );
+
+        // BA49: section headings use white body text.
+        let summary_hdr = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("hdr-summary"))
+            .expect("summary heading");
+        assert_eq!(summary_hdr.text_color, Some(t.color("text-primary")));
+        assert_eq!(
+            summary_hdr.text_style.as_ref().map(|f| (f.size, f.weight)),
+            Some((t.text(TextRole::Body).size, t.text(TextRole::Body).weight))
+        );
+        assert!(
+            (summary_hdr.rect[0] - 13.0).abs() <= 2.0,
+            "BA49: section heading must sit at ~13px left margin, got {:?}",
+            summary_hdr.rect
         );
     }
 }

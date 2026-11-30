@@ -10,7 +10,7 @@ use crate::{
     layout::{self, Layout, enter_action},
     tokens,
 };
-use rune::{Cursor, El, Icon, TextStyle, Tx, col, el, icon, row, text};
+use rune::{Cursor, El, Icon, Span, TextStyle, Tx, col, el, icon, rich, row, text};
 use rune_kit::{Checkbox, ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
@@ -485,8 +485,8 @@ pub fn status_section_header<S: 'static>(
         chev = chev.mirror_in_rtl();
     }
     let header_font = TextStyle::new(
-        t.number("font-size-base").px(),
-        t.number("font-weight-medium").px(),
+        t.number("font-size-sm").px(),
+        t.number("font-weight-regular").px(),
     );
     let action = Rc::new(toggle);
     let on_press = action.clone();
@@ -499,7 +499,7 @@ pub fn status_section_header<S: 'static>(
         .child(
             text(title)
                 .font(header_font)
-                .color(t.color("text-primary"))
+                .color(t.color("text-secondary"))
                 .truncate()
                 .shrink()
                 .min_w(0.0),
@@ -888,6 +888,20 @@ pub fn compact_ghost_icon_button<S: 'static>(
     compact_ghost_button(glyph, label, disabled, press).expanded(expanded)
 }
 
+/// Flush-left gray italic empty-state copy matching Solid `.right-panel-empty-text` (no card).
+pub fn empty_state_note(message: &str) -> El {
+    let t = tokens(layout::dark());
+    let size = t.number("font-size-sm").px();
+    let font = TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px());
+    rich(message, vec![Span::new(0, message.len()).italic()])
+        .font(font)
+        .color(t.color("text-muted"))
+        .opacity(0.55)
+        .wrap()
+        .role("status")
+}
+
 /// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
 pub fn mcp_server_card(help_text: &str, child: El) -> El {
     let t = tokens(layout::dark());
@@ -1103,10 +1117,9 @@ pub fn plugin_control_row(
     overflow_menu: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
-    let name_font = TextStyle::new(
-        t.number("font-size-base").px(),
-        t.number("font-weight-semibold").px(),
-    );
+    let name_size = t.number("font-size-sm").px();
+    let name_font =
+        TextStyle::new(name_size, t.number("font-weight-semibold").px()).lh(name_size * 1.25);
     let version_font = TextStyle::new(10.0, t.number("font-weight-regular").px());
     let mut identity = row()
         .grow(1.0)
@@ -1153,10 +1166,10 @@ pub fn plugin_control_row(
     let mut card = col()
         .key(row_key)
         .full_width()
-        .min_h(32.0)
+        .min_h(33.0)
         .fill(t.color("surface-secondary"))
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .py(3.5)
         .border(1.0, t.color("border-base").alpha(0.5))
         .border_layout()
         .role("group")
@@ -1522,6 +1535,127 @@ mod tests {
         assert_eq!(
             ghost.border_color, None,
             "BA26: plugin overflow trigger must be borderless"
+        );
+    }
+
+    #[test]
+    fn status_panel_ba36_ba26_and_mcp_empty_note_parity() {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                layout::with_appearance(true, || {
+                    col()
+                        .w_full()
+                        .h_full()
+                        .child(status_section_header(
+                            "permissions",
+                            "Permissions",
+                            true,
+                            None,
+                            None,
+                            None,
+                            "Reorder Permissions",
+                            false,
+                            |_: &mut (), _| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _, _| {},
+                        ))
+                        .child(plugin_control_row(
+                            "plugin-anti-slop".into(),
+                            "anti-slop",
+                            None,
+                            "anti-slop plugin",
+                            None,
+                            None,
+                            Some(compact_ghost_icon_button(
+                                &MORE_HORIZONTAL,
+                                "Details",
+                                false,
+                                false,
+                                |_: &mut (), _| {},
+                            )),
+                            Some(success_switch(
+                                "Global",
+                                true,
+                                false,
+                                false,
+                                |_: &mut ()| {},
+                            )),
+                            Some(success_switch(
+                                "Project",
+                                false,
+                                false,
+                                false,
+                                |_: &mut ()| {},
+                            )),
+                            None,
+                            None,
+                        ))
+                        .child(empty_state_note("Aucun serveur MCP détecté.").key("mcp-empty"))
+                })
+            },
+            (320.0, 260.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let t = tokens(true);
+
+        // BA36: Section header title is regular (400) gray (text-secondary).
+        let perm_title = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("Permissions"))
+            .expect("Permissions section title");
+        assert_eq!(
+            perm_title.text_color,
+            Some(t.color("text-secondary")),
+            "BA36: section title must use text-secondary gray"
+        );
+        assert_eq!(
+            perm_title.text_style.as_ref().map(|f| f.weight),
+            Some(400.0),
+            "BA36: section title must be regular weight (400)"
+        );
+
+        // BA26: Plugin row height is 33px and name is semibold compact (~12px).
+        let plugin_row = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("plugin-anti-slop"))
+            .expect("plugin row");
+        assert!(
+            (plugin_row.rect[3] - 33.0).abs() <= 0.5,
+            "BA26: single-line plugin row must measure ~33px tall, got {:?}",
+            plugin_row.rect
+        );
+        let plugin_name = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("anti-slop"))
+            .expect("plugin name");
+        assert_eq!(
+            plugin_name.text_style.as_ref().map(|f| f.weight),
+            Some(600.0),
+            "BA26: plugin name must be semibold (600)"
+        );
+
+        // MCP empty state: flush-left gray italic, no card fill or border.
+        let mcp_empty = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("mcp-empty"))
+            .expect("mcp empty note");
+        assert_eq!(mcp_empty.role, "status");
+        assert_eq!(
+            mcp_empty.fill.a, 0.0,
+            "MCP empty note must have no card fill"
+        );
+        assert_eq!(
+            mcp_empty.border_color, None,
+            "MCP empty note must have no border"
+        );
+        assert_eq!(mcp_empty.rect[0], 0.0, "MCP empty note must sit flush left");
+        assert_eq!(mcp_empty.text_color, Some(t.color("text-muted")));
+        assert!(
+            mcp_empty.opacity < 0.7,
+            "MCP empty note must match muted 0.55 opacity"
         );
     }
 }

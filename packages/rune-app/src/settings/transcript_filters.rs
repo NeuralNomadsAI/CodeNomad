@@ -11,7 +11,6 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     catalogue,
     layout::{self, Layout},
-    settings as chrome,
     shell::transcript_filters::{self as theme, RowIcon},
 };
 use std::{
@@ -169,7 +168,7 @@ pub(crate) fn overlay_anchored(
                     |s: &mut State| s.settings.shared.borrow_mut().retry_transcript(),
                 ))
         }))
-        .child(theme::preset_section(chrome::build_picker(
+        .child(theme::preset_section(theme::build_preset_picker(
             preset,
             &mut selects,
         )));

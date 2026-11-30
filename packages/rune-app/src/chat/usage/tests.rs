@@ -637,3 +637,51 @@ fn response_total_respects_boundaries_synthetics_content_blocks_and_omitted_part
         "named Part::File must bound response_total while unnamed Part::File stays transparent"
     );
 }
+
+#[test]
+fn ba35_tokens_panel_does_not_render_lingering_loading_label() {
+    let mut s = init();
+    s.phase = Phase::Ready;
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    s.agent = Some(crate::agent::Ui::new(crate::agent::start(
+        backend.clone(),
+        s.wake.clone(),
+    )));
+    s.transcript_display.usage_family.bind(backend);
+    s.messages = vec![
+        Message {
+            id: "m1".into(),
+            role: "assistant".into(),
+            completed: true,
+            body: "Done".into(),
+            usage: Some(Usage {
+                input: 1200,
+                output: 300,
+                ..Usage::default()
+            }),
+            parts: vec![],
+        }
+        .into(),
+    ];
+    s.transcript_display.usage_family.set_loading_for_test(true);
+    assert!(session_usage(&s).is_some(), "precondition: session usage");
+    assert!(s.agent.is_some(), "precondition: attached agent");
+    assert!(
+        s.transcript_display.usage_family.loading(),
+        "precondition: usage family is loading"
+    );
+    assert!(
+        session_thread_body(&s).is_none(),
+        "BA35: loading family totals must not emit a standalone Loading text node under Tokens"
+    );
+
+    // Failed (not loading) state still exposes the unavailable/retry row.
+    s.transcript_display
+        .usage_family
+        .set_loading_for_test(false);
+    s.transcript_display.usage_family.failed = true;
+    assert!(
+        session_thread_body(&s).is_some(),
+        "failed thread totals must still surface the retry notice"
+    );
+}

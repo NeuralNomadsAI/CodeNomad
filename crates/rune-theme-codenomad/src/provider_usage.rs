@@ -57,11 +57,16 @@ pub fn reading(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let small = t.text(TextRole::Small);
+    let label_font =
+        rune::TextStyle::new(small.size, t.number("font-weight-semibold").px()).lh(small.line_px());
+    let value_font =
+        rune::TextStyle::new(small.size, t.number("font-weight-medium").px()).lh(small.line_px());
     let mut trailing = row()
         .flex_wrap()
         .center_y()
         .separate(Space::Xs)
-        .child(text(value).wrap_anywhere().text_role(TextRole::Small));
+        .child(text(value).wrap_anywhere().font(value_font));
     if let Some(reset_text) = reset {
         trailing = trailing
             .child(
@@ -80,7 +85,7 @@ pub fn reading(
     let mut block = col().full_width().separate(Space::Xs).child(
         layout::action_row()
             .justify_between()
-            .child(text(label).wrap().text_role(TextRole::Small))
+            .child(text(label).wrap().font(label_font))
             .child(trailing),
     );
     if let Some((name, percent)) = meter {
@@ -165,5 +170,15 @@ fn usage_card_uses_secondary_surface_and_middle_dot_before_reset() {
     assert!(
         elements.iter().any(|el| el.text.as_deref() == Some("·")),
         "BA34: usage reading with reset must render a middle dot separator"
+    );
+    let label = elements
+        .iter()
+        .find(|el| el.text.as_deref() == Some("Weekly"))
+        .expect("window label");
+    assert_eq!(
+        label.text_style.as_ref().map(|f| f.weight),
+        Some(600.0),
+        "BA34: usage window label must be semibold (600), got {:?}",
+        label.text_style
     );
 }
