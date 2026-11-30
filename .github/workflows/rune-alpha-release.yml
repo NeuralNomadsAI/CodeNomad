@@ -135,15 +135,14 @@ jobs:
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${MANIFEST_ASSET_ID}"
             fi
           else
-            gh release create "$TAG" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$SHA" \
-              --title "$TAG" \
-              --draft \
-              --prerelease \
-              --generate-notes
-            RELEASE_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
-              | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .id' | head -n 1)
+            RELEASE_ID=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$SHA" \
+              -f name="$TAG" \
+              -F draft=true \
+              -F prerelease=true \
+              -F generate_release_notes=true \
+              --jq '.id')
           fi
           if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
             echo "Failed to resolve GitHub release id for ${TAG}" >&2
