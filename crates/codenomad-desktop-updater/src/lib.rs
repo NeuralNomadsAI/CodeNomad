@@ -11,6 +11,8 @@ mod github;
 mod manifest;
 mod minisign;
 mod stage;
+#[cfg(target_os = "windows")]
+mod stage_cleanup;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +44,8 @@ pub use stage::{
     cleanup_staged, default_staging_root, execute_prepared_install, in_place_update_supported,
     launch_installer, prepare_install,
 };
+#[cfg(target_os = "windows")]
+pub use stage_cleanup::cleanup_stale_stages;
 
 static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
 
