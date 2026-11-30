@@ -149,29 +149,21 @@ impl Services for Lent {
     }
 
     fn format_time(&self, ms: i64, style: &str) -> String {
-        // UTC and numeric until the application's own date formatting is shared with panels.
-        let (days, seconds) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000) / 1000);
-        let clock = format!("{:02}:{:02}", seconds / 3600, seconds % 3600 / 60);
-        let z = days + 719_468;
-        let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let (day, month) = (
-            doy - (153 * mp + 2) / 5 + 1,
-            if mp < 10 { mp + 3 } else { mp - 9 },
-        );
-        let date = format!(
-            "{day:02}/{month:02}/{}",
-            yoe + era * 400 + i64::from(month <= 2)
-        );
+        let Some((year, month, day, hour, minute)) =
+            codenomad_host_process::local_clock(ms.div_euclid(1000))
+        else {
+            return String::new();
+        };
         match style {
-            "time" => clock,
-            "date" => date,
-            _ => format!("{date} {clock}"),
+            "time" => format!("{hour:02}:{minute:02}"),
+            "date" => format!("{day:02}/{month:02}/{year:04}"),
+            _ => crate::chat::transcript::format_message_timestamp(
+                ms as f64,
+                crate::strings::locale(),
+            )
+            .unwrap_or_default(),
         }
     }
-
     fn image(&self, target: &Data, _thumbnail: bool) -> Option<rune::Image> {
         let key = target.get("digest").as_str()?.to_owned();
         if let Some(image) = self.images.borrow().get(&key) {

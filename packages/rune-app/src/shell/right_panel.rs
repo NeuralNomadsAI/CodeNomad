@@ -234,6 +234,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
             .copied()
             .unwrap_or(RightPanelTab::Status)
     };
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut tab_labels: Vec<String> = visible_tabs
         .iter()
         .copied()
@@ -250,7 +251,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         })
         .collect();
     #[cfg(target_arch = "wasm32")]
-    let scripts: Vec<String> = Vec::new();
+    let _scripts: Vec<String> = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     let script_view = crate::panel_scripts::view(s);
     #[cfg(target_arch = "wasm32")]
