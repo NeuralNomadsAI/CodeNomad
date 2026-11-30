@@ -90,7 +90,7 @@ pub fn rows(s: &State, touch: bool) -> El {
                 ),
                 RowSource::Pending(index) => {
                     let item = &s.transcript_display.queue.items()[index];
-                    super::reading::row(s, item.id.clone(), super::queue::message(s, item))
+                    super::reading::row(s, item.id.clone(), super::queue::message(s, item, touch))
                 }
             })
         },
@@ -104,6 +104,7 @@ pub fn rows(s: &State, touch: bool) -> El {
             &s.input_scope,
         ),
         touch,
+        (!pending.is_empty()).then(|| (super::queue::available(s), super::queue::can_edit(s))),
     ))
 }
 

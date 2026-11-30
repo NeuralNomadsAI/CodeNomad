@@ -794,6 +794,7 @@ impl Preferences {
                 tx.live_only();
             }
         } else {
+            let old_width = p.history_size[0];
             let resized = valid_extent(p.history_size[0], p.history_size[1]);
             let width_changed = resized && (w - p.history_size[0]).abs() > 0.5;
             let width_grew = resized && w > p.history_size[0] + 0.5;
@@ -809,6 +810,7 @@ impl Preferences {
             if resized {
                 crate::chat::reading::preserve_on_resize(s, tx, width_changed, width_grew);
             }
+            crate::chat::message_actions::resize_queue_focus(s, old_width, w, tx);
             if reveal_composer {
                 s.tool_diff_preferences.arm_composer_caret_reveal();
                 tx.instant();

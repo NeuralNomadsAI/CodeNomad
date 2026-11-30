@@ -45,6 +45,118 @@ fn click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
 }
 
+#[test]
+fn queued_actions_have_hover_and_keyboard_help() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![queued("q1", Delivery::Queue, "Follow-up")],
+        );
+        let mut rt = runtime(s);
+        let key = "queued-edit-q1";
+        let button = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap();
+        let label = "Edit queued prompt";
+        assert_eq!(button.role, "button");
+        assert_eq!(button.label.as_deref(), Some(label));
+
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(1.0);
+        rt.frame(1.0);
+        assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some(label));
+
+        rt.pointer_leave();
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.02);
+        assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some(label));
+    });
+}
+
+#[test]
+fn narrow_queued_actions_dispatch_by_keyboard_and_disable_while_busy() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.transcript_display.queue.fixture_set(
+            Some(http.backend.clone()),
+            vec![queued("q1", Delivery::Queue, "Follow-up")],
+        );
+        let mut rt = Runtime::new(
+            s,
+            |s, cx| crate::strings::with_locale("en", || crate::view(s, cx)),
+            (320.0, 914.0),
+            Env::new(false, 1.0),
+        );
+        settle(&mut rt);
+        let press = |rt: &mut Runtime<State>, key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            settle(rt);
+        };
+        rt.update(|_, tx| tx.focus("queued-actions-q1:trigger", true));
+        settle(&mut rt);
+        press(&mut rt, Key::Enter);
+        assert!(
+            rt.elements().iter().any(|e| {
+                e.role == "menuitem" && e.label.as_deref() == Some("Edit queued prompt")
+            })
+        );
+        rt.set_viewport((1000.0, 914.0), 1.0);
+        settle(&mut rt);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.role == "menuitem" && e.focused)
+        );
+        press(&mut rt, Key::Escape);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| { e.key.as_deref() == Some("queued-delivery-q1") && e.focused })
+        );
+        rt.set_viewport((320.0, 914.0), 1.0);
+        settle(&mut rt);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| { e.key.as_deref() == Some("queued-actions-q1:trigger") && e.focused })
+        );
+        press(&mut rt, Key::Enter);
+        press(&mut rt, Key::Enter);
+        rt.update_if(crate::chat::message_actions::poll);
+        assert!(rt.state.transcript_display.queue.pending());
+        let request = http.accept().await;
+        assert_eq!(request.body, json!({"delivery": "steer"}));
+
+        click(&mut rt, "queued-actions-q1:trigger");
+        assert!(rt.elements().iter().any(|e| {
+            e.role == "menuitem" && e.label.as_deref() == Some("Remove queued prompt")
+        }));
+        click(&mut rt, "queued-actions-q1:item:remove");
+        rt.update_if(crate::chat::message_actions::poll);
+        http.quiet().await;
+        request.reply(200, json!({"ok": true})).await;
+        wait_queue(&mut rt, "delivery settled", |s| {
+            !s.transcript_display.queue.pending()
+        })
+        .await;
+        assert_eq!(
+            rt.state.transcript_display.queue.items()[0].delivery,
+            Delivery::Steer
+        );
+    });
+}
+
 async fn wait_queue(rt: &mut Runtime<State>, name: &str, stop: impl Fn(&State) -> bool) {
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {

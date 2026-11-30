@@ -1,17 +1,23 @@
 //! Queued follow-up prompt state, header controls and scoped inbox mutations.
-use super::document;
+use super::{document, message_actions, transcript::format_message_timestamp};
 use crate::{
-    Phase, State, backend::Backend, content::Part, platform, screen, strings::t, transport::Command,
+    Phase, State,
+    backend::Backend,
+    content::Part,
+    platform, screen,
+    strings::{locale, t},
+    transport::Command,
 };
 use codenomad_client::{
     Receiver, Sender, bounded,
     inbox::{FenceState, InboxDelta, InboxFence, InboxUnavailable, QueuedPrompt},
     prompt::Delivery,
 };
-use rune::{El, Tx, col, text};
+use rune::{El, Tx};
 use rune_theme_codenomad::{
-    Space, TextRole, attachment,
-    layout::{self, Layout},
+    attachment, layout,
+    markdown::{self, ProseAccent},
+    transcript,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -25,6 +31,7 @@ pub(crate) struct Queue {
     busy: Option<Job>,
     saved_edit: Option<String>,
     error: Option<&'static str>,
+    error_item: Option<String>,
     announce_error: Option<&'static str>,
     mutation_epoch: u64,
     pending_sync: Option<u64>,
@@ -104,6 +111,7 @@ impl Queue {
         self.stale = false;
         self.saved_edit = None;
         self.error = None;
+        self.error_item = None;
         self.announce_error = None;
         self.mutation_epoch = 0;
         self.pending_sync = None;
@@ -115,6 +123,7 @@ impl Queue {
         let cleared_read_error = self.error == Some("promptQueue.error.message");
         if cleared_read_error {
             self.error = None;
+            self.error_item = None;
         }
         if self.items == items && !was_stale && !cleared_read_error {
             return false;
@@ -164,6 +173,7 @@ impl Queue {
         self.stale = true;
         self.deferred_snapshot = None;
         self.error = Some("promptQueue.error.message");
+        self.error_item = None;
         self.announce_error = Some("promptQueue.error.message");
     }
 
@@ -184,6 +194,7 @@ impl Queue {
         &self.items
     }
 
+    #[cfg(test)]
     pub(super) fn has_error(&self) -> bool {
         self.error.is_some()
     }
@@ -213,6 +224,7 @@ impl Queue {
         self.stale = false;
         self.saved_edit = None;
         self.error = None;
+        self.error_item = None;
         self.announce_error = None;
         self.mutation_epoch = 0;
         self.pending_sync = None;
@@ -237,7 +249,7 @@ impl Queue {
     }
 }
 
-fn available(s: &State) -> bool {
+pub(super) fn available(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && !s.screen.is_launcher()
         && !s.history_detached
@@ -256,13 +268,59 @@ fn empty_draft(s: &State) -> bool {
         && !s.composer.device.busy()
 }
 
+pub(super) fn can_edit(s: &State) -> bool {
+    empty_draft(s) && !s.transcript_display.queue.has_saved_edit()
+}
+
+pub(super) fn pending_row<'a>(s: &'a State, id: &str) -> Option<&'a QueuedPrompt> {
+    if s.history_detached
+        || s.transcript_display
+            .messages
+            .visible(&s.messages)
+            .iter()
+            .any(|row| row.id == id)
+    {
+        return None;
+    }
+    s.transcript_display
+        .queue
+        .items()
+        .iter()
+        .find(|item| item.id == id)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+    Delivery(Delivery),
+    Edit,
+    Remove,
+}
+
+pub(super) fn invoke(s: &mut State, id: &str, action: Action) {
+    let Some(item) = pending_row(s, id) else {
+        return;
+    };
+    let intent = match action {
+        Action::Delivery(delivery) if delivery != item.delivery => Intent::UpdateDelivery {
+            id: id.to_owned(),
+            delivery,
+        },
+        Action::Delivery(_) => return,
+        Action::Edit => Intent::Edit {
+            id: id.to_owned(),
+            text: item.text.clone(),
+        },
+        Action::Remove => Intent::Remove { id: id.to_owned() },
+    };
+    start(s, intent);
+}
+
 fn start(s: &mut State, intent: Intent) {
     if !available(s) {
         return;
     }
     if let Intent::Edit { id, .. } = &intent
-        && (!empty_draft(s)
-            || s.transcript_display.queue.has_saved_edit()
+        && (!can_edit(s)
             || !s
                 .transcript_display
                 .queue
@@ -279,6 +337,11 @@ fn start(s: &mut State, intent: Intent) {
     let (cancel, cancelled) = bounded(1);
     let (done, returned) = bounded(1);
     owner.error = None;
+    owner.error_item = Some(match &intent {
+        Intent::UpdateDelivery { id, .. } | Intent::Edit { id, .. } | Intent::Remove { id } => {
+            id.clone()
+        }
+    });
     owner.announce_error = None;
     owner.busy = Some(Job {
         owner: backend.clone(),
@@ -530,133 +593,105 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
         }
         Some(Err(err)) => {
-            let epoch = s.transcript_display.queue.mutation_epoch;
-            request_sync(s, epoch, tx);
             let key = if err.is::<InboxUnavailable>() {
                 "session.messageActions.serverUnavailable"
             } else {
                 "promptQueue.error.message"
             };
-            s.transcript_display.queue.error = Some(key);
-            layout::announce_alert(tx, t(key));
+            mutation_failed(s, key, tx);
         }
         None => {
-            let epoch = s.transcript_display.queue.mutation_epoch;
-            request_sync(s, epoch, tx);
-            s.transcript_display.queue.error = Some("promptQueue.error.message");
-            layout::announce_alert(tx, t("promptQueue.error.message"));
+            mutation_failed(s, "promptQueue.error.message", tx);
         }
     }
     true
 }
 
-pub(super) fn message(s: &State, item: &QueuedPrompt) -> El {
-    let can_act = available(s);
-    let id = item.id.clone();
-    let next_delivery = match item.delivery {
-        Delivery::Queue => Delivery::Steer,
-        Delivery::Steer => Delivery::Queue,
-    };
-    let delivery_label = t(match item.delivery {
-        Delivery::Queue => "promptQueue.actions.steer",
-        Delivery::Steer => "promptQueue.actions.queue",
+fn mutation_failed(s: &mut State, key: &'static str, tx: &mut Tx) {
+    s.revision += 1;
+    let queue = &s.transcript_display.queue;
+    let epoch = queue.mutation_epoch;
+    let item_visible = queue.error_item.as_deref().is_some_and(|id| {
+        s.transcript_display
+            .reading()
+            .row_end_is_visible(id, s.tool_diff_preferences.history_bounds.get())
     });
-    let header = layout::action_row()
-        .child(text(t("messageItem.speaker.you")).text_role(TextRole::Label))
-        .children((item.delivery == Delivery::Queue).then(|| {
-            attachment::status_badge(t("messageItem.status.queued"))
-                .key(format!("queued-badge-{id}"))
-        }))
-        .child(
-            layout::button_tx(
-                delivery_label,
-                !can_act,
-                screen::action_tx(&s.input_scope, {
-                    let id = id.clone();
-                    move |s, _| {
-                        start(
-                            s,
-                            Intent::UpdateDelivery {
-                                id: id.clone(),
-                                delivery: next_delivery,
-                            },
-                        );
-                    }
-                }),
-            )
-            .key(format!("queued-delivery-{id}")),
-        )
-        .child(
-            layout::button_tx(
-                t("promptQueue.actions.edit"),
-                !can_act
-                    || !item.editable
-                    || !empty_draft(s)
-                    || s.transcript_display.queue.has_saved_edit(),
-                screen::action_tx(&s.input_scope, {
-                    let id = id.clone();
-                    let text = item.text.clone();
-                    move |s, _| {
-                        start(
-                            s,
-                            Intent::Edit {
-                                id: id.clone(),
-                                text: text.clone(),
-                            },
-                        );
-                    }
-                }),
-            )
-            .key(format!("queued-edit-{id}")),
-        )
-        .child(
-            layout::button_tx(
-                t("promptQueue.actions.remove"),
-                !can_act,
-                screen::action_tx(&s.input_scope, {
-                    let id = id.clone();
-                    move |s, _| start(s, Intent::Remove { id: id.clone() })
-                }),
-            )
-            .key(format!("queued-remove-{id}")),
-        );
-    let mut view = col()
-        .key(item.id.clone())
-        .full_width()
-        .pad(Space::Lg)
-        .separate(Space::Sm)
-        .child(header);
+    if !item_visible {
+        s.transcript_display.queue.error_item = None;
+    }
+    s.transcript_display.queue.error = Some(key);
+    request_sync(s, epoch, tx);
+    layout::announce_alert(tx, t(key));
+}
+
+pub(super) fn message(s: &State, item: &QueuedPrompt, touch: bool) -> El {
+    let id = &item.id;
+    let timestamp = item
+        .created
+        .and_then(|ms| format_message_timestamp(ms as f64, locale()));
+    let badge = (item.delivery == Delivery::Queue).then(|| {
+        transcript::queued_badge(t("messageItem.status.queued")).key(format!("queued-badge-{id}"))
+    });
+    let reveal = touch || message_actions::queued_actions_open(s, id);
+    let header = transcript::message_header_with_status(
+        true,
+        t("messageItem.speaker.you"),
+        timestamp.as_deref(),
+        badge,
+        message_actions::queued_actions(s, item),
+        reveal,
+    );
+    let mut view = transcript::message_card(id.clone(), true, header);
     if !item.text.is_empty() {
-        let key = format!("body-{}", item.id);
+        let key = format!("body-{id}");
         let text_claimed = std::cell::Cell::new(false);
         view = view.child(super::reading::passage(
             s,
-            document::prose_claimed(
-                s,
-                &item.id,
-                key.clone(),
-                &item.text,
-                false,
-                None,
-                Some(&text_claimed),
-            ),
-            &item.id,
+            markdown::with_prose_accent(ProseAccent::User, || {
+                document::prose_claimed(
+                    s,
+                    id,
+                    key.clone(),
+                    &item.text,
+                    false,
+                    None,
+                    Some(&text_claimed),
+                )
+            }),
+            id,
             key,
             None,
             None,
         ));
     }
+    let mut files = Vec::new();
     for part in &item.parts {
-        let body = match part {
-            Part::Skill(skill) => Some(super::attachments::skill_chip(skill)),
-            Part::File(file) => Some(super::attachments::file_chip_static(s, file)),
-            _ => None,
-        };
-        if let Some(body) = body {
-            view = view.child(body);
+        match part {
+            Part::Skill(skill) => view = view.child(super::attachments::skill_chip(skill)),
+            Part::File(file) => files.push(super::attachments::file_chip_static(s, file)),
+            _ => {}
         }
     }
+    if !files.is_empty() {
+        view = view.child(attachment::attachments_row().children(files));
+    }
+    let queue = &s.transcript_display.queue;
+    if let Some(error) = queue.error
+        && queue.error_item.as_deref() == Some(id)
+    {
+        view = view.child(error_view(error));
+    }
     view
+}
+
+pub(super) fn focused_action_owner(key: &str) -> Option<&str> {
+    key.strip_prefix("queued-delivery-")
+        .or_else(|| key.strip_prefix("queued-edit-"))
+        .or_else(|| key.strip_prefix("queued-remove-"))
+        .or_else(|| {
+            key.strip_prefix("queued-actions-")?
+                .strip_suffix(":trigger")
+        })
 }
 
 pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
@@ -704,10 +739,19 @@ pub(in crate::chat) fn recovery(s: &State) -> Option<El> {
 }
 
 pub(in crate::chat) fn error(s: &State) -> Option<El> {
-    s.transcript_display.queue.error.map(|error| {
-        text(t(error))
-            .key("queued-prompt-error")
-            .role("alert")
-            .wrap()
-    })
+    let queue = &s.transcript_display.queue;
+    queue
+        .error
+        .filter(|_| {
+            queue
+                .error_item
+                .as_deref()
+                .and_then(|id| pending_row(s, id))
+                .is_none()
+        })
+        .map(error_view)
+}
+
+fn error_view(error: &'static str) -> El {
+    transcript::message_action_error(t(error)).key("queued-prompt-error")
 }
