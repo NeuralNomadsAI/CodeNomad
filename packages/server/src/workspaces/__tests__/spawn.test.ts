@@ -239,6 +239,21 @@ describe("resolveWslServiceDirectory", () => {
       String.raw`C:\Users\dev\workspace`,
     )
   })
+
+  it("preserves trailing pathname spaces while stripping only line endings", async () => {
+    assert.equal(
+      await resolveWslServiceDirectory(String.raw`C:\Users\dev\repo `, "Ubuntu", folder => {
+        assert.equal(folder, String.raw`C:\Users\dev\repo `)
+        return "/mnt/c/Users/dev/repo \n"
+      }),
+      "/mnt/c/Users/dev/repo ",
+    )
+    assert.equal(
+      await resolveWslHostDirectory("/home/me/repo ", "Ubuntu", () => String.raw`\\wsl.localhost\Ubuntu\home\me\repo ` + "\n"),
+      String.raw`\\wsl.localhost\Ubuntu\home\me\repo `,
+    )
+    assert.equal(await resolveWslServiceDirectory(String.raw`\\wsl.localhost\Ubuntu\home\me\repo `, "Ubuntu"), "/home/me/repo ")
+  })
 })
 
 describe("buildServiceLaunchSpec", () => {

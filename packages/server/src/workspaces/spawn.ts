@@ -9,7 +9,7 @@ import { assertCurrentInstallation } from "../opencode-update/retired-installati
 export const WINDOWS_CMD_EXTENSIONS = new Set([".cmd", ".bat"])
 export const WINDOWS_POWERSHELL_EXTENSIONS = new Set([".ps1"])
 
-const WSL_UNC_PATH_REGEX = /^\\\\wsl(?:\.localhost|\$)\\([^\\/]+)(?:[\\/](.*))?$/i
+const WSL_UNC_PATH_REGEX = /^\\\\wsl(?:\.localhost|\$)\\([^\\/]+)(?:[\\/](.*))?$/is
 const DEFAULT_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 
 export interface SpawnSpec {
@@ -52,7 +52,7 @@ type BinaryProbeExecutor = (spec: SpawnSpec, timeoutMs?: number) => BinaryProbeE
 type AsyncBinaryProbeExecutor = (spec: SpawnSpec, timeoutMs: number) => BinaryProbeExecution | Promise<BinaryProbeExecution>
 
 export function parseWslUncPath(input: string): WslPath | null {
-  const normalized = input.trim().replace(/\//g, "\\")
+  const normalized = input.replace(/\//g, "\\")
   const match = normalized.match(WSL_UNC_PATH_REGEX)
   if (!match) {
     return null
@@ -142,6 +142,10 @@ export function buildSpawnSpec(binaryPath: string, args: string[], options: Buil
   return buildWindowsSpawnSpec(binaryPath, args, options)
 }
 
+function stripTrailingLineEnding(value: string | undefined): string | null {
+  return value?.replace(/\n$/, "") || null
+}
+
 export function resolveWslServiceDirectory(
   folder: string,
   distro: string,
@@ -153,7 +157,7 @@ export function resolveWslServiceDirectory(
   if (!directory) return Promise.resolve(null)
   if (directory.kind === "linux") return Promise.resolve(directory.path)
   return Promise.resolve(translateWindowsPath(directory.path, distro, Math.max(1, timeoutMs)))
-    .then((translated) => translated?.trim() || null)
+    .then(stripTrailingLineEnding)
 }
 
 export function resolveWslHostDirectory(
@@ -165,7 +169,7 @@ export function resolveWslHostDirectory(
 ): Promise<string | null> {
   if (!path.posix.isAbsolute(folder)) return Promise.resolve(null)
   return Promise.resolve(translateLinuxPath(folder, distro, Math.max(1, timeoutMs)))
-    .then((translated) => translated?.trim() || null)
+    .then(stripTrailingLineEnding)
 }
 
 function translateWslPath(args: string[], distro: string, timeoutMs: number): Promise<string | undefined> {
@@ -175,7 +179,7 @@ function translateWslPath(args: string[], distro: string, timeoutMs: number): Pr
       windowsHide: true,
       timeout: timeoutMs,
       maxBuffer: 64 * 1024,
-    }, (error, stdout) => resolve(error ? undefined : stdout.trim()))
+    }, (error, stdout) => resolve(error ? undefined : stdout))
   })
 }
 
@@ -436,7 +440,7 @@ function resolveWindowsNpmExecutable(command: string): string | null {
 }
 
 function normalizeWindowsPath(input: string): string | null {
-  const normalized = path.win32.normalize(input.trim().replace(/\//g, "\\"))
+  const normalized = path.win32.normalize(input.replace(/\//g, "\\"))
   if (!normalized) {
     return null
   }

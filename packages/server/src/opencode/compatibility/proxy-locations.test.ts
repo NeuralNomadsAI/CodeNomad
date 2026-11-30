@@ -51,10 +51,19 @@ test("cursor parsing preserves native scope while rejecting obsolete and foreign
   const cursor = Buffer.from(JSON.stringify(value)).toString("base64url")
   assert.deepEqual(decodeSessionListScope(cursor), { directory: "/repo" })
   const withFields = (fields: object) => Buffer.from(JSON.stringify({ ...value, ...fields })).toString("base64url")
-  for (const fields of [{ workspace: "one" }, { workspaceID: "one" }, { workspace: null }, { project: "other" }, { project: "global", subpath: "src" }, { directory: undefined }]) {
+  for (const fields of [
+    { workspace: "one" },
+    { workspaceID: "one" },
+    { workspace: null },
+    { project: "other" },
+    { project: "global", subpath: "src" },
+    { directory: "" },
+    { directory: "   " },
+    { directory: undefined },
+  ]) {
     assert.equal(decodeSessionListScope(withFields(fields)), null)
   }
-  assert.deepEqual(decodeSessionListScope(withFields({ project: "global" })), { directory: "/repo" })
+  assert.deepEqual(decodeSessionListScope(withFields({ project: "global" })), { directory: "/repo", project: "global" })
   assert.deepEqual(decodeSessionListScope(withFields({ directory: undefined, project: "owned", subpath: "src" })), { project: "owned", subpath: "src" })
   assert.equal(decodeSessionListScope(withFields({ directory: undefined, project: "owned", subpath: "../foreign" })), null)
   assert.deepEqual(JSON.parse(Buffer.from(cursor, "base64url").toString()), value, "the native token is not rewritten")

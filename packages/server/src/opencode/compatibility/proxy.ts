@@ -27,6 +27,8 @@ export async function forwardRuntimeRequest(args: {
   invalidate: () => void
   /** Rewrites a successful JSON response in place before it is relayed whole. */
   transform?: (body: unknown) => void
+  /** Routes that must validate the entire response before relaying any of it. */
+  readResponse?: (response: Response, signal: AbortSignal) => Promise<{ status: number; body: unknown }>
 }) {
   const controller = new AbortController()
   let released = false
@@ -104,6 +106,20 @@ export async function forwardRuntimeRequest(args: {
       confirmed = definitive
       release()
       return
+    }
+    if (args.readResponse) {
+      // Response validation/ownership is local work. Its failure is not a
+      // transport failure, and the close listener must remain active during it.
+      let result: Awaited<ReturnType<NonNullable<typeof args.readResponse>>>
+      try {
+        result = await args.readResponse(response, controller.signal)
+      } catch {
+        result = { status: 502, body: { error: "Failed to read OpenCode response" } }
+      } finally {
+        release()
+      }
+      if (controller.signal.aborted) return
+      return args.reply.header("Cache-Control", "no-store").code(result.status).send(result.body)
     }
     args.reply.code(response.status)
     // Fetch has decompressed the body. Do not relay its original framing,
