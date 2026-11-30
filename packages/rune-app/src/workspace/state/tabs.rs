@@ -23,6 +23,7 @@ pub(super) fn stash(s: &mut State) {
     }
     s.status_permissions.show(false);
     s.status_services.show(false);
+    s.status_services.close_customization();
     s.status_usage.invalidate();
     s.cached_context_avail = None;
     s.loading_from_connected_workspace = false;

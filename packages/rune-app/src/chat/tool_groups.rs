@@ -53,7 +53,7 @@ struct Summary {
     title: Option<String>,
     completed: bool,
     all_completed: bool,
-    running_shell: bool,
+    running_tools: bool,
     search_hit: bool,
 }
 
@@ -230,7 +230,7 @@ impl Groups {
                                 title: None,
                                 completed: false,
                                 all_completed: true,
-                                running_shell: false,
+                                running_tools: false,
                                 search_hit: false,
                             },
                             chunks: Vec::new(),
@@ -283,7 +283,7 @@ impl Groups {
                                 title: None,
                                 completed: false,
                                 all_completed: true,
-                                running_shell: false,
+                                running_tools: false,
                                 search_hit: false,
                             },
                             chunks: Vec::new(),
@@ -298,8 +298,7 @@ impl Groups {
                         run.summary.reads += usize::from(tool.name.eq_ignore_ascii_case("read"));
                         run.summary.completed = message.completed;
                         run.summary.all_completed &= message.completed;
-                        run.summary.running_shell |=
-                            kind == Kind::Shell && tool.status == "running";
+                        run.summary.running_tools |= tool.status == "running";
                         run.summary.search_hit |= super::search_hit::query(
                             s,
                             &message.id,
@@ -505,7 +504,7 @@ impl Chunk {
         let header = self.first.then(|| {
             let toggle = summary.keys.clone();
             let mut header_actions = Vec::new();
-            if summary.running_shell {
+            if summary.kind == Kind::Shell && summary.running_tools {
                 header_actions.push(
                     transcript::background_button(
                         t("promptInput.background.title"),
@@ -549,6 +548,7 @@ impl Chunk {
                 Vec::new(),
                 header_actions,
                 touch || focused_header,
+                summary.running_tools,
                 expanded,
                 false,
                 screen::action(&s.input_scope, move |s| {
@@ -599,10 +599,11 @@ impl Chunk {
 
 impl Summary {
     fn label(&self) -> String {
+        let completed = self.completed && !self.running_tools;
         if self.kind == Kind::Shell {
             return catalogue::format(
                 locale(),
-                if self.completed {
+                if completed {
                     "messageBlock.shell.completed"
                 } else {
                     "messageBlock.shell.active"
@@ -627,7 +628,7 @@ impl Summary {
             .join(", ");
         catalogue::format(
             locale(),
-            if self.completed {
+            if completed {
                 "messageBlock.exploration.completed"
             } else {
                 "messageBlock.exploration.active"
@@ -766,7 +767,7 @@ fn cross_message_technical_groups_collect_all_members_case_insensitively() {
 
     let sh = groups.get(1, 1).expect("shell group across m1/m2");
     assert_eq!(sh.summary.count, 2);
-    assert!(sh.summary.running_shell);
+    assert!(sh.summary.running_tools);
     assert_eq!(sh.summary.members.len(), 2);
 }
 

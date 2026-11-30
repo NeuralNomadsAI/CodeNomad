@@ -306,8 +306,6 @@ pub fn customization_popover<S: 'static>(
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let dismiss_key = Rc::new(on_dismiss);
-    let dismiss_outside = dismiss_key.clone();
     let reset_btn = layout::button_tx(reset_label, false, on_reset)
         .full_width()
         .key("right-panel-customize-reset");
@@ -328,10 +326,13 @@ pub fn customization_popover<S: 'static>(
         .border_layout()
         .pad(Space::Sm)
         .separate(Space::Xs)
-        .modal_tx(false, move |s, tx| dismiss_outside(s, tx))
+        .on_mount(|_: &mut S, tx| {
+            tx.focus("right-panel-customization-popover", tx.focus_visible());
+        })
+        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
         .on_key(move |s, key, tx| {
             if key.mods == rune::Mods::default() && key.key == rune::Key::Escape {
-                dismiss_key(s, tx);
+                on_dismiss(s, tx);
                 true
             } else {
                 false

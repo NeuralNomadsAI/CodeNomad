@@ -14,6 +14,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             return crate::probes::git_scene::view(s);
         }
         let base = shell::view(s, cx, chat::view::chat_view);
+        let base = shell::status_services::watch_customization(s, cx, base);
         let mut layer = Vec::new();
         if shell::launcher_replaces_project(s) {
             crate::launcher_view::overlays(s, &mut layer);

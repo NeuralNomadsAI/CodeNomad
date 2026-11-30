@@ -7,6 +7,118 @@ const HEADER: &str = r#"{"root":{"version":1,"id":"alpha","projectID":"fixture-p
 const TASKS: &str = r#"{"taskPage":{"order":"Z9o1qhx0QOJajoRR0hwuPNcxx5rwfCUjOU-J6kgtbPE","offset":0,"end":1,"total":1,"reports":0,"counts":{"ready":1}},"tasks":[{"id":"task-one","key":"task-one","title":"Owned task","role":"specialist","status":"ready","blockedBy":[],"order":0,"createdAt":1,"updatedAt":3,"dependents":0,"reportCount":0,"outstandingExecution":false}],"reports":[]}"#;
 const RECEIPT: &str = r#"{"receiptID":"evt-actor","sessionID":"ses_fixture","acknowledgementState":"known","nativeAcknowledgement":{"missionID":"alpha","operationID":"op-fixture","sessionID":"ses_fixture","action":"pause","disposition":"interrupt-observed","interrupt":{"interrupted":true},"cancellations":[],"descendants":{"observed":2,"interrupted":1,"cancelled":0,"unconfirmed":1,"complete":false,"sessions":["ses-child-quiet","ses-child-pending"]}}}"#;
 
+#[test]
+fn right_panel_customization_stays_open_on_every_tab_until_dismissed() {
+    const TOGGLE: &str = "right-panel-customize-toggle";
+    const POPOVER: &str = "right-panel-customization-popover";
+
+    fn node<'a>(tree: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if tree["key"] == key {
+            return Some(tree);
+        }
+        tree["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| node(child, key))
+    }
+
+    let mut s = init();
+    crate::gallery::shell::fixture(&mut s);
+    let project = s.screen.launcher().unwrap().project.clone().unwrap();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    s.workspace = Some(ui);
+    opened(&mut s, &project);
+    let mut panel =
+        crate::missions::Panel::new(backend("session"), None, s.reads.clone(), s.wake.clone());
+    panel.fixture_ready_with_lookup(
+        serde_json::from_str(HEADER).unwrap(),
+        "task-one",
+        "task-one",
+    );
+    s.workspace.as_mut().unwrap().entries[0].missions = Some(panel);
+
+    let mut rt = rune::Runtime::new(s, crate::view, (1400.0, 880.0), rune::Env::new(false, 1.0));
+    rt.poll = Some(crate::shell::status_services::poll);
+    rt.on_key = Some(crate::shell::keys);
+    let frame = |rt: &mut rune::Runtime<State>| {
+        for _ in 0..8 {
+            rt.frame(1.0 / 60.0);
+        }
+    };
+    let click = |rt: &mut rune::Runtime<State>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        frame(rt);
+    };
+    let assert_expanded = |rt: &rune::Runtime<State>, expanded| {
+        let tree = rt.accessibility_json();
+        let button = node(&tree, TOGGLE).expect("customization button in accessibility tree");
+        let state = if expanded { "expanded" } else { "collapsed" };
+        assert!(
+            button["states"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value == state),
+            "{button}"
+        );
+        assert_eq!(rt.find(POPOVER).is_some(), expanded);
+    };
+
+    frame(&mut rt);
+    for (index, tab) in [
+        RightPanelTab::Status,
+        RightPanelTab::Files,
+        RightPanelTab::Missions,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        click(&mut rt, &format!("right-panel-tab-{index}"));
+        assert_eq!(right_panel_tab(&rt.state), tab);
+        assert_expanded(&rt, false);
+        click(&mut rt, TOGGLE);
+        assert_expanded(&rt, true);
+        click(&mut rt, TOGGLE);
+        assert_expanded(&rt, false);
+    }
+
+    click(&mut rt, TOGGLE);
+    click(&mut rt, "right-panel-tab-0");
+    assert_eq!(right_panel_tab(&rt.state), RightPanelTab::Status);
+    assert_expanded(&rt, false);
+    assert!(
+        rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some("right-panel-tab-0") && element.focused
+        })
+    );
+
+    click(&mut rt, TOGGLE);
+    rt.update(|s, tx| {
+        s.phase = Phase::Streaming;
+        tx.focus("composer", true);
+    });
+    frame(&mut rt);
+    assert!(rt.state.draft.focused);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    frame(&mut rt);
+    assert_expanded(&rt, false);
+    assert!(rt.state.composer.escape_abort_at.is_none());
+
+    click(&mut rt, TOGGLE);
+    rt.update(|s, _| s.shell.wanted[0] = Some([true, false]));
+    frame(&mut rt);
+    assert!(rt.find(TOGGLE).is_none());
+    rt.update(|s, _| s.shell.wanted[0] = Some([true, true]));
+    frame(&mut rt);
+    assert_expanded(&rt, false);
+}
+
 fn detail_page(source: &str, text: &str, digest: &str) -> serde_json::Value {
     let mut page = json!({
         "available":true,"version":1,"source":source,"projectID":"fixture-project","missionID":"alpha","revision":3,

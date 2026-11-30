@@ -5,7 +5,7 @@ pub mod search;
 mod wheel;
 use crate::{catalogue, generated_layout::TIMELINE_MIN_WIDTH, layout, palettes, tokens};
 use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx};
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 pub const VIEWPORT: &str = "timeline";
 pub use rune::ScrollPos as ScrollPosition;
@@ -180,6 +180,67 @@ pub fn rail_slot(rail: El) -> El {
         .w(width)
         .min_h(0.0)
         .child(rail.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+}
+
+pub fn rail_scrollbar(rail: El, overflowing: bool) -> El {
+    use crate::{Length, Space};
+    let t = tokens(layout::dark());
+    let gutter = t.length(Length::Scrollbar).px();
+    let rail = if overflowing { rail.pr(gutter) } else { rail };
+    let (_, _, outer, viewport) = rail.wrap_scroll_area((file!(), line!(), column!()));
+    let thumb = rune::Live::new([0.0; 4]);
+    let update = thumb.clone();
+    let drag_metrics = Rc::new(Cell::new((0.0, 0.0)));
+    let metrics = drag_metrics.clone();
+    let edge = t.space(Space::Xxs).px();
+    let inset = t.space(Space::Xs).px();
+    let width = gutter - 2.0 * edge;
+    let min_height = t.length(Length::TouchCompact).px();
+    outer
+        .child(viewport.chain_scroll_offset(move |at| {
+            let [w, h] = at.viewport;
+            let track = h - 2.0 * inset;
+            let max = at.max[1];
+            if max <= 0.0 || track <= 0.0 {
+                metrics.set((0.0, 0.0));
+                update.set([0.0; 4]);
+                return;
+            }
+            let height = (track * h / (h + max)).clamp(min_height.min(track), track);
+            let y = inset + (track - height) * (at.offset[1] / max).clamp(0.0, 1.0);
+            let x = if at.direction == rune::Direction::Rtl {
+                edge
+            } else {
+                w - gutter + edge
+            };
+            metrics.set((at.offset[1], (track - height) / max));
+            update.set([x, y, width, height]);
+        }))
+        .child(
+            rune::el()
+                .key("timeline-scrollbar")
+                .absolute(0.0, 0.0)
+                .live_rect(&thumb)
+                .radius(width / 2.0)
+                .fill(t.color("scrollbar-thumb"))
+                .hover(t.color("scrollbar-thumb-hover"))
+                .a11y_hidden()
+                .preserve_focus_on_press(true)
+                .wheel_scrolls(VIEWPORT)
+                // Vertical finger movement still pans the rail, even on the thumb.
+                .touch_drag_axis(true)
+                .on_drag_any(move |drag, tx| {
+                    let (offset, scale) = drag_metrics.get();
+                    match drag.phase {
+                        rune::Phase::Down => drag.data = offset * scale,
+                        rune::Phase::Move if scale > 0.0 && drag.dy.abs() >= drag.dx.abs() => {
+                            tx.scroll_bar_to(VIEWPORT, 0.0, (drag.data + drag.dy) / scale);
+                        }
+                        _ => {}
+                    }
+                    tx.live_only();
+                }),
+        )
 }
 
 /// Full-height timeline column placed beside the session stack (transcript + composer),

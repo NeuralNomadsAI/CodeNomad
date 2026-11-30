@@ -32,6 +32,7 @@ pub(super) struct Scroll {
     #[cfg(test)]
     pub last_rail_wheel_taken: bool,
     pub at: timeline::ScrollPosition,
+    rail_overflowing: bool,
     pub(super) viewport: timeline::ScrollPosition,
     in_edge_return: bool,
     edge: Option<HistoryEdge>,
@@ -43,6 +44,9 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     let mut position = scroll.get();
     let edge = position.edge.take();
     let direction = position.direction.take();
+    let rail_overflowing = position.at.max[1] > 0.0;
+    let rail_overflow_changed = position.rail_overflowing != rail_overflowing;
+    position.rail_overflowing = rail_overflowing;
     scroll.set(position);
     let msg_count = s.messages.len();
     let prev_seen = s.transcript_display.timeline.scroll_seen_messages;
@@ -70,7 +74,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     {
         crate::chat::reader::announce_paging(tx);
     }
-    edges_changed || s.paging != was_paging
+    rail_overflow_changed || edges_changed || s.paging != was_paging
 }
 
 fn turn_page_gesture(s: &mut State, direction: HistoryEdge) {
@@ -258,7 +262,49 @@ fn rail_scroll(s: &State, el: El) -> El {
     let rail_bounds = s.transcript_display.timeline.rail_bounds.0.clone();
     let wake = s.wake.clone();
     let scope = s.input_scope.clone();
-    el.drawn_rect_into(&rail_bounds)
+    let overflowing = scroll.get().rail_overflowing;
+    let viewport = el.on_scroll_offset(move |at| {
+        let mut gesture = scroll.get();
+        let moved = gesture.at != at;
+        let programmatic = gesture.programmatic_rail.take().is_some_and(|target| {
+            (at.offset[1] - target.clamp(0.0, at.max[1].max(0.0))).abs() <= 0.5
+        });
+        gesture.rail_wheel.clear_frame();
+        gesture.wheel_pending_commit = None;
+        gesture.at = at;
+        if let Some(aim) = gesture.rail_glide {
+            let clamped = aim.clamp(0.0, at.max[1].max(0.0));
+            if (at.offset[1] - clamped).abs() <= 0.5 {
+                gesture.rail_glide = None;
+                gesture.rail_glide_stalled_at = None;
+                gesture.rail_glide_interrupted = false;
+            } else if (at.offset[1] - gesture.rail_glide_last).abs() > 0.01 {
+                gesture.rail_glide_last = at.offset[1];
+                gesture.rail_glide_stalled_at = None;
+            }
+        }
+        let user_moved = timeline::rail_scrolled(at) && !programmatic;
+        if user_moved {
+            if gesture.rail_glide.take().is_some() {
+                gesture.rail_glide_stalled_at = None;
+                gesture.rail_glide_interrupted = true;
+            }
+            gesture.last_hand_rail = true;
+            gesture.rail = gesture.rail.wrapping_add(1);
+            wake();
+        } else if gesture.rail_glide_interrupted && !programmatic {
+            gesture.rail_glide_interrupted = false;
+            gesture.halt_rail_glide = true;
+            wake();
+        }
+        scroll.set(gesture);
+        if moved {
+            wake();
+        }
+    });
+    // The thumb and the viewport share the same wheel and hover owner.
+    timeline::rail_scrollbar(viewport, overflowing)
+        .drawn_rect_into(&rail_bounds)
         .on_wheel(move |s: &mut State, event, tx| {
             if s.current_scope(&scope) {
                 let mut state = wheel_scroll.get();
@@ -385,45 +431,6 @@ fn rail_scroll(s: &State, el: El) -> El {
                 }
             }
             false
-        })
-        .on_scroll_offset(move |at| {
-            let mut gesture = scroll.get();
-            let moved = gesture.at != at;
-            let programmatic = gesture.programmatic_rail.take().is_some_and(|target| {
-                (at.offset[1] - target.clamp(0.0, at.max[1].max(0.0))).abs() <= 0.5
-            });
-            gesture.rail_wheel.clear_frame();
-            gesture.wheel_pending_commit = None;
-            gesture.at = at;
-            if let Some(aim) = gesture.rail_glide {
-                let clamped = aim.clamp(0.0, at.max[1].max(0.0));
-                if (at.offset[1] - clamped).abs() <= 0.5 {
-                    gesture.rail_glide = None;
-                    gesture.rail_glide_stalled_at = None;
-                    gesture.rail_glide_interrupted = false;
-                } else if (at.offset[1] - gesture.rail_glide_last).abs() > 0.01 {
-                    gesture.rail_glide_last = at.offset[1];
-                    gesture.rail_glide_stalled_at = None;
-                }
-            }
-            let user_moved = timeline::rail_scrolled(at) && !programmatic;
-            if user_moved {
-                if gesture.rail_glide.take().is_some() {
-                    gesture.rail_glide_stalled_at = None;
-                    gesture.rail_glide_interrupted = true;
-                }
-                gesture.last_hand_rail = true;
-                gesture.rail = gesture.rail.wrapping_add(1);
-                wake();
-            } else if gesture.rail_glide_interrupted && !programmatic {
-                gesture.rail_glide_interrupted = false;
-                gesture.halt_rail_glide = true;
-                wake();
-            }
-            scroll.set(gesture);
-            if moved {
-                wake();
-            }
         })
         .on_hover_change(|s: &mut State, hovered, tx| {
             if hovered {

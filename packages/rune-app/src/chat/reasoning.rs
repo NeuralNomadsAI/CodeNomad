@@ -341,6 +341,7 @@ pub(super) fn view_chunk<'a>(
         meta,
         group_actions,
         reveal_group_actions,
+        false,
         expanded,
         false,
         screen::action(&s.input_scope, move |s| {
