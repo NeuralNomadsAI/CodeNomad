@@ -203,6 +203,7 @@ fn mounted_missions_reads_the_active_occurrence_only_while_visible() {
         })
         .await;
         click(&mut rt, "mission-row-alpha");
+        click(&mut rt, "mission-row-expand-alpha");
         let header = http.accept().await;
         assert_eq!(
             header.body,

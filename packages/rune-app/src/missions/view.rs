@@ -95,7 +95,6 @@ pub(crate) fn panel_body<S: 'static>(
             .key(format!("mission-row-expand-{}", item.id))
         });
         let desc = row_description(row_status, item, programming);
-        let tooltip = format!("{name} — {desc}");
         list = list.child(mtheme::mission_row(
             format!("mission-row-container-{}", item.id),
             format!("mission-row-{}", item.id),
@@ -104,7 +103,7 @@ pub(crate) fn panel_body<S: 'static>(
             row_flag,
             name,
             &desc,
-            &tooltip,
+            None,
             row_tone,
             None,
             move |state, tx| {

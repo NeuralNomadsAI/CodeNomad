@@ -157,9 +157,9 @@ pub(crate) fn session_header_chips(s: &State, expanded: bool) -> Option<(Vec<El>
     Some((chips, summary))
 }
 
-/// ST11: Thread total metrics rendered inside the `Tokens` accordion body ONLY when the session
-/// actually has child/descendant sessions (matching Solid `<Show when={hasChildren()}>`), or when
-/// thread totals are loading / failed. Returns `None` for standalone sessions.
+/// ST11 / BA35: Thread total metrics rendered inside the `Tokens` accordion body ONLY when the
+/// session actually has child/descendant sessions (matching Solid `<Show when={hasChildren()}>`),
+/// or when loading thread totals failed. Returns `None` for standalone or loading sessions.
 pub(crate) fn session_thread_body(s: &State) -> Option<El> {
     let (usage, _included) = session_usage(s)?;
     let agent = s.agent.as_ref()?;
@@ -194,9 +194,7 @@ pub(crate) fn session_thread_body(s: &State) -> Option<El> {
     if let Some(row) = total_row {
         parts.push(row);
     }
-    if totals.loading() {
-        parts.push(rune::text(t("rune.loading")).role("status"));
-    } else if totals.failed {
+    if totals.failed && !totals.loading() {
         parts.push(
             layout::action_row()
                 .child(rune::text(t("contextUsagePanel.totalUnavailable")).role("status"))

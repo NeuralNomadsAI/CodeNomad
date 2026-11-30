@@ -87,12 +87,14 @@ pub(crate) fn view<S: 'static>(
     let header = mtheme::reader_header(
         &heading,
         status.as_ref().map(|(label, tone)| (label.as_str(), *tone)),
-        info_help.as_deref(),
         subtitle.as_deref(),
         close_btn,
     );
 
-    let mut content = col().full_width().separate(Space::Sm);
+    let mut content = col().full_width().separate(Space::Lg);
+    if let Some(tip) = info_help.as_deref() {
+        content = content.child(mtheme::reader_info_row(tip));
+    }
     if let ReaderTarget::Playbook {
         template,
         task_mode,

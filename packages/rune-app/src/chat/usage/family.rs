@@ -188,7 +188,13 @@ impl Totals {
     }
 
     pub(super) fn loading(&self) -> bool {
-        self.read.is_some() || self.demanded && self.dirty
+        self.read.is_some() || (self.backend.is_some() && self.demanded && self.dirty)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_loading_for_test(&mut self, loading: bool) {
+        self.demanded = loading;
+        self.dirty = loading;
     }
 }
 

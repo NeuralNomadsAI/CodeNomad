@@ -23,8 +23,7 @@ pub struct Metric<'a> {
 }
 
 pub fn metric(label: &str, value: &str, full: &str) -> El {
-    let radius = tokens(layout::dark()).length(Length::ChipRadius).px();
-    crate::status_panel::token_metric_chip(label, value, full).radius(radius)
+    crate::status_panel::token_metric_chip(label, value, full)
 }
 
 fn metrics_caption(items: &[Metric<'_>]) -> String {
@@ -401,5 +400,31 @@ mod tests {
         rt.key_up(space);
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.expanded, "Space must collapse disclosure");
+    }
+
+    #[test]
+    fn ba35_status_token_metric_chips_stay_rectangular() {
+        for dark in [false, true] {
+            let mut rt = Runtime::new(
+                dark,
+                |&dark, _| {
+                    layout::with_appearance(dark, || {
+                        metric("Entrée", "669K", "669 000").key("status-chip")
+                    })
+                },
+                (240.0, 80.0),
+                Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            let chip = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("status-chip"))
+                .expect("status token chip");
+            assert_eq!(
+                chip.radius, 0.0,
+                "BA35: usage::metric Status token chip must be rectangular (dark={dark})"
+            );
+        }
     }
 }

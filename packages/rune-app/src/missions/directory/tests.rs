@@ -822,3 +822,39 @@ fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_se
         });
     });
 }
+
+#[test]
+fn ba57_row_click_selects_without_expanding_and_chevron_alone_toggles_expansion() {
+    let mut state = panel();
+    state.visible = true;
+    state.supported = Some(true);
+    let mut first = summary("m-1", "First mission");
+    first.task_count = Some(3);
+    let mut second = summary("m-2", "Second mission");
+    second.task_count = Some(2);
+    assert!(state.accept(
+        Kind::Summaries,
+        Read::Refresh,
+        page("project", "first", 0, 2, vec![first, second]),
+    ));
+
+    // Selecting a mission row selects it without expanding its disclosure.
+    state.select("m-2");
+    assert_eq!(state.selected.as_deref(), Some("m-2"));
+    assert!(
+        !state.is_mission_expanded("m-2"),
+        "BA57: clicking/selecting a mission row must not auto-expand it"
+    );
+
+    // Only toggling the chevron expands and collapses the mission.
+    state.toggle_mission_expanded("m-2");
+    assert!(
+        state.is_mission_expanded("m-2"),
+        "BA57: chevron toggle must expand the mission"
+    );
+    state.toggle_mission_expanded("m-2");
+    assert!(
+        !state.is_mission_expanded("m-2"),
+        "BA57: second chevron toggle must collapse the mission"
+    );
+}

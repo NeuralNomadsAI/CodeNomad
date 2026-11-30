@@ -9,14 +9,35 @@ use rune_theme_codenomad::{
     git_panel, provider_usage as chrome, settings as theme_settings, shell, usage::numbers,
 };
 
+fn base_window_key(key: &str) -> &str {
+    key.split(':').next().unwrap_or(key).trim()
+}
+
+fn window_display_rank(key: &str) -> u8 {
+    match base_window_key(key) {
+        "credits_balance" => 1,
+        "credits" => 2,
+        _ => 0,
+    }
+}
+
+pub(super) fn ordered_windows<'a>(
+    usage: &'a Usage,
+    show_balance: bool,
+) -> Vec<(&'a String, &'a Window)> {
+    let mut list: Vec<(&'a String, &'a Window)> = usage
+        .windows
+        .iter()
+        .filter(|(key, _)| base_window_key(key) != "credits_balance" || show_balance)
+        .map(|(key, window)| (key, window))
+        .collect();
+    list.sort_by_key(|(key, _)| window_display_rank(key));
+    list
+}
+
 pub(super) fn usage(usage: &Usage, s: &State) -> El {
     let balance = settings::show_provider_usage_credit_balance(s);
-    let windows = || {
-        usage
-            .windows
-            .iter()
-            .filter(|(key, _)| key.as_str() != "credits_balance" || balance)
-    };
+    let windows = ordered_windows(usage, balance);
     if let Some((message, link)) = unavailable(usage) {
         let configure = matches!(
             usage.unavailable_reason.as_deref(),
@@ -45,7 +66,7 @@ pub(super) fn usage(usage: &Usage, s: &State) -> El {
     if !usage.supported
         || !usage.configured
         || !usage.ok
-        || usage.console.is_none() && windows().next().is_none()
+        || usage.console.is_none() && windows.is_empty()
     {
         return git_panel::note(
             t(if !usage.supported {
@@ -116,7 +137,7 @@ pub(super) fn usage(usage: &Usage, s: &State) -> El {
             }
         }
     }
-    for (key, window) in windows() {
+    for (key, window) in &windows {
         let label = window_label(key);
         let displayed = value(usage, window);
         let resets = reset(window.reset_at);
@@ -130,7 +151,7 @@ pub(super) fn usage(usage: &Usage, s: &State) -> El {
         rows.push(
             chrome::reading(&label, displayed, resets, meter)
                 .help(tip)
-                .key(key),
+                .key(key.as_str()),
         );
     }
     let mut name = usage.provider_name.clone();
@@ -274,4 +295,57 @@ fn unavailable(usage: &Usage) -> Option<(String, Option<Link>)> {
         _ => None,
     };
     Some((t(&format!("providerUsage.{key}")).into(), link))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ba34_orders_quota_windows_before_credits_balance_and_filters_scoped_balance() {
+        let usage: Usage = serde_json::from_str(
+            r#"{
+                "requestedProviderId": "anthropic",
+                "providerID": "anthropic",
+                "providerName": "Anthropic",
+                "supported": true,
+                "configured": true,
+                "ok": true,
+                "windows": {
+                    "credits_balance": { "usedPercent": null, "resetAt": null },
+                    "credits": { "usedPercent": 12.0, "resetAt": null },
+                    "weekly": { "usedPercent": 45.0, "resetAt": null },
+                    "5h": { "usedPercent": 10.0, "resetAt": null },
+                    "credits_balance:Team": { "usedPercent": null, "resetAt": null }
+                }
+            }"#,
+        )
+        .expect("usage fixture");
+
+        let with_balance: Vec<&str> = ordered_windows(&usage, true)
+            .into_iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(
+            with_balance,
+            vec![
+                "weekly",
+                "5h",
+                "credits_balance",
+                "credits_balance:Team",
+                "credits"
+            ],
+            "BA34: quota/time windows must precede credits_balance and credits while preserving wire order"
+        );
+
+        let without_balance: Vec<&str> = ordered_windows(&usage, false)
+            .into_iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(
+            without_balance,
+            vec!["weekly", "5h", "credits"],
+            "BA34: disabling credit balance must hide both bare and scoped credits_balance"
+        );
+    }
 }

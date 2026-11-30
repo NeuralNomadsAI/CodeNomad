@@ -205,7 +205,20 @@ pub(crate) fn codenomad_markdown_style(
     let style = codenomad_markdown_margins(style);
     let style = codenomad_markdown_code(style, dark, code_block_border);
     let style = codenomad_markdown_blocks(style, dark);
-    codenomad_markdown_links(style, dark, highlight)
+    codenomad_markdown_links(style, kit, dark, highlight)
+}
+
+pub(crate) fn codenomad_syntax_theme(kit: &rune_kit::Kit, dark: bool) -> syntax::SyntaxTheme {
+    let t = tokens(dark);
+    // BA61: match Solid's github-dark / github-light-high-contrast string ink (off-white in dark,
+    // high-contrast dark ink in light) instead of rune-kit's green default.
+    syntax::SyntaxTheme::from_kit(kit).with(syntax::Syntax::String, t.color("text-primary"))
+}
+
+/// BA59: align prose body optical measure with Solid's Chromium 13px Segoe UI (~2.6% wider
+/// than Parley's unhinted 13.0px advance: 540px vs 526px on identical prose).
+fn prose_body_size(base_size: f32) -> f32 {
+    (base_size * 1.027).min(13.4)
 }
 
 #[inline(never)]
@@ -218,10 +231,14 @@ fn codenomad_markdown_headings(kit: &rune_kit::Kit, dark: bool) -> Box<MarkdownS
         )
         .lh(t.metric(role, "lineHeight").px())
     };
+    let base = t.text(TextRole::Body);
+    let body_size = prose_body_size(base.size);
+    let body_font = rune::TextStyle::new(body_size, base.weight)
+        .lh((body_size * t.number("line-height-normal").px()).round());
     // Apply levels 1..=4 in ascending order because rune-kit's level 3 also populates level 4+.
     Box::new(
         MarkdownStyle::from_kit(kit)
-            .body_font(t.text(TextRole::Body))
+            .body_font(body_font)
             .heading_font(1, heading("readerHeading1"))
             .heading_font(2, heading("readerHeading2"))
             .heading_font(3, heading("readerHeading3"))
@@ -251,17 +268,20 @@ fn codenomad_markdown_code(
     code_block_border: rune::Color,
 ) -> Box<MarkdownStyle> {
     let t = tokens(dark);
-    let body_size = t.number("font-size-base").px();
+    let body_size = prose_body_size(t.number("font-size-base").px());
     let code_size = t.number("font-size-sm").px();
+    // BA61: 19px code block line-height matching Solid.
     let code_block_font = rune::TextStyle::new(code_size, t.number("font-weight-regular").px())
-        .lh((code_size * t.number("line-height-normal").px()).round())
+        .lh(19.0)
         .mono();
-    // Solid `.markdown-body code` uses `--surface-muted` + `1px solid --border-base`, where
-    // `--surface-muted` matches `--message-assistant-bg` in dark mode and the border creates
-    // chip separation. Since rune-kit renders inline code as a background span without a border,
-    // use opaque `--border-base` as the chip surface so inline code separates cleanly from both
-    // assistant messages and `--surface-canvas` while keeping high contrast for `--text-primary`.
-    let inline_code_bg = t.color("border-base");
+    // BA42: dark inline code chip surface in dark mode (and subtle inset in light mode), regular
+    // ~11.5px mono. Tight 2.5px pad keeps rune-kit's CodePad font size <= body_size so BA56
+    // ordered list markers stay baseline-aligned on lines containing inline code.
+    let inline_code_bg = if dark {
+        t.color("markdown-table-row-odd")
+    } else {
+        t.color("markdown-table-row-even")
+    };
     Box::new(
         (*style)
             .code_block(t.color("surface-inset"), code_block_border)
@@ -272,17 +292,21 @@ fn codenomad_markdown_code(
             .plain_code_text(t.color("text-primary"))
             .inline_code_bg(inline_code_bg)
             .inline_code_text(t.color("text-primary"))
-            .inline_code_pad(4.5)
-            .inline_code_font(code_size / body_size, t.number("font-weight-regular").px()),
+            .inline_code_pad(2.5)
+            .inline_code_font(11.5 / body_size, t.number("font-weight-regular").px()),
     )
 }
 
 #[inline(never)]
 fn codenomad_markdown_blocks(style: Box<MarkdownStyle>, dark: bool) -> Box<MarkdownStyle> {
     let t = tokens(dark);
+    // BA56: outside list markers in primary ink (~36px indent, 4px gap) so ordered `1.` aligns
+    // right beside the text in white body font and unordered/nested bullets render as solid discs.
     Box::new(
         (*style)
-            .list(24.0, 4.0)
+            .muted(t.color("text-primary"))
+            .list(36.0, 4.0)
+            .list_markers_outside(true)
             .list_margin(8.0, 8.0)
             .quote(t.color("border-base"), 3.0, 16.0, t.color("text-secondary"))
             .quote_margin(0.0, 16.0)
@@ -294,10 +318,16 @@ fn codenomad_markdown_blocks(style: Box<MarkdownStyle>, dark: bool) -> Box<Markd
 #[inline(never)]
 fn codenomad_markdown_links(
     style: Box<MarkdownStyle>,
+    kit: &rune_kit::Kit,
     dark: bool,
     highlight: bool,
 ) -> Box<MarkdownStyle> {
     let t = tokens(dark);
+    let table_cell_bg = if dark {
+        t.color("markdown-table-row-odd")
+    } else {
+        t.color("surface-canvas")
+    };
     Box::new(
         (*style)
             .strong_weight(t.number("font-weight-regular").px())
@@ -316,7 +346,7 @@ fn codenomad_markdown_links(
                 t.color("border-strong"),
             )
             .table_column_align(true)
-            .table_outline(Some(t.color("border-base")))
+            .table_frame(table_cell_bg, t.color("border-base"), 0.5)
             .table_rules(t.color("border-base"))
             .table_column_rules(Some(t.color("border-base")))
             .table_header_fill(t.color("surface-secondary"))
@@ -326,9 +356,10 @@ fn codenomad_markdown_links(
             .table_cell_padding(t.space(Space::Md).px(), t.space(Space::Sm).px())
             .table_header_pad(t.space(Space::Md).px(), t.space(Space::Sm).px())
             .table_row_hover(Some(t.color("surface-hover")))
-            .table_full_width(true)
+            .table_full_width(false)
             .table_tabular_figures(true)
             .syntax_highlight(highlight)
+            .syntax_theme(codenomad_syntax_theme(kit, dark))
             .diagram_max_items(crate::document_reader::MERMAID_MAX_ITEMS),
     )
 }
@@ -1293,7 +1324,7 @@ pub fn search_code(
 ) -> El {
     let dark = dark();
     let spans = if highlight {
-        syntax::SyntaxTheme::from_kit(&kit(dark))
+        codenomad_syntax_theme(&kit(dark), dark)
             .spans(&syntax::highlight(Some(language), source), 0)
     } else {
         Vec::new()
@@ -1801,5 +1832,149 @@ fn prose_renders_task_checkboxes_aligned_tables_and_currency_safe_math() {
         table.map(|t| t.align.as_slice()),
         Some([rune::Align::Start, rune::Align::Center, rune::Align::End].as_slice()),
         "table column alignments must preserve Left/Center/Right"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
+    let source = concat!(
+        "1. First item with `inline_code` inside\n",
+        "   - Nested bullet item\n",
+        "2. Second plain item\n\n",
+        "| Col | Val |\n",
+        "| --- | --- |\n",
+        "| A | 1 |\n",
+        "| B | 2 |\n\n",
+        "```rust\n",
+        "let greeting = \"hello\";\n",
+        "```\n"
+    );
+    let dark = true;
+    let k = kit(dark);
+    let t = tokens(dark);
+    let style = prose_style(&k, dark, true);
+    let dbg = format!("{style:?}");
+
+    // BA59: body font scaled slightly (~13.35px) to match Solid Chromium 13px advance.
+    assert!(
+        dbg.contains("size: 13.35"),
+        "BA59: markdown body size should be ~13.35px: {dbg}"
+    );
+    // BA42: dark inline code chip background + ~11.5px mono regular + tight pad.
+    assert!(
+        dbg.contains(&format!("code_bg: {:?}", t.color("markdown-table-row-odd"))),
+        "BA42: dark inline code must use dark surface background: {dbg}"
+    );
+    assert!(
+        dbg.contains("inline_code_weight: 400.0"),
+        "BA42: inline code must use regular weight: {dbg}"
+    );
+    assert!(
+        dbg.contains("inline_code_pad: 2.5"),
+        "BA42/BA56: inline code pad must stay tight (2.5px) to keep list markers aligned: {dbg}"
+    );
+    // BA61: code block line-height 19px and off-white strings (not green).
+    assert!(
+        dbg.contains("line_height: 19.0"),
+        "BA61: code block line-height must be 19px: {dbg}"
+    );
+    let stheme = codenomad_syntax_theme(&k, dark);
+    let str_col = stheme.color(syntax::Syntax::String);
+    assert!(
+        str_col.r > 0.55
+            && str_col.g > 0.55
+            && str_col.b > 0.55
+            && (str_col.g - str_col.r).abs() < 0.1,
+        "BA61: dark code block string color must be off-white (not green): {str_col:?}"
+    );
+
+    // Layout checks in a 720px viewport for BA56 (lists) & BA62 (content-fitted grid table).
+    let mut rt = rune::Runtime::new(
+        source,
+        |source, cx| {
+            crate::layout::render_with_dark(cx, true, |_| {
+                prose(
+                    source,
+                    false,
+                    false,
+                    true,
+                    None,
+                    |_: &mut &str, _, _| {},
+                    |_: &mut &str, _, _, _| {},
+                    |_| None,
+                    |_, _| true,
+                    |card, _| card,
+                    |card, _| card,
+                )
+            })
+        },
+        (720.0, 600.0),
+        rune::Env::new(true, 1.0),
+    );
+    rt.frame(0.02);
+    let elements = rt.elements();
+
+    // BA56: ordered list markers are white body font and baseline-aligned even with inline code.
+    let marker1 = elements
+        .iter()
+        .find(|el| el.role == "list-marker" && el.text.as_deref() == Some("1."))
+        .expect("ordered marker 1.");
+    assert_eq!(
+        marker1.text_color,
+        Some(t.color("text-primary")),
+        "BA56: ordered list marker must be white (text-primary)"
+    );
+    assert!(
+        (marker1.rect[2] - 36.0).abs() <= 0.5,
+        "BA56: ordered list marker column width should be ~36px, got {:?}",
+        marker1.rect
+    );
+    let item1_text = elements
+        .iter()
+        .find(|el| el.text.as_deref().is_some_and(|s| s.contains("First item")))
+        .expect("first list item text");
+    assert!(
+        (marker1.rect[1] - item1_text.rect[1]).abs() <= 1.0,
+        "BA56: ordered marker 1. must align vertically with item text containing inline code: marker={:?} text={:?}",
+        marker1.rect,
+        item1_text.rect
+    );
+    // BA56: nested unordered bullet renders as a solid round disc in primary ink.
+    let disc = elements
+        .iter()
+        .find(|el| el.radius >= 900.0 && el.fill == t.color("text-primary"))
+        .expect("BA56: nested unordered bullet must render as a solid white round disc");
+    assert!(
+        disc.rect[2] >= 4.0 && disc.rect[2] <= 8.0,
+        "BA56: bullet disc diameter should be ~5-6px, got {:?}",
+        disc.rect
+    );
+
+    // BA62: short 2-column table sizes to content (< 360px in a 720px viewport) with dark fill & grid rules.
+    let table_el = elements
+        .iter()
+        .find(|el| el.role == "table")
+        .expect("rendered markdown table");
+    assert!(
+        table_el.rect[2] < 360.0,
+        "BA62: short 2-column table must size to content instead of stretching to 720px, got {:?}",
+        table_el.rect
+    );
+    assert_eq!(
+        table_el.fill,
+        t.color("markdown-table-row-odd"),
+        "BA62: dark markdown table cells must sit on dark markdown-table-row-odd background"
+    );
+    let table_prefix = format!("{}/", table_el.path);
+    let has_col_rule = elements
+        .iter()
+        .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("rule"));
+    let has_row_rule = elements
+        .iter()
+        .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("s0"));
+    assert!(
+        has_col_rule && has_row_rule,
+        "BA62: markdown table must draw both horizontal row rules and vertical column rules"
     );
 }

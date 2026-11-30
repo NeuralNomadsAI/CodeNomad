@@ -1282,9 +1282,16 @@ pub fn message_header(
         .children((!actions.is_empty()).then(|| hover_actions(actions, reveal_actions)))
 }
 
-/// Borderless message stream block matching Solid `.message-stream-block` (1px vertical gap).
+/// Message stream block matching Solid `.message-stream-block` (1px vertical gap + bottom hairline
+/// separating consecutive messages, including consecutive assistant messages — BA58).
 pub fn message_block(key: String) -> El {
-    col().key(key).w_full().gap(1.0)
+    let t = tokens(dark());
+    col()
+        .key(key)
+        .w_full()
+        .gap(1.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
 }
 
 pub fn message_card(key: String, is_user: bool, header: El) -> El {
@@ -1300,6 +1307,12 @@ pub fn message_card(key: String, is_user: bool, header: El) -> El {
         .fill(t.color(bg))
         .border_sides([0.0, 0.0, 0.0, 1.0], t.color(accent))
         .border_layout()
+        .box_shadow(rune::Shadow {
+            y: -1.0,
+            color: t.color("border-base"),
+            inset: true,
+            ..Default::default()
+        })
         .gap(t.space(Space::Sm).px())
         .hover_group();
     let card = if is_user {
@@ -1654,5 +1667,78 @@ mod tests {
             1.0,
             "reveal_actions=true keeps actions visible without hover"
         );
+    }
+
+    #[test]
+    fn ba58_consecutive_assistant_blocks_and_user_cards_draw_horizontal_separators() {
+        for dark in [false, true] {
+            let mut rt = Runtime::new(
+                dark,
+                |&dark, _| {
+                    layout::with_appearance(dark, || {
+                        col()
+                            .w_full()
+                            .child(message_card(
+                                "msg-user".into(),
+                                true,
+                                message_header(true, "You", None, Vec::new(), false),
+                            ))
+                            .child(
+                                message_block("msg-a1".into()).child(
+                                    assistant_content_card(Some(message_header(
+                                        false,
+                                        "Assistant",
+                                        None,
+                                        Vec::new(),
+                                        false,
+                                    )))
+                                    .child(text("First assistant reply")),
+                                ),
+                            )
+                            .child(
+                                message_block("msg-a2".into()).child(
+                                    assistant_content_card(Some(message_header(
+                                        false,
+                                        "Assistant",
+                                        None,
+                                        Vec::new(),
+                                        false,
+                                    )))
+                                    .child(text("Second consecutive assistant reply")),
+                                ),
+                            )
+                    })
+                },
+                (640.0, 320.0),
+                Env::new(dark, 1.0),
+            );
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let t = tokens(dark);
+            for key in ["msg-a1", "msg-a2"] {
+                let block = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key}"));
+                assert_eq!(
+                    block.border_color,
+                    Some(t.color("border-base")),
+                    "BA58: assistant block {key} must draw horizontal separator border (dark={dark})"
+                );
+            }
+            let user = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("msg-user"))
+                .expect("user card");
+            assert_eq!(
+                user.border_color,
+                Some(t.color("message-user-border")),
+                "user message card must preserve left accent border (dark={dark})"
+            );
+            assert!(
+                rt.instances.iter().any(|inst| inst.params[1] == 3.0),
+                "BA58: user message card must emit inset bottom separator hairline shadow (dark={dark})"
+            );
+        }
     }
 }

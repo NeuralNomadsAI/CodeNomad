@@ -96,28 +96,64 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
             .expect("history-search-row mounted");
         assert_eq!(
             toolbar.fill, overlay_fill,
-            "BA43 history-search toolbar must use uniform surface-overlay fill (dark={dark})"
+            "BA43 history-search toolbar must use surface-overlay fill (dark={dark})"
         );
-        assert_eq!(
-            search_row.fill, overlay_fill,
-            "BA43 history-search row must use uniform surface-overlay fill, not black surface-field (dark={dark})"
+        assert!(
+            toolbar.border_color.is_some(),
+            "BA43 history-search toolbar must separate rows with a horizontal hairline (dark={dark})"
+        );
+        let search_row_fill = search_row.fill;
+        assert_ne!(
+            search_row_fill, overlay_fill,
+            "BA43 history-search row must paint surface-field distinct from overlay surface (dark={dark})"
+        );
+        let two_row_height = toolbar.rect[3] + search_row.rect[3];
+        assert!(
+            (98.0..=116.0).contains(&two_row_height),
+            "BA43 two-row history search height must stay near ~100-110px (dark={dark}), got {two_row_height}"
         );
 
         let query_field = elements
             .iter()
-            .find(|el| el.path.contains(FIELD) && el.fill.a > 0.0)
-            .expect("query field surface fill");
-        let query_field_fill = query_field.fill;
-        assert_ne!(
-            query_field_fill, overlay_fill,
-            "search input field surface must be distinct from overlay surface (dark={dark})"
+            .find(|el| el.key.as_deref() == Some(FIELD))
+            .expect("query field mounted");
+        assert_eq!(
+            query_field.border_color, None,
+            "BA43 history-search input must be borderless inside the field row (dark={dark})"
         );
         assert!(
-            query_field.rect[2] < search_row.rect[2] && query_field.rect[3] >= 24.0,
-            "BA43 search query input box must render as a framed field inside the overlay row (dark={dark}): field={:?} row={:?}",
+            query_field.rect[2] < search_row.rect[2] && query_field.rect[3] >= 20.0,
+            "BA43 search query input must sit inside the search row beside the icon (dark={dark}): field={:?} row={:?}",
             query_field.rect,
             search_row.rect
         );
+        let technical_cb = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("history-search-technical"))
+            .expect("technical checkbox mounted");
+        let tech_prefix = format!("{}/", technical_cb.path);
+        let tech_label = elements
+            .iter()
+            .find(|el| el.path.starts_with(&tech_prefix) && el.text.is_some())
+            .expect("technical checkbox label");
+        let tech_ink = tech_label.text_color.expect("technical checkbox label ink");
+        if dark {
+            assert!(
+                tech_ink.r > 0.55 && tech_ink.g > 0.55 && tech_ink.b > 0.55,
+                "BA43 checkbox label must be white in dark mode: {tech_ink:?}"
+            );
+        } else {
+            assert!(
+                tech_ink.r < 0.25 && tech_ink.g < 0.25 && tech_ink.b < 0.25,
+                "BA43 checkbox label must use primary dark ink in light mode: {tech_ink:?}"
+            );
+        }
+        assert!(
+            tech_label.rect[3] >= 18.0,
+            "BA43 checkbox label line height must match 14px text (dark={dark}): {:?}",
+            tech_label.rect
+        );
+        let query_field_fill = search_row_fill;
 
         let count = elements
             .iter()
@@ -322,7 +358,7 @@ fn ranked_group_headers_show_worktree_chip_and_inter_session_preview_uses_inset_
         let elements = rt.elements();
         let query_field_fill = elements
             .iter()
-            .find(|el| el.path.contains(FIELD) && el.fill.a > 0.0)
+            .find(|el| el.key.as_deref() == Some("history-search-row"))
             .map(|el| el.fill)
             .expect("query field surface fill");
 

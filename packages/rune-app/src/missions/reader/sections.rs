@@ -35,7 +35,7 @@ pub(super) fn json_list_section<S: 'static>(
                     .full_width()
                     .separate(Space::Xs)
                     .key(format!("mission-reader-section-{section_id}"))
-                    .child(text(t(label_key)).role("heading"))
+                    .child(mtheme::reader_section_heading(t(label_key)))
                     .child(body_status_note(BodyStatus::Error, key, section_id, scoped));
             }
             return rune::el();
@@ -53,7 +53,7 @@ pub(super) fn json_list_section<S: 'static>(
         .full_width()
         .separate(Space::Xs)
         .key(format!("mission-reader-section-{section_id}"))
-        .child(text(t(label_key)).role("heading"))
+        .child(mtheme::reader_section_heading(t(label_key)))
         .child(body_status_note(view.status, key, section_id, scoped))
 }
 

@@ -21,8 +21,8 @@ use rune_theme_codenomad::{
     shell::{
         self,
         icons::{
-            ARCHIVE, ARCHIVE_RESTORE, BACK, COPY, FORWARD, PENCIL, PLUS_SQUARE, ROTATE_CW, SEARCH,
-            STAR, STAR_FILLED, TRASH,
+            ARCHIVE, ARCHIVE_RESTORE, BACK, COPY, FORWARD, PENCIL, PLUS_SQUARE, ROTATE_CW, STAR,
+            STAR_FILLED, TRASH,
         },
         notices::sidebar::{
             self as theme, RowActionTone, SelectAllState, SessionBadgeKind, SessionRowSlots,
@@ -1034,10 +1034,12 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
             }))
             .build(&kit(layout::dark()))
             .key("session-new"),
-            shell::control(&SEARCH, t("sessionList.filter.ariaLabel"), touch)
-                .help(t("sessionList.filter.open"))
-                .expanded(l.show_search)
-                .on_press(screen::action(scope, |s| {
+            theme::search_toggle(
+                t("sessionList.filter.ariaLabel"),
+                t("sessionList.filter.open"),
+                l.show_search,
+                touch,
+                screen::action(scope, |s| {
                     if let Some(l) = s.screen.launcher_mut() {
                         l.show_search = !l.show_search;
                         if !l.show_search {
@@ -1047,9 +1049,9 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                     if s.screen.launcher().is_none_or(|l| !l.show_search) {
                         session_actions::reset_filter_bar(s);
                     }
-                }))
-                .build(&kit(layout::dark()))
-                .key("session-search-toggle"),
+                }),
+            )
+            .key("session-search-toggle"),
         ],
     );
     let searching = l.show_search && !l.search.text.trim().is_empty();
@@ -1116,14 +1118,15 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
         } else {
             SelectAllState::Partial
         };
-        let search_input = hinted_field(&l.search, t("sessionList.filter.placeholder"))
-            .label(name)
-            .input_mode(rune::InputMode::Search)
-            .autofill(rune::Autofill::Off)
-            .on_edit(screen::edit(scope, Editor::Search))
-            .on_key(editor_keys.clone())
-            .build(&field_kit(layout::dark()))
-            .key("session-search");
+        let search_input = theme::search_input(
+            hinted_field(&l.search, t("sessionList.filter.placeholder"))
+                .label(name)
+                .input_mode(rune::InputMode::Search)
+                .autofill(rune::Autofill::Off)
+                .on_edit(screen::edit(scope, Editor::Search))
+                .on_key(editor_keys.clone()),
+            "session-search",
+        );
         let toggle_all_ids = all_selectable_ids.clone();
         let select_all_btn = theme::select_all_button(
             "session-select-all",

@@ -271,12 +271,14 @@ pub fn toolbar_row(children: impl IntoIterator<Item = El>) -> El {
         .key("history-search-toolbar")
         .w_full()
         .min_w(0.0)
+        .min_h(46.0)
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .py(t.space(Space::Sm).px())
         .center_y()
-        .gap(t.space(Space::Xs).px())
+        .gap(t.space(Space::Sm).px())
         .fill(t.color("surface-overlay"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .border_layout()
         .children(children)
 }
 
@@ -287,16 +289,17 @@ pub fn toolbar_stacked(top: impl IntoIterator<Item = El>, bottom: El) -> El {
         .w_full()
         .min_w(0.0)
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .py(t.space(Space::Sm).px())
         .gap(t.space(Space::Xs).px())
         .fill(t.color("surface-overlay"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .border_layout()
         .child(
             rune::row()
                 .w_full()
                 .min_w(0.0)
                 .center_y()
-                .gap(t.space(Space::Xs).px())
+                .gap(t.space(Space::Sm).px())
                 .children(top),
         )
         .child(rune::row().w_full().min_w(0.0).center_y().child(bottom))
@@ -306,8 +309,14 @@ pub fn toolbar_wraps(host_width: f32) -> bool {
     host_width > 0.0 && host_width < 520.0
 }
 
+/// Borderless query input matching Solid `.modal-search-input` inside `.modal-search-container` (BA43).
 pub fn build_query(input: rune_kit::TextInput) -> El {
-    input.build(&crate::field_kit(layout::dark()))
+    let mut k = crate::field_kit(layout::dark()).clone();
+    k.c.bg_base = rune::Color::TRANSPARENT;
+    k.c.hover = rune::Color::TRANSPARENT;
+    k.c.border_focus = rune::Color::TRANSPARENT;
+    k.elevation = k.elevation.with_input(Vec::new());
+    input.build(&k)
 }
 
 pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El {
@@ -316,11 +325,12 @@ pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El 
         .key("history-search-row")
         .w_full()
         .min_w(0.0)
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .min_h(52.0)
+        .px(t.space(Space::Md).px())
+        .py(10.0)
         .center_y()
-        .gap(t.space(Space::Xs).px())
-        .fill(t.color("surface-overlay"))
+        .gap(t.space(Space::Sm).px())
+        .fill(t.color("surface-field"))
         .child(
             rune::icon(
                 &crate::shell::icons::SEARCH,
@@ -332,6 +342,7 @@ pub fn search_row(children: impl IntoIterator<Item = El>, has_body: bool) -> El 
         .children(children);
     if has_body {
         row.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+            .border_layout()
     } else {
         row
     }
@@ -489,8 +500,8 @@ pub fn technical<S: 'static>(checked: bool, label: &str, action: impl Fn(&mut S)
         .child(indicator)
         .child(
             rune::text(label)
-                .text_role(crate::TextRole::Small)
-                .color(t.color("text-secondary"))
+                .font(rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0))
+                .color(t.color("text-primary"))
                 .a11y_hidden(),
         )
         .on_press(move |s: &mut S| toggle(s))
@@ -671,4 +682,71 @@ fn literal_query_highlights_phrase_on_normalized_excerpt() {
         .map(|r| &normalized[r])
         .collect();
     assert_eq!(found, ["Terminal"]);
+}
+
+#[cfg(test)]
+#[test]
+fn ba43_history_search_uses_14px_white_checkbox_borderless_input_and_two_rows() {
+    let mut rt =
+        rune::Runtime::new(
+            rune::edit::TextEdit::new(""),
+            |edit, _| {
+                layout::with_appearance(true, || {
+                    rune::col()
+                        .w(600.0)
+                        .child(toolbar_row([technical(
+                            false,
+                            "Include technical",
+                            |_: &mut rune::edit::TextEdit| {},
+                        )
+                        .key("cb")]))
+                        .child(search_row(
+                            [build_query(crate::layout::hinted_field(edit, "Search..."))
+                                .key("query")],
+                            false,
+                        ))
+                })
+            },
+            (640.0, 200.0),
+            rune::Env::new(true, 1.0),
+        );
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let t = tokens(true);
+
+    let toolbar = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("history-search-toolbar"))
+        .expect("toolbar");
+    let row_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("history-search-row"))
+        .expect("search row");
+    assert!(
+        (98.0..=116.0).contains(&(toolbar.rect[3] + row_el.rect[3])),
+        "BA43: two-row height must be ~100-110px, got {}",
+        toolbar.rect[3] + row_el.rect[3]
+    );
+    assert_eq!(row_el.fill, t.color("surface-field"));
+
+    let cb = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("cb"))
+        .expect("checkbox");
+    let cb_prefix = format!("{}/", cb.path);
+    let cb_label = elements
+        .iter()
+        .find(|el| {
+            el.path.starts_with(&cb_prefix) && el.text.as_deref() == Some("Include technical")
+        })
+        .expect("checkbox label");
+    assert_eq!(cb_label.text_style.as_ref().map(|f| f.size), Some(14.0));
+    assert_eq!(cb_label.text_color, Some(t.color("text-primary")));
+
+    let query = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("query"))
+        .expect("query input");
+    assert_eq!(query.border_color, None);
+    assert_eq!(query.fill.a, 0.0);
 }

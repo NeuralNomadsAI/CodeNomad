@@ -12,8 +12,8 @@ pub const POPOVER_WIDTH: f32 = 288.0;
 const MIN_POPOVER_WIDTH: f32 = 220.0;
 const ROW_BUTTON_SIZE: f32 = 24.0;
 const ROW_ICON_SIZE: f32 = 16.0;
-// Tighter than Solid's 4px vertical row padding so all 21 rows fit in a 1280x800 desktop viewport.
-const ROW_PAD_Y: f32 = 2.0;
+// Match Solid's 4px vertical row padding (24px control + 2*4px padding + 1px divider = 33px).
+const ROW_PAD_Y: f32 = 4.0;
 const DEFAULT_LIST_MAX_HEIGHT: f32 = 676.0;
 const LIST_VIEWPORT_OVERHEAD: f32 = 124.0;
 const MIN_LIST_MAX_HEIGHT: f32 = 200.0;
@@ -246,6 +246,25 @@ pub fn preset_picker(key: &str, label: &str, options: &[&str], popup_width: f32)
         .width(width)
 }
 
+/// Builds the Message content preset selector with compact 11.5px trigger text matching Solid.
+pub fn build_preset_picker(control: Select, layers: &mut Vec<El>) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let mut k = crate::kit(dark).clone();
+    k.c.bg_base = t.color("surface-control");
+    k.c.layer_01 = t.color("surface-overlay");
+    k.ty.ui_compact = TextStyle::new(11.5, t.number("font-weight-regular").px()).lh(16.0);
+    k.elevation = k.elevation.with_input(vec![rune::Shadow {
+        inset: true,
+        spread: 1.0,
+        color: t.color("border-base"),
+        ..Default::default()
+    }]);
+    control
+        .appearance(SelectAppearance::Field)
+        .build(&k, layers)
+}
+
 pub fn preset_section(picker: El) -> El {
     let t = tokens(layout::dark());
     col()
@@ -389,9 +408,10 @@ pub fn filter_row<S: 'static>(
             true,
         ));
     if is_last {
-        line
+        line.min_h(33.0)
     } else {
         line.border_sides([0.0, 0.0, 1.0, 0.0], row_divider)
+            .border_layout()
     }
 }
 
@@ -455,5 +475,87 @@ fn toggle_cell<S: 'static>(
                 press(s, tx);
                 true
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn message_content_menu_uses_33px_rows_and_11_5px_preset_selector_text() {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                layout::with_appearance(true, || {
+                    let mut layers = Vec::new();
+                    let picker = build_preset_picker(
+                        preset_picker("filters-preset", "Preset", &["Standard", "Minimal"], 288.0)
+                            .current(Some("Standard")),
+                        &mut layers,
+                    );
+                    col()
+                        .w(288.0)
+                        .child(preset_section(picker))
+                        .child(
+                            filter_row(
+                                RowIcon::Thinking,
+                                "Thinking",
+                                ("Hide", true, |_: &mut (), _| {}),
+                                ("Collapse", true, |_: &mut (), _| {}),
+                                false,
+                                "",
+                                false,
+                                |el, _| el,
+                            )
+                            .key("row-mid"),
+                        )
+                        .child(
+                            filter_row(
+                                RowIcon::Bash,
+                                "Shell",
+                                ("Hide", true, |_: &mut (), _| {}),
+                                ("Expand", false, |_: &mut (), _| {}),
+                                false,
+                                "",
+                                true,
+                                |el, _| el,
+                            )
+                            .key("row-last"),
+                        )
+                })
+            },
+            (320.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        for key in ["row-mid", "row-last"] {
+            let row_el = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert!(
+                (row_el.rect[3] - 33.0).abs() <= 0.5,
+                "Message content row {key} must be 33px tall, got {:?}",
+                row_el.rect
+            );
+        }
+        let trigger = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("filters-preset-trigger"))
+            .expect("preset trigger");
+        let prefix = format!("{}/", trigger.path);
+        let trigger_text = elements
+            .iter()
+            .find(|el| el.path.starts_with(&prefix) && el.text.as_deref() == Some("Standard"))
+            .expect("preset trigger text");
+        assert_eq!(
+            trigger_text.text_style.as_ref().map(|f| f.size),
+            Some(11.5),
+            "Message content preset selector text must be 11.5px, got {:?}",
+            trigger_text.text_style
+        );
     }
 }

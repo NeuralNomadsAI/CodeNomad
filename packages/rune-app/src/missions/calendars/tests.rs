@@ -357,12 +357,21 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
         "unexpected prep row description: {prep_row}"
     );
 
-    // Select the second programmed mission with 20 history entries and inspect its expanded detail.
+    // Select the second programmed mission with 20 history entries, then expand via chevron (BA57).
     let (x, y) = rt.find("mission-row-msn_run_20").unwrap();
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.02);
     assert_eq!(rt.state.0.selected.as_deref(), Some("msn_run_20"));
+    assert!(
+        !rt.state.0.is_mission_expanded("msn_run_20"),
+        "BA57: clicking mission row must select without expanding"
+    );
+    let (ex, ey) = rt.find("mission-row-expand-msn_run_20").unwrap();
+    rt.pointer_down(ex, ey);
+    rt.pointer_up(ex, ey);
+    rt.frame(0.02);
+    assert!(rt.state.0.is_mission_expanded("msn_run_20"));
 
     let tree = rt.accessibility_json();
     let detail_json = find_node(&tree, "mission-calendar-detail")
@@ -904,7 +913,7 @@ fn passive_refresh_does_not_flicker_loading_and_recovers_after_transient_first_e
                 None,
                 None,
             ))]);
-        s.0.select("msn_keep");
+        s.0.toggle_mission_expanded("msn_keep");
         let (cancel2, _rx2) = CancelToken::new();
         s.0.calendars.active_read = Some((2, cancel2));
         tx.instant();

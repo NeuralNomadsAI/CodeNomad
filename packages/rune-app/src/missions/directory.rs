@@ -1225,7 +1225,6 @@ impl Panel {
             self.observation = Observation::default();
             self.expanded_tasks.clear();
             self.selected = Some(id.into());
-            self.expanded_missions.insert(id.to_owned());
             if self
                 .summaries
                 .iter()
