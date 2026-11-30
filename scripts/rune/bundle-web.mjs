@@ -1,7 +1,7 @@
 // Compile the shared app separately, then package the exact wasm artifact without Cargo.
 import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
 import {createHash, randomUUID} from 'node:crypto'
-import {spawnFixtureChild as spawn} from '../native-fixture-guards.mjs'
 import {createReadStream} from 'node:fs'
 import {access, copyFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises'
 import {Writable} from 'node:stream'
