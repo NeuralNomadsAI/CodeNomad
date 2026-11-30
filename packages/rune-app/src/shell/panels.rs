@@ -389,6 +389,21 @@ impl Panels {
         if std::mem::take(&mut s.shell.header_menu_open) {
             changed = true;
         }
+        if s.titlebar_menu.dismiss() {
+            changed = true;
+        }
+        if s.composer.agent_picker.take().is_some() {
+            changed = true;
+        }
+        if s.composer.thinking_picker.take().is_some() {
+            changed = true;
+        }
+        s.composer.model_picker_active = None;
+        if let Some(agent) = s.agent.as_mut()
+            && std::mem::take(&mut agent.picker)
+        {
+            changed = true;
+        }
         if changed {
             tx.instant();
         }

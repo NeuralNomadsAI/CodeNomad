@@ -309,7 +309,5 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn interruption_expanded(s: &State) -> bool {
-    s.agent
-        .as_ref()
-        .is_some_and(|a| a.picker || !a.ids().is_empty())
+    s.agent.as_ref().is_some_and(|a| !a.ids().is_empty())
 }

@@ -168,10 +168,18 @@ fn assert_palette_controls(label: &str, dark: bool) {
     for key in ["opt-a", "opt-b", "clear-btn", "chk-a", "chk-b"] {
         let root = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
         assert_eq!(root.radius, 0.0, "{label}/{key} must stay square");
+        let is_radio = matches!(key, "opt-a" | "opt-b");
         for child in els.iter().filter(|e| e.path.starts_with(&root.path)) {
+            let expected = if is_radio && child.key.as_deref() == Some("indicator") {
+                8.0
+            } else if is_radio && child.key.as_deref() == Some("mark") {
+                4.0
+            } else {
+                0.0
+            };
             assert_eq!(
-                child.radius, 0.0,
-                "{label}/{key} child {} must stay square",
+                child.radius, expected,
+                "{label}/{key} child {} unexpected radius",
                 child.path
             );
         }

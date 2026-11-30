@@ -82,7 +82,14 @@ pub fn action_tx(
 impl State {
     pub fn renew_scope(&mut self) {
         self.input_scope = Rc::new(());
+        self.titlebar_menu.dismiss();
         self.composer.menu = Default::default();
+        self.composer.agent_picker = None;
+        self.composer.thinking_picker = None;
+        self.composer.model_picker_active = None;
+        if let Some(a) = self.agent.as_mut() {
+            a.picker = false;
+        }
         if let Some(l) = self.screen.launcher_mut() {
             l.recent_menu = Default::default();
             l.open_recent_menu = None;

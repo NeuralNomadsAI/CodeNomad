@@ -30,6 +30,37 @@ pub(crate) mod transcript_filters;
 mod transcript_preset;
 pub(crate) use transcript_preset::Row as TranscriptRow;
 
+pub(crate) fn state_loaded(s: &crate::State) -> bool {
+    s.settings.shared.borrow().state_loaded()
+}
+
+pub(crate) fn model_thinking_selection(
+    s: &crate::State,
+    provider_id: &str,
+    model_id: &str,
+) -> Option<String> {
+    s.settings
+        .shared
+        .borrow()
+        .model_thinking_selection(provider_id, model_id)
+}
+
+pub(crate) fn thinking_selection_pending(s: &crate::State) -> bool {
+    s.settings.shared.borrow().thinking_selection_pending()
+}
+
+pub(crate) fn set_model_thinking_selection(
+    s: &mut crate::State,
+    provider_id: &str,
+    model_id: &str,
+    variant: Option<&str>,
+) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .set_model_thinking_selection(provider_id, model_id, variant);
+}
+
 pub(crate) fn show_timeline(s: &crate::State) -> bool {
     s.settings.shared.borrow().show_timeline()
 }
@@ -39,6 +70,16 @@ pub(crate) fn scroll_controls_in_timeline_corner(s: &crate::State) -> bool {
         .shared
         .borrow()
         .scroll_controls_in_timeline_corner()
+}
+
+pub(crate) fn toggle_message_timeline(s: &crate::State) -> bool {
+    use preferences::behavior::GeneralToggle;
+    let mut prefs = s.settings.shared.borrow_mut();
+    let Some(current) = prefs.general_toggle(GeneralToggle::MessageTimeline) else {
+        return false;
+    };
+    prefs.set_general_toggle(GeneralToggle::MessageTimeline, !current);
+    true
 }
 
 pub(crate) fn auto_cleanup_blank_sessions(s: &crate::State) -> bool {

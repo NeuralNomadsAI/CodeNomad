@@ -67,6 +67,89 @@ fn has_state(node: &Value, state: &str) -> bool {
         .is_some_and(|states| states.iter().any(|s| s == state))
 }
 
+#[test]
+fn ba22_question_form_deduplicates_header_uses_compact_clear_and_single_line_custom_input() {
+    let form = Form {
+        tool: None,
+        infer_websearch: false,
+        owner: crate::agent_api::FormOwner::Session,
+        id: "form-ba22".into(),
+        title: "Questions".into(),
+        fields: vec![json!({
+            "key": "choice",
+            "title": "Essai de formulaire",
+            "description": "Choisis une option pour verifier la mise en page.",
+            "type": "string",
+            "required": false,
+            "default": "a",
+            "custom": true,
+            "options": [
+                {"value": "a", "label": "Option A"},
+                {"value": "b", "label": "Option B"}
+            ]
+        })],
+    };
+    let (state, _rx) = state_with_form(form);
+    let mut rt = Runtime::new(state, render_form, (420.0, 720.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    assert!(
+        find_node(&tree, "form-eyebrow").is_none(),
+        "BA22 session question form must omit redundant Question eyebrow"
+    );
+    let elements = rt.elements();
+    let texts: Vec<&str> = elements.iter().filter_map(|e| e.text.as_deref()).collect();
+    assert!(
+        !texts.contains(&"Questions"),
+        "BA22 generic 'Questions' title must not stack above single field title: {texts:?}"
+    );
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|&&t| t == "Essai de formulaire")
+            .count(),
+        1,
+        "BA22 single field title must appear once as header: {texts:?}"
+    );
+    let clear_key = agent_forms::clear_option_key("choice");
+    let clear_el = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(clear_key.as_str()))
+        .expect("Clear button");
+    assert!(
+        clear_el.rect[2] < 200.0,
+        "BA22 Clear button must stay compact instead of full width: {:?}",
+        clear_el.rect
+    );
+    let custom_key = agent_forms::custom_editor_key("choice");
+    let custom_el = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(custom_key.as_str()))
+        .expect("custom input");
+    assert!(
+        custom_el.rect[3] <= 48.0,
+        "BA22 custom input must be compact single-line instead of tall textarea: {:?}",
+        custom_el.rect
+    );
+    let (ix, iy) = rt.find(&custom_key).expect("custom input must mount");
+    rt.pointer_down(ix, iy);
+    rt.pointer_up(ix, iy);
+    rt.frame(0.0);
+    rt.paste("alpha\nbeta\r\ngamma");
+    rt.frame(0.0);
+    let pasted_text = rt
+        .state
+        .agent
+        .as_ref()
+        .and_then(|a| a.drafts.get(&("form-ba22".to_owned(), "choice".to_owned())))
+        .map(|d| d.custom.text.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        pasted_text, "alpha beta gamma",
+        "BA22 compact single-line custom input must flatten pasted newlines"
+    );
+}
+
 fn collect_names(tree: &Value, out: &mut Vec<String>) {
     if let Some(name) = tree["name"].as_str() {
         out.push(name.to_string());

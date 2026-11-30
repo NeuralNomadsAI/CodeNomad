@@ -288,8 +288,82 @@ pub(super) fn panel_keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> 
         && s.shell.close_floating(tx)
 }
 
+pub(crate) fn set_zoom(s: &mut State, zoom: f32, tx: &mut Tx) {
+    let clamped = rune_theme_codenomad::shell::clamp_zoom(zoom);
+    if (s.ui_zoom - clamped).abs() >= 1e-4 {
+        s.ui_zoom = clamped;
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::platform::window_placement::set_live_zoom(clamped);
+        tx.instant();
+    }
+}
+
+pub(crate) fn zoom_in(s: &mut State, tx: &mut Tx) {
+    let next = ((s.ui_zoom + rune_theme_codenomad::shell::UI_ZOOM_STEP) * 10.0).round() / 10.0;
+    set_zoom(s, next, tx);
+}
+
+pub(crate) fn zoom_out(s: &mut State, tx: &mut Tx) {
+    let next = ((s.ui_zoom - rune_theme_codenomad::shell::UI_ZOOM_STEP) * 10.0).round() / 10.0;
+    set_zoom(s, next, tx);
+}
+
+pub(crate) fn zoom_reset(s: &mut State, tx: &mut Tx) {
+    set_zoom(s, 1.0, tx);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_zoom_key(_s: &mut State, _event: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_zoom_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune::Key;
+    if !event.mods.primary() || event.mods.alt {
+        return false;
+    }
+    let action: Option<(fn(&mut State, &mut Tx), bool)> = match &event.key {
+        Key::Command('=') | Key::Command('+') => Some((zoom_in, true)),
+        Key::Text(ch) if ch == "=" || ch == "+" => Some((zoom_in, true)),
+        Key::Command('-') | Key::Command('_') => Some((zoom_out, true)),
+        Key::Text(ch) if ch == "-" || ch == "_" => Some((zoom_out, true)),
+        Key::Command('0') if !event.mods.shift => Some((zoom_reset, false)),
+        Key::Text(ch) if ch == "0" && !event.mods.shift => Some((zoom_reset, false)),
+        _ => None,
+    };
+    let Some((run, allow_repeat)) = action else {
+        return false;
+    };
+    if allow_repeat || !tx.key_repeat() {
+        run(s, tx);
+    }
+    true
+}
+
 pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, Mods};
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.titlebar_menu.dismiss()
+    {
+        tx.instant();
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.agent.as_ref().is_some_and(|a| a.picker)
+    {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.picker = false;
+        }
+        s.composer.model_picker_active = None;
+        tx.focus("composer-model-selector", true);
+        tx.instant();
+        return true;
+    }
     if blank_cleanup::handle_key(s, event, tx)
         || temporary::handle_key(s, event, tx)
         || directory_browser::handle_key(s, event, tx)
@@ -336,6 +410,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if shortcuts::dispatch(s, event, tx) {
+        return true;
+    }
+    if handle_zoom_key(s, event, tx) {
         return true;
     }
     if event.mods == Mods::default()

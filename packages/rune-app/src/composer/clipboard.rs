@@ -74,6 +74,18 @@ pub(crate) fn apply_edit_action(s: &mut State, action: &str, tx: &mut Tx) {
         return;
     }
     match action {
+        "undo" => {
+            if s.draft.history_len().0 > 0 {
+                s.draft.undo();
+                super::view::changed(s, tx);
+            }
+        }
+        "redo" => {
+            if s.draft.history_len().1 > 0 {
+                s.draft.redo();
+                super::view::changed(s, tx);
+            }
+        }
         "paste" => {
             tx.focus("composer", false);
             request(s, tx);

@@ -129,12 +129,13 @@ pub(super) fn split_title(tool_type: String, full: String) -> (String, Option<St
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(&tool_type) {
         return (tool_type, None);
     }
-    if let Some(rest) = trimmed
-        .strip_prefix(&tool_type)
-        .map(str::trim_start)
-        .filter(|rest| !rest.is_empty())
+    if let Some(after) = trimmed.strip_prefix(&tool_type)
+        && after.chars().next().is_some_and(|ch| !ch.is_alphanumeric())
     {
-        return (tool_type, Some(rest.to_owned()));
+        let rest = after.trim_start();
+        if !rest.is_empty() {
+            return (tool_type, Some(rest.to_owned()));
+        }
     }
     (tool_type, Some(trimmed.to_owned()))
 }
@@ -307,5 +308,21 @@ fn format_unknown_skips_empty_nested_arrays_instead_of_marking_too_large() {
     assert_eq!(
         format_unknown(&serde_json::json!(["ab", "cde"]), Some(4)),
         Formatted::TooLarge
+    );
+}
+
+#[test]
+fn ba22_split_title_requires_word_boundary_and_never_splits_questions_mid_word() {
+    assert_eq!(
+        split_title("Question".into(), "Questions en cours".into()),
+        ("Question".into(), Some("Questions en cours".into()))
+    );
+    assert_eq!(
+        split_title("Question".into(), "Questions".into()),
+        ("Question".into(), Some("Questions".into()))
+    );
+    assert_eq!(
+        split_title("Plan".into(), "Plan updated".into()),
+        ("Plan".into(), Some("updated".into()))
     );
 }

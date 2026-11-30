@@ -57,11 +57,23 @@ pub(super) fn selectable_agents(agent: &crate::agent::Ui) -> Vec<(String, String
     out
 }
 
-pub(super) fn current_agent_labels(agent: &crate::agent::Ui) -> (String, String, String) {
-    let locale = crate::strings::locale();
-    let value = agent
+pub(super) fn effective_agent_id(agent: &crate::agent::Ui) -> Option<&str> {
+    agent
         .current_agent
         .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .or_else(|| {
+            agent
+                .selectable_agents()
+                .into_iter()
+                .next()
+                .map(|entry| entry.id.as_str())
+        })
+}
+
+pub(super) fn current_agent_labels(agent: &crate::agent::Ui) -> (String, String, String) {
+    let locale = crate::strings::locale();
+    let value = effective_agent_id(agent)
         .and_then(|id| {
             agent
                 .agents
@@ -87,7 +99,7 @@ pub(super) fn current_agent_labels(agent: &crate::agent::Ui) -> (String, String,
 }
 
 fn active_agent_index(agent: &crate::agent::Ui, items: &[(String, String, String)]) -> usize {
-    let current = agent.current_agent.as_deref();
+    let current = effective_agent_id(agent);
     items
         .iter()
         .position(|(id, _, _)| current == Some(id.as_str()))
@@ -321,6 +333,7 @@ pub(crate) fn open_model_selector(s: &mut State, tx: &mut Tx) {
         if !agent.picker {
             agent.toggle_picker();
         }
+        s.composer.model_picker_active = Some(0);
         tx.focus("model-search", true);
     }
 }
@@ -330,10 +343,12 @@ pub(crate) fn open_thinking_selector(s: &mut State, tx: &mut Tx) {
         s.composer.thinking_picker = None;
         return;
     }
-    if let Some(agent) = s.agent.as_mut() {
+    if let Some(agent) = s.agent.as_ref() {
         let variants = super::view::thinking_variants(agent);
-        let initial = super::view::active_variant_index(agent, &variants);
-        agent.picker = false;
+        let initial = super::view::active_variant_index(s, agent, &variants);
+        if let Some(agent) = s.agent.as_mut() {
+            agent.picker = false;
+        }
         s.composer.agent_picker = None;
         s.composer.thinking_picker = Some(initial);
         tx.focus("composer-thinking-selector", true);
@@ -347,7 +362,7 @@ pub(super) fn resize_handle(s: &State) -> El {
     let disabled = s
         .agent
         .as_ref()
-        .is_some_and(|agent| agent.picker || !agent.ids().is_empty());
+        .is_some_and(|agent| !agent.ids().is_empty());
     theme_composer::resize_handle(
         t("promptInput.resizeHandle.title"),
         disabled,

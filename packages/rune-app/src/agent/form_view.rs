@@ -268,6 +268,15 @@ pub fn fields(s: &State, form: &Form) -> El {
     fields_with_eval(s, form, &eval)
 }
 
+fn is_generic_question_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("question")
+        || trimmed.eq_ignore_ascii_case("questions")
+        || trimmed.eq_ignore_ascii_case(t("permissionApproval.kind.question"))
+        || trimmed.eq_ignore_ascii_case(t("toolCall.question.title.questions"))
+}
+
 fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'_>) -> El {
     let Some(a) = s.agent.as_ref() else {
         return rune::el();
@@ -285,20 +294,30 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         .collect();
     let display_title = form_display_title(form);
     let visible_count = visible.len();
+    let single_field_title = (visible_count == 1)
+        .then(|| field_title(visible[0].0))
+        .flatten();
+    let promote_field_title =
+        is_generic_question_title(display_title) && single_field_title.is_some();
+    let header_title = if promote_field_title {
+        single_field_title.unwrap_or(display_title)
+    } else {
+        display_title
+    };
     let header_required = visible_count == 1
-        && field_title(visible[0].0).is_none()
-        && !display_title.trim().is_empty()
+        && (single_field_title.is_none() || promote_field_title)
+        && !header_title.trim().is_empty()
         && agent_forms::field_required(visible[0].0);
     let eyebrow = match form.owner {
         FormOwner::Global(_) => t("interruption.projectRequest"),
-        FormOwner::Session => t("permissionApproval.kind.question"),
+        FormOwner::Session => "",
     };
     let mut body = col()
         .full_width()
         .separate(Space::Sm)
         .child(form_controls::form_header(
             eyebrow,
-            display_title,
+            header_title,
             header_required,
         ));
     if let Some(status) = super::view::offline_status(a) {
@@ -324,11 +343,12 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
         let required = agent_forms::field_required(field);
         let (field_name, show_heading) = field_caption(
             field,
-            display_title,
+            header_title,
             visible_count,
             untitled_count,
             untitled_ordinal,
         );
+        let show_heading = show_heading && !promote_field_title;
         let field_desc = field_description(field);
         if show_heading {
             body = body.child(form_controls::field_heading(&field_name, required));
@@ -522,10 +542,11 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                         shared_req_note,
                         custom_invalid.then_some(error_text.as_deref()).flatten(),
                     ]);
-                    children.push(form_controls::form_textarea(
+                    children.push(form_controls::form_text_input(
                         &agent_forms::custom_editor_key(key),
                         &d.custom,
                         &custom_label,
+                        "",
                         custom_desc.as_deref(),
                         locked,
                         required && valid.is_empty(),
@@ -768,10 +789,11 @@ fn fields_with_eval(s: &State, form: &Form, eval: &agent_forms::FormEvaluation<'
                         shared_required.then(|| t("toolCall.question.status.required")),
                         error_text.as_deref(),
                     ]);
-                    children.push(form_controls::form_textarea(
+                    children.push(form_controls::form_text_input(
                         &agent_forms::custom_editor_key(key),
                         &d.custom,
                         &custom_label,
+                        "",
                         custom_desc.as_deref(),
                         multi_locked,
                         required && !has_choices,

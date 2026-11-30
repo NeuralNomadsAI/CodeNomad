@@ -566,13 +566,19 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
         "expanded"
     ));
 
-    // Clicking Thinking directly while Model picker is open closes Model and opens Thinking (2-way exclusivity).
+    // Outside click on Thinking dismisses the floating Model popover; clicking Thinking again opens it.
     rt.update(|s, _| {
         if let Some(agent) = s.agent.as_mut() {
             agent.fixture_ready();
         }
     });
     rt.frame(0.0);
+    click(&mut rt, "composer-thinking-selector");
+    assert!(!has_state(
+        node(&rt.accessibility_json(), "composer-model-selector")
+            .expect("model closed by outside click"),
+        "expanded"
+    ));
     click(&mut rt, "composer-thinking-selector");
     let switched_tree = rt.accessibility_json();
     assert!(!has_state(
@@ -790,13 +796,19 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
             .is_some(),
         "recent model entry must be rendered under Recents"
     );
-    // While Model picker is open, clicking Agent closes Model and opens Agent directly (3-way exclusivity).
+    // Outside click on Agent dismisses the floating Model popover; clicking Agent again opens it.
     rt.update(|s, _| {
         if let Some(agent) = s.agent.as_mut() {
             agent.fixture_ready();
         }
     });
     rt.frame(0.0);
+    click(&mut rt, "composer-agent-selector");
+    assert!(!has_state(
+        node(&rt.accessibility_json(), "composer-model-selector")
+            .expect("model dismissed by outside click"),
+        "expanded"
+    ));
     click(&mut rt, "composer-agent-selector");
     let switched_back = rt.accessibility_json();
     assert!(!has_state(
@@ -1079,4 +1091,254 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
             }
         }
     }
+}
+
+#[test]
+fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() {
+    use crate::agent_api::Model;
+    use codenomad_client::prompt_catalogue::Named;
+    use serde_json::json;
+
+    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let mut ui = crate::agent::Ui::new(handle);
+    ui.fixture_ready();
+    ui.agents = vec![
+        Named {
+            id: "build".into(),
+            name: "Build".into(),
+            description: "Default coding agent".into(),
+            primary: true,
+        },
+        Named {
+            id: "plan".into(),
+            name: "Plan".into(),
+            description: "Planning mode".into(),
+            primary: true,
+        },
+        Named {
+            id: "explore".into(),
+            name: "Explore".into(),
+            description: "Subagent".into(),
+            primary: false,
+        },
+    ];
+    // BA24: fresh session has current_agent == None.
+    ui.current_agent = None;
+    ui.models = vec![
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic"}),
+            label: "Anthropic · Claude Opus".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "low"}),
+            label: "Anthropic · Claude Opus · low".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}),
+            label: "Anthropic · Claude Opus · high".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "gpt-5", "providerID": "openai"}),
+            label: "OpenAI · GPT-5".into(),
+            included: false,
+            limit: None,
+        },
+        Model {
+            reference: json!({"id": "gpt-5", "providerID": "openai", "variant": "high"}),
+            label: "OpenAI · GPT-5 · high".into(),
+            included: false,
+            limit: None,
+        },
+    ];
+    // BA29: session's last message used "low", while Owner::State remembers "high" for Claude Opus.
+    ui.current = Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "low"}));
+
+    let (mut rt, _cmd_rx) = chat_runtime((1280.0, 800.0));
+    rt.on_key =
+        Some(|s, event, tx| crate::strings::with_locale("en", || crate::shell::keys(s, event, tx)));
+    rt.update(|s, _| {
+        s.agent = Some(ui);
+        crate::settings::fixture_state(
+            s,
+            json!({
+                "models": {
+                    "thinkingSelections": {
+                        "anthropic/claude-opus": "high"
+                    }
+                }
+            }),
+        );
+    });
+    rt.frame(0.0);
+
+    // BA24: default primary agent ("Build") is displayed instead of "None".
+    let tree = rt.accessibility_json();
+    let agent_trigger = node(&tree, "composer-agent-selector").expect("agent trigger");
+    assert!(
+        agent_trigger["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("Build")),
+        "BA24 fresh session must display default primary agent Build: {agent_trigger}"
+    );
+
+    // BA29: thinking trigger displays the remembered per-model level ("high"), not session's "low".
+    let thinking_trigger = node(&tree, "composer-thinking-selector").expect("thinking trigger");
+    assert!(
+        thinking_trigger["name"]
+            .as_str()
+            .is_some_and(|name| name.contains("high")),
+        "BA29 thinking selector must display remembered per-model level 'high': {thinking_trigger}"
+    );
+    // BA29: crate::poll automatically synced OpenCode session model to the remembered "high" variant.
+    let mut synced_ref = None;
+    while let Ok(job) = jobs_rx.try_recv() {
+        if let crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) = job {
+            synced_ref = Some(reference);
+        }
+    }
+    assert_eq!(
+        synced_ref,
+        Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"})),
+        "BA29 must dispatch Action::Model for remembered thinking sync"
+    );
+    assert!(
+        !super::view::sync_remembered_thinking(&mut rt.state),
+        "BA29 must not re-dispatch duplicate Action::Model while already synced"
+    );
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.busy = false;
+            agent.fixture_ready();
+            agent.current =
+                Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}));
+        }
+    });
+    rt.frame(0.0);
+
+    // BA21: open model picker -> mounts floating anchored popover (NOT agent-panel),
+    // bounded width <= 400px, deduplicated base models (no flat variant rows), and does not
+    // reflow or jump the composer or its model trigger anchor.
+    let composer_before = rect(&rt, "composer");
+    let trigger_before = rect(&rt, "composer-model-selector");
+    click(&mut rt, "composer-model-selector");
+    assert_eq!(
+        rect(&rt, "composer"),
+        composer_before,
+        "BA21 opening floating model picker must not reflow or shrink composer"
+    );
+    assert_eq!(
+        rect(&rt, "composer-model-selector"),
+        trigger_before,
+        "BA21 opening floating model picker must keep trigger anchor stationary"
+    );
+    assert!(
+        rt.find("composer-model-menu").is_some(),
+        "BA21 model picker must mount as floating composer-model-menu"
+    );
+    assert!(
+        rt.find("agent-panel").is_none(),
+        "BA21 model picker must not mount inline inside agent-panel"
+    );
+    let menu_rect = rect(&rt, "composer-model-menu");
+    assert!(
+        menu_rect[2] >= 260.0 && menu_rect[2] <= 400.5,
+        "BA21 model picker width must stay bounded: {menu_rect:?}"
+    );
+    assert!(
+        rt.find(r#"model-{"id":"claude-opus","providerID":"anthropic"}"#)
+            .is_some(),
+        "BA21 base Claude Opus row must appear"
+    );
+    assert!(
+        rt.find(r#"model-{"id":"claude-opus","providerID":"anthropic","variant":"high"}"#)
+            .is_none(),
+        "BA21 thinking variants must not pollute the model list as flat rows"
+    );
+
+    // BA21: Escape closes model picker and returns focus to trigger.
+    press_key(&mut rt, Key::Escape);
+    assert!(
+        rt.find("composer-model-menu").is_none(),
+        "BA21 Escape must close composer-model-menu"
+    );
+
+    // BA21: Outside click closes model picker.
+    click(&mut rt, "composer-model-selector");
+    assert!(rt.find("composer-model-menu").is_some());
+    rt.pointer_down(100.0, 100.0);
+    rt.pointer_up(100.0, 100.0);
+    rt.frame(0.0);
+    assert!(
+        rt.find("composer-model-menu").is_none(),
+        "BA21 outside click must close composer-model-menu"
+    );
+
+    // BA21: Sending a message closes an open model picker.
+    click(&mut rt, "composer-model-selector");
+    assert!(rt.find("composer-model-menu").is_some());
+    rt.update(|s, tx| {
+        s.draft = rune::edit::TextEdit::new("hello");
+        super::send(s, tx, false);
+    });
+    rt.frame(0.0);
+    assert!(
+        rt.find("composer-model-menu").is_none(),
+        "BA21 sending a message must close composer-model-menu"
+    );
+
+    // BA21 + BA29: Choosing GPT-5 closes picker and selects GPT-5 cleanly.
+    rt.update(|s, _| {
+        s.phase = Phase::Ready;
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-model-selector");
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.busy = false;
+            agent.fixture_ready();
+        }
+    });
+    rt.frame(0.0);
+    click(&mut rt, r#"model-{"id":"gpt-5","providerID":"openai"}"#);
+    assert!(
+        rt.find("composer-model-menu").is_none(),
+        "BA21 choosing a model must close composer-model-menu"
+    );
+    let mut chosen_ref = None;
+    while let Ok(job) = jobs_rx.try_recv() {
+        if let crate::agent::Job::Act(crate::agent_api::Action::Model(reference), _) = job {
+            chosen_ref = Some(reference);
+        }
+    }
+    assert_eq!(
+        chosen_ref,
+        Some(json!({"id": "gpt-5", "providerID": "openai"})),
+        "choosing GPT-5 must dispatch Action::Model"
+    );
+
+    // BA29: Choosing a thinking variant updates persisted Owner::State thinkingSelections.
+    rt.update(|s, _| {
+        if let Some(agent) = s.agent.as_mut() {
+            agent.busy = false;
+            agent.fixture_ready();
+            agent.current =
+                Some(json!({"id": "claude-opus", "providerID": "anthropic", "variant": "high"}));
+        }
+    });
+    rt.frame(0.0);
+    click(&mut rt, "composer-thinking-selector");
+    // Variants order: 0 = Default, 1 = low, 2 = high (active). Move Up to "low" and commit.
+    press_key(&mut rt, Key::Up);
+    press_key(&mut rt, Key::Enter);
+    assert_eq!(
+        crate::settings::model_thinking_selection(&rt.state, "anthropic", "claude-opus").as_deref(),
+        Some("low"),
+        "BA29 selecting a thinking variant must update per-model thinkingSelections"
+    );
 }
