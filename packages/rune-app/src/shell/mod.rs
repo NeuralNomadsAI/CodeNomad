@@ -261,6 +261,13 @@ fn connection(s: &State) -> &'static str {
     })
 }
 
+fn dismiss_status_hint(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    event.key == rune::Key::Escape
+        && event.mods == rune::Mods::default()
+        && !tx.key_repeat()
+        && s.shell.status_hints.dismiss()
+}
+
 pub(super) fn panel_keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, Mods};
     if shortcuts::modal_open(s) || crate::git::overlay_open(s) {
@@ -381,6 +388,17 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         || worktree_dialogs::handle_key(s, event, tx)
         || tab_rename::handle_key(s, event, tx)
         || command_palette::handle_key(s, event, tx)
+    {
+        return true;
+    }
+    if dismiss_status_hint(s, event, tx) {
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.shell.touch()
+        && s.status_services.plugins.dismiss_actions(tx)
     {
         return true;
     }

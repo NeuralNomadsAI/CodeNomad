@@ -233,6 +233,7 @@ impl PluginsPanel {
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.open_overflow_key = None;
                 self.write_unconfirmed = true;
                 self.location_unconfirmed = true;
                 self.location_epoch = self.location_epoch.wrapping_add(1);
@@ -255,6 +256,7 @@ impl PluginsPanel {
         self.integrations_read = None;
         self.dirty = true;
         self.integrations_dirty = true;
+        self.open_overflow_key = None;
         self.revoke_consent();
         if let Some(backend) = &mut self.backend
             && !backend.session.is_empty()
@@ -282,6 +284,7 @@ impl PluginsPanel {
         self.add_error = None;
         self.add_info_open = false;
         self.open_info_key = None;
+        self.open_overflow_key = None;
         self.runtime_unconfirmed.clear();
         self.revoke_consent();
         if let Some(backend) = &mut self.backend {
@@ -342,12 +345,12 @@ impl PluginsPanel {
         }
     }
 
-    pub(super) fn toggle_overflow(&mut self, key: String) {
-        if self.open_overflow_key.as_deref() == Some(key.as_str()) {
-            self.open_overflow_key = None;
-        } else {
-            self.open_overflow_key = Some(key);
-        }
+    pub(in crate::shell) fn dismiss_actions(&mut self, tx: &mut rune::Tx) -> bool {
+        let Some(key) = self.open_overflow_key.take() else {
+            return false;
+        };
+        tx.return_focus(format!("plugin-actions-{key}"), tx.focus_visible());
+        true
     }
 
     pub(super) fn recognized_integration_for_control<'a>(
@@ -375,7 +378,7 @@ impl PluginsPanel {
     }
 
     pub(super) fn request_refresh(&mut self) {
-        if !self.online || self.reading() || self.write_active {
+        if !self.online || self.write_active {
             return;
         }
         self.failed = false;
@@ -443,6 +446,7 @@ impl PluginsPanel {
     pub(super) fn remove_ready(&self) -> bool {
         self.confirm_remove.as_ref().is_some_and(|confirm| {
             confirm.consent_epoch == self.consent_epoch
+                && !self.package_busy(&confirm.removal.target)
                 && self.clock - confirm.opened_at >= CONSENT_DELAY_S
                 && self.clock - confirm.opened_at <= CONSENT_EXPIRY_S
         })
@@ -832,6 +836,11 @@ impl PluginsPanel {
                         match outcome {
                             ReadOutcome::Snapshot(snap, read_gen, pkg_gens) => {
                                 let snap = *snap;
+                                if self.open_overflow_key.is_some()
+                                    && self.snapshot.as_ref() != Some(&snap)
+                                {
+                                    self.open_overflow_key = None;
+                                }
                                 let moved = self.snapshot.as_ref().is_some_and(|prev| {
                                     !plugins::location_matches(&prev.directory, &snap.directory)
                                 });
@@ -910,6 +919,7 @@ impl PluginsPanel {
                             }
                             ReadOutcome::Unsupported => {
                                 self.snapshot = None;
+                                self.open_overflow_key = None;
                                 self.unsupported = true;
                                 self.failed = false;
                                 self.write_unconfirmed = false;

@@ -2729,8 +2729,16 @@ pub fn info_tip<S: 'static>(
     open: bool,
     toggle: impl Fn(&mut S) + 'static,
 ) -> El {
+    if crate::status_panel::overlays::in_status() {
+        let paragraphs: Vec<_> = std::iter::once((label, ""))
+            .chain(help.lines().map(|line| ("", line)))
+            .collect();
+        return crate::status_panel::info_tip(label, &paragraphs, open, toggle);
+    }
     discreet_info_button(label, help, Some(open), move |s, _| toggle(s))
 }
+
+pub(crate) use icons::INFO as INFO_ICON;
 
 pub fn setting_switch<S: 'static>(
     label: &str,
