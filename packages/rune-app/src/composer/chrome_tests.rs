@@ -840,22 +840,71 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
 fn co5_resize_handle_drag_and_keyboard_adjust_composer_height() {
     let (mut rt, _rx) = chat_runtime((960.0, 720.0));
     rt.frame(0.02);
+    let container_rect = rect(&rt, "session-composer");
+    let slot_rect = rect(&rt, "composer-editor-slot");
     let handle_rect = rect(&rt, "composer-resize-handle");
+    let bar = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-resize-bar"))
+        .expect("composer-resize-bar");
     let before = rect(&rt, "composer");
     assert!(
-        handle_rect[1] + handle_rect[3] <= before[1] + 2.0,
-        "resize handle must sit above composer: handle={handle_rect:?}, composer={before:?}"
+        ((slot_rect[1] - container_rect[1]) - 1.0).abs() <= 0.5,
+        "BA90: resize handle must take zero flow height so only the 1px top hairline separates container and editor: container={container_rect:?}, slot={slot_rect:?}"
+    );
+    assert!(
+        (handle_rect[1] - (container_rect[1] - 4.0)).abs() <= 0.5
+            && (handle_rect[3] - 9.0).abs() <= 0.5,
+        "BA90: resize handle must overlay top edge (-4px, height 9px): handle={handle_rect:?}, container={container_rect:?}"
+    );
+    assert!(
+        bar.opacity <= 0.01,
+        "BA91: resize bar must stay hidden at rest: opacity={}",
+        bar.opacity
+    );
+    assert!(
+        (bar.rect[2] - handle_rect[2]).abs() <= 0.5 && (bar.rect[3] - 4.0).abs() <= 0.5,
+        "BA91: resize bar must be full-width 4px (no centered pill): bar={:?}, handle={handle_rect:?}",
+        bar.rect
+    );
+    assert_eq!(
+        bar.fill,
+        rune_theme_codenomad::kit(false).c.bg_accent,
+        "BA91: resize bar must use accent-primary"
+    );
+    let handle_children = rt
+        .elements()
+        .into_iter()
+        .filter(|el| {
+            el.path.contains("/composer-resize-handle/")
+                && el.key.as_deref() != Some("composer-resize-bar")
+        })
+        .count();
+    assert_eq!(
+        handle_children, 0,
+        "BA91: legacy centered grip/rule children must be removed from resize handle"
     );
     assert_eq!(
         help(&rt, "composer-resize-handle").as_deref(),
         Some(t("promptInput.resizeHandle.title"))
     );
 
-    // Drag upward by 90px grows the composer height.
+    // Drag upward by 90px grows the composer height and reveals the full-width 4px bar.
     let cx = handle_rect[0] + handle_rect[2] * 0.5;
     let cy = handle_rect[1] + handle_rect[3] * 0.5;
     rt.pointer_down(cx, cy);
     rt.frame(0.02);
+    let active_bar = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("composer-resize-bar"))
+        .expect("active composer-resize-bar");
+    assert!(
+        active_bar.opacity > 0.95,
+        "BA91: full-width 4px bar must be visible while resizing: opacity={}",
+        active_bar.opacity
+    );
     rt.pointer_move(cx, cy - 90.0);
     rt.frame(0.02);
     rt.pointer_up(cx, cy - 90.0);

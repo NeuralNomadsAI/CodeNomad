@@ -439,10 +439,9 @@ impl State {
         }
         let list = chrome::binary_list(items);
 
-        let mut card = col()
+        let mut body = col()
             .full_width()
             .separate(Space::Sm)
-            .child(header)
             .child(
                 chrome::disclosure(
                     t("opencodeBinarySelector.actions.chooseOther"),
@@ -459,7 +458,7 @@ impl State {
 
         if let Some(error) = prefs.opencode_binary_failed() {
             let retry_shared = shared.clone();
-            card = card.child(
+            body = body.child(
                 layout::action_row()
                     .child(chrome::palette::save_error(t(error)))
                     .child(chrome::secondary_action(
@@ -469,7 +468,7 @@ impl State {
                     )),
             );
         }
-        chrome::card(card)
+        chrome::card(chrome::framed_panel(header, body))
     }
 
     #[allow(clippy::too_many_arguments)]

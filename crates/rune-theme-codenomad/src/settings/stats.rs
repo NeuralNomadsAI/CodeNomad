@@ -32,17 +32,21 @@ pub fn refresh<S: 'static>(
 }
 
 pub fn period(label: &str, picker: El, refresh: El) -> El {
+    let mut field = col()
+        .shrink()
+        .min_w(0.0)
+        .separate(Space::Xs)
+        .child(caption(label))
+        .child(picker);
+    if super::stacked_controls() {
+        field = field.grow(1.0);
+    }
     row()
         .full_width()
         .flex_wrap()
         .items_end()
         .separate(Space::Md)
-        .child(
-            col()
-                .separate(Space::Xs)
-                .child(caption(label))
-                .child(picker),
-        )
+        .child(field)
         .child(refresh)
 }
 

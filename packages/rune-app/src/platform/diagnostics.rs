@@ -42,11 +42,37 @@ pub(crate) struct Client {
     pub browser: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_arch_label() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows" | "macos", "x86_64") => "x64",
+        ("windows" | "macos", "aarch64") => "arm64",
+        (_, arch) => arch,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local_os_display_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        return NAME.get_or_init(
+            || match codenomad_windows_install::windows_major_marketing_version() {
+                Some("11") => "Windows 11",
+                Some("10") => "Windows 10",
+                _ => os(),
+            },
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    os()
+}
+
 impl Client {
     pub fn snapshot() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         return Self {
-            os: format!("{} {PLATFORM}", os()),
+            os: format!("{} {}", local_os_display_name(), desktop_arch_label()),
             runtime: RUNTIME,
             platform: "desktop",
             context: "preferences",

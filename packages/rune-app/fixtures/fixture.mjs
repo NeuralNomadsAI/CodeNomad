@@ -63,6 +63,13 @@ const server = createServer(async (req, res) => {
     return
   }
   if (url.pathname === '/api/client-connections/pong') { res.statusCode = 204; res.end(); return }
+  if (['PUT', 'DELETE'].includes(req.method) && url.pathname.startsWith(`/workspaces/${workspace}/instance/api/experimental/session/${session}/instructions/entries/`) && /^\/workspaces\/[^/]+\/instance\/api\/experimental\/session\/[^/]+\/instructions\/entries\/[a-z0-9._-]+$/i.test(url.pathname)) {
+    if (req.method === 'PUT') {
+      let body; try { body = JSON.parse(raw) } catch { res.statusCode = 400; res.end('{}'); return }
+      if (!body || typeof body.value !== 'string' || !body.value.length) { res.statusCode = 400; res.end('{}'); return }
+    }
+    res.statusCode = 204; res.end(); return
+  }
   if (req.method === 'GET' && url.pathname === `/workspaces/${workspace}/instance/api/session/${session}`) {
     res.end(JSON.stringify({data:{id:session,location:{directory},time:{created:1}}}));return
   }

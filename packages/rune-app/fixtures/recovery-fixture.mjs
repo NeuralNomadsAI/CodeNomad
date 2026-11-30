@@ -86,6 +86,10 @@ const native=createServer(async(req,res)=>{
   }
   if(url.pathname==='/api/rpc/codenomad.missions/scheduleCarrierRead')return json({output:{owned:false}})
   if(url.pathname===`/api/session/${session}/environment`)return json({data:{}})
+  if(url.pathname.startsWith(`/api/experimental/session/${session}/instructions/entries/`)&&/^\/api\/experimental\/session\/[^/]+\/instructions\/entries\/[a-z0-9._-]+$/i.test(url.pathname)&&['PUT','DELETE'].includes(req.method)){
+    if(req.method==='PUT'){let body;try{body=JSON.parse(raw)}catch{res.statusCode=400;return json({error:'Invalid JSON body'})};if(!body||typeof body.value!=='string'||!body.value.length){res.statusCode=400;return json({error:'Invalid instruction value'})}}
+    res.statusCode=204;res.end();return
+  }
   if(url.pathname===`/api/session/${session}/prompt`){
     assert.equal(req.method,'POST');assert.equal(JSON.parse(raw).text,'Recovery synthetic prompt')
     stats.prompts++;busy=Date.now();store.append('user',JSON.parse(raw).text)

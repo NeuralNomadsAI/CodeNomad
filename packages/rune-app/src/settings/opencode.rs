@@ -522,13 +522,14 @@ pub(super) fn view<S: 'static>(
                 .role("status"),
         );
     }
-    card = card.child(layout::action_row().children(primary_actions).child(
-        chrome::secondary_action(
-            t("settings.opencode.setup.check"),
-            pending || !prefs.can_retry(),
-            check,
-        ),
-    ));
+    if !primary_actions.is_empty() {
+        card = card.child(layout::action_row().children(primary_actions));
+    }
+    card = card.child(layout::action_row().child(chrome::secondary_action(
+        t("settings.opencode.setup.check"),
+        pending || !prefs.can_retry(),
+        check,
+    )));
     if let Some(snapshot) = &status.value {
         let mut detail_rows = vec![version(
             "settings.opencode.setup.minimum",
@@ -685,7 +686,7 @@ pub(super) fn view<S: 'static>(
 }
 
 fn version(label: &str, value: Option<&str>) -> El {
-    chrome::info_row(t(label), value.unwrap_or("—"), value.is_none())
+    chrome::info_row_plain(t(label), value.unwrap_or("—"), value.is_none())
 }
 
 pub(super) fn executable_view<S: 'static>(

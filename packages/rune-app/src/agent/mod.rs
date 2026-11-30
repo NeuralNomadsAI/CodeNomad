@@ -469,7 +469,11 @@ pub struct Ui {
     agents_directory: Option<String>,
     providers_directory: Option<String>,
     pub provider_names: std::collections::BTreeMap<String, String>,
-    agents_eager_key: Option<(String, u64)>,
+    agents_eager_scope: Option<(String, u64)>,
+    agents_eager_done: bool,
+    agents_eager_attempts: u8,
+    agents_eager_failed: bool,
+    agents_eager_retry_at: Option<f64>,
     permissions_lane: RequestLane,
     forms_lane: RequestLane,
     pending_deferred_submission: Option<Box<PendingDeferredSubmission>>,
@@ -1188,7 +1192,11 @@ impl Ui {
             agents_directory: None,
             providers_directory: None,
             provider_names: std::collections::BTreeMap::new(),
-            agents_eager_key: None,
+            agents_eager_scope: None,
+            agents_eager_done: false,
+            agents_eager_attempts: 0,
+            agents_eager_failed: false,
+            agents_eager_retry_at: None,
             permissions_lane: RequestLane::default(),
             forms_lane: RequestLane::default(),
             pending_deferred_submission: None,
@@ -1281,7 +1289,10 @@ impl Ui {
             self.catalog_reading = true;
         }
     }
-    pub(crate) fn request_agents_once(&mut self) {
+    pub(crate) fn request_agents_once(&mut self, now: f64, tx: &mut rune::Tx) {
+        const MAX_EAGER_AGENT_ATTEMPTS: u8 = 3;
+        const EAGER_RETRY_DELAY_SECS: f64 = 1.5;
+
         if self.scope_missing || !self.online || self.agents_reading {
             return;
         }
@@ -1289,22 +1300,48 @@ impl Ui {
             return;
         };
         let key = (directory, self.catalog_generation);
-        if self.agents_eager_key.as_ref() == Some(&key) {
+        if self.agents_eager_scope.as_ref() != Some(&key) {
+            self.agents_eager_scope = Some(key);
+            self.agents_eager_done = false;
+            self.agents_eager_attempts = 0;
+            self.agents_eager_failed = false;
+            self.agents_eager_retry_at = None;
+        }
+        if self.agents_eager_done || self.agents_eager_attempts >= MAX_EAGER_AGENT_ATTEMPTS {
             return;
         }
-        self.agents_eager_key = Some(key);
-        self.request_agents();
+        if self.agents_eager_failed {
+            let retry_at = *self
+                .agents_eager_retry_at
+                .get_or_insert(now + EAGER_RETRY_DELAY_SECS);
+            if now < retry_at {
+                tx.wake_after(std::time::Duration::from_secs_f64(
+                    (retry_at - now).max(0.05),
+                ));
+                return;
+            }
+            self.agents_eager_failed = false;
+            self.agents_eager_retry_at = None;
+        }
+        if self.try_request_agents() {
+            self.agents_eager_done = true;
+            self.agents_eager_attempts = self.agents_eager_attempts.saturating_add(1);
+        }
     }
 
     pub fn request_agents(&mut self) {
+        let _ = self.try_request_agents();
+    }
+
+    fn try_request_agents(&mut self) -> bool {
         if self.scope_missing || !self.online || self.agents_reading {
-            return;
+            return false;
         }
         let Some(directory) = self.catalog_directory.clone() else {
-            return;
+            return false;
         };
         if self.agents_directory.as_deref() == Some(directory.as_str()) && !self.agents.is_empty() {
-            return;
+            return false;
         }
         if self
             .handle
@@ -1313,7 +1350,9 @@ impl Ui {
             .is_ok()
         {
             self.agents_reading = true;
+            return true;
         }
+        false
     }
     pub fn request_providers(&mut self) {
         if self.scope_missing || !self.online || self.providers_reading {
@@ -1817,10 +1856,19 @@ impl Ui {
                     if !self.scope_missing
                         && generation == self.catalog_generation
                         && self.catalog_directory.as_deref() == Some(directory.as_str())
-                        && let Some(agents) = agents
                     {
-                        self.agents = agents;
-                        self.agents_directory = Some(directory);
+                        if let Some(agents) = agents {
+                            self.agents = agents;
+                            self.agents_directory = Some(directory);
+                            self.agents_eager_done = true;
+                            self.agents_eager_failed = false;
+                            self.agents_eager_retry_at = None;
+                        } else {
+                            // Transient read failure: reopen eager fetch for bounded deferred retry.
+                            self.agents_eager_done = false;
+                            self.agents_eager_failed = true;
+                            self.agents_eager_retry_at = None;
+                        }
                     }
                 }
                 Result::ProviderNames(names, directory, _generation) => {

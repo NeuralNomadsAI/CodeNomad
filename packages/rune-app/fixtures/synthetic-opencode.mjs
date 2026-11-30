@@ -102,6 +102,14 @@ export async function syntheticOpenCode({project,password,requests}) {
         if(url.pathname.endsWith('windowUserFilesV1')&&window.status==='window')window.userFiles='reference-v1'
         return json({output:window})
       }
+      const instructionMatch=url.pathname.match(/^\/api\/experimental\/session\/([^/]+)\/instructions\/entries\/([a-z0-9._-]+)$/i)
+      if(instructionMatch&&['PUT','DELETE'].includes(req.method)&&records.has(instructionMatch[1])){
+        if(req.method==='PUT'){
+          let body;try{body=parseObject(raw)}catch{return json({error:'Invalid JSON body'},400)}
+          if(typeof body.value!=='string'||!body.value.length)return json({error:'Invalid instruction value'},400)
+        }
+        return empty()
+      }
       const match=url.pathname.match(/^\/api\/session\/([^/]+)(?:\/(.*))?$/)
       const record=match&&records.get(match[1]),store=match&&stores.get(match[1])
       if(record){

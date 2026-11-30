@@ -596,7 +596,12 @@ pub(super) fn view(
         })
         .collect();
     let mut layers = Vec::new();
-    let body = chrome::with_stacked(chrome::is_stacked(width), || match panel.section {
+    let stacked = if panel.section == Section::SideCars {
+        chrome::is_legacy_stacked(width)
+    } else {
+        chrome::is_stacked(width)
+    };
+    let body = chrome::with_stacked(stacked, || match panel.section {
         Section::General => {
             let system_dark = cx.system_dark();
             let workbench_width = cx
@@ -727,11 +732,13 @@ pub(super) fn view(
             let panel = &mut s.settings.web;
             (panel.shown && panel.section == Section::Stats).then_some(&mut panel.stats)
         }),
-        Section::SideCars => panel
-            .sidecars
-            .view(&s.settings.shared, local, |s: &mut State| {
-                &mut s.settings.web.sidecars
-            }),
+        Section::SideCars => chrome::with_legacy_scale(|| {
+            panel
+                .sidecars
+                .view(&s.settings.shared, local, |s: &mut State| {
+                    &mut s.settings.web.sidecars
+                })
+        }),
         Section::Missions => panel.missions.view(
             &s.settings.shared,
             panel.shown && panel.section == Section::Missions,

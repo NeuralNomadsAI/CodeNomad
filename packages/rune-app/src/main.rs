@@ -392,15 +392,14 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= workspace::poll(s, now, tx);
     let transcript_revision = s.revision;
     changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
-    if s.phase == Phase::Ready
+    if matches!(s.phase, Phase::Ready | Phase::Streaming)
         && let Some(agent) = s.agent.as_mut()
         && agent.known
         && agent.online
         && agent.current_agent.is_none()
         && agent.agents.is_empty()
-        && !agent.models.is_empty()
     {
-        agent.request_agents_once();
+        agent.request_agents_once(now, tx);
     }
     changed |= composer::view::sync_remembered_thinking(s);
     if s.revision != transcript_revision {

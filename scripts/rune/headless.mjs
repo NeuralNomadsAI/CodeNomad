@@ -48,12 +48,24 @@ async function run(theme, at, name) {
   await writeFile(path.join(out, `${name}-${theme}.log`), log)
   const data = JSON.parse(await readFile(tree, 'utf8'))
   assert.equal(data.dark_system, theme === 'dark', 'Rune must receive the requested appearance')
-  assert(Array.isArray(data.elements) && data.elements.length > 0 && data.elements.length < 1200,
+  // Virtualized ceiling grounded in measured synthetic captures (reading=1189, edited=1212
+  // with <=36 mounted rows and <=192 mounted timeline markers), plus a separate cap on chrome
+  // elements outside the virtualized history rows and timeline rail.
+  assert(Array.isArray(data.elements) && data.elements.length > 0 && data.elements.length < 1350,
     'Synthetic scene must keep the mounted element tree bounded')
   const mountedRows = data.elements.filter(element => /^synthetic-\d+$/.test(element.key ?? '')).length
   const mountedMarkers = data.elements.filter(element => /^synthetic-\d+:/.test(element.key ?? '')).length
+  const rowsRoot = data.elements.find(element => element.key === 'rows')?.path
+  const timelineRoot = data.elements.find(element => element.key === 'timeline')?.path
+  assert(rowsRoot, 'Synthetic scene must expose the virtualized history rows root')
+  assert(timelineRoot, 'Synthetic scene must expose the virtualized timeline rail root')
+  const nonVirtualized = data.elements.filter(element =>
+    !element.path?.startsWith(`${rowsRoot}/`)
+    && element.path !== timelineRoot
+    && !element.path?.startsWith(`${timelineRoot}/`)).length
   assert(mountedRows > 0 && mountedRows < 80, 'Synthetic scene must virtualize mounted transcript rows')
   assert(mountedMarkers <= 192, 'Synthetic scene must virtualize mounted timeline markers')
+  assert(nonVirtualized < 250, `Synthetic scene chrome must stay bounded (got ${nonVirtualized})`)
   const historyRect = data.elements.find(element => element.key === 'history')?.rect
   assert(historyRect?.length === 4, 'History viewport must expose its actual clipping rectangle')
   const finalRect = data.elements.find(element => element.key === 'body-synthetic-9999')?.rect

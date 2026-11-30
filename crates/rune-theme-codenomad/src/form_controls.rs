@@ -752,12 +752,19 @@ fn form_text_field_inner<S: 'static>(
             composite_srgb(raw_fill, base)
         };
     let mut fill_bgs = effective_backgrounds(fill, base);
+    // BA22: prefer Solid `var(--border-base)` / `var(--border-strong)`, stepping to a discrete
+    // muted-gray blend before brighter fallbacks so borders stay subtle yet >= 3:1 across themes.
     let border_candidates = [
         "border-base",
         "border-strong",
+        "text-muted",
         "text-secondary",
         "text-primary",
     ];
+    let subtle_gray = composite_srgb(
+        t.color("text-muted").alpha(0.58),
+        composite_linear(t.color("border-base"), base),
+    );
     let border = if disabled {
         let disabled_candidates = [
             "border-muted",
@@ -793,6 +800,15 @@ fn form_text_field_inner<S: 'static>(
         }
     } else if worst_contrast(fill, &[base]) >= 3.0 {
         t.color("border-base")
+    } else if let Some(color) = try_contrasting_color(
+        t,
+        &["border-base", "border-strong"],
+        &[base, fill_bgs[0], fill_bgs[1]],
+        3.0,
+    ) {
+        color
+    } else if worst_contrast(subtle_gray, &[base, fill_bgs[0], fill_bgs[1]]) >= 3.0 {
+        subtle_gray
     } else if let Some(color) = try_contrasting_color(
         t,
         &border_candidates,
@@ -1185,6 +1201,111 @@ pub fn form_actions_row(cancel: El, submit: El) -> El {
         .border_layout()
         .child(cancel)
         .child(submit)
+}
+
+/// Primary submit action button for interruption forms (`BA22`), matching Solid
+/// `.selector-button.selector-button-primary` (`--accent-primary` fill, `--text-on-accent` ink)
+/// while preserving WCAG 4.5:1 label contrast across all palettes.
+pub fn primary_button<S: 'static>(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let base = composite_linear(t.color("surface-overlay"), Color::BLACK);
+    let accent_primary = t.color("accent-primary");
+    let accent_hover = t.color("accent-hover");
+    let primary_bgs = effective_backgrounds(accent_primary, base);
+    let hover_bgs = effective_backgrounds(accent_hover, base);
+    let (fill, ink) = if let Some(on_accent) =
+        try_contrasting_color(t, &["text-on-accent"], &primary_bgs, 4.5)
+    {
+        (accent_primary, on_accent)
+    } else if let Some(on_accent) = try_contrasting_color(t, &["text-on-accent"], &hover_bgs, 4.5) {
+        (accent_hover, on_accent)
+    } else {
+        (
+            accent_primary,
+            contrasting_color(
+                t,
+                &["text-on-accent", "text-primary", "surface-field"],
+                &primary_bgs,
+                4.5,
+            ),
+        )
+    };
+    let fill_bgs = effective_backgrounds(fill, base);
+    let hover_fill = if fill != accent_hover && worst_contrast(ink, &hover_bgs) >= 4.5 {
+        accent_hover
+    } else if fill != accent_primary && worst_contrast(ink, &primary_bgs) >= 4.5 {
+        accent_primary
+    } else {
+        fill
+    };
+    let focus_color = contrasting_color(
+        t,
+        &[
+            "focus-ring-color",
+            "accent-primary",
+            "text-primary",
+            "text-secondary",
+        ],
+        &[base, fill_bgs[0], fill_bgs[1]],
+        3.0,
+    );
+    let action = std::rc::Rc::new(on_press);
+    let click = action.clone();
+    let mut btn = el()
+        .key(key.to_string())
+        .role("button")
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .min_h(t.length(crate::Length::Control).px())
+        .px(t.space(Space::Md).px())
+        .center()
+        .fill(fill)
+        .border(1.0, fill)
+        .motion(rune::Spring::NONE)
+        .child(
+            text(label)
+                .key("label")
+                .text_role(TextRole::UiSmall)
+                .color(ink)
+                .nowrap()
+                .a11y_hidden(),
+        );
+    if disabled {
+        btn = btn.opacity(0.55);
+    } else {
+        btn = btn
+            .cursor(rune::Cursor::Pointer)
+            .hover(hover_fill)
+            .on_press(move |s: &mut S| click(s))
+            .on_key(move |s: &mut S, event, tx| {
+                if event.mods != rune::Mods::default() {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Enter => {
+                        if !tx.key_repeat() {
+                            action(s);
+                        }
+                        true
+                    }
+                    rune::Key::Text(ref ch) if ch == " " => {
+                        if !tx.key_repeat() {
+                            action(s);
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            });
+    }
+    btn.focus_ring(2.0, 2.0, focus_color)
 }
 
 pub fn radio_group(

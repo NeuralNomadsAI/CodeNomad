@@ -2,7 +2,7 @@ use crate::{
     State,
     agent_api::{Form, FormOwner},
     agent_forms,
-    components::{button, primary_button},
+    components::button,
     strings::{locale, t},
 };
 use rune::{El, col};
@@ -935,7 +935,7 @@ fn actions_with_eval(s: &State, form: &Form, can_answer: bool) -> El {
                 }
             }),
         ),
-        primary_button(
+        form_controls::primary_button(
             "answer-question",
             submit_label,
             a.forms_locked() || !can_answer,

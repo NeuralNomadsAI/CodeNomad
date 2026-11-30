@@ -1112,8 +1112,9 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
         "transport_lost must render the Retry button in Chat: {offline_tree}"
     );
 
-    // Preset grid uses a 2-column layout matching Solid (b0 and b1 on row 1, b2 below b0),
-    // and stays 2-column at narrow desktop widths (760px window).
+    // BA79: preset grid places all preset tiles on a single row at wide desktop widths (>= 672 px
+    // container, matching Solid `@container chat-settings (min-width: 42rem)`), and wraps into 2
+    // columns at narrow desktop widths (760 px window -> < 672 px container).
     let preset_rect = |rt: &rune::Runtime<Window>, key: &str| {
         rt.elements()
             .iter()
@@ -1124,13 +1125,12 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
     let b0_wide = preset_rect(&rt, "transcript-preset-0");
     let b1_wide = preset_rect(&rt, "transcript-preset-1");
     let b2_wide = preset_rect(&rt, "transcript-preset-2");
+    let b3_wide = preset_rect(&rt, "transcript-preset-3");
     assert!(
-        (b0_wide[1] - b1_wide[1]).abs() < 1.0,
-        "2-column Chat preset grid must place presets 0 and 1 on the first row: {b0_wide:?} vs {b1_wide:?}"
-    );
-    assert!(
-        b2_wide[1] > b0_wide[1] + b0_wide[3] * 0.5,
-        "2-column Chat preset grid must wrap preset 2 onto the second row: {b0_wide:?} vs {b2_wide:?}"
+        (b0_wide[1] - b1_wide[1]).abs() < 1.0
+            && (b0_wide[1] - b2_wide[1]).abs() < 1.0
+            && (b0_wide[1] - b3_wide[1]).abs() < 1.0,
+        "BA79: wide Chat preset grid must place all presets on one row: b0={b0_wide:?} b1={b1_wide:?} b2={b2_wide:?} b3={b3_wide:?}"
     );
     rt.set_viewport((760.0, 560.0), 1.0);
     for _ in 0..3 {
@@ -1142,6 +1142,99 @@ fn conversation_preferences_render_presets_headers_and_all_21_rows_in_solid_orde
         b2_narrow[1] > b0_narrow[1] + b0_narrow[3] * 0.5,
         "narrow Chat container (<672px) must keep presets in a 2-column grid: {b0_narrow:?} vs {b2_narrow:?}"
     );
+}
+
+#[test]
+fn ba87_visiting_chat_settings_never_mutates_filters_and_reflects_hidden_thinking() {
+    fn find_key<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+        if node["key"] == key {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| find_key(child, key))
+    }
+
+    let state = Window {
+        section: Section::General,
+        ..Window::default()
+    };
+    {
+        let mut prefs = state.shared.borrow_mut();
+        prefs.fixture();
+        prefs.fixture_locale("en");
+        prefs.fixture_transcript(serde_json::json!({
+            "showThinkingBlocks": false,
+            "thinkingBlocksExpansion": "expanded",
+            "toolCallExpansionDefaults": {
+                "preset": "custom",
+                "thinking": "expanded",
+                "tools": { "bash": "expanded", "read": "collapsed" }
+            },
+            "diagnosticsExpansion": "expanded",
+            "toolInputsVisibility": "collapsed",
+            "showUsageMetrics": false,
+            "systemMessagesVisibility": "hidden",
+            "toolGroupVisibility": "collapsed"
+        }));
+    }
+    let rev_before = state.shared.borrow().revision;
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    crate::strings::with_locale("en", || {
+        rt.frame(0.0);
+        // Visit Chat via the navigation sidebar (simulating pointer/accessibility selection).
+        let (cx, cy) = rt
+            .find("settings-conversation")
+            .expect("settings-conversation nav entry");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        for _ in 0..3 {
+            rt.frame(0.02);
+        }
+    });
+    assert_eq!(rt.state.section, Section::Conversation);
+    let prefs = rt.state.shared.borrow();
+    assert_eq!(
+        prefs.revision, rev_before,
+        "BA87: simply visiting Settings > Chat must never mutate transcript preferences"
+    );
+    assert_eq!(
+        prefs.transcript_mode(super::super::TranscriptRow::Thinking, false),
+        "hidden",
+        "BA87: open thread Thinking filter must remain hidden after visiting Chat"
+    );
+    assert_eq!(
+        prefs.transcript_preset_display(),
+        "custom",
+        "BA87: active preset must stay Custom when visiting Chat"
+    );
+    drop(prefs);
+
+    let tree = rt.accessibility_json();
+    let thinking = find_key(&tree, "transcript-showThinkingBlocks-trigger")
+        .expect("Thinking combobox in Settings > Chat");
+    assert_eq!(
+        thinking["value"].as_str(),
+        Some("Hidden"),
+        "BA87: Settings > Chat must display Thinking as Hidden (not Expanded): {thinking}"
+    );
+    // All 5 tiles including Custom must sit on a single row at wide desktop width (BA79).
+    let preset_y = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect[1]
+    };
+    let y0 = preset_y("transcript-preset-0");
+    for idx in 1..5 {
+        let yi = preset_y(&format!("transcript-preset-{idx}"));
+        assert!(
+            (yi - y0).abs() < 1.0,
+            "BA79: 5-tile preset row must keep tile {idx} on row 1 (y0={y0}, y{idx}={yi})"
+        );
+    }
 }
 
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -1216,5 +1309,225 @@ fn closed_gallery_channel_and_unverified_config_files_surface_error_alert() {
     assert!(
         cfg_tree.contains("\"role\":\"alert\"") && cfg_tree.contains(expected_error),
         "unverified backend in ConfigFiles must not mask connect_error behind loading: {cfg_tree}"
+    );
+}
+
+#[test]
+fn ba84_sidecars_preserves_legacy_scale_and_ba78_narrow_pane_never_overflows() {
+    // BA84: SideCars at WINDOW_MIN (760x560) keeps its untouched 34px submit button,
+    // 44px section heading, and horizontal (unstacked) Name/Port form rows.
+    let mut state = Window::default();
+    state.section = Section::SideCars;
+    {
+        let mut prefs = state.shared.borrow_mut();
+        prefs.fixture_locale("en");
+    }
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_MIN, Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.02);
+    let elements = rt.elements();
+    let submit = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("sidecars-form-submit"))
+        .expect("sidecars-form-submit");
+    assert!(
+        submit.rect[3] >= 33.5,
+        "BA84: SideCars primary submit button must keep 34px legacy height: {:?}",
+        submit.rect
+    );
+    let name_field = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("sidecars-form-name"))
+        .expect("sidecars-form-name");
+    assert!(
+        name_field.rect[0] > 320.0,
+        "BA84: SideCars Name field must remain horizontal (not stacked) at 760px: {:?}",
+        name_field.rect
+    );
+    assert!(
+        !chrome::is_legacy_stacked(chrome::WINDOW_MIN.0),
+        "BA84: legacy stacking threshold must remain <= 640px"
+    );
+
+    // BA78: 650px desktop window (390px pane beside 260px sidebar) stacks controls and bounds
+    // account_picker_row + 3 icon buttons strictly inside the 390px pane.
+    assert!(
+        chrome::is_stacked(650.0),
+        "BA78: 650px window with 260px sidebar must stack controls"
+    );
+    assert!(
+        !chrome::is_stacked(1100.0),
+        "BA78: 1100px desktop window stays horizontal"
+    );
+    let mut narrow_rt = Runtime::new(
+        (),
+        |_, cx| {
+            rune_theme_codenomad::layout::render(cx, |_| {
+                chrome::with_stacked(chrome::is_stacked(650.0), || {
+                    let mut layers = Vec::new();
+                    let picker = chrome::build_stacked_picker(
+                        chrome::picker("acct", "Active account", &["long-account@example.test"])
+                            .current(Some("long-account@example.test")),
+                        &mut layers,
+                    );
+                    let actions = [
+                        chrome::tool_icon_button("plus", "Add", false, |_: &mut (), _| {})
+                            .key("acct-add"),
+                        chrome::tool_icon_button("pencil", "Rename", false, |_: &mut (), _| {})
+                            .key("acct-rename"),
+                        chrome::tool_icon_button("trash", "Remove", false, |_: &mut (), _| {})
+                            .key("acct-remove"),
+                    ];
+                    rune::col().full_width().child(chrome::account_picker_row(
+                        "Active account",
+                        picker,
+                        actions,
+                    ))
+                })
+            })
+        },
+        (360.0, 200.0),
+        Env::new(true, 1.0),
+    );
+    narrow_rt.frame(0.0);
+    for key in ["acct-trigger", "acct-add", "acct-rename", "acct-remove"] {
+        let rect = narrow_rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect;
+        assert!(
+            rect[0] + rect[2] <= 360.5,
+            "BA78: {key} must stay within 360px pane without horizontal overflow: {rect:?}"
+        );
+    }
+}
+
+#[test]
+fn ba87_rapid_everything_then_custom_preserves_active_hidden_thinking() {
+    let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let mut prefs = Preferences::default();
+    prefs.backend = Some(backend.clone());
+    prefs.fixture();
+    prefs.fixture_transcript(serde_json::json!({
+        "showThinkingBlocks": false,
+        "thinkingBlocksExpansion": "expanded",
+        "toolCallExpansionDefaults": {
+            "preset": "custom",
+            "thinking": "expanded",
+            "tools": { "bash": "expanded", "read": "collapsed" }
+        },
+        "transcriptCustomPreset": {
+            "showThinkingBlocks": true,
+            "thinkingBlocksExpansion": "expanded",
+            "toolCallExpansionDefaults": {
+                "preset": "custom",
+                "thinking": "expanded",
+                "tools": { "bash": "expanded", "read": "collapsed" }
+            }
+        }
+    }));
+    let rev_before = prefs.revision;
+    // Rapidly clicking Everything then Custom coalesces Everything out of the unsent queue:
+    // the active custom profile stays unchanged (Thinking remains Hidden, not stale Expanded).
+    prefs.set_transcript(None, "everything");
+    prefs.set_transcript(None, "custom");
+    assert!(
+        prefs.revision > rev_before,
+        "BA87 test must actually stage transcript batches into the pending queue"
+    );
+    assert_eq!(
+        prefs.transcript_mode(super::super::TranscriptRow::Thinking, true),
+        "hidden",
+        "BA87: rapid Everything -> Custom must keep active custom Thinking hidden instead of reading stale transcriptCustomPreset"
+    );
+
+    // Conversely, when a row edit restores a named preset ("everything"), a subsequent queued
+    // "custom" click restores the saved transcriptCustomPreset snapshot (matching patch_for).
+    let mut prefs2 = Preferences::default();
+    prefs2.backend = Some(backend.clone());
+    prefs2.fixture();
+    prefs2.fixture_transcript(serde_json::json!({
+        "showThinkingBlocks": true,
+        "thinkingBlocksExpansion": "expanded",
+        "toolCallExpansionDefaults": {
+            "preset": "everything",
+            "thinking": "expanded",
+            "tools": {
+                "bash": "expanded",
+                "read": "expanded",
+                "edit": "expanded",
+                "write": "expanded",
+                "glob": "expanded",
+                "grep": "expanded",
+                "webfetch": "expanded",
+                "task": "expanded",
+                "question": "expanded",
+                "todowrite": "expanded",
+                "other": "expanded"
+            }
+        },
+        "toolOutputExpansion": "expanded",
+        "diagnosticsExpansion": "collapsed",
+        "systemMessagesVisibility": "expanded",
+        "toolGroupVisibility": "expanded",
+        "toolInputsVisibility": "expanded",
+        "showUsageMetrics": true,
+        "usageMetricsExpansion": "expanded",
+        "transcriptCustomPreset": {
+            "showThinkingBlocks": false,
+            "thinkingBlocksExpansion": "collapsed",
+            "toolCallExpansionDefaults": {
+                "preset": "custom",
+                "thinking": "collapsed",
+                "tools": { "bash": "collapsed", "read": "collapsed" }
+            }
+        }
+    }));
+    let rev2_before = prefs2.revision;
+    prefs2.set_transcript(Some(super::super::TranscriptRow::Diagnostics), "expanded");
+    prefs2.set_transcript(None, "custom");
+    assert!(
+        prefs2.revision > rev2_before,
+        "BA87 test must stage row edit and custom preset into the pending queue"
+    );
+    assert_eq!(
+        prefs2.transcript_mode(super::super::TranscriptRow::Thinking, true),
+        "hidden",
+        "BA87: restoring Everything via row edit then selecting Custom must preview saved transcriptCustomPreset"
+    );
+
+    // Grouped row edits staged onto a named preset ("balanced") without an explicit `tools` table
+    // must materialize unedited tool defaults locally instead of falling back to `expanded`.
+    let mut prefs3 = Preferences::default();
+    prefs3.backend = Some(backend);
+    prefs3.fixture();
+    prefs3.fixture_transcript(serde_json::json!({
+        "showThinkingBlocks": false,
+        "toolCallExpansionDefaults": {
+            "preset": "balanced"
+        },
+        "toolOutputExpansion": "expanded"
+    }));
+    let rev3_before = prefs3.revision;
+    prefs3.set_transcript(Some(super::super::TranscriptRow::Thinking), "expanded");
+    prefs3.set_transcript(Some(super::super::TranscriptRow::Tool("bash")), "collapsed");
+    assert!(
+        prefs3.revision > rev3_before,
+        "BA87 test must stage grouped row edits into the pending queue"
+    );
+    assert_eq!(
+        prefs3.transcript_mode(super::super::TranscriptRow::Thinking, true),
+        "expanded"
+    );
+    assert_eq!(
+        prefs3.transcript_mode(super::super::TranscriptRow::Tool("bash"), true),
+        "collapsed"
+    );
+    assert_eq!(
+        prefs3.transcript_mode(super::super::TranscriptRow::Tool("read"), true),
+        "collapsed",
+        "BA87: grouped row edits from balanced without explicit tools must preserve implicit read=collapsed default"
     );
 }
