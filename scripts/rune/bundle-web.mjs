@@ -14,7 +14,7 @@ import {pairShell, shell, themeCss} from './web-shell.mjs'
 import {runeSource} from './source.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const {values} = parseArgs({options: {wasm: {type: 'string'}, bindgen: {type: 'string'}, out: {type: 'string', default: 'target/rune-web'}, 'test-support': {type:'boolean',default:false}}})
+const {values} = parseArgs({options: {wasm: {type: 'string'}, bindgen: {type: 'string'}, out: {type: 'string', default: 'target/rune-web'}, 'brotli-only-wasm': {type: 'boolean'}, 'test-support': {type:'boolean',default:false}}})
 const target = process.env.CARGO_TARGET_DIR
 assert(target && path.isAbsolute(target), 'Set CARGO_TARGET_DIR to the absolute existing Cargo cache')
 const within = (base, file) => {const relative = path.relative(base, file); return relative !== '' && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)}
@@ -29,6 +29,7 @@ const versions = lock.split('[[package]]').filter(block => /^\s*name = "wasm-bin
 assert.equal(versions.length, 1, 'Expected one wasm-bindgen version in Cargo.lock')
 const version = versions[0]
 const bindgen = values.bindgen ?? process.env.RUNE_WASM_BINDGEN ?? 'wasm-bindgen'
+const wasmBrotliQuality = values['brotli-only-wasm'] ? 7 : undefined
 async function run(binary, args) {
   return await new Promise((resolve, reject) => {
     const child = spawn(binary, args, {cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
@@ -101,10 +102,11 @@ try {
   for (const relative of await files(staging)) {
     const file = path.join(staging, relative)
     const logical = relative.replaceAll(path.sep, '/')
+    const packed = values['brotli-only-wasm'] && logical === 'app_bg.wasm'
     const [raw, gzip, brotli] = await Promise.all([
       stat(file).then(info => info.size),
       compressedSize(file, createGzip({level: 9})),
-      compressBuffer(file, createBrotliCompress({params: {[constants.BROTLI_PARAM_QUALITY]: 5}})),
+      compressBuffer(file, createBrotliCompress({params: {[constants.BROTLI_PARAM_QUALITY]: packed ? wasmBrotliQuality : 5}})),
     ])
     if (brotli.length < raw) {
       await writeFile(`${file}.br`, brotli)
@@ -117,11 +119,19 @@ try {
       })
     }
     entries.push({file: logical, sha256: await hash(file), raw, gzip, brotli: brotli.length})
+    if (packed) {
+      assert(brotli.length < raw, 'Expected a smaller Brotli WASM')
+      await rm(file)
+    }
   }
-  const manifest = {generator: 'scripts/rune/bundle-web.mjs', testSupport:values['test-support'], wasmBindgen: version, tools: {node: process.versions.node, zlib: process.versions.zlib, brotli: process.versions.brotli}, inputWasm: {sha256: await hash(values.wasm), bytes: (await stat(values.wasm)).size}, cargoLockSha256: await hash(path.join(root, 'Cargo.lock')), themeSha256: await hash(themeFile), locales: index.locales, compression: {gzipLevel: 9, brotliQuality: 5}, files: entries, compressed,
+  const manifest = {generator: 'scripts/rune/bundle-web.mjs', testSupport:values['test-support'], wasmStorage: values['brotli-only-wasm'] ? 'brotli' : undefined, wasmBindgen: version, tools: {node: process.versions.node, zlib: process.versions.zlib, brotli: process.versions.brotli}, inputWasm: {sha256: await hash(values.wasm), bytes: (await stat(values.wasm)).size}, cargoLockSha256: await hash(path.join(root, 'Cargo.lock')), themeSha256: await hash(themeFile), locales: index.locales, compression: {gzipLevel: 9, brotliQuality: 5, wasmBrotliQuality}, files: entries, compressed,
     totals: Object.fromEntries(['raw', 'gzip', 'brotli'].map(key => [key, entries.reduce((sum, entry) => sum + entry[key], 0)])),
     compressedTotals: {brotli: compressed.reduce((sum, entry) => sum + entry.bytes, 0)}}
-  await writeFile(path.join(staging, 'bundle-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
+  const manifestJson = JSON.stringify(manifest, null, 2) + '\n'
+  if (values['brotli-only-wasm']) {
+    assert(Buffer.byteLength(manifestJson) <= 64 * 1024, 'Packed WASM manifest exceeds the server’s read limit')
+  }
+  await writeFile(path.join(staging, 'bundle-manifest.json'), manifestJson)
   let existing = false
   try {await access(out); existing = true} catch (error) {if (error.code !== 'ENOENT') throw error}
   if (existing) {
