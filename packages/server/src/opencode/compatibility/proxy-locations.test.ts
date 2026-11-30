@@ -51,7 +51,17 @@ test("cursor parsing preserves native scope while rejecting obsolete and foreign
   const cursor = Buffer.from(JSON.stringify(value)).toString("base64url")
   assert.deepEqual(decodeSessionListScope(cursor), { directory: "/repo" })
   const withFields = (fields: object) => Buffer.from(JSON.stringify({ ...value, ...fields })).toString("base64url")
-  for (const fields of [{ workspace: "one" }, { workspaceID: "one" }, { workspace: null }, { project: "other" }, { project: "global", subpath: "src" }, { directory: undefined }]) {
+  for (const fields of [
+    { workspace: "one" },
+    { workspaceID: "one" },
+    { workspace: null },
+    { project: "other" },
+    { project: "global", subpath: "src" },
+    { directory: "/repo " },
+    { directory: " /repo" },
+    { project: "global", directory: "/repo " },
+    { directory: undefined },
+  ]) {
     assert.equal(decodeSessionListScope(withFields(fields)), null)
   }
   assert.deepEqual(decodeSessionListScope(withFields({ project: "global" })), { directory: "/repo" })
