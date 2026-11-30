@@ -22818,7 +22818,7 @@
     "packages/ui/tests/test-support/production-ast.ts": "c6687106611b430614d150ff21f962b0b8b5a68acfa4f981ef288238c6983e8d",
     "packages/ui/tsconfig.json": "38937bebaac57bdcbb1c1208a81bbcfb3e822df89e088b9d17092862dc910c7d",
     "scripts/rune/component-inventory-ast.mjs": "6f02aacf3502eb10a7e5118be3d50051df793df720451d134fc1479afc71148c",
-    "scripts/rune/component-inventory.mjs": "0d20e1c9c0e79dda9bd60b5a0794f00ee38683164df3e5b0b610decfd8de9d92"
+    "scripts/rune/component-inventory.mjs": "4b66f9fbeb8a8b5b78731aa4cec8953261f243b2fa0a67754b073de0dd645078"
   },
   "componentCount": 309,
   "modules": [
@@ -23374,7 +23374,7 @@
     {
       "source": "packages/ui/src/components/instance/shell/HostedDrawer.tsx",
       "sheet": "target/rune-inventory/components__instance__shell__HostedDrawer.json",
-      "sheetSha256": "5ac7bb787c6cf0fb9cd6e809e3943e6be303d7e0abd4c83a921acc47740c2815",
+      "sheetSha256": "81ac624683fa41c8ce33a02424b40399dc244bac9d4a1fc6620bb4ea78fe9402",
       "components": [
         {
           "id": "packages/ui/src/components/instance/shell/HostedDrawer.tsx#HostedDrawer",
@@ -23449,7 +23449,7 @@
     {
       "source": "packages/ui/src/components/instance/shell/right-panel/RightPanelCustomizationPopover.tsx",
       "sheet": "target/rune-inventory/components__instance__shell__right-panel__RightPanelCustomizationPopover.json",
-      "sheetSha256": "bf983182fb7c7156c29b324d682225e9b024e795af2354fcdf75efe8a31fbfc7",
+      "sheetSha256": "d31817197931c6cfde4345a987cf92963aacfd894b7e294431e81eaebe327f82",
       "components": [
         {
           "id": "packages/ui/src/components/instance/shell/right-panel/RightPanelCustomizationPopover.tsx#RightPanelCustomizationPopover",
@@ -23565,7 +23565,7 @@
     {
       "source": "packages/ui/src/components/integration-state-line.tsx",
       "sheet": "target/rune-inventory/components__integration-state-line.json",
-      "sheetSha256": "0f66ffbc390b6afebc634818a65077b9cb6b23ba88e360b20956a7f13e041764",
+      "sheetSha256": "8d78dd998f8f26b823b2d97da9a2ceb3365b514ce37f307fcda7e5607072eece",
       "components": [
         {
           "id": "packages/ui/src/components/integration-state-line.tsx#IntegrationStateLineView",
@@ -24252,7 +24252,7 @@
     {
       "source": "packages/ui/src/components/mission-source-select.tsx",
       "sheet": "target/rune-inventory/components__mission-source-select.json",
-      "sheetSha256": "63f0477dff8d557047bc903815ec613f3694219d9e639e1cfbcaa2c7d440785d",
+      "sheetSha256": "603582ca558ae5821f1aaca284789cdcc65099225d5129e8b21fd6b1149291a7",
       "components": [
         {
           "id": "packages/ui/src/components/mission-source-select.tsx#MissionSourceSelect",
@@ -24345,7 +24345,7 @@
     {
       "source": "packages/ui/src/components/mission-task-tree.tsx",
       "sheet": "target/rune-inventory/components__mission-task-tree.json",
-      "sheetSha256": "1a9cfd6dc3d614da8974f94f101bf729c8c20ff463636c2bb806f75ee3f03eec",
+      "sheetSha256": "420b311c65015385a4a91202ec522547a1f9bfc352e115299ce6dfb9e0bcbffa",
       "components": [
         {
           "id": "packages/ui/src/components/mission-task-tree.tsx#MissionTaskTree",
@@ -24467,7 +24467,7 @@
     {
       "source": "packages/ui/src/components/panel-extensions/extension-manager.tsx",
       "sheet": "target/rune-inventory/components__panel-extensions__extension-manager.json",
-      "sheetSha256": "6993b0dfc0b2e60aac5777c54acb3e892db46a50e8f641277c3499e87a19892d",
+      "sheetSha256": "4b1258d21b6f703e83febf7ec10de2aca4627857f8989dd65b762cedac3b9364",
       "components": [
         {
           "id": "packages/ui/src/components/panel-extensions/extension-manager.tsx#ExtensionManager",
@@ -24791,7 +24791,7 @@
     {
       "source": "packages/ui/src/components/provider-auth/provider-accounts.tsx",
       "sheet": "target/rune-inventory/components__provider-auth__provider-accounts.json",
-      "sheetSha256": "2082e6a19028d3ed249eff6df1bc84291c75da9cc344c152d8e29443a5b70dfa",
+      "sheetSha256": "96c12c6246a94956d310095bf3da09a83136bec32bf7597f9188fc084787da20",
       "components": [
         {
           "id": "packages/ui/src/components/provider-auth/provider-accounts.tsx#ProviderAccounts",
@@ -25125,7 +25125,7 @@
     {
       "source": "packages/ui/src/components/session/session-automation-detail-dialog.tsx",
       "sheet": "target/rune-inventory/components__session__session-automation-detail-dialog.json",
-      "sheetSha256": "003679a895d3b59e1ca749ba645320e4b5971b8a56c69486e74e42f2e4cb856c",
+      "sheetSha256": "d04608ee1c69ebec80629ec19ac775228ad393bc05516fb9c39399d3d7a9e659",
       "components": [
         {
           "id": "packages/ui/src/components/session/session-automation-detail-dialog.tsx#SessionAutomationDetailDialog",
