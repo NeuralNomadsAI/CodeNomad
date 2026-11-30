@@ -1477,4 +1477,211 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn worktree_menu_is_440px_wide_with_full_path_copy_and_delete() {
+        let mut rt = rune::Runtime::new(
+            (),
+            |_, cx| {
+                crate::layout::render_with_dark(cx, true, |_| {
+                    let mut overlays = Vec::new();
+                    let ctx = crate::composer::WorktreeBarContext {
+                        prefix: "Worktree:".into(),
+                        show_prefix: true,
+                        compact_icon_only: false,
+                        is_root: false,
+                        workspace_label: "Workspace".into(),
+                    };
+                    let entries = [
+                        WorktreeMenuEntry {
+                            slug: "root",
+                            label: "Workspace",
+                            directory: "D:\\CodeNomad",
+                            selected: false,
+                            removable: false,
+                            selectable: true,
+                        },
+                        WorktreeMenuEntry {
+                            slug: "wt-1",
+                            label: "rune/visual-parity-batch2",
+                            directory: "D:\\CodeNomad\\.codenomad\\worktrees\\rune-chat-b6-b9-c5",
+                            selected: true,
+                            removable: true,
+                            selectable: true,
+                        },
+                    ];
+                    let trigger = crate::composer::with_worktree_bar(ctx, || {
+                        session_worktree_bar(
+                            WorktreeMenuProps {
+                                entries: &entries,
+                                current_label: Some("rune/visual-parity-batch2"),
+                                unavailable: "Unavailable",
+                                create_label: "New worktree",
+                                create_description: "From current branch",
+                                create_disabled: false,
+                                copy_label: "Copy path",
+                                delete_label: "Delete worktree",
+                                viewport_width: 720.0,
+                                open: true,
+                                disabled: false,
+                            },
+                            |_: &mut ()| {},
+                            |_: &mut ()| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _, _| {},
+                            &mut overlays,
+                        )
+                        .unwrap()
+                    })
+                    .unwrap();
+                    let mut root = col().w_full().h_full().child(trigger);
+                    for layer in overlays {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (720.0, 480.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let menu = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(crate::composer::WORKTREE_MENU))
+            .expect("BA47: worktree menu mounted");
+        assert!(
+            menu.rect[2] >= 440.0,
+            "BA47: worktree menu must be >= 440px wide, got {}",
+            menu.rect[2]
+        );
+        assert!(
+            elements.iter().any(|el| {
+                el.text.as_deref()
+                    == Some("D:\\CodeNomad\\.codenomad\\worktrees\\rune-chat-b6-b9-c5")
+            }),
+            "BA47: full worktree path must be rendered"
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("session-worktree-copy-wt-1")),
+            "BA47: copy path action must be rendered on worktree entry"
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("session-worktree-delete-wt-1")),
+            "BA47: delete action must be rendered on removable worktree entry"
+        );
+
+        // Narrow 360px viewport clamps the menu width to stay inside the viewport,
+        // and disabling the trigger preserves the selected branch label.
+        let mut narrow = rune::Runtime::new(
+            (),
+            |_, cx| {
+                crate::layout::render(cx, |_| {
+                    let mut overlays = Vec::new();
+                    let ctx = crate::composer::WorktreeBarContext {
+                        prefix: "Worktree".into(),
+                        show_prefix: true,
+                        compact_icon_only: false,
+                        is_root: false,
+                        workspace_label: "Workspace".into(),
+                    };
+                    let entries = [WorktreeMenuEntry {
+                        slug: "wt-1",
+                        label: "rune/visual-parity-batch2",
+                        directory: "D:\\CodeNomad\\.codenomad\\worktrees\\rune-chat-b6-b9-c5",
+                        selected: true,
+                        removable: true,
+                        selectable: true,
+                    }];
+                    let trigger_open = crate::composer::with_worktree_bar(ctx.clone(), || {
+                        session_worktree_bar(
+                            WorktreeMenuProps {
+                                entries: &entries,
+                                current_label: Some("rune/visual-parity-batch2"),
+                                unavailable: "Unavailable",
+                                create_label: "New worktree",
+                                create_description: "From current branch",
+                                create_disabled: false,
+                                copy_label: "Copy path",
+                                delete_label: "Delete worktree",
+                                viewport_width: 360.0,
+                                open: true,
+                                disabled: false,
+                            },
+                            |_: &mut ()| {},
+                            |_: &mut ()| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _, _| {},
+                            &mut overlays,
+                        )
+                        .unwrap()
+                    })
+                    .unwrap();
+                    let mut disabled_overlays = Vec::new();
+                    let trigger_disabled = crate::composer::with_worktree_bar(ctx, || {
+                        session_worktree_bar(
+                            WorktreeMenuProps {
+                                entries: &entries,
+                                current_label: Some("rune/visual-parity-batch2"),
+                                unavailable: "Unavailable",
+                                create_label: "New worktree",
+                                create_description: "From current branch",
+                                create_disabled: false,
+                                copy_label: "Copy path",
+                                delete_label: "Delete worktree",
+                                viewport_width: 360.0,
+                                open: false,
+                                disabled: true,
+                            },
+                            |_: &mut ()| {},
+                            |_: &mut ()| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _, _| {},
+                            &mut disabled_overlays,
+                        )
+                        .unwrap()
+                    })
+                    .unwrap();
+                    let mut root = col()
+                        .w_full()
+                        .h_full()
+                        .child(trigger_open)
+                        .child(trigger_disabled);
+                    for layer in overlays {
+                        root = root.child(layer);
+                    }
+                    root
+                })
+            },
+            (360.0, 480.0),
+            rune::Env::new(true, 1.0),
+        );
+        narrow.frame(0.0);
+        let narrow_els = narrow.elements();
+        let narrow_menu = narrow_els
+            .iter()
+            .find(|el| el.key.as_deref() == Some(crate::composer::WORKTREE_MENU))
+            .expect("narrow worktree menu");
+        assert!(
+            narrow_menu.rect[2] <= 345.0,
+            "worktree menu must clamp to narrow viewport, got {}",
+            narrow_menu.rect[2]
+        );
+        assert!(
+            narrow_els
+                .iter()
+                .all(|el| el.text.as_deref() != Some("Unavailable")),
+            "disabled trigger with current_label must not flicker to Unavailable"
+        );
+    }
 }

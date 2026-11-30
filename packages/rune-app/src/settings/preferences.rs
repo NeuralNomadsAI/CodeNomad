@@ -979,11 +979,23 @@ impl Preferences {
             .filter(|reader| !reader.is_closed())
     }
 
+    pub(super) fn authentication_required(&self) -> bool {
+        self.authentication_required
+    }
+
+    pub(super) fn sidecars_backend(&self) -> Option<&Backend> {
+        (!self.authentication_required)
+            .then_some(self.backend.as_ref())
+            .flatten()
+            .filter(|b| b.client.supports("sidecars"))
+    }
+
     pub fn require_authentication(&mut self) {
         self.authentication_required = true;
         self.revoke_send_authority();
         self.memory.on_authentication_required();
         self.missions.on_transport_lost();
+        self.sidecars.reset_for_owner(None);
         self.state.settle_palette_mutation_on_auth_expired();
         self.opencode_install.cancel_check();
         if let Some(target) = &mut self.provider_target {
@@ -1305,9 +1317,12 @@ impl Preferences {
                 sidecars_changed |= self.sidecars.apply_event(event);
             }
             if sidecars_reconnect
-                && (self.show_sidecars || self.sidecars.loaded() || self.sidecars.loading())
+                && (self.show_sidecars
+                    || self.sidecars.loaded()
+                    || self.sidecars.loading()
+                    || self.sidecars.parked())
             {
-                let backend = self.backend.clone();
+                let backend = self.sidecars_backend().cloned();
                 let wake = self.window_wake.clone().or_else(|| self.main_wake.clone());
                 sidecars_changed |=
                     self.sidecars

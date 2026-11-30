@@ -6,10 +6,14 @@ use crate::{
 use rune::{El, TextStyle, col, el, row, text};
 
 pub fn card(contents: impl IntoIterator<Item = El>) -> El {
+    let t = tokens(layout::dark());
     col()
         .full_width()
-        .inset_surface()
-        .pad(Space::Sm)
+        .fill(t.color("surface-secondary"))
+        .border(1.0, t.color("border-base").alpha(0.5))
+        .border_layout()
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
         .separate(Space::Sm)
         .children(contents)
 }
@@ -53,25 +57,34 @@ pub fn reading(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let mut trailing = row()
+        .flex_wrap()
+        .center_y()
+        .separate(Space::Xs)
+        .child(text(value).wrap_anywhere().text_role(TextRole::Small));
+    if let Some(reset_text) = reset {
+        trailing = trailing
+            .child(
+                text("·")
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-tertiary"))
+                    .a11y_hidden(),
+            )
+            .child(
+                text(reset_text)
+                    .wrap()
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-tertiary")),
+            );
+    }
     let mut block = col().full_width().separate(Space::Xs).child(
         layout::action_row()
             .justify_between()
             .child(text(label).wrap().text_role(TextRole::Small))
-            .child(
-                row()
-                    .flex_wrap()
-                    .separate(Space::Xs)
-                    .child(text(value).wrap_anywhere().text_role(TextRole::Small))
-                    .children(reset.map(|value| {
-                        text(value)
-                            .wrap()
-                            .text_role(TextRole::Small)
-                            .color(t.color("text-tertiary"))
-                    })),
-            ),
+            .child(trailing),
     );
     if let Some((name, percent)) = meter {
-        // ST16: Thin 8px square progress bar (`h-2 border border-base` in Solid provider-usage-panel.tsx).
+        // Thin 8px square progress bar (`h-2 border border-base bg-surface-inset` in Solid).
         let clamped = percent.clamp(0.0, 100.0);
         let ratio = (clamped / 100.0) as f32;
         let bar_color = t.color(if percent >= 80.0 {
@@ -85,7 +98,7 @@ pub fn reading(
             .full_width()
             .h(8.0)
             .fill(t.color("surface-inset"))
-            .border(1.0, t.color("border-base"))
+            .border(1.0, t.color("border-base").alpha(0.5))
             .border_layout()
             .role("progressbar")
             .label(name);
@@ -119,5 +132,38 @@ fn quota_help_uses_an_actual_web_link() {
         items
             .iter()
             .any(|item| item["k"] == "link" && item["h"] == "https://chatgpt.com/settings/usage")
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn usage_card_uses_secondary_surface_and_middle_dot_before_reset() {
+    fn view(_: &(), _: &mut rune::Cx<()>) -> El {
+        layout::with_appearance(true, || {
+            card([reading(
+                "Weekly",
+                "0% used".into(),
+                Some("Resets Fri".into()),
+                Some(("Weekly".into(), 0.0)),
+            )])
+            .key("usage-card")
+        })
+    }
+    let mut runtime = rune::Runtime::new((), view, (320.0, 150.0), rune::Env::new(true, 1.0));
+    runtime.frame(0.0);
+    let elements = runtime.elements();
+    let card_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("usage-card"))
+        .expect("usage card");
+    let t = tokens(true);
+    assert_eq!(
+        card_el.fill,
+        t.color("surface-secondary"),
+        "BA26: usage card must use --surface-secondary, not --surface-inset"
+    );
+    assert!(
+        elements.iter().any(|el| el.text.as_deref() == Some("·")),
+        "BA34: usage reading with reset must render a middle dot separator"
     );
 }

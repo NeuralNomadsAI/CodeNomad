@@ -114,18 +114,20 @@ fn commit_box(s: &State, ui: &Ui) -> El {
         .label(t("gitPanel.actions"));
     for section in SECTIONS {
         let actions = ui.changes.action_rows(section);
-        if actions.len() > 1
-            && let Some(first) = actions.first()
-        {
+        if let Some(first) = actions.first() {
             let target = first.id.clone();
-            let action_label = numbered(
-                if section == Section::Staged {
-                    "instanceShell.gitChanges.actions.unstageSelected"
-                } else {
-                    "instanceShell.gitChanges.actions.stageSelected"
-                },
-                actions.len(),
-            );
+            let action_label = if actions.len() > 1 {
+                numbered(
+                    if section == Section::Staged {
+                        "instanceShell.gitChanges.actions.unstageSelected"
+                    } else {
+                        "instanceShell.gitChanges.actions.stageSelected"
+                    },
+                    actions.len(),
+                )
+            } else {
+                format!("{} · {}", stage_label(section), first.id.path)
+            };
             let help = actions
                 .iter()
                 .map(|row| row.id.path.as_str())
@@ -251,8 +253,7 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
             ui.request_discard(&discard_id, tx.focused());
         }
     });
-    let compact =
-        ui.open_menu.as_ref() == Some(&id) || theme::compact_file_actions(width, &id.path);
+    let compact = theme::compact_file_actions(width, &id.path);
     let mut actions = theme::file_row_actions(
         reveal_row_actions_at_rest(s) || active || ui.open_menu.as_ref() == Some(&id),
     )
@@ -264,34 +265,29 @@ fn file_row(s: &State, ui: &Ui, entry: &changes::Row, width: f32, overlay: &mut 
         disabled,
         active,
     ));
-    if compact {
-        let (trigger, menu) =
-            menu::control(ui, &id, width, &stage, action, &discard, discard_action);
-        overlay.extend(menu);
-        actions = actions.child(trigger);
-    } else {
-        actions = actions
-            .child(icon(
-                &id.action_key("stage"),
-                if id.section == Section::Staged {
-                    &theme::MINUS
-                } else {
-                    &theme::PLUS
-                },
-                stage,
-                !ui.can_change_index(),
-                None,
-                action,
-            ))
-            .child(icon(
-                &id.action_key("discard"),
-                &theme::UNDO_2,
-                discard,
-                !ui.can_change_index(),
-                None,
-                discard_action,
-            ));
+    if !compact {
+        let inline_id = id.clone();
+        let inline_action = run(s, move |s, tx| {
+            if let Some(ui) = &mut s.git.owner {
+                ui.move_paths(&inline_id, tx.focused());
+            }
+        });
+        actions = actions.child(icon(
+            &id.action_key("stage"),
+            if id.section == Section::Staged {
+                &theme::MINUS
+            } else {
+                &theme::PLUS
+            },
+            stage.clone(),
+            !ui.can_change_index(),
+            None,
+            inline_action,
+        ));
     }
+    let (trigger, menu) = menu::control(ui, &id, width, &stage, action, &discard, discard_action);
+    overlay.extend(menu);
+    actions = actions.child(trigger);
     theme::file_row(selected)
         .key(id.action_key("container"))
         .child(main)

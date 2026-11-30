@@ -485,13 +485,9 @@ pub(super) fn view(s: &State) -> Option<El> {
                     ),
                     _ => server.name.clone(),
                 };
-                let mut item = col()
-                    .full_width()
-                    .inset_surface()
-                    .pad(Space::Sm)
-                    .separate(Space::Xs)
-                    .help(&row_help)
-                    .child(shell::service_row(
+                let mut item = rune_theme_codenomad::status_panel::mcp_server_card(
+                    &row_help,
+                    shell::service_row(
                         Some(shell::status_dot(dot)),
                         &server.name,
                         [shell::compact_switch(
@@ -508,7 +504,8 @@ pub(super) fn view(s: &State) -> Option<El> {
                             }),
                         )
                         .key(format!("mcp-switch-{}", server.name))],
-                    ));
+                    ),
+                );
                 if let McpState::Error(err) = &server.status {
                     let message = err
                         .as_deref()

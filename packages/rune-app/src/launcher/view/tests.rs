@@ -1576,3 +1576,189 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
         );
     });
 }
+
+#[test]
+fn home_browse_shows_sidecars_new_sidecar_and_50px_column_headers() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let server = std::thread::spawn(move || {
+        let meta = r#"{"serverId":"srv-sidecars","apiContract":1,"serverVersion":"1.2.0-dev","capabilities":["sidecars"],"ui":{"version":"1.2.0-dev","source":"bundled"}}"#;
+        while !stop_flag.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                meta.len(),
+                meta
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let backend = crate::backend::Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    let attest = backend.clone();
+    let (done_tx, done_rx) = crate::bounded(1);
+    crate::platform::spawn(async move {
+        let _ = done_tx.try_send(attest.attest_server().await.is_ok());
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(ok) = done_rx.try_recv() {
+            assert!(ok, "attest_server failed against mock loopback");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "attest_server timeout"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    crate::strings::with_locale("fr", || {
+        let mut s = connected_home_state();
+        settings::fixture_state(&mut s, serde_json::json!({ "locale": "fr" }));
+        if let Some(l) = s.screen.launcher_mut() {
+            l.connection = Some(backend.clone());
+        }
+        settings::seed_sidecars_for_test(
+            &mut s,
+            vec![codenomad_client::sidecars::SideCar {
+                id: "remote-proxy".into(),
+                name: "Remote Proxy".into(),
+                port: 8443,
+                insecure: false,
+                prefix_mode: codenomad_client::sidecars::PrefixMode::Strip,
+                status: codenomad_client::sidecars::SideCarStatus::Stopped,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+            }],
+        );
+
+        let mut rt = Runtime::new(s, crate::view, (1120.0, 760.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.02);
+        let elements = rt.elements();
+
+        // BA50: Browse card lists This computer, Remote Proxy (Stopped, disabled), + Nouveau SideCar,
+        // and updates the item count to 2.
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("launcher-sidecar-remote-proxy")),
+            "BA50: SideCar row must render in Browse"
+        );
+        fn find_a11y<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            if node.get("key").and_then(|v| v.as_str()) == Some(key) {
+                return Some(node);
+            }
+            node.get("children")?
+                .as_array()?
+                .iter()
+                .find_map(|child| find_a11y(child, key))
+        }
+        let a11y = rt.accessibility_json();
+        let sidecar_node =
+            find_a11y(&a11y, "launcher-sidecar-remote-proxy").expect("sidecar a11y node");
+        assert!(
+            sidecar_node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|s| s.as_str() == Some("disabled"))),
+            "BA50: stopped SideCar row must be disabled: {sidecar_node}"
+        );
+        assert!(
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some("launcher-new-sidecar")),
+            "BA50: + Nouveau SideCar row must render in Browse when host supports sidecars"
+        );
+        let browse_count = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("launcher-browse-card-count"))
+            .expect("browse count");
+        assert_eq!(
+            browse_count.text.as_deref(),
+            Some("2 éléments"),
+            "BA50: Browse count must include This computer + SideCars"
+        );
+
+        // BA51: Home column headers are >= 50px tall.
+        let browse_card = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("launcher-browse-card"))
+            .expect("browse card");
+        let this_computer = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("browse"))
+            .expect("this computer row");
+        let header_height = this_computer.rect[1] - browse_card.rect[1];
+        assert!(
+            header_height >= 50.0,
+            "BA51: Home column header must be >= 50px, got {header_height}"
+        );
+
+        // BA51: focusing the plain server-add input paints a visible focus ring on the row.
+        let unfocused_border = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("launcher-server-add-row"))
+            .expect("unfocused server-add row")
+            .border_color;
+        rt.update(|s, _| {
+            s.screen.launcher_mut().unwrap().server_add.input.focused = true;
+        });
+        rt.frame(0.02);
+        let focused_row = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("launcher-server-add-row"))
+            .expect("focused server-add row");
+        assert!(
+            focused_row.border_color.is_some() && focused_row.border_color != unfocused_border,
+            "BA51: focused plain server-add input must switch its row border to the focus ring: unfocused={unfocused_border:?} focused={:?}",
+            focused_row.border_color
+        );
+
+        // BA50: authentication loss hides SideCars on Home and clears stale cached items.
+        rt.update(|s, tx| {
+            s.screen.launcher_mut().unwrap().authentication_required = true;
+            launcher::poll(s, tx);
+            tx.instant();
+        });
+        rt.frame(0.02);
+        let auth_els = rt.elements();
+        assert!(
+            auth_els
+                .iter()
+                .all(|el| el.key.as_deref() != Some("launcher-sidecar-remote-proxy")),
+            "BA50: SideCar rows must not render while authentication_required is true"
+        );
+        assert!(
+            auth_els
+                .iter()
+                .all(|el| el.key.as_deref() != Some("launcher-new-sidecar")),
+            "BA50: + Nouveau SideCar must not render while authentication_required is true"
+        );
+        assert!(
+            settings::sidecars_snapshot(&rt.state).is_empty(),
+            "BA50: stale SideCars must be cleared when authentication_required becomes true"
+        );
+    });
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(addr);
+    let _ = server.join();
+}

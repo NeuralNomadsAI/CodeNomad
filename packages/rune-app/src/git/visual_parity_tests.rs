@@ -339,11 +339,18 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             .iter()
             .find(|el| el.key.as_deref() == Some("git-commit-box"))
             .expect("git-commit-box");
-        // FG32: single-file selection in each section must NOT render a big stage/unstage
-        // action bar above the commit input (matching Solid FilesPanel.tsx).
-        for bulk_key in [
-            "git-bulk-staged",
-            "git-bulk-unstaged",
+        // BA38: single-file selection in each section renders the full-width stage/unstage
+        // action bar (`Stage file · <path>` / `Unstage file · <path>`) matching Solid FilesPanel.tsx,
+        // without trailing discard buttons.
+        for bulk_key in ["git-bulk-staged", "git-bulk-unstaged"] {
+            assert!(
+                elements
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(bulk_key)),
+                "BA38: single-row selection must render {bulk_key} in dark={dark}"
+            );
+        }
+        for absent_key in [
             "git-stage-action-path",
             "git-bulk-discard-staged",
             "git-bulk-discard-unstaged",
@@ -351,8 +358,8 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             assert!(
                 elements
                     .iter()
-                    .all(|el| el.key.as_deref() != Some(bulk_key)),
-                "FG32: single-row selection must not render {bulk_key} in dark={dark}"
+                    .all(|el| el.key.as_deref() != Some(absent_key)),
+                "FG11: must not render {absent_key} in dark={dark}"
             );
         }
 
@@ -391,12 +398,10 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             elements.iter().all(|el| {
                 !matches!(
                     el.key.as_deref(),
-                    Some(
-                        "git-bulk-staged" | "git-bulk-discard-staged" | "git-bulk-discard-unstaged"
-                    )
+                    Some("git-bulk-discard-staged" | "git-bulk-discard-unstaged")
                 )
             }),
-            "FG32/FG11: single staged row stays hidden and bulk bar has no trailing discard button"
+            "FG11: bulk bar has no trailing discard button"
         );
         let secondary_ink = kit(dark).c.text_muted;
         let accent_ink = kit(dark).c.text_accent;

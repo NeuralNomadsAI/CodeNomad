@@ -8,7 +8,7 @@ use rune_theme_codenomad::{
     Space, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout},
-    markdown,
+    markdown, missions as mtheme,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -74,37 +74,39 @@ pub(super) fn remote_section<S: 'static>(
         .full_width()
         .separate(Space::Xs)
         .key(format!("mission-reader-section-{section_id}"))
-        .child(text(t(label_key)).role("heading"));
+        .child(mtheme::reader_section_heading(t(label_key)));
 
     let mut rendered_page = false;
     if let Some(loaded) = view.body {
         let total = page_count(loaded.characters, READER_PAGE_SIZE);
         let page = panel.reader.page(section_id).min(total.saturating_sub(1));
-        let copy_owner = scoped.clone();
-        let copy_key = key.clone();
-        let copy_digest = loaded.digest.clone();
-        let copy_chars = loaded.characters;
-        let can_copy = copy_chars <= MAX_WHOLE_BODY_UNITS;
-        section = section.child(section_toolbar(
-            scoped,
-            section_id,
-            page,
-            total,
-            can_copy,
-            move |s: &mut S, tx: &mut Tx| {
-                if let Some(p) = copy_owner.get(s) {
-                    if let Some(text) = p.reader.request_copy(
-                        copy_key.clone(),
-                        Some(copy_digest.clone()),
-                        copy_chars,
-                    ) {
-                        tx.copy(text);
-                    } else {
-                        p.wake();
+        if total > 1 {
+            let copy_owner = scoped.clone();
+            let copy_key = key.clone();
+            let copy_digest = loaded.digest.clone();
+            let copy_chars = loaded.characters;
+            let can_copy = copy_chars <= MAX_WHOLE_BODY_UNITS;
+            section = section.child(section_toolbar(
+                scoped,
+                section_id,
+                page,
+                total,
+                can_copy,
+                move |s: &mut S, tx: &mut Tx| {
+                    if let Some(p) = copy_owner.get(s) {
+                        if let Some(text) = p.reader.request_copy(
+                            copy_key.clone(),
+                            Some(copy_digest.clone()),
+                            copy_chars,
+                        ) {
+                            tx.copy(text);
+                        } else {
+                            p.wake();
+                        }
                     }
-                }
-            },
-        ));
+                },
+            ));
+        }
         if body_covers(&loaded.text, loaded.characters, page, READER_PAGE_SIZE)
             && let Some(content) = markdown_page(&loaded.text, page, READER_PAGE_SIZE)
         {
@@ -176,16 +178,18 @@ fn local_section_inner<S: 'static>(
         .separate(Space::Xs)
         .key(format!("mission-reader-section-{section_id}"));
     if let Some(label_key) = label_key {
-        section = section.child(text(t(label_key)).role("heading"));
+        section = section.child(mtheme::reader_section_heading(t(label_key)));
     }
-    section = section.child(section_toolbar(
-        scoped,
-        section_id,
-        page,
-        total,
-        can_copy,
-        move |_: &mut S, tx: &mut Tx| tx.copy(copy_text.as_str()),
-    ));
+    if total > 1 {
+        section = section.child(section_toolbar(
+            scoped,
+            section_id,
+            page,
+            total,
+            can_copy,
+            move |_: &mut S, tx: &mut Tx| tx.copy(copy_text.as_str()),
+        ));
+    }
     if let Some(content) = markdown_page(source, page, READER_PAGE_SIZE) {
         section = section.child(render_page::<S>(
             &content.source_text,

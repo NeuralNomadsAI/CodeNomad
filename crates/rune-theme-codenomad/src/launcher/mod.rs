@@ -2,6 +2,7 @@
 pub mod dialogs;
 mod icons;
 pub mod menu;
+pub use crate::shell::icons::GLOBE;
 pub use icons::{
     BRAND_LOGO, BRAND_LOGO_BACKING, DISCORD, FOLDER, GIT_BRANCH, GITHUB, HEART, LAPTOP, PLUS,
     SCAN_QR_CODE, STAR, TRASH,
@@ -420,6 +421,7 @@ pub fn card(
     }
     let mut header = row()
         .full_width()
+        .min_h(50.0)
         .center_y()
         .justify_between()
         .px(pad_x)
@@ -481,6 +483,7 @@ pub fn server_add_input_kit(dark_mode: bool) -> rune_kit::Kit {
 #[allow(clippy::too_many_arguments)]
 pub fn server_add_field<S: 'static>(
     input: El,
+    input_focused: bool,
     submit_key: &str,
     submit_label: &str,
     submit_disabled: bool,
@@ -521,17 +524,20 @@ pub fn server_add_field<S: 'static>(
             .on_press_tx(move |s, tx| on_press(s, tx))
             .on_key(layout::enter_action(action));
     }
-    let field_row = row()
+    let mut field_row = row()
         .key("launcher-server-add-row")
         .full_width()
         .center_y()
         .pl(t.space(Space::Sm).px())
         .gap(t.space(Space::Xs).px())
         .fill(t.color("surface-field"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-        .border_layout()
         .child(rune::el().grow(1.0).shrink().min_w(0.0).child(input))
         .child(submit_btn);
+    field_row = if input_focused {
+        field_row.border(1.0, t.color("focus-ring-color"))
+    } else {
+        field_row.border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base").alpha(0.5))
+    };
     let mut root = col().full_width().min_w(0.0).child(field_row);
     if let Some(err) = error.filter(|s| !s.is_empty()) {
         root = root.child(

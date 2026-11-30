@@ -271,7 +271,7 @@ impl Ui {
     }
 
     pub(super) fn loading(&self) -> bool {
-        self.requests.slot(Lane::Worktrees).busy()
+        (self.inventory.is_none() && self.requests.slot(Lane::Worktrees).busy())
             || match self.mode {
                 Mode::Workspace => false,
                 Mode::Changes => self.requests.slot(Lane::Changes).busy(),

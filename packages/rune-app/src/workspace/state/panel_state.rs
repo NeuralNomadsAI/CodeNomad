@@ -91,7 +91,7 @@ pub(crate) fn missions_composing(s: &State) -> bool {
     mission_owner(s).is_some_and(missions::Panel::is_composing)
 }
 
-pub(crate) fn mission_panel(s: &State) -> El {
+pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
     let Some(ui) = s.workspace.as_ref() else {
         return rune::el();
     };
@@ -117,6 +117,7 @@ pub(crate) fn mission_panel(s: &State) -> El {
             mission_edit,
             actions,
             Some(std::rc::Rc::new(open_mission_conversation)),
+            touch,
             on_mission_reader_open,
         )
     })

@@ -33,6 +33,19 @@ pub fn appearance_key() -> (bool, bool, Option<crate::palettes::PaletteKey>) {
         crate::palettes::active(dark).map(|p| p.cache_key()),
     )
 }
+/// Shared tooltip look aligned with Solid overlays (`--surface-overlay`, `--text-primary`,
+/// 1px `--border-base`, square corners) regardless of host OS appearance.
+pub fn tooltip_look(dark: bool) -> rune::HelpLook {
+    let t = tokens(dark);
+    rune::HelpLook::system(dark)
+        .fill(t.color("surface-overlay"))
+        .ink(t.color("text-primary"))
+        .ring(1.0, t.color("border-base"))
+        .radius(0.0)
+        .padding(t.space(Space::Sm).px(), t.space(Space::Xs).px())
+        .font(t.text(TextRole::Small))
+}
+
 pub(crate) fn render_with_dark<S, T>(
     cx: &mut rune::Cx<S>,
     dark: bool,
@@ -40,6 +53,7 @@ pub(crate) fn render_with_dark<S, T>(
 ) -> T {
     cx.web_focus();
     cx.foreground(tokens(dark).color("text-primary"));
+    cx.help_look(tooltip_look(dark));
     with_appearance(dark, || build(cx))
 }
 /// Install Rune's inherited ink and shared keyboard focus mode for every render.
@@ -695,6 +709,24 @@ mod tests {
         rt.set_safe_area([0.0; 4]);
         settle(&mut rt);
         assert_eq!(rt.state.body, window, "the whole window again");
+    }
+    #[test]
+    fn tooltip_look_matches_solid_bordered_overlay_in_both_modes() {
+        for dark in [false, true] {
+            let look = tooltip_look(dark);
+            let t = tokens(dark);
+            assert_eq!(
+                look,
+                rune::HelpLook::system(dark)
+                    .fill(t.color("surface-overlay"))
+                    .ink(t.color("text-primary"))
+                    .ring(1.0, t.color("border-base"))
+                    .radius(0.0)
+                    .padding(t.space(Space::Sm).px(), t.space(Space::Xs).px())
+                    .font(t.text(TextRole::Small)),
+                "BA48: tooltips must use bordered surface-overlay look in dark={dark}"
+            );
+        }
     }
     #[test]
     fn shared_button_preserves_kit_geometry_and_disabled_semantics() {

@@ -355,8 +355,18 @@ pub fn view(s: &State) -> El {
     let top_actions = (temp_action.is_some() || clone_action.is_some())
         .then(|| theme::top_actions(temp_action, clone_action));
 
-    // Left card: Browse (This computer + bottom server-add field matching Solid BrowseMenu).
-    let browse_count = recent::format_item_count(1);
+    // Left card: Browse (This computer + SideCars + + New SideCar + bottom server-add field
+    // matching Solid BrowseMenu).
+    let sidecars_supported = !l.authentication_required
+        && l.connection
+            .as_ref()
+            .is_some_and(|backend| backend.client.supports("sidecars"));
+    let sidecars = if sidecars_supported {
+        settings::sidecars_snapshot(s)
+    } else {
+        Vec::new()
+    };
+    let browse_count = recent::format_item_count(1 + sidecars.len());
     let browse_help = crate::platform::folder_picker_available().then(|| {
         settings::with_shortcut_label(
             s,
@@ -377,6 +387,40 @@ pub fn view(s: &State) -> El {
     if !folder_rows.is_empty() {
         browse_body = browse_body.child(theme::section_padding(
             col().full_width().separate(Space::Sm).children(folder_rows),
+        ));
+    }
+    for sidecar in sidecars {
+        let status_key = match sidecar.status {
+            codenomad_client::sidecars::SideCarStatus::Running => "sidecars.status.running",
+            codenomad_client::sidecars::SideCarStatus::Stopped => "sidecars.status.stopped",
+        };
+        let row_key = format!("launcher-sidecar-{}", sidecar.id);
+        let name = sidecar.name.clone();
+        let row_disabled = l.pending || waiting || !sidecar.status.is_running();
+        let open_target = sidecar.clone();
+        browse_body = browse_body.child(theme::browse_row(
+            &row_key,
+            &theme::GLOBE,
+            &name,
+            Some(t(status_key)),
+            None,
+            row_disabled,
+            screen::action_tx(&scope, move |s, tx| {
+                crate::preview::open_sidecar(s, open_target.clone(), tx);
+            }),
+        ));
+    }
+    if sidecars_supported {
+        browse_body = browse_body.child(theme::browse_row(
+            "launcher-new-sidecar",
+            &theme::PLUS,
+            t("folderSelection.newSidecar"),
+            None,
+            None,
+            l.pending || waiting,
+            screen::action_tx(&scope, |s, _| {
+                settings::open_sidecars(s);
+            }),
         ));
     }
     let browse_footer = l

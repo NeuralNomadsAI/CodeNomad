@@ -330,7 +330,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                 RightPanelTab::Files => {
                     crate::git::panel(s, width, crate::files::tree(s, width, touch)).remaining()
                 }
-                RightPanelTab::Missions => workspace::mission_panel(s).remaining(),
+                RightPanelTab::Missions => workspace::mission_panel(s, touch).remaining(),
                 RightPanelTab::Status => {
                     let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
                     col()
@@ -719,8 +719,8 @@ mod tests {
                 .expect("plugins header trigger");
             assert_eq!(plugins_trigger.radius, 0.0, "ST9/ST15: header stays square");
             assert!(
-                plugins_trigger.rect[3] <= 34.0,
-                "ST9/ST15: compact Solid accordion header height expected <= 34px, got {:?}",
+                (36.0..=42.0).contains(&plugins_trigger.rect[3]),
+                "BA36: Solid accordion header height expected in 36..=42px, got {:?}",
                 plugins_trigger.rect
             );
 

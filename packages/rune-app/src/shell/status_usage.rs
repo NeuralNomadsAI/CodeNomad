@@ -436,7 +436,7 @@ mod tests {
                     .full_height()
                     .child(section(s).unwrap())
                     .child(git_panel::note("ref-muted", "status").key("ref-muted"))
-                    .child(col().inset_surface().key("ref-inset"))
+                    .child(col().secondary_surface().key("ref-secondary"))
             })
         }
 
@@ -535,11 +535,11 @@ mod tests {
                     .iter()
                     .find(|n| n.key.as_deref() == Some("status-usage-card"))
                     .expect("unavailable inset card");
-                let ref_inset = nodes
+                let ref_secondary = nodes
                     .iter()
-                    .find(|n| n.key.as_deref() == Some("ref-inset"))
+                    .find(|n| n.key.as_deref() == Some("ref-secondary"))
                     .unwrap();
-                assert_eq!(card.fill, ref_inset.fill);
+                assert_eq!(card.fill, ref_secondary.fill);
                 assert_eq!(card.radius, 0.0, "usage card must keep square corners");
                 assert!(
                     nodes
@@ -581,11 +581,11 @@ mod tests {
                     .iter()
                     .find(|n| n.key.as_deref() == Some("status-usage-card"))
                     .expect("active usage card");
-                let ref_inset = nodes
+                let ref_secondary = nodes
                     .iter()
-                    .find(|n| n.key.as_deref() == Some("ref-inset"))
+                    .find(|n| n.key.as_deref() == Some("ref-secondary"))
                     .unwrap();
-                assert_eq!(card.fill, ref_inset.fill);
+                assert_eq!(card.fill, ref_secondary.fill);
                 assert_eq!(card.radius, 0.0);
 
                 let window = nodes

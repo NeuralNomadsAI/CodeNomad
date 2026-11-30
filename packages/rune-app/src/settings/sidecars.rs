@@ -25,6 +25,7 @@ pub(crate) struct SharedSideCars {
     items: Vec<SideCar>,
     loading: bool,
     loaded: bool,
+    parked: bool,
     error: Option<String>,
     flight: Option<(String, Receiver<LoadOutcome>)>,
     pending_open: Option<SideCar>,
@@ -43,6 +44,10 @@ impl SharedSideCars {
         self.loaded
     }
 
+    pub(crate) fn parked(&self) -> bool {
+        self.parked
+    }
+
     pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -59,11 +64,19 @@ impl SharedSideCars {
     }
 
     pub(crate) fn reset_for_owner(&mut self, owner: Option<&str>) {
-        if self.owner.as_deref() != owner {
+        if self.owner.as_deref() != owner
+            || (owner.is_none()
+                && (!self.items.is_empty()
+                    || self.loaded
+                    || self.parked
+                    || self.error.is_some()
+                    || self.flight.is_some()))
+        {
             self.owner = owner.map(str::to_owned);
             self.items.clear();
             self.loading = false;
             self.loaded = false;
+            self.parked = false;
             self.error = None;
             self.flight = None;
         }
@@ -112,10 +125,11 @@ impl SharedSideCars {
             return false;
         };
         self.reset_for_owner(Some(&backend.client_id));
-        if self.flight.is_some() || (self.loaded && !force) {
+        if self.flight.is_some() || ((self.loaded || self.parked) && !force) {
             return false;
         }
         self.loading = true;
+        self.parked = false;
         self.error = None;
         let (out, rx) = bounded(1);
         let owner_id = backend.client_id.clone();
@@ -148,9 +162,11 @@ impl SharedSideCars {
                     Ok(items) => {
                         self.items = items;
                         self.loaded = true;
+                        self.parked = false;
                         self.error = None;
                     }
                     Err(err) => {
+                        self.parked = true;
                         self.error = Some(err);
                     }
                 }
@@ -159,6 +175,9 @@ impl SharedSideCars {
             Err(codenomad_client::TryRecvError::Closed) => {
                 self.flight = None;
                 self.loading = false;
+                if !stale {
+                    self.parked = true;
+                }
                 true
             }
             Err(codenomad_client::TryRecvError::Empty) => false,
@@ -249,7 +268,7 @@ impl SideCarsSection {
                 .window_wake
                 .clone()
                 .or_else(|| prefs.main_wake.clone());
-            let backend = prefs.backend.clone();
+            let backend = prefs.sidecars_backend().cloned();
             changed |= prefs
                 .sidecars
                 .ensure_loaded(backend.as_ref(), wake.as_ref(), false);
@@ -526,7 +545,7 @@ impl SideCarsSection {
                 prefs.sidecars.loading(),
                 move |_: &mut S| {
                     let mut prefs = refresh_shared.borrow_mut();
-                    let backend = prefs.backend.clone();
+                    let backend = prefs.sidecars_backend().cloned();
                     let wake = prefs
                         .window_wake
                         .clone()
@@ -773,5 +792,52 @@ mod tests {
         assert!(!changed);
         assert!(!cache.loaded());
         assert!(cache.items().is_empty());
+    }
+
+    #[test]
+    fn ensure_loaded_parks_after_error_until_forced_or_reset() {
+        let mut cache = SharedSideCars::default();
+        let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        // Simulate a completed failed fetch for this owner.
+        cache.owner = Some(backend.client_id.clone());
+        cache.parked = true;
+        cache.error = Some("HTTP 500".into());
+
+        assert!(
+            !cache.ensure_loaded(Some(&backend), None, false),
+            "non-forced ensure_loaded must park after a failed load instead of spinning"
+        );
+        assert!(cache.flight.is_none());
+        assert_eq!(cache.error(), Some("HTTP 500"));
+
+        // Dropping the backend (e.g. auth loss or disconnect) resets cached error and items.
+        cache.items.push(SideCar {
+            id: "docs".into(),
+            name: "Docs".into(),
+            port: 4000,
+            insecure: false,
+            prefix_mode: PrefixMode::Strip,
+            status: SideCarStatus::Running,
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        });
+        assert!(!cache.ensure_loaded(None, None, false));
+        assert!(cache.items().is_empty());
+        assert!(cache.error().is_none());
+        assert!(!cache.loaded());
+        assert!(!cache.parked());
+
+        // Preferences::poll with authentication_required or unattested backend never starts a fetch
+        // or ping-pongs with Home's ensure_sidecars_loaded.
+        let mut prefs = Preferences::default();
+        prefs.backend = Some(backend);
+        prefs.require_authentication();
+        assert!(prefs.sidecars_backend().is_none());
+        let mut section = SideCarsSection::default();
+        assert!(
+            !section.poll(&mut prefs, true),
+            "Preferences SideCarsSection::poll must not fetch while authentication_required is true"
+        );
+        assert!(prefs.sidecars.flight.is_none());
     }
 }

@@ -479,7 +479,7 @@ fn row_overflow(
     let trigger_label =
         t("instanceServiceStatus.plugins.system.details").replace("{name}", display_name);
     let scope_toggle = s.input_scope.clone();
-    let trigger = status_panel::compact_icon_button(
+    let trigger = status_panel::compact_ghost_icon_button(
         &status_panel::MORE_HORIZONTAL,
         &trigger_label,
         false,

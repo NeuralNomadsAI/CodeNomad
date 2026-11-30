@@ -1,11 +1,13 @@
 //! Read-only quota snapshots for the selected conversation's provider and model.
 use crate::{
-    backend::{Backend, read_json_limited},
+    backend::{Backend, read_json_typed_limited},
     history::{Result, valid_id},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de};
 use std::{
     collections::BTreeMap,
+    fmt,
+    ops::{Deref, Index},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -357,6 +359,75 @@ impl Ingress {
     }
 }
 
+/// Usage windows in the exact JSON key order returned by the server, matching Solid's
+/// `Object.entries(usage.windows)` (e.g., `weekly` before `credits_balance`).
+#[derive(Default)]
+pub struct OrderedWindows(Vec<(String, Window)>);
+
+impl OrderedWindows {
+    pub fn iter(&self) -> std::slice::Iter<'_, (String, Window)> {
+        self.0.iter()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Window> {
+        self.0.iter().find_map(|(k, v)| (k == key).then_some(v))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Deref for OrderedWindows {
+    type Target = [(String, Window)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Index<&str> for OrderedWindows {
+    type Output = Window;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        self.get(key)
+            .unwrap_or_else(|| panic!("no usage window for key {key:?}"))
+    }
+}
+
+impl<'de> Deserialize<'de> for OrderedWindows {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct WindowsVisitor;
+        impl<'de> de::Visitor<'de> for WindowsVisitor {
+            type Value = OrderedWindows;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of usage windows")
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut entries: Vec<(String, Window)> = Vec::new();
+                while let Some((key, value)) = map.next_entry::<String, Window>()? {
+                    if let Some(existing) = entries.iter_mut().find(|(k, _)| k == &key) {
+                        existing.1 = value;
+                    } else {
+                        entries.push((key, value));
+                    }
+                }
+                Ok(OrderedWindows(entries))
+            }
+        }
+        deserializer.deserialize_map(WindowsVisitor)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -367,7 +438,7 @@ pub struct Usage {
     pub configured: bool,
     pub ok: bool,
     pub copilot_plan: Option<String>,
-    pub windows: BTreeMap<String, Window>,
+    pub windows: OrderedWindows,
     pub unavailable_reason: Option<String>,
     pub provider_error_code: Option<String>,
     pub unavailable_action: Option<String>,
@@ -476,17 +547,18 @@ impl Backend {
             .send()
             .await?
             .error_for_status()?;
-        snapshot(
+        validate_snapshot(
+            // Deserialize directly from raw response bytes so `OrderedWindows` preserves
+            // server JSON key order instead of sorting through `serde_json::Value`'s `BTreeMap`.
             // Console can return 1,000 rows with two 256-unit model identifiers each.
-            read_json_limited(response, 4 * 1024 * 1024).await?,
+            read_json_typed_limited(response, 4 * 1024 * 1024).await?,
             provider,
             model,
         )
     }
 }
 
-fn snapshot(body: serde_json::Value, provider: &str, model: &str) -> Result<Usage> {
-    let usage: Usage = serde_json::from_value(body)?;
+fn validate_snapshot(usage: Usage, provider: &str, model: &str) -> Result<Usage> {
     if usage.requested_provider_id != provider
         || usage.model_id.as_deref().unwrap_or_default() != model
         || usage.windows.len() > 128
@@ -498,6 +570,11 @@ fn snapshot(body: serde_json::Value, provider: &str, model: &str) -> Result<Usag
         return Err("invalid provider usage snapshot".into());
     }
     Ok(usage)
+}
+
+#[cfg(test)]
+fn snapshot(body: serde_json::Value, provider: &str, model: &str) -> Result<Usage> {
+    validate_snapshot(serde_json::from_value(body)?, provider, model)
 }
 
 #[cfg(test)]
@@ -514,6 +591,78 @@ fn checks_requested_provider_and_model_even_when_the_provider_alias_is_canonical
     assert_eq!(usage.windows["7d"].reset_at, None);
     assert!(snapshot(body.clone(), "openai", "example").is_err());
     assert!(snapshot(body, "codex", "other").is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn windows_preserve_server_json_order() {
+    let raw = r#"{
+        "requestedProviderId": "openai",
+        "providerName": "OpenAI",
+        "supported": true,
+        "configured": true,
+        "ok": true,
+        "windows": {
+            "weekly": { "usedPercent": 0.0, "resetAt": 1800000000000.0 },
+            "credits_balance": { "balanceUSD": { "remaining": 12.5, "total": 20.0 } }
+        }
+    }"#;
+    let usage: Usage = serde_json::from_str(raw).unwrap();
+    let keys: Vec<&str> = usage.windows.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        vec!["weekly", "credits_balance"],
+        "BA34: windows must keep JSON insertion order (weekly before credits_balance)"
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn provider_usage_http_fetch_preserves_window_order() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let body = r#"{
+        "requestedProviderId": "openai",
+        "providerName": "OpenAI",
+        "supported": true,
+        "configured": true,
+        "ok": true,
+        "windows": {
+            "weekly": { "usedPercent": 0.0, "resetAt": 1800000000000.0 },
+            "credits_balance": { "balanceUSD": { "remaining": 12.5, "total": 20.0 } }
+        }
+    }"#;
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut req = [0u8; 2048];
+        let _ = stream.read(&mut req);
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(resp.as_bytes()).unwrap();
+    });
+
+    let mut backend = Backend::unauthenticated(&format!("http://{addr}/")).unwrap();
+    backend.workspace = "ws-1".into();
+    backend.session = "ses-1".into();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let usage = rt.block_on(backend.provider_usage("openai", "")).unwrap();
+    server.join().unwrap();
+
+    let keys: Vec<&str> = usage.windows.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        vec!["weekly", "credits_balance"],
+        "BA34: live HTTP provider_usage() fetch must preserve JSON window key order"
+    );
 }
 
 #[cfg(test)]

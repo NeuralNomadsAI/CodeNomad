@@ -166,7 +166,7 @@ pub fn background_shell_row<S: 'static>(
         .py(t.space(Space::Xs).px())
         .fill(t.color("surface-control"))
         .hover(t.color("surface-hover-overlay"))
-        .border(1.0, t.color("border-base"))
+        .border(1.0, t.color("border-base").alpha(0.5))
         .border_layout()
         .cursor(Cursor::Pointer)
         .focusable(true)
