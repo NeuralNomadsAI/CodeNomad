@@ -507,12 +507,13 @@ fn session_prev_and_next_select_visible_sessions_and_respect_overrides() {
                     "unexpected session request: {}",
                     req.header
                 );
-                req.reply(404, json!({})).await;
+                let _ = req.try_reply(404, json!({})).await;
             }
             for _ in 0..300 {
-                let mut done = false;
-                rt.update(|s, tx| done = crate::launcher::poll(s, tx));
-                if done {
+                rt.update(|s, tx| {
+                    crate::launcher::poll(s, tx);
+                });
+                if !rt.state.screen.launcher().unwrap().pending {
                     break;
                 }
                 crate::platform::sleep(std::time::Duration::from_millis(10)).await;

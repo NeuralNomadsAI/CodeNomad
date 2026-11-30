@@ -12,7 +12,7 @@ use codenomad_client::{
     git::{Repository, Worktree, Worktrees},
     http::ChildSession,
 };
-use rune::{Cx, El, Env, Runtime, edit::TextEdit};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, edit::TextEdit};
 
 fn french(s: &State, cx: &mut Cx<State>) -> El {
     strings::with_locale("fr", || crate::view(s, cx))
@@ -43,6 +43,14 @@ fn choose_option(rt: &mut Runtime<State>, label: &str) {
     let y = opt.rect[1] + opt.rect[3] * 0.5;
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
     settle(rt);
 }
 
@@ -356,13 +364,15 @@ fn sh49_scope_checkboxes_hidden_matches_favorites_only_and_reset() {
     // Narrowing to a worktree with no favorites renders the localized empty favorites notice.
     click(&mut rt, "session-worktree-filter-trigger");
     choose_option(&mut rt, "Espace de travail");
+    rt.update(|s, _| crate::launcher::search::receive_fixture(s, vec![]));
+    settle(&mut rt);
     assert!(visible_session_ids(&rt.state).is_empty());
     assert!(
         rt.find("sessions-favorites-empty").is_some(),
         "empty favorites filter must display sessionList.favorite.empty notice"
     );
 
-    // 4. Select a row after broadening, change sort/archive/query, then click `Réinitialiser`:
+    // 4. Select a matching row after broadening, then click `Réinitialiser`:
     //    every filter, sort, query, scope checkbox, favorites-only and selection resets to default.
     click(&mut rt, "session-worktree-filter-trigger");
     choose_option(&mut rt, "Tous les worktrees");
@@ -370,11 +380,11 @@ fn sh49_scope_checkboxes_hidden_matches_favorites_only_and_reset() {
     choose_option(&mut rt, "Nom");
     click(&mut rt, "session-archive-filter-trigger");
     choose_option(&mut rt, "Toutes les sessions");
-    click(&mut rt, "session-select-ses_bravo");
     rt.update(|s, _| {
         s.screen.launcher_mut().unwrap().search = TextEdit::new("bravo");
     });
     settle(&mut rt);
+    click(&mut rt, "session-select-ses_bravo");
     assert!(session_actions::is_selected(&rt.state, "ses_bravo"));
 
     click(&mut rt, "session-filter-reset");
@@ -401,4 +411,165 @@ fn sh49_scope_checkboxes_hidden_matches_favorites_only_and_reset() {
         rt.find("session-expand-ses_zulu").is_some(),
         "closed sidebar must preserve tree expander for parents with children"
     );
+}
+
+#[test]
+fn archive_picker_escape_preserves_other_filters_and_keyboard_changes_the_archive_scope() {
+    let (mut s, backend, project) = filter_fixture();
+    backend
+        .client
+        .set_session_archived_flag(&project.id, "ses_child_b", true);
+    s.shell.touch_override = true;
+    let mut rt = Runtime::new(s, french, (390.0, 800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    click(&mut rt, "sessions-panel-toggle");
+    click(&mut rt, "session-search-toggle");
+    click(&mut rt, "session-worktree-filter-trigger");
+    choose_option(&mut rt, "Alpha UI");
+    click(&mut rt, "session-filter-favorites-only");
+    click(&mut rt, "session-filter-main");
+    rt.update(|s, _| {
+        s.screen.launcher_mut().unwrap().search = TextEdit::new(" enfant ");
+    });
+    settle(&mut rt);
+    assert!(visible_session_ids(&rt.state).is_empty());
+
+    click(&mut rt, "session-archive-filter-trigger");
+    let label = Some("Filtrer les sessions par archivage");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.role == "listbox" && e.label.as_deref() == label)
+    );
+    press(&mut rt, Key::Escape);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| { e.focused && e.role == "combobox" && e.label.as_deref() == label })
+    );
+    assert!(rt.state.shell.floating_sessions().is_some());
+    assert_eq!(
+        session_actions::archive_filter(&rt.state),
+        ArchiveFilter::Active
+    );
+    assert_eq!(rt.state.screen.launcher().unwrap().search.text, " enfant ");
+
+    press(&mut rt, Key::Down);
+    assert_eq!(
+        session_actions::archive_filter(&rt.state),
+        ArchiveFilter::Archived
+    );
+    assert_eq!(visible_session_ids(&rt.state), ["ses_child_b"]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Archivée"))
+    );
+    click(&mut rt, "session-select-ses_child_b");
+    assert!(session_actions::is_selected(&rt.state, "ses_child_b"));
+    click(&mut rt, "session-filter-subsessions");
+    assert!(visible_session_ids(&rt.state).is_empty());
+    assert!(rt.elements().iter().any(|e| {
+        e.role == "button" && e.label.as_deref() == Some("Afficher 1 résultat masqué")
+    }));
+    click(&mut rt, "session-filter-show-hidden");
+    assert_eq!(visible_session_ids(&rt.state), ["ses_child_b"]);
+    assert!(!session_actions::is_selected(&rt.state, "ses_child_b"));
+    click(&mut rt, "session-filter-reset");
+    assert_eq!(
+        visible_session_ids(&rt.state),
+        ["ses_bravo", "ses_zulu", "ses_alpha"]
+    );
+}
+
+#[test]
+fn server_search_keeps_literal_id_matches_and_excludes_wildcard_overmatches_from_selection() {
+    let (mut s, _, _) = filter_fixture();
+    let l = s.screen.launcher_mut().unwrap();
+    l.show_search = true;
+    l.search = TextEdit::new("ses_al");
+    let result = |id: &str, title: &str| codenomad_client::catalog::Member {
+        session: Session {
+            id: id.into(),
+            title: title.into(),
+        },
+        directory: "/mnt/d/repo/.wt/alpha".into(),
+        parent: None,
+        updated: 500,
+        archived: false,
+        interrupted_idle: None,
+    };
+    crate::launcher::search::receive_fixture(
+        &mut s,
+        vec![
+            result("unrelated", "ses-al is not a literal match"),
+            result("off-page", "Off-page SES_AL match"),
+        ],
+    );
+    assert_eq!(visible_session_ids(&s), ["off-page", "ses_alpha"]);
+    let mut rt = Runtime::new(s, french, (1280.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    click(&mut rt, "session-select-all");
+    assert!(session_actions::is_selected(&rt.state, "off-page"));
+    assert!(session_actions::is_selected(&rt.state, "ses_alpha"));
+    assert!(!session_actions::is_selected(&rt.state, "unrelated"));
+}
+
+#[test]
+fn completed_search_uses_the_server_title_instead_of_a_stale_local_title() {
+    let (mut s, _, _) = filter_fixture();
+    let l = s.screen.launcher_mut().unwrap();
+    l.show_search = true;
+    l.search = TextEdit::new("Alpha task");
+    assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+    let updated = codenomad_client::catalog::Member {
+        session: Session {
+            id: "ses_alpha".into(),
+            title: "Beta task".into(),
+        },
+        directory: "/mnt/d/repo/.wt/alpha".into(),
+        parent: None,
+        updated: 500,
+        archived: false,
+        interrupted_idle: None,
+    };
+    crate::launcher::search::receive_fixture(&mut s, vec![updated.clone()]);
+    assert!(visible_session_ids(&s).is_empty());
+
+    s.screen.launcher_mut().unwrap().search = TextEdit::new("Beta task");
+    crate::launcher::search::receive_fixture(&mut s, vec![updated]);
+    assert_eq!(visible_session_ids(&s), ["ses_alpha"]);
+}
+
+#[test]
+fn filtering_without_text_includes_off_page_archived_subsessions() {
+    let (mut s, _, _) = filter_fixture();
+    s.screen.launcher_mut().unwrap().show_search = true;
+    crate::launcher::search::receive_fixture(
+        &mut s,
+        vec![codenomad_client::catalog::Member {
+            session: Session {
+                id: "off-page-child".into(),
+                title: "Older conversation".into(),
+            },
+            directory: "/mnt/d/repo/.wt/alpha".into(),
+            parent: Some("off-page-parent".into()),
+            updated: 500,
+            archived: true,
+            interrupted_idle: None,
+        }],
+    );
+    let mut rt = Runtime::new(s, french, (1280.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    click(&mut rt, "session-archive-filter-trigger");
+    choose_option(&mut rt, "Sessions archivées");
+    click(&mut rt, "session-filter-subsessions");
+    click(&mut rt, "session-filter-main");
+    assert_eq!(visible_session_ids(&rt.state), ["off-page-child"]);
+
+    click(&mut rt, "session-select-off-page-child");
+    click(&mut rt, "session-worktree-filter-trigger");
+    choose_option(&mut rt, "Alpha UI");
+    assert_eq!(visible_session_ids(&rt.state), ["off-page-child"]);
+    assert!(session_actions::is_selected(&rt.state, "off-page-child"));
 }

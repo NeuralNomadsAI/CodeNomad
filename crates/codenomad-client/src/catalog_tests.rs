@@ -576,7 +576,11 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
             {"directory":"/alias", "serviceDirectory":"/linked"},
             {"directory":"/missing","nestedFolderMissing":true}
         ]});
-        let session = json!({"id":"later","title":"Off page","location":{"directory":"/linked"},"listWorktreeSlug":"linked"});
+        let session = json!({
+            "id": "later", "title": "Off page", "parentID": "not-a-match",
+            "location": { "directory": "/linked" }, "listWorktreeSlug": "linked",
+            "time": { "archived": 42, "updated": 42 }
+        });
         let server = Server::start(vec![
             reply(
                 "GET /api/workspaces/workspace/worktrees",
@@ -597,7 +601,7 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
                 json!({"data":[],"cursor":{"next":"private-scope"}}),
             ),
             reply(
-                "GET /workspaces/workspace/instance/api/session?cursor=private-scope&limit=200",
+                "GET /workspaces/workspace/instance/api/session?cursor=private-scope&limit=200&directory=%2Flinked",
                 None,
                 200,
                 json!({"data":[session.clone()],"cursor":{}}),
@@ -608,6 +612,24 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
                 200,
                 json!({"data":session}),
             ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&search=Scoped",
+                None,
+                200,
+                json!({"data":[],"cursor":{}}),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session?directory=%2Flinked&limit=200&order=desc&archived=true",
+                None,
+                200,
+                json!({"data":[],"cursor":{"next":"archive-page"}}),
+            ),
+            reply(
+                "GET /workspaces/workspace/instance/api/session?cursor=archive-page&limit=200&directory=%2Flinked",
+                None,
+                200,
+                json!({"data":[session],"cursor":{}}),
+            ),
         ]);
         let backend = Backend::connect(&server.address, "").await.unwrap();
         let project = crate::catalog::Project {
@@ -615,17 +637,132 @@ fn server_search_follows_scoped_worktree_cursors_and_binds_the_exact_match() {
             path: "/trial".into(),
             temporary: false,
         };
-        let results = backend.search_sessions(&project, "Off page").await.unwrap();
+        let archive_read = backend.client.begin_session_archive_read();
+        let results = backend
+            .filter_sessions(&project, Some("Off page"), None, None, None)
+            .await
+            .unwrap()
+            .rows;
         assert_eq!(results.len(), 1);
         let found = &results[0];
-        assert_eq!(found.id, "later");
+        assert_eq!(found.session.id, "later");
+        assert_eq!(found.parent.as_deref(), Some("not-a-match"));
+        assert!(!backend.is_session_archived(&project, "later"));
+        backend.publish_session_search(&project.id, &results, &archive_read);
+        assert!(backend.is_session_archived(&project, "later"));
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "later", false);
+        backend.publish_session_search(&project.id, &results, &archive_read);
+        assert!(!backend.is_session_archived(&project, "later"));
         let (bound, info, slug) = backend
-            .bind_session_placed(&project, &found.id, false)
+            .bind_session_placed(&project, &found.session.id, false)
             .await
             .unwrap();
         assert_eq!(bound.session, info.id);
         assert_eq!(slug, "linked");
         assert_eq!(bound.session_directory.as_deref(), Some("/linked"));
+        assert!(
+            backend
+                .filter_sessions(&project, Some("Scoped"), Some("/linked"), None, None)
+                .await
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        let unfiltered = backend
+            .filter_sessions(&project, None, Some("/linked"), Some(true), None)
+            .await
+            .unwrap()
+            .rows;
+        assert_eq!(unfiltered[0].session.id, "later");
+        assert!(unfiltered[0].archived);
+        assert_eq!(unfiltered[0].parent.as_deref(), Some("not-a-match"));
+    });
+}
+
+#[test]
+fn bulk_delete_rechecks_archive_state_and_sends_the_confirmed_directory() {
+    run(async {
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let reply_for = |id: &str, time: Value| {
+            reply(
+                &format!("GET /workspaces/workspace/instance/api/session/{id}"),
+                None,
+                200,
+                json!({"data":{"id":id,"title":"Review","location":{"directory":"/linked"},"time":time}}),
+            )
+        };
+        let server = Server::start(vec![
+            reply_for("restored", json!({})),
+            reply_for("archived", json!({"archived":42})),
+            reply(
+                "DELETE /workspaces/workspace/instance/api/session/archived?directory=%2Flinked",
+                None,
+                204,
+                Value::Null,
+            ),
+        ]);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        assert!(
+            backend
+                .delete_matching_session(&project, "restored", "/linked", "Review", true)
+                .await
+                .is_err()
+        );
+        backend
+            .delete_matching_session(&project, "archived", "/linked", "Review", true)
+            .await
+            .unwrap();
+    });
+}
+
+#[test]
+fn archive_search_continuation_returns_earlier_pages_and_advances_the_same_scope() {
+    run(async {
+        let project = crate::catalog::Project {
+            id: "workspace".into(),
+            path: "/trial".into(),
+            temporary: false,
+        };
+        let mut replies = Vec::new();
+        for index in 0..11 {
+            let request = if index == 0 {
+                "GET /workspaces/workspace/instance/api/session?directory=%2Ftrial&limit=200&order=desc&archived=true".to_owned()
+            } else {
+                format!(
+                    "GET /workspaces/workspace/instance/api/session?cursor=cursor-{index}&limit=200"
+                )
+            };
+            replies.push(reply(
+                &request,
+                None,
+                200,
+                json!({
+                    "data": [{"id":format!("archive-{index}"),"location":{"directory":"/trial"},"time":{"archived":42}}],
+                    "cursor": {"next": (index < 10).then(|| format!("cursor-{}", index + 1))}
+                }),
+            ));
+        }
+        let server = Server::start(replies);
+        let backend = Backend::connect(&server.address, "").await.unwrap();
+        let first = backend
+            .filter_sessions(&project, None, Some("/trial"), Some(true), None)
+            .await
+            .unwrap();
+        assert_eq!(first.rows.len(), 10);
+        assert!(first.next.is_some());
+        let last = backend
+            .filter_sessions(&project, None, Some("/trial"), Some(true), first.next)
+            .await
+            .unwrap();
+        assert_eq!(last.rows.len(), 1);
+        assert_eq!(last.rows[0].session.id, "archive-10");
+        assert!(last.next.is_none());
     });
 }
 

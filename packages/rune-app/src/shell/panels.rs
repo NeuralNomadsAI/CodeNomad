@@ -278,6 +278,7 @@ impl Panels {
             self.right_width_initialized = true;
         }
         let prev_floating = self.floating;
+        let sessions_were_visible = self.visible(0);
         self.width = width;
         self.touch = touch;
         let portrait = self.resolve_portrait(width, height, touch, screen_portrait);
@@ -307,6 +308,19 @@ impl Panels {
             self.screen_portrait = None;
         }
         self.dock_floating();
+        if sessions_were_visible
+            && !self.visible(0)
+            && [
+                REGIONS[0],
+                "session-archive-filter-content",
+                "session-sort-filter-content",
+                "session-worktree-filter-content",
+            ]
+            .iter()
+            .any(|key| tx.focus_within(key))
+        {
+            tx.focus_when_shown(KEYS[0], tx.focus_visible());
+        }
         if self.resizing.is_some_and(|i| !self.visible(i)) {
             self.resizing = None;
         }
@@ -501,17 +515,17 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             e
         }
     };
-    let mut status_overlays = Vec::new();
+    let mut panel_overlays = Vec::new();
     let mut panel = |i: usize, width, is_floating| {
         let content = if i == 0 {
-            sidebar::view(s, width, touch, rtl, is_floating)
+            sidebar::view(s, width, touch, rtl, is_floating, &mut panel_overlays)
         } else if floating != Some(0)
             && right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status
         {
             let (content, overlays) = status_panel::collect_overlays(&s.shell.status_hints, || {
                 right_panel::view(s, width, touch, is_floating)
             });
-            status_overlays = overlays;
+            panel_overlays.extend(overlays);
             content
         } else {
             right_panel::view(s, width, touch, is_floating)
@@ -640,7 +654,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         };
         root = root.child(panel(index, width, true));
     }
-    header_overlays.extend(status_overlays);
+    header_overlays.extend(panel_overlays);
     rune_theme_codenomad::layout::with_overlays(root, header_overlays)
 }
 
