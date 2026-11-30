@@ -413,8 +413,13 @@ impl JsonSyntax {
     }
 }
 
-pub(crate) fn validate_json_syntax(raw: &[u8]) -> bool {
+pub(crate) fn validate_json_syntax_while(raw: &[u8], current: impl Fn() -> bool) -> bool {
     let mut syntax = JsonSyntax::new();
-    syntax.feed(raw);
+    for chunk in raw.chunks(64 * 1024) {
+        if !current() {
+            return false;
+        }
+        syntax.feed(chunk);
+    }
     syntax.is_valid_eof()
 }

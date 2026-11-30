@@ -1,13 +1,13 @@
 //! Commands and display events for the native prototype.
 #[cfg(any(test, feature = "test-support"))]
 use crate::{CODE, Message};
-use codenomad_client::backend::HistoryFence;
 pub use codenomad_client::transport::{
     Command, Event, HistoryEdge, PromptOutcome, publish, run_backend,
 };
 #[cfg(test)]
 pub use codenomad_client::wire::decode_event;
 use codenomad_client::{Receiver, Sender, bounded};
+use codenomad_client::{backend::HistoryFence, recovery::InitialWindow};
 #[cfg(feature = "test-support")]
 use std::time::Duration;
 #[cfg(any(test, feature = "test-support"))]
@@ -30,11 +30,18 @@ pub fn synthetic() -> Vec<crate::history::Row> {
 }
 pub fn start(s: &mut crate::State, bootstrap: bool) {
     s.agent = None;
-    launch(s, Startup::Configured { bootstrap }, None, false, None);
+    launch(
+        s,
+        Startup::Configured { bootstrap },
+        None,
+        false,
+        None,
+        None,
+    );
 }
 
 pub(crate) fn start_bound(s: &mut crate::State, backend: crate::backend::Backend) {
-    start_bound_at(s, backend, None, false, None);
+    start_bound_at(s, backend, None, false, None, None);
 }
 
 pub(crate) fn start_bound_at(
@@ -43,8 +50,16 @@ pub(crate) fn start_bound_at(
     anchor: Option<String>,
     same_checkout: bool,
     placement: Option<HistoryFence>,
+    initial_window: Option<InitialWindow>,
 ) {
-    launch(s, Startup::Bound(backend), anchor, same_checkout, placement);
+    launch(
+        s,
+        Startup::Bound(backend),
+        anchor,
+        same_checkout,
+        placement,
+        initial_window,
+    );
 }
 enum Startup {
     Configured { bootstrap: bool },
@@ -57,6 +72,7 @@ fn launch(
     anchor: Option<String>,
     same_checkout: bool,
     placement: Option<HistoryFence>,
+    initial_window: Option<InitialWindow>,
 ) {
     s.status_usage.attach();
     s.status_permissions.attach(match &startup {
@@ -85,7 +101,9 @@ fn launch(
     let reading = match &startup {
         Startup::Bound(backend) => {
             let (mut reader, mut lane) = super::reader::Reader::open();
-            reader.pending_placement = placement.is_some();
+            if placement.is_some() {
+                reader.cold_start();
+            }
             lane.on_session_deleted = crate::workspace::session_deleted_hook(s, &backend.session);
             if let Some(id) = anchor {
                 reader.resume(super::reading::Bookmark::Message { id, offset: 0.0 });
@@ -119,7 +137,16 @@ fn launch(
         match startup {
             Startup::Configured { bootstrap } => run_configured(out, input, wake, bootstrap).await,
             Startup::Bound(backend) => {
-                run_bound(Ok(backend), out, input, wake, reading, placement).await
+                run_bound(
+                    Ok(backend),
+                    out,
+                    input,
+                    wake,
+                    reading,
+                    placement,
+                    initial_window,
+                )
+                .await
             }
         }
     });
@@ -145,7 +172,7 @@ async fn run_configured(
                     .flatten();
                 authenticate_and_run(target, password, token, out, input, wake).await;
             }
-            Err(error) => run_bound(Err(error), out, input, wake, None, None).await,
+            Err(error) => run_bound(Err(error), out, input, wake, None, None, None).await,
         }
         return;
     }
@@ -175,21 +202,21 @@ pub(crate) async fn authenticate_and_run(
         Ok(()) => match target.prompt_directory().await {
             Ok(directory) => {
                 target.session_directory = Some(directory);
-                run_bound(Ok(target), out, input, wake, None, None).await;
+                run_bound(Ok(target), out, input, wake, None, None, None).await;
             }
             Err(error) if codenomad_client::http::authentication_expired(&error) => {
                 publish(&out, &wake, Event::authentication_required(target)).await;
                 drop(out);
                 wake();
             }
-            Err(error) => run_bound(Err(error), out, input, wake, None, None).await,
+            Err(error) => run_bound(Err(error), out, input, wake, None, None, None).await,
         },
         Err(error) if codenomad_client::http::authentication_expired(&error) => {
             publish(&out, &wake, Event::authentication_required(target)).await;
             drop(out);
             wake();
         }
-        Err(error) => run_bound(Err(error), out, input, wake, None, None).await,
+        Err(error) => run_bound(Err(error), out, input, wake, None, None, None).await,
     }
 }
 
@@ -200,6 +227,7 @@ async fn run_bound(
     wake: rune::Waker,
     reading: Option<codenomad_client::recovery::ReadingLane>,
     placement: Option<HistoryFence>,
+    initial_window: Option<InitialWindow>,
 ) {
     let result = match (backend, reading) {
         (Ok(backend), Some(reading)) => {
@@ -210,6 +238,7 @@ async fn run_bound(
                 wake.clone(),
                 reading,
                 placement,
+                initial_window,
             )
             .await
         }

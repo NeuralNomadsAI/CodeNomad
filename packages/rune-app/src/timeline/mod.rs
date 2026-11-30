@@ -107,7 +107,6 @@ impl Default for OutlineLane {
 
 pub(crate) struct RebindState {
     width: f32,
-    outline_lane: OutlineLane,
 }
 
 #[derive(Default)]
@@ -117,6 +116,7 @@ pub(crate) struct Timeline {
     mutation: Option<(Rc<Cell<u64>>, u64)>,
     cold_only: bool,
     scan: Option<Scan>,
+    selection_suspended: bool,
     prefetched: Option<codenomad_client::timeline::PrefetchedOutline>,
     outline_lane: OutlineLane,
     revision: Arc<OutlineRevision>,
@@ -436,6 +436,13 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             t.refresh |= !t.online;
             t.online = true;
         }
+        Event::GuardedReaderSync { page, fence, .. } if fence.is_current() => {
+            t.refresh |= !t.online;
+            t.online = true;
+            t.changed = true;
+            t.refresh |= t.running && !page.running;
+            t.running = page.running;
+        }
         Event::ReaderSync { .. } | Event::Sync(_) => {
             t.refresh |= !t.online;
             t.online = true;
@@ -556,10 +563,7 @@ pub(super) fn apply_width(s: &mut State, width: f32, tx: &mut rune::Tx) -> bool 
 
 pub(crate) fn rebind_state(s: &State) -> RebindState {
     let t = &s.transcript_display.timeline;
-    RebindState {
-        width: t.width,
-        outline_lane: t.outline_lane.clone(),
-    }
+    RebindState { width: t.width }
 }
 
 pub(crate) fn restore_rebind_state(s: &mut State, saved: RebindState) {
@@ -567,7 +571,6 @@ pub(crate) fn restore_rebind_state(s: &mut State, saved: RebindState) {
     if saved.width.is_finite() && saved.width > 0.0 {
         t.width = saved.width;
     }
-    t.outline_lane = saved.outline_lane;
 }
 
 pub(super) fn bump_width_probe(s: &mut State) {
@@ -587,6 +590,17 @@ pub(crate) fn demanded(s: &State) -> bool {
     conversation_shown(s)
         && crate::settings::show_timeline(s)
         && rune_theme_codenomad::timeline::fits(t.width)
+}
+
+pub(crate) fn suspend_for_selection(s: &mut State) {
+    let timeline = owner(s);
+    timeline.selection_suspended = true;
+    cancel_scan(timeline);
+}
+
+pub(crate) fn resume_after_selection(s: &mut State) {
+    let timeline = owner(s);
+    timeline.refresh |= std::mem::take(&mut timeline.selection_suspended);
 }
 
 pub(crate) fn prefetch_wanted(s: &State) -> bool {
@@ -879,6 +893,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let t = owner(s);
     if t.online
+        && !t.selection_suspended
         && t.refresh
         && t.scan.is_none()
         && let Some(backend) = t.backend.clone()

@@ -41,6 +41,8 @@ pub struct Activity {
     pub coverage: Coverage,
     pub requests: Coverage,
     pub actors: Vec<Actor>,
+    /// Present only when absence from the complete actor families is established.
+    pub family_sessions: Option<HashSet<String>>,
 }
 
 pub struct Actor {
@@ -304,6 +306,15 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
             request: requests.get(actor.session_id.as_str()).copied(),
         })
         .collect();
+    let family_sessions = (window.total == ctx.actors.len() as u64
+        && row.activity.family.state == Coverage::Observed)
+        .then(|| {
+            roots
+                .into_iter()
+                .chain(members.keys().copied())
+                .map(str::to_owned)
+                .collect()
+        });
     Ok(Activity {
         revision: ctx.revision,
         observed_at: page.observed_at.ok_or("missing Mission observation time")?,
@@ -311,6 +322,7 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         coverage: row.coverage,
         requests: row.requests.state,
         actors,
+        family_sessions,
     })
 }
 

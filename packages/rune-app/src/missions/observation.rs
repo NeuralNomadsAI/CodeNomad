@@ -98,6 +98,7 @@ impl Observation {
                 coverage: Coverage::Observed,
                 requests: Coverage::Observed,
                 actors: vec![actor],
+                family_sessions: None,
             });
             self.current_end = Some(1);
         }
@@ -429,6 +430,7 @@ mod tests {
             coverage: Coverage::Partial,
             requests: Coverage::Unknown,
             actors: vec![],
+            family_sessions: None,
         }
     }
 

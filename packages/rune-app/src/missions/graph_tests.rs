@@ -510,6 +510,7 @@ fn observation_actor_states_ranks_permission_over_running_over_queued_over_unkno
         },
         coverage: Coverage::Observed,
         requests: Coverage::Observed,
+        family_sessions: None,
         actors: vec![
             Actor {
                 session_id: "ses-1".into(),

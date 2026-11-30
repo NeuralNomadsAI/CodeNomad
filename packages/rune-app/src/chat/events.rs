@@ -114,6 +114,13 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                     }
                 }
             }
+            Event::GuardedReaderSync { page, fence, .. } if fence.is_current() => {
+                for m in &page.rows {
+                    if m.role == "user" {
+                        composer::confirm_unconfirmed_id(s, &m.id);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -129,6 +136,12 @@ fn drain_chat(
     defer_reader_sync: bool,
     clock: Option<f64>,
 ) -> (bool, bool) {
+    if !crate::launcher::selection_pending(s) {
+        if let Some(reader) = &mut s.reader {
+            reader.resume_after_selection();
+        }
+        crate::timeline::resume_after_selection(s);
+    }
     let mut changed = s.agent.as_mut().is_some_and(|a| a.poll());
     let mut session_deleted = false;
     if changed
@@ -167,7 +180,7 @@ fn drain_chat(
         });
         let Some(event) = event else { break };
         crate::timeline::observe(s, &event);
-        let stale_activity = matches!(&event, Event::ReaderSync { version, .. }
+        let stale_activity = matches!(&event, Event::ReaderSync { version, .. } | Event::GuardedReaderSync { version, .. }
             if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
         settings::connection_event(s, &event, affects_preferences);
         match event {
@@ -481,6 +494,11 @@ fn drain_chat(
                     if let Some(agent) = &mut s.agent {
                         agent.attention.disconnected();
                     }
+                    if crate::workspace::active_session(s) == Some(session_id.as_str())
+                        && let Some(l) = s.screen.launcher_mut()
+                    {
+                        l.rebind_after_send = Some(session_id.clone());
+                    }
                 } else if matches!(
                     event,
                     codenomad_client::transport::WorkspaceEvent::Stopped { .. }
@@ -520,10 +538,42 @@ fn drain_chat(
                 let _ = newly_connected;
                 settings::invalidate(s, owner);
             }
-            event @ (Event::Sync(_) | Event::ReaderSync { .. }) => {
+            Event::InitialWindowPreview { rows, boundary } => {
+                if visible && install_initial_preview(s, rows, boundary) {
+                    changed = true;
+                }
+                continue;
+            }
+            event @ (Event::Sync(_)
+            | Event::ReaderSync { .. }
+            | Event::GuardedReaderSync { .. }) => {
                 let (page, reader_version) = match event {
                     Event::Sync(page) => (page, None),
                     Event::ReaderSync { page, version } => (page, Some(version)),
+                    Event::GuardedReaderSync {
+                        page,
+                        version,
+                        fence,
+                    } => {
+                        if !fence.is_current() {
+                            if visible && install_initial_preview(s, page.rows, fence.boundary()) {
+                                changed = true;
+                            }
+                            if let Some(reader) = &mut s.reader {
+                                reader.refresh_stale_initial_window();
+                            }
+                            continue;
+                        }
+                        if !stale_activity {
+                            if let Some(reader) = &mut s.reader {
+                                reader.observed_running(page.running, version, s.phase.running());
+                            }
+                            if let Some(agent) = &mut s.agent {
+                                agent.observe_running(page.running);
+                            }
+                        }
+                        (page, Some(version))
+                    }
                     _ => continue,
                 };
                 let newly_connected = !s.conversation_stream_connected;
@@ -1343,6 +1393,29 @@ fn drain_chat(
         changed | super::usage::family::Totals::poll(s),
         session_deleted,
     )
+}
+
+fn install_initial_preview(
+    s: &mut State,
+    rows: Vec<crate::history::Row>,
+    boundary: codenomad_client::backend::HistoryFence,
+) -> bool {
+    if !s.messages.is_empty()
+        || rows.is_empty()
+        || !s
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.mark_initial_preview(boundary))
+    {
+        return false;
+    }
+    s.messages = rows;
+    s.transcript_display
+        .reading_mut()
+        .note_content_layout_change();
+    crate::timeline::structure_changed(s);
+    s.revision += 1;
+    true
 }
 
 fn suspend_preserving_page_retry(s: &mut State) {
