@@ -411,7 +411,7 @@ fn playbook_reader_fetches_and_renders_steps_roles_and_instructions() {
         let http = Http::new().await;
         let mut panel = make_panel(&http);
 
-        panel.open_playbook(Template::Debug, TaskMode::Native, "mission-detail-playbook");
+        panel.open_playbook(Template::Debug, TaskMode::Native, "mission-editor-playbook");
         panel.poll();
         let req = http.accept().await;
         assert!(

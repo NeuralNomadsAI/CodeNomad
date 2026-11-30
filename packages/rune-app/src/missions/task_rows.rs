@@ -1,6 +1,5 @@
 use super::graph::{
-    GraphNodeState, MAX_INLINE_DEPENDENCIES, RailLayout, build_rail_layout, classify_row_state,
-    omitted_text,
+    GraphNodeState, RailLayout, build_rail_layout, classify_row_state, omitted_text,
 };
 #[cfg(test)]
 use super::observation::Observation;
@@ -9,15 +8,10 @@ use crate::strings::{locale, t};
 use codenomad_client::missions::MapHeader;
 use codenomad_client::{
     history::valid_id,
-    missions::{ActorState, ReportOutcome, Task},
+    missions::{ActorState, Task},
 };
-use rune::{El, Tx, text};
-use rune_theme_codenomad::{
-    TextRole, catalogue,
-    git_panel::{self as theme, ButtonLook::Flat},
-    layout::{self, Layout},
-    missions::{self as mtheme, StatusTone},
-};
+use rune::{El, Tx};
+use rune_theme_codenomad::{catalogue, layout, missions as mtheme};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -52,8 +46,7 @@ pub(super) fn task_conversation(
     )
 }
 
-pub(super) type TaskOpen<S> = Rc<dyn Fn(&mut S, String, String, &mut Tx)>;
-pub(super) type ToggleExpand<S> = Rc<dyn Fn(&mut S, String, &mut Tx)>;
+pub(super) type TaskSelect<S> = Rc<dyn Fn(&mut S, String, String, &mut Tx)>;
 
 pub(super) fn role_label(role: &str) -> Cow<'static, str> {
     if role.is_empty() {
@@ -63,20 +56,6 @@ pub(super) fn role_label(role: &str) -> Cow<'static, str> {
     match catalogue::message(locale(), &key) {
         Some(label) => Cow::Borrowed(label),
         None => Cow::Owned(role.to_owned()),
-    }
-}
-
-fn outcome_meta(outcome: ReportOutcome) -> (&'static str, StatusTone) {
-    match outcome {
-        ReportOutcome::Completed => (
-            t("missions.control.task.status.completed"),
-            StatusTone::Completed,
-        ),
-        ReportOutcome::Blocked => (
-            t("missions.control.task.status.blocked"),
-            StatusTone::Blocked,
-        ),
-        ReportOutcome::Failed => (t("missions.control.task.status.failed"), StatusTone::Failed),
     }
 }
 
@@ -163,32 +142,15 @@ impl TaskRows {
         true
     }
 
-    fn title(&self, key: &str) -> &str {
-        self.keys.get(key).map_or("", |&i| title(&self.rows[i]))
-    }
-
     #[cfg(test)]
     pub fn view<S: 'static>(self: &Rc<Self>) -> El {
-        self.view_with_open::<S>(None, None, None)
+        self.view_tasks::<S>(None, None, None)
     }
 
-    #[cfg(test)]
-    pub fn view_with_open<S: 'static>(
+    pub fn view_tasks<S: 'static>(
         self: &Rc<Self>,
-        open_task_id: Option<String>,
-        on_open: Option<TaskOpen<S>>,
-        conversation: Option<(String, Rc<HashSet<String>>, OpenTask<S>)>,
-    ) -> El {
-        self.view_with_expandable(open_task_id, on_open, conversation, None, None, None)
-    }
-
-    pub fn view_with_expandable<S: 'static>(
-        self: &Rc<Self>,
-        open_task_id: Option<String>,
-        on_open: Option<TaskOpen<S>>,
-        conversation: Option<(String, Rc<HashSet<String>>, OpenTask<S>)>,
-        expanded_tasks: Option<Rc<HashSet<String>>>,
-        on_toggle_expand: Option<ToggleExpand<S>>,
+        selected_task_id: Option<String>,
+        on_select: Option<TaskSelect<S>>,
         actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
     ) -> El {
         let language = locale();
@@ -199,29 +161,18 @@ impl TaskRows {
         if self.rows.len() <= 60 {
             let mut list = mtheme::column()
                 .role("list")
-                .label(t("missions.control.profiles.role.specialist"));
+                .label(t("missionsPanel.tasks"));
             for (index, task) in self.rows.iter().enumerate() {
-                let action = conversation.as_ref().and_then(|(coordinator, actors, cb)| {
-                    task_conversation_with_actors(coordinator, actors, task)
-                        .map(|session_id| (session_id, cb.clone()))
-                });
-                let expanded = expanded_tasks
-                    .as_ref()
-                    .is_some_and(|set| set.contains(&task.id));
                 let row_el = crate::strings::with_locale(language, || {
                     self.row(
                         index,
                         task,
-                        open_task_id.as_deref(),
-                        on_open.as_ref(),
-                        action,
-                        expanded,
-                        on_toggle_expand.as_ref(),
+                        selected_task_id.as_deref(),
+                        on_select.as_ref(),
                         actor_states.as_ref(),
                         rtl,
                     )
-                })
-                .key(format!("mission-task-{}", task.id));
+                });
                 list = list.child(row_el);
             }
             return list;
@@ -233,22 +184,12 @@ impl TaskRows {
             move |_: &S, i| Cow::Owned(format!("mission-task-{}", keys.rows[i].id)),
             move |_: &S, i| {
                 let task = &rows.rows[i];
-                let action = conversation.as_ref().and_then(|(coordinator, actors, cb)| {
-                    task_conversation_with_actors(coordinator, actors, task)
-                        .map(|session_id| (session_id, cb.clone()))
-                });
-                let expanded = expanded_tasks
-                    .as_ref()
-                    .is_some_and(|set| set.contains(&task.id));
                 crate::strings::with_locale(language, || {
                     rows.row(
                         i,
                         task,
-                        open_task_id.as_deref(),
-                        on_open.as_ref(),
-                        action,
-                        expanded,
-                        on_toggle_expand.as_ref(),
+                        selected_task_id.as_deref(),
+                        on_select.as_ref(),
                         actor_states.as_ref(),
                         rtl,
                     )
@@ -256,19 +197,15 @@ impl TaskRows {
             },
         )
         .role("list")
-        .label(t("missions.control.profiles.role.specialist"))
+        .label(t("missionsPanel.tasks"))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn row<S: 'static>(
         &self,
         index: usize,
         task: &Task,
-        open_task_id: Option<&str>,
-        on_open: Option<&TaskOpen<S>>,
-        action: Option<(String, OpenTask<S>)>,
-        expanded: bool,
-        on_toggle_expand: Option<&ToggleExpand<S>>,
+        selected_task_id: Option<&str>,
+        on_select: Option<&TaskSelect<S>>,
         actor_states: Option<&(String, Rc<HashMap<String, ActorState>>)>,
         rtl: bool,
     ) -> El {
@@ -279,104 +216,8 @@ impl TaskRows {
         // pass `asked = false` until mission question routing is wired into `Panel`.
         let node_state = classify_row_state(task, coordinator, activities, false);
         let meta = node_state.meta();
-        let active = on_open.is_some() && open_task_id == Some(task.id.as_str());
-        let role = role_label(task.role());
-        let role_opt = (!role.is_empty()).then_some(role.as_ref());
-        let has_preview = task
-            .report()
-            .is_some_and(|report| report.excerpt().is_some_and(|e| !e.trim().is_empty()))
-            || task.report_count > 0;
-        let mut actions = Vec::new();
-        if has_preview && let Some(toggle) = on_toggle_expand {
-            let id = task.id.clone();
-            let toggle = toggle.clone();
-            let label = t(if expanded {
-                "missionsPanel.row.collapse"
-            } else {
-                "missionsPanel.row.expand"
-            });
-            actions.push(
-                theme::icon_button(
-                    if expanded {
-                        &mtheme::CHEVRON_DOWN
-                    } else {
-                        &mtheme::CHEVRON_RIGHT
-                    },
-                    format!("{label} · {title}"),
-                    false,
-                    Some(expanded),
-                    move |s: &mut S, tx| {
-                        toggle(s, id.clone(), tx);
-                        tx.instant();
-                    },
-                )
-                .key(format!("mission-task-expand-{}", task.id)),
-            );
-        }
-        if let Some(open) = on_open {
-            let id = task.id.clone();
-            let key = task.key.clone();
-            let open = open.clone();
-            actions.push(
-                theme::icon_button(
-                    &mtheme::EYE,
-                    format!("{} · {title}", t("missions.control.task.details")),
-                    false,
-                    Some(active),
-                    move |s: &mut S, tx| open(s, id.clone(), key.clone(), tx),
-                )
-                .key(format!("mission-task-eye-{}", task.id)),
-            );
-        }
-        if let Some((session_id, open)) = action {
-            actions.push(
-                theme::icon_button(
-                    &mtheme::CONVERSATION,
-                    t("missionsPanel.task.openConversation"),
-                    false,
-                    None,
-                    move |s: &mut S, tx| {
-                        open(s, session_id.clone(), tx);
-                        tx.instant();
-                    },
-                )
-                .key(format!("mission-task-open-{}", task.id)),
-            );
-        }
+        let selected = selected_task_id == Some(task.id.as_str());
         let lang = locale();
-        let blocked_by = (!task.blocked_by.is_empty())
-            .then(|| {
-                let mut shown = Vec::new();
-                let mut seen = HashSet::new();
-                let mut extra = 0usize;
-                for key in &task.blocked_by {
-                    if !seen.insert(key.as_str()) {
-                        continue;
-                    }
-                    let name = self.title(key);
-                    if name.is_empty() {
-                        continue;
-                    }
-                    if shown.len() < MAX_INLINE_DEPENDENCIES {
-                        shown.push(name);
-                    } else {
-                        extra += 1;
-                    }
-                }
-                if shown.is_empty() {
-                    return None;
-                }
-                let mut joined = shown.join(", ");
-                if extra > 0 {
-                    joined.push_str(&format!(" +{extra}"));
-                }
-                Some(catalogue::format(
-                    lang,
-                    "missions.control.task.blockedBy",
-                    &[("tasks", joined.as_str())],
-                ))
-            })
-            .flatten();
         let (omitted_deps, omitted_dependents) = self.rail.omitted_counts(index);
         let description = match omitted_text(lang, omitted_deps, omitted_dependents) {
             Some(note) => format!("{} · {note}", meta.label),
@@ -385,48 +226,24 @@ impl TaskRows {
         let rail = self.rail.row(index).map(|row_rail| {
             mtheme::task_rail_gutter(format!("mission-task-rail-{}", task.id), row_rail, rtl)
         });
-        let expanded_body = (expanded && has_preview).then(|| {
-            let mut box_el = mtheme::inset_box().key(format!("mission-task-preview-{}", task.id));
-            if let Some(report) = task.report() {
-                let (outcome_label, outcome_tone) = outcome_meta(report.outcome);
-                box_el = box_el.child(mtheme::status_badge(outcome_label, outcome_tone));
-                if let Some(excerpt) = report.excerpt().filter(|s| !s.trim().is_empty()) {
-                    box_el = box_el.child(text(excerpt).text_role(TextRole::Small).wrap_anywhere());
-                }
-            }
-            if let Some(open) = on_open {
-                let id = task.id.clone();
-                let key = task.key.clone();
-                let open = open.clone();
-                box_el = box_el.child(
-                    mtheme::action_bar().child(
-                        theme::button(
-                            t("missions.control.task.details"),
-                            Flat,
-                            false,
-                            move |s: &mut S, tx| open(s, id.clone(), key.clone(), tx),
-                        )
-                        .key(format!("mission-task-preview-open-{}", task.id)),
-                    ),
-                );
-            }
-            box_el
-        });
-        mtheme::task_card(
-            active,
+        let id = task.id.clone();
+        let key = task.key.clone();
+        let on_select = on_select.cloned();
+        mtheme::task_row(
+            format!("mission-task-{}", task.id),
+            format!("mission-task-select-{}", task.id),
+            selected,
             node_state == GraphNodeState::Retired,
             meta.glyph,
             meta.mark_tone,
-            meta.badge_tone,
             title,
-            meta.label,
             &description,
-            role_opt,
-            None,
-            actions,
-            blocked_by.as_deref(),
-            expanded_body,
             rail,
+            move |s: &mut S, tx| {
+                if let Some(cb) = &on_select {
+                    cb(s, id.clone(), key.clone(), tx);
+                }
+            },
         )
     }
 }
@@ -443,6 +260,7 @@ pub(super) fn title(task: &Task) -> &str {
 mod tests {
     use super::*;
     use rune::{Env, Runtime, ScrollSpec, col};
+    use rune_theme_codenomad::layout::Layout;
     use serde_json::json;
 
     #[test]
@@ -482,12 +300,8 @@ mod tests {
             .count();
         assert!((1..100).contains(&count), "{count} mounted rows");
         assert!(rt.find("mission-task-tsk-0").is_some());
+        assert!(rt.find("mission-task-rail-tsk-0").is_some());
         assert!(rt.find("mission-task-tsk-2399").is_none());
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("Depends on Task 2399")
-        );
         rt.update(|_, tx| tx.scroll_into_view("mission-task-tsk-2399"));
         for _ in 0..8 {
             rt.frame(1.0 / 60.0);
@@ -558,47 +372,42 @@ mod tests {
     }
 
     #[test]
-    fn task_row_coexists_reader_eye_and_worker_conversation_button() {
+    fn ba92_task_rows_have_no_per_row_controls_or_role_chips_and_select_on_click() {
         struct Harness {
             rows: Rc<TaskRows>,
-            actors: Rc<HashSet<String>>,
-            opened_reader: Vec<(String, String)>,
-            opened_conversation: Vec<String>,
+            selected: Option<(String, String)>,
         }
         let tasks: Vec<Task> = vec![
             serde_json::from_value(json!({
-                "id": "tsk-worker", "key": "task-worker", "title": "Worker task",
-                "role": "specialist", "status": "queued", "blockedBy": [], "order": 0,
-                "createdAt": 1, "updatedAt": 1, "dependents": 0, "reportCount": 0,
-                "outstandingExecution": false, "actorSessionId": "ses_worker"
+                "id": "tsk-1", "key": "spec", "title": "Analyser le besoin",
+                "role": "business-analyst", "status": "completed", "blockedBy": [], "order": 0,
+                "createdAt": 1, "updatedAt": 2, "dependents": 1, "reportCount": 1,
+                "outstandingExecution": false, "actorSessionId": "ses_worker",
+                "report": {
+                    "id": "rep-1", "taskKey": "spec", "sessionId": "ses_worker",
+                    "outcome": "completed", "createdAt": 2,
+                    "excerpt": "Spec ready."
+                }
             }))
             .unwrap(),
             serde_json::from_value(json!({
-                "id": "tsk-coord", "key": "task-coord", "title": "Coord task",
-                "role": "specialist", "status": "queued", "blockedBy": [], "order": 1,
-                "createdAt": 1, "updatedAt": 1, "dependents": 0, "reportCount": 0,
-                "outstandingExecution": false, "actorSessionId": "ses_coord"
+                "id": "tsk-2", "key": "impl", "title": "Implement parser",
+                "role": "developer", "status": "queued", "blockedBy": ["spec"], "order": 1,
+                "createdAt": 1, "updatedAt": 2, "dependents": 0, "reportCount": 0,
+                "outstandingExecution": false
             }))
             .unwrap(),
         ];
-        let mut actors = HashSet::new();
-        actors.insert("ses_worker".to_owned());
-        actors.insert("ses_coord".to_owned());
         let state = Harness {
             rows: Rc::new(TaskRows::new(tasks)),
-            actors: Rc::new(actors),
-            opened_reader: Vec::new(),
-            opened_conversation: Vec::new(),
+            selected: None,
         };
         let mut rt = Runtime::new(
             state,
             |s, _| {
                 crate::strings::with_locale("en", || {
-                    let on_reader: TaskOpen<Harness> = Rc::new(|h, id, key, _| {
-                        h.opened_reader.push((id, key));
-                    });
-                    let on_conv: OpenTask<Harness> = Rc::new(|h, session_id, _| {
-                        h.opened_conversation.push(session_id);
+                    let on_select: TaskSelect<Harness> = Rc::new(|h, id, key, _| {
+                        h.selected = Some((id, key));
                     });
                     col()
                         .full_width()
@@ -606,109 +415,9 @@ mod tests {
                         .scroll(ScrollSpec {
                             stick_bottom: false,
                         })
-                        .child(s.rows.view_with_open(
-                            Some("tsk-worker".to_owned()),
-                            Some(on_reader),
-                            Some(("ses_coord".to_owned(), s.actors.clone(), on_conv)),
-                        ))
-                })
-            },
-            (360.0, 480.0),
-            Env::new(false, 1.0),
-        );
-        for _ in 0..4 {
-            rt.frame(1.0 / 60.0);
-        }
-        let (ex, ey) = rt.find("mission-task-eye-tsk-worker").unwrap();
-        let (ox, oy) = rt.find("mission-task-open-tsk-worker").unwrap();
-        assert!(rt.find("mission-task-eye-tsk-coord").is_some());
-        assert!(rt.find("mission-task-open-tsk-coord").is_none());
-        let elements = rt.elements();
-        let eye_el = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("mission-task-eye-tsk-worker"))
-            .unwrap();
-        let open_el = elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some("mission-task-open-tsk-worker"))
-            .unwrap();
-        assert!(
-            open_el.rect[2] <= 36.0 && open_el.rect[3] <= 36.0,
-            "task open conversation action must be a compact icon button: {:?}",
-            open_el.rect
-        );
-        assert!(
-            (eye_el.rect[1] - open_el.rect[1]).abs() <= 4.0 && eye_el.rect[0] < open_el.rect[0],
-            "task conversation icon must sit inline after the reader eye icon: eye={:?} open={:?}",
-            eye_el.rect,
-            open_el.rect
-        );
-        assert!(
-            elements.iter().any(|el| el.role == "status"),
-            "task row must render its status as a badge"
-        );
-
-        rt.pointer_down(ex, ey);
-        rt.pointer_up(ex, ey);
-        rt.frame(1.0 / 60.0);
-        rt.pointer_down(ox, oy);
-        rt.pointer_up(ox, oy);
-        rt.frame(1.0 / 60.0);
-        assert_eq!(
-            rt.state.opened_reader,
-            vec![("tsk-worker".to_owned(), "task-worker".to_owned())]
-        );
-        assert_eq!(rt.state.opened_conversation, vec!["ses_worker".to_owned()]);
-    }
-
-    #[test]
-    fn task_row_expands_and_collapses_inline_report_excerpt_and_resolves_roles() {
-        struct Harness {
-            rows: Rc<TaskRows>,
-            expanded: HashSet<String>,
-            opened_reader: Vec<(String, String)>,
-        }
-        let task: Task = serde_json::from_value(json!({
-            "id": "tsk-1", "key": "task-1", "title": "Implement parser",
-            "role": "developer", "status": "completed", "blockedBy": [], "order": 0,
-            "createdAt": 1, "updatedAt": 2, "dependents": 0,
-            "reportCount": 1, "outstandingExecution": false,
-            "report": {
-                "id": "rep-1", "taskKey": "task-1", "sessionId": "ses_dev",
-                "outcome": "completed", "createdAt": 2,
-                "excerpt": "Parser handles UTF-8 boundaries cleanly."
-            }
-        }))
-        .unwrap();
-        let harness = Harness {
-            rows: Rc::new(TaskRows::new(vec![task])),
-            expanded: HashSet::new(),
-            opened_reader: Vec::new(),
-        };
-        let mut rt = Runtime::new(
-            harness,
-            |s, _| {
-                crate::strings::with_locale("en", || {
-                    let on_open: TaskOpen<Harness> = Rc::new(|h, id, key, _| {
-                        h.opened_reader.push((id, key));
-                    });
-                    let on_toggle: ToggleExpand<Harness> = Rc::new(|h, id, _| {
-                        if !h.expanded.remove(&id) {
-                            h.expanded.insert(id);
-                        }
-                    });
-                    col()
-                        .full_width()
-                        .full_height()
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(s.rows.view_with_expandable(
-                            None,
-                            Some(on_open),
-                            None,
-                            Some(Rc::new(s.expanded.clone())),
-                            Some(on_toggle),
+                        .child(s.rows.view_tasks(
+                            s.selected.as_ref().map(|(id, _)| id.clone()),
+                            Some(on_select),
                             None,
                         ))
                 })
@@ -719,25 +428,44 @@ mod tests {
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(rt.accessibility_json().to_string().contains("Developer"));
+        let elements = rt.elements();
+        let a11y = rt.accessibility_json().to_string();
+        // Zero per-row controls, zero role chips, zero status pills, zero inline previews.
+        assert!(rt.find("mission-task-eye-tsk-1").is_none());
+        assert!(rt.find("mission-task-open-tsk-1").is_none());
+        assert!(rt.find("mission-task-expand-tsk-1").is_none());
         assert!(rt.find("mission-task-preview-tsk-1").is_none());
-        let (x, y) = rt.find("mission-task-expand-tsk-1").unwrap();
+        assert!(
+            !a11y.contains("Business analyst") && !a11y.contains("Developer"),
+            "BA92: task rows must not render role chips: {a11y}"
+        );
+        assert!(
+            !elements.iter().any(|el| el.role == "status"),
+            "BA92: task rows must not render inline status pills"
+        );
+        assert!(rt.find("mission-task-rail-tsk-1").is_some());
+        assert!(rt.find("mission-task-rail-tsk-2").is_some());
+
+        let (x, y) = rt
+            .find("mission-task-select-tsk-1")
+            .expect("task select button");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
-        rt.frame(0.02);
-        assert!(rt.find("mission-task-preview-tsk-1").is_some());
-        assert!(
-            rt.accessibility_json()
-                .to_string()
-                .contains("Parser handles UTF-8 boundaries cleanly.")
-        );
-        let (dx, dy) = rt.find("mission-task-preview-open-tsk-1").unwrap();
-        rt.pointer_down(dx, dy);
-        rt.pointer_up(dx, dy);
-        rt.frame(0.02);
+        rt.frame(1.0 / 60.0);
         assert_eq!(
-            rt.state.opened_reader,
-            vec![("tsk-1".to_owned(), "task-1".to_owned())]
+            rt.state.selected,
+            Some(("tsk-1".to_owned(), "spec".to_owned()))
+        );
+        let row1 = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("mission-task-tsk-1"))
+            .expect("selected task row");
+        assert!(row1.fill.a > 0.0, "selected task row must highlight");
+        assert!(
+            (row1.rect[3] - 37.0).abs() <= 0.5,
+            "BA92: task row height must match 37px session/mission row: {:?}",
+            row1.rect
         );
     }
 }

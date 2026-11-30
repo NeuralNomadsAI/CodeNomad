@@ -406,6 +406,7 @@ pub struct Launcher {
     pending_connection_generation: u64,
     selection_ticket: Option<u64>,
     close_mission_reader_on_bind: bool,
+    mission_navigation: Option<((u64, u64), String)>,
     rebinding_failed: bool,
     boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
     host: Option<crate::platform::LocalHost>,
@@ -684,6 +685,7 @@ impl Launcher {
             pending_connection_generation: 0,
             selection_ticket: None,
             close_mission_reader_on_bind: false,
+            mission_navigation: None,
             rebinding_failed: false,
             boot,
             host: None,
@@ -1621,6 +1623,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     } else {
         HashSet::new()
     };
+    let mission_stale = s
+        .screen
+        .launcher()
+        .and_then(|l| l.mission_navigation.as_ref())
+        .is_some_and(|(epoch, session_id)| {
+            !crate::workspace::mission_navigation_still_valid(s, *epoch, session_id)
+        });
     let Some(l) = s.screen.launcher_mut() else {
         return changed;
     };
@@ -1634,11 +1643,12 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let stopped_during_pending = std::mem::take(&mut l.stopped_during_pending);
     let stopped_during_pending_overflow = std::mem::take(&mut l.stopped_during_pending_overflow);
     let close_mission_reader = std::mem::take(&mut l.close_mission_reader_on_bind);
+    let mission_navigation = l.mission_navigation.take();
     let rebinding_failed = std::mem::take(&mut l.rebinding_failed);
-    if l.selection_ticket
-        .take()
-        .is_some_and(|ticket| ticket != s.notifications.navigation_ticket())
-    {
+    let selection_ticket = l.selection_ticket.take();
+    let ticket_stale =
+        selection_ticket.is_some_and(|ticket| ticket != s.notifications.navigation_ticket());
+    if ticket_stale || mission_stale {
         l.adopt_recovered_for = None;
         if rebinding_failed && s.phase == Phase::Reconnecting {
             s.phase = Phase::Failed;
@@ -2029,7 +2039,12 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     }
                     dismiss_origin_panel(s, dismiss, tx);
                     if close_mission_reader {
-                        retry_mission_conversation(s, b.session);
+                        retry_mission_conversation(
+                            s,
+                            b.session,
+                            selection_ticket.or(retry_ticket),
+                            mission_navigation.map(|(epoch, _)| epoch),
+                        );
                     } else {
                         choose_destination(s, b.session, retry_ticket, tx);
                     }

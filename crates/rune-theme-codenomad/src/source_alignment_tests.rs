@@ -80,12 +80,30 @@ fn unified_markdown_style_matches_solid_values() {
             assistant_debug.contains("paragraph_margin: [0.0, 0.0]"),
             "BA55: assistant thread prose must have zero paragraph margin: {assistant_debug}"
         );
+        assert!(
+            assistant_debug.contains("list_indent: 24.0")
+                && assistant_debug.contains("list_gap: 4.0"),
+            "BA56: assistant thread prose list indent must match Solid 1.5rem (24px): {assistant_debug}"
+        );
+        assert!(
+            assistant_debug.contains("table_outline: None")
+                && assistant_debug.contains("table_frame: None"),
+            "BA94: thread prose must clear rounded table frame/outline for square corners: {assistant_debug}"
+        );
+        assert!(
+            debug.contains("table_frame: Some("),
+            "BA63: document preview codenomad_markdown_style must preserve table_frame: {debug}"
+        );
         let user_debug = markdown::with_prose_accent(markdown::ProseAccent::User, || {
             format!("{:?}", markdown::prose_style(&k, dark, true))
         });
         assert!(
             user_debug.contains("paragraph_margin: [0.0, 0.0]"),
             "BA55: user thread prose must have zero paragraph margin: {user_debug}"
+        );
+        assert!(
+            user_debug.contains("list_indent: 24.0") && user_debug.contains("list_gap: 4.0"),
+            "BA56: user thread prose list indent must match Solid 1.5rem (24px): {user_debug}"
         );
         assert!(
             user_debug.contains("strong_weight: 400.0")

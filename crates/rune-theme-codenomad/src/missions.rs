@@ -704,13 +704,12 @@ pub fn section_band() -> El {
 }
 
 /// Inline unfolded container rendered directly beneath the selected mission row
-/// (mirrors `.mission-row-children` in `mission-picker.css`).
+/// (mirrors `.mission-row-children` in `mission-picker.css`: task rows span edge-to-edge).
 pub fn selected_detail_shell() -> El {
     let t = tokens(dark());
     col()
         .full_width()
         .min_w(0.0)
-        .pl(t.space(Space::Sm).px())
         .fill(t.color("surface-secondary"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
 }
@@ -773,25 +772,25 @@ pub fn schedule_facts(rows: &[(&str, &str)]) -> El {
 }
 
 /// Past runs list inside `MissionProgramming`, sitting directly on the panel background
-/// (mirrors `.mission-past-runs` in `mission-unified-schedule.css`).
+/// (mirrors `.mission-past-runs` in `mission-unified-schedule.css` and `mission-detail.css`:
+/// regular-weight `font-size-sm` heading + zero-gap `font-size-sm` list rows = 18 px line stride).
 pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[String]) -> El {
     let t = tokens(dark());
-    let heading_size = t.number("font-size-sm").px();
-    let heading_style = TextStyle::new(heading_size, t.number("font-weight-semibold").px())
-        .lh(heading_size * t.number("line-height-normal").px());
-    let item_size = t.number("font-size-xs").px();
-    let item_style = TextStyle::new(item_size, t.number("font-weight-regular").px())
-        .lh(item_size * t.number("line-height-normal").px());
+    let text_size = t.number("font-size-sm").px();
+    let regular_style = TextStyle::new(text_size, t.number("font-weight-regular").px())
+        .lh(text_size * t.number("line-height-normal").px());
+    let empty_size = t.number("font-size-xs").px();
+    let empty_style = TextStyle::new(empty_size, t.number("font-weight-regular").px())
+        .lh(empty_size * t.number("line-height-normal").px());
     let mut section = col()
         .full_width()
         .min_w(0.0)
-        .gap(t.space(Space::Xs).px())
         .key("mission-calendar-history")
         .role("region")
         .label(heading)
         .child(
             text(heading)
-                .font(heading_style)
+                .font(regular_style)
                 .color(t.color("text-primary"))
                 .role("heading")
                 .wrap_anywhere(),
@@ -799,20 +798,22 @@ pub fn past_runs_section(heading: &str, empty_label: &str, runs: &[String]) -> E
     if runs.is_empty() {
         section = section.child(
             text(empty_label)
-                .font(item_style)
+                .font(empty_style)
                 .color(t.color("text-secondary"))
                 .wrap_anywhere(),
         );
     } else {
+        let mut list = col().full_width().min_w(0.0);
         for (index, entry) in runs.iter().enumerate() {
-            section = section.child(
+            list = list.child(
                 text(entry)
                     .key(format!("mission-calendar-history-{index}"))
-                    .font(item_style)
+                    .font(regular_style)
                     .color(t.color("text-primary"))
                     .wrap_anywhere(),
             );
         }
+        section = section.child(list);
     }
     section
 }
@@ -826,31 +827,6 @@ pub fn inset_box() -> El {
         .separate(Space::Xs)
         .fill(t.color("surface-inset"))
         .border(1.0, t.color("border-muted"))
-}
-
-/// Compact inline detail bar sitting at the top of the unfolded mission children:
-/// top row holds the playbook template chip and overview eye trigger; lifecycle/briefing
-/// action icons sit directly beneath with minimal vertical gap.
-pub fn detail_bar(template_chip: El, actions: El, overview_button: Option<El>) -> El {
-    let t = tokens(dark());
-    let mut top = row()
-        .full_width()
-        .min_w(0.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .child(template_chip);
-    if let Some(overview) = overview_button {
-        top = top.child(row().remaining()).child(overview);
-    }
-    col()
-        .full_width()
-        .min_w(0.0)
-        .px(t.space(Space::Xs).px())
-        .py(t.space(Space::Xxs).px())
-        .gap(2.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(top)
-        .child(actions)
 }
 
 /// Structured Briefing card on `--surface-inset`.
@@ -924,114 +900,92 @@ pub fn briefing_group(title: &str, glyph: &'static Icon, tone: StatusTone, body:
         .child(body)
 }
 
-/// Compact Solid-parity Mission task tree row with status glyph, title, inline status/role
-/// cues, dependencies, and optional expandable inline report summary.
+/// Compact Solid-parity child task row (`mission-task-tree.tsx` / `mission-task-tree.css`):
+/// optional left dependency rail (or nesting indent), status icon, and truncated title.
+/// Zero per-row controls, role chips, status pills, or inline preview boxes (`BA92`).
 #[allow(clippy::too_many_arguments)]
-pub fn task_card(
-    active: bool,
+pub fn task_row<S: 'static>(
+    container_key: String,
+    select_key: String,
+    selected: bool,
     retired: bool,
     status_glyph: &'static Icon,
     mark_tone: StatusTone,
-    status_tone: StatusTone,
     title: &str,
-    status_label: &str,
     description: &str,
-    role_label: Option<&str>,
-    extra_chip: Option<&str>,
-    actions: Vec<El>,
-    blocked_by: Option<&str>,
-    expanded_body: Option<El>,
     rail: Option<El>,
+    on_select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let title_size = t.number("font-size-xs").px();
-    let title_style = TextStyle::new(
-        title_size,
-        if active {
-            t.number("font-weight-semibold").px()
-        } else {
-            t.number("font-weight-regular").px()
-        },
-    )
-    .lh(title_size * t.number("line-height-normal").px());
+    let title_size = t.number("font-size-sm").px();
+    let title_style = TextStyle::new(title_size, t.number("font-weight-regular").px())
+        .lh(title_size * t.number("line-height-normal").px());
     let title_color = if retired {
         t.color("text-muted")
-    } else {
+    } else if selected {
         t.color("text-primary")
+    } else {
+        t.color("text-secondary")
     };
-    let mut header = row()
+    let mut title_el = if retired {
+        rune::rich(title, Vec::new())
+            .strikes([(0, title.len(), Some(title_color))])
+            .font(title_style)
+            .color(title_color)
+            .truncate()
+            .remaining()
+            .min_w(0.0)
+    } else {
+        text(title)
+            .font(title_style)
+            .color(title_color)
+            .truncate()
+            .remaining()
+            .min_w(0.0)
+    };
+    if !retired && !selected {
+        title_el = title_el.group_color(t.color("text-primary"));
+    }
+    let action = Rc::new(on_select);
+    let press = action.clone();
+    let leading = rail.unwrap_or_else(|| rune::el().w(MISSION_GRAPH_WIDTH).h(MISSION_ROW_HEIGHT));
+    let select_btn = row()
+        .remaining()
+        .min_w(0.0)
+        .min_h(MISSION_ROW_HEIGHT)
+        .center_y()
+        .pr(6.0)
+        .gap(t.space(Space::Xs).px())
+        .role("button")
+        .label(title)
+        .description(description)
+        .help(description)
+        .focus_selected(selected)
+        .on_press_tx(move |s, tx| press(s, tx))
+        .on_key(layout::enter_action(action))
+        .key(select_key)
+        .child(status_icon(status_glyph, mark_tone))
+        .child(title_el);
+    let mut line = row()
         .full_width()
         .min_w(0.0)
-        .min_h(30.0)
-        .center_y()
-        .gap(t.space(Space::Xs).px())
-        .child(status_icon(status_glyph, mark_tone))
-        .child(
-            text(title)
-                .font(title_style)
-                .color(title_color)
-                .truncate()
-                .remaining()
-                .min_w(0.0),
-        );
-    if !matches!(status_tone, StatusTone::Completed) {
-        header = header.child(status_badge(status_label, status_tone));
-    }
-    if let Some(role) = role_label {
-        header = header.child(chip(role));
-    }
-    if let Some(extra) = extra_chip {
-        header = header.child(chip(extra));
-    }
-    for act in actions {
-        header = header.child(act);
-    }
-    let has_rail = rail.is_some();
-    let mut card = col().min_w(0.0).py(2.0).separate(Space::Xxs).child(header);
-    card = if has_rail {
-        card.remaining().pr(t.space(Space::Xs).px())
-    } else {
-        card.full_width().px(t.space(Space::Xs).px())
-    };
-    if let Some(deps) = blocked_by {
-        card = card.child(
-            row()
-                .full_width()
-                .min_w(0.0)
-                .center_y()
-                .gap(t.space(Space::Xs).px())
-                .child(
-                    icon(&LINK_2, META_ICON_SIZE)
-                        .color(t.color("text-muted"))
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(deps)
-                        .text_role(TextRole::Small)
-                        .color(t.color("text-muted"))
-                        .wrap_anywhere()
-                        .remaining()
-                        .min_w(0.0),
-                ),
-        );
-    }
-    if let Some(body) = expanded_body {
-        card = card.child(body);
-    }
-    let mut outer = if let Some(gutter) = rail {
-        row().full_width().min_w(0.0).child(gutter).child(card)
-    } else {
-        card
-    };
-    outer = outer.role("listitem").label(title).description(description);
-    if active {
-        outer = outer
+        .min_h(MISSION_ROW_HEIGHT)
+        .hover(t.color("surface-hover-overlay"))
+        .hover_group()
+        .key(container_key)
+        .role("listitem")
+        .label(title)
+        .description(description)
+        .child(leading)
+        .child(select_btn);
+    if selected {
+        line = line
             .fill(t.color("list-item-highlight-bg"))
             .border(1.0, t.color("list-item-highlight-border"));
     } else {
-        outer = outer.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-row"));
+        line = line.border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"));
     }
-    outer
+    line
 }
 
 /// Compact Missions filter field height matching Solid `.mission-picker-search`
@@ -1090,11 +1044,12 @@ pub fn reader_section_heading(label: &str) -> El {
 }
 
 /// Mission Reader top toolbar with heading, optional status pill, optional subtitle,
-/// and close button.
+/// optional header action (e.g. Open conversation for a task), and close button.
 pub fn reader_header(
     title: &str,
     status: Option<(&str, StatusTone)>,
     subtitle: Option<&str>,
+    header_action: Option<El>,
     close_button: El,
 ) -> El {
     let t = tokens(dark());
@@ -1113,7 +1068,7 @@ pub fn reader_header(
                 .color(t.color("text-primary"))
                 .role("heading")
                 .help(title)
-                .wrap_anywhere()
+                .truncate()
                 .shrink()
                 .min_w(0.0),
         );
@@ -1134,7 +1089,7 @@ pub fn reader_header(
                 .truncate(),
         );
     }
-    row()
+    let mut bar = row()
         .full_width()
         .min_w(0.0)
         .center_y()
@@ -1143,8 +1098,186 @@ pub fn reader_header(
         .gap(t.space(Space::Sm).px())
         .fill(t.color("surface-secondary"))
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
-        .child(left)
-        .child(close_button)
+        .child(left);
+    if let Some(act) = header_action {
+        bar = bar.child(act);
+    }
+    bar.child(close_button)
+}
+
+/// Compact header action button in Mission Reader (`Open conversation`, matching Solid
+/// `.window-action.mission-reader-open`).
+pub fn reader_open_conversation_button<S: 'static>(
+    label: &str,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-sm").px();
+    let style = TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-tight").px());
+    let action = Rc::new(on_press);
+    let click = action.clone();
+    row()
+        .shrink()
+        .min_h(TOOLBAR_BUTTON_SIZE)
+        .center_y()
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Xxs).px())
+        .gap(t.space(Space::Xs).px())
+        .fill(t.color("surface-control"))
+        .border(1.0, t.color("border-base"))
+        .hover(t.color("surface-hover-overlay"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .focusable(true)
+        .role("button")
+        .label(label)
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(layout::enter_action(action))
+        .child(
+            icon(&ARROW_UP_RIGHT, TOOLBAR_ICON_SIZE)
+                .color(t.color("text-primary"))
+                .a11y_hidden(),
+        )
+        .child(text(label).font(style).color(t.color("text-primary")))
+}
+
+/// Native `<details><summary>` disclosure trigger inside the Mission Reader (`▸ Brief de tâche`,
+/// `▸ Détails techniques`), matching Solid `mission-task-reader.tsx` / `mission-reader.css`
+/// without a full-width bordered button box (`BA92`).
+pub fn reader_disclosure_trigger<S: 'static>(
+    label: &str,
+    open: bool,
+    on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-sm").px();
+    let style = TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px());
+    let glyph = if open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT };
+    let action = Rc::new(on_toggle);
+    let click = action.clone();
+    row()
+        .self_start()
+        .shrink()
+        .min_w(0.0)
+        .min_h(24.0)
+        .center_y()
+        .px(2.0)
+        .py(2.0)
+        .gap(t.space(Space::Xs).px())
+        .hover(t.color("surface-hover-overlay"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .focusable(true)
+        .role("button")
+        .label(label)
+        .expanded(open)
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(layout::enter_action(action))
+        .child(
+            icon(glyph, META_ICON_SIZE)
+                .color(t.color("text-secondary"))
+                .a11y_hidden(),
+        )
+        .child(
+            text(label)
+                .font(style)
+                .color(t.color("text-secondary"))
+                .wrap_anywhere()
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
+/// Plain text outcome/status line in the Mission Task Reader body (no pill badge, `BA92`).
+pub fn reader_status_line(label: &str) -> El {
+    let t = tokens(dark());
+    text(label)
+        .font(t.text(TextRole::Body))
+        .color(t.color("text-primary"))
+        .wrap_anywhere()
+}
+
+/// Inline dependency / task navigation link matching Solid `.mission-task-link`.
+pub fn reader_task_link<S: 'static>(
+    label: &str,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-sm").px();
+    let style = TextStyle::new(size, t.number("font-weight-regular").px())
+        .lh(size * t.number("line-height-normal").px());
+    let mut link_text = text(label)
+        .font(style)
+        .color(t.color(if disabled {
+            "text-muted"
+        } else {
+            "text-secondary"
+        }))
+        .wrap_anywhere()
+        .shrink()
+        .min_w(0.0);
+    if !disabled {
+        link_text = link_text.group_color(t.color("accent-primary"));
+    }
+    let mut btn = row()
+        .self_start()
+        .shrink()
+        .min_w(0.0)
+        .center_y()
+        .py(2.0)
+        .role("button")
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .child(link_text);
+    if disabled {
+        return btn.opacity(0.5);
+    }
+    let action = Rc::new(on_press);
+    let click = action.clone();
+    btn = btn
+        .hover(t.color("surface-hover-overlay"))
+        .hover_group()
+        .on_press_tx(move |s, tx| click(s, tx))
+        .on_key(layout::enter_action(action));
+    btn
+}
+
+/// Compact technical metadata line (`key · role · status`) inside `▸ Détails techniques`.
+pub fn reader_technical_meta(task_key: &str, role: &str, status: &str) -> El {
+    let t = tokens(dark());
+    let mono_size = t.number("font-size-xs").px();
+    let mono_style = TextStyle::new(mono_size, t.number("font-weight-regular").px())
+        .family(rune::Family::Mono)
+        .lh(mono_size * t.number("line-height-normal").px());
+    let mut line = row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(t.space(Space::Sm).px())
+        .child(
+            text(task_key)
+                .font(mono_style)
+                .color(t.color("text-primary"))
+                .wrap_anywhere(),
+        );
+    if !role.is_empty() {
+        line = line.child(
+            text(role)
+                .text_role(TextRole::Small)
+                .color(t.color("text-secondary"))
+                .wrap_anywhere(),
+        );
+    }
+    line.child(
+        text(status)
+            .text_role(TextRole::Small)
+            .color(t.color("text-secondary"))
+            .wrap_anywhere(),
+    )
 }
 
 #[cfg(test)]
@@ -1369,6 +1502,7 @@ mod tests {
                                 "Overview",
                                 None,
                                 None,
+                                None,
                                 row().size(24.0, 24.0).key("close"),
                             )
                             .key("reader-hdr"),
@@ -1435,6 +1569,49 @@ mod tests {
             (summary_hdr.rect[0] - 13.0).abs() <= 2.0,
             "BA49: section heading must sit at ~13px left margin, got {:?}",
             summary_hdr.rect
+        );
+    }
+
+    #[test]
+    fn ba77_past_runs_heading_is_regular_weight_and_rows_use_18px_stride() {
+        use rune::{Env, Runtime};
+
+        let runs = vec!["10:00 · Complete".to_owned(), "09:00 · Complete".to_owned()];
+        let mut rt = Runtime::new(
+            runs,
+            |runs, _| {
+                layout::with_appearance(true, || {
+                    past_runs_section("Past runs", "No past runs yet.", runs)
+                })
+            },
+            (320.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let heading = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("Past runs"))
+            .expect("past runs heading");
+        assert_eq!(
+            heading.text_style.as_ref().map(|f| (f.size, f.weight)),
+            Some((12.0, 400.0)),
+            "BA77: Past runs heading must be 12px regular weight (400)"
+        );
+        let row0 = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("mission-calendar-history-0"))
+            .expect("first past run row");
+        let row1 = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("mission-calendar-history-1"))
+            .expect("second past run row");
+        let stride = row1.rect[1] - row0.rect[1];
+        assert!(
+            (stride - 18.0).abs() <= 0.5,
+            "BA77: past run rows must advance by 18px (12px * 1.5, 0 gap), got {stride} (row0={:?} row1={:?})",
+            row0.rect,
+            row1.rect
         );
     }
 }

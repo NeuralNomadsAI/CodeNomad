@@ -622,14 +622,11 @@ fn omitted_text_covers_all_10_locales_and_rtl_gutter_mirrors_horizontally() {
 }
 
 #[test]
-fn task_rows_ui_mounts_rail_handles_expanded_preview_actions_and_virtualized_plans() {
+fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
     struct Host {
         rows: Rc<TaskRows>,
         locale: &'static str,
-        open_task: Option<String>,
-        opened_session: Option<String>,
-        expanded: HashSet<String>,
-        actors: Rc<HashSet<String>>,
+        selected_task: Option<String>,
         actor_states: Rc<HashMap<String, ActorState>>,
     }
 
@@ -670,18 +667,13 @@ fn task_rows_ui_mounts_rail_handles_expanded_preview_actions_and_virtualized_pla
 
     assert!(linked_rows.rail().linked);
 
-    let mut actor_set = HashSet::new();
-    actor_set.insert("ses-worker".to_owned());
     let mut state_map = HashMap::new();
     state_map.insert("ses-worker".to_owned(), ActorState::Running);
 
     let host = Host {
         rows: linked_rows,
         locale: "en",
-        open_task: None,
-        opened_session: None,
-        expanded: HashSet::new(),
-        actors: Rc::new(actor_set),
+        selected_task: None,
         actor_states: Rc::new(state_map),
     };
 
@@ -689,30 +681,16 @@ fn task_rows_ui_mounts_rail_handles_expanded_preview_actions_and_virtualized_pla
         host,
         |h: &Host, _| {
             with_locale(h.locale, || {
-                let on_open = Rc::new(
+                let on_select = Rc::new(
                     |h: &mut Host, id: String, _key: String, _tx: &mut rune::Tx| {
-                        h.open_task = Some(id);
+                        h.selected_task = Some(id);
                     },
                 );
-                let on_conv = Rc::new(|h: &mut Host, session: String, _tx: &mut rune::Tx| {
-                    h.opened_session = Some(session);
-                });
-                let on_expand = Rc::new(|h: &mut Host, id: String, _tx: &mut rune::Tx| {
-                    if !h.expanded.remove(&id) {
-                        h.expanded.insert(id);
-                    }
-                });
-                col()
-                    .full_width()
-                    .full_height()
-                    .child(h.rows.view_with_expandable(
-                        h.open_task.clone(),
-                        Some(on_open),
-                        Some(("ses-coord".to_owned(), h.actors.clone(), on_conv)),
-                        Some(Rc::new(h.expanded.clone())),
-                        Some(on_expand),
-                        Some(("ses-coord".to_owned(), h.actor_states.clone())),
-                    ))
+                col().full_width().full_height().child(h.rows.view_tasks(
+                    h.selected_task.clone(),
+                    Some(on_select),
+                    Some(("ses-coord".to_owned(), h.actor_states.clone())),
+                ))
             })
         },
         (420.0, 640.0),
@@ -733,40 +711,28 @@ fn task_rows_ui_mounts_rail_handles_expanded_preview_actions_and_virtualized_pla
     assert_eq!(rail_1[3], row_1[3]);
     assert!(rt.find("mission-task-rail-tsk_6").is_some());
 
-    // Inline blockedBy lists only the first 3 loaded titles + `+2` (no raw off-page key `ext-1`),
-    // while the off-page omission appears cleanly in the row's accessible description.
+    // Off-page omission appears in the row's accessible description; zero per-row controls or chips.
     let a11y_text = rt.accessibility_json().to_string();
     assert!(
         a11y_text.contains(&omitted_text("en", 1, 0).unwrap()),
         "a11y={a11y_text}"
     );
-    assert!(a11y_text.contains("+2"), "bounded +2 overflow summary");
     assert!(
         !a11y_text.contains("ext-1"),
         "off-page raw key must not leak into inline text"
     );
+    assert!(rt.find("mission-task-expand-tsk_1").is_none());
+    assert!(rt.find("mission-task-eye-tsk_6").is_none());
+    assert!(rt.find("mission-task-open-tsk_6").is_none());
 
-    // Expanding task 1 stretches its rail seamlessly through the expanded preview box.
-    let (ex, ey) = rt.find("mission-task-expand-tsk_1").expect("expand btn");
-    rt.pointer_down(ex, ey);
-    rt.pointer_up(ex, ey);
+    // Clicking a task row selects that task cleanly.
+    let (sx, sy) = rt
+        .find("mission-task-select-tsk_6")
+        .expect("task select btn");
+    rt.pointer_down(sx, sy);
+    rt.pointer_up(sx, sy);
     rt.frame(0.02);
-    assert!(rt.find("mission-task-preview-tsk_1").is_some());
-    let expanded_rail = rect_of(&rt, "mission-task-rail-tsk_1");
-    let expanded_row = rect_of(&rt, "mission-task-tsk_1");
-    assert!(expanded_rail[3] > row_1[3]);
-    assert_eq!(expanded_rail[3], expanded_row[3]);
-
-    // Clicking the eye opens Mission Reader target, and clicking conversation opens worker session.
-    let (eyex, eyey) = rt.find("mission-task-eye-tsk_6").expect("eye btn");
-    rt.pointer_down(eyex, eyey);
-    rt.pointer_up(eyex, eyey);
-    let (ox, oy) = rt.find("mission-task-open-tsk_6").expect("open btn");
-    rt.pointer_down(ox, oy);
-    rt.pointer_up(ox, oy);
-    rt.frame(0.02);
-    assert_eq!(rt.state.open_task.as_deref(), Some("tsk_6"));
-    assert_eq!(rt.state.opened_session.as_deref(), Some("ses-worker"));
+    assert_eq!(rt.state.selected_task.as_deref(), Some("tsk_6"));
 
     // Switching to an unlinked mission removes the rail completely.
     let unlinked = Rc::new(TaskRows::new(vec![
@@ -795,25 +761,22 @@ fn task_rows_ui_mounts_rail_handles_expanded_preview_actions_and_virtualized_pla
         })
         .collect();
     let virtual_rows = Rc::new(TaskRows::new(big_tasks));
-    let mut vrt =
-        Runtime::new(
-            virtual_rows,
-            |rows: &Rc<TaskRows>, _| {
-                with_locale("en", || {
-                    col()
-                        .full_width()
-                        .full_height()
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .child(rows.view_with_expandable::<Rc<TaskRows>>(
-                            None, None, None, None, None, None,
-                        ))
-                })
-            },
-            (420.0, 400.0),
-            Env::new(false, 1.0),
-        );
+    let mut vrt = Runtime::new(
+        virtual_rows,
+        |rows: &Rc<TaskRows>, _| {
+            with_locale("en", || {
+                col()
+                    .full_width()
+                    .full_height()
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(rows.view_tasks::<Rc<TaskRows>>(None, None, None))
+            })
+        },
+        (420.0, 400.0),
+        Env::new(false, 1.0),
+    );
     for _ in 0..8 {
         vrt.frame(1.0 / 60.0);
     }
