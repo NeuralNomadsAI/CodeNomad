@@ -363,7 +363,8 @@ pub(crate) fn code_body(body: El, wrap: bool) -> El {
     col()
         .full_width()
         .inset_surface()
-        .pad(Space::Md)
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
         .child(viewport)
 }
 

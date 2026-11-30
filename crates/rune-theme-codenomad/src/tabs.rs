@@ -859,13 +859,22 @@ fn strip_inner<S: 'static>(
             .child(list);
         (None, None, scroller)
     };
+    let baseline = t.metric("tabActive", "borderBottomWidth").px();
     let mut bar = rune::row()
         .key("project-tabs")
         .w_full()
         .h(height)
         .min_w(0.0)
         .items_center()
-        .fill(t.color("surface-secondary"));
+        .fill(t.color("surface-secondary"))
+        .child(
+            rune::el()
+                .pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .h(baseline)
+                .fill(t.color("tab-border"))
+                .inert()
+                .a11y_hidden(),
+        );
     if let Some(prev) = prev_btn {
         bar = bar.child(prev);
     }

@@ -412,6 +412,9 @@ pub fn view<S: 'static>(
     get_mut: impl Fn(&mut S) -> &mut DiffState + 'static,
     comment: Option<LineAction<S>>,
 ) -> El {
+    use crate::layout::Layout;
+    const KIT_FILE_HEADER_H: f32 = 44.0;
+    let single_file = get(state).files().len() == 1;
     let k = kit(dark());
     let locale = crate::catalogue::render_locale(|| "en");
     let code_font = rune::TextStyle {
@@ -419,15 +422,29 @@ pub fn view<S: 'static>(
         line_height: 18.0,
         ..k.ty.mono
     };
-    let view = rune_kit::diff::DiffView::new(get, get_mut)
+    let mut view = rune_kit::diff::DiffView::new(get, get_mut)
         .key(key)
         .code_font(code_font)
         .labels(diff_labels(locale));
+    if single_file {
+        view = view.file_header(|_, _, _| rune::el());
+    }
     let view = match comment {
         Some(comment) => view.on_comment(move |s, lines, tx| comment(s, lines, tx)),
         None => view,
     };
-    view.build(state, &k)
+    let built = view.build(state, &k);
+    if single_file {
+        // rune-kit DiffView always emits a 44 pt Row::File header; clip it above the viewport
+        // when the outer diff_frame already supplies the single-file header bar.
+        rune::col()
+            .full_width()
+            .remaining()
+            .clip_rounded(0.0)
+            .child(built.pin(Some(0.0), Some(-KIT_FILE_HEADER_H), Some(0.0), Some(0.0)))
+    } else {
+        built
+    }
 }
 
 #[cfg(test)]

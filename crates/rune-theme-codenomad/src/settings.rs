@@ -356,7 +356,18 @@ pub fn nav<S: 'static>(
                         .color(t.color("text-secondary")),
                 ),
         )
-        .child(card_title(title));
+        .child(
+            text(title)
+                .role("heading")
+                .font(
+                    rune::TextStyle::new(
+                        t.number("font-size-sm").px(),
+                        t.number("font-weight-medium").px(),
+                    )
+                    .lh(18.0),
+                )
+                .color(t.color("text-primary")),
+        );
     let mut sidebar = Sidebar::new()
         .inset(t.space(Space::Sm).px())
         .header(header)
@@ -820,7 +831,9 @@ pub fn segments<S: 'static>(
     control.build(&crate::kit(layout::dark()))
 }
 
-/// Appearance segmented control matching Solid `.theme-scheme-appearance-option[data-selected="true"]`:
+/// Appearance segmented control matching Solid `.theme-scheme-appearance-options` and
+/// `.theme-scheme-appearance-option[data-selected="true"]` (`theme-scheme-settings.css:73-98`):
+/// 1px `border-base` frame with 1px dividers, 68px minimum option width, 12px text, and
 /// 12% accent tint blended over `surface-control`.
 pub fn theme_segments<S: 'static>(
     label: &str,
@@ -831,21 +844,82 @@ pub fn theme_segments<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let mut kit = crate::kit(dark).clone();
+    let kit = crate::kit(dark);
     let control_bg = t.color("surface-control");
-    kit.c.layer_01 = control_bg;
-    kit.c.bg_base = blend(t.color("accent-primary"), control_bg, 0.12);
-    kit.c.border_strong = t.color("border-base");
-    let mut control = SegmentedControl::new(options, selected)
+    let selected_bg = blend(t.color("accent-primary"), control_bg, 0.12);
+    let border = t.color("border-base");
+    let font = rune::TextStyle::new(
+        t.number("font-size-xs").px(),
+        t.number("font-weight-medium").px(),
+    )
+    .lh(16.0);
+    let count = options.len();
+    row()
+        .role("radiogroup")
+        .focus_group()
         .label(label)
-        .fit()
-        .on_pick(move |s, index, _| choose(s, index));
-    if disabled {
-        for index in 0..options.len() {
-            control = control.segment_state(index, rune_kit::State::Disabled);
-        }
-    }
-    control.build(&kit)
+        .aria_disabled(disabled)
+        .border(1.0, border)
+        .border_layout()
+        .gap(1.0)
+        .fill(border)
+        .children(options.iter().enumerate().map(|(index, &option)| {
+            let active = selected == Some(index);
+            let fill = if active { selected_bg } else { control_bg };
+            let hover_fill = blend(t.color("text-primary"), fill, 0.04);
+            let ink = if active {
+                t.color("text-primary")
+            } else {
+                t.color("text-secondary")
+            };
+            let pick_click = choose.clone();
+            let pick_key = choose.clone();
+            let mut segment = row()
+                .key(format!("segment{index}"))
+                .role("radio")
+                .label(option)
+                .position_in_set(index + 1, count)
+                .checked(active)
+                .disabled(disabled)
+                .focusable(!disabled)
+                .focus_selected(active)
+                .min_w(68.0)
+                .px(10.4)
+                .py(5.6)
+                .center()
+                .fill(fill)
+                .motion(rune::Spring::NONE)
+                .focus_ring(2.0, 1.0, kit.c.border_focus)
+                .child(text(option).font(font).color(ink).nowrap().a11y_hidden());
+            if disabled {
+                segment = segment.opacity(0.5);
+            } else {
+                segment = segment
+                    .hover(hover_fill)
+                    .on_press_tx(move |s: &mut S, _| pick_click(s, index))
+                    .on_key(move |s: &mut S, event, tx| {
+                        if event.mods != rune::Mods::default() {
+                            return false;
+                        }
+                        match event.key {
+                            rune::Key::Enter => {
+                                if !tx.key_repeat() {
+                                    pick_key(s, index);
+                                }
+                                true
+                            }
+                            rune::Key::Text(ref ch) if ch == " " => {
+                                if !tx.key_repeat() {
+                                    pick_key(s, index);
+                                }
+                                true
+                            }
+                            _ => false,
+                        }
+                    });
+            }
+            segment
+        }))
 }
 
 const PICKER_WIDTH: f32 = 220.0;
@@ -1188,7 +1262,7 @@ pub fn card(child: El) -> El {
     let t = tokens(layout::dark());
     col()
         .full_width()
-        .py(16.0)
+        .py(14.0)
         .separate(Space::Sm)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
         .motion(rune::Spring::NONE)
@@ -1525,7 +1599,7 @@ pub fn build_language_picker<S: 'static>(
     let kit = &*crate::kit(dark);
     let trigger_key = format!("{key}-trigger");
     let current_label = current.unwrap_or("");
-    let trigger_h = 34.0;
+    let trigger_h = t.length(Length::Selector).px();
     let label_font = rune::TextStyle::new(14.0, t.number("font-weight-regular").px()).lh(20.0);
 
     let toggle_click = on_toggle.clone();

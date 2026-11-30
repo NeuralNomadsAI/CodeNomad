@@ -13,7 +13,7 @@ use crate::{
 use rune::El;
 use rune_theme_codenomad::{layout, web_preview as theme};
 
-pub(crate) fn header_toggle(s: &State) -> Option<El> {
+pub(crate) fn header_toggle(s: &State, touch: bool) -> Option<El> {
     let session_id = active_session_id(s)?;
     let _ = session_id;
     let active = is_showing_for_active_session(s) && s.preview.active_sidecar.is_none();
@@ -26,6 +26,7 @@ pub(crate) fn header_toggle(s: &State) -> Option<El> {
         label,
         active,
         false,
+        touch,
         screen::action_tx(&s.input_scope, toggle_active_session),
     ))
 }

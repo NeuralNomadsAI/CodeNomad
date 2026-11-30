@@ -109,6 +109,8 @@ pub(crate) struct Panel {
     pub(super) one_time: super::one_time::OneTimeController,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) expanded_tasks: HashSet<String>,
+    pub(super) seen_completed: HashSet<String>,
+    seen_initialized: bool,
     row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
     row_activity_in: Receiver<(String, u64, u64, Result<RowActivity>)>,
     row_activity_epoch: u64,
@@ -159,6 +161,8 @@ impl Panel {
             one_time: super::one_time::OneTimeController::default(),
             expanded_missions: HashSet::new(),
             expanded_tasks: HashSet::new(),
+            seen_completed: HashSet::new(),
+            seen_initialized: false,
             row_activity_out,
             row_activity_in,
             row_activity_epoch: 1,
@@ -1161,6 +1165,16 @@ impl Panel {
                 }) {
                     return false;
                 }
+                if (!self.seen_initialized && read == Read::Refresh) || read == Read::More {
+                    if read == Read::Refresh {
+                        self.seen_initialized = true;
+                    }
+                    for row in &self.summaries {
+                        if row.status == Status::Completed {
+                            self.seen_completed.insert(row.id.clone());
+                        }
+                    }
+                }
                 // A page that does not cover the directory cannot prove a selection is gone.
                 if page.window.end == page.window.total {
                     if self
@@ -1212,6 +1226,13 @@ impl Panel {
             self.expanded_tasks.clear();
             self.selected = Some(id.into());
             self.expanded_missions.insert(id.to_owned());
+            if self
+                .summaries
+                .iter()
+                .any(|row| row.id == id && row.status == Status::Completed)
+            {
+                self.seen_completed.insert(id.to_owned());
+            }
             self.reader.follow_selection(Some(id));
             if self.visible {
                 self.row_activity_due = Some(self.now + 0.5);

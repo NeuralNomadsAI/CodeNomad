@@ -1125,7 +1125,7 @@ pub fn plugin_control_row(
     let mut card = col()
         .key(row_key)
         .full_width()
-        .inset_surface()
+        .fill(t.color("surface-secondary"))
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px() + 1.0)
         .border(1.0, t.color("border-base"))

@@ -562,11 +562,15 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     }
     let mut columns = shell::columns();
     if let Some(width) = docked[0].filter(|_| floating != Some(0)) {
-        columns = columns.child(panel(0, width, false));
+        columns = columns
+            .child(panel(0, width, false))
+            .child(rune_theme_codenomad::layout::panel_divider());
     }
     columns = columns.child(center);
     if let Some(width) = docked[1].filter(|_| floating != Some(1)) {
-        columns = columns.child(panel(1, width, false));
+        columns = columns
+            .child(rune_theme_codenomad::layout::panel_divider())
+            .child(panel(1, width, false));
     }
     let mut root = shell::frame().key("session-shell").on_key(panel_keys);
     if project {
@@ -812,7 +816,7 @@ fn header(
     if let Some(search) = crate::timeline::search::trigger(s) {
         actions.push(search);
     }
-    if let Some(preview_btn) = crate::preview::view::header_toggle(s) {
+    if let Some(preview_btn) = crate::preview::view::header_toggle(s, touch) {
         actions.push(preview_btn);
     }
     if !compact_actions

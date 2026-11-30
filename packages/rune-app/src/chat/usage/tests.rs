@@ -165,7 +165,7 @@ fn token_lines_toggle_by_enter_space_and_chip_click_and_ellipsize_narrow() {
                     ))
             })
         },
-        (220.0, 400.0),
+        (160.0, 400.0),
         Env::new(false, 1.0),
     );
     rt.frame(0.0);
@@ -178,19 +178,19 @@ fn token_lines_toggle_by_enter_space_and_chip_click_and_ellipsize_narrow() {
     assert!(summary.truncate, "collapsed summary must truncate");
     assert!(
         summary.text_cut,
-        "collapsed summary must ellipsize at 220px: {:?}",
+        "collapsed summary must ellipsize at 160px: {:?}",
         summary.target
     );
     assert!(
-        summary.target[0] >= -0.5 && summary.target[0] + summary.target[2] <= 220.5,
-        "collapsed summary overflowed 220px: {:?}",
+        summary.target[0] >= -0.5 && summary.target[0] + summary.target[2] <= 160.5,
+        "collapsed summary overflowed 160px: {:?}",
         summary.target
     );
     assert!(
         rt.elements()
             .iter()
-            .all(|el| el.target[0] >= -0.5 && el.target[0] + el.target[2] <= 220.5),
-        "narrow collapsed token row overflowed 220px"
+            .all(|el| el.target[0] >= -0.5 && el.target[0] + el.target[2] <= 160.5),
+        "narrow collapsed token row overflowed 160px"
     );
     assert_eq!(
         rt.elements()

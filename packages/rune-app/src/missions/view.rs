@@ -987,6 +987,7 @@ enum MissionMark {
     Interrupted,
     Working,
     Paused,
+    Done,
     Prepared,
     Waiting,
     Idle,
@@ -1015,7 +1016,14 @@ fn mission_row_state<'a>(
                     MissionMark::Idle
                 }
             }
-            Status::Completed | Status::Stopped => MissionMark::Idle,
+            Status::Completed => {
+                if ui.seen_completed.contains(&item.id) {
+                    MissionMark::Idle
+                } else {
+                    MissionMark::Done
+                }
+            }
+            Status::Stopped => MissionMark::Idle,
             Status::Active => match run {
                 RunState::Paused => MissionMark::Paused,
                 RunState::Prepared => MissionMark::Prepared,
@@ -1077,6 +1085,7 @@ fn mission_row_state<'a>(
         MissionMark::Permission => StatusTone::Blocked,
         MissionMark::Interrupted | MissionMark::Paused => StatusTone::Paused,
         MissionMark::Working => StatusTone::Running,
+        MissionMark::Done => StatusTone::Completed,
         MissionMark::Prepared | MissionMark::Waiting => StatusTone::Prepared,
         MissionMark::Idle => StatusTone::Idle,
     };
@@ -1084,6 +1093,7 @@ fn mission_row_state<'a>(
         MissionMark::Paused => &mtheme::PAUSE,
         MissionMark::Waiting => &mtheme::HOURGLASS,
         MissionMark::Interrupted => &mtheme::ALERT_TRIANGLE,
+        _ if programming.is_some() => &mtheme::REPEAT,
         _ => &mtheme::FLAG,
     };
     (mark, state_text, tone, glyph, programming)

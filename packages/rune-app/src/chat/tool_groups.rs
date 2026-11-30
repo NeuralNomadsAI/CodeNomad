@@ -13,7 +13,7 @@ use crate::{
 };
 use codenomad_client::search::Kind as SearchKind;
 use rune::{El, col};
-use rune_theme_codenomad::{Space, catalogue, layout::Layout, transcript};
+use rune_theme_codenomad::{catalogue, layout::Layout, transcript};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -560,23 +560,28 @@ impl Chunk {
                 }),
             )
         });
-        let mut body = col().full_width().separate(Space::Sm).children(header);
+        let mut body = col().full_width().children(header);
         if expanded {
-            body = body.children(parts.iter().enumerate().filter_map(
-                |(offset, part)| match part {
-                    Part::Tool(tool) if tools::visible(s, message, tool) => {
-                        Some(super::reading::passage(
-                            s,
-                            tools::view(s, message, tool, touch),
-                            message,
-                            tools::tool_key(message, &tool.id),
-                            Some(TranscriptRow::tool(&tool.name)),
-                            marker(Some(start + offset)),
-                        ))
-                    }
-                    _ => None,
-                },
-            ));
+            let rtl = catalogue::direction(locale()) == "rtl";
+            let children = transcript::technical_group_parts(rtl).children(
+                parts
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(offset, part)| match part {
+                        Part::Tool(tool) if tools::visible(s, message, tool) => {
+                            Some(super::reading::passage(
+                                s,
+                                tools::view(s, message, tool, touch),
+                                message,
+                                tools::tool_key(message, &tool.id),
+                                Some(TranscriptRow::tool(&tool.name)),
+                                marker(Some(start + offset)),
+                            ))
+                        }
+                        _ => None,
+                    }),
+            );
+            body = body.child(children);
         }
         if self.first {
             body = super::reading::passage(
