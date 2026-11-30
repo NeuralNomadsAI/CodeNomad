@@ -1,6 +1,6 @@
 //! Runs one panel extension outside the application, for its author:
 //!
-//! `PANEL_DIR=<folder> cargo run -p codenomad-panel-script --example panel-preview -- --size 420x900 --theme dark [--snap out.png]`
+//! `PANEL_DIR=<folder> cargo run -p codenomad-panel-script --features preview --example panel-preview -- --size 420x900 --theme dark [--snap out.png]`
 //!
 //! The folder holds `manifest.json`, `init.luau` and its modules. Saving one reloads the panel in
 //! place. `preview.json` beside them stands in for the application: `calls` answers each method by

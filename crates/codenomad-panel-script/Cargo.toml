@@ -12,5 +12,11 @@ rune-luau = { git = "https://github.com/anomalyco/rune", rev = "9d01cca8194c3d05
 rune-theme-codenomad = { workspace = true }
 serde_json = { workspace = true }
 
-[dev-dependencies]
-rune-luau = { git = "https://github.com/anomalyco/rune", rev = "9d01cca8194c3d052bb04d4c7ef629382870223d", default-features = false, features = ["watch"] }
+[features]
+# The author's preview reloads a panel when its files are saved. Opt-in: the file watcher's
+# packages stay out of the workspace's default dependency graph, which packaging reads offline.
+preview = ["rune-luau/watch"]
+
+[[example]]
+name = "panel-preview"
+required-features = ["preview"]
