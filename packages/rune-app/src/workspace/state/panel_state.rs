@@ -658,6 +658,7 @@ pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
         | WorkspaceEvent::WorktreesChanged { workspace_id }
         | WorkspaceEvent::SessionMoved { workspace_id, .. }
         | WorkspaceEvent::ServicesConfigChanged { workspace_id }
+        | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
         | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
         | WorkspaceEvent::Stopped { workspace_id, .. } => Some(workspace_id.as_str()),
         WorkspaceEvent::PluginsChanged { workspace_id, .. }
@@ -673,6 +674,13 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
     let mut delivered = false;
     let active_detached = s.screen.is_launcher() && s.incoming.is_none();
     for event in events {
+        if matches!(event, WorkspaceEvent::IntegrationCatalogChanged { .. }) {
+            if active_detached {
+                s.status_services.event(event);
+                delivered = true;
+            }
+            continue;
+        }
         if matches!(event, WorkspaceEvent::UiPreferencesChanged) {
             if active_detached && s.git.owner.is_some() {
                 crate::git::event(s, event);

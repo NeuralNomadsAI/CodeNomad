@@ -54,9 +54,13 @@ pub enum WorkspaceEvent {
         connected: bool,
     },
     MemoryChanged,
+    IntegrationCatalogChanged {
+        fetched_at: String,
+    },
     IntegrationsChanged {
         workspace_id: String,
         session_id: Option<String>,
+        directory: Option<String>,
     },
     ProvidersChanged {
         workspace_id: String,

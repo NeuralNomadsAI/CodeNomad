@@ -130,6 +130,16 @@ impl Services {
             WorkspaceEvent::PluginsChanged { directory, .. } => {
                 self.plugins.invalidate(directory.as_deref());
             }
+            WorkspaceEvent::IntegrationsChanged {
+                workspace_id,
+                session_id: None,
+                directory,
+            } if self.plugins.workspace_id() == Some(workspace_id.as_str()) => {
+                self.plugins.invalidate_integrations(directory.as_deref());
+            }
+            WorkspaceEvent::IntegrationCatalogChanged { fetched_at } => {
+                self.plugins.integration_catalog_changed(fetched_at)
+            }
             WorkspaceEvent::McpStatusChanged { .. } => {
                 self.mcp.invalidate();
             }
@@ -161,7 +171,11 @@ impl Services {
 
     pub(crate) fn show(&mut self, visible: bool) {
         self.mcp.show(visible);
-        self.plugins.show(visible);
+        self.plugins.show(
+            visible
+                && !super::right_panel_customize::current()
+                    .is_section_hidden(super::right_panel_customize::SECTION_PLUGINS),
+        );
         self.automations.show(visible);
         self.background_shells.show(visible);
         if !visible {

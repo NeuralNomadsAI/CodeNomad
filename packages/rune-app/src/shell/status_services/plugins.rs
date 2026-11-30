@@ -87,6 +87,7 @@ pub(crate) struct PluginsPanel {
     consent_epoch: u64,
     location_epoch: u64,
     pub(super) write_unconfirmed: bool,
+    unconfirmed_revision_scope: Option<Scope>,
     pub(super) write_active: bool,
     location_unconfirmed: bool,
     confirmed_settled_id: u64,
@@ -114,6 +115,12 @@ pub(crate) struct PluginsPanel {
     pub(super) open_overflow_key: Option<String>,
     pub(super) integrations: Option<IntegrationsSnapshot>,
     integrations_dirty: bool,
+    integrations_opened: bool,
+    integrations_handoff: bool,
+    integrations_loaded_at: Option<f64>,
+    integrations_write_generation: u64,
+    integrations_wait_for_catalog: bool,
+    integrations_catalog_stamp: Option<String>,
     integrations_read: Option<(Sender<()>, Receiver<Option<IntegrationsSnapshot>>)>,
     pub(super) confirm_remove: Option<ConfirmRemove>,
 }
@@ -131,6 +138,7 @@ impl Default for PluginsPanel {
             consent_epoch: 1,
             location_epoch: 1,
             write_unconfirmed: false,
+            unconfirmed_revision_scope: None,
             write_active: false,
             location_unconfirmed: false,
             confirmed_settled_id: 0,
@@ -158,6 +166,12 @@ impl Default for PluginsPanel {
             open_overflow_key: None,
             integrations: None,
             integrations_dirty: true,
+            integrations_opened: false,
+            integrations_handoff: false,
+            integrations_loaded_at: None,
+            integrations_write_generation: 0,
+            integrations_wait_for_catalog: false,
+            integrations_catalog_stamp: None,
             integrations_read: None,
             confirm_remove: None,
         }
@@ -176,6 +190,15 @@ impl PluginsPanel {
             .as_ref()
             .is_some_and(|old| old.same_checkout(backend))
         {
+            if self
+                .backend
+                .as_ref()
+                .is_some_and(|old| old.session != backend.session)
+            {
+                self.pause_integrations_read();
+                self.integrations_handoff = true;
+                self.integrations_dirty = true;
+            }
             self.backend = Some(backend.clone());
             self.revoke_consent();
         } else {
@@ -228,11 +251,16 @@ impl PluginsPanel {
     }
 
     pub(super) fn online(&mut self, online: bool) {
+        if online {
+            self.integrations_handoff = false;
+        }
         if self.online != online {
             self.online = online;
             self.dirty = true;
             if !online {
                 self.read = None;
+                self.integrations_read = None;
+                self.integrations_dirty = true;
                 self.open_overflow_key = None;
                 self.write_unconfirmed = true;
                 self.location_unconfirmed = true;
@@ -266,17 +294,19 @@ impl PluginsPanel {
     }
 
     pub(super) fn synchronized(&mut self) {
-        if !self.online {
-            self.online(true);
-        }
+        self.online(true);
     }
 
     pub(super) fn location_moved(&mut self) {
+        self.unconfirmed_revision_scope = None;
         self.online = false;
         self.write_unconfirmed = true;
         self.location_unconfirmed = true;
         self.location_epoch = self.location_epoch.wrapping_add(1);
         self.read = None;
+        self.integrations = None;
+        self.integrations_read = None;
+        self.integrations_dirty = true;
         self.dirty = true;
         self.feedback_error = None;
         self.add_open = false;
@@ -305,15 +335,31 @@ impl PluginsPanel {
         }
     }
 
+    pub(super) fn invalidate_integrations(&mut self, directory: Option<&str>) {
+        self.integrations_dirty |= directory.is_none_or(|directory| {
+            self.snapshot
+                .as_ref()
+                .is_none_or(|snapshot| plugins::location_matches(&snapshot.directory, directory))
+        });
+    }
+
+    pub(super) fn integration_catalog_changed(&mut self, fetched_at: &str) {
+        self.integrations_catalog_stamp = Some(fetched_at.to_owned());
+    }
+
+    fn pause_integrations_read(&mut self) {
+        self.integrations_dirty |= self.integrations_read.take().is_some();
+    }
+
     pub(super) fn show(&mut self, visible: bool) {
         if self.visible != visible {
             self.visible = visible;
             if visible {
                 self.dirty = true;
-                self.integrations_dirty = true;
+                self.integrations_opened = true;
             } else {
                 self.read = None;
-                self.integrations_read = None;
+                self.pause_integrations_read();
                 self.add_info_open = false;
                 self.open_info_key = None;
                 self.open_overflow_key = None;
@@ -329,10 +375,10 @@ impl PluginsPanel {
         self.open_overflow_key = None;
         if self.expanded {
             self.dirty = true;
-            self.integrations_dirty = true;
+            self.integrations_opened = true;
         } else {
             self.read = None;
-            self.integrations_read = None;
+            self.pause_integrations_read();
             self.revoke_consent();
         }
     }
@@ -385,6 +431,7 @@ impl PluginsPanel {
         self.feedback_error = None;
         self.dirty = true;
         self.integrations_dirty = true;
+        self.integrations_wait_for_catalog = true;
         self.revoke_consent();
     }
 
@@ -756,11 +803,17 @@ impl PluginsPanel {
             tx.wake_at(due);
         }
 
-        changed |= self.poll_writes(wake);
+        let writes_settled = self.poll_writes(wake);
+        changed |= writes_settled;
+        self.integrations_dirty |= writes_settled;
 
         if let Some(base) = self.backend.as_ref().map(|b| b.base.clone()) {
             let obs = barrier::observe(&Kind::Plugins, &base, self.observer, wake);
+            self.integrations_dirty |=
+                std::mem::replace(&mut self.integrations_write_generation, obs.settled_id)
+                    != obs.settled_id;
             if obs.active {
+                self.pause_integrations_read();
                 if !self.write_active {
                     self.write_active = true;
                     changed = true;
@@ -818,6 +871,7 @@ impl PluginsPanel {
                             == obs.settled_id;
                     if obs.active || obs.settled_id != confirmed {
                         if self.unconfirmed_packages.insert(target.to_owned()) {
+                            self.integrations_dirty = true;
                             changed = true;
                         }
                         if !obs.active && !in_flight_covers && !already_failed {
@@ -836,6 +890,15 @@ impl PluginsPanel {
                         match outcome {
                             ReadOutcome::Snapshot(snap, read_gen, pkg_gens) => {
                                 let snap = *snap;
+                                if self.unconfirmed_revision_scope.is_some_and(|scope| {
+                                    snap.targets
+                                        .iter()
+                                        .find(|target| target.scope == scope)
+                                        .is_none_or(|target| target.expected_revision.is_none())
+                                }) {
+                                    self.failed = true;
+                                    return true;
+                                }
                                 if self.open_overflow_key.is_some()
                                     && self.snapshot.as_ref() != Some(&snap)
                                 {
@@ -845,6 +908,8 @@ impl PluginsPanel {
                                     !plugins::location_matches(&prev.directory, &snap.directory)
                                 });
                                 if moved {
+                                    self.integrations = None;
+                                    self.integrations_read = None;
                                     self.add_open = false;
                                     self.add_spec = TextEdit::new("");
                                     self.add_error = None;
@@ -875,7 +940,10 @@ impl PluginsPanel {
                                 let active =
                                     base.is_some_and(|b| barrier::is_active(&Kind::Plugins, b));
                                 let mut need_reread = false;
-                                for target in package_targets(&snap) {
+                                let targets = package_targets(&snap);
+                                self.unconfirmed_packages
+                                    .retain(|target| targets.contains(&target.as_str()));
+                                for target in targets {
                                     let at_read = pkg_gens.get(target).copied().unwrap_or(0);
                                     let live = base.map_or(0, |b| {
                                         barrier::settled_id(
@@ -895,16 +963,19 @@ impl PluginsPanel {
                                         self.unconfirmed_packages.remove(target);
                                     } else {
                                         self.unconfirmed_packages.insert(target.to_owned());
+                                        self.integrations_dirty = true;
                                         if !pkg_active {
                                             need_reread = true;
                                         }
                                     }
                                 }
+                                self.integrations_dirty |=
+                                    self.snapshot.as_ref().is_some_and(|old| old != &snap);
                                 self.snapshot = Some(snap);
-                                self.integrations_dirty = true;
                                 self.unsupported = false;
                                 self.failed = false;
                                 if !active && live_gen == read_gen {
+                                    self.unconfirmed_revision_scope = None;
                                     self.confirmed_settled_id = read_gen;
                                     self.write_unconfirmed = false;
                                 } else {
@@ -918,6 +989,7 @@ impl PluginsPanel {
                                 }
                             }
                             ReadOutcome::Unsupported => {
+                                self.unconfirmed_revision_scope = None;
                                 self.snapshot = None;
                                 self.open_overflow_key = None;
                                 self.unsupported = true;
@@ -982,26 +1054,59 @@ impl PluginsPanel {
             changed = true;
         }
 
-        if let Some((_, rx)) = &self.integrations_read
-            && let Ok(outcome) = rx.try_recv()
+        if !self.unconfirmed_packages.is_empty() {
+            self.pause_integrations_read();
+        }
+        if let Some(outcome) =
+            self.integrations_read
+                .as_ref()
+                .and_then(|(_, rx)| match rx.try_recv() {
+                    Ok(outcome) => Some(outcome),
+                    Err(codenomad_client::TryRecvError::Closed) => Some(None),
+                    Err(codenomad_client::TryRecvError::Empty) => None,
+                })
         {
             self.integrations_read = None;
-            if let Some(snap) = outcome {
-                self.integrations = Some(snap);
+            if self.write_active || self.write_unconfirmed {
+                self.integrations_dirty = true;
+            } else if !self.integrations_dirty {
+                self.integrations_loaded_at = outcome.as_ref().map(|_| now);
+                if let Some(snap) = outcome {
+                    self.integrations = Some(snap);
+                }
             }
             changed = true;
         }
 
-        if self.integrations_dirty
+        if std::mem::take(&mut self.integrations_opened) && self.integrations_read.is_none() {
+            self.integrations_dirty |= self.integrations_loaded_at.is_none_or(|at| now - at >= 5.0);
+        }
+        if self
+            .integrations
+            .as_ref()
+            .and_then(|snapshot| snapshot.fetched_at.as_ref())
+            == self.integrations_catalog_stamp.as_ref()
+        {
+            self.integrations_catalog_stamp = None;
+        }
+        if (self.integrations_dirty || self.integrations_catalog_stamp.is_some())
             && self.visible
             && self.expanded
             && self.online
+            && !self.location_unconfirmed
+            && !self.integrations_handoff
+            && !self.write_active
+            && !self.write_unconfirmed
+            && self.unconfirmed_packages.is_empty()
             && self.integrations_read.is_none()
+            && self.read.is_none()
             && let Some(backend) = self.backend.clone()
             && backend.client.supports("integrations")
             && let Some(dir) = self.snapshot.as_ref().map(|s| s.directory.clone())
         {
             self.integrations_dirty = false;
+            self.integrations_catalog_stamp = None;
+            let wait_for_catalog = std::mem::take(&mut self.integrations_wait_for_catalog);
             let (cancel, cancelled) = bounded(1);
             let (out, rx) = bounded(1);
             self.integrations_read = Some((cancel, rx));
@@ -1011,10 +1116,13 @@ impl PluginsPanel {
                 let Some(_slot) = reads.background(&cancelled).await else {
                     return;
                 };
-                let Some(loaded) = platform::reads::cancellable(
-                    &cancelled,
-                    integrations::load(&backend, &workspace, &dir),
-                )
+                let Some(loaded) = platform::reads::cancellable(&cancelled, async {
+                    if wait_for_catalog {
+                        integrations::load(&backend, &workspace, &dir).await
+                    } else {
+                        integrations::load_display(&backend, &workspace, &dir).await
+                    }
+                })
                 .await
                 else {
                     return;
@@ -1046,10 +1154,13 @@ impl PluginsPanel {
                         snapshot: snap,
                         reload_pending,
                     }) if !stale_location => {
-                        let missing_revisions = snap
-                            .targets
-                            .iter()
-                            .any(|target| target.exists && target.expected_revision.is_none());
+                        let missing_revisions = snap.targets.iter().any(|target| {
+                            target.scope == pending.scope
+                                && (target.exists || reload_pending)
+                                && target.expected_revision.is_none()
+                        });
+                        self.unconfirmed_revision_scope =
+                            missing_revisions.then_some(pending.scope);
                         if pending.enabled
                             && reload_pending
                             && snap
@@ -1065,7 +1176,7 @@ impl PluginsPanel {
                         self.revoke_consent();
                         self.snapshot = Some(snap);
                         self.confirmed_settled_id = self.confirmed_settled_id.max(pending.id);
-                        self.write_unconfirmed = false;
+                        self.write_unconfirmed = missing_revisions;
                         self.failed = false;
                         self.feedback_error = None;
                         if missing_revisions {
