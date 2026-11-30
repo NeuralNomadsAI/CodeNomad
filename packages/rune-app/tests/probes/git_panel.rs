@@ -336,10 +336,10 @@ pub(super) fn run() {
         |rt| rt.find(STAGED).is_some() && rt.find(UNSTAGED).is_none(),
     );
     tap_ready(&mut rt, "staged row focusable", STAGED);
-    // FG32: single-file selection keeps the commit box free of bulk stage/unstage buttons.
+    // BA38: single-file selection shows the single-file stage/unstage action bar matching Solid.
     assert!(
-        rt.find("git-bulk-staged").is_none(),
-        "single-row selection must not show bulk unstage button"
+        rt.find("git-bulk-staged").is_some(),
+        "single-row selection must show single-file unstage action bar"
     );
 
     type_text_ready(
