@@ -20,7 +20,6 @@ import { syncSessionGitContext } from "../workspaces/session-git-context"
 import { syncSessionMemoryContext } from "../workspaces/session-memory-context"
 import { admitSessionControl, currentSessionControl, controlKind } from "./session-control-admission"
 import { assertOrdinaryMissionScheduleBody, assertOrdinaryMissionScheduleSession, MissionScheduleInputError } from "./mission-schedule-input-guard"
-import { readGitStatus } from "../workspaces/git-requirement"
 import { registerSettingsRoutes } from "./routes/settings"
 import { registerFilesystemRoutes } from "./routes/filesystem"
 import { registerConfigFileRoutes } from "./routes/config-files"
@@ -130,7 +129,8 @@ import { requestAdmission } from "./request-admission"
 import { LOCATION_CONTEXT_HEADER, locationRequestOptions, readLocationContext, readLocationRef, sameLocation } from "../opencode/compatibility/location"
 import { DEFERRED_MEDIA_HEADER, deferToolMedia, wantsDeferredMedia } from "../opencode/session-media"
 import { SESSION_LOCATED_ELSEWHERE_REASON, SESSION_PLACEMENT_HEADER } from "../opencode/session-access-contract"
-import { decodeSessionListScope, GLOBAL_DIRECTORY_CURSOR_PREFIX, prepareLocationImport, readRequestLocations, type SessionListScope } from "../opencode/compatibility/proxy-locations"
+import { prepareLocationImport, readRequestLocations } from "../opencode/compatibility/proxy-locations"
+import { authorizeSessionList, readFilteredSessionList, SessionListContinuationStore } from "./session-list-proxy"
 import type { RemoteProxySessionManager } from "./remote-proxy"
 import { createOpenCodeUpdateService } from "../opencode-update/service"
 import { WorktreeDeletionFence } from "../workspaces/worktree-session-evacuation"
@@ -933,6 +933,7 @@ function setupPreviewWebSocketProxy(app: FastifyInstance, deps: PreviewWebSocket
 }
 
 export function registerInstanceProxyRoutes(app: FastifyInstance, deps: InstanceProxyDeps) {
+  const sessionListContinuations = new SessionListContinuationStore()
   app.register(async (instance) => {
     instance.removeAllContentTypeParsers()
     instance.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
@@ -963,6 +964,7 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, deps: Instance
         permissionModes: deps.permissionModes,
         humanAnswers: deps.humanAnswers,
         sessionCleanup: deps.sessionCleanup,
+        sessionListContinuations,
         readGitStatus: deps.readGitStatus,
         pathSuffix: "",
         logger: deps.logger,
@@ -984,6 +986,7 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, deps: Instance
         permissionModes: deps.permissionModes,
         humanAnswers: deps.humanAnswers,
         sessionCleanup: deps.sessionCleanup,
+        sessionListContinuations,
         readGitStatus: deps.readGitStatus,
         pathSuffix: request.params["*"] ?? "",
         logger: deps.logger,
@@ -1005,6 +1008,7 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, deps: Instance
         permissionModes: deps.permissionModes,
         humanAnswers: deps.humanAnswers,
         sessionCleanup: deps.sessionCleanup,
+        sessionListContinuations,
         readGitStatus: deps.readGitStatus,
         pathSuffix: `api/session/${encodeURIComponent(request.params.sessionId)}/prompt`,
         logger: deps.logger,
@@ -1024,6 +1028,7 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, deps: Instance
 interface InstanceProxyRequestArgs {
   permissionModes?: SessionPermissionModes
   sessionCleanup?: SessionCleanupFence
+  sessionListContinuations: SessionListContinuationStore
   request: FastifyRequest
   reply: FastifyReply
   workspaceManager: InstanceProxyWorkspaceManager
@@ -1180,7 +1185,10 @@ async function proxyWorkspaceAdmission(args: InstanceProxyRequestArgs, admission
   const isSessionListGet = request.method === "GET" && pathname.replace(/\/+$/, "") === "/api/session"
   const sessionListHasScope = isSessionListGet
     && (targetUrl.searchParams.has("cursor") || targetUrl.searchParams.has("project"))
-  const sessionListAuth = await wait(authorizeSessionList(targetUrl, request.method, workspaceManager, workspaceId, connection?.client, signal, args.readGitStatus))
+  const sessionListAuth = isSessionListGet
+    ? await wait(authorizeSessionList(targetUrl, workspaceManager, workspaceId, args.sessionListContinuations,
+      connection?.client, signal, args.readGitStatus))
+    : { status: "allowed" as const }
   if (sessionListAuth.status !== "allowed") {
     reply.code(sessionListAuth.status === "invalid" ? 400 : 403).send({ error: "Session list does not belong to workspace" })
     return
@@ -1666,21 +1674,14 @@ async function proxyWorkspaceAdmission(args: InstanceProxyRequestArgs, admission
       // A transcript page read by the UI: large tool images load on demand.
       const deferMedia = request.method === "GET" && /^\/api\/session\/[^/]+\/message\/?$/.test(pathname)
         && wantsDeferredMedia(request.headers)
-      const filterSessionList = sessionListAuth.filterOwnedRows || sessionListAuth.filterGlobalProject || sessionListAuth.wrapGlobalCursor
       const forward = () => forwardRuntimeRequest({
+        readResponse: sessionListAuth.filter ? readFilteredSessionList({
+          workspaceId, workspaceManager, client: connection?.client, continuations: args.sessionListContinuations,
+          filter: sessionListAuth.filter, directory: targetUrl.searchParams.get("directory"),
+        }) : undefined,
         transform: deferMedia && sessionId
           ? body => deferToolMedia((body as { data?: unknown } | null)?.data, { workspaceId, sessionId })
-          : filterSessionList
-            ? body => filterSessionListResponse(body, {
-              workspaceId,
-              workspaceManager,
-              client: connection?.client,
-              signal,
-              filterOwnedRows: sessionListAuth.filterOwnedRows,
-              filterGlobalProject: sessionListAuth.filterGlobalProject,
-              wrapGlobalCursor: sessionListAuth.wrapGlobalCursor,
-            })
-            : undefined,
+          : undefined,
         request, reply, url: targetUrl.toString(), body, headers,
         fetch: confirmPermission || confirmDeletion || confirmRoot || forkSource ? async (input, init) => {
           const response = await runtimeFetch(input, init)
@@ -1739,8 +1740,8 @@ async function proxyWorkspaceAdmission(args: InstanceProxyRequestArgs, admission
         throw error
       }
     }
-    if (confirmRoot || patchSession || (ordinarySessionMutation && targetSessionId && args.sessionCleanup)
-      || sessionListAuth.filterOwnedRows || sessionListAuth.filterGlobalProject || sessionListAuth.wrapGlobalCursor) {
+    if (sessionListAuth.filter) return reply.code(503).send({ error: "Session list transport is unavailable" })
+    if (confirmRoot || patchSession || (ordinarySessionMutation && targetSessionId && args.sessionCleanup)) {
       releaseMutation?.()
       return reply.code(503).send({ error: "Session mutation transport is unavailable" })
     }
@@ -1919,233 +1920,6 @@ function getSessionRouteId(pathname: string): string | null {
 function isGlobalFormAction(pathname: string, method: string): boolean {
   return (method === "POST" && /^\/api\/session\/global\/form\/[^/]+\/reply\/*$/.test(pathname))
     || (method === "DELETE" && /^\/api\/session\/global\/form\/[^/]+\/*$/.test(pathname))
-}
-
-type SessionListAuth =
-  | { status: "invalid" | "foreign" }
-  | { status: "allowed"; filterOwnedRows: boolean; filterGlobalProject: boolean; wrapGlobalCursor: boolean }
-
-const ALLOW_UNFILTERED_SESSION_LIST: SessionListAuth = {
-  status: "allowed",
-  filterOwnedRows: false,
-  filterGlobalProject: false,
-  wrapGlobalCursor: false,
-}
-
-async function isExactRootDirectory(
-  manager: InstanceProxyWorkspaceManager,
-  workspaceId: string,
-  directory: string,
-  hostRoot: string | undefined,
-  serviceRoot: string | undefined,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  if (directory === hostRoot || (serviceRoot !== undefined && directory === serviceRoot)) return true
-  if (!manager.getServiceDirectoryForPath) return false
-  const resolvedDirectory = await manager.getServiceDirectoryForPath(workspaceId, directory)
-  signal?.throwIfAborted()
-  if (!resolvedDirectory) return false
-  if (serviceRoot !== undefined && resolvedDirectory === serviceRoot) return true
-  if (hostRoot !== undefined) {
-    const resolvedRoot = await manager.getServiceDirectoryForPath(workspaceId, hostRoot)
-    signal?.throwIfAborted()
-    if (resolvedRoot !== undefined && resolvedDirectory === resolvedRoot) return true
-  }
-  return false
-}
-
-async function filterSessionListResponse(
-  body: unknown,
-  options: {
-    workspaceId: string
-    workspaceManager: InstanceProxyWorkspaceManager
-    client?: OpenCodeClient
-    signal: AbortSignal
-    filterOwnedRows: boolean
-    filterGlobalProject: boolean
-    wrapGlobalCursor: boolean
-  },
-): Promise<void> {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return
-  const payload = body as { data?: unknown; cursor?: unknown }
-  if (Array.isArray(payload.data)) {
-    const ownership = new Map<string, boolean>()
-    const filtered: unknown[] = []
-    for (const item of payload.data) {
-      if (!item || typeof item !== "object" || Array.isArray(item)) continue
-      const row = item as { projectID?: unknown; location?: { directory?: unknown } }
-      if (options.filterGlobalProject && row.projectID !== "global") continue
-      if (options.filterOwnedRows) {
-        const directory = typeof row.location?.directory === "string" ? row.location.directory : undefined
-        if (!directory) continue
-        let owned = ownership.get(directory)
-        if (owned === undefined) {
-          owned = await options.workspaceManager.ownsLocation(options.workspaceId, { directory }, options.client, { signal: options.signal })
-          options.signal.throwIfAborted()
-          ownership.set(directory, owned)
-        }
-        if (!owned) continue
-      }
-      filtered.push(item)
-    }
-    payload.data = filtered
-  }
-  if (options.wrapGlobalCursor && payload.cursor && typeof payload.cursor === "object" && !Array.isArray(payload.cursor)) {
-    const cursorObj = payload.cursor as { next?: unknown; previous?: unknown }
-    for (const key of ["next", "previous"] as const) {
-      const value = cursorObj[key]
-      if (typeof value === "string" && value && !value.startsWith(GLOBAL_DIRECTORY_CURSOR_PREFIX)) {
-        const decoded = decodeSessionListScope(value)
-        if (decoded?.directory !== undefined && decoded.project !== "global") {
-          cursorObj[key] = `${GLOBAL_DIRECTORY_CURSOR_PREFIX}${value}`
-        }
-      }
-    }
-  }
-}
-
-async function authorizeSessionList(
-  targetUrl: URL,
-  method: string,
-  manager: InstanceProxyWorkspaceManager,
-  workspaceId: string,
-  client?: OpenCodeClient,
-  signal?: AbortSignal,
-  getGitStatus: () => Promise<{ available: boolean }> = readGitStatus,
-): Promise<SessionListAuth> {
-  if (method !== "GET" || targetUrl.pathname.replace(/\/+$/, "") !== "/api/session") return ALLOW_UNFILTERED_SESSION_LIST
-  const hostRoot = manager.get(workspaceId)?.path
-  const serviceRoot = manager.getServiceDirectory?.(workspaceId) ?? hostRoot
-  const cursors = targetUrl.searchParams.getAll("cursor")
-  if (cursors.length > 1) return { status: "invalid" }
-  if (cursors.length === 1) {
-    const rawCursor = cursors[0]
-    const prefixedGlobal = rawCursor.startsWith(GLOBAL_DIRECTORY_CURSOR_PREFIX)
-    const nativeCursor = prefixedGlobal ? rawCursor.slice(GLOBAL_DIRECTORY_CURSOR_PREFIX.length) : rawCursor
-    const scope = decodeSessionListScope(nativeCursor)
-    if (!scope) return { status: "invalid" }
-    if (prefixedGlobal && scope.directory === undefined) return { status: "invalid" }
-    if (scope.directory !== undefined) {
-      const isGlobalDirectory = prefixedGlobal || scope.project === "global"
-      // Exact-root cursors stay allowed when Git is unavailable; non-root
-      // cursors require live Git authority so cached worktrees do not outlive Git loss.
-      const isExactRoot = serviceRoot !== undefined && scope.directory === serviceRoot
-      if (!isExactRoot && !(await getGitStatus()).available) return { status: "foreign" }
-      signal?.throwIfAborted()
-      const ownership = await ownsSessionListScope(manager, workspaceId, { directory: scope.directory }, client, signal)
-      if (ownership !== "allowed") return { status: ownership }
-      // The cursor is forwarded verbatim to the daemon, so its embedded directory
-      // must match the authorized service-side directory (never a trimmed alias or
-      // untranslated host path).
-      if (manager.getServiceDirectoryForPath) {
-        const servicePath = await manager.getServiceDirectoryForPath(workspaceId, scope.directory)
-        signal?.throwIfAborted()
-        if (!servicePath || (servicePath !== scope.directory && scope.directory !== serviceRoot)) return { status: "foreign" }
-      } else if (scope.directory !== scope.directory.trim()) {
-        return { status: "foreign" }
-      }
-      for (const key of ["directory", "location[directory]", "project", "subpath"]) {
-        targetUrl.searchParams.delete(key)
-      }
-      if (prefixedGlobal) targetUrl.searchParams.set("cursor", nativeCursor)
-      return {
-        status: "allowed",
-        filterOwnedRows: isGlobalDirectory,
-        filterGlobalProject: isGlobalDirectory,
-        wrapGlobalCursor: isGlobalDirectory,
-      }
-    }
-    if (scope.project === "global") return { status: "foreign" }
-    // A project cursor embeds its original wide scope; never reinterpret it as
-    // a directory cursor when Git authority is unavailable.
-    if (scope.project && !(await getGitStatus()).available) return { status: "foreign" }
-    signal?.throwIfAborted()
-    for (const key of ["directory", "location[directory]", "project", "subpath"]) {
-      targetUrl.searchParams.delete(key)
-    }
-    const ownership = await ownsSessionListScope(manager, workspaceId, scope, client, signal)
-    return ownership === "allowed"
-      ? { status: "allowed", filterOwnedRows: true, filterGlobalProject: false, wrapGlobalCursor: false }
-      : { status: ownership }
-  }
-
-  const projects = targetUrl.searchParams.getAll("project")
-  const subpaths = targetUrl.searchParams.getAll("subpath")
-  const directories = targetUrl.searchParams.getAll("directory")
-  if (projects.length > 1 || subpaths.length > 1 || directories.length > 1
-    || (subpaths.length && !projects.length)) return { status: "invalid" }
-  const directory = directories[0]
-  if (directory !== undefined && !directory.trim()) return { status: "invalid" }
-  if (!projects.length) {
-    if (targetUrl.searchParams.has("location[directory]")) return { status: "invalid" }
-    if (directory !== undefined) {
-      const isExactRoot = await isExactRootDirectory(manager, workspaceId, directory, hostRoot, serviceRoot, signal)
-      if (!isExactRoot && !(await getGitStatus()).available) return { status: "foreign" }
-    }
-    return ALLOW_UNFILTERED_SESSION_LIST
-  }
-  const project = projects[0]
-  const subpath = subpaths[0]
-  if (!project || (subpath !== undefined && !isSafeRelativePath(subpath))) return { status: "invalid" }
-  if (project === "global") {
-    // Legacy V1 global-project scans are only permitted with a literal owned
-    // `directory` query parameter and no `subpath`.
-    if (directory === undefined || subpath !== undefined) return { status: "foreign" }
-    const isExactRoot = await isExactRootDirectory(manager, workspaceId, directory, hostRoot, serviceRoot, signal)
-    if (!isExactRoot && !(await getGitStatus()).available) return { status: "foreign" }
-    signal?.throwIfAborted()
-    const ownership = await ownsSessionListScope(manager, workspaceId, { directory }, client, signal)
-    return ownership === "allowed"
-      ? { status: "allowed", filterOwnedRows: true, filterGlobalProject: true, wrapGlobalCursor: true }
-      : { status: ownership }
-  }
-  const ownership = await ownsSessionListScope(manager, workspaceId, { project, subpath }, client, signal)
-  if (ownership !== "allowed") return { status: ownership }
-  if (!(await getGitStatus()).available) {
-    signal?.throwIfAborted()
-    if (directory && !(await isExactRootDirectory(manager, workspaceId, directory, hostRoot, serviceRoot, signal))) {
-      return { status: "foreign" }
-    }
-    // Narrow the initial query, preserving native directory-scoped pagination.
-    // Unlike a project cursor this request has no already-established scope.
-    if (!serviceRoot) return { status: "foreign" }
-    targetUrl.searchParams.delete("project")
-    targetUrl.searchParams.delete("subpath")
-    targetUrl.searchParams.set("directory", serviceRoot)
-    return ALLOW_UNFILTERED_SESSION_LIST
-  }
-  return { status: "allowed", filterOwnedRows: true, filterGlobalProject: false, wrapGlobalCursor: false }
-}
-
-function isSafeRelativePath(value: string): boolean {
-  return value === "" || (!path.posix.isAbsolute(value) && !path.win32.isAbsolute(value) && !value.split(/[\\/]/).includes(".."))
-}
-
-async function ownsSessionListScope(
-  manager: InstanceProxyWorkspaceManager,
-  workspaceId: string,
-  scope: SessionListScope,
-  client?: OpenCodeClient,
-  signal?: AbortSignal,
-): Promise<"allowed" | "foreign"> {
-  signal?.throwIfAborted()
-  if (scope.directory) {
-    const owned = await manager.ownsLocation(workspaceId, { directory: scope.directory }, client, { signal })
-    return owned ? "allowed" : "foreign"
-  }
-  if (!scope.project) return "foreign"
-  const serviceClient = client ?? await manager.getSharedServiceClient()
-  signal?.throwIfAborted()
-  const project = (await serviceClient.project.list(undefined, { signal })).find((candidate) => candidate.id === scope.project)
-  signal?.throwIfAborted()
-  if (!project) return "foreign"
-  const directory = scope.subpath === undefined
-    ? project.canonical
-    : /^[A-Za-z]:[\\/]|^\\\\/.test(project.canonical)
-      ? path.win32.resolve(project.canonical, scope.subpath)
-      : path.posix.resolve(project.canonical, scope.subpath)
-  const owned = await manager.ownsLocation(workspaceId, { directory }, client, { signal })
-  return owned ? "allowed" : "foreign"
 }
 
 function getPtyRouteId(pathname: string): string | null {

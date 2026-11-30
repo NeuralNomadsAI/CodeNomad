@@ -29,7 +29,7 @@ function send(url: string, method = "POST") {
   return { request, result }
 }
 
-type Phase = "connection" | "profile" | "session" | "ownership" | "snapshot" | "environment" | "forward"
+type Phase = "connection" | "profile" | "session" | "ownership" | "snapshot" | "environment" | "forward" | "list-filter"
 
 async function harness(phase: Phase, nativePreflight = false) {
   const blocked = deferred<void>(), started = deferred<void>(), closed = deferred<void>()
@@ -55,6 +55,9 @@ async function harness(phase: Phase, nativePreflight = false) {
     calls.forward++
     await hold("forward")
     calls.complete++
+    if (request.method === "GET" && request.url.startsWith("/api/session?project=global")) {
+      return { data: [{ id: "child", projectID: "global", location: { directory: "/repo" } }], cursor: {} }
+    }
     return { path: request.url }
   })
   await upstream.listen({ host: "127.0.0.1", port: 0 })
@@ -91,7 +94,10 @@ async function harness(phase: Phase, nativePreflight = false) {
     getSharedServiceFetch: async () => connection.fetch,
     getInstanceAuthorizationHeader: () => undefined,
     getServiceDirectory: () => "/repo",
-    getServiceDirectoryForPath: async () => "/repo",
+    getServiceDirectoryForPath: async (_id: string, directory: string) => {
+      if (calls.forward) await hold("list-filter")
+      return directory
+    },
     getServicePathForPath: async () => "/repo",
     getWorktreeIdentityForPath: async () => "repo",
     getSessionEnvironment: async (_id: string, requestSignal?: AbortSignal) => {
@@ -133,6 +139,19 @@ async function harness(phase: Phase, nativePreflight = false) {
     async dispose() { blocked.resolve(); await app.close(); await upstream.close() },
   }
 }
+
+test("disconnect during scoped list filtering preserves the shared connection", { timeout: 10_000 }, async () => {
+  const h = await harness("list-filter")
+  try {
+    const pending = send(`${h.base}?project=global&directory=%2Frepo`, "GET")
+    await h.started.promise
+    pending.request.destroy()
+    await h.closed.promise
+    h.blocked.resolve()
+    assert.equal(await send(`${h.base}/witness`, "GET").result, 200)
+    assert.equal(h.calls.invalidation, 0)
+  } finally { await h.dispose() }
+})
 
 for (const action of ["prompt", "compact"] as const) {
   test(`disconnect cancels actual Promise SDK HTTP preflight for ${action}`, { timeout: 10_000 }, async () => {

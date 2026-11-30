@@ -25,12 +25,11 @@ function restartWorktreeRead(budget?: { restarts: number }): void {
 }
 
 async function normalizeDirectoryPath(directory: string): Promise<string> {
-  const trimmed = (directory ?? "").trim()
-  if (!trimmed) return ""
+  if (!directory || !directory.trim()) return ""
   try {
-    return await realpath(trimmed)
+    return await realpath(directory)
   } catch {
-    return trimmed
+    return directory
   }
 }
 
@@ -165,9 +164,8 @@ export async function resolveWorktreeSlugForDirectory(params: WorktreeSource & {
 
 async function resolveDirectoryPath(directory: string, check?: () => void): Promise<string | null> {
   check?.()
-  const trimmed = (directory ?? "").trim()
-  if (!trimmed) return null
-  let current = path.resolve(trimmed)
+  if (!directory || !directory.trim()) return null
+  let current = path.resolve(directory)
   const missing: string[] = []
   while (true) {
     check?.()

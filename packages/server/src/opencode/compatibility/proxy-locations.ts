@@ -75,8 +75,6 @@ export function prepareLocationImport(body: unknown, directory: string): Request
   return result
 }
 
-export const GLOBAL_DIRECTORY_CURSOR_PREFIX = "cn_global_"
-
 export interface SessionListScope {
   directory?: string
   project?: string
