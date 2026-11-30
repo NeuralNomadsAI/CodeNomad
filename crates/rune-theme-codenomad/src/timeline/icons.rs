@@ -12,3 +12,18 @@ pub static INFO: Icon = Icon { name: "lucide-info", view: 24.0, body: r#"<g fill
 pub static FOLD_VERTICAL: Icon = Icon { name: "lucide-fold-vertical", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-6"/><path d="M12 8V2"/><path d="M4 12H2"/><path d="M10 12H8"/><path d="M16 12h-2"/><path d="M22 12h-2"/><path d="m15 19-3-3-3 3"/><path d="m15 5-3 3-3-3"/></g>"# };
 #[rustfmt::skip]
 pub static LAYOUT_GRID: Icon = Icon { name: "lucide-layout-grid", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></g>"# };
+#[rustfmt::skip]
+pub static TERMINAL: Icon = Icon { name: "lucide-terminal", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></g>"# };
+
+/// Select the timeline rail glyph for a tool marker (`BA44`: terminal `>_` for shell tools).
+pub fn for_tool(tool_name: Option<&str>) -> &'static Icon {
+    let normalized = tool_name
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
+    match canonical {
+        "bash" | "shell" | "terminal" | "command" => &TERMINAL,
+        _ => &LAYOUT_GRID,
+    }
+}

@@ -44,10 +44,8 @@ impl Filters {
     }
 }
 
-pub(crate) fn available(s: &State) -> bool {
-    !crate::git::has_preview(s)
-        && !crate::files::has_preview(s)
-        && !crate::workspace::mission_has_reader(s)
+pub(crate) fn available(_s: &State) -> bool {
+    true
 }
 
 pub(crate) fn is_open(s: &State) -> bool {

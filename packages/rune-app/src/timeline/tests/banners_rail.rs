@@ -121,34 +121,34 @@ pub(super) fn check(mut rt: Runtime<State>, expected_offset: f32) -> Runtime<Sta
     settle(&mut rt);
     let before_up_snap = snapshot(&rt);
     assert!(
-        !has_any_rail_marker(&before_up_snap, "row-8"),
-        "row-8 must start completely above the visible rail before upward interior reveal"
+        !has_any_rail_marker(&before_up_snap, "row-2"),
+        "row-2 must start completely above the visible rail before upward interior reveal"
     );
     rt.update(|_, tx| {
         tx.instant();
-        tx.scroll_key_to("row-8", 0.0);
+        tx.scroll_key_to("row-2", 0.0);
     });
     settle(&mut rt);
     let mid_up_at = owner(&mut rt.state).scroll.get().at;
     let mid_up_snap = snapshot(&rt);
     assert_eq!(
         owner(&mut rt.state).jump.active.as_deref(),
-        Some("row-8:User:0:false")
+        Some("row-2:User:0:false")
     );
     let mid_up_rail = rt.presented("timeline").expect("timeline presented").0;
     let mid_up_marker = rt
-        .presented("row-8:User:0:false")
-        .expect("row-8 rail marker presented")
+        .presented("row-2:User:0:false")
+        .expect("row-2 rail marker presented")
         .0;
     assert!(
         mid_up_at.offset[1] > 0.5
             && mid_up_at.offset[1] < mid_up_at.max[1] - 0.5
             && (mid_up_marker[1] - mid_up_rail[1]).abs() <= 2.0,
-        "revealing mid-rail row-8 from bottom must align it to the top edge of the rail: offset={mid_up_at:?}, rail={mid_up_rail:?}, marker={mid_up_marker:?}"
+        "revealing mid-rail row-2 from bottom must align it to the top edge of the rail: offset={mid_up_at:?}, rail={mid_up_rail:?}, marker={mid_up_marker:?}"
     );
     assert!(
-        has_rail_marker(&mid_up_snap, "row-8"),
-        "rail must reveal mid-rail marker row-8 cleanly inside the viewport"
+        has_rail_marker(&mid_up_snap, "row-2"),
+        "rail must reveal mid-rail marker row-2 cleanly inside the viewport"
     );
     assert_rail_integrity(&rt, "interior upward reveal");
     rt.update(|_, tx| {
@@ -300,26 +300,40 @@ pub(super) fn check(mut rt: Runtime<State>, expected_offset: f32) -> Runtime<Sta
         Some("row-26:User:0:false")
     );
     assert!(
-        offset_after_locked_banner > offset_before_locked_banner + 10.0,
-        "banner shrinking the rail must actually scroll to re-reveal bottom-edge locked row-26: before={offset_before_locked_banner}, after={offset_after_locked_banner}"
+        (offset_after_locked_banner - offset_before_locked_banner).abs() <= 0.5,
+        "BA20 full-height rail stays stable when outline_error appears above history: before={offset_before_locked_banner}, after={offset_after_locked_banner}"
     );
     assert!(
         has_rail_marker(&locked_snap, "row-26"),
+        "showing outline_error above history must keep locked row-26 fully visible in the full-height rail"
+    );
+    // Shrinking the viewport height actually shrinks the BA20 full-height rail and must scroll to
+    // re-reveal bottom-edge locked row-26.
+    rt.set_viewport((800.0, 500.0), 1.0);
+    settle(&mut rt);
+    let offset_after_locked_shrink = owner(&mut rt.state).scroll.get().at.offset[1];
+    let locked_shrink_snap = snapshot(&rt);
+    assert!(
+        offset_after_locked_shrink > offset_before_locked_banner + 10.0,
+        "shrinking the rail must actually scroll to re-reveal bottom-edge locked row-26: before={offset_before_locked_banner}, after={offset_after_locked_shrink}"
+    );
+    assert!(
+        has_rail_marker(&locked_shrink_snap, "row-26"),
         "shrinking the rail while row-26 is locked must automatically keep row-26 fully visible"
     );
-    assert_rail_integrity(&rt, "locked banner shrink");
+    assert_rail_integrity(&rt, "locked rail shrink");
     rt.update(|s, _| owner(s).outline_error = false);
     settle(&mut rt);
     let before_race = owner(&mut rt.state).scroll.get().at;
     let offset_before_wheel = before_race.offset[1];
     let viewport_before_wheel = before_race.viewport[1];
-    rt.update(|s, _| owner(s).outline_error = true);
+    rt.set_viewport((800.0, 440.0), 1.0);
     rt.frame(0.016);
     let after_shrink_layout = owner(&mut rt.state).scroll.get().at;
     assert!(
         after_shrink_layout.viewport[1] < viewport_before_wheel - 10.0
             && (after_shrink_layout.offset[1] - offset_before_wheel).abs() <= 0.5,
-        "banner shrink must measure a shorter rail before the next poll reveals: before={before_race:?}, after={after_shrink_layout:?}"
+        "viewport shrink must measure a shorter rail before the next poll reveals: before={before_race:?}, after={after_shrink_layout:?}"
     );
     let rail_rect = rt.presented("timeline").expect("timeline presented").0;
     assert!(
@@ -378,5 +392,7 @@ pub(super) fn check(mut rt: Runtime<State>, expected_offset: f32) -> Runtime<Sta
         "subsequent wheel gesture after idle timeout must scroll natively without RailWheelOverride ownership: before={offset_after_wheel}, expected={expected_new_gesture}, actual={offset_after_new_gesture}"
     );
 
+    rt.set_viewport((800.0, 600.0), 1.0);
+    settle(&mut rt);
     rt
 }

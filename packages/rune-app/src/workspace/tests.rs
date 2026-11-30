@@ -163,6 +163,7 @@ fn canonical_round_trip_keeps_occurrences_and_text_separate() {
         right_panel: RightPanelTab::Files,
         files_mode: Some("changes"),
         selected_mission: None,
+        ..ViewState::default()
     };
     first.drafts.insert("ses_same".into(), "first\n🦀".into());
     let mut second = first.clone();
@@ -171,6 +172,7 @@ fn canonical_round_trip_keeps_occurrences_and_text_separate() {
         right_panel: RightPanelTab::Missions,
         files_mode: Some("history"),
         selected_mission: Some("mission-second".into()),
+        ..ViewState::default()
     };
     second.drafts.insert("ses_same".into(), "second".into());
     second
@@ -222,6 +224,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            seen_interruptions: BTreeMap::new(),
         }
     );
 
@@ -229,6 +232,11 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
     let default_tab = workspace();
     let encoded = value(&snapshot(default_tab.clone()));
     assert!(encoded["session"]["tabs"][0].get("viewState").is_none());
+    assert!(
+        encoded["session"]["tabs"][0]
+            .get("seenInterruptions")
+            .is_none()
+    );
     assert_eq!(from_value(&encoded).unwrap(), snapshot(default_tab.clone()));
 
     // Empty object and version-1 object without rightPanelTab both decode to Files/workspace.
@@ -244,6 +252,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
         right_panel: RightPanelTab::Status,
         files_mode: Some("workspace"),
         selected_mission: None,
+        ..ViewState::default()
     };
     let status_json = value(&snapshot(status_tab.clone()));
     assert_eq!(
@@ -257,6 +266,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
         right_panel: RightPanelTab::Files,
         files_mode: Some("changes"),
         selected_mission: None,
+        ..ViewState::default()
     };
     let files_json = value(&snapshot(files_tab.clone()));
     assert_eq!(
@@ -278,6 +288,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
         right_panel: RightPanelTab::Missions,
         files_mode: Some("history"),
         selected_mission: Some("mission-alpha".into()),
+        ..ViewState::default()
     };
     let missions_json = value(&snapshot(missions_tab.clone()));
     assert_eq!(
@@ -290,6 +301,52 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
         })
     );
     assert_eq!(from_value(&missions_json).unwrap(), snapshot(missions_tab));
+
+    // BA30: seenInterruptions round-trips at the Solid top-level tab field without emitting viewState,
+    // tolerates more than MAX_DRAFTS entries, and trims Solid snapshots above MAX_SEEN_INTERRUPTIONS
+    // to the newest boundaries instead of rejecting the workspace.
+    let mut seen_tab = workspace();
+    for i in 0..30u64 {
+        seen_tab
+            .view
+            .seen_interruptions
+            .insert(format!("ses_aborted_{i}"), 900 + i);
+    }
+    let seen_json = value(&snapshot(seen_tab.clone()));
+    assert!(seen_json["session"]["tabs"][0].get("viewState").is_none());
+    assert_eq!(
+        seen_json["session"]["tabs"][0]["seenInterruptions"]["ses_aborted_0"],
+        json!(900)
+    );
+    assert_eq!(from_value(&seen_json).unwrap(), snapshot(seen_tab));
+
+    let mut oversized_raw = encoded.clone();
+    let mut many = serde_json::Map::new();
+    for i in 0..(MAX_SEEN_INTERRUPTIONS as u64 + 10) {
+        many.insert(format!("ses_many_{i}"), json!(1000 + i));
+    }
+    oversized_raw["session"]["tabs"][0]["seenInterruptions"] = Value::Object(many);
+    let trimmed =
+        from_value(&oversized_raw).expect("oversized seenInterruptions must trim, not fail");
+    let Tab::Workspace(trimmed_ws) = &trimmed.tabs[0] else {
+        panic!("expected workspace tab");
+    };
+    assert_eq!(
+        trimmed_ws.view.seen_interruptions.len(),
+        MAX_SEEN_INTERRUPTIONS
+    );
+    assert!(
+        !trimmed_ws
+            .view
+            .seen_interruptions
+            .contains_key("ses_many_0")
+    );
+    assert!(
+        trimmed_ws
+            .view
+            .seen_interruptions
+            .contains_key(&format!("ses_many_{}", MAX_SEEN_INTERRUPTIONS + 9))
+    );
 }
 
 #[test]

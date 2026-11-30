@@ -360,6 +360,7 @@ pub fn right_panel_header(left: bool, right: bool, touch: bool, tabs: El) -> El 
     let border = t.metric("tabActive", "borderBottomWidth").px();
     let edge = t.color("tab-border");
     row()
+        .key("right-panel-header")
         .w_full()
         .h(t.length(Length::PanelHeader).px())
         .items_end()

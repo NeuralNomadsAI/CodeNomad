@@ -22,6 +22,7 @@ pub struct Owner {
     pub(crate) builtin_slash: super::slash_builtin::BuiltinSlash,
     pub shell_mode: bool,
     pub(crate) agent_picker: Option<usize>,
+    pub(crate) agent_search: TextEdit,
     pub(crate) thinking_picker: Option<usize>,
     pub(crate) model_picker_active: Option<usize>,
     pub(crate) height_ratio: Option<f32>,
@@ -54,6 +55,7 @@ impl Default for Owner {
             builtin_slash: Default::default(),
             shell_mode: false,
             agent_picker: None,
+            agent_search: TextEdit::new(""),
             thinking_picker: None,
             model_picker_active: None,
             height_ratio: None,
@@ -100,6 +102,7 @@ impl Owner {
     }
     pub(crate) fn exit_shell_mode(&mut self) {
         self.agent_picker = None;
+        self.agent_search = TextEdit::new("");
         self.thinking_picker = None;
         self.model_picker_active = None;
         if self.shell_mode {
@@ -110,6 +113,7 @@ impl Owner {
     pub(crate) fn on_tab_stash(&mut self) {
         self.shell_mode = false;
         self.agent_picker = None;
+        self.agent_search = TextEdit::new("");
         self.thinking_picker = None;
         self.model_picker_active = None;
         self.resizing = false;

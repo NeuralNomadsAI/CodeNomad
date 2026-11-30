@@ -1414,32 +1414,36 @@ pub fn scroll_button<S: 'static>(
     let glyph = if up { &shell_icons::UP } else { &ARROW_DOWN };
     let action = Rc::new(press);
     let on_press = action.clone();
-    let button = crate::kit(dark).elevate(
-        row()
-            .key(key)
-            .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
-            .center()
-            .radius(SCROLL_BUTTON_RADIUS)
-            .fill(t.color("surface-overlay"))
-            .border(1.0, t.color("border-base"))
-            .hover(t.color("surface-hover"))
-            .focus_ring(outline, offset, t.color("focus-ring-color"))
-            .role("button")
-            .label(label)
-            .help(label)
-            .disabled(disabled)
-            .focusable(!disabled)
-            .child(
-                icon(glyph, SCROLL_ICON_SIZE)
-                    .color(t.color(if disabled {
-                        "text-muted"
-                    } else {
-                        "accent-primary"
-                    }))
-                    .a11y_hidden(),
-            ),
-        &t.shadows("scroll-elevation-shadow"),
-    );
+    let button = crate::kit(dark)
+        .elevate(
+            row()
+                .key(key)
+                .size(SCROLL_BUTTON_SIZE, SCROLL_BUTTON_SIZE)
+                .center()
+                .radius(SCROLL_BUTTON_RADIUS)
+                .fill(t.color("surface-overlay"))
+                .border(1.0, t.color("border-base"))
+                .hover(t.color("surface-hover"))
+                .focus_ring(outline, offset, t.color("focus-ring-color"))
+                .role("button")
+                .label(label)
+                .help(label)
+                .disabled(disabled)
+                .focusable(!disabled)
+                .motion(rune::Spring::NONE)
+                .child(
+                    icon(glyph, SCROLL_ICON_SIZE)
+                        .color(t.color(if disabled {
+                            "text-muted"
+                        } else {
+                            "accent-primary"
+                        }))
+                        .motion(rune::Spring::NONE)
+                        .a11y_hidden(),
+                ),
+            &t.shadows("scroll-elevation-shadow"),
+        )
+        .motion(rune::Spring::NONE);
     if disabled {
         button
     } else {
@@ -1449,28 +1453,28 @@ pub fn scroll_button<S: 'static>(
     }
 }
 
-pub fn scroll_controls(locale: &str, oldest: Option<El>, latest: Option<El>) -> Option<El> {
+pub fn scroll_controls(_locale: &str, oldest: Option<El>, latest: Option<El>) -> Option<El> {
     if oldest.is_none() && latest.is_none() {
         return None;
     }
     let t = tokens(dark());
-    let inline_inset = t.space(Space::Lg).px();
-    let bottom_inset = t.space(Space::Xs).px();
-    let rtl = crate::catalogue::direction(locale) == "rtl";
-    let (left, right) = if rtl {
-        (Some(inline_inset), None)
-    } else {
-        (None, Some(inline_inset))
-    };
+    let bottom_inset = t.space(Space::Xxs).px();
     Some(
         row()
-            .key("transcript-scroll-controls")
-            .items_center()
-            .gap(t.space(Space::Xs).px())
-            .children(oldest)
-            .children(latest)
-            .pin(left, None, right, Some(bottom_inset))
-            .raise(),
+            .key("transcript-scroll-controls-slot")
+            .pin(Some(0.0), None, Some(0.0), Some(bottom_inset))
+            .justify_center()
+            .motion(rune::Spring::NONE)
+            .child(
+                row()
+                    .key("transcript-scroll-controls")
+                    .items_center()
+                    .gap(t.space(Space::Xs).px())
+                    .motion(rune::Spring::NONE)
+                    .children(oldest)
+                    .children(latest)
+                    .raise(),
+            ),
     )
 }
 
@@ -1480,7 +1484,7 @@ mod tests {
     use rune::{Env, Runtime};
 
     #[test]
-    fn tool_header_and_scroll_controls_pin_bottom_inline_end() {
+    fn tool_header_and_scroll_controls_pin_bottom_center() {
         fn build(locale: &'static str) -> Runtime<&'static str> {
             Runtime::new(
                 locale,
@@ -1545,14 +1549,20 @@ mod tests {
         let mut ltr = build("en");
         ltr.frame(0.016);
         let (x_ltr, y_ltr) = ltr.find("transcript-scroll-controls").unwrap();
-        assert!(x_ltr > 450.0, "LTR controls on right (x={x_ltr})");
+        assert!(
+            (x_ltr - 300.0).abs() < 20.0,
+            "LTR controls horizontally centered (x={x_ltr})"
+        );
         assert!(y_ltr > 300.0, "LTR controls near bottom (y={y_ltr})");
         assert!(ltr.find("toggle-tool-1-tool_input").is_some());
 
         let mut rtl = build("he");
         rtl.frame(0.016);
         let (x_rtl, y_rtl) = rtl.find("transcript-scroll-controls").unwrap();
-        assert!(x_rtl < 100.0, "RTL controls on left (x={x_rtl})");
+        assert!(
+            (x_rtl - 300.0).abs() < 20.0,
+            "RTL controls horizontally centered (x={x_rtl})"
+        );
         assert!(y_rtl > 300.0, "RTL controls near bottom (y={y_rtl})");
     }
 

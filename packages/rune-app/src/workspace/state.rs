@@ -1806,7 +1806,9 @@ fn entry(key: String, mut saved: Tab) -> Entry {
     let mut restored_drafts = std::collections::BTreeMap::new();
     let mut derived_from = std::collections::BTreeMap::new();
     let mut clear_authority = std::collections::BTreeMap::new();
+    let mut idle_markers = idle_markers::Tracker::default();
     if let Tab::Workspace(w) = &mut saved {
+        idle_markers.hydrate_seen_interrupted(&w.view.seen_interruptions);
         let attachment_drafts = &w.attachment_drafts;
         let attachment_parts = &w.attachment_parts;
         w.drafts.retain(|id, text| {
@@ -1851,7 +1853,7 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         visits: Default::default(),
         catalogue: Default::default(),
         blank_cleanup: Default::default(),
-        idle_markers: Default::default(),
+        idle_markers,
         wanted_panels: [None; 2],
         sidebar_edits: None,
         binding: None,

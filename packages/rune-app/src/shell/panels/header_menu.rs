@@ -30,7 +30,7 @@ fn last_item_key(s: &State) -> &'static str {
         ITEM_TRANSCRIPT_FILTERS
     } else if crate::preview::active_session_id(s).is_some() {
         ITEM_WEB_PREVIEW
-    } else if crate::timeline::search::available(s) {
+    } else if crate::timeline::search::header_visible(s) {
         ITEM_HISTORY_SEARCH
     } else {
         ITEM_COMMAND_PALETTE
@@ -91,7 +91,7 @@ pub(super) fn overlay(s: &State, bounds: &str, overlays: &mut Vec<El>) {
         }),
     ));
 
-    if crate::timeline::search::available(s) {
+    if crate::timeline::search::header_visible(s) {
         items.push(shell::header_overflow_item(
             ITEM_HISTORY_SEARCH,
             &SEARCH,

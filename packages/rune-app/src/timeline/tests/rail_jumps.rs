@@ -336,7 +336,7 @@ fn reprojection_shifting_locked_marker_index_keeps_rail_revealed() {
         rt.frame(0.016);
     }
     rt.update(|s, tx| navigation::select(s, "locked-target:User:0:false", tx));
-    for _ in 0..15 {
+    for _ in 0..45 {
         rt.frame(0.016);
     }
     let idx_before = owner(&mut rt.state)

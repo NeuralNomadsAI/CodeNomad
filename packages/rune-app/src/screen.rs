@@ -50,6 +50,7 @@ pub enum Editor {
     Folder,
     Title,
     Search,
+    Agent,
     Model,
     Composer,
     Reason(String),
@@ -85,6 +86,7 @@ impl State {
         self.titlebar_menu.dismiss();
         self.composer.menu = Default::default();
         self.composer.agent_picker = None;
+        self.composer.agent_search = TextEdit::new("");
         self.composer.thinking_picker = None;
         self.composer.model_picker_active = None;
         if let Some(a) = self.agent.as_mut() {
@@ -172,6 +174,7 @@ impl State {
                     None
                 }
             }
+            Editor::Agent => Some(&mut self.composer.agent_search),
             Editor::Model => self.agent.as_mut().map(|a| &mut a.search),
             Editor::Composer => (self.composer_active() && !self.composer_editing_locked())
                 .then_some(&mut self.draft),

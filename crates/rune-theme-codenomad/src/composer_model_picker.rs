@@ -10,10 +10,12 @@ const LIST_MAX_HEIGHT: f32 = 320.0;
 const ROW_MIN_HEIGHT: f32 = 28.0;
 const CHECK_SLOT_WIDTH: f32 = 16.0;
 
-/// Floating popover anchored to `"composer-model-selector"` with search input, scrollable list,
-/// Escape and outside-click dismissal via `scrim_tx`.
 #[allow(clippy::too_many_arguments)]
-pub fn model_picker_popover<S: 'static>(
+fn searchable_picker_popover<S: 'static>(
+    menu_key: &'static str,
+    scrim_key: &'static str,
+    search_key: &'static str,
+    list_key: &'static str,
     anchor: &str,
     label: &str,
     search: &rune::TextEdit,
@@ -33,7 +35,7 @@ pub fn model_picker_popover<S: 'static>(
         .input_mode(rune::InputMode::Search)
         .on_edit(on_edit)
         .build(&field_kit(dark))
-        .key("model-search");
+        .key(search_key);
 
     let search_header = el()
         .w_full()
@@ -46,10 +48,10 @@ pub fn model_picker_popover<S: 'static>(
         .w_full()
         .max_h(LIST_MAX_HEIGHT)
         .min_h(0.0)
-        .child(popover::fit_scroll(list).key("model-list"));
+        .child(popover::fit_scroll(list).key(list_key));
 
     let surface = col()
-        .key("composer-model-menu")
+        .key(menu_key)
         .role("listbox")
         .label(label)
         .on_key_preview(on_key_preview)
@@ -63,7 +65,7 @@ pub fn model_picker_popover<S: 'static>(
         .child(search_header)
         .child(scroll);
 
-    layer.push(scrim_tx("composer-model-menu-scrim", on_dismiss));
+    layer.push(scrim_tx(scrim_key, on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);
     layer.push(popover::anchored(
         &k,
@@ -72,6 +74,68 @@ pub fn model_picker_popover<S: 'static>(
         Placement::TopStart,
         4.0,
     ));
+}
+
+/// Floating popover anchored to `"composer-model-selector"` with search input, scrollable list,
+/// Escape and outside-click dismissal via `scrim_tx`.
+#[allow(clippy::too_many_arguments)]
+pub fn model_picker_popover<S: 'static>(
+    anchor: &str,
+    label: &str,
+    search: &rune::TextEdit,
+    placeholder: &str,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    list: El,
+    layer: &mut Vec<El>,
+) {
+    searchable_picker_popover(
+        "composer-model-menu",
+        "composer-model-menu-scrim",
+        "model-search",
+        "model-list",
+        anchor,
+        label,
+        search,
+        placeholder,
+        on_edit,
+        on_key_preview,
+        on_dismiss,
+        list,
+        layer,
+    );
+}
+
+/// Floating popover anchored to `"composer-agent-selector"` with search input and two-line
+/// agent rows (`BA46`), matching Solid `AgentSelector`.
+#[allow(clippy::too_many_arguments)]
+pub fn agent_picker_popover<S: 'static>(
+    anchor: &str,
+    label: &str,
+    search: &rune::TextEdit,
+    placeholder: &str,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+    on_key_preview: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    list: El,
+    layer: &mut Vec<El>,
+) {
+    searchable_picker_popover(
+        "composer-agent-menu",
+        "composer-agent-menu-scrim",
+        "agent-search",
+        "agent-list",
+        anchor,
+        label,
+        search,
+        placeholder,
+        on_edit,
+        on_key_preview,
+        on_dismiss,
+        list,
+        layer,
+    );
 }
 
 /// Left-aligned selectable row inside the floating model picker.

@@ -392,9 +392,25 @@ pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<I
         )
 }
 
-/// Two-row conversation header for phone/narrow viewports:
-/// row 1 holds meter, overflow trigger and connection status between the pinned panel toggles;
-/// row 2 centres the conversation title across the full header width.
+/// Compact muted single-line session title rendered in the lower band of the fixed 60 px header
+/// when the left sidebar is collapsed or on narrow viewports (`BA27`/`BA28`), matching Solid
+/// `.session-header-active-title` (`13px`, weight `500`, `max-width: 32rem`).
+pub fn header_active_title(title: &str) -> El {
+    let t = tokens(layout::dark());
+    let font = rune::TextStyle::new(13.0, 500.0).lh(16.0);
+    text(title)
+        .font(font)
+        .color(t.color("text-secondary"))
+        .opacity(0.5)
+        .max_w(512.0)
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+/// Fixed 60 px conversation header supporting an optional centered single-line session title
+/// beneath the action band without ever stretching header height (`BA27`/`BA28`), matching Solid
+/// `.session-toolbar` (`--panel-header-height: 60px`).
 pub fn header_two_row(
     left: bool,
     right: bool,
@@ -410,19 +426,26 @@ pub fn header_two_row(
             t.space(Space::Sm).px()
         }
     };
-    let line = t.number("panel-header-action-center").px() * 2.0;
+    let header_h = t.length(Length::PanelHeader).px();
+    let has_title = title_row.is_some();
+    let top_h = if has_title {
+        37.0
+    } else {
+        t.number("panel-header-action-center").px() * 2.0
+    };
+    let title_h = (header_h - top_h).max(0.0);
     let border = t.metric("tabActive", "borderBottomWidth").px();
     let pad_x = t.space(Space::Md).px();
-    let pad_b = t.space(Space::Xs).px();
     col()
         .w_full()
+        .h(header_h)
         .fill(t.color("surface-shade-light"))
         .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
-                .h(line)
+                .h(top_h)
                 .pl(inset(left))
                 .pr(inset(right))
                 .items_center()
@@ -433,8 +456,8 @@ pub fn header_two_row(
             row()
                 .w_full()
                 .min_w(0.0)
+                .h(title_h)
                 .px(pad_x)
-                .pb(pad_b)
                 .items_center()
                 .justify_center()
                 .child(heading)

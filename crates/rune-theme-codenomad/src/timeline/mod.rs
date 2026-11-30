@@ -134,7 +134,11 @@ pub fn transcript_lane_with_controls(history: El, controls: Option<El>) -> El {
 }
 
 pub fn conversation(layout: crate::interruption::SessionLayout) -> El {
-    rune::row().w_full().grow(1.0).min_h(layout.history_min())
+    rune::row()
+        .key("conversation-transcript")
+        .w_full()
+        .grow(1.0)
+        .min_h(layout.history_min())
 }
 
 /// Stable wrapper keeping `conversation` mounted when status banners appear or clear above it.
@@ -163,6 +167,37 @@ pub fn rail_slot(rail: El) -> El {
         .w(width)
         .min_h(0.0)
         .child(rail.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+}
+
+/// Full-height timeline column placed beside the session stack (transcript + composer),
+/// holding the scrollable rail above an optional bottom scroll-corner cell (`BA20`/`BA23`).
+pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
+    let width = tokens(layout::dark()).metric("timelineRail", "width").px();
+    rune::col()
+        .key("timeline-rail-column")
+        .w(width)
+        .h_full()
+        .min_h(0.0)
+        .child(rail_slot(rail).grow(1.0))
+        .children(scroll_corner)
+}
+
+/// Horizontal split placing the full-height timeline rail column at the inline end of the session stack.
+pub fn session_with_rail(session: El, rail_column: Option<El>) -> El {
+    let left = rune::col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(session);
+    rune::row()
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(left)
+        .children(rail_column)
 }
 // Chromium's CSS layout quantum is 1/64 px. Whole bands are integral even
 // though their markers are not, so Rune's f32 prefix sum accumulates no drift.

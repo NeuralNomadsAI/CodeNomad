@@ -77,6 +77,23 @@ const MAX_DRAFT: usize = 32 * 1024;
 const MAX_STRINGS: usize = 96 * 1024;
 pub(super) const MAX_PROJECT_NAME: usize = 4096;
 pub(crate) const MAX_PANEL_WIDTH: u16 = 16_384;
+pub(crate) const MAX_SEEN_INTERRUPTIONS: usize = 512;
+
+/// Keep the newest `MAX_SEEN_INTERRUPTIONS` entries by `(boundary, id)` so clearing many
+/// interruptions never causes workspace persistence to fail with `Error::Limit`.
+pub(crate) fn trim_seen_interruptions(map: &mut BTreeMap<String, u64>) {
+    while map.len() > MAX_SEEN_INTERRUPTIONS {
+        let Some(oldest_key) = map
+            .iter()
+            .min_by(|(id_a, b_a), (id_b, b_b)| b_a.cmp(b_b).then_with(|| id_a.cmp(id_b)))
+            .map(|(id, _)| id.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest_key);
+    }
+}
+
 pub(crate) const PANEL_WIDTH_KEYS: [&str; 2] = [
     "opencode-session-sidebar-width-v8",
     "opencode-session-right-drawer-width-v1",
@@ -120,6 +137,7 @@ pub(crate) struct ViewState {
     right_panel: RightPanelTab,
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
+    pub(crate) seen_interruptions: BTreeMap<String, u64>,
 }
 
 impl Default for ViewState {
@@ -128,7 +146,16 @@ impl Default for ViewState {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            seen_interruptions: BTreeMap::new(),
         }
+    }
+}
+
+impl ViewState {
+    fn has_panel_view_state(&self) -> bool {
+        self.right_panel != RightPanelTab::Files
+            || self.files_mode != Some("workspace")
+            || self.selected_mission.is_some()
     }
 }
 
@@ -283,7 +310,10 @@ fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
                             .collect(),
                     );
                 }
-                if workspace.view != ViewState::default() {
+                if !workspace.view.seen_interruptions.is_empty() {
+                    value["seenInterruptions"] = json!(workspace.view.seen_interruptions);
+                }
+                if workspace.view.has_panel_view_state() {
                     value["viewState"] = json!({
                         "version": 1,
                         "rightPanelTab": workspace.view.right_panel.key(),
@@ -350,13 +380,24 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                 "scrollSnapshots",
                 "unseenIdleSince",
                 "generationRecovery",
-                "seenInterruptions",
                 "outlineIndexes",
             ] {
                 if value.contains_key(key) {
                     empty_map(value.get(key))?;
                 }
             }
+            let seen_interruptions = match value.get("seenInterruptions") {
+                None => BTreeMap::new(),
+                Some(raw) => {
+                    let entries = object(raw)?;
+                    let mut map = entries
+                        .iter()
+                        .map(|(id, boundary)| Ok((id.clone(), integer(Some(boundary))?)))
+                        .collect::<Result<BTreeMap<_, _>, Error>>()?;
+                    trim_seen_interruptions(&mut map);
+                    map
+                }
+            };
             for key in ["expandedSessionIds", "sessionCatalog"] {
                 if let Some(entry) = value.get(key) {
                     if !entry.as_array().ok_or(Error::Malformed)?.is_empty() {
@@ -420,7 +461,11 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                 } else {
                     BTreeMap::new()
                 },
-                view: view_state(value.get("viewState"))?,
+                view: {
+                    let mut view = view_state(value.get("viewState"))?;
+                    view.seen_interruptions = seen_interruptions;
+                    view
+                },
             }))
         }
         Some(_) => Err(Error::Unsupported),
@@ -475,6 +520,7 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
         right_panel,
         files_mode: files_mode.or((right_panel == RightPanelTab::Files).then_some("workspace")),
         selected_mission,
+        seen_interruptions: BTreeMap::new(),
     })
 }
 
@@ -556,6 +602,7 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
         if workspace.occurrence >= MAX_TABS as u64
             || workspace.drafts.len() > MAX_DRAFTS
             || workspace.attachment_drafts.len() > MAX_DRAFTS
+            || workspace.view.seen_interruptions.len() > MAX_SEEN_INTERRUPTIONS
         {
             return Err(Error::Limit);
         }
@@ -601,6 +648,15 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
             take(id, 256, false, &mut remaining)?;
             if !draft_id(id) {
                 return Err(Error::Malformed);
+            }
+        }
+        for (id, &boundary) in &workspace.view.seen_interruptions {
+            take(id, 256, false, &mut remaining)?;
+            if !safe_key(id) {
+                return Err(Error::Malformed);
+            }
+            if boundary > MAX_SAFE {
+                return Err(Error::Limit);
             }
         }
         if workspace

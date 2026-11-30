@@ -154,6 +154,13 @@ impl Backend {
         self.client.is_session_archived(&project.id, session_id)
     }
 
+    /// Returns the native `time.idle` boundary when the latest session inventory observed
+    /// `outcome == "interrupted"` for this session (`BA30`).
+    pub fn session_interrupted_boundary(&self, project: &Project, session_id: &str) -> Option<u64> {
+        self.client
+            .session_interrupted_boundary(&project.id, session_id)
+    }
+
     /// Returns the latest observed directory for `session_id` in `project`, if known.
     pub fn cached_session_directory(&self, project: &Project, session_id: &str) -> Option<String> {
         self.client.session_directory(&project.id, session_id)

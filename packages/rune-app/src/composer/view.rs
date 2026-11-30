@@ -592,21 +592,6 @@ pub fn view(
         dictation_button,
         conversation_button,
     );
-    let scroll_corner = (!s.no_session_composer_active() && crate::timeline::uses_scroll_corner(s))
-        .then(|| {
-            let (show_first, show_latest) = crate::timeline::scroll_button_visibility(s);
-            let first_disabled =
-                s.paging || s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline;
-            theme_composer::scroll_corner(
-                t("messageSection.scroll.toFirstAriaLabel"),
-                !show_first,
-                first_disabled,
-                screen::action_tx(&scope, crate::chat::reader::oldest),
-                t("messageSection.scroll.toLatestAriaLabel"),
-                !show_latest,
-                screen::action_tx(&scope, crate::latest),
-            )
-        });
     let footer = theme_composer::footer_bar(
         context,
         theme_composer::trailing_actions(
@@ -615,7 +600,7 @@ pub fn view(
             more,
             stop_button,
             send_button,
-            scroll_corner,
+            None,
         ),
     );
 
@@ -740,6 +725,8 @@ pub fn view(
     let composer_body = body
         .child(theme_composer::editor_slot_focusable(
             editor,
+            s.draft.focused,
+            s.composer.shell_mode,
             screen::action_tx(&scope, |s, tx| {
                 if !s.composer_editing_locked() {
                     tx.focus("composer", false);

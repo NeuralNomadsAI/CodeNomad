@@ -330,3 +330,78 @@ fn ba4_scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
         "BA4: floating scroll control must return when timeline rail is disabled"
     );
 }
+
+#[test]
+fn ba20_ba23_rail_reaches_bottom_beside_composer_and_hosts_scroll_corner() {
+    let rect_of = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .map(|el| el.rect)
+            .unwrap_or_else(|| panic!("missing element {key}"))
+    };
+
+    let mut s = crate::init();
+    s.messages = (0..12).map(|i| user(&format!("m-{i}"))).collect();
+    s.can_older = true;
+    let mut rt = Runtime::new(s, view, (1200.0, 640.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+
+    // 1. Default (`scrollControlsInTimelineCorner: false`):
+    //    timeline rail runs down beside the composer to the bottom of the window,
+    //    and floating scroll controls are horizontally centered in the transcript lane.
+    let rail_r = rect_of(&rt, "timeline");
+    let composer_r = rect_of(&rt, "session-composer");
+    let footer_r = rect_of(&rt, "composer-footer");
+    let history_r = rect_of(&rt, "history");
+    let controls_r = rect_of(&rt, "transcript-scroll-controls");
+    assert!(
+        rail_r[0] >= composer_r[0] + composer_r[2] - 1.0,
+        "BA20: timeline rail must sit beside the composer, not above it: rail={rail_r:?}, composer={composer_r:?}"
+    );
+    assert!(
+        (rail_r[1] + rail_r[3] - (footer_r[1] + footer_r[3])).abs() <= 2.0,
+        "BA20: timeline rail must extend to the bottom of the composer footer: rail={rail_r:?}, footer={footer_r:?}"
+    );
+    let lane_center = history_r[0] + history_r[2] * 0.5;
+    let controls_center = controls_r[0] + controls_r[2] * 0.5;
+    assert!(
+        (controls_center - lane_center).abs() <= 4.0,
+        "BA23: floating scroll controls must be horizontally centered in transcript lane: controls={controls_r:?}, history={history_r:?}"
+    );
+
+    // 2. Enabled (`scrollControlsInTimelineCorner: true`):
+    //    scroll corner sits at the foot of the timeline rail column, outside composer-footer,
+    //    with no duplicated floating scroll controls.
+    rt.update(|s, _| {
+        crate::settings::fixture_transcript(
+            s,
+            json!({ "showMessageTimeline": true, "scrollControlsInTimelineCorner": true }),
+        );
+    });
+    settle(&mut rt);
+    let rail_r = rect_of(&rt, "timeline");
+    let corner_r = rect_of(&rt, "composer-scroll-corner");
+    let footer_r = rect_of(&rt, "composer-footer");
+    assert!(
+        rt.find("transcript-scroll-controls").is_none(),
+        "BA23: floating scroll controls must not duplicate corner controls"
+    );
+    assert!(
+        corner_r[0] >= footer_r[0] + footer_r[2] - 1.0,
+        "BA23: scroll corner must sit outside composer-footer at the foot of the rail: corner={corner_r:?}, footer={footer_r:?}"
+    );
+    assert!(
+        (corner_r[0] - rail_r[0]).abs() <= 1.0 && (corner_r[2] - rail_r[2]).abs() <= 1.0,
+        "BA23: scroll corner must align horizontally with the timeline rail column: corner={corner_r:?}, rail={rail_r:?}"
+    );
+    assert!(
+        (rail_r[1] + rail_r[3] - corner_r[1]).abs() <= 1.5,
+        "BA20/BA23: timeline rail must meet the top of scroll corner directly: rail={rail_r:?}, corner={corner_r:?}"
+    );
+    assert!(
+        (corner_r[1] + corner_r[3] - (footer_r[1] + footer_r[3])).abs() <= 2.0,
+        "BA23: scroll corner bottom must align with composer footer bottom: corner={corner_r:?}, footer={footer_r:?}"
+    );
+}

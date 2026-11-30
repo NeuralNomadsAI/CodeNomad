@@ -522,13 +522,13 @@ fn banners_keep_history_mounted(reduced_motion: bool) {
         Some("row-mid:User:0:false")
     );
     assert!(
-        offset_after_unlocked_banner > offset_before_unlocked_banner + 10.0,
-        "banner shrinking the rail must scroll to re-reveal unchanged active marker row-mid: before={offset_before_unlocked_banner}, after={offset_after_unlocked_banner}"
+        (offset_after_unlocked_banner - offset_before_unlocked_banner).abs() <= 0.5,
+        "BA20 full-height rail beside the session stack must stay stable when outline_error banner appears above history: before={offset_before_unlocked_banner}, after={offset_after_unlocked_banner}"
     );
     let outline_bottom_snap = assert_bottom_snapshot(&rt, "outline_error at bottom");
     assert!(
         has_rail_marker(&outline_bottom_snap, "row-mid"),
-        "shrinking the rail for a banner must automatically re-reveal unchanged active marker row-mid"
+        "showing outline_error above history must keep active marker row-mid visible in the full-height rail"
     );
     let active_before_25 = owner(&mut rt.state).jump.active.clone();
     rt.update(|s, _| {

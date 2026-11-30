@@ -80,16 +80,43 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
         assert_eq!(panel.role, "region");
         assert_eq!(panel.radius, 0.0, "history-search window must stay square");
         assert!(panel.fill.a > 0.0, "history-search must paint overlay fill");
+        assert!(
+            panel.border_color.is_some(),
+            "BA43 history-search window must have a visible border (dark={dark})"
+        );
         let overlay_fill = panel.fill;
 
-        let query_field_fill = elements
+        let toolbar = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("history-search-toolbar"))
+            .expect("history-search-toolbar mounted");
+        let search_row = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("history-search-row"))
+            .expect("history-search-row mounted");
+        assert_eq!(
+            toolbar.fill, overlay_fill,
+            "BA43 history-search toolbar must use uniform surface-overlay fill (dark={dark})"
+        );
+        assert_eq!(
+            search_row.fill, overlay_fill,
+            "BA43 history-search row must use uniform surface-overlay fill, not black surface-field (dark={dark})"
+        );
+
+        let query_field = elements
             .iter()
             .find(|el| el.path.contains(FIELD) && el.fill.a > 0.0)
-            .map(|el| el.fill)
             .expect("query field surface fill");
+        let query_field_fill = query_field.fill;
         assert_ne!(
             query_field_fill, overlay_fill,
             "search input field surface must be distinct from overlay surface (dark={dark})"
+        );
+        assert!(
+            query_field.rect[2] < search_row.rect[2] && query_field.rect[3] >= 24.0,
+            "BA43 search query input box must render as a framed field inside the overlay row (dark={dark}): field={:?} row={:?}",
+            query_field.rect,
+            search_row.rect
         );
 
         let count = elements

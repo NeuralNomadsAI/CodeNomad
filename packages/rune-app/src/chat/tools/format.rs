@@ -55,13 +55,22 @@ pub(super) fn input_json(value: &Value, limit: usize, partial: bool) -> Option<S
     String::from_utf8(out.0).ok()
 }
 
+pub(super) fn raw_type(tool: &Tool) -> String {
+    let trimmed = tool.name.trim();
+    if trimmed.is_empty() {
+        "unknown".into()
+    } else {
+        trimmed.chars().take(250).collect()
+    }
+}
+
 pub(super) fn header_parts(tool: &Tool) -> (String, Option<String>) {
     let name = tool
         .name
         .trim()
         .strip_prefix("opencode_")
         .unwrap_or(tool.name.trim());
-    let mut tool_type = label(name);
+    let tool_type = raw_type(tool);
     let mut detail = String::new();
     if name == "invalid" && !string(&tool.input, &["tool"]).trim().is_empty() {
         detail.push_str(&label(string(&tool.input, &["tool"])));
@@ -90,20 +99,7 @@ pub(super) fn header_parts(tool: &Tool) -> (String, Option<String>) {
     }
     if task::is_task(tool) {
         let task_detail = task::detail(tool);
-        if let Some(bracket_end) = task_detail
-            .starts_with('[')
-            .then(|| task_detail.find(']'))
-            .flatten()
-        {
-            tool_type.push_str(&task_detail[..=bracket_end]);
-            let rest = task_detail[bracket_end + 1..].trim();
-            if !rest.is_empty() {
-                if !detail.is_empty() {
-                    detail.push(' ');
-                }
-                detail.push_str(rest);
-            }
-        } else if !task_detail.is_empty() {
+        if !task_detail.is_empty() {
             if !detail.is_empty() {
                 detail.push(' ');
             }
@@ -124,20 +120,69 @@ pub(super) fn header_parts(tool: &Tool) -> (String, Option<String>) {
     (tool_type, detail)
 }
 
+#[cfg(test)]
 pub(super) fn split_title(tool_type: String, full: String) -> (String, Option<String>) {
     let trimmed = full.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(&tool_type) {
         return (tool_type, None);
     }
-    if let Some(after) = trimmed.strip_prefix(&tool_type)
-        && after.chars().next().is_some_and(|ch| !ch.is_alphanumeric())
-    {
+    if let Some(after) = strip_label_prefix(trimmed, &tool_type) {
         let rest = after.trim_start();
         if !rest.is_empty() {
             return (tool_type, Some(rest.to_owned()));
         }
     }
     (tool_type, Some(trimmed.to_owned()))
+}
+
+fn strip_label_prefix<'a>(title: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_empty() || title.len() < prefix.len() || !title.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    if !title[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let after = &title[prefix.len()..];
+    if let Some(rest) = after.strip_prefix(" · ") {
+        return Some(rest);
+    }
+    if after.starts_with(' ') || after.starts_with('[') {
+        return Some(after);
+    }
+    None
+}
+
+/// Splits a renderer title into Solid's two-tier header (`(raw_lowercase_tool_type, detail)`),
+/// stripping redundant leading tool labels only at word/delimiter boundaries.
+pub(super) fn split_tool_title(tool: &Tool, full: String) -> (String, Option<String>) {
+    let tool_type = raw_type(tool);
+    let trimmed = full.trim();
+    if trimmed.is_empty() {
+        return (tool_type, None);
+    }
+    let normalized = tool
+        .name
+        .trim()
+        .strip_prefix("opencode_")
+        .unwrap_or(tool.name.trim());
+    let display_label = label(normalized);
+    let stripped = [tool_type.as_str(), normalized, display_label.as_str()]
+        .into_iter()
+        .filter(|candidate| !candidate.is_empty())
+        .find_map(|candidate| {
+            if trimmed.eq_ignore_ascii_case(candidate) {
+                Some(None)
+            } else {
+                strip_label_prefix(trimmed, candidate).map(|after| {
+                    let rest = after.trim_start();
+                    (!rest.is_empty()).then(|| rest.to_owned())
+                })
+            }
+        });
+    match stripped {
+        Some(detail) => (tool_type, detail),
+        None => (tool_type, Some(trimmed.to_owned())),
+    }
 }
 
 pub(super) fn title(tool: &Tool) -> String {
@@ -324,5 +369,60 @@ fn ba22_split_title_requires_word_boundary_and_never_splits_questions_mid_word()
     assert_eq!(
         split_title("Plan".into(), "Plan updated".into()),
         ("Plan".into(), Some("updated".into()))
+    );
+}
+
+#[test]
+fn ba45_tool_headers_keep_lowercase_technical_id_and_title_detail() {
+    let decode_tool = |part: serde_json::Value| -> std::sync::Arc<Tool> {
+        let msg = crate::history::decode_message(&serde_json::json!({
+            "id": "m-ba45",
+            "type": "assistant",
+            "time": { "created": 1, "completed": 2 },
+            "content": [part]
+        }))
+        .expect("decode tool message");
+        msg.parts
+            .into_iter()
+            .find_map(|p| match p {
+                codenomad_client::content::Part::Tool(tool) => Some(tool),
+                _ => None,
+            })
+            .expect("tool part")
+    };
+
+    let shell_tool = decode_tool(serde_json::json!({
+        "type": "tool",
+        "id": "t-shell",
+        "name": "shell",
+        "state": {
+            "status": "completed",
+            "title": "git status",
+            "input": { "command": "git status", "description": "git status" },
+            "output": ""
+        }
+    }));
+    assert_eq!(
+        header_parts(&shell_tool),
+        ("shell".into(), Some("git status".into()))
+    );
+
+    let question_tool = decode_tool(serde_json::json!({
+        "type": "tool",
+        "id": "t-question",
+        "name": "question",
+        "state": {
+            "status": "completed",
+            "input": {},
+            "output": ""
+        }
+    }));
+    assert_eq!(
+        split_tool_title(&question_tool, "Questions".into()),
+        ("question".into(), Some("Questions".into()))
+    );
+    assert_eq!(
+        split_tool_title(&question_tool, "Questions en cours".into()),
+        ("question".into(), Some("Questions en cours".into()))
     );
 }

@@ -3,7 +3,9 @@ use codenomad_client::{git::Worktree, http::ChildSession, same_server_path};
 use std::collections::{HashMap, HashSet};
 
 /// Exact host/service locations establish ownership; native project IDs only discover candidates.
-/// Returns `(root_sessions, owned_children)` so foreign-clone children never leak into this workspace.
+/// Returns `(root_sessions, owned_children)` so foreign-clone and unserved-directory children
+/// never leak into this workspace (matching Solid `selectWorkspaceSessionFamilies` +
+/// `isWorkspaceServedDirectory` + `getListedSessionMap`).
 pub(super) fn project(
     members: Vec<Member>,
     opened: &str,
@@ -33,11 +35,36 @@ pub(super) fn project(
             }
         }
     }
+    let mut served_children: HashSet<&str> = HashSet::new();
+    for (&id, member) in &by_id {
+        if member.parent.is_none() {
+            continue;
+        }
+        let Some(root_id) = root(id, &by_id, &mut resolved) else {
+            continue;
+        };
+        if !roots.contains(root_id) {
+            continue;
+        }
+        if selected == Some(id) || is_served_directory(&member.directory, opened, trees) {
+            // Keep served/selected child and every intermediate ancestor up to its root.
+            let mut cur = id;
+            let mut seen = HashSet::new();
+            while cur != root_id && seen.insert(cur) {
+                served_children.insert(cur);
+                let Some(parent_id) = by_id.get(cur).and_then(|m| m.parent.as_deref()) else {
+                    break;
+                };
+                cur = parent_id;
+            }
+        }
+    }
     let mut children_by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
     for (&id, member) in &by_id {
         if let Some(parent_id) = member.parent.as_deref()
             && parent_id != id
             && by_id.contains_key(parent_id)
+            && served_children.contains(id)
         {
             children_by_parent.entry(parent_id).or_default().push(id);
         }
@@ -73,6 +100,7 @@ pub(super) fn project(
                 || parent_id.starts_with("ses_cn_schedule_")
                 || parent_id == m.session.id
                 || !by_id.contains_key(parent_id)
+                || !served_children.contains(m.session.id.as_str())
             {
                 return None;
             }
@@ -161,6 +189,53 @@ pub(super) fn rows(
     project(members, opened, trees, selected).0
 }
 
+fn normalize_dir_for_prefix(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let stripped = normalized.trim_end_matches('/');
+    let base = if stripped.is_empty() { "/" } else { stripped };
+    if base.as_bytes().get(1) == Some(&b':') || base.starts_with("//") {
+        base.to_ascii_lowercase()
+    } else {
+        base.to_owned()
+    }
+}
+
+fn is_within_server_path(root: &str, target: &str) -> bool {
+    if same_server_path(root, target) {
+        return true;
+    }
+    let root = normalize_dir_for_prefix(root);
+    let target = normalize_dir_for_prefix(target);
+    if root.is_empty() || target.is_empty() {
+        return false;
+    }
+    if root == "/" {
+        return target.starts_with('/');
+    }
+    target
+        .strip_prefix(&root)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Mirror Solid `isWorkspaceServedDirectory`: a session directory is served if it matches the
+/// opened folder exactly or lies inside any registered worktree (`directory` or `service_directory`).
+fn is_served_directory(directory: &str, opened: &str, trees: &[Worktree]) -> bool {
+    if same_server_path(opened, directory) {
+        return true;
+    }
+    trees.iter().any(|tree| {
+        is_within_server_path(&tree.directory, directory)
+            || tree
+                .service_directory
+                .as_deref()
+                .is_some_and(|path| is_within_server_path(path, directory))
+    })
+}
+
 fn root<'a>(
     start: &'a str,
     members: &HashMap<&'a str, &'a Member>,
@@ -216,6 +291,7 @@ mod tests {
             parent: parent.map(str::to_owned),
             updated,
             archived,
+            interrupted_idle: None,
         }
     }
 
@@ -368,5 +444,61 @@ mod tests {
             .map(|r| r.id)
             .collect();
         assert_eq!(ids_selected[0], "root-a");
+    }
+
+    #[test]
+    fn ba31_unserved_directory_children_are_excluded_from_owned_children() {
+        let host = "D:/main";
+        let active_wt = Worktree {
+            head: None,
+            slug: "active".into(),
+            label: None,
+            directory: "D:/wt-active".into(),
+            service_directory: None,
+            branch: None,
+            missing: false,
+        };
+        let members = vec![
+            member_at("root-local", host, None, 100),
+            // Child left in a deleted worktree under `<folder>/.codenomad/worktrees/...`
+            // with no registered worktree covering it: Solid drops it because `folder` is exact-match.
+            member_at(
+                "child-deleted-nested-wt",
+                "D:/main/.codenomad/worktrees/deleted",
+                Some("root-local"),
+                900,
+            ),
+            // Child moved away to a completely separate directory.
+            member_at("child-moved-away", "D:/deleted-wt", Some("root-local"), 800),
+            member_at("root-with-served", host, None, 200),
+            // Child inside a subfolder of a registered worktree remains served.
+            member_at(
+                "child-served-wt-sub",
+                "D:/wt-active/packages/app",
+                Some("root-with-served"),
+                250,
+            ),
+        ];
+        let (roots, children) = project(members.clone(), host, &[active_wt.clone()], None);
+        let root_ids: Vec<_> = roots.iter().map(|r| r.id.as_str()).collect();
+        let child_ids: Vec<_> = children.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            root_ids,
+            ["root-with-served", "root-local"],
+            "BA31 moved-away children in unserved directories must not lift root-local above root-with-served"
+        );
+        assert_eq!(
+            child_ids,
+            ["child-served-wt-sub"],
+            "BA31 unserved-directory children must be excluded from owned_children so root-local renders no phantom chevron"
+        );
+
+        // Explicitly selecting a moved-away child retains its branch.
+        let (_, selected_children) = project(members, host, &[active_wt], Some("child-moved-away"));
+        let selected_child_ids: Vec<_> = selected_children.iter().map(|c| c.id.as_str()).collect();
+        assert!(
+            selected_child_ids.contains(&"child-moved-away"),
+            "selected child must remain accessible even outside served directories"
+        );
     }
 }

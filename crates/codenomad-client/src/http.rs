@@ -150,6 +150,7 @@ struct CapabilityState {
     stream_drop_epoch: AtomicU64,
     attested_drop_epoch: AtomicU64,
     archived_sessions: Mutex<std::collections::HashSet<(String, String)>>,
+    interrupted_sessions: Mutex<std::collections::HashMap<(String, String), u64>>,
     session_children: Mutex<ChildSessionMap>,
     session_meta: Mutex<SessionMetaMap>,
     workspace_names: Mutex<std::collections::HashMap<String, String>>,
@@ -355,6 +356,7 @@ impl Http {
                 stream_drop_epoch: AtomicU64::new(0),
                 attested_drop_epoch: AtomicU64::new(0),
                 archived_sessions: Mutex::new(std::collections::HashSet::new()),
+                interrupted_sessions: Mutex::new(std::collections::HashMap::new()),
                 session_children: Mutex::new(std::collections::HashMap::new()),
                 session_meta: Mutex::new(std::collections::HashMap::new()),
                 workspace_names: Mutex::new(std::collections::HashMap::new()),
@@ -699,6 +701,55 @@ impl Http {
             .remove(&(project_id.to_owned(), session_id.to_owned()));
     }
 
+    /// Record authoritative native `outcome == "interrupted"` idle boundaries observed while
+    /// decoding session pages (`BA30`). Only interrupted sessions occupy capacity; non-interrupted
+    /// sessions remove stale entries so settled/succeeded runs never keep a stale badge.
+    pub(crate) fn record_interrupted_outcomes(
+        &self,
+        project_id: &str,
+        entries: impl IntoIterator<Item = (String, Option<u64>)>,
+    ) {
+        const MAX_INTERRUPTED: usize = 65_536;
+        let mut map = self.6.interrupted_sessions.lock().unwrap();
+        for (session_id, boundary) in entries {
+            let key = (project_id.to_owned(), session_id);
+            if let Some(idle_boundary) = boundary {
+                if map.len() < MAX_INTERRUPTED || map.contains_key(&key) {
+                    map.insert(key, idle_boundary);
+                }
+            } else {
+                map.remove(&key);
+            }
+        }
+    }
+
+    pub fn session_interrupted_boundary(&self, project_id: &str, session_id: &str) -> Option<u64> {
+        self.6
+            .interrupted_sessions
+            .lock()
+            .unwrap()
+            .get(&(project_id.to_owned(), session_id.to_owned()))
+            .copied()
+    }
+
+    pub fn set_session_interrupted_boundary(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        boundary: Option<u64>,
+    ) {
+        const MAX_INTERRUPTED: usize = 65_536;
+        let mut map = self.6.interrupted_sessions.lock().unwrap();
+        let key = (project_id.to_owned(), session_id.to_owned());
+        if let Some(idle_boundary) = boundary {
+            if map.len() < MAX_INTERRUPTED || map.contains_key(&key) {
+                map.insert(key, idle_boundary);
+            }
+        } else {
+            map.remove(&key);
+        }
+    }
+
     /// Record child sessions (`parentID != null`) observed while decoding session pages.
     pub fn record_session_children(
         &self,
@@ -848,8 +899,11 @@ impl Http {
             removed.extend(visited);
         }
         let mut meta = self.6.session_meta.lock().unwrap();
+        let mut interrupted = self.6.interrupted_sessions.lock().unwrap();
         for id in removed {
-            meta.remove(&(project_id.to_owned(), id));
+            let key = (project_id.to_owned(), id);
+            meta.remove(&key);
+            interrupted.remove(&key);
         }
     }
 

@@ -577,7 +577,10 @@ fn flatten_projected_node(
     if !emitted.insert(node.id.clone()) {
         return;
     }
-    let has_children = !node.children.is_empty();
+    let has_children = node
+        .children
+        .iter()
+        .any(|child| !emitted.contains(&child.id));
     let expanded = has_children && session_actions::is_expanded(s, &node.id);
     out.push(VisibleRow {
         id: node.id,
@@ -4957,5 +4960,252 @@ mod visual_parity_tests {
             vec!["ses_live", "ses_active_arch"]
         );
         assert!(rt.find("session-archive-filter-trigger").is_none());
+    }
+
+    #[test]
+    fn ba30_interrupted_session_displays_clearable_orange_badge_until_cleared() {
+        fn french(s: &State, cx: &mut Cx<State>) -> El {
+            strings::with_locale("fr", || crate::view(s, cx))
+        }
+
+        let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend
+            .client
+            .set_session_interrupted_boundary(&project.id, "ses_aborted", Some(900));
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(backend.clone());
+            l.sessions = vec![
+                Session {
+                    id: "ses_ok".into(),
+                    title: "Session normale".into(),
+                },
+                Session {
+                    id: "ses_aborted".into(),
+                    title: "Intégration API OpenCode V2".into(),
+                },
+            ];
+        }
+
+        let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        assert!(
+            rt.find("session-status-ses_ok").is_none(),
+            "normal session must not show a status badge"
+        );
+        let badge = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-status-ses_aborted"))
+            .expect("BA30 interrupted session must render status badge");
+        assert!(
+            badge
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("INTERROMPU") || l.contains("Interrompu")),
+            "BA30 badge must carry French INTERROMPU label: {:?}",
+            badge.label
+        );
+        // Clearing the badge suppresses the same idle boundary and persists it into the
+        // workspace snapshot so it stays hidden after a restart/rehydration, while a newer
+        // interruption re-shows it.
+        click(&mut rt, "session-status-ses_aborted");
+        settle(&mut rt);
+        assert!(
+            rt.find("session-status-ses_aborted").is_none(),
+            "BA30 clicking clearable INTERROMPU badge must dismiss it for the current idle boundary"
+        );
+        // Simulate a restart: rehydrate a fresh workspace Ui from the persisted snapshot.
+        let persisted_snapshot = rt.state.workspace.as_mut().unwrap().snapshot();
+        let encoded = crate::workspace::encode(&persisted_snapshot).expect("encode snapshot");
+        let decoded = crate::workspace::decode(&encoded).expect("decode snapshot");
+        rt.update(|s, _| {
+            let mut fresh = crate::workspace::Ui::new();
+            fresh.fixture_hydrate(decoded);
+            s.workspace = Some(fresh);
+        });
+        settle(&mut rt);
+        assert!(
+            rt.find("session-status-ses_aborted").is_none(),
+            "BA30 cleared INTERROMPU badge must stay hidden after restart with the same idle boundary"
+        );
+        rt.update(|_, _| {
+            backend
+                .client
+                .set_session_interrupted_boundary(&project.id, "ses_aborted", Some(1200));
+        });
+        settle(&mut rt);
+        assert!(
+            rt.find("session-status-ses_aborted").is_some(),
+            "BA30 a newer interrupted idle boundary must show the INTERROMPU badge again"
+        );
+    }
+
+    #[test]
+    fn ba31_expand_chevron_mounts_only_for_sessions_with_visible_children() {
+        let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.client.record_session_children(
+            &project.id,
+            vec![
+                codenomad_client::http::ChildSession {
+                    id: "child_visible".into(),
+                    title: "Visible subagent".into(),
+                    parent_id: "ses_with_child".into(),
+                    updated: 200,
+                },
+                codenomad_client::http::ChildSession {
+                    id: "child_archived".into(),
+                    title: "Archived subagent".into(),
+                    parent_id: "ses_only_archived_child".into(),
+                    updated: 150,
+                },
+                codenomad_client::http::ChildSession {
+                    id: "ses_already_listed".into(),
+                    title: "Already listed session".into(),
+                    parent_id: "ses_only_emitted_child".into(),
+                    updated: 180,
+                },
+            ],
+        );
+        backend
+            .client
+            .set_session_archived_flag(&project.id, "child_archived", true);
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            l.sessions = vec![
+                Session {
+                    id: "ses_already_listed".into(),
+                    title: "Already listed session".into(),
+                },
+                Session {
+                    id: "ses_with_child".into(),
+                    title: "Parent with visible child".into(),
+                },
+                Session {
+                    id: "ses_only_archived_child".into(),
+                    title: "Parent with only archived child".into(),
+                },
+                Session {
+                    id: "ses_only_emitted_child".into(),
+                    title: "Parent whose only child was already emitted".into(),
+                },
+                Session {
+                    id: "ses_leaf".into(),
+                    title: "Leaf session".into(),
+                },
+            ];
+        }
+
+        let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        assert!(
+            rt.find("session-expand-ses_with_child").is_some(),
+            "BA31 session with visible child must render expand chevron"
+        );
+        assert!(
+            rt.find("session-expand-ses_only_archived_child").is_none(),
+            "BA31 session whose only children are archived must NOT render an expand chevron"
+        );
+        assert!(
+            rt.find("session-expand-ses_only_emitted_child").is_none(),
+            "BA31 session whose only children were already emitted must NOT render an expand chevron"
+        );
+        assert!(
+            rt.find("session-expand-ses_leaf").is_none(),
+            "BA31 leaf session with no children must NOT render an expand chevron"
+        );
+    }
+
+    #[test]
+    fn ba14_first_click_on_right_half_of_unhovered_row_switches_session_during_redraw() {
+        let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = project.id.clone();
+        backend.session = "ses_m12".into();
+        workspace::bound(&mut s, &backend);
+        s.phase = Phase::Streaming;
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            l.sessions = vec![
+                Session {
+                    id: "ses_m12".into(),
+                    title: "M#12 · portage vers Rune".into(),
+                },
+                Session {
+                    id: "ses_yolo".into(),
+                    title: "YOLO evolution".into(),
+                },
+            ];
+        }
+
+        let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+        settle(&mut rt);
+
+        let yolo_rect_before = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-ses_yolo"))
+            .expect("YOLO evolution select button")
+            .rect;
+
+        // 1. Real pointer hover over the title area reveals inline actions without shrinking select_btn.
+        let title_x = yolo_rect_before[0] + 60.0;
+        let click_y = yolo_rect_before[1] + yolo_rect_before[3] * 0.5;
+        rt.pointer_move(title_x, click_y);
+        rt.frame(0.016);
+        let yolo_rect_hovered = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-ses_yolo"))
+            .expect("YOLO evolution select button while hovered")
+            .rect;
+        assert!(
+            (yolo_rect_hovered[2] - yolo_rect_before[2]).abs() <= 1.0,
+            "BA14 hovering a row must not shrink select button: before={yolo_rect_before:?} hovered={yolo_rect_hovered:?}"
+        );
+
+        // Move pointer off the row so inline actions hide again, then click the right half of the
+        // unhovered row while hover + active-session redraw arrive between PointerDown and PointerUp:
+        // select_btn must NOT shrink out from under the pointer, so the VERY FIRST click switches session!
+        rt.pointer_move(10.0, 10.0);
+        rt.frame(0.016);
+        let click_x = yolo_rect_before[0] + yolo_rect_before[2] - 24.0;
+        rt.pointer_down(click_x, click_y);
+        rt.pointer_move(click_x, click_y);
+        rt.update(|s, tx| {
+            let _ = crate::launcher::poll(s, tx);
+            if let Some(l) = s.screen.launcher_mut() {
+                l.focused_session_row = Some("ses_yolo".into());
+            }
+        });
+        rt.frame(0.016);
+        let yolo_rect_during = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("session-ses_yolo"))
+            .expect("YOLO evolution select button while actions revealed")
+            .rect;
+        assert!(
+            (yolo_rect_during[2] - yolo_rect_before[2]).abs() <= 1.0,
+            "BA14 revealing inline actions must not shrink select button under pointer: before={yolo_rect_before:?} during={yolo_rect_during:?}"
+        );
+        rt.pointer_up(click_x, click_y);
+        settle(&mut rt);
+
+        let switched = rt.state.screen.launcher().is_some_and(|l| l.pending)
+            || workspace::active_session(&rt.state) == Some("ses_yolo");
+        assert!(
+            switched,
+            "BA14 first click on right half of unhovered row must immediately trigger session switch"
+        );
     }
 }

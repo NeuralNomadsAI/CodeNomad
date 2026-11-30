@@ -1047,6 +1047,30 @@ pub fn session_row<S: 'static>(
         top = top.child(pill);
     }
 
+    let inline_overlay =
+        if slots.overflow_trigger.is_none() && !slots.inline_actions.is_empty() && reveal_actions {
+            let strip = row()
+                .h_full()
+                .items_center()
+                .pl(t.space(Space::Xs).px())
+                .gap(t.space(Space::Xxs).px())
+                .fill(if selected {
+                    active_bg
+                } else {
+                    t.color("surface-hover-overlay")
+                })
+                .children(slots.inline_actions);
+            Some(
+                row()
+                    .pin(None, Some(0.0), Some(pad_x), Some(0.0))
+                    .items_center()
+                    .fill(t.color("surface-secondary"))
+                    .child(strip),
+            )
+        } else {
+            None
+        };
+
     if let Some(trigger) = slots.overflow_trigger {
         if comfortable {
             if let Some(pin) = favorite_pin {
@@ -1066,12 +1090,6 @@ pub fn session_row<S: 'static>(
                     .a11y_hidden(),
             );
         }
-    } else if !slots.inline_actions.is_empty() && reveal_actions {
-        let actions = row()
-            .items_center()
-            .gap(t.space(Space::Xxs).px())
-            .children(slots.inline_actions);
-        top = top.child(actions);
     } else if let Some(pin) = favorite_pin {
         top = top.child(pin);
     }
@@ -1094,7 +1112,8 @@ pub fn session_row<S: 'static>(
         } else {
             t.color("surface-hover-overlay")
         })
-        .child(top);
+        .child(top)
+        .children(inline_overlay);
 
     if selected {
         inner = inner
