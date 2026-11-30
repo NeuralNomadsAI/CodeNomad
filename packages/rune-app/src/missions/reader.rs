@@ -80,6 +80,25 @@ pub(super) fn current_task_report<'a>(
         .or(Some(nested))
 }
 
+/// Non-late coordinator readout for a task completed without its own worker report
+/// (`mission-task-reader.tsx:45-46`).
+pub(super) fn coordinator_readout_report<'a>(
+    snapshot: &'a Snapshot,
+    task: &'a Task,
+) -> Option<&'a Report> {
+    snapshot
+        .task_reports(&task.key)
+        .into_iter()
+        .find(|report| !report.is_late() && report.delivery() == Some("coordinator-readout"))
+        .or_else(|| {
+            task.report().filter(|nested| {
+                nested.task_key == task.key
+                    && !nested.is_late()
+                    && nested.delivery() == Some("coordinator-readout")
+            })
+        })
+}
+
 /// Retained non-current reports for a task (late or superseded attempts), newest first.
 pub(super) fn task_history_reports<'a>(snapshot: &'a Snapshot, task: &'a Task) -> Vec<&'a Report> {
     let current_id = current_task_report(snapshot, task).map(|report| report.id.as_str());
@@ -154,6 +173,7 @@ pub(crate) struct Reader {
     lookup_missing: Option<String>,
     lookup_failed: Option<String>,
     focus_close_pending: bool,
+    navigation_epoch: u64,
     playbooks: HashMap<TaskMode, PlaybookDetails>,
     playbook_failed: HashSet<TaskMode>,
     playbook_flight: Option<(TaskMode, CancelToken)>,
@@ -177,6 +197,7 @@ impl Default for Reader {
             lookup_missing: None,
             lookup_failed: None,
             focus_close_pending: false,
+            navigation_epoch: 0,
             playbooks: HashMap::new(),
             playbook_failed: HashSet::new(),
             playbook_flight: None,
@@ -189,6 +210,13 @@ impl Default for Reader {
 impl Reader {
     pub(crate) fn is_open(&self) -> bool {
         self.target.is_some()
+    }
+
+    pub(super) fn is_viewing(&self) -> bool {
+        matches!(
+            self.target,
+            Some(ReaderTarget::Overview { .. } | ReaderTarget::Task { .. })
+        )
     }
 
     pub(crate) fn target(&self) -> Option<&ReaderTarget> {
@@ -224,7 +252,12 @@ impl Reader {
         std::mem::take(&mut self.focus_close_pending)
     }
 
+    pub(super) fn navigation_epoch(&self) -> u64 {
+        self.navigation_epoch
+    }
+
     pub(super) fn request_task_lookup(&mut self, mission_id: String, task_key: String) {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         self.lookup_missing = None;
         self.lookup_failed = None;
         self.pending_lookup = Some((mission_id, task_key));
@@ -274,6 +307,7 @@ impl Reader {
             task_mode,
         };
         if self.target.as_ref() != Some(&next) {
+            self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
@@ -302,15 +336,14 @@ impl Reader {
 
     pub(crate) fn open_overview(&mut self, mission_id: String) {
         let next = ReaderTarget::Overview { mission_id };
+        self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
+            self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
             self.pending_copy = None;
             self.ready_copy = None;
-            self.pending_lookup = None;
-            self.lookup_missing = None;
-            self.lookup_failed = None;
             self.target = Some(next);
         }
     }
@@ -321,15 +354,14 @@ impl Reader {
             task_id,
             task_key,
         };
+        self.cancel_pending_lookup();
         if self.target.as_ref() != Some(&next) {
+            self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.cache.cancel_all_flights();
             self.pages.clear();
             self.disclosures.clear();
             self.pending_copy = None;
             self.ready_copy = None;
-            self.pending_lookup = None;
-            self.lookup_missing = None;
-            self.lookup_failed = None;
             self.target = Some(next);
         }
     }
@@ -353,6 +385,9 @@ impl Reader {
     }
 
     pub(crate) fn close(&mut self) {
+        if self.target.is_some() || self.pending_lookup.is_some() {
+            self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        }
         self.cache.cancel_all_flights();
         self.target = None;
         self.pages.clear();
@@ -409,8 +444,15 @@ impl Reader {
         self.playbook_failed.clear();
     }
 
+    pub(super) fn cancel_pending_lookup(&mut self) {
+        self.pending_lookup = None;
+        self.lookup_missing = None;
+        self.lookup_failed = None;
+    }
+
     pub(crate) fn follow_selection(&mut self, selected: Option<&str>) {
         let Some(target) = &self.target else {
+            self.cancel_pending_lookup();
             return;
         };
         let Some(current_mission) = target.mission_id() else {
@@ -419,7 +461,17 @@ impl Reader {
         match selected {
             None => self.close(),
             Some(id) if id != current_mission => self.open_overview(id.to_owned()),
-            Some(_) => {}
+            Some(_) => self.cancel_pending_lookup(),
+        }
+    }
+
+    /// Re-selecting the mission row while a task of that same mission is open in the reader
+    /// switches the reader back to that mission's overview (`MissionControl.tsx` `followReader`),
+    /// and always revokes any pending off-page task lookup from an earlier click.
+    pub(super) fn follow_mission_selection(&mut self, id: &str) {
+        self.cancel_pending_lookup();
+        if matches!(&self.target, Some(ReaderTarget::Task { .. })) {
+            self.open_overview(id.to_owned());
         }
     }
 
@@ -742,7 +794,8 @@ impl Reader {
                                 Some(&desc),
                             );
                         }
-                        if (self.is_disclosure_open("report-artifact")
+                        if (self.is_disclosure_open("task-technical")
+                            || self.is_disclosure_open("report-artifact")
                             || task.role() == "comparator")
                             && let Some(desc) = report.body("artifact")
                         {
@@ -761,6 +814,16 @@ impl Reader {
                                 );
                             }
                         }
+                    } else if task.status == TaskStatus::Completed
+                        && let Some(readout) = coordinator_readout_report(snapshot, task)
+                        && let Some(desc) = readout.body("summary")
+                    {
+                        push_paged(
+                            &mut out,
+                            "readout-summary",
+                            ContentSelector::report(readout.id.clone(), "summary"),
+                            Some(&desc),
+                        );
                     }
                     if self.is_disclosure_open("task-all-history") {
                         let oversized = task

@@ -1,8 +1,7 @@
 use super::{
     calendars::summary as cal_summary,
     directory::{Kind, Panel, StagedPrimaryKind, ToolbarStaging},
-    reader::ReaderTarget,
-    task_rows::OpenTask,
+    task_rows::{OpenTask, task_conversation_with_actors},
 };
 use crate::strings::{locale, t};
 use codenomad_client::missions::{ActorState, CalendarView, RunState, Status, Summary, Template};
@@ -14,7 +13,7 @@ use rune_theme_codenomad::{
     missions::{self as mtheme, ActionTone, CalloutTone, StatusTone},
     shell,
 };
-use std::{any::Any, collections::HashSet, rc::Rc};
+use std::{any::Any, rc::Rc};
 
 type Owner<S> = fn(&mut S) -> (Option<&mut Panel>, &mut TextEdit);
 
@@ -75,6 +74,11 @@ pub(crate) fn panel_body<S: 'static>(
         let name = display_row_title(item);
         let name = name.as_ref();
         let selected = ui.selected.as_deref() == Some(&id);
+        let row_highlighted = selected
+            && ui
+                .selected_task
+                .as_ref()
+                .is_none_or(|st| st.mission_id != id);
         let (_mark, row_status, row_tone, row_flag, programming) = mission_row_state(ui, item);
         let leaf = item.task_count == Some(0) && programming.is_none();
         let expanded = ui.is_mission_expanded(&id);
@@ -98,7 +102,7 @@ pub(crate) fn panel_body<S: 'static>(
         list = list.child(mtheme::mission_row(
             format!("mission-row-container-{}", item.id),
             format!("mission-row-{}", item.id),
-            selected,
+            row_highlighted,
             chevron,
             row_flag,
             name,
@@ -122,7 +126,6 @@ pub(crate) fn panel_body<S: 'static>(
                 ui,
                 scoped.clone(),
                 actions,
-                open_task.clone(),
                 on_reader_open,
             )));
         }
@@ -158,7 +161,6 @@ pub(crate) fn panel_body<S: 'static>(
             ui,
             scoped.clone(),
             actions,
-            open_task.clone(),
             on_reader_open,
         )));
     }
@@ -356,6 +358,141 @@ fn build_selection_toolbar<S: 'static>(
             None,
         );
     };
+    // BA92: when a child task is selected, the single header toolbar hands off to that task
+    // (mirrors `MissionTaskActions` in `packages/ui/src/components/mission-task-actions.tsx`):
+    // Play/Stop/Delete/More stay in place disabled, Eye toggles the task reader, and Open
+    // conversation targets the task's exact owned worker session (never falling back to coordinator).
+    if let Some(selected_task) = ui
+        .selected_task
+        .as_ref()
+        .filter(|st| st.mission_id == selected_id)
+    {
+        let task_mid = selected_task.mission_id.clone();
+        let task_id = selected_task.task_id.clone();
+        let task_key = selected_task.task_key.clone();
+        let active_eye = ui.reader.is_task_open(&task_mid, &task_id);
+        let eye_scoped = scoped.clone();
+        let eye_btn = mtheme::toolbar_icon_button(
+            &mtheme::EYE,
+            t("missionsPanel.overview"),
+            ActionTone::Neutral,
+            false,
+            false,
+            Some(active_eye),
+            move |state, tx| {
+                if let Some(panel) = eye_scoped.get(state).0 {
+                    let trigger = "mission-toolbar-overview";
+                    if panel.toggle_task(&task_mid, &task_id, &task_key) {
+                        panel
+                            .reader
+                            .set_return_focus(tx.focused().unwrap_or(trigger).to_owned());
+                        on_reader_open(state, tx);
+                        tx.focus("mission-reader-close", tx.focus_visible());
+                    } else if let Some(back) = panel.reader.take_return_focus() {
+                        tx.focus(back, tx.focus_visible());
+                    }
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-toolbar-overview");
+
+        let worker_session = ui
+            .detail
+            .snapshot
+            .as_ref()
+            .filter(|snap| snap.header.root.id == selected_id)
+            .and_then(|snap| {
+                let task = snap
+                    .tasks
+                    .find_by_id_or_key(&selected_task.task_id, &selected_task.task_key)?;
+                let actors = ui.observation.current_actors();
+                task_conversation_with_actors(
+                    snap.header.root.coordinator_session_id(),
+                    &actors,
+                    task,
+                )
+            });
+        let open_btn = if let (Some(open), Some(session_id)) = (open_task, worker_session) {
+            mtheme::toolbar_icon_button(
+                &mtheme::ARROW_UP_RIGHT,
+                t("missionsPanel.task.openConversation"),
+                ActionTone::Neutral,
+                false,
+                false,
+                None,
+                move |state, tx| {
+                    open(state, session_id.clone(), tx);
+                    tx.instant();
+                },
+            )
+            .key("mission-toolbar-open-conversation")
+        } else {
+            mtheme::toolbar_icon_button(
+                &mtheme::ARROW_UP_RIGHT,
+                t("missionsPanel.task.openConversation"),
+                ActionTone::Neutral,
+                true,
+                false,
+                None,
+                |_: &mut S, _: &mut Tx| {},
+            )
+            .key("mission-toolbar-open-conversation")
+        };
+
+        let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
+            .child(
+                mtheme::toolbar_icon_button(
+                    &mtheme::PLAY,
+                    t("missionsPanel.action.start"),
+                    ActionTone::Neutral,
+                    true,
+                    false,
+                    None,
+                    |_: &mut S, _: &mut Tx| {},
+                )
+                .key("mission-control-primary"),
+            )
+            .child(
+                mtheme::toolbar_icon_button(
+                    &mtheme::SQUARE,
+                    t("missions.control.run.stop"),
+                    ActionTone::Neutral,
+                    true,
+                    false,
+                    None,
+                    |_: &mut S, _: &mut Tx| {},
+                )
+                .key("mission-control-stop"),
+            )
+            .child(eye_btn)
+            .child(open_btn)
+            .child(
+                mtheme::toolbar_icon_button(
+                    &mtheme::TRASH,
+                    t("missionsPanel.picker.delete"),
+                    ActionTone::Danger,
+                    true,
+                    false,
+                    None,
+                    |_: &mut S, _: &mut Tx| {},
+                )
+                .key("mission-toolbar-delete"),
+            )
+            .child(
+                mtheme::toolbar_icon_button(
+                    &mtheme::MORE_HORIZONTAL,
+                    t("messageItem.actions.more"),
+                    ActionTone::Neutral,
+                    true,
+                    false,
+                    None,
+                    |_: &mut S, _: &mut Tx| {},
+                )
+                .key("mission-toolbar-more"),
+            );
+        return (bar, None);
+    }
     let selected_summary = ui.summaries.iter().find(|row| row.id == selected_id);
     let selected_cal = ui
         .calendars
@@ -792,7 +929,6 @@ fn detail<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
     actions: El,
-    open_task: Option<OpenTask<S>>,
     on_reader_open: fn(&mut S, &mut Tx),
 ) -> El {
     let detail = &ui.detail;
@@ -800,12 +936,6 @@ fn detail<S: 'static>(
         .key("mission-detail")
         .role("region")
         .label(t("missions.control.overview"));
-    let is_programmed = ui.selected.as_deref().is_some_and(|selected_id| {
-        ui.calendars
-            .entries
-            .iter()
-            .any(|cal| cal.current_mission_id() == Some(selected_id))
-    });
     if let Some(selected_id) = ui.selected.as_deref()
         && let Some(calendar) = ui
             .calendars
@@ -820,30 +950,9 @@ fn detail<S: 'static>(
         if !header.excerpt.is_empty() {
             result = result.description(&header.excerpt);
         }
-        // BA77: Solid's expanded recurring mission detail omits the trailing playbook template chip
-        // ("Mission flexible"), keeping only live lifecycle callouts/unsettled controls when present.
-        if is_programmed {
-            result = result.child(actions);
-        } else {
-            let pb_tpl = header.template();
-            let pb_mode = header
-                .task_mode()
-                .unwrap_or(codenomad_client::missions::TaskMode::Native);
-            let pb_owner = owner.clone();
-            let pb_name = template_label(pb_tpl);
-            let pb_tooltip =
-                catalogue::format(locale(), "missions.playbook.title", &[("name", pb_name)]);
-            let template_chip = mtheme::playbook_chip(pb_name, &pb_tooltip, move |state, tx| {
-                if let Some(panel) = pb_owner.get(state).0 {
-                    panel.open_playbook(pb_tpl, pb_mode, "mission-detail-playbook");
-                    on_reader_open(state, tx);
-                    tx.focus("mission-reader-close", tx.focus_visible());
-                    tx.instant();
-                }
-            })
-            .key("mission-detail-playbook");
-            result = result.child(mtheme::detail_bar(template_chip, actions, None));
-        }
+        // BA57/BA92: Solid omits the scenario/playbook chip under every mission row, keeping
+        // only live lifecycle callouts/unsettled controls when present.
+        result = result.child(actions);
         if let Some(attention) = &snapshot.header.tasks.page.attention {
             let (remaining, exact) = snapshot.attention_remaining();
             let counts = &attention.counts;
@@ -893,55 +1002,26 @@ fn detail<S: 'static>(
                 );
             }
         }
-        let open_task_id = match ui.reader.target() {
-            Some(ReaderTarget::Task {
-                mission_id,
-                task_id,
-                ..
-            }) if mission_id == &header.id => Some(task_id.clone()),
-            _ => None,
-        };
+        let selected_task_id = ui
+            .selected_task
+            .as_ref()
+            .filter(|st| st.mission_id == header.id)
+            .map(|st| st.task_id.clone());
         let task_owner = owner.clone();
         let mission_id = header.id.clone();
-        let on_open: super::task_rows::TaskOpen<S> = Rc::new(
+        let on_select: super::task_rows::TaskSelect<S> = Rc::new(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
-                    let eye_key = format!("mission-task-eye-{task_id}");
-                    if panel.toggle_task(&mission_id, &task_id, &task_key) {
-                        panel
-                            .reader
-                            .set_return_focus(tx.focused().unwrap_or(&eye_key).to_owned());
+                    if panel.select_task(&mission_id, &task_id, &task_key) {
                         on_reader_open(s, tx);
-                        tx.focus("mission-reader-close", tx.focus_visible());
-                    } else if let Some(back) = panel.reader.take_return_focus() {
-                        tx.focus(back, tx.focus_visible());
                     }
                     tx.instant();
                 }
             },
         );
-        let expand_owner = owner.clone();
-        let on_toggle_expand: super::task_rows::ToggleExpand<S> =
-            Rc::new(move |s: &mut S, task_id: String, tx: &mut Tx| {
-                if let Some(panel) = expand_owner.get(s).0 {
-                    panel.toggle_task_expanded(&task_id);
-                    tx.instant();
-                }
-            });
-        let expanded: Rc<HashSet<String>> = Rc::new(ui.expanded_tasks.clone());
-        let conversation = open_task.map(|open| {
-            (
-                snapshot.header.root.coordinator_session_id().to_owned(),
-                ui.observation.current_actors(),
-                open,
-            )
-        });
-        result = result.child(snapshot.tasks.view_with_expandable::<S>(
-            open_task_id,
-            Some(on_open),
-            conversation,
-            Some(expanded),
-            Some(on_toggle_expand),
+        result = result.child(snapshot.tasks.view_tasks::<S>(
+            selected_task_id,
+            Some(on_select),
             Some((
                 snapshot.header.root.coordinator_session_id().to_owned(),
                 ui.observation.actor_states(),

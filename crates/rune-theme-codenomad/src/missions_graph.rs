@@ -18,8 +18,8 @@ pub const LANE_MARGIN: f32 = 10.0;
 pub const STUB_LEN: f32 = 8.0;
 /// Dashed omitted-stub lane offset (`STUB_LANE` in `mission-graph.tsx`).
 pub const STUB_LANE: f32 = 10.0;
-/// Vertical center of the `task_card` header status glyph (`py(2) + min_h(30) / 2`).
-pub const ROW_ANCHOR_Y: f32 = 17.0;
+/// Vertical center of the `task_row` status glyph (`MISSION_ROW_HEIGHT = 37`, 36 px body / 2).
+pub const ROW_ANCHOR_Y: f32 = 18.0;
 
 const STROKE_WIDTH: f32 = 1.0;
 const DASH_LEN: f32 = 2.0;

@@ -84,7 +84,7 @@ try{
   await generated('assets/theme.json',out)
   await generateWorkspaceIcons()
   await generateIcons(['copy','external-link','eye','terminal-square','trash'],'src/file_row_actions/icons.rs')
-  await generateIcons(['user','bot','brain','info','fold-vertical','layout-grid','terminal'],'src/timeline/icons.rs')
+  await generateIcons(['user','bot','brain','info','fold-vertical','layout-grid','terminal','help-circle'],'src/timeline/icons.rs')
 }finally{
   await browser?.close()
   await server.close()

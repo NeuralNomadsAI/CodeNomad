@@ -658,16 +658,24 @@ fn hidden_panel_preserves_refresh_and_suspend_revalidates_on_return() {
         assert!(panel.has_reader());
         http.quiet().await;
         panel.poll();
-        let req = wait(http.accept()).await;
+        let mut bodies = Vec::new();
+        for _ in 0..2 {
+            let req = wait(http.accept()).await;
+            assert!(
+                req.header.contains("/missions/panel"),
+                "returning from suspended tab must revalidate detail/activity, got: {}",
+                req.header
+            );
+            bodies.push(req.body.clone());
+            let _ = req.try_reply(503, json!({})).await;
+        }
         assert!(
-            req.header.contains("/missions/panel"),
-            "returning from suspended tab must revalidate detail snapshot, got: {}",
-            req.header
+            bodies.contains(&json!({"source": "mission", "missionID": "msn_1", "header": true})),
+            "revalidation must request the open mission header, got: {bodies:?}"
         );
-        assert_eq!(
-            req.body,
-            json!({"source": "mission", "missionID": "msn_1", "header": true}),
-            "revalidation must request the open mission header"
+        assert!(
+            bodies.contains(&json!({"source": "activity", "missionID": "msn_1", "actorOffset": 0})),
+            "revalidation must also refresh observed actors for the open reader, got: {bodies:?}"
         );
     });
 }
@@ -867,14 +875,14 @@ fn return_focus_tracks_first_trigger_and_restores_on_close() {
         assert!(panel.toggle_overview("msn_1"));
         panel
             .reader
-            .set_return_focus("mission-row-eye-msn_1".into());
+            .set_return_focus("mission-toolbar-overview".into());
         // Navigating inside the reader must not overwrite the opening trigger.
         panel
             .reader
             .open_task("msn_1".into(), "tsk_a".into(), "task-a".into());
         assert_eq!(
             panel.close_reader().as_deref(),
-            Some("mission-row-eye-msn_1")
+            Some("mission-toolbar-overview")
         );
         assert!(panel.close_reader().is_none());
     });
@@ -1228,5 +1236,277 @@ fn failed_offpage_lookup_stays_retryable_instead_of_caching_missing() {
         .await;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert!(panel.reader.lookup_failed().is_none());
+    });
+}
+
+#[test]
+fn ba92_failed_offpage_lookup_with_open_reader_and_selected_task_stops_after_one_request() {
+    crate::platform::block_on(async {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_c = calls.clone();
+        let mock = MockHttp::spawn(move |header, body| {
+            if header.contains("/missions/panel") && body["source"] == "tasks" {
+                calls_c.fetch_add(1, Ordering::SeqCst);
+                (503, json!({"error": "persistent"}))
+            } else {
+                (503, json!({}))
+            }
+        })
+        .await;
+        let backend = mock.backend.clone();
+
+        let (wake_tx, wake_rx) = bounded(32);
+        let wake: Wake = Arc::new(move || {
+            let _ = wake_tx.try_send(());
+        });
+        let mut panel = Panel::new(backend, Some("project".into()), Reads::default(), wake);
+        panel.summaries = vec![summary_row("msn_1", "Alpha")];
+        panel.detail.observe("msn_1", 5);
+        let (done_task, done_rep) = task_and_report(
+            "tsk_done",
+            "task-done",
+            "Completed Work",
+            "completed",
+            "completed",
+            &[],
+            0,
+        );
+        panel.detail.snapshot = Some(header_with_reports(
+            "msn_1",
+            5,
+            json!({}),
+            vec![done_task],
+            vec![done_rep],
+            Some(60),
+        ));
+        panel.selected = Some("msn_1".into());
+        // Open AND select an off-page task simultaneously so both ReaderTarget::Task and
+        // selected_task observe the same failing off-page lookup.
+        panel.toggle_task("msn_1", "tsk_far", "task-far");
+        assert!(panel.selected_task.is_some());
+        assert!(panel.reader.is_task_open("msn_1", "tsk_far"));
+
+        wait_until(&wake_rx, || {
+            panel.poll();
+            (panel.reader.lookup_failed() == Some("task-far")).then_some(())
+        })
+        .await;
+        assert!(
+            panel.selected_task.is_some(),
+            "transient 503 lookup error must preserve selected_task instead of treating it as disappeared"
+        );
+
+        // Subsequent polls must NOT re-dispatch lookup_task in a loop.
+        for _ in 0..5 {
+            panel.poll();
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "failing off-page lookup must stay bounded to one request"
+        );
+
+        // Hiding the panel and closing the reader must not start orphaned off-page lookups.
+        panel.show(false);
+        let _ = panel.close_reader();
+        panel.select_task("msn_1", "tsk_far2", "task-far-2");
+        for _ in 0..3 {
+            panel.poll();
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "hidden panel with closed reader must not dispatch orphaned off-page lookups"
+        );
+    });
+}
+
+#[test]
+fn ba92_reselecting_same_mission_cancels_pending_offpage_lookup() {
+    crate::platform::block_on(async {
+        let mock = MockHttp::spawn(move |_, _| (503, json!({}))).await;
+        let backend = mock.backend.clone();
+
+        let mut panel = Panel::new(
+            backend,
+            Some("project".into()),
+            Reads::default(),
+            noop_wake(),
+        );
+        panel.summaries = vec![summary_row("msn_1", "Alpha")];
+        panel.detail.observe("msn_1", 5);
+        let (done_task, done_rep) = task_and_report(
+            "tsk_done",
+            "task-done",
+            "Completed Work",
+            "completed",
+            "completed",
+            &["task-far"],
+            0,
+        );
+        panel.detail.snapshot = Some(header_with_reports(
+            "msn_1",
+            5,
+            json!({}),
+            vec![done_task],
+            vec![done_rep],
+            Some(60),
+        ));
+        panel.selected = Some("msn_1".into());
+        panel.reader.open_overview("msn_1".into());
+        panel
+            .reader
+            .request_task_lookup("msn_1".into(), "task-far".into());
+        assert!(panel.reader.pending_lookup().is_some());
+
+        // Re-selecting the same mission revokes the pending off-page lookup so a late
+        // task resolution cannot hijack selection or reopen the task reader.
+        panel.select("msn_1");
+        assert!(panel.reader.pending_lookup().is_none());
+
+        let (far_task, far_rep) = task_and_report(
+            "tsk_far",
+            "task-far",
+            "Offpage Task",
+            "completed",
+            "completed",
+            &[],
+            1,
+        );
+        let (done_task2, done_rep2) = task_and_report(
+            "tsk_done",
+            "task-done",
+            "Completed Work",
+            "completed",
+            "completed",
+            &["task-far"],
+            0,
+        );
+        panel.detail.snapshot = Some(header_with_reports(
+            "msn_1",
+            5,
+            json!({}),
+            vec![done_task2, far_task],
+            vec![done_rep2, far_rep],
+            Some(2),
+        ));
+        panel.poll();
+        assert!(panel.selected_task.is_none());
+        assert!(panel.reader.is_overview_open("msn_1"));
+    });
+}
+
+#[test]
+fn ba92_task_reader_shows_coordinator_readout_and_replaced_predecessor_links() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut backend = http.backend.clone();
+        backend.workspace = "project".into();
+        let mut panel = Panel::new(
+            backend,
+            Some("project".into()),
+            Reads::default(),
+            noop_wake(),
+        );
+        panel.summaries = vec![summary_row("msn_1", "Alpha")];
+        panel.detail.observe("msn_1", 5);
+
+        let old_task: codenomad_client::missions::Task = serde_json::from_value(json!({
+            "id": "tsk_old",
+            "key": "task-old",
+            "title": "Previous Attempt",
+            "role": "developer",
+            "status": "withdrawn",
+            "replacedByTaskKey": "task-new",
+            "blockedBy": [],
+            "order": 0,
+            "createdAt": 1,
+            "updatedAt": 1,
+            "dependents": 0,
+            "reportCount": 0,
+            "outstandingExecution": false
+        }))
+        .unwrap();
+        let new_task: codenomad_client::missions::Task = serde_json::from_value(json!({
+            "id": "tsk_new",
+            "key": "task-new",
+            "title": "Replacement Task",
+            "role": "developer",
+            "status": "completed",
+            "replacesTaskKey": "task-old",
+            "blockedBy": [],
+            "order": 1,
+            "createdAt": 2,
+            "updatedAt": 3,
+            "dependents": 0,
+            "reportCount": 1,
+            "outstandingExecution": false
+        }))
+        .unwrap();
+        let readout: codenomad_client::missions::Report = serde_json::from_value(json!({
+            "id": "rep_readout",
+            "taskKey": "task-new",
+            "sessionId": "ses_coord",
+            "outcome": "completed",
+            "delivery": "coordinator-readout",
+            "excerpt": "Coordinator recorded completion cleanly.",
+            "createdAt": 3
+        }))
+        .unwrap();
+
+        panel.detail.snapshot = Some(header_with_reports(
+            "msn_1",
+            5,
+            json!({}),
+            vec![old_task, new_task],
+            vec![readout],
+            None,
+        ));
+        panel.selected = Some("msn_1".into());
+        panel.toggle_task("msn_1", "tsk_new", "task-new");
+
+        let mut rt = Runtime::new(
+            panel,
+            |p, _| {
+                crate::strings::with_locale("en", || {
+                    super::view::view(
+                        p,
+                        |p: &mut Panel| Some(p),
+                        |p: &mut Panel, _| {
+                            let _ = p.close_reader();
+                        },
+                    )
+                })
+            },
+            (960.0, 720.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+
+        let body_tree = rt.accessibility_json().to_string();
+        assert!(
+            body_tree.contains("Coordinator note")
+                && body_tree.contains("Coordinator recorded completion cleanly."),
+            "completed task without own report must show coordinator readout: {body_tree}"
+        );
+
+        let (tx, ty) = rt
+            .find("mission-reader-toggle-task-technical")
+            .expect("technical details disclosure");
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.02);
+
+        let tech_tree = rt.accessibility_json().to_string();
+        assert!(
+            tech_tree.contains("Before") && tech_tree.contains("Previous Attempt"),
+            "technical details must list replaced predecessor tasks: {tech_tree}"
+        );
+        assert!(
+            rt.find("mission-reader-predecessor-task-old").is_some(),
+            "replaced predecessor must mount a clickable task link"
+        );
     });
 }

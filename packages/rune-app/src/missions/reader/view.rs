@@ -1,14 +1,14 @@
 use super::{
     super::{
         detail::Snapshot,
-        directory::{Panel, title},
+        directory::{Panel, SelectedTask, title},
         graph::classify_row_state,
-        task_rows::role_label,
+        task_rows::{OpenTask, role_label, task_conversation_with_actors},
         view::{mission_status_and_tone, template_label},
     },
     BodyStatus, MAX_WHOLE_BODY_UNITS, ReaderTarget,
     compare_view::render_compare_artifact,
-    current_task_report, overview_progress,
+    coordinator_readout_report, current_task_report, overview_progress,
     playbook_view::render_playbook,
     sections::{
         body_status_note, json_list_section, local_section, local_section_body, remote_section,
@@ -20,12 +20,12 @@ use crate::{
     strings::{locale, t},
 };
 use codenomad_client::missions::{
-    BriefingDoc, BriefingItem, CompareArtifact, ContentSelector, FullTaskReport, Profiles, Report,
-    ReportOutcome, Task,
+    ActorState, BriefingDoc, BriefingItem, CompareArtifact, ContentSelector, FullTaskReport,
+    Profiles, Report, ReportOutcome, Task, TaskStatus,
 };
 use rune::{El, Tx, col, text};
 use rune_theme_codenomad::{
-    Space, TextRole, attachment, catalogue,
+    Space, TextRole, catalogue,
     git_panel::{self as theme, ButtonLook::Flat},
     layout::{self, Layout, dark},
     missions::{self as mtheme, StatusTone},
@@ -58,9 +58,19 @@ impl<S> Scoped<S> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn view<S: 'static>(
     panel: &Panel,
     owner: PanelOwner<S>,
+    on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
+) -> El {
+    view_with_open(panel, owner, None, on_close)
+}
+
+pub(crate) fn view_with_open<S: 'static>(
+    panel: &Panel,
+    owner: PanelOwner<S>,
+    open_conversation: Option<OpenTask<S>>,
     on_close: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
     let Some(target) = panel.reader.target() else {
@@ -75,6 +85,36 @@ pub(crate) fn view<S: 'static>(
             .filter(|s| s.header.root.id == mid)
     });
     let (heading, status, info_help, subtitle) = header_meta(panel, target, snapshot);
+    let header_action = match (target, snapshot, open_conversation) {
+        (
+            ReaderTarget::Task {
+                task_id, task_key, ..
+            },
+            Some(snap),
+            Some(open),
+        ) => snap
+            .tasks
+            .find_by_id_or_key(task_id, task_key)
+            .and_then(|task| {
+                let actors = panel.observation.current_actors();
+                task_conversation_with_actors(
+                    snap.header.root.coordinator_session_id(),
+                    &actors,
+                    task,
+                )
+            })
+            .map(|session_id| {
+                mtheme::reader_open_conversation_button(
+                    t("missionsPanel.action.openConversation"),
+                    move |s: &mut S, tx| {
+                        open(s, session_id.clone(), tx);
+                        tx.instant();
+                    },
+                )
+                .key("mission-reader-open-conversation")
+            }),
+        _ => None,
+    };
     let close_owner = scoped.clone();
     let close_btn = window_close_button::scoped_close_button(
         &panel.reader.close,
@@ -88,6 +128,7 @@ pub(crate) fn view<S: 'static>(
         &heading,
         status.as_ref().map(|(label, tone)| (label.as_str(), *tone)),
         subtitle.as_deref(),
+        header_action,
         close_btn,
     );
 
@@ -281,27 +322,16 @@ fn header_meta(
                 let actors = panel.observation.actor_states();
                 let meta = classify_row_state(task, coordinator, Some(&actors), false).meta();
                 let role = role_label(task.role());
-                let subtitle = if role.is_empty() {
-                    task.key.clone()
+                let info = if role.is_empty() {
+                    format!("{} · {}", task.key, meta.label)
                 } else {
-                    format!("{} · {role}", task.key)
+                    format!("{} · {role} · {}", task.key, meta.label)
                 };
-                (
-                    heading,
-                    Some((meta.label.to_owned(), meta.badge_tone)),
-                    None,
-                    Some(subtitle),
-                )
+                // BA92: matches Solid `MissionReader` — title only in header (no status pill,
+                // no `key · role` subtitle); metadata sits behind the body's `i` info icon.
+                (heading, None, Some(info), None)
             } else {
-                (
-                    task_key.clone(),
-                    Some((
-                        t("missions.control.task.details").to_owned(),
-                        StatusTone::Neutral,
-                    )),
-                    None,
-                    None,
-                )
+                (task_key.clone(), None, None, None)
             }
         }
         ReaderTarget::Playbook {
@@ -629,6 +659,12 @@ fn task_links_row<S: 'static>(
             layout::button_tx(label, false, move |s: &mut S, tx: &mut Tx| {
                 if let Some(p) = owner.get(s) {
                     if let Some(tid) = &tid {
+                        p.selected_task = Some(SelectedTask {
+                            mission_id: mid.clone(),
+                            task_id: tid.clone(),
+                            task_key: tkey.clone(),
+                        });
+                        p.detail.cancel_lookup();
                         p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                         tx.focus("mission-reader-close", tx.focus_visible());
                     } else {
@@ -650,6 +686,38 @@ fn task_links_row<S: 'static>(
     Some(row)
 }
 
+fn task_status_label_key(task: &Task) -> &'static str {
+    if task.replaced_by_task_key().is_some() || task.status == TaskStatus::Withdrawn {
+        return "missions.control.task.status.superseded";
+    }
+    match task.status {
+        TaskStatus::Blocked => "missions.control.task.status.blocked",
+        TaskStatus::Ready => "missions.control.task.status.ready",
+        TaskStatus::Dispatching => "missions.control.task.status.dispatching",
+        TaskStatus::Queued => "missions.control.task.status.queued",
+        TaskStatus::Completed => "missions.control.task.status.completed",
+        TaskStatus::NeedsInput => "missions.progress.obstacle",
+        TaskStatus::Failed => "missions.control.task.status.failed",
+        TaskStatus::Withdrawn => "missions.control.task.status.superseded",
+    }
+}
+
+fn actor_activity_label_key(state: Option<ActorState>) -> &'static str {
+    match state {
+        Some(ActorState::Running) => "missions.control.activity.state.running",
+        Some(ActorState::Queued) => "missions.control.activity.state.queued",
+        Some(ActorState::Background) => "missions.control.activity.state.background",
+        Some(ActorState::Permission) => "missions.control.activity.state.permission",
+        Some(ActorState::Form) => "missions.control.activity.state.form",
+        Some(ActorState::IdleWithoutReport) => {
+            "missions.control.activity.state.idle-without-report"
+        }
+        Some(ActorState::Missing) => "missions.control.activity.state.missing",
+        Some(ActorState::Unknown) | None => "missions.control.activity.state.unknown",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn task_body<S: 'static>(
     mut body: El,
     panel: &Panel,
@@ -659,9 +727,94 @@ fn task_body<S: 'static>(
     task: &Task,
     scoped: &Scoped<S>,
 ) -> El {
+    let profiles = snapshot.header.root.profiles();
+    let current = current_task_report(snapshot, task);
+    let current_id = current.map(|r| r.id.as_str());
+
+    // 1. Outcome / status in plain text + Summary / Next / Evidence prose (`mission-task-reader.tsx:65-80`).
+    if let Some(report) = current {
+        body = render_report(
+            body,
+            panel,
+            scoped,
+            project_id,
+            mission_id,
+            report,
+            profiles.as_ref(),
+            task.role() == "comparator",
+            false,
+            "report",
+            "report-artifact",
+        );
+    } else if task.status == TaskStatus::Completed {
+        body = body.child(mtheme::reader_status_line(t("missionsPanel.task.done")));
+        if let Some(readout) = coordinator_readout_report(snapshot, task) {
+            if readout.body("summary").is_some_and(|b| b.characters > 0) {
+                body = body.child(remote_section(
+                    panel,
+                    scoped,
+                    "readout-summary",
+                    "missionsPanel.task.readout",
+                    project_id,
+                    mission_id,
+                    ContentSelector::report(readout.id.clone(), "summary"),
+                    false,
+                ));
+            } else if let Some(excerpt) = readout.excerpt()
+                && !excerpt.is_empty()
+            {
+                body = body.child(local_section(
+                    panel,
+                    scoped,
+                    "readout-summary",
+                    "missionsPanel.task.readout",
+                    excerpt,
+                    false,
+                    true,
+                ));
+            }
+        }
+    } else {
+        if matches!(task.status, TaskStatus::Blocked | TaskStatus::NeedsInput) {
+            body = body.child(mtheme::reader_status_line(t(task_status_label_key(task))));
+        }
+        body = body.child(mtheme::reader_status_line(t(
+            "missions.progress.noTaskResult",
+        )));
+    }
+
+    // 2. Dependencies (`blockedBy`, `unblocks`, `replacedBy`, omitted dependents — `mission-task-reader.tsx:81-87`).
     let has_offpage = snapshot.tasks.len() < snapshot.header.tasks.page.total;
-    if !task.blocked_by.is_empty() {
-        let mut deps = layout::action_row();
+    let unblocks: Vec<&Task> = if task.status == TaskStatus::Completed {
+        Vec::new()
+    } else {
+        snapshot
+            .tasks
+            .iter()
+            .filter(|other| {
+                other.blocked_by.iter().any(|k| k == &task.key)
+                    && other.status != TaskStatus::Withdrawn
+                    && other.replaced_by_task_key().is_none()
+            })
+            .collect()
+    };
+    let loaded_dependents = snapshot
+        .tasks
+        .iter()
+        .filter(|other| other.blocked_by.iter().any(|k| k == &task.key))
+        .count() as u64;
+    let omitted_dependents = if has_offpage && task.status != TaskStatus::Completed {
+        task.dependents().saturating_sub(loaded_dependents)
+    } else {
+        0
+    };
+    let replaced_by = task.replaced_by_task_key();
+    if !task.blocked_by.is_empty()
+        || !unblocks.is_empty()
+        || replaced_by.is_some()
+        || omitted_dependents > 0
+    {
+        let mut deps = col().full_width().separate(Space::Xxs);
         for dep_key in &task.blocked_by {
             let target = snapshot.tasks.find_by_key(dep_key);
             let name = target
@@ -684,9 +837,15 @@ fn task_body<S: 'static>(
             let tkey = dep_key.clone();
             let disabled = target.is_none() && !has_offpage;
             deps = deps.child(
-                layout::button_tx(&label, disabled, move |s: &mut S, tx: &mut Tx| {
+                mtheme::reader_task_link(&label, disabled, move |s: &mut S, tx: &mut Tx| {
                     if let Some(p) = owner.get(s) {
                         if let Some(tid) = &tid {
+                            p.selected_task = Some(SelectedTask {
+                                mission_id: mid.clone(),
+                                task_id: tid.clone(),
+                                task_key: tkey.clone(),
+                            });
+                            p.detail.cancel_lookup();
                             p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                             tx.focus("mission-reader-close", tx.focus_visible());
                         } else {
@@ -698,27 +857,97 @@ fn task_body<S: 'static>(
                 .key(format!("mission-reader-dep-{dep_key}")),
             );
         }
+        for other in &unblocks {
+            let name = if other.title.is_empty() {
+                other.key.as_str()
+            } else {
+                other.title.as_str()
+            };
+            let label = catalogue::format(
+                locale(),
+                "missionsPanel.task.unblocks",
+                &[("tasks", name), ("task", name)],
+            );
+            let owner = scoped.clone();
+            let mid = mission_id.to_owned();
+            let tid = other.id.clone();
+            let tkey = other.key.clone();
+            deps = deps.child(
+                mtheme::reader_task_link(&label, false, move |s: &mut S, tx: &mut Tx| {
+                    if let Some(p) = owner.get(s) {
+                        p.selected_task = Some(SelectedTask {
+                            mission_id: mid.clone(),
+                            task_id: tid.clone(),
+                            task_key: tkey.clone(),
+                        });
+                        p.detail.cancel_lookup();
+                        p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
+                        tx.focus("mission-reader-close", tx.focus_visible());
+                        p.wake();
+                    }
+                })
+                .key(format!("mission-reader-unblocks-{}", other.key)),
+            );
+        }
+        if let Some(next_key) = replaced_by {
+            let target = snapshot.tasks.find_by_key(next_key);
+            let name = target
+                .map(|t| {
+                    if t.title.is_empty() {
+                        t.key.as_str()
+                    } else {
+                        t.title.as_str()
+                    }
+                })
+                .unwrap_or(next_key);
+            let label = catalogue::format(
+                locale(),
+                "missions.control.task.replacedBy",
+                &[("task", name), ("tasks", name)],
+            );
+            let owner = scoped.clone();
+            let mid = mission_id.to_owned();
+            let tid = target.map(|t| t.id.clone());
+            let tkey = next_key.to_owned();
+            let disabled = target.is_none() && !has_offpage;
+            deps = deps.child(
+                mtheme::reader_task_link(&label, disabled, move |s: &mut S, tx: &mut Tx| {
+                    if let Some(p) = owner.get(s) {
+                        if let Some(tid) = &tid {
+                            p.selected_task = Some(SelectedTask {
+                                mission_id: mid.clone(),
+                                task_id: tid.clone(),
+                                task_key: tkey.clone(),
+                            });
+                            p.detail.cancel_lookup();
+                            p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
+                            tx.focus("mission-reader-close", tx.focus_visible());
+                        } else {
+                            p.reader.request_task_lookup(mid.clone(), tkey.clone());
+                        }
+                        p.wake();
+                    }
+                })
+                .key(format!("mission-reader-replaced-{next_key}")),
+            );
+        }
+        if omitted_dependents > 0 {
+            let count_str = omitted_dependents.to_string();
+            let note = catalogue::format(
+                locale(),
+                if omitted_dependents == 1 {
+                    "missionsPanel.task.omittedDependents.one"
+                } else {
+                    "missionsPanel.task.omittedDependents.other"
+                },
+                &[("count", &count_str)],
+            );
+            deps = deps.child(text(&note).text_role(TextRole::Small).wrap_anywhere());
+        }
         body = body.child(deps);
     }
 
-    let profiles = snapshot.header.root.profiles();
-    let current = current_task_report(snapshot, task);
-    let current_id = current.map(|r| r.id.as_str());
-    if let Some(report) = current {
-        body = render_report(
-            body,
-            panel,
-            scoped,
-            project_id,
-            mission_id,
-            report,
-            profiles.as_ref(),
-            task.role() == "comparator",
-            "report",
-            "report-artifact",
-        );
-    }
-
+    // 3. Previous and late results (`mission-task-reader.tsx:88-119`).
     let compact_history = task_history_reports(snapshot, task);
     let loaded_total = compact_history.len() as u64 + u64::from(current.is_some());
     let omitted_history = task.report_count.saturating_sub(loaded_total);
@@ -752,16 +981,20 @@ fn task_body<S: 'static>(
         });
 
     if !compact_history.is_empty() || omitted_history > 0 {
+        body = body.child(mtheme::reader_section_heading(t(
+            "missions.progress.previousResults",
+        )));
         if !all_history_open && omitted_history > 0 {
             let toggle_owner = scoped.clone();
             body = body.child(
-                layout::button(
+                mtheme::reader_task_link(
                     t("missionsPanel.task.showAllHistory"),
                     false,
-                    move |s: &mut S| {
+                    move |s: &mut S, tx: &mut Tx| {
                         if let Some(p) = toggle_owner.get(s) {
                             p.reader.toggle_disclosure("task-all-history");
                             p.wake();
+                            tx.instant();
                         }
                     },
                 )
@@ -810,13 +1043,13 @@ fn task_body<S: 'static>(
                 let toggle_owner = scoped.clone();
                 let toggle_id = disc_id.clone();
                 let mut block = col().full_width().separate(Space::Xs).child(
-                    layout::button(&label, false, move |s: &mut S| {
+                    mtheme::reader_disclosure_trigger(&label, open, move |s: &mut S, tx| {
                         if let Some(p) = toggle_owner.get(s) {
                             p.reader.toggle_disclosure(&toggle_id);
                             p.wake();
+                            tx.instant();
                         }
                     })
-                    .expanded(open)
                     .key(format!("mission-reader-toggle-{disc_id}")),
                 );
                 if open {
@@ -829,6 +1062,7 @@ fn task_body<S: 'static>(
                         report,
                         profiles.as_ref(),
                         false,
+                        true,
                         &format!("history-{}", report.id),
                         &format!("report-artifact-{}", report.id),
                     );
@@ -838,17 +1072,22 @@ fn task_body<S: 'static>(
         }
     }
 
+    // 4. Collapsible disclosure 1: `▸ Brief de tâche` (`mission-task-reader.tsx:120-124`).
     if task.body("brief").is_some() {
         let open = panel.reader.is_disclosure_open("task-brief");
         let toggle_owner = scoped.clone();
         let mut block = col().full_width().separate(Space::Xs).child(
-            layout::button(t("missions.control.brief"), false, move |s: &mut S| {
-                if let Some(p) = toggle_owner.get(s) {
-                    p.reader.toggle_disclosure("task-brief");
-                    p.wake();
-                }
-            })
-            .expanded(open)
+            mtheme::reader_disclosure_trigger(
+                t("missions.control.brief"),
+                open,
+                move |s: &mut S, tx| {
+                    if let Some(p) = toggle_owner.get(s) {
+                        p.reader.toggle_disclosure("task-brief");
+                        p.wake();
+                        tx.instant();
+                    }
+                },
+            )
             .key("mission-reader-toggle-task-brief"),
         );
         if open {
@@ -865,6 +1104,147 @@ fn task_body<S: 'static>(
         }
         body = body.child(block);
     }
+
+    // 5. Collapsible disclosure 2: `▸ Détails techniques` (`mission-task-reader.tsx:125-155`).
+    let tech_open = panel.reader.is_disclosure_open("task-technical");
+    let tech_owner = scoped.clone();
+    let mut tech_block = col().full_width().separate(Space::Sm).child(
+        mtheme::reader_disclosure_trigger(
+            t("missions.control.task.details"),
+            tech_open,
+            move |s: &mut S, tx| {
+                if let Some(p) = tech_owner.get(s) {
+                    p.reader.toggle_disclosure("task-technical");
+                    p.wake();
+                    tx.instant();
+                }
+            },
+        )
+        .key("mission-reader-toggle-task-technical"),
+    );
+    if tech_open {
+        let role = role_label(task.role());
+        let status_text = t(task_status_label_key(task));
+        tech_block = tech_block
+            .child(mtheme::reader_section_heading(t(
+                "missions.control.task.details",
+            )))
+            .child(mtheme::reader_technical_meta(&task.key, &role, status_text));
+        let mut predecessors: Vec<String> = Vec::new();
+        if let Some(prev) = task.replaces_task_key() {
+            predecessors.push(prev.to_owned());
+        }
+        for other in snapshot.tasks.iter() {
+            if other.replaced_by_task_key() == Some(task.key.as_str())
+                && !predecessors.iter().any(|k| k == &other.key)
+            {
+                predecessors.push(other.key.clone());
+            }
+        }
+        if !predecessors.is_empty() {
+            let mut pred_col =
+                col()
+                    .full_width()
+                    .separate(Space::Xs)
+                    .child(mtheme::reader_section_heading(t(
+                        "missions.control.history.before",
+                    )));
+            for pred_key in predecessors {
+                let target = snapshot.tasks.find_by_key(&pred_key);
+                let title = target
+                    .map(|other| other.title.as_str())
+                    .unwrap_or(&pred_key);
+                let tid = target.map(|other| other.id.clone());
+                let disabled = target.is_none() && !has_offpage;
+                let owner = scoped.clone();
+                let mid = mission_id.to_owned();
+                let tkey = pred_key.clone();
+                pred_col = pred_col.child(
+                    mtheme::reader_task_link(title, disabled, move |s: &mut S, tx: &mut Tx| {
+                        if let Some(p) = owner.get(s) {
+                            if let Some(tid) = &tid {
+                                p.selected_task = Some(SelectedTask {
+                                    mission_id: mid.clone(),
+                                    task_id: tid.clone(),
+                                    task_key: tkey.clone(),
+                                });
+                                p.detail.cancel_lookup();
+                                p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
+                                tx.focus("mission-reader-close", tx.focus_visible());
+                            } else {
+                                p.reader.request_task_lookup(mid.clone(), tkey.clone());
+                            }
+                            p.wake();
+                        }
+                    })
+                    .key(format!("mission-reader-predecessor-{pred_key}")),
+                );
+            }
+            tech_block = tech_block.child(pred_col);
+        }
+        if task.status == TaskStatus::Withdrawn && task.outstanding_execution() {
+            tech_block = tech_block.child(
+                text(t("missions.control.task.retiredRunning"))
+                    .role("status")
+                    .text_role(TextRole::Small)
+                    .wrap_anywhere(),
+            );
+        }
+        let mut exec_facts: Vec<(&str, String)> = Vec::new();
+        if let Some(generation) = task.contract_generation() {
+            exec_facts.push((
+                t("missions.control.native.generation"),
+                generation.to_string(),
+            ));
+        }
+        let actor_state = task
+            .actor_session_id()
+            .and_then(|sid| panel.observation.actor_states().get(sid).copied());
+        exec_facts.push((
+            t("missions.control.activity.title"),
+            t(actor_activity_label_key(actor_state)).to_owned(),
+        ));
+        let fact_refs: Vec<(&str, &str)> =
+            exec_facts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        tech_block = tech_block
+            .child(mtheme::reader_section_heading(t(
+                "missions.control.execution.title",
+            )))
+            .child(mtheme::schedule_facts(&fact_refs));
+
+        if let Some(report) = current {
+            let outcome = t(match report.outcome {
+                ReportOutcome::Completed => "missions.control.report.outcome.completed",
+                ReportOutcome::Blocked => "missions.control.report.outcome.blocked",
+                ReportOutcome::Failed => "missions.control.report.outcome.failed",
+            });
+            tech_block = tech_block
+                .child(mtheme::reader_section_heading(t(
+                    "missions.control.native.business",
+                )))
+                .child(text(outcome).text_role(TextRole::Small).wrap_anywhere());
+            if report.is_late() {
+                tech_block = tech_block.child(
+                    text(t("missions.control.report.late"))
+                        .text_role(TextRole::Small)
+                        .wrap_anywhere(),
+                );
+            }
+            if report.body("artifact").is_some_and(|b| b.characters > 0) {
+                tech_block = tech_block.child(remote_section(
+                    panel,
+                    scoped,
+                    "report-artifact",
+                    "missions.control.artifact",
+                    project_id,
+                    mission_id,
+                    ContentSelector::report(report.id.clone(), "artifact"),
+                    true,
+                ));
+            }
+        }
+    }
+    body = body.child(tech_block);
     body
 }
 
@@ -891,13 +1271,13 @@ fn render_full_history_item<S: 'static>(
     let toggle_owner = scoped.clone();
     let toggle_id = disc_id.clone();
     let mut block = col().full_width().separate(Space::Xs).child(
-        layout::button(&label, false, move |s: &mut S| {
+        mtheme::reader_disclosure_trigger(&label, open, move |s: &mut S, tx| {
             if let Some(p) = toggle_owner.get(s) {
                 p.reader.toggle_disclosure(&toggle_id);
                 p.wake();
+                tx.instant();
             }
         })
-        .expanded(open)
         .key(format!("mission-reader-toggle-{disc_id}")),
     );
     if open {
@@ -993,6 +1373,7 @@ fn render_report<S: 'static>(
     report: &Report,
     profiles: Option<&Profiles>,
     auto_compare: bool,
+    show_raw_artifact: bool,
     prefix: &str,
     artifact_disc: &str,
 ) -> El {
@@ -1001,7 +1382,9 @@ fn render_report<S: 'static>(
         ReportOutcome::Blocked => "missions.control.report.outcome.blocked",
         ReportOutcome::Failed => "missions.control.report.outcome.failed",
     });
-    body = body.child(layout::action_row().child(attachment::status_badge(outcome)));
+    // BA92: plain text outcome matching Solid `mission-task-reader.tsx:77` (`<p>{outcome}</p>`),
+    // never a status badge pill.
+    body = body.child(mtheme::reader_status_line(outcome));
     if report.is_late() {
         body = body.child(
             text(t("missions.control.report.late"))
@@ -1073,18 +1456,22 @@ fn render_report<S: 'static>(
             let view = panel.reader.body_view(project_id, mission_id, &selector);
             let key = (project_id.to_owned(), mission_id.to_owned(), selector);
             body = body.child(body_status_note(view.status, key, artifact_disc, scoped));
-        } else {
+        } else if show_raw_artifact {
             let open = panel.reader.is_disclosure_open(artifact_disc);
             let toggle_owner = scoped.clone();
             let toggle_disc = artifact_disc.to_owned();
             let mut block = col().full_width().separate(Space::Xs).child(
-                layout::button(t("missions.control.artifact"), false, move |s: &mut S| {
-                    if let Some(p) = toggle_owner.get(s) {
-                        p.reader.toggle_disclosure(&toggle_disc);
-                        p.wake();
-                    }
-                })
-                .expanded(open)
+                mtheme::reader_disclosure_trigger(
+                    t("missions.control.artifact"),
+                    open,
+                    move |s: &mut S, tx| {
+                        if let Some(p) = toggle_owner.get(s) {
+                            p.reader.toggle_disclosure(&toggle_disc);
+                            p.wake();
+                            tx.instant();
+                        }
+                    },
+                )
                 .key(format!("mission-reader-toggle-{artifact_disc}")),
             );
             if open {

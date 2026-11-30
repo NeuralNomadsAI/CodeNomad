@@ -520,12 +520,19 @@ pub(crate) fn choose_child_ticket(s: &mut State, id: String, ticket: Option<u64>
             s.shell.floating_sessions(),
             ticket,
             false,
+            None,
         );
     }
 }
 
-pub(crate) fn choose_mission_conversation(s: &mut State, id: String, tx: &mut Tx) {
+pub(crate) fn choose_mission_conversation(
+    s: &mut State,
+    id: String,
+    mission_epoch: Option<(u64, u64)>,
+    tx: &mut Tx,
+) {
     s.notifications.supersede_navigation();
+    let ticket = s.notifications.navigation_ticket();
     if !s.screen.is_launcher()
         && crate::workspace::active_session(s) == Some(id.as_str())
         && s.phase != Phase::Failed
@@ -534,12 +541,31 @@ pub(crate) fn choose_mission_conversation(s: &mut State, id: String, tx: &mut Tx
             s.shell.close_floating(tx);
         }
     } else {
-        choose_from_inner(s, vec![(id, None)], s.shell.floating_panel(), None, true);
+        choose_from_inner(
+            s,
+            vec![(id.clone(), None)],
+            s.shell.floating_panel(),
+            Some(ticket),
+            true,
+            mission_epoch.map(|epoch| (epoch, id)),
+        );
     }
 }
 
-pub(super) fn retry_mission_conversation(s: &mut State, id: String) {
-    choose_from_inner(s, vec![(id, None)], None, None, true);
+pub(super) fn retry_mission_conversation(
+    s: &mut State,
+    id: String,
+    ticket: Option<u64>,
+    mission_epoch: Option<(u64, u64)>,
+) {
+    choose_from_inner(
+        s,
+        vec![(id.clone(), None)],
+        None,
+        ticket,
+        true,
+        mission_epoch.map(|epoch| (epoch, id)),
+    );
 }
 
 pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>, tx: &mut Tx) {
@@ -561,7 +587,7 @@ fn choose_from(
     dismiss: Option<u64>,
     ticket: Option<u64>,
 ) {
-    choose_from_inner(s, candidates, dismiss, ticket, false);
+    choose_from_inner(s, candidates, dismiss, ticket, false, None);
 }
 fn choose_from_inner(
     s: &mut State,
@@ -569,6 +595,7 @@ fn choose_from_inner(
     dismiss: Option<u64>,
     ticket: Option<u64>,
     close_mission_reader: bool,
+    mission_navigation: Option<((u64, u64), String)>,
 ) {
     let recovery = candidates
         .first()
@@ -601,6 +628,7 @@ fn choose_from_inner(
     };
     l.selection_ticket = ticket;
     l.close_mission_reader_on_bind = close_mission_reader;
+    l.mission_navigation = mission_navigation;
     if l.adopt_recovered_for
         .as_ref()
         .is_some_and(|(id, expected_ticket)| {

@@ -20,8 +20,6 @@ use std::{
 /// Upper bound on parallel left-rail lanes so narrow viewports keep task title room.
 /// Edges beyond this cap render as dashed stubs at both endpoints instead of sharing a lane.
 pub(super) const MAX_RAIL_LANES: usize = 12;
-/// Maximum inline dependency titles listed per task row before summarizing the remainder.
-pub(super) const MAX_INLINE_DEPENDENCIES: usize = 3;
 
 /// Visual state classification matching `missionTaskState` / `missionTaskRowState` in Solid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

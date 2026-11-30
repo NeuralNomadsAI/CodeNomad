@@ -14,3 +14,5 @@ pub static FOLD_VERTICAL: Icon = Icon { name: "lucide-fold-vertical", view: 24.0
 pub static LAYOUT_GRID: Icon = Icon { name: "lucide-layout-grid", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></g>"# };
 #[rustfmt::skip]
 pub static TERMINAL: Icon = Icon { name: "lucide-terminal", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></g>"# };
+#[rustfmt::skip]
+pub static HELP_CIRCLE: Icon = Icon { name: "lucide-help-circle", view: 24.0, body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></g>"# };

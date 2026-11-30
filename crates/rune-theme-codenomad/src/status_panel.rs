@@ -1117,9 +1117,11 @@ pub fn plugin_control_row(
     overflow_menu: Option<El>,
 ) -> El {
     let t = tokens(layout::dark());
-    let name_size = t.number("font-size-sm").px();
-    let name_font =
-        TextStyle::new(name_size, t.number("font-weight-semibold").px()).lh(name_size * 1.25);
+    // BA26: matches Solid `.plugin-control-name` (`text-xs font-medium` -> `--font-size-xs` 11px,
+    // `--font-weight-medium` 500, `--line-height-normal` 1.5 in `tailwind.config.js`).
+    let name_size = t.number("font-size-xs").px();
+    let name_font = TextStyle::new(name_size, t.number("font-weight-medium").px())
+        .lh(name_size * t.number("line-height-normal").px());
     let version_font = TextStyle::new(10.0, t.number("font-weight-regular").px());
     let mut identity = row()
         .grow(1.0)
@@ -1617,7 +1619,7 @@ mod tests {
             "BA36: section title must be regular weight (400)"
         );
 
-        // BA26: Plugin row height is 33px and name is semibold compact (~12px).
+        // BA26: Plugin row height is 33px and name matches Solid `text-xs font-medium` (11px, 500).
         let plugin_row = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("plugin-anti-slop"))
@@ -1632,9 +1634,9 @@ mod tests {
             .find(|el| el.text.as_deref() == Some("anti-slop"))
             .expect("plugin name");
         assert_eq!(
-            plugin_name.text_style.as_ref().map(|f| f.weight),
-            Some(600.0),
-            "BA26: plugin name must be semibold (600)"
+            plugin_name.text_style.as_ref().map(|f| (f.size, f.weight)),
+            Some((11.0, 500.0)),
+            "BA26: plugin name must match Solid text-xs (11px) font-medium (500)"
         );
 
         // MCP empty state: flush-left gray italic, no card fill or border.

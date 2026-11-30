@@ -85,6 +85,13 @@ impl Report {
             .unwrap_or(false)
     }
 
+    pub fn delivery(&self) -> Option<&str> {
+        self.extra
+            .get("delivery")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
     pub fn native_call_generation(&self) -> Option<u64> {
         self.extra
             .get("nativeCall")
@@ -706,6 +713,13 @@ impl Task {
     pub fn replaced_by_task_key(&self) -> Option<&str> {
         self.extra
             .get("replacedByTaskKey")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn replaces_task_key(&self) -> Option<&str> {
+        self.extra
+            .get("replacesTaskKey")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
     }

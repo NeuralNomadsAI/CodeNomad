@@ -149,7 +149,7 @@ pub(crate) fn restore_mission_reader_focus(s: &State, back: Option<String>, tx: 
     } else {
         "right-panel-toggle".into()
     };
-    if let Some(task_id) = target.strip_prefix("mission-task-eye-") {
+    if let Some(task_id) = target.strip_prefix("mission-task-select-") {
         tx.scroll_into_view(format!("mission-task-{task_id}"));
         tx.focus_when_shown(target, tx.focus_visible());
     } else {
@@ -164,15 +164,20 @@ pub(crate) fn mission_reader(s: &State) -> El {
     let Some(panel) = mission_owner(s) else {
         return rune::el();
     };
-    missions::reader_view(panel, mission_reader_owner, |s: &mut State, tx| {
-        let back = close_mission_reader(s);
-        if s.screen.is_launcher() {
-            tx.instant();
-        } else {
-            crate::chat::reading::restore_position(s, tx);
-        }
-        restore_mission_reader_focus(s, back, tx);
-    })
+    missions::reader_view_with_open(
+        panel,
+        mission_reader_owner,
+        Some(std::rc::Rc::new(open_mission_conversation)),
+        |s: &mut State, tx| {
+            let back = close_mission_reader(s);
+            if s.screen.is_launcher() {
+                tx.instant();
+            } else {
+                crate::chat::reading::restore_position(s, tx);
+            }
+            restore_mission_reader_focus(s, back, tx);
+        },
+    )
 }
 
 fn mission_reader_owner(s: &mut State) -> Option<&mut missions::Panel> {
@@ -290,10 +295,15 @@ fn briefing_act(
 }
 
 fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::Tx) {
-    if !crate::shell::right_panel_visible(s)
-        || right_panel_tab(s) != RightPanelTab::Missions
-        || !codenomad_client::history::valid_id(&session_id)
-    {
+    let reader_open = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.get(ui.active))
+        .and_then(|entry| entry.missions.as_ref())
+        .is_some_and(|panel| panel.has_reader());
+    let panel_open =
+        crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
+    if (!panel_open && !reader_open) || !codenomad_client::history::valid_id(&session_id) {
         return;
     }
     if s.files
@@ -302,18 +312,19 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
     {
         return;
     }
-    let Some((binding, project_id, owned_target)) = s.workspace.as_ref().and_then(|ui| {
-        let entry = &ui.entries[ui.active];
-        let owned = entry
-            .missions
-            .as_ref()
-            .is_some_and(|panel| panel.owns_conversation_target(&session_id));
-        Some((
-            entry.binding.as_ref()?,
-            entry.project.as_ref()?.id.as_str(),
-            owned,
-        ))
-    }) else {
+    let Some((binding, project_id, owned_target, panel_epoch)) =
+        s.workspace.as_ref().and_then(|ui| {
+            let entry = &ui.entries[ui.active];
+            let panel = entry.missions.as_ref()?;
+            let owned = panel.owns_conversation_target(&session_id);
+            Some((
+                entry.binding.as_ref()?,
+                entry.project.as_ref()?.id.as_str(),
+                owned,
+                panel.navigation_epoch(),
+            ))
+        })
+    else {
         return;
     };
     if !owned_target {
@@ -356,8 +367,23 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
         }
         s.shell.close_floating(tx);
     }
-    crate::launcher::choose_mission_conversation(s, session_id, tx);
+    crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), tx);
     tx.instant();
+}
+
+pub(crate) fn mission_navigation_still_valid(
+    s: &State,
+    epoch: (u64, u64),
+    session_id: &str,
+) -> bool {
+    let Some(panel) = mission_owner(s) else {
+        return false;
+    };
+    let panel_open =
+        crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
+    (panel_open || panel.has_reader())
+        && panel.navigation_epoch() == epoch
+        && panel.matches_active_conversation_target(session_id)
 }
 
 fn mission_owner(s: &State) -> Option<&missions::Panel> {

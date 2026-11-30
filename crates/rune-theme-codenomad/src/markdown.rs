@@ -377,7 +377,18 @@ pub(crate) fn prose_style(kit: &rune_kit::Kit, dark: bool, highlight: bool) -> B
     // BA55: thread messages match Solid's `* { margin: 0 }` on `<p>` so consecutive paragraphs in
     // one message advance by one line (~20 px) without a blank gap, leaving `codenomad_markdown_style`
     // (BA63 Markdown file preview) untouched.
-    let style = Box::new((*style).paragraph_margin(0.0, 0.0));
+    // BA56: thread lists match Solid `.markdown-body ul, .markdown-body ol` (`padding-inline-start: 1.5rem`
+    // = 24 px per level, ~23 px level 1 / ~46 px level 2), leaving `codenomad_markdown_style` (BA63) untouched.
+    // BA94: rune-kit's `table_frame` and `table_outline(Some(_))` hardcode `radius(6.0)`; clearing
+    // the rounded outline via `table_outline(None)` keeps thread Markdown tables square (`0.0`)
+    // with header fill and horizontal/vertical grid rules (upgrade to explicit `table_radius(0.0)`
+    // if rune-kit adds one), leaving `codenomad_markdown_style` (BA63) untouched.
+    let style = Box::new(
+        (*style)
+            .paragraph_margin(0.0, 0.0)
+            .list(24.0, 4.0)
+            .table_outline(None),
+    );
     match PROSE_ACCENT.with(std::cell::Cell::get) {
         ProseAccent::Assistant => style,
         ProseAccent::User => {
@@ -1930,8 +1941,8 @@ fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
         "BA56: ordered list marker must be white (text-primary)"
     );
     assert!(
-        (marker1.rect[2] - 36.0).abs() <= 0.5,
-        "BA56: ordered list marker column width should be ~36px, got {:?}",
+        (marker1.rect[2] - 24.0).abs() <= 0.5,
+        "BA56: ordered list marker column width should be 24px (1.5rem), got {:?}",
         marker1.rect
     );
     let item1_text = elements
@@ -1955,7 +1966,8 @@ fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
         disc.rect
     );
 
-    // BA62: short 2-column table sizes to content (< 360px in a 720px viewport) with dark fill & grid rules.
+    // BA62 + BA94: short 2-column table sizes to content (< 360px in a 720px viewport) with
+    // square corners (radius 0.0) and horizontal + vertical grid rules.
     let table_el = elements
         .iter()
         .find(|el| el.role == "table")
@@ -1966,19 +1978,35 @@ fn markdown_ba56_ba62_ba59_ba42_ba61_parity() {
         table_el.rect
     );
     assert_eq!(
-        table_el.fill,
-        t.color("markdown-table-row-odd"),
-        "BA62: dark markdown table cells must sit on dark markdown-table-row-odd background"
+        table_el.radius, 0.0,
+        "BA94: markdown table must keep square corners (0.0), got {}",
+        table_el.radius
     );
     let table_prefix = format!("{}/", table_el.path);
+    let header_row = elements
+        .iter()
+        .find(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("th"))
+        .expect("markdown table header row");
+    assert_eq!(
+        header_row.fill,
+        t.color("surface-secondary"),
+        "BA62: markdown table header row must keep surface-secondary fill"
+    );
+    assert_eq!(
+        header_row.radius, 0.0,
+        "BA94: markdown table header row must keep square corners (0.0)"
+    );
     let has_col_rule = elements
         .iter()
         .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("rule"));
     let has_row_rule = elements
         .iter()
         .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("s0"));
+    let has_end_rule = elements
+        .iter()
+        .any(|el| el.path.starts_with(&table_prefix) && el.key.as_deref() == Some("s-end"));
     assert!(
-        has_col_rule && has_row_rule,
-        "BA62: markdown table must draw both horizontal row rules and vertical column rules"
+        has_col_rule && has_row_rule && has_end_rule,
+        "BA62: markdown table must draw horizontal row rules, bottom rule, and vertical column rules"
     );
 }

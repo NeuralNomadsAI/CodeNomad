@@ -80,6 +80,13 @@ pub(super) struct ToolbarStaging {
     pub request_update: Option<StagedAction>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SelectedTask {
+    pub mission_id: String,
+    pub task_id: String,
+    pub task_key: String,
+}
+
 pub(crate) struct Panel {
     pub(super) backend: Backend,
     pub(super) reads: Reads,
@@ -101,6 +108,9 @@ pub(crate) struct Panel {
     pub(super) cleanups: Vec<Cleanup>,
     pub(super) filter: TextEdit,
     pub(crate) selected: Option<String>,
+    pub(super) selected_task: Option<SelectedTask>,
+    selected_task_lookup_failed: Option<(String, String)>,
+    navigation_epoch: u64,
     pub(super) detail: Detail,
     pub(super) control_fields: super::control_fields::Fields,
     pub(super) observation: Observation,
@@ -108,7 +118,6 @@ pub(crate) struct Panel {
     pub(super) calendars: super::calendars::Calendars,
     pub(super) one_time: super::one_time::OneTimeController,
     pub(super) expanded_missions: HashSet<String>,
-    pub(super) expanded_tasks: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
     seen_initialized: bool,
     row_activity_out: Sender<(String, u64, u64, Result<RowActivity>)>,
@@ -153,6 +162,9 @@ impl Panel {
             cleanups: vec![],
             filter: TextEdit::new(""),
             selected: None,
+            selected_task: None,
+            selected_task_lookup_failed: None,
+            navigation_epoch: 0,
             detail: Detail::default(),
             control_fields: Default::default(),
             observation: Observation::default(),
@@ -160,7 +172,6 @@ impl Panel {
             calendars: super::calendars::Calendars::default(),
             one_time: super::one_time::OneTimeController::default(),
             expanded_missions: HashSet::new(),
-            expanded_tasks: HashSet::new(),
             seen_completed: HashSet::new(),
             seen_initialized: false,
             row_activity_out,
@@ -183,14 +194,59 @@ impl Panel {
         self.backend.base == backend.base && self.backend.workspace == backend.workspace
     }
 
+    pub(crate) fn navigation_epoch(&self) -> (u64, u64) {
+        (self.navigation_epoch, self.reader.navigation_epoch())
+    }
+
+    /// Re-verifies that `session_id` is still the exact destination of the active task or mission
+    /// before completing an asynchronous Open conversation switch.
+    pub(crate) fn matches_active_conversation_target(&self, session_id: &str) -> bool {
+        let active_task = match self.reader.target() {
+            Some(super::reader::ReaderTarget::Task {
+                mission_id,
+                task_id,
+                task_key,
+            }) => Some((mission_id.as_str(), task_id.as_str(), task_key.as_str())),
+            _ => self.selected_task.as_ref().map(|st| {
+                (
+                    st.mission_id.as_str(),
+                    st.task_id.as_str(),
+                    st.task_key.as_str(),
+                )
+            }),
+        };
+        if let Some((mission_id, task_id, task_key)) = active_task {
+            let Some(snap) = self
+                .detail
+                .snapshot
+                .as_ref()
+                .filter(|s| s.header.root.id == mission_id)
+            else {
+                return false;
+            };
+            let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key) else {
+                return false;
+            };
+            let actors = self.observation.current_actors();
+            return super::task_rows::task_conversation_with_actors(
+                snap.header.root.coordinator_session_id(),
+                &actors,
+                task,
+            )
+            .as_deref()
+                == Some(session_id);
+        }
+        self.owns_conversation_target(session_id)
+    }
+
     fn mark_panel_flights(&self, include_detail: bool, include_control: bool, include_probe: bool) {
         if include_detail {
             self.detail.mark_cancel();
+            self.observation.mark_cancel();
         }
         if include_control {
             self.control_fields.mark_cancel();
         }
-        self.observation.mark_cancel();
         for (_, cancel) in self.row_activity_flights.values() {
             cancel.mark_aborted();
         }
@@ -287,6 +343,7 @@ impl Panel {
     }
 
     pub(crate) fn close_reader(&mut self) -> Option<String> {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         let back = self.reader.take_return_focus();
         self.reader.close();
         self.detail.cancel_lookup();
@@ -294,6 +351,7 @@ impl Panel {
         if !self.visible {
             self.refresh_due = None;
             self.detail.cancel();
+            self.observation.cancel();
         }
         back
     }
@@ -304,6 +362,7 @@ impl Panel {
         self.show(false);
         self.refresh_due = None;
         self.detail.cancel();
+        self.observation.cancel();
         self.reader.suspend();
         self.calendars.cancel();
         self.one_time.cancel_reads();
@@ -348,6 +407,7 @@ impl Panel {
     }
 
     pub(super) fn toggle_overview(&mut self, id: &str) -> bool {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_overview_open(id) {
             self.reader.close();
             self.detail.cancel_lookup();
@@ -363,6 +423,7 @@ impl Panel {
     }
 
     pub(super) fn toggle_task(&mut self, mission_id: &str, task_id: &str, task_key: &str) -> bool {
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         if self.reader.is_task_open(mission_id, task_id) {
             self.reader.close();
             self.detail.cancel_lookup();
@@ -371,6 +432,12 @@ impl Panel {
             if self.selected.as_deref() != Some(mission_id) {
                 self.select(mission_id);
             }
+            self.selected_task_lookup_failed = None;
+            self.selected_task = Some(SelectedTask {
+                mission_id: mission_id.to_owned(),
+                task_id: task_id.to_owned(),
+                task_key: task_key.to_owned(),
+            });
             self.reader.open_task(
                 mission_id.to_owned(),
                 task_id.to_owned(),
@@ -387,6 +454,7 @@ impl Panel {
         }
         self.visible = show;
         if show {
+            self.selected_task_lookup_failed = None;
             self.refresh();
             self.one_time.resume_reads(
                 &self.backend,
@@ -396,13 +464,14 @@ impl Panel {
             );
         } else {
             self.overflow_menu_open = false;
-            self.mark_panel_flights(!self.reader.is_open(), true, false);
-            if !self.reader.is_open() {
+            let keep_reader = self.reader.is_open();
+            self.mark_panel_flights(!keep_reader, true, false);
+            if !keep_reader {
                 self.refresh_due = None;
                 self.detail.cancel();
+                self.observation.cancel();
             }
             self.control_fields.cancel();
-            self.observation.cancel();
             self.cancel_row_activities();
             self.calendars.cancel();
             self.one_time.cancel_reads();
@@ -416,6 +485,7 @@ impl Panel {
     }
 
     pub(super) fn refresh(&mut self) {
+        self.selected_task_lookup_failed = None;
         if self.visible {
             self.detail.refresh();
             self.observation.refresh();
@@ -435,6 +505,7 @@ impl Panel {
             }
         } else if self.reader.is_open() {
             self.detail.refresh();
+            self.observation.refresh();
         }
     }
 
@@ -629,12 +700,11 @@ impl Panel {
                 || self.reader.target().and_then(|t| t.mission_id()) == Some(id)
             {
                 self.detail.observe(id, revision);
-            }
-            if self.selected.as_deref() == Some(id) {
                 self.observation.observe(revision);
             }
         } else {
             // A reconnect retires publication authority while keeping the display.
+            self.selected_task_lookup_failed = None;
             self.mark_panel_flights(true, false, false);
             self.detail.cancel();
             self.observation.cancel();
@@ -684,6 +754,11 @@ impl Panel {
                 self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
                 self.row_activity_due.get_or_insert(now + 1.5);
             }
+            (self.wake)();
+        } else if self.reader.is_open()
+            && self.reader.target().and_then(|t| t.mission_id()).is_some()
+        {
+            self.observation.invalidate(now);
             (self.wake)();
         }
     }
@@ -891,6 +966,7 @@ impl Panel {
         if self.reader_suspended && self.reader.is_open() {
             self.reader_suspended = false;
             self.detail.refresh();
+            self.observation.refresh();
         }
         if self.visible
             && let (Some(project), Some(id)) = (&self.project, &self.selected)
@@ -951,14 +1027,27 @@ impl Panel {
                 .find(|row| row.id == target_id)
                 .map(|row| row.revision);
             let floor = self.detail.revision_floor(&target_id, revision);
+            changed |= self.observation.settle(floor, self.now, &self.wake);
             changed |= self.detail.poll(
                 &self.backend,
                 &project,
                 &target_id,
-                floor,
+                floor.max(self.observation.revision()),
                 &self.reads,
                 &self.wake,
             );
+            if let Some(snapshot) = &self.detail.snapshot
+                && snapshot.header.root.id == target_id
+            {
+                changed |= self.observation.poll(
+                    &self.backend,
+                    &project,
+                    &target_id,
+                    snapshot.header.root.revision,
+                    &self.reads,
+                    &self.wake,
+                );
+            }
         } else if self.selected.is_none() {
             self.detail.clear();
             self.observation = Observation::default();
@@ -986,6 +1075,11 @@ impl Panel {
                 })
         {
             if let Some((tid, key)) = found {
+                self.selected_task = Some(SelectedTask {
+                    mission_id: mid.clone(),
+                    task_id: tid.clone(),
+                    task_key: key.clone(),
+                });
                 self.reader.resolve_lookup(mid, tid, key);
                 changed = true;
             } else if self.detail.take_lookup_failed("", &tkey) {
@@ -999,6 +1093,7 @@ impl Panel {
                 started_lookup = true;
             }
         }
+        let mut lookup_failed_for: Option<(String, String)> = None;
         if let Some(super::reader::ReaderTarget::Task {
             mission_id,
             task_id,
@@ -1020,8 +1115,11 @@ impl Panel {
         {
             if let Some((id, key)) = found {
                 self.reader.bind_task_identity(&mission_id, &id, &key);
-                self.reader.clear_lookup_error();
+                if self.reader.lookup_failed() == Some(key.as_str()) {
+                    self.reader.clear_lookup_error();
+                }
             } else if self.detail.take_lookup_failed(&task_id, &task_key) {
+                lookup_failed_for = Some((task_id.clone(), task_key.clone()));
                 self.reader.fail_lookup_error(task_key);
                 changed = true;
             } else if !self.detail.busy()
@@ -1034,6 +1132,62 @@ impl Panel {
                     (!task_key.is_empty()).then_some(task_key.as_str()),
                 );
                 started_lookup = true;
+            }
+        }
+        if let Some(st) = self.selected_task.clone() {
+            if self.selected.as_deref() != Some(st.mission_id.as_str()) {
+                self.selected_task = None;
+                self.selected_task_lookup_failed = None;
+                changed = true;
+            } else if let Some(snap) = self
+                .detail
+                .snapshot
+                .as_ref()
+                .filter(|s| s.header.root.id == st.mission_id)
+            {
+                if let Some(task) = snap.tasks.find_by_id_or_key(&st.task_id, &st.task_key) {
+                    self.selected_task_lookup_failed = None;
+                    if st.task_id != task.id || st.task_key != task.key {
+                        self.selected_task = Some(SelectedTask {
+                            mission_id: st.mission_id,
+                            task_id: task.id.clone(),
+                            task_key: task.key.clone(),
+                        });
+                        changed = true;
+                    }
+                } else {
+                    let has_more = snap.tasks.len() < snap.header.tasks.page.total;
+                    let reader_consumed_failure =
+                        lookup_failed_for.as_ref().is_some_and(|(fid, fkey)| {
+                            (!fid.is_empty() && fid == &st.task_id)
+                                || (!fkey.is_empty() && fkey == &st.task_key)
+                        }) || self
+                            .reader
+                            .lookup_failed()
+                            .is_some_and(|fkey| fkey == st.task_key);
+                    let lookup_failed = reader_consumed_failure
+                        || self.detail.take_lookup_failed(&st.task_id, &st.task_key);
+                    let failed_key = (st.task_id.clone(), st.task_key.clone());
+                    if lookup_failed {
+                        if self.selected_task_lookup_failed.as_ref() != Some(&failed_key) {
+                            self.selected_task_lookup_failed = Some(failed_key);
+                            changed = true;
+                        }
+                    } else if !has_more || self.detail.lookup_settled(&st.task_id, &st.task_key) {
+                        self.selected_task = None;
+                        self.selected_task_lookup_failed = None;
+                        changed = true;
+                    } else if (self.visible || self.reader.is_open())
+                        && !self.detail.busy()
+                        && self.selected_task_lookup_failed.as_ref() != Some(&failed_key)
+                    {
+                        self.detail.lookup_task(
+                            (!st.task_id.is_empty()).then_some(st.task_id.as_str()),
+                            (!st.task_key.is_empty()).then_some(st.task_key.as_str()),
+                        );
+                        started_lookup = true;
+                    }
+                }
             }
         }
         if started_lookup
@@ -1099,6 +1253,7 @@ impl Panel {
                 self.row_activities.remove(&id);
                 if self.selected.as_deref() == Some(id.as_str()) {
                     self.selected = None;
+                    self.selected_task = None;
                     self.detail.clear();
                     self.observation = Observation::default();
                     self.reader.follow_selection(None);
@@ -1183,6 +1338,7 @@ impl Panel {
                         .is_some_and(|id| !self.summaries.iter().any(|row| &row.id == id))
                     {
                         self.selected = None;
+                        self.selected_task = None;
                         self.reader.follow_selection(None);
                     }
                     self.expanded_missions
@@ -1216,14 +1372,19 @@ impl Panel {
     }
 
     pub(super) fn select(&mut self, id: &str) {
-        if self.selected.as_deref() != Some(id) && self.summaries.iter().any(|row| row.id == id) {
-            self.overflow_menu_open = false;
+        if !self.summaries.iter().any(|row| row.id == id) {
+            return;
+        }
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        self.selected_task = None;
+        self.selected_task_lookup_failed = None;
+        self.overflow_menu_open = false;
+        if self.selected.as_deref() != Some(id) {
             self.calendars.editor = None;
             self.control_fields.cancel();
             self.cancel_row_activities();
             self.detail.clear();
             self.observation = Observation::default();
-            self.expanded_tasks.clear();
             self.selected = Some(id.into());
             if self
                 .summaries
@@ -1236,6 +1397,41 @@ impl Panel {
             if self.visible {
                 self.row_activity_due = Some(self.now + 0.5);
             }
+        } else {
+            self.detail.cancel_lookup();
+            self.reader.follow_mission_selection(id);
+        }
+    }
+
+    /// Single-selection task click (`MissionControl.tsx` `selectTask`): selects the task
+    /// (replacing any mission highlight) and, only while a non-playbook reader is already open,
+    /// follows the open reader to this task. Returns `true` when the open reader followed.
+    pub(super) fn select_task(&mut self, mission_id: &str, task_id: &str, task_key: &str) -> bool {
+        let viewing = self.reader.is_viewing();
+        if self.selected.as_deref() != Some(mission_id) {
+            self.select(mission_id);
+        } else {
+            self.overflow_menu_open = false;
+        }
+        self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
+        self.selected_task_lookup_failed = None;
+        self.detail.cancel_lookup();
+        self.reader.cancel_pending_lookup();
+        self.selected_task = Some(SelectedTask {
+            mission_id: mission_id.to_owned(),
+            task_id: task_id.to_owned(),
+            task_key: task_key.to_owned(),
+        });
+        if viewing {
+            self.reader.open_task(
+                mission_id.to_owned(),
+                task_id.to_owned(),
+                task_key.to_owned(),
+            );
+            (self.wake)();
+            true
+        } else {
+            false
         }
     }
 
@@ -1251,22 +1447,12 @@ impl Panel {
         self.select(id);
     }
 
-    pub(super) fn toggle_task_expanded(&mut self, task_id: &str) {
-        if !self.expanded_tasks.remove(task_id) {
-            self.expanded_tasks.insert(task_id.to_owned());
-        }
-    }
-
     pub(crate) fn has_eye_trigger(&self, key: &str) -> bool {
         if key == "mission-toolbar-overview" {
             self.selected.is_some()
-        } else if key == "mission-detail-playbook" {
-            self.detail.snapshot.is_some()
         } else if key == "mission-editor-playbook" {
             self.one_time.is_open()
-        } else if let Some(mission_id) = key.strip_prefix("mission-row-eye-") {
-            self.shown_rows().any(|row| row.id == mission_id)
-        } else if let Some(task_id) = key.strip_prefix("mission-task-eye-") {
+        } else if let Some(task_id) = key.strip_prefix("mission-task-select-") {
             self.detail
                 .snapshot
                 .as_ref()

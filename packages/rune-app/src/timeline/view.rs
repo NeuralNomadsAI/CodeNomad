@@ -123,6 +123,13 @@ fn ba44_shell_tools_use_terminal_icon_in_timeline() {
             "expected terminal icon for tool {name}"
         );
     }
+    for name in ["question", "opencode_question", "QUESTION"] {
+        assert_eq!(
+            timeline::tool_icon(Some(name)).name,
+            icons::HELP_CIRCLE.name,
+            "expected help-circle icon for tool {name}"
+        );
+    }
     assert_eq!(
         timeline::tool_icon(Some("read")).name,
         icons::LAYOUT_GRID.name
@@ -572,7 +579,7 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
                         || s.phase.reconnecting()
                         || s.phase == Phase::Failed
                         || s.stream_offline;
-                    rune_theme_codenomad::composer::scroll_corner(
+                    timeline::scroll_corner(
                         crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
                         !show_first,
                         first_disabled,

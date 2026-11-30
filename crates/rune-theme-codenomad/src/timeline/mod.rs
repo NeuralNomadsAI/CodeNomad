@@ -12,7 +12,8 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
-/// Select the timeline rail glyph for a tool marker (`BA44`: terminal `>_` for shell tools).
+/// Select the timeline rail glyph for a tool marker (`BA44`: terminal `>_` for shell tools,
+/// circle `?` for `question`).
 pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
     let normalized = tool_name
         .map(str::trim)
@@ -21,6 +22,7 @@ pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
     let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
     match canonical {
         "bash" | "shell" | "terminal" | "command" => &icons::TERMINAL,
+        "question" => &icons::HELP_CIRCLE,
         _ => &icons::LAYOUT_GRID,
     }
 }
@@ -193,6 +195,116 @@ pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
         .min_h(0.0)
         .child(rail_slot(rail).grow(1.0))
         .children(scroll_corner)
+}
+
+/// Compact two-button scroll corner (`⤒` / `⤓`) at the foot of the timeline rail column,
+/// matching Solid `.session-scroll-corner` (`packages/ui/src/styles/messaging/session-timeline-rail.css`):
+/// each button keeps half the 40 px cell, while the first icon aligns to its inline end (`pr(2)`)
+/// and the second aligns to its inline start (`pl(2)`) so the two 9 px arrows sit centered with a 4 px gap (`BA89`).
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_corner<S: 'static>(
+    first_label: &'static str,
+    first_reached: bool,
+    first_disabled: bool,
+    on_first: impl Fn(&mut S, &mut Tx) + 'static,
+    latest_label: &'static str,
+    latest_reached: bool,
+    on_latest: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let kit = &*crate::kit(dark);
+    let width = t.metric("timelineRail", "width").px();
+    let half = width * 0.5;
+    let h = crate::composer::bar_height();
+    let disabled_opacity = t.metric("actionMenuDisabled", "opacity").px();
+    type CornerAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+    let corner_button = |key: &'static str,
+                         label: &'static str,
+                         icon_glyph: &'static Icon,
+                         reached: bool,
+                         disabled: bool,
+                         align_end: bool,
+                         action: CornerAction<S>| {
+        let click = action.clone();
+        let ink = if reached {
+            t.color("text-muted")
+        } else {
+            t.color("accent-primary")
+        };
+        let mut button = rune::row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .help(label)
+            .disabled(disabled)
+            .focusable(!disabled)
+            .w(half)
+            .h(h)
+            .items_center()
+            .fill(rune::Color::TRANSPARENT)
+            .motion(rune::Spring::NONE)
+            .child(
+                rune::icon(icon_glyph, 9.0)
+                    .color(ink)
+                    .motion(rune::Spring::NONE)
+                    .a11y_hidden(),
+            );
+        button = if align_end {
+            button.justify_end().pr(2.0)
+        } else {
+            button.justify_start().pl(2.0)
+        };
+        if reached {
+            button = button.opacity(0.25);
+        } else if disabled {
+            button = button.opacity(disabled_opacity);
+        } else {
+            button = button.hover(t.color("surface-hover-overlay"));
+        }
+        if !disabled {
+            button = button
+                .on_press_tx(move |s, tx| click(s, tx))
+                .on_key(move |s, event, tx| {
+                    let activate = event.key == rune::Key::Enter
+                        || matches!(&event.key, rune::Key::Text(ch) if ch == " ");
+                    if !activate || event.mods != rune::Mods::default() {
+                        return false;
+                    }
+                    if !tx.key_repeat() {
+                        action(s, tx);
+                    }
+                    true
+                });
+        }
+        button.focus_ring(1.0, -1.0, kit.c.border_focus)
+    };
+    rune::row()
+        .key("composer-scroll-corner")
+        .center_y()
+        .w(width)
+        .h(h + 1.0)
+        .pt(1.0)
+        .fill(t.color("surface-chrome"))
+        .border_sides([1.0, 0.0, 0.0, 1.0], t.color("border-divider"))
+        .child(corner_button(
+            "composer-scroll-first",
+            first_label,
+            &crate::composer::icons::SCROLL_TO_FIRST,
+            first_reached,
+            first_disabled,
+            true,
+            Rc::new(on_first),
+        ))
+        .child(corner_button(
+            "composer-scroll-latest",
+            latest_label,
+            &crate::composer::icons::SCROLL_TO_LATEST,
+            latest_reached,
+            false,
+            false,
+            Rc::new(on_latest),
+        ))
 }
 
 /// Horizontal split placing the full-height timeline rail column at the inline end of the session stack.
@@ -399,31 +511,29 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
     let color = t.color(marker.tone);
     let highlight = t.color("selection-neutral-strong-bg");
     let border = metric("borderTopWidth");
-    // BA72: Solid `.message-timeline-segment-search-match` and `-search-active` yellow states.
-    const SEARCH_MATCH_YELLOW: rune::Color = rune::Color {
-        r: 0xfd as f32 / 255.0,
-        g: 0xe0 as f32 / 255.0,
-        b: 0x47 as f32 / 255.0,
-        a: 1.0,
-    };
-    const SEARCH_MATCH_BORDER: rune::Color = rune::Color {
-        r: 0xea as f32 / 255.0,
-        g: 0xb3 as f32 / 255.0,
-        b: 0x08 as f32 / 255.0,
-        a: 1.0,
-    };
-    const SEARCH_ACTIVE_BORDER: rune::Color = rune::Color {
-        r: 0xca as f32 / 255.0,
-        g: 0x8a as f32 / 255.0,
-        b: 0x04 as f32 / 255.0,
-        a: 1.0,
-    };
+    // BA72: Solid `.message-timeline-segment-search-match` and `-search-active` yellow states
+    // (`packages/ui/src/styles/messaging/message-timeline.css:211-226`): active match is vivid
+    // `#facc15` with `#ca8a04` border/halo, other matches are `color-mix(in oklab, #fde047 62%,
+    // var(--surface-secondary))` (distinctly darker/muted yellow in dark mode).
+    fn mix_oklab(base: rune::Color, accent: rune::Color, t: f32) -> rune::Color {
+        let a = base.to_oklab();
+        let b = accent.to_oklab();
+        rune::Color::from_oklab([
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+            a[3] + (b[3] - a[3]) * t,
+        ])
+    }
+    let search_match_yellow = rune::color::hex("#fde047").expect("valid hex");
+    let search_match_border = rune::color::hex("#eab308").expect("valid hex");
+    let search_active_border = rune::color::hex("#ca8a04").expect("valid hex");
+    let active_fill = t.color("transcript-search-active");
     let search_ink = t.color("transcript-search-active-ink");
-    let match_bg = t.color("surface-secondary").mix(SEARCH_MATCH_YELLOW, 0.62);
-    let match_hover_bg = t.color("surface-secondary").mix(SEARCH_MATCH_YELLOW, 0.78);
+    let match_bg = mix_oklab(t.color("surface-secondary"), search_match_yellow, 0.62);
     let (icon_color, icon_opacity, hover_fill) = match marker.search {
-        SearchMark::Active => (search_ink, 1.0, t.color("transcript-search-active")),
-        SearchMark::Match => (search_ink, 1.0, match_hover_bg),
+        SearchMark::Active => (search_ink, 1.0, active_fill),
+        SearchMark::Match => (search_ink, 1.0, match_bg),
         SearchMark::None => (
             color,
             if marker.active {
@@ -460,14 +570,31 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
     }
     match marker.search {
         SearchMark::Active => {
+            // Paint the outer 4px halo first, then the opaque 2px `#ca8a04` ring on top
+            // (Rune paints shadows in insertion order, inverse of CSS `box-shadow` list order).
             button = button
-                .fill(t.color("transcript-search-active"))
-                .border(2.0, SEARCH_ACTIVE_BORDER);
+                .fill(active_fill)
+                .border(border.max(1.0), search_active_border)
+                .box_shadow(rune::Shadow {
+                    spread: 4.0,
+                    color: active_fill.alpha(0.34),
+                    ..rune::Shadow::default()
+                })
+                .box_shadow(rune::Shadow {
+                    spread: 2.0,
+                    color: search_active_border,
+                    ..rune::Shadow::default()
+                });
         }
         SearchMark::Match => {
             button = button
                 .fill(match_bg)
-                .border(border.max(1.0), SEARCH_MATCH_BORDER);
+                .border(border.max(1.0), search_match_border)
+                .box_shadow(rune::Shadow {
+                    spread: 1.0,
+                    color: search_match_border.alpha(0.72),
+                    ..rune::Shadow::default()
+                });
         }
         SearchMark::None if marker.active => {
             button = button.fill(highlight).border(border, color);
@@ -700,31 +827,33 @@ mod tests {
     fn ba72_search_matched_markers_paint_yellow_in_light_and_dark() {
         for dark in [false, true] {
             let mut rt = rune::Runtime::new(
-                (),
-                |_: &(), _| {
-                    let rail = view(
-                        800.0,
-                        "en",
-                        3,
-                        0,
-                        |_: &(), i| Cow::Owned(format!("m-{i}")),
-                        |_: &(), i| Marker {
-                            label: Cow::Owned(format!("Marker {i}")),
-                            current: "Current",
-                            glyph: &icons::USER,
-                            tone: "message-user-border",
-                            active: false,
-                            search: match i {
-                                0 => SearchMark::None,
-                                1 => SearchMark::Match,
-                                _ => SearchMark::Active,
+                dark,
+                |dark: &bool, _| {
+                    layout::with_appearance(*dark, || {
+                        let rail = view(
+                            800.0,
+                            "en",
+                            3,
+                            0,
+                            |_: &bool, i| Cow::Owned(format!("m-{i}")),
+                            |_: &bool, i| Marker {
+                                label: Cow::Owned(format!("Marker {i}")),
+                                current: "Current",
+                                glyph: &icons::USER,
+                                tone: "message-user-border",
+                                active: false,
+                                search: match i {
+                                    0 => SearchMark::None,
+                                    1 => SearchMark::Match,
+                                    _ => SearchMark::Active,
+                                },
                             },
-                        },
-                        |_: &mut (), _, _| {},
-                        |_: &(), _, el| el,
-                    )
-                    .unwrap();
-                    rail_slot(rail)
+                            |_: &mut bool, _, _| {},
+                            |_: &bool, _, el| el,
+                        )
+                        .unwrap();
+                        rail_slot(rail)
+                    })
                 },
                 (800.0, 200.0),
                 rune::Env::new(dark, 1.0),
@@ -748,13 +877,13 @@ mod tests {
             assert_eq!(plain.fill.a, 0.0, "unmatched marker keeps transparent fill");
             for (name, el) in [("match", matched), ("active", active)] {
                 assert!(
-                    el.fill.a > 0.9 && el.fill.r > 0.5 && el.fill.g > 0.45 && el.fill.r > el.fill.b,
+                    el.fill.a > 0.9 && el.fill.r > 0.3 && el.fill.g > 0.2 && el.fill.r > el.fill.b,
                     "BA72: {name} marker must paint yellow fill (dark={dark}): {:?}",
                     el.fill
                 );
                 let bc = el.border_color.expect("yellow search marker border");
                 assert!(
-                    bc.r > 0.6 && bc.g > 0.4 && bc.r > bc.b,
+                    bc.r > 0.5 && bc.g > 0.2 && bc.r > bc.b,
                     "BA72: {name} marker must paint amber/yellow border (dark={dark}): {bc:?}"
                 );
             }
@@ -763,6 +892,170 @@ mod tests {
                 tokens(dark).color("transcript-search-active"),
                 "BA72: active search marker uses exact #facc15 yellow (dark={dark})"
             );
+            if dark {
+                assert!(
+                    active.fill.luminance() > matched.fill.luminance() + 0.15,
+                    "BA72: active search marker must be vivid yellow while non-active matches stay muted in dark mode: active={:?} (L={}) match={:?} (L={})",
+                    active.fill,
+                    active.fill.luminance(),
+                    matched.fill,
+                    matched.fill.luminance()
+                );
+            }
+            // BA72: verify the painted crisp spread rings (`blur == 0` outer shadows render as
+            // `KIND_RECT` rings with `fill[3] == 0`, `border == ring_color`, `params[0] == spread`)
+            // and their exact stacking order: outer 4px translucent halo FIRST, inner 2px opaque
+            // `#ca8a04` ring SECOND on top.
+            let rings_for = |target: [f32; 4]| {
+                let cx = target[0] + target[2] * 0.5;
+                let cy = target[1] + target[3] * 0.5;
+                rt.instances
+                    .iter()
+                    .filter(|inst| {
+                        inst.params[1] == rune::render::KIND_RECT
+                            && inst.fill[3] == 0.0
+                            && inst.border[3] > 0.0
+                            && inst.params[0] > 0.0
+                            && (inst.rect[0] + inst.rect[2] * 0.5 - cx).abs() < 1.0
+                            && (inst.rect[1] + inst.rect[3] * 0.5 - cy).abs() < 1.0
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let to_srgb = |u: f32| {
+                if u <= 0.0031308 {
+                    12.92 * u
+                } else {
+                    1.055 * u.powf(1.0 / 2.4) - 0.055
+                }
+            };
+            let expect_premul = |actual: [f32; 4], color: rune::Color, alpha: f32, desc: &str| {
+                let want = [
+                    to_srgb(color.r) * alpha,
+                    to_srgb(color.g) * alpha,
+                    to_srgb(color.b) * alpha,
+                    alpha,
+                ];
+                for i in 0..4 {
+                    assert!(
+                        (actual[i] - want[i]).abs() < 0.01,
+                        "BA72: {desc} channel {i} mismatch (dark={dark}): actual={actual:?} want={want:?}"
+                    );
+                }
+            };
+            let active_fill_tok = tokens(dark).color("transcript-search-active");
+            let active_border_tok = rune::color::hex("#ca8a04").expect("valid hex");
+            let match_border_tok = rune::color::hex("#eab308").expect("valid hex");
+            let active_rings = rings_for(active.rect);
+            assert_eq!(
+                active_rings.len(),
+                2,
+                "BA72: active search marker must paint 2 concentric rings (dark={dark})"
+            );
+            assert!(
+                (active_rings[0].params[0] - 4.0).abs() < 0.05,
+                "BA72: outer 4px translucent halo must paint first (dark={dark}): {:?}",
+                active_rings[0]
+            );
+            expect_premul(
+                active_rings[0].border,
+                active_fill_tok,
+                0.34,
+                "outer 4px #facc15 @ 34% halo",
+            );
+            assert!(
+                (active_rings[1].params[0] - 2.0).abs() < 0.05,
+                "BA72: inner 2px opaque #ca8a04 ring must paint second on top of halo (dark={dark}): {:?}",
+                active_rings[1]
+            );
+            expect_premul(
+                active_rings[1].border,
+                active_border_tok,
+                1.0,
+                "inner 2px opaque #ca8a04 ring",
+            );
+            let matched_rings = rings_for(matched.rect);
+            assert_eq!(
+                matched_rings.len(),
+                1,
+                "BA72: non-active matched marker must paint 1 ring (dark={dark})"
+            );
+            assert!(
+                (matched_rings[0].params[0] - 1.0).abs() < 0.05,
+                "BA72: non-active matched ring must be 1px (dark={dark}): {:?}",
+                matched_rings[0]
+            );
+            expect_premul(
+                matched_rings[0].border,
+                match_border_tok,
+                0.72,
+                "non-active 1px #eab308 @ 72% ring",
+            );
         }
+    }
+
+    #[test]
+    fn ba89_scroll_corner_arrows_sit_centered_with_4px_gap_and_keep_reached_opacity() {
+        let mut rt = rune::Runtime::new(
+            (),
+            |_: &(), _| {
+                layout::with_appearance(true, || {
+                    rune::row().child(scroll_corner::<()>(
+                        "First",
+                        false,
+                        false,
+                        |_, _| {},
+                        "Latest",
+                        true,
+                        |_, _| {},
+                    ))
+                })
+            },
+            (120.0, 60.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let els = rt.elements();
+        let corner = els
+            .iter()
+            .find(|n| n.key.as_deref() == Some("composer-scroll-corner"))
+            .expect("scroll corner");
+        let first_btn = els
+            .iter()
+            .find(|n| n.key.as_deref() == Some("composer-scroll-first"))
+            .expect("first button");
+        let latest_btn = els
+            .iter()
+            .find(|n| n.key.as_deref() == Some("composer-scroll-latest"))
+            .expect("latest button");
+        let icon_of = |parent: &str| {
+            let prefix = format!("{parent}/");
+            els.iter()
+                .find(|n| {
+                    n.path.starts_with(&prefix)
+                        && (n.rect[2] - 9.0).abs() <= 0.5
+                        && (n.rect[3] - 9.0).abs() <= 0.5
+                })
+                .expect("9px scroll arrow icon")
+        };
+        let first_icon = icon_of(&first_btn.path);
+        let latest_icon = icon_of(&latest_btn.path);
+        let gap = latest_icon.rect[0] - (first_icon.rect[0] + first_icon.rect[2]);
+        assert!(
+            (gap - 4.0).abs() <= 0.5,
+            "BA89: gap between scroll arrows must be 4px, got {gap} (first={:?}, latest={:?})",
+            first_icon.rect,
+            latest_icon.rect
+        );
+        let group_center = (first_icon.rect[0] + latest_icon.rect[0] + latest_icon.rect[2]) * 0.5;
+        let corner_center = corner.rect[0] + corner.rect[2] * 0.5;
+        assert!(
+            (group_center - corner_center).abs() <= 0.5,
+            "BA89: arrow pair must stay centered in scroll corner: group={group_center}, corner={corner_center}"
+        );
+        assert!(
+            (latest_btn.opacity - 0.25).abs() <= 0.01,
+            "BA89: reached end arrow must preserve 0.25 muted opacity, got {}",
+            latest_btn.opacity
+        );
     }
 }

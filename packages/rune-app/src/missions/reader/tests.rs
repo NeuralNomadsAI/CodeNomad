@@ -681,8 +681,8 @@ fn runtime_renders_stale_briefing_navigates_to_task_and_closes() {
             rt.frame(1.0 / 60.0);
         }
         let (x, y) = rt
-            .find("mission-reader-toggle-report-artifact")
-            .expect("artifact disclosure");
+            .find("mission-reader-toggle-task-technical")
+            .expect("technical details disclosure");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..4 {
