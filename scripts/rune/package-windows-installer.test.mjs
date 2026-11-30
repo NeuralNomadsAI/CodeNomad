@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { brotliCompressSync } from "node:zlib"
 import {
   REQUIRED_PLUGIN_FEATURES,
   assertStaticCrtPe,
@@ -249,6 +250,37 @@ test("stages deterministic payload.zip with root layout, POSIX paths and reprodu
         "<!doctype html><title>CodeNomad</title>\n",
       )
     }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("stages a Brotli-only Rune module and refuses a missing or incomplete one", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "cn-pkg-brotli-"))
+  try {
+    const fromDir = await createFakeSource(root)
+    const publicDir = path.join(fromDir, "public")
+    const file = path.join(publicDir, "app_bg.wasm.br")
+    const raw = Buffer.alloc(1024)
+    const compressed = brotliCompressSync(raw)
+    await rm(path.join(publicDir, "app_bg.wasm"))
+    const manifestFile = path.join(publicDir, "bundle-manifest.json")
+    const manifest = JSON.stringify({
+      wasmStorage: "brotli",
+      files: [{ file: "app_bg.wasm", raw: raw.length, brotli: compressed.length }],
+    })
+    await writeFile(manifestFile, manifest)
+    const stage = (dir) => packageWindowsInstaller({ fromDir, stageOnly: true, stageDir: path.join(root, dir) })
+    await assert.rejects(() => stage("missing"), /app_bg\.wasm\.br/)
+    await writeFile(file, compressed.subarray(0, -1))
+    await assert.rejects(() => stage("truncated"), /Invalid Brotli WASM/)
+    await writeFile(file, compressed)
+    await writeFile(manifestFile, manifest + " ".repeat(64 * 1024))
+    await assert.rejects(() => stage("oversized"), /Invalid Brotli WASM/)
+    await writeFile(manifestFile, manifest)
+    await stage("complete")
+    assert.deepEqual(await readFile(path.join(root, "complete", "public", "app_bg.wasm.br")), compressed)
+    await assert.rejects(readFile(path.join(root, "complete", "public", "app_bg.wasm")), { code: "ENOENT" })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

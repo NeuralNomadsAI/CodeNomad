@@ -8,6 +8,7 @@ async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "bro
 async-stream = "0.3"
 axum = "0.8"
 base64 = "0.22"
+brotli-decompressor = "6"
 bytes = "1"
 cap-std = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
