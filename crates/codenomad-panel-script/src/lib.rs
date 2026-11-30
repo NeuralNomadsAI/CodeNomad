@@ -5,8 +5,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use rune_luau::mlua::FromLua;
-use rune_luau::{HostNode, ScriptOptions};
 pub use rune_luau::{Completer, Data, Script, Sources};
+use rune_luau::{HostNode, ScriptOptions};
 use rune_theme_codenomad::{layout, panel_script};
 
 /// One capability of the application, by the name a manifest's `permissions` gives it.
@@ -64,14 +64,54 @@ pub enum Method {
 
 /// Where each method lives in `@codenomad` and the permission that puts it there.
 const METHODS: [(Permission, &str, &str, Method); 8] = [
-    (Permission::SessionImagesRead, "images", "status", Method::ImagesStatus),
-    (Permission::SessionImagesRead, "images", "list", Method::ImagesList),
-    (Permission::ComposerPrefill, "composer", "prefill", Method::ComposerPrefill),
-    (Permission::ImagesConversation, "conversation", "status", Method::ConversationStatus),
-    (Permission::ImagesConversation, "conversation", "open", Method::ConversationOpen),
-    (Permission::ImagesConversation, "conversation", "startNew", Method::ConversationStartNew),
-    (Permission::PanelPreferences, "preferences", "get", Method::PreferencesGet),
-    (Permission::PanelPreferences, "preferences", "set", Method::PreferencesSet),
+    (
+        Permission::SessionImagesRead,
+        "images",
+        "status",
+        Method::ImagesStatus,
+    ),
+    (
+        Permission::SessionImagesRead,
+        "images",
+        "list",
+        Method::ImagesList,
+    ),
+    (
+        Permission::ComposerPrefill,
+        "composer",
+        "prefill",
+        Method::ComposerPrefill,
+    ),
+    (
+        Permission::ImagesConversation,
+        "conversation",
+        "status",
+        Method::ConversationStatus,
+    ),
+    (
+        Permission::ImagesConversation,
+        "conversation",
+        "open",
+        Method::ConversationOpen,
+    ),
+    (
+        Permission::ImagesConversation,
+        "conversation",
+        "startNew",
+        Method::ConversationStartNew,
+    ),
+    (
+        Permission::PanelPreferences,
+        "preferences",
+        "get",
+        Method::PreferencesGet,
+    ),
+    (
+        Permission::PanelPreferences,
+        "preferences",
+        "set",
+        Method::PreferencesSet,
+    ),
 ];
 
 /// What every panel reads: `codenomad.context()`.
@@ -85,15 +125,26 @@ pub struct Context {
 impl Context {
     fn data(&self) -> Data {
         map([
-            ("sessionId", self.session_id.clone().map_or(Data::Nil, Data::String)),
+            (
+                "sessionId",
+                self.session_id.clone().map_or(Data::Nil, Data::String),
+            ),
             ("locale", Data::String(self.locale.clone())),
-            ("appearance", Data::from(if self.dark { "dark" } else { "light" })),
+            (
+                "appearance",
+                Data::from(if self.dark { "dark" } else { "light" }),
+            ),
         ])
     }
 }
 
 fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
-    Data::Map(fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
+    Data::Map(
+        fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
 }
 
 /// The application's side of the permissions. A call reaches it only from a panel whose
@@ -132,32 +183,53 @@ impl Panel {
         let context = Rc::new(RefCell::new(context));
         let (read, held) = (context.clone(), permissions.to_vec());
         let format = services.clone();
-        let mut options = ScriptOptions::new().palette(Rc::new(panel_script::color)).node(
-            HostNode::new("button", |args| {
-                let label = args.content().or(args.string("label")).unwrap_or_default().to_owned();
-                let press = args.press_later("onPress");
-                Ok(layout::button_tx::<S>(&label, args.flag("disabled"), move |s, tx| {
-                    if let Some(press) = &press {
-                        press.run(s, tx, Vec::new());
-                    }
-                }))
-            })
-            .props(|name| matches!(name, "label" | "onPress")),
-        );
+        let mut options = ScriptOptions::new()
+            .palette(Rc::new(panel_script::color))
+            .node(
+                HostNode::new("button", |args| {
+                    let label = args
+                        .content()
+                        .or(args.string("label"))
+                        .unwrap_or_default()
+                        .to_owned();
+                    let press = args.press_later("onPress");
+                    Ok(layout::button_tx::<S>(
+                        &label,
+                        args.flag("disabled"),
+                        move |s, tx| {
+                            if let Some(press) = &press {
+                                press.run(s, tx, Vec::new());
+                            }
+                        },
+                    ))
+                })
+                .props(|name| matches!(name, "label" | "onPress")),
+            );
         options = options.node(
             HostNode::new("choice", |args| {
                 let listed = match args.data("options") {
-                    Some(Data::List(items)) => items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect(),
+                    Some(Data::List(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_owned))
+                        .collect(),
                     _ => Vec::new(),
                 };
                 let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
-                let selected = args.number("selected").filter(|n| *n >= 1.0).map(|n| n as usize - 1);
+                let selected = args
+                    .number("selected")
+                    .filter(|n| *n >= 1.0)
+                    .map(|n| n as usize - 1);
                 let press = args.press_later("onChange");
-                Ok(panel_script::choice::<S>(args.string("label").unwrap_or_default(), &listed, selected, move |s, index, tx| {
-                    if let Some(press) = &press {
-                        press.run(s, tx, vec![("index", Data::Integer(index as i64 + 1))]);
-                    }
-                }))
+                Ok(panel_script::choice::<S>(
+                    args.string("label").unwrap_or_default(),
+                    &listed,
+                    selected,
+                    move |s, index, tx| {
+                        if let Some(press) = &press {
+                            press.run(s, tx, vec![("index", Data::Integer(index as i64 + 1))]);
+                        }
+                    },
+                ))
             })
             .props(|name| matches!(name, "label" | "options" | "selected" | "onChange")),
         );
@@ -167,7 +239,9 @@ impl Panel {
                 HostNode::new("image", move |args| {
                     let target = args.data("target").unwrap_or_default();
                     let image = lend.image(&target, args.flag("thumbnail"));
-                    let Some((image, [width, height])) = image.and_then(|image| image.size().map(|size| (image, size))) else {
+                    let Some((image, [width, height])) =
+                        image.and_then(|image| image.size().map(|size| (image, size)))
+                    else {
                         return Ok(rune::col().children(std::mem::take(&mut args.children)));
                     };
                     let picture = rune::el()
@@ -181,30 +255,40 @@ impl Panel {
                         None => picture.w_full().aspect_ratio(ratio),
                     })
                 })
-                .props(|name| matches!(name, "target" | "thumbnail" | "label" | "size" | "contain")),
+                .props(|name| {
+                    matches!(name, "target" | "thumbnail" | "label" | "size" | "contain")
+                }),
             );
         }
         let options = options.setup(move |host| {
             let lua = host.lua();
             let module = lua.create_table()?;
             let read = read.clone();
-            module.set("context", lua.create_function(move |_, ()| Ok(read.borrow().data()))?)?;
+            module.set(
+                "context",
+                lua.create_function(move |_, ()| Ok(read.borrow().data()))?,
+            )?;
             module.set("contextChanged", host.signal(CONTEXT_CHANGED)?)?;
             let format = format.clone();
-            let format_time = lua.create_function(move |_, (time, style): (f64, Option<String>)| {
-                Ok(format.format_time(time as i64, style.as_deref().unwrap_or("medium")))
-            })?;
+            let format_time =
+                lua.create_function(move |_, (time, style): (f64, Option<String>)| {
+                    Ok(format.format_time(time as i64, style.as_deref().unwrap_or("medium")))
+                })?;
             module.set("formatTime", format_time)?;
             for (permission, table, function, method) in METHODS {
                 if !held.contains(&permission) {
                     continue;
                 }
                 let lend = services.clone();
-                let call = host.async_function(&format!("{table}.{function}"), move |lua, args, done| {
-                    let input = args.into_iter().next().map_or(Ok(Data::Nil), |value| Data::from_lua(value, lua))?;
-                    lend.call(method, input, done);
-                    Ok(())
-                })?;
+                let call =
+                    host.async_function(&format!("{table}.{function}"), move |lua, args, done| {
+                        let input = args
+                            .into_iter()
+                            .next()
+                            .map_or(Ok(Data::Nil), |value| Data::from_lua(value, lua))?;
+                        lend.call(method, input, done);
+                        Ok(())
+                    })?;
                 let group = match module.get(table)? {
                     Some(group) => group,
                     None => {
@@ -221,7 +305,10 @@ impl Panel {
             }
             host.register_module("@codenomad", module)
         });
-        Panel { script: Script::with_options(name, sources, options), context }
+        Panel {
+            script: Script::with_options(name, sources, options),
+            context,
+        }
     }
 
     /// The script: its view, poll, waker, error and log.
@@ -241,7 +328,13 @@ impl Panel {
 
     /// Tells the panel what to read again: the gallery from its first page, the status, or both.
     pub fn images_changed(&self, gallery: bool, status: bool) {
-        self.script.fire(IMAGES_CHANGED, [map([("gallery", gallery.into()), ("status", status.into())])]);
+        self.script.fire(
+            IMAGES_CHANGED,
+            [map([
+                ("gallery", gallery.into()),
+                ("status", status.into()),
+            ])],
+        );
     }
 }
 
@@ -298,48 +391,109 @@ mod tests {
     "#;
 
     fn panel(permissions: &[Permission], lent: Rc<Lent>) -> Runtime<Panel> {
-        let context = Context { session_id: Some("s1".into()), locale: "fr".into(), dark: true };
-        let panel = Panel::new::<Panel>("probe", Sources::single(SOURCE), permissions, context, lent);
-        assert!(panel.script().error().is_none(), "{:?}", panel.script().error());
-        let mut rt = Runtime::new(panel, |_: &Panel, _: &mut Cx<Panel>| rune::el(), (100.0, 100.0), Env::new(true, 1.0));
+        let context = Context {
+            session_id: Some("s1".into()),
+            locale: "fr".into(),
+            dark: true,
+        };
+        let panel =
+            Panel::new::<Panel>("probe", Sources::single(SOURCE), permissions, context, lent);
+        assert!(
+            panel.script().error().is_none(),
+            "{:?}",
+            panel.script().error()
+        );
+        let mut rt = Runtime::new(
+            panel,
+            |_: &Panel, _: &mut Cx<Panel>| rune::el(),
+            (100.0, 100.0),
+            Env::new(true, 1.0),
+        );
         rt.poll = Some(|panel, now, tx| panel.script().poll(now, tx));
         rt.frame(0.0);
         rt
     }
 
     fn text(rt: &Runtime<Panel>, export: &str) -> String {
-        rt.state.script().query(export, []).unwrap().as_str().unwrap_or_default().to_owned()
+        rt.state
+            .script()
+            .query(export, [])
+            .unwrap()
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
     }
 
     #[test]
     fn a_script_has_no_way_to_files_processes_or_the_environment() {
-        assert_eq!(text(&panel(&[Permission::SessionContext], Rc::default()), "reach"), "");
+        assert_eq!(
+            text(
+                &panel(&[Permission::SessionContext], Rc::default()),
+                "reach"
+            ),
+            ""
+        );
     }
 
     #[test]
     fn a_panel_holds_only_the_services_its_permissions_name() {
-        assert_eq!(text(&panel(&[Permission::SessionContext], Rc::default()), "tables"), "");
-        let design = [Permission::SessionContext, Permission::SessionImagesRead, Permission::PanelPreferences];
-        assert_eq!(text(&panel(&design, Rc::default()), "tables"), "images preferences");
-        assert_eq!(text(&panel(&Permission::ALL, Rc::default()), "tables"), "composer conversation images preferences");
+        assert_eq!(
+            text(
+                &panel(&[Permission::SessionContext], Rc::default()),
+                "tables"
+            ),
+            ""
+        );
+        let design = [
+            Permission::SessionContext,
+            Permission::SessionImagesRead,
+            Permission::PanelPreferences,
+        ];
+        assert_eq!(
+            text(&panel(&design, Rc::default()), "tables"),
+            "images preferences"
+        );
+        assert_eq!(
+            text(&panel(&Permission::ALL, Rc::default()), "tables"),
+            "composer conversation images preferences"
+        );
     }
 
     #[test]
     fn a_permitted_call_reaches_the_application_and_answers_the_script() {
         let lent = Rc::new(Lent::default());
-        let mut rt = panel(&[Permission::SessionContext, Permission::SessionImagesRead], lent.clone());
+        let mut rt = panel(
+            &[Permission::SessionContext, Permission::SessionImagesRead],
+            lent.clone(),
+        );
         rt.state.script().call("load", []).unwrap();
         rt.frame(0.1);
         assert_eq!(*lent.0.borrow(), [(Method::ImagesList, Data::from("c1"))]);
-        assert_eq!(rt.state.script().query("page", []).unwrap().get("cursor").as_str(), Some("next"));
+        assert_eq!(
+            rt.state
+                .script()
+                .query("page", [])
+                .unwrap()
+                .get("cursor")
+                .as_str(),
+            Some("next")
+        );
     }
 
     #[test]
     fn a_panel_follows_the_displayed_session() {
         let mut rt = panel(&[Permission::SessionContext], Rc::default());
         assert_eq!(text(&rt, "session"), "s1");
-        rt.state.set_context(Context { session_id: None, locale: "fr".into(), dark: true });
-        rt.state.set_context(Context { session_id: None, locale: "fr".into(), dark: true });
+        rt.state.set_context(Context {
+            session_id: None,
+            locale: "fr".into(),
+            dark: true,
+        });
+        rt.state.set_context(Context {
+            session_id: None,
+            locale: "fr".into(),
+            dark: true,
+        });
         rt.frame(0.1);
         assert_eq!(rt.state.script().query("session", []).unwrap(), Data::Nil);
         assert_eq!(text(&rt, "seen"), "none");

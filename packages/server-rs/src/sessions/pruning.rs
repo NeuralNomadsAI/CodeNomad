@@ -605,6 +605,48 @@ async fn call_pruning_rpc(
     if ok { body } else { Err(()) }
 }
 
+/// One fixed method of the bundled pruning plugin for a panel script: at the directory of a
+/// session this workspace owns when `session_id` names one, else at the workspace's own.
+pub(crate) async fn panel_method(
+    app: &App,
+    workspace: &Workspace,
+    endpoint: &Arc<Endpoint>,
+    session_id: Option<&str>,
+    method: &str,
+    input: &Value,
+    limit: usize,
+    timeout: Duration,
+) -> Result<Value, ()> {
+    let directory = match session_id {
+        Some(id) => {
+            let session = fetch_session(app, endpoint, id, timeout).await?;
+            let directory = read_session_directory(&session, Action::Preview).map_err(|_| ())?;
+            prove_ownership(app, workspace, endpoint, &directory).await?.ok_or(())?;
+            directory
+        }
+        None => workspace.location["directory"]
+            .as_str()
+            .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned),
+    };
+    let url = endpoint.url.join(&format!("/api/rpc/codenomad.session-pruning/{method}")).map_err(|_| ())?;
+    let response = app
+        .native
+        .client
+        .post(url)
+        .basic_auth("opencode", Some(&endpoint.password))
+        .query(&[("location[directory]", directory.as_str())])
+        .json(&json!({ "input": input }))
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| ())?;
+    if response.status() != Status::OK {
+        return Err(());
+    }
+    let body: Value = serde_json::from_slice(&opencode::read_bytes(response, limit).await?).map_err(|_| ())?;
+    body.get("output").cloned().ok_or(())
+}
+
 #[cfg(test)]
 #[path = "pruning_tests.rs"]
 mod tests;

@@ -9,7 +9,9 @@
 
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
-use codenomad_panel_script::{Completer, Context, Data, Method, Panel, Permission, Services, Sources};
+use codenomad_panel_script::{
+    Completer, Context, Data, Method, Panel, Permission, Services, Sources,
+};
 use rune::{AppSpec, Cx, El, ImageCache, Tx, Waker, col};
 use serde_json::Value;
 
@@ -31,10 +33,18 @@ fn data(value: &Value) -> Data {
     match value {
         Value::Null => Data::Nil,
         Value::Bool(flag) => Data::Bool(*flag),
-        Value::Number(number) => number.as_i64().map_or_else(|| Data::Number(number.as_f64().unwrap_or_default()), Data::Integer),
+        Value::Number(number) => number.as_i64().map_or_else(
+            || Data::Number(number.as_f64().unwrap_or_default()),
+            Data::Integer,
+        ),
         Value::String(text) => Data::String(text.clone()),
         Value::Array(items) => Data::List(items.iter().map(data).collect()),
-        Value::Object(fields) => Data::Map(fields.iter().map(|(key, value)| (key.clone(), data(value))).collect()),
+        Value::Object(fields) => Data::Map(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), data(value)))
+                .collect(),
+        ),
     }
 }
 
@@ -64,8 +74,14 @@ impl Services for StandIn {
         let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
         let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
         let mp = (5 * doy + 2) / 153;
-        let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-        let date = format!("{day:02}/{month:02}/{}", yoe + era * 400 + i64::from(month <= 2));
+        let (day, month) = (
+            doy - (153 * mp + 2) / 5 + 1,
+            if mp < 10 { mp + 3 } else { mp - 9 },
+        );
+        let date = format!(
+            "{day:02}/{month:02}/{}",
+            yoe + era * 400 + i64::from(month <= 2)
+        );
         match style {
             "time" => clock,
             "date" => date,
@@ -86,8 +102,13 @@ impl Services for StandIn {
 }
 
 fn init() -> State {
-    let dir = PathBuf::from(std::env::var_os("PANEL_DIR").expect("PANEL_DIR: the extension's folder"));
-    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let dir =
+        PathBuf::from(std::env::var_os("PANEL_DIR").expect("PANEL_DIR: the extension's folder"));
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    };
     let manifest = read("manifest.json").expect("manifest.json");
     let preview = read("preview.json").unwrap_or_default();
     let permissions: Vec<Permission> = manifest["permissions"]
@@ -98,7 +119,10 @@ fn init() -> State {
         .collect();
     let context = Context {
         session_id: preview["context"]["sessionId"].as_str().map(str::to_owned),
-        locale: preview["context"]["locale"].as_str().unwrap_or("en").to_owned(),
+        locale: preview["context"]["locale"]
+            .as_str()
+            .unwrap_or("en")
+            .to_owned(),
         dark: rune_theme_codenomad::layout::dark(),
     };
     let standin = Rc::new(StandIn {
@@ -110,7 +134,13 @@ fn init() -> State {
         logged: Default::default(),
     });
     let sources = Sources::from_dir(&dir).expect("the extension's .luau files");
-    let panel = Panel::new::<State>(manifest["id"].as_str().unwrap_or("panel"), sources, &permissions, context, standin.clone());
+    let panel = Panel::new::<State>(
+        manifest["id"].as_str().unwrap_or("panel"),
+        sources,
+        &permissions,
+        context,
+        standin.clone(),
+    );
     if let Err(error) = panel.script().watch(&dir) {
         eprintln!("panel-preview: not watching {}: {error}", dir.display());
     }
@@ -121,7 +151,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(error) = s.panel.script().error() {
         eprintln!("panel-preview: {}", error.summary());
     }
-    rune_theme_codenomad::layout::render(cx, |cx| col().w_full().h_full().child(s.panel.script().view(cx)))
+    rune_theme_codenomad::layout::render(cx, |cx| {
+        col().w_full().h_full().child(s.panel.script().view(cx))
+    })
 }
 
 fn setup(s: &mut State, waker: Waker) {
@@ -139,5 +171,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn main() {
-    rune::run(AppSpec { setup: Some(setup), poll: Some(poll), ..AppSpec::new("Panel preview", (420.0, 900.0), init, view) });
+    rune::run(AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        ..AppSpec::new("Panel preview", (420.0, 900.0), init, view)
+    });
 }
