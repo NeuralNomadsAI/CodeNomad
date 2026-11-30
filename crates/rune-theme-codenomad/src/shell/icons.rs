@@ -175,6 +175,24 @@ pub static CHEVRON_DOWN: Icon = Icon {
     view: 24.0,
     body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g>"#,
 };
+// Lucide ChevronUp, matching Solid interruption-dock.tsx collapsed toggle chevron.
+pub static CHEVRON_UP: Icon = Icon {
+    name: "lucide-chevron-up",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></g>"#,
+};
+// Lucide MessageCircleQuestion, matching Solid interruption-dock.tsx question banner icon.
+pub static MESSAGE_CIRCLE_QUESTION: Icon = Icon {
+    name: "lucide-message-circle-question",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></g>"#,
+};
+// Lucide ShieldCheck, matching Solid interruption-dock.tsx permission banner icon.
+pub static SHIELD_CHECK: Icon = Icon {
+    name: "lucide-shield-check",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></g>"#,
+};
 // Lucide GitBranch, matching Solid worktree selector indicator.
 pub static GIT_BRANCH: Icon = Icon {
     name: "lucide-git-branch",

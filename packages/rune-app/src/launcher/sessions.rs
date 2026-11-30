@@ -640,13 +640,7 @@ fn choose_from_inner(
     }
 }
 fn session_switch_allowed(s: &State) -> bool {
-    !s.composer.blocks_navigation()
-        && !crate::workspace::unconfirmed_drafts_full(s)
-        && !s.files.as_ref().is_some_and(|ui| ui.document.pending())
-        && !s.transcript_display.messages.pending()
-        && !s.status_permissions.settling()
-        && crate::workspace::input_ready(s)
-        && !crate::agent::navigation_blocked(s)
+    crate::workspace::input_ready(s) && !crate::workspace::unconfirmed_drafts_full(s)
 }
 
 pub fn can_change_session(s: &State) -> bool {
@@ -747,6 +741,7 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
         let Some(id) = active else {
             return false;
         };
+        crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
         crate::workspace::unselect_session(s, &id);
     } else if !s.draft.text.is_empty()
         || !s.composer.draft.attachments.is_empty()
@@ -754,6 +749,11 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
         || s.command_receipts.has_for_state(s)
     {
         return false;
+    }
+    if let Some(agent) = s.agent.as_ref()
+        && let Some((out_base, out_ws, out_ses)) = s.transcript_display.scope()
+    {
+        s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
     s.notifications.supersede_navigation();
     crate::timeline::search::close(s);
@@ -788,6 +788,7 @@ pub(super) fn retire_session(s: &mut State, id: &str, recover_draft: bool) {
         .map(|p| p.id.clone())
     {
         s.session_snapshots.remove_session(&project_id, id);
+        s.saved_form_drafts.remove_session(&project_id, id);
     }
     clear_conversation_only(s);
     s.files = None;
@@ -867,6 +868,9 @@ fn bind_at(
         s.session_snapshots
             .save(&out_base, &out_ws, &out_ses, &rows, s.can_older, avail);
     }
+    if !same_session {
+        crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
+    }
     let should_adopt = adopt_recovered
         || s.screen
             .launcher_mut()
@@ -894,6 +898,13 @@ fn bind_at(
                 l.project.as_ref(),
             );
         }
+    }
+    if !same_session
+        && !s.screen.is_launcher()
+        && let Some(agent) = s.agent.as_ref()
+        && let Some((out_base, out_ws, out_ses)) = s.transcript_display.scope()
+    {
+        s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
     let draft = crate::workspace::bound_with_adopt(s, &b, should_adopt);
     let timeline_rebind = crate::timeline::rebind_state(s);
@@ -983,4 +994,250 @@ pub fn back(s: &mut State) {
     }
     s.show_launcher();
     list(s, false);
+}
+
+#[cfg(test)]
+mod ba53_tests {
+    use super::*;
+    use crate::agent_api::{Form, FormOwner};
+    use rune::{Env, Runtime};
+    use serde_json::json;
+
+    fn test_backend(workspace: &str, session: &str) -> Backend {
+        Backend {
+            workspace: workspace.into(),
+            session: session.into(),
+            client_id: format!("client-{session}"),
+            ..Backend::unauthenticated("http://127.0.0.1:9/").unwrap()
+        }
+    }
+
+    fn sample_question_form(id: &str) -> Form {
+        Form {
+            tool: None,
+            infer_websearch: false,
+            owner: FormOwner::Session,
+            id: id.into(),
+            title: "Questions".into(),
+            fields: vec![
+                json!({
+                    "key": "color",
+                    "label": "Couleur",
+                    "description": "Quelle couleur ?",
+                    "type": "string",
+                    "required": false,
+                    "custom": true,
+                    "options": [
+                        {"value": "Bleu", "label": "Bleu"},
+                        {"value": "Vert", "label": "Vert"}
+                    ]
+                }),
+                json!({
+                    "key": "fruits",
+                    "label": "Fruits",
+                    "description": "Quels fruits ?",
+                    "type": "multiselect",
+                    "required": false,
+                    "custom": true,
+                    "options": [
+                        {"value": "Pomme", "label": "Pomme"},
+                        {"value": "Poire", "label": "Poire"}
+                    ]
+                }),
+            ],
+        }
+    }
+
+    fn setup_workspace_state() -> (Runtime<State>, Backend, Backend) {
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let mut ui = crate::workspace::Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        crate::workspace::opened(&mut s, &project);
+        let b_a = test_backend(&project.id, "ses-a");
+        let b_b = test_backend(&project.id, "ses-b");
+        if let Some(l) = s.screen.launcher_mut() {
+            l.sessions = vec![
+                Session {
+                    id: "ses-a".into(),
+                    title: "Session A".into(),
+                },
+                Session {
+                    id: "ses-b".into(),
+                    title: "Session B".into(),
+                },
+            ];
+            l.listed_sessions.insert("ses-a".into());
+            l.listed_sessions.insert("ses-b".into());
+        }
+        let mut rt = Runtime::new(s, crate::view, (1200.0, 800.0), Env::new(true, 1.0));
+        rt.update(|s, tx| bind(s, b_a.clone(), "Session A".into(), None, "root", tx));
+        rt.state.phase = Phase::Ready;
+        (rt, b_a, b_b)
+    }
+
+    #[test]
+    fn checked_form_does_not_block_switch_and_roundtrip_restores_and_cleans_up_draft() {
+        let (mut rt, b_a, b_b) = setup_workspace_state();
+        let (handle_a, _jobs_a, _keep_a) = crate::agent::Handle::test_with_jobs();
+        let mut agent_a = crate::agent::Ui::new(handle_a);
+        agent_a.known = true;
+        agent_a.online = true;
+        agent_a.mark_pending_known();
+        agent_a.test_apply_forms(vec![sample_question_form("form-1")]);
+        agent_a
+            .drafts
+            .get_mut(&("form-1".into(), "color".into()))
+            .unwrap()
+            .choose_option("Bleu");
+        agent_a
+            .drafts
+            .get_mut(&("form-1".into(), "fruits".into()))
+            .unwrap()
+            .toggle("Pomme");
+        assert!(agent_a.has_unsaved_form_drafts());
+        assert!(agent_a.navigation_blocked());
+        rt.state.agent = Some(agent_a);
+
+        // BA53: checked form must NOT block session switching or child navigation.
+        assert!(can_change_session(&rt.state));
+        assert!(can_open_child_session(&rt.state));
+
+        // Switch A -> B saves A's form drafts.
+        rt.update(|s, tx| bind(s, b_b.clone(), "Session B".into(), None, "root", tx));
+        assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
+        assert!(can_visit(&rt.state, true));
+
+        // Switch B -> A and simulate Event::Connected restoring saved drafts before apply_forms.
+        rt.update(|s, tx| bind(s, b_a.clone(), "Session A".into(), None, "root", tx));
+        assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-a"));
+        let (handle_a2, _jobs_a2, _keep_a2) = crate::agent::Handle::test_with_jobs();
+        let mut agent_a2 = crate::agent::Ui::new(handle_a2);
+        if let Some((drafts, reasons)) =
+            rt.state
+                .saved_form_drafts
+                .take(&b_a.base, &b_a.workspace, &b_a.session)
+        {
+            agent_a2.restore_saved_drafts(drafts, reasons);
+        }
+        agent_a2.test_apply_forms(vec![sample_question_form("form-1")]);
+        assert_eq!(
+            agent_a2
+                .drafts
+                .get(&("form-1".into(), "color".into()))
+                .and_then(|d| d.choice.as_deref()),
+            Some("Bleu")
+        );
+        assert!(
+            agent_a2
+                .drafts
+                .get(&("form-1".into(), "fruits".into()))
+                .is_some_and(|d| d.selected.contains("Pomme"))
+        );
+
+        // Once the form is answered/cancelled (absent from server snapshot), its draft is cleaned.
+        agent_a2.test_apply_forms(vec![]);
+        assert!(!agent_a2.has_unsaved_form_drafts());
+        rt.state.agent = Some(agent_a2);
+        rt.update(|s, tx| bind(s, b_b.clone(), "Session B".into(), None, "root", tx));
+        assert!(
+            rt.state
+                .saved_form_drafts
+                .take(&b_a.base, &b_a.workspace, &b_a.session)
+                .is_none(),
+            "answered/cancelled form must not persist stale drafts"
+        );
+
+        // Retiring a session purges its saved form drafts too.
+        rt.update(|s, tx| bind(s, b_a.clone(), "Session A".into(), None, "root", tx));
+        let (handle_a3, _jobs_a3, _keep_a3) = crate::agent::Handle::test_with_jobs();
+        let mut agent_a3 = crate::agent::Ui::new(handle_a3);
+        agent_a3.test_apply_forms(vec![sample_question_form("form-2")]);
+        agent_a3
+            .drafts
+            .get_mut(&("form-2".into(), "color".into()))
+            .unwrap()
+            .choose_option("Vert");
+        rt.state.agent = Some(agent_a3);
+        rt.update(|s, tx| bind(s, b_b.clone(), "Session B".into(), None, "root", tx));
+        rt.state
+            .saved_form_drafts
+            .remove_session(&b_a.workspace, &b_a.session);
+        assert!(
+            rt.state
+                .saved_form_drafts
+                .take(&b_a.base, &b_a.workspace, &b_a.session)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn switch_allowed_during_messages_pending_composer_send_and_agent_busy_and_ignores_stale_async()
+    {
+        let (mut rt, b_a, b_b) = setup_workspace_state();
+
+        // 1. messages.pending() must not block session switch and clears on switch.
+        rt.state.transcript_display.messages.test_mark_pending();
+        assert!(rt.state.transcript_display.messages.pending());
+        assert!(can_change_session(&rt.state));
+        assert!(can_open_child_session(&rt.state));
+        rt.state.transcript_display.messages = Default::default();
+
+        // 2. composer.blocks_navigation() (in-flight prompt send) must not block session switch.
+        if let Some(a) = rt.state.agent.as_mut() {
+            a.test_mark_ready();
+        }
+        let (cmd_tx, cmd_rx) = bounded(2);
+        let (old_ev_tx, old_ev_rx) = bounded(4);
+        rt.state.commands = Some(cmd_tx);
+        rt.state.incoming = Some(old_ev_rx);
+        rt.state.draft = TextEdit::new("in-flight prompt");
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        assert!(cmd_rx.try_recv().is_ok());
+        assert!(rt.state.composer.blocks_navigation());
+        assert!(can_change_session(&rt.state));
+
+        // 3. agent::navigation_blocked() (busy model/agent change + stopping) must not block switch.
+        let (handle_old, _jobs_old, _keep_old) = crate::agent::Handle::test_with_jobs();
+        let mut agent_old = crate::agent::Ui::new(handle_old);
+        agent_old.busy = true;
+        agent_old.stopping = true;
+        assert!(agent_old.navigation_blocked());
+        rt.state.agent = Some(agent_old);
+        assert!(crate::agent::navigation_blocked(&rt.state));
+        assert!(can_change_session(&rt.state));
+
+        // Switch immediately to Session B.
+        rt.update(|s, tx| bind(s, b_b.clone(), "Session B".into(), None, "root", tx));
+        assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
+        assert!(!rt.state.transcript_display.messages.pending());
+        assert!(!rt.state.composer.blocks_navigation());
+        assert!(rt.state.agent.is_none());
+
+        // Stale async event pushed onto the departed session's channel must fail/be ignored
+        // and never corrupt Session B.
+        assert!(
+            old_ev_tx
+                .try_send(crate::transport::Event::PromptAcknowledged {
+                    attempted: "stale-msg".into(),
+                    outcome: crate::transport::PromptOutcome::Rejected,
+                })
+                .is_err(),
+            "departed session event channel must be closed on switch"
+        );
+        assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
+        assert!(!rt.state.composer.send_error);
+
+        // Returning to Session A restores the departing in-flight prompt text and its unconfirmed
+        // anti-replay lock so an unacknowledged send is never silently lost.
+        rt.update(|s, tx| bind(s, b_a.clone(), "Session A".into(), None, "root", tx));
+        assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-a"));
+        assert_eq!(rt.state.draft.text, "in-flight prompt");
+        assert!(
+            rt.state.composer.unconfirmed_id().is_some(),
+            "departed in-flight send must retain its unconfirmed anti-replay lock on return"
+        );
+    }
 }

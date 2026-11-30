@@ -120,6 +120,7 @@ fn active_session_state(base: &str) -> State {
         &mut s,
         Worktrees {
             repository: Repository::Git,
+            default_directory: None,
             trees: vec![
                 Worktree {
                     slug: "root".into(),

@@ -286,6 +286,97 @@ pub(crate) fn focused_field_edit(s: &crate::State) -> Option<&rune::TextEdit> {
     None
 }
 
+const MAX_SAVED_DRAFT_SESSIONS: usize = 64;
+
+#[derive(Default)]
+pub(crate) struct SavedDrafts {
+    entries: std::collections::HashMap<(String, String, String), SavedSessionDrafts>,
+    order: std::collections::VecDeque<(String, String, String)>,
+}
+
+struct SavedSessionDrafts {
+    drafts: Drafts,
+    reasons: std::collections::HashMap<String, TextEdit>,
+}
+
+impl SavedDrafts {
+    pub(crate) fn save(&mut self, base: &str, workspace: &str, session: &str, ui: &Ui) {
+        let key = (base.to_owned(), workspace.to_owned(), session.to_owned());
+        if !ui.has_unsaved_form_drafts() {
+            self.remove_key(&key);
+            return;
+        }
+        let mut drafts = if ui.drafts.values().any(agent_forms::Draft::is_dirty) {
+            ui.drafts.clone()
+        } else {
+            Drafts::new()
+        };
+        for draft in drafts.values_mut() {
+            draft.edit.focused = false;
+            draft.custom.focused = false;
+        }
+        let mut reasons: std::collections::HashMap<String, TextEdit> = ui
+            .reasons
+            .iter()
+            .filter(|(_, edit)| !edit.text.is_empty())
+            .map(|(k, edit)| {
+                let mut copy = edit.clone();
+                copy.focused = false;
+                (k.clone(), copy)
+            })
+            .collect();
+        if drafts.is_empty() && reasons.is_empty() {
+            self.remove_key(&key);
+            return;
+        }
+        reasons.shrink_to_fit();
+        self.order.retain(|existing| existing != &key);
+        self.order.push_back(key.clone());
+        self.entries
+            .insert(key, SavedSessionDrafts { drafts, reasons });
+        while self.order.len() > MAX_SAVED_DRAFT_SESSIONS {
+            if let Some(evicted) = self.order.pop_front() {
+                self.entries.remove(&evicted);
+            }
+        }
+    }
+
+    pub(crate) fn take(
+        &mut self,
+        base: &str,
+        workspace: &str,
+        session: &str,
+    ) -> Option<(Drafts, std::collections::HashMap<String, TextEdit>)> {
+        let key = (base.to_owned(), workspace.to_owned(), session.to_owned());
+        self.order.retain(|existing| existing != &key);
+        self.entries
+            .remove(&key)
+            .map(|saved| (saved.drafts, saved.reasons))
+    }
+
+    pub(crate) fn remove_session(&mut self, workspace: &str, session: &str) {
+        self.entries
+            .retain(|(_, ws, ses), _| !(ws == workspace && ses == session));
+        self.order
+            .retain(|(_, ws, ses)| !(ws == workspace && ses == session));
+    }
+
+    pub(crate) fn remove_workspace(&mut self, workspace: &str) {
+        self.entries.retain(|(_, ws, _), _| ws != workspace);
+        self.order.retain(|(_, ws, _)| ws != workspace);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
+
+    fn remove_key(&mut self, key: &(String, String, String)) {
+        self.entries.remove(key);
+        self.order.retain(|existing| existing != key);
+    }
+}
+
 pub struct Handle {
     connection: Option<codenomad_client::http::Http>,
     workspace_id: Option<String>,
@@ -307,6 +398,12 @@ impl Handle {
             jobs_rx,
             Box::new(results_tx),
         )
+    }
+    pub(crate) fn test_with_stop() -> (Self, Receiver<()>) {
+        let (jobs, _) = bounded(1);
+        let (stop, stop_rx) = bounded(2);
+        let (_, results) = bounded(1);
+        (Self::test(jobs, stop, results), stop_rx)
     }
     fn test(jobs: Sender<Job>, stop: Sender<()>, results: Receiver<Result>) -> Self {
         let (permissions, _) = bounded(1);
@@ -377,6 +474,7 @@ pub struct Ui {
     trailing: Option<bool>,
     catalog_trailing: Option<String>,
     pub(crate) panel_mounted: std::cell::Cell<bool>,
+    pub(crate) dock_collapsed: bool,
 }
 
 struct PendingDeferredSubmission {
@@ -733,6 +831,19 @@ impl Ui {
         self.sync_pending_known();
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_apply_forms(&mut self, forms: Vec<Form>) {
+        self.apply_forms(Some(FormsSnapshot::complete(forms)), None);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_mark_ready(&mut self) {
+        self.reading = false;
+        self.known = true;
+        self.online = true;
+        self.mark_pending_known();
+    }
+
     pub fn rebind(&mut self, handle: Handle) {
         self.handle = handle;
         self.models.clear();
@@ -793,6 +904,27 @@ impl Ui {
             || self.stopping
             || self.has_unsaved_form_drafts()
     }
+    pub(crate) fn restore_saved_drafts(
+        &mut self,
+        drafts: Drafts,
+        reasons: std::collections::HashMap<String, TextEdit>,
+    ) {
+        self.drafts = drafts;
+        self.reasons = reasons;
+        if !self.forms.is_empty() {
+            agent_forms::seed(&self.forms, &mut self.drafts);
+        }
+        if !self.permissions.is_empty() {
+            self.reasons
+                .retain(|k, _| self.permissions.iter().any(|p| p.id == *k));
+            for p in &self.permissions {
+                self.reasons
+                    .entry(p.id.clone())
+                    .or_insert_with(|| TextEdit::new(""));
+            }
+        }
+    }
+
     pub(crate) fn has_unsaved_form_drafts(&self) -> bool {
         self.drafts.values().any(agent_forms::Draft::is_dirty)
             || self.reasons.values().any(|d| !d.text.is_empty())
@@ -1024,6 +1156,7 @@ impl Ui {
             trailing: None,
             catalog_trailing: None,
             panel_mounted: std::cell::Cell::new(false),
+            dock_collapsed: false,
         };
         ui.refresh(true);
         ui
@@ -1370,6 +1503,9 @@ impl Ui {
 
     fn reconcile_selected(&mut self) {
         let ids = self.ids();
+        if ids.is_empty() {
+            self.dock_collapsed = false;
+        }
         if !ids.contains(&self.selected) {
             self.selected = ids.first().cloned().unwrap_or_default();
         }

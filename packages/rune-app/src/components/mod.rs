@@ -21,3 +21,11 @@ pub(crate) fn button_tx(
 ) -> El {
     layout::button_tx(label, disabled, press).key(key.to_string())
 }
+pub(crate) fn primary_button(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut State) + 'static,
+) -> El {
+    layout::primary_button(label, disabled, press).key(key.to_string())
+}

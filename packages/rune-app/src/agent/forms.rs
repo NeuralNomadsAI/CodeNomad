@@ -744,6 +744,7 @@ pub struct MultiselectOrderEntry {
     pub count: usize,
 }
 
+#[derive(Clone)]
 pub struct Draft {
     pub edit: TextEdit,
     pub custom: TextEdit,

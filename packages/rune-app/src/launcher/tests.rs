@@ -154,8 +154,8 @@ fn pending_selection_cannot_consume_the_departing_draft() {
     };
     rt.update(|s, _| s.phase = Phase::Streaming);
     assert!(
-        !can_change_session(&rt.state),
-        "unacknowledged in-flight prompt POST must still block session switching"
+        can_change_session(&rt.state),
+        "BA53: unacknowledged in-flight prompt POST must not block session switching"
     );
     if let Some(id) = prompt_id {
         rt.update(|s, _| {
@@ -168,7 +168,7 @@ fn pending_selection_cannot_consume_the_departing_draft() {
     }
     assert!(
         can_change_session(&rt.state),
-        "once the prompt is acknowledged, Phase::Streaming must allow session switching"
+        "once the prompt is acknowledged, Phase::Streaming must keep session switching enabled"
     );
 }
 

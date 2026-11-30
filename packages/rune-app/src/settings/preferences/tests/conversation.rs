@@ -475,6 +475,7 @@ fn an_unmarked_native_command_401_with_a_live_backend_session_has_one_unconfirme
                 attempt: "fixture-attempt".into(),
                 name: "review".into(),
                 text: "fixture".into(),
+                instructions: None,
             })
             .await
             .unwrap();
@@ -580,8 +581,36 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
         runtime.paste("a different draft");
         runtime.frame(0.02);
         assert!(runtime.state.draft.text.is_empty());
+        async fn accept_prompt(listener: &TcpListener) -> Request {
+            let mut saw_voice = false;
+            let mut saw_placement = false;
+            loop {
+                let req = request(listener).await;
+                if req
+                    .first
+                    .contains("/instructions/entries/codenomad.voice-mode ")
+                {
+                    saw_voice = true;
+                    req.reply(200, json!({})).await;
+                    continue;
+                }
+                if req
+                    .first
+                    .contains("/instructions/entries/codenomad.session-placement ")
+                {
+                    saw_placement = true;
+                    req.reply(200, json!({})).await;
+                    continue;
+                }
+                assert!(
+                    saw_voice && saw_placement,
+                    "B1 session instructions must sync before prompt dispatch"
+                );
+                return req;
+            }
+        }
         if let Some(reconnect) = reconnect {
-            let prompt = request(&listener).await;
+            let prompt = accept_prompt(&listener).await;
             assert_eq!(
                 prompt.first,
                 "POST /workspaces/project/instance/api/session/session/prompt HTTP/1.1"
@@ -593,7 +622,7 @@ fn assert_direct_recovery(prompt_reply: Option<u16>) {
             status.reply(200, json!({"authenticated":false})).await;
             reconnect.reply(401, json!({})).await;
         } else {
-            let mut prompt = request(&listener).await;
+            let mut prompt = accept_prompt(&listener).await;
             assert_eq!(
                 prompt.first,
                 "POST /workspaces/project/instance/api/session/session/prompt HTTP/1.1"

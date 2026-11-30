@@ -399,8 +399,11 @@ pub const FORM_FOCUS_ANCHOR: &str = "form-header";
 
 pub fn form_title(title: &str) -> El {
     let t = tokens(layout::dark());
+    let size = t.number("font-size-base").px();
+    let style = rune::TextStyle::new(size, t.number("font-weight-semibold").px())
+        .lh(size * t.number("line-height-tight").px());
     text(title)
-        .text_role(TextRole::Label)
+        .font(style)
         .color(surface_text_color(t, &["text-primary", "text-secondary"]))
         .wrap_anywhere()
 }
@@ -1124,10 +1127,10 @@ pub fn clear_choice_button<S: 'static>(
 
 pub fn field_heading(title: &str, required: bool) -> El {
     let t = tokens(layout::dark());
-    let title_color = surface_text_color(t, &["text-primary", "text-secondary"]);
+    let title_color = surface_text_color(t, &["text-secondary", "text-primary"]);
     if !required {
         return text(title)
-            .text_role(TextRole::Label)
+            .text_role(TextRole::Small)
             .color(title_color)
             .wrap_anywhere();
     }
@@ -1141,17 +1144,25 @@ pub fn field_heading(title: &str, required: bool) -> El {
                 .key("heading-text")
                 .shrink()
                 .min_w(0.0)
-                .text_role(TextRole::Label)
+                .text_role(TextRole::Small)
                 .color(title_color)
                 .wrap_anywhere(),
         )
         .child(
             text("*")
                 .key("required-marker")
-                .text_role(TextRole::Label)
+                .text_role(TextRole::Small)
                 .color(marker_color)
                 .a11y_hidden(),
         )
+}
+
+pub fn question_prompt(prompt: &str) -> El {
+    let t = tokens(layout::dark());
+    text(prompt)
+        .text_role(TextRole::UiSmall)
+        .color(surface_text_color(t, &["text-primary", "text-secondary"]))
+        .wrap_anywhere()
 }
 
 pub fn field_description(description: &str) -> El {
@@ -1160,6 +1171,20 @@ pub fn field_description(description: &str) -> El {
         .text_role(TextRole::Small)
         .color(surface_text_color(t, &["text-secondary", "text-primary"]))
         .wrap_anywhere()
+}
+
+pub fn form_actions_row(cancel: El, submit: El) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .w_full()
+        .justify_end()
+        .center_y()
+        .gap(t.space(Space::Sm).px())
+        .pt(t.space(Space::Sm).px())
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
+        .border_layout()
+        .child(cancel)
+        .child(submit)
 }
 
 pub fn radio_group(

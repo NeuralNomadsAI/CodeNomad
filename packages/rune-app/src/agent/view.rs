@@ -228,181 +228,240 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
         return rune::el();
     }
     let scope = s.input_scope.clone();
+    let collapsed = pending && a.dock_collapsed;
     let mut body = interruption::panel(
         cx,
         false,
         pending,
-        ids.len() > 1,
         a.error,
+        collapsed,
         layout_viewport_height,
     );
-    if a.error {
-        body = body.child(
-            rune_theme_codenomad::layout::action_row()
-                .key("agent-error-row")
-                .separate(Space::Sm)
-                .child(form_controls::field_error(
-                    "agent-error",
-                    t("rune.control_error"),
-                ))
-                .child(button(
-                    "controls-refresh",
-                    t("rune.refresh_controls"),
-                    a.busy,
-                    crate::screen::action(&scope, |s: &mut State| {
-                        if let Some(a) = s.agent.as_mut() {
-                            a.refresh_controls()
-                        }
-                    }),
-                )),
-        );
-    }
-    if !ids.is_empty() {
-        if ids.len() > 1 {
+    let error_row = a.error.then(|| {
+        rune_theme_codenomad::layout::action_row()
+            .key("agent-error-row")
+            .separate(Space::Sm)
+            .child(form_controls::field_error(
+                "agent-error",
+                t("rune.control_error"),
+            ))
+            .child(button(
+                "controls-refresh",
+                t("rune.refresh_controls"),
+                a.busy,
+                crate::screen::action(&scope, |s: &mut State| {
+                    if let Some(a) = s.agent.as_mut() {
+                        a.refresh_controls()
+                    }
+                }),
+            ))
+    });
+    if !pending {
+        if let Some(row) = error_row {
+            body = body.child(row);
+        }
+    } else {
+        let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
+        let selected_form = if selected_permission.is_none() {
+            a.forms.iter().find(|f| f.id == a.selected)
+        } else {
+            None
+        };
+        let (dock_kind, dock_heading, session_title) = if selected_permission.is_some() {
+            (
+                interruption::DockKind::Permission,
+                t("interruption.permission"),
+                (!s.chat_title.trim().is_empty()).then_some(s.chat_title.as_str()),
+            )
+        } else if selected_form
+            .is_some_and(|f| matches!(f.owner, crate::agent_api::FormOwner::Global(_)))
+        {
+            (
+                interruption::DockKind::Question,
+                t("interruption.projectRequest"),
+                None,
+            )
+        } else {
+            (
+                interruption::DockKind::Question,
+                t("interruption.question"),
+                (!s.chat_title.trim().is_empty()).then_some(s.chat_title.as_str()),
+            )
+        };
+        let navigation = (ids.len() > 1).then(|| {
             let i = ids.iter().position(|id| *id == a.selected).unwrap_or(0);
             let prev = ids[i.saturating_sub(1)].clone();
             let next = ids[(i + 1).min(ids.len() - 1)].clone();
-            body = body.child(
-                rune_theme_codenomad::layout::action_row()
-                    .key("pending-navigation")
-                    .separate(Space::Sm)
-                    .child(
-                        git_panel::icon_button(
-                            &shell::icons::BACK,
-                            t("interruption.previous"),
-                            i == 0,
-                            None,
-                            crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
-                                if let Some(a) = &mut s.agent {
-                                    a.select_request(prev.clone());
-                                }
-                            }),
-                        )
-                        .key("pending-prev"),
+            rune_theme_codenomad::layout::action_row()
+                .key("pending-navigation")
+                .separate(Space::Sm)
+                .child(
+                    git_panel::icon_button(
+                        &shell::icons::BACK,
+                        t("interruption.previous"),
+                        i == 0,
+                        None,
+                        crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
+                            if let Some(a) = &mut s.agent {
+                                a.select_request(prev.clone());
+                            }
+                        }),
                     )
-                    .child(
-                        form_controls::field_description(&format!("{} / {}", i + 1, ids.len()))
-                            .role("status")
-                            .key("pending-position"),
-                    )
-                    .child(
-                        git_panel::icon_button(
-                            &shell::icons::FORWARD,
-                            t("interruption.next"),
-                            i + 1 == ids.len(),
-                            None,
-                            crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
-                                if let Some(a) = &mut s.agent {
-                                    a.select_request(next.clone());
-                                }
-                            }),
-                        )
-                        .key("pending-next"),
-                    ),
-            );
-        }
-        let (content, footer) = if let Some(p) = a.permissions.iter().find(|p| p.id == a.selected) {
-            let header = if p.action.is_empty() {
-                form_controls::form_title(t("permissionApproval.kind.permission"))
-                    .key("form-eyebrow")
-            } else {
-                form_controls::form_header(
-                    t("permissionApproval.kind.permission"),
-                    &p.action,
-                    false,
+                    .key("pending-prev"),
                 )
-            };
-            let mut panel = col().separate(Space::Sm).full_width().child(header);
-            if let Some(status) = offline_status(a) {
-                panel = panel.child(status);
+                .child(
+                    form_controls::field_description(&format!("{} / {}", i + 1, ids.len()))
+                        .role("status")
+                        .key("pending-position"),
+                )
+                .child(
+                    git_panel::icon_button(
+                        &shell::icons::FORWARD,
+                        t("interruption.next"),
+                        i + 1 == ids.len(),
+                        None,
+                        crate::screen::action_tx(&scope, move |s: &mut State, _tx| {
+                            if let Some(a) = &mut s.agent {
+                                a.select_request(next.clone());
+                            }
+                        }),
+                    )
+                    .key("pending-next"),
+                )
+        });
+        let toggle_label = if collapsed {
+            t("interruption.expand")
+        } else {
+            t("interruption.collapse")
+        };
+        body = body.child(interruption::dock_header(
+            dock_kind,
+            dock_heading,
+            session_title,
+            collapsed,
+            toggle_label,
+            crate::screen::action(&scope, |s: &mut State| {
+                if let Some(a) = s.agent.as_mut() {
+                    a.dock_collapsed = !a.dock_collapsed;
+                }
+            }),
+            navigation,
+        ));
+        if collapsed {
+            if let Some(row) = error_row {
+                body = body.child(interruption::dock_body().child(row));
             }
-            if !p.resources.is_empty() {
-                let mut resources = col()
-                    .key("permission-resources")
-                    .full_width()
-                    .pad(Space::Sm)
-                    .separate(Space::Xs)
-                    .inset_surface();
-                for resource in &p.resources {
-                    resources = resources.child(
-                        text(resource)
-                            .text_role(TextRole::Mono)
-                            .wrap_anywhere()
-                            .selectable(true),
+        } else {
+            let (content, footer) = if let Some(p) = selected_permission {
+                let header = if p.action.is_empty() {
+                    form_controls::form_title(t("permissionApproval.kind.permission"))
+                        .key("form-eyebrow")
+                } else {
+                    form_controls::form_header(
+                        t("permissionApproval.kind.permission"),
+                        &p.action,
+                        false,
+                    )
+                };
+                let mut panel = col().separate(Space::Sm).full_width().child(header);
+                if let Some(status) = offline_status(a) {
+                    panel = panel.child(status);
+                }
+                if !p.resources.is_empty() {
+                    let mut resources = col()
+                        .key("permission-resources")
+                        .full_width()
+                        .pad(Space::Sm)
+                        .separate(Space::Xs)
+                        .inset_surface();
+                    for resource in &p.resources {
+                        resources = resources.child(
+                            text(resource)
+                                .text_role(TextRole::Mono)
+                                .wrap_anywhere()
+                                .selectable(true),
+                        );
+                    }
+                    panel = panel.child(resources);
+                }
+                if !p.message.is_empty() {
+                    panel = panel.child(
+                        form_controls::field_description(&p.message)
+                            .selectable(true)
+                            .key("permission-message"),
                     );
                 }
-                panel = panel.child(resources);
-            }
-            if !p.message.is_empty() {
-                panel = panel.child(
-                    form_controls::field_description(&p.message)
-                        .selectable(true)
-                        .key("permission-message"),
-                );
-            }
-            let id = p.id.clone();
-            panel = panel
-                .child(form_controls::field_heading(t("rune.reason"), false).a11y_hidden())
-                .child(
-                    textarea(&a.reasons[&p.id])
-                        .label(t("rune.reason"))
-                        .on_edit(crate::screen::edit(
-                            &scope,
-                            crate::screen::Editor::Reason(id),
-                        ))
-                        .build(&field_kit(layout::dark()))
-                        .key(format!("reason-{}", p.id)),
-                );
-            let mut actions = rune_theme_codenomad::layout::action_row().separate(Space::Sm);
-            for (key, label, decision) in [
-                ("allow_once", "rune.allow_once", "once"),
-                ("allow_always", "rune.allow_always", "always"),
-                ("reject", "rune.reject", "reject"),
-            ] {
                 let id = p.id.clone();
-                let disabled = a.permissions_locked() || (!p.supported && decision != "reject");
-                actions = actions.child(button(
-                    key,
-                    t(label),
-                    disabled,
-                    crate::screen::action(&scope, move |s: &mut State| {
-                        if let Some(a) = s.agent.as_mut() {
-                            a.reply_permission(id.clone(), decision)
-                        }
-                    }),
-                ));
+                panel = panel
+                    .child(form_controls::field_heading(t("rune.reason"), false).a11y_hidden())
+                    .child(
+                        textarea(&a.reasons[&p.id])
+                            .label(t("rune.reason"))
+                            .on_edit(crate::screen::edit(
+                                &scope,
+                                crate::screen::Editor::Reason(id),
+                            ))
+                            .build(&field_kit(layout::dark()))
+                            .key(format!("reason-{}", p.id)),
+                    );
+                let mut actions = rune_theme_codenomad::layout::action_row().separate(Space::Sm);
+                for (key, label, decision) in [
+                    ("allow_once", "rune.allow_once", "once"),
+                    ("allow_always", "rune.allow_always", "always"),
+                    ("reject", "rune.reject", "reject"),
+                ] {
+                    let id = p.id.clone();
+                    let disabled = a.permissions_locked() || (!p.supported && decision != "reject");
+                    actions = actions.child(button(
+                        key,
+                        t(label),
+                        disabled,
+                        crate::screen::action(&scope, move |s: &mut State| {
+                            if let Some(a) = s.agent.as_mut() {
+                                a.reply_permission(id.clone(), decision)
+                            }
+                        }),
+                    ));
+                }
+                (panel, actions)
+            } else if let Some(f) = selected_form {
+                crate::agent_form_view::form_panel(s, f)
+            } else {
+                (rune::el(), rune::el())
+            };
+            let mut inner = interruption::dock_body();
+            if let Some(row) = error_row {
+                inner = inner.child(row);
             }
-            (panel, actions)
-        } else if let Some(f) = a.forms.iter().find(|f| f.id == a.selected) {
-            crate::agent_form_view::form_panel(s, f)
-        } else {
-            (rune::el(), rune::el())
-        };
-        body = body
-            .child(crate::chat::reading::track_other_scroller_hover(
-                interruption::scroll_region()
-                    .key(format!("pending-content-{}", a.selected))
-                    .on_layout_tx(|s: &mut State, rect, tx| {
-                        if !s.screen.is_launcher() {
-                            crate::chat::ToolDiffPreferences::pending_content_layout(s, rect, tx);
-                        } else {
-                            tx.live_only();
-                        }
-                    })
-                    .child(content.key("pending-fields").on_layout_tx(
-                        |s: &mut State, rect, tx| {
+            inner = inner
+                .child(crate::chat::reading::track_other_scroller_hover(
+                    interruption::scroll_region()
+                        .key(format!("pending-content-{}", a.selected))
+                        .on_layout_tx(|s: &mut State, rect, tx| {
                             if !s.screen.is_launcher() {
-                                crate::chat::ToolDiffPreferences::pending_fields_layout(
+                                crate::chat::ToolDiffPreferences::pending_content_layout(
                                     s, rect, tx,
                                 );
                             } else {
                                 tx.live_only();
                             }
-                        },
-                    )),
-                crate::chat::reading::HOVER_PENDING_FIELDS,
-            ))
-            .child(footer.key("pending-actions"));
+                        })
+                        .child(content.key("pending-fields").on_layout_tx(
+                            |s: &mut State, rect, tx| {
+                                if !s.screen.is_launcher() {
+                                    crate::chat::ToolDiffPreferences::pending_fields_layout(
+                                        s, rect, tx,
+                                    );
+                                } else {
+                                    tx.live_only();
+                                }
+                            },
+                        )),
+                    crate::chat::reading::HOVER_PENDING_FIELDS,
+                ))
+                .child(footer.key("pending-actions"));
+            body = body.child(inner);
+        }
     }
     let preview_scope = scope.clone();
     let key_scope = scope.clone();

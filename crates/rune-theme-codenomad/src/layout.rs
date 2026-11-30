@@ -91,6 +91,34 @@ pub fn button_tx<S: 'static>(
         button.on_key(enter_action(action))
     }
 }
+pub fn primary_button<S: 'static>(
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    primary_button_tx(label, disabled, move |s, _| press(s))
+}
+pub fn primary_button_tx<S: 'static>(
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let action = Rc::new(press);
+    let press = action.clone();
+    let button = rune_kit::Button::new(label)
+        .variant(rune_kit::ButtonVariant::Submit)
+        .disabled(disabled)
+        .on_press_tx(move |s, tx| press(s, tx))
+        .build(&kit(dark()));
+    if disabled {
+        button
+    } else {
+        button.on_key(enter_action(action))
+    }
+}
+pub fn clear_focus(tx: &mut rune::Tx) {
+    tx.blur();
+}
 /// Disabled kit button visuals that remain keyboard-focusable (`aria-disabled`).
 pub fn focusable_disabled_button(label: &str) -> El {
     rune_kit::Button::new(label)

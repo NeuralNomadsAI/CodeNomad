@@ -141,6 +141,29 @@ pub(super) fn has_project(s: &State) -> bool {
     !launcher_replaces_project(s) && s.screen.launcher().is_some_and(|l| l.project.is_some())
 }
 
+pub(crate) fn is_session_busy(s: &State) -> bool {
+    !s.screen.is_launcher() && (s.phase.running() || s.agent.as_ref().is_some_and(|a| a.running))
+}
+
+pub(crate) fn confirm_escape_abort(s: &mut State, tx: &mut Tx) {
+    const ESCAPE_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(1000);
+    let now = codenomad_client::runtime::Instant::now();
+    if let Some(first) = s.composer.escape_abort_at
+        && now.duration_since(first) <= ESCAPE_DEBOUNCE
+    {
+        s.composer.escape_abort_at = None;
+        if let Some(agent) = s.agent.as_mut() {
+            agent.stop();
+        }
+    } else {
+        s.composer.escape_abort_at = Some(now);
+        rune_theme_codenomad::layout::announce_polite(
+            tx,
+            crate::strings::t("hotkeys.action.session-abort"),
+        );
+    }
+}
+
 pub(super) fn has_active_session(s: &State) -> bool {
     !s.screen.is_launcher()
         && has_project(s)
@@ -184,6 +207,11 @@ enum Action {
     SessionNew,
     SessionPrev,
     SessionNext,
+    SwitchToInfo,
+    SessionAbort,
+    PromptBlur,
+    FocusInput,
+    SessionBackground,
     CloseSession,
     CleanupBlankSessions,
     OpenAgentSelector,
@@ -231,6 +259,15 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let has_workspace = s.workspace.is_some();
     let project_open = has_project(s);
     let session_open = project_open && has_active_session(s);
+    let composer_visible =
+        project_open && (!s.screen.is_launcher() || s.no_session_composer_active());
+    let session_busy = session_open && is_session_busy(s);
+    let composer_focused = composer_visible && s.draft.focused;
+    let opencode_admin = s
+        .screen
+        .launcher()
+        .and_then(|l| l.connection.as_ref())
+        .is_some_and(|backend| backend.client.supports("opencode-admin"));
     let can_cleanup_blank = super::blank_cleanup::can_start(s);
     let Some(action) = settings::match_shortcut(s, event, tx, |matches| {
         if matches("open-command-palette") {
@@ -297,6 +334,21 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             if matches("session-next") {
                 return Some(Action::SessionNext);
             }
+        }
+        if opencode_admin && matches("switch-to-info") {
+            return Some(Action::SwitchToInfo);
+        }
+        if session_busy && matches("session-abort") {
+            return Some(Action::SessionAbort);
+        }
+        if composer_focused && !session_busy && matches("prompt-blur") {
+            return Some(Action::PromptBlur);
+        }
+        if composer_visible && matches("focus-input") {
+            return Some(Action::FocusInput);
+        }
+        if session_busy && matches("session-background") {
+            return Some(Action::SessionBackground);
         }
         if has_workspace && matches("new-temporary-instance") {
             return Some(Action::NewTemporaryInstance);
@@ -389,6 +441,18 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Action::SessionNew => launcher::create_blank(s),
         Action::SessionPrev => select_relative_session(s, false, tx),
         Action::SessionNext => select_relative_session(s, true, tx),
+        Action::SwitchToInfo => settings::open_opencode(s),
+        Action::SessionAbort => confirm_escape_abort(s, tx),
+        Action::PromptBlur => {
+            s.composer.escape_abort_at = None;
+            s.draft.focused = false;
+            rune_theme_codenomad::layout::clear_focus(tx);
+        }
+        Action::FocusInput => {
+            tx.focus("composer", false);
+            tx.scroll_into_view("composer");
+        }
+        Action::SessionBackground => crate::chat::background_session(s),
         Action::CloseSession => {
             launcher::close_session(s, tx);
         }

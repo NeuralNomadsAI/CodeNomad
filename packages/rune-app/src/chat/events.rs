@@ -180,7 +180,15 @@ fn drain_chat(
                 }
                 workspace::restore_files_mode(s);
                 if s.agent.is_none() {
-                    s.agent = Some(agent::Ui::new(agent::start(backend, s.wake.clone())));
+                    let mut ui = agent::Ui::new(agent::start(backend.clone(), s.wake.clone()));
+                    if let Some((drafts, reasons)) = s.saved_form_drafts.take(
+                        &backend.base,
+                        &backend.workspace,
+                        &backend.session,
+                    ) {
+                        ui.restore_saved_drafts(drafts, reasons);
+                    }
+                    s.agent = Some(ui);
                 }
             }
             Event::AgentHint(catalog) => {
@@ -415,6 +423,7 @@ fn drain_chat(
                 } = &event
                 {
                     s.session_snapshots.remove_workspace(workspace_id);
+                    s.saved_form_drafts.remove_workspace(workspace_id);
                     s.temporary
                         .queue_stopped(workspace_id.clone(), *deleted, *temporary_retained);
                 }
@@ -725,6 +734,7 @@ fn drain_chat(
                     .map(|(b, w, s)| (b.to_owned(), w.to_owned(), s.to_owned()))
                 {
                     s.session_snapshots.remove_session(&ws, &ses);
+                    s.saved_form_drafts.remove_session(&ws, &ses);
                 }
                 s.cached_context_avail = None;
                 s.loading_from_connected_workspace = false;
@@ -1110,6 +1120,7 @@ fn drain_chat(
                 if matches!(&event, Event::AuthenticationRequired(..)) {
                     s.conversation_stream_connected = false;
                     s.session_snapshots.clear();
+                    s.saved_form_drafts.clear();
                     s.cached_context_avail = None;
                 }
                 s.transcript_display.receipts.clear();

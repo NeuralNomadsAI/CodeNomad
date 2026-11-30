@@ -415,6 +415,10 @@ pub(super) fn open_sidecars(s: &mut State) {
     open_section(s, Section::SideCars);
 }
 
+pub(super) fn open_opencode(s: &mut State) {
+    open_section(s, Section::OpenCode);
+}
+
 fn open_section(s: &mut State, requested: Section) {
     let panel = &mut s.settings.web;
     panel.deferred_open = None;

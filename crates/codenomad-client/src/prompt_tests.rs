@@ -314,6 +314,7 @@ fn prompt_keeps_native_fields_and_acknowledges_identical_text_by_identity() {
                 .cloned(),
             delivery: Some(Delivery::Queue),
             resume: Some(false),
+            instructions: None,
         };
         let second = Prompt {
             id: Some("second".into()),

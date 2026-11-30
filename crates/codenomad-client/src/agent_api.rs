@@ -1088,7 +1088,7 @@ impl Backend {
     pub async fn interrupt(&self) -> Result<()> {
         self.control_post(
             &format!("session/{}/interrupt", self.session),
-            json!({"resume":false}),
+            json!({"resume":true}),
         )
         .await
     }
@@ -2019,6 +2019,65 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert!(sent[0].contains("/session/ses_p/permission/perm_over/reply"));
         assert!(sent[1].contains("/session/ses_p/permission/perm_valid/reply"));
+    }
+
+    #[test]
+    fn interrupt_posts_resume_true() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new((String::new(), String::new())));
+        let captured_srv = captured.clone();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&raw[..pos]).into_owned();
+                    let content_len = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if raw.len() >= pos + 4 + content_len {
+                        let first = head.lines().next().unwrap_or("").to_owned();
+                        let body = String::from_utf8_lossy(&raw[pos + 4..pos + 4 + content_len])
+                            .into_owned();
+                        *captured_srv.lock().unwrap() = (first, body);
+                        break;
+                    }
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+            );
+        });
+        let backend = test_backend(addr, "ses_stop");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(backend.interrupt())
+            .expect("interrupt must succeed");
+        let _ = handle.join();
+        let (request_line, body) = captured.lock().unwrap().clone();
+        assert!(
+            request_line
+                .starts_with("POST /workspaces/ws1/instance/api/session/ses_stop/interrupt "),
+            "unexpected request line: {request_line}"
+        );
+        let parsed: Value = serde_json::from_str(&body).expect("valid JSON body");
+        assert_eq!(parsed, json!({"resume": true}));
     }
 
     #[test]

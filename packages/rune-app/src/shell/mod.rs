@@ -8,7 +8,7 @@ pub(crate) mod render;
 mod right_panel;
 pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
-mod shortcuts;
+pub(crate) mod shortcuts;
 pub(crate) use shortcuts::{
     any_overlay_or_modal_open, global_blocked as shortcut_blocked, open_help_home,
     open_sponsor_page,

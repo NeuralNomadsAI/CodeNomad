@@ -39,6 +39,16 @@ pub(crate) fn current_branch(s: &crate::State) -> Option<String> {
         .and_then(|tree| tree.branch.clone())
 }
 
+pub(crate) fn default_worktree_directory(s: &crate::State) -> Option<String> {
+    s.git
+        .owner
+        .as_ref()?
+        .inventory
+        .as_ref()?
+        .default_directory
+        .clone()
+}
+
 pub(crate) fn history_worktree<'a>(s: &'a crate::State, slug: &str) -> Option<&'a str> {
     let inventory = s.git.owner.as_ref()?.inventory.as_ref()?;
     if inventory.repository != Repository::Git {

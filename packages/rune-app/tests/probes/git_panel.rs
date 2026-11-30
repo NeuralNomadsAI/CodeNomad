@@ -770,7 +770,8 @@ mod tests {
             "tap_ready must wait until focusable and actually dispatch the stage gesture: {after_tap}"
         );
 
-        // 1b. Real choose_session blocks on can_change_session == false and launcher.pending == true separately.
+        // 1b. BA53: in-flight prompt send keeps can_change_session enabled and allows choose_session immediately,
+        // while launcher.pending == true still blocks choose_session independently of can_change_session.
         let mut rt = scene_runtime();
         let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
         rt.update(|state, tx| {
@@ -786,10 +787,12 @@ mod tests {
         );
         rt.frame(1.0 / 60.0);
         assert!(
-            !crate::launcher::can_change_session(&rt.state)
+            crate::launcher::can_change_session(&rt.state)
                 && rt.state.screen.launcher().is_some_and(|l| !l.pending),
-            "in-flight prompt send must disable can_change_session independently of pending"
+            "BA53: in-flight prompt send must keep can_change_session enabled"
         );
+        choose_session(&mut rt, "switch during in-flight send", "ses_child");
+        assert!(crate::launcher::can_change_session(&rt.state));
         fn clear_streaming_after_two_frames(state: &mut State, now: f64, _: &mut rune::Tx) -> bool {
             if now >= 3.0 / 60.0 - 1e-4 {
                 state.phase = Phase::Ready;
@@ -798,18 +801,6 @@ mod tests {
                 false
             }
         }
-        fn clear_send_after_two_frames(state: &mut State, now: f64, _: &mut rune::Tx) -> bool {
-            if now >= 3.0 / 60.0 - 1e-4 {
-                state.composer = Default::default();
-                true
-            } else {
-                false
-            }
-        }
-        rt.poll = Some(clear_send_after_two_frames);
-        choose_session(&mut rt, "wait for can_change_session", "ses_child");
-        rt.poll = None;
-        assert!(crate::launcher::can_change_session(&rt.state));
 
         let mut rt = scene_runtime();
         rt.update(|state, _| {

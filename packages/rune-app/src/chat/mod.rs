@@ -38,3 +38,12 @@ pub(crate) mod transcript;
 pub(crate) mod transport;
 pub(crate) mod usage;
 pub(crate) mod view;
+
+pub(crate) fn background_session(s: &mut crate::State) {
+    tools::children::Children::background_session(s);
+}
+
+#[cfg(test)]
+pub(crate) fn test_bind_children(s: &mut crate::State, backend: crate::backend::Backend) {
+    s.transcript_display.children.bind(backend);
+}

@@ -775,7 +775,7 @@ pub(crate) fn sync_no_session_draft(s: &mut State) -> bool {
 }
 
 pub fn unconfirmed_drafts_full(s: &State) -> bool {
-    if s.composer.unconfirmed_id().is_none() {
+    if s.composer.unconfirmed_id().is_none() && !s.composer.blocks_navigation() {
         return false;
     }
     let Some(ui) = &s.workspace else {

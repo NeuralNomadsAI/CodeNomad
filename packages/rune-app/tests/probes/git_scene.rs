@@ -94,6 +94,7 @@ fn setup_with(
             Some("uninitialized") => Repository::Uninitialized,
             _ => Repository::Git,
         },
+        default_directory: None,
         trees: vec![
             Worktree {
                 slug: "root".into(),

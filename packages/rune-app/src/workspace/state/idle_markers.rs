@@ -590,6 +590,7 @@ fn apply_hints(
                         seen_changed = true;
                     }
                     s.session_snapshots.remove_session(&ws_id, &hint.session);
+                    s.saved_form_drafts.remove_session(&ws_id, &hint.session);
                     if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
                         conn.client.remove_session_node(&ws_id, &hint.session);
                     }
