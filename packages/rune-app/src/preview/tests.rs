@@ -44,6 +44,7 @@ fn single_owner_conflict_and_revision_transfer_render_and_switch() {
         Env::new(true, 1.0),
     );
     rt.frame(0.0);
+    rt.frame(0.01);
     let tree = rt.accessibility_json().to_string();
     assert!(
         tree.contains("Preview open in another tab"),
@@ -51,6 +52,7 @@ fn single_owner_conflict_and_revision_transfer_render_and_switch() {
     );
     assert!(rt.find("web-preview-owner-go").is_some());
     assert!(rt.find("web-preview-owner-transfer").is_some());
+    assert!(rt.state.preview.viewport_bounds.is_some());
 
     // Clicking "Open here" transfers ownership to "direct" with exact revision.
     let transfer = rt.find("web-preview-owner-transfer").unwrap();
@@ -62,7 +64,72 @@ fn single_owner_conflict_and_revision_transfer_render_and_switch() {
     assert_eq!(new_owner.instance_id, "direct");
     assert!(new_owner.revision > owner_other.revision);
     assert!(rt.find("web-preview-owner-transfer").is_none());
+    assert!(rt.find("web-preview-viewport").is_some());
+    assert!(rt.state.preview.viewport_bounds.is_some());
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn native_guest_never_covers_the_area_outside_its_scrolling_session() {
+    let stack = [20.0, 90.0, 400.0, 56.0];
+    assert_eq!(
+        clip_to_stack([25.0, 75.0, 300.0, 40.0], stack),
+        Some([25.0, 90.0, 300.0, 25.0])
+    );
+    assert_eq!(clip_to_stack([25.0, 50.0, 300.0, 40.0], stack), None);
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn failed_native_preview_has_no_inert_navigation_and_can_close() {
+    let mut rt = Runtime::new(
+        test_state(),
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.update(toggle_active_session);
+    rt.frame(0.0);
+    assert!(rt.state.preview.unavailable_key().is_some());
+    assert!(rt.find("web-preview-go").is_none());
+    assert!(rt.find("web-preview-refresh").is_none());
+    let (x, y) = rt.find("web-preview-close").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.01);
+    assert!(!is_showing_for_active_session(&rt.state));
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn another_sessions_native_failure_does_not_hide_the_current_address() {
+    let mut s = test_state();
+    s.preview.platform.ensure(
+        None,
+        (ViewKind::WebPreview, "previous-session".into()),
+        DEFAULT_PREVIEW_URL,
+        false,
+        None,
+        s.wake.clone(),
+    );
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true),
+    );
+    s.preview
+        .shown
+        .insert(("direct".into(), "direct-session".into()));
+    sync(&mut s);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
     assert!(rt.find("web-preview-address").is_some());
+    assert!(rt.find("web-preview-refresh").is_some());
 }
 
 #[test]
@@ -100,6 +167,53 @@ fn native_preview_hides_immediately_when_modal_or_overlay_opens() {
     assert!(!is_occluded(&s));
     sync(&mut s);
     assert!(s.preview.last_visible_for_test);
+
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| {
+            layout::render(cx, |_| {
+                let (trigger, menu) = crate::composer::menu::view(s);
+                layout::with_overlays(rune::row().child(trigger), menu.into_iter().collect())
+            })
+        },
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let (x, y) = rt.find("composer-more:trigger").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.01);
+    rt.update(|s, _| sync(s));
+    assert!(rt.find("composer-more:item:attach").is_some());
+    assert!(!rt.state.preview.last_visible_for_test);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(0.02);
+    rt.update(|s, _| sync(s));
+    assert!(rt.state.preview.last_visible_for_test);
+
+    rt.update(|s, tx| {
+        crate::timeline::search::fixture_scope_open(
+            s,
+            Some(Backend::unauthenticated("http://127.0.0.1:9898/").unwrap()),
+            false,
+        );
+        crate::timeline::search::open(s, tx);
+        crate::timeline::poll(s, tx);
+        sync(s);
+    });
+    assert!(crate::timeline::search::is_open(&rt.state));
+    assert!(is_showing_for_active_session(&rt.state));
+    assert!(rt.state.preview.owners.get("direct-session").is_some());
+    assert!(!rt.state.preview.last_visible_for_test);
+    rt.update(|s, _| {
+        crate::timeline::search::close(s);
+        sync(s);
+    });
+    assert!(rt.state.preview.last_visible_for_test);
 }
 
 #[test]
@@ -156,6 +270,7 @@ fn sidecar_preview_renders_locked_base_and_clamps_traversal_paths() {
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("Docs:4000/sidecars/docs"), "{tree}");
     assert!(rt.find("web-preview-close").is_some());
+    assert!(rt.find("web-preview-external").is_some());
 }
 
 #[test]

@@ -82,6 +82,7 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
         None,
         reference_height,
         s.composer.height_ratio,
+        None,
     );
     let (more, menu) = composer::menu::view(s);
     let mut overlays = Vec::new();
@@ -108,7 +109,13 @@ pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
-    let expanded = interruption_expanded(s);
+    let showing_web = crate::preview::is_showing_for_active_session(s);
+    let preview_width = cx
+        .layout_size("session-stack")
+        .map_or(s.shell.width(), |size| size[0]);
+    let compact_preview = rune_theme_codenomad::web_preview::compact_toolbar(preview_width);
+    let expanded = interruption_expanded(s)
+        || (showing_web && (s.composer.aside.open || s.composer.live_voice.is_open()));
     let visible_viewport = cx
         .layout_size("session-shell")
         .or_else(|| cx.layout_size("session-stack"))
@@ -185,6 +192,8 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         timeline_notice,
         reference_height,
         s.composer.height_ratio,
+        showing_web
+            .then(|| rune_theme_codenomad::web_preview::minimum_session_height(compact_preview)),
     );
     let (more, menu) = composer::menu::view(s);
     overlays.extend(menu);
@@ -199,10 +208,14 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                 stack_scroll.set((at.offset[1], at.max[1]));
             })
             .on_layout_tx(move |s: &mut State, rect, tx| {
+                let preview_changed = crate::preview::measure_session_stack(s, rect);
                 if !s.screen.is_launcher() {
                     chat::ToolDiffPreferences::stack_layout(s, rect, scroll_stack, tx);
                 } else {
                     tx.live_only();
+                }
+                if preview_changed {
+                    tx.instant();
                 }
             }),
         chat::reading::HOVER_SESSION_STACK,
@@ -245,7 +258,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
             .children(chat::reading::wheel_restore_probe(s, cx))
             .children(controls)
             .children(restore)
-            .child(shell::reader(s, || {
+            .child(shell::reader(s, layout, compact_preview, || {
                 let empty = session_is_empty(s);
                 let touch = cx.touch_controls();
                 let history = super::tools::duration::observe_clip(

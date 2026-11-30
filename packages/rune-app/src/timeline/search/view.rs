@@ -58,9 +58,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
                 let _ = crate::workspace::close_mission_reader(s);
             }
         }
-        state(s).open = true;
-        state(s).query.focused = true;
-        tx.focus_when_shown(super::FOCUS, true);
+        super::open(s, tx);
     }
 }
 

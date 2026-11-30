@@ -1,7 +1,6 @@
 //! Semantic theme primitives for Web Preview and SideCar surfaces.
 use crate::{
-    Length, Space, TextRole, field_kit,
-    file_row_actions::icons::EXTERNAL_LINK,
+    Space, TextRole, field_kit,
     layout::{self, Layout},
     shell::icons::{BACK, FORWARD, GLOBE},
     tokens,
@@ -14,26 +13,14 @@ fn toolbar_icon_button<S: 'static>(
     key: &'static str,
     glyph: &'static Icon,
     label: &str,
-    active: Option<bool>,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let side = t.length(Length::IconButton).px();
+    let side = t.space(Space::Lg).px() * 2.0;
     let outline = t.metric("windowIconFocus", "outlineWidth").px();
-    let pressed = active == Some(true) && !disabled;
-    let fill = t.color(if pressed {
-        "icon-toggle-active-bg"
-    } else {
-        "surface-canvas"
-    });
-    let ink = t.color(if pressed {
-        "text-primary"
-    } else {
-        "icon-button-color"
-    });
-    let mut button = row()
+    let button = row()
         .key(key)
         .size(side, side)
         .center()
@@ -42,7 +29,7 @@ fn toolbar_icon_button<S: 'static>(
         .help(label)
         .focusable(!disabled)
         .disabled(disabled)
-        .fill(fill)
+        .fill(t.color("surface-control"))
         .border(outline, t.color("border-base"))
         .border_layout()
         .focus_ring(
@@ -51,24 +38,17 @@ fn toolbar_icon_button<S: 'static>(
             t.color("focus-ring-color"),
         )
         .child(
-            icon(glyph, t.length(Length::Icon).px())
-                .color(ink)
+            icon(glyph, t.space(Space::Lg).px())
+                .color(t.color("icon-button-color"))
                 .a11y_hidden(),
         );
-    if let Some(checked) = active {
-        button = button.checked(checked);
-    }
     if disabled {
         button.opacity(0.55)
     } else {
         let press = Rc::new(press);
         let enter = press.clone();
         button
-            .hover(t.color(if pressed {
-                "icon-toggle-active-bg"
-            } else {
-                "surface-hover"
-            }))
+            .hover(t.color("surface-hover"))
             .on_key(move |s: &mut S, event, tx| {
                 if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
                     return false;
@@ -134,23 +114,24 @@ pub fn header_toggle<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn toolbar<S: 'static>(
     title: &str,
+    compact: bool,
     locked_base: Option<&str>,
     address: &TextEdit,
     address_label: &str,
     address_placeholder: &str,
     can_back: bool,
     can_forward: bool,
+    navigating: bool,
     back_label: &str,
     forward_label: &str,
     refresh_label: &str,
     go_label: &str,
-    external_label: &str,
     on_back: impl Fn(&mut S, &mut Tx) + 'static,
     on_forward: impl Fn(&mut S, &mut Tx) + 'static,
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
     on_edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
     on_submit: impl Fn(&mut S, &mut Tx) + 'static,
-    on_external: impl Fn(&mut S, &mut Tx) + 'static,
+    extra_control: Option<El>,
     close_button: El,
 ) -> El {
     let dark = layout::dark();
@@ -163,10 +144,11 @@ pub fn toolbar<S: 'static>(
         .label(address_label)
         .input_mode(rune::InputMode::Url)
         .autofill(rune::Autofill::Off)
+        .disabled(navigating)
         .on_edit(on_edit)
         .on_key(move |s: &mut S, event, tx| {
             if event.key == rune::Key::Enter && event.mods == rune::Mods::default() {
-                if !tx.key_repeat() {
+                if !navigating && !tx.key_repeat() {
                     submit_for_key(s, tx);
                 }
                 return true;
@@ -179,9 +161,9 @@ pub fn toolbar<S: 'static>(
     let mut address_row = row()
         .grow(1.0)
         .shrink()
-        .min_w(120.0)
+        .min_w(0.0)
         .center_y()
-        .separate(Space::Xs);
+        .separate(Space::Sm);
     if let Some(base) = locked_base {
         address_row = address_row.child(
             el().px(t.space(Space::Sm).px())
@@ -197,54 +179,167 @@ pub fn toolbar<S: 'static>(
                 ),
         );
     }
-    address_row = address_row.child(address_input.grow(1.0).shrink());
+    address_row = address_row.child(address_input.grow(1.0).shrink().min_w(0.0));
 
-    row()
+    let navigation = [
+        toolbar_icon_button("web-preview-back", &BACK, back_label, !can_back, on_back),
+        toolbar_icon_button(
+            "web-preview-forward",
+            &FORWARD,
+            forward_label,
+            !can_forward,
+            on_forward,
+        ),
+        toolbar_icon_button(
+            "web-preview-refresh",
+            &REFRESH_CW,
+            refresh_label,
+            navigating,
+            on_refresh,
+        ),
+    ];
+    let go = toolbar_icon_button(
+        "web-preview-go",
+        &FORWARD,
+        go_label,
+        navigating,
+        submit_for_btn,
+    );
+    if compact {
+        let controls = row()
+            .full_width()
+            .center_y()
+            .separate(Space::Xs)
+            .child(
+                row()
+                    .grow(1.0)
+                    .flex_wrap()
+                    .separate(Space::Xs)
+                    .children(navigation)
+                    .children(extra_control),
+            )
+            .child(close_button);
+        toolbar_surface(col().separate(Space::Xs), title)
+            .child(controls)
+            .child(
+                row()
+                    .full_width()
+                    .center_y()
+                    .separate(Space::Xs)
+                    .child(address_row)
+                    .child(go),
+            )
+    } else {
+        toolbar_row(title)
+            .children(navigation)
+            .child(address_row)
+            .child(go)
+            .children(extra_control)
+            .child(close_button)
+    }
+}
+
+pub fn external_button<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    toolbar_icon_button(
+        "web-preview-external",
+        &crate::file_row_actions::icons::EXTERNAL_LINK,
+        label,
+        false,
+        press,
+    )
+}
+
+fn toolbar_row(title: &str) -> El {
+    toolbar_surface(row().center_y().separate(Space::Sm), title)
+}
+
+fn toolbar_surface(surface: El, title: &str) -> El {
+    let t = tokens(layout::dark());
+    surface
         .key("web-preview-toolbar")
         .role("toolbar")
         .label(title)
         .full_width()
-        .center_y()
-        .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
-        .separate(Space::Xs)
-        .fill(t.color("surface-chrome"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
-        .child(toolbar_icon_button(
-            "web-preview-back",
-            &BACK,
-            back_label,
-            None,
-            !can_back,
-            on_back,
-        ))
-        .child(toolbar_icon_button(
-            "web-preview-forward",
-            &FORWARD,
-            forward_label,
-            None,
-            !can_forward,
-            on_forward,
-        ))
-        .child(toolbar_icon_button(
-            "web-preview-refresh",
-            &REFRESH_CW,
-            refresh_label,
-            None,
-            false,
-            on_refresh,
-        ))
-        .child(address_row)
-        .child(layout::button_tx(go_label, false, submit_for_btn).key("web-preview-go"))
-        .child(toolbar_icon_button(
-            "web-preview-external",
-            &EXTERNAL_LINK,
-            external_label,
-            None,
-            false,
-            on_external,
-        ))
-        .child(close_button)
+        .min_h(toolbar_height())
+        .px(t.space(Space::Md).px())
+        .py(t.space(Space::Sm).px())
+        .fill(t.color("surface-canvas"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base"))
+        .border_layout()
+}
+
+pub fn dismiss_toolbar(title: &str, close_button: El) -> El {
+    toolbar_row(title).child(el().grow(1.0)).child(close_button)
+}
+
+fn toolbar_height() -> f32 {
+    let t = tokens(layout::dark());
+    (t.space(Space::Lg).px() + t.space(Space::Sm).px()) * 2.0
+        + t.metric("windowIconFocus", "outlineWidth").px()
+}
+
+pub fn compact_toolbar(width: f32) -> bool {
+    width < 320.0
+}
+
+pub fn minimum_session_height(compact: bool) -> f32 {
+    toolbar_height()
+        + minimum_canvas_height()
+        + if compact {
+            let t = tokens(layout::dark());
+            // Two extra rows leave room for navigation to wrap at high zoom.
+            (t.space(Space::Lg).px() * 2.0 + t.space(Space::Xs).px()) * 2.0
+        } else {
+            0.0
+        }
+}
+
+fn minimum_canvas_height() -> f32 {
+    tokens(layout::dark()).space(Space::Lg).px()
+}
+
+pub fn in_session(view: El, session: crate::interruption::SessionLayout, compact: bool) -> El {
+    if session.scrolls_stack() {
+        // Keep the guest reachable by scrolling even when the toolbar and dock fill the window.
+        let minimum = session.history_min().max(minimum_canvas_height());
+        view.min_h(minimum_session_height(compact) - minimum_canvas_height() + minimum)
+    } else {
+        view
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[allow(clippy::too_many_arguments)]
+pub fn viewport_picker<S: 'static>(
+    label: &str,
+    hint: &str,
+    labels: &[&str],
+    selected: &str,
+    open: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+    dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    choose: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
+    overlays: Option<&mut Vec<El>>,
+) -> El {
+    let dark = layout::dark();
+    let t = tokens(dark);
+    let mut kit = crate::kit(dark).clone();
+    kit.c.bg_base = t.color("surface-control");
+    kit.c.layer_01 = t.color("surface-overlay");
+    let select = rune_kit::Select::new("web-preview-viewport-picker", labels)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .width(t.space(Space::Lg).px() * 3.5)
+        .label(label)
+        .current(Some(selected))
+        .open(open)
+        .on_toggle_tx(toggle)
+        .on_close_tx(dismiss)
+        .on_choose(choose);
+    let trigger = match overlays {
+        Some(overlays) => select.build(&kit, overlays),
+        None => select.trigger(&kit).has_popup(rune::HasPopup::Listbox),
+    };
+    trigger.help(selected).description(hint)
 }
 
 /// Terse error banner inside the preview shell.
@@ -287,8 +382,8 @@ pub fn viewport_shell<S: 'static>(
     root.child(
         el().key("web-preview-viewport")
             .full_width()
-            .full_height()
             .remaining()
+            .min_h(minimum_canvas_height())
             .fill(t.color("surface-canvas"))
             .on_layout_tx(on_measure)
             .child(content),
@@ -479,31 +574,76 @@ mod tests {
     use rune::{Env, Runtime};
 
     #[test]
-    fn web_preview_toolbar_and_viewport_render_with_square_chrome() {
+    fn preview_still_has_a_viewport_in_a_short_scrolling_session() {
+        let mut rt = Runtime::new(
+            (),
+            |_, cx| {
+                layout::render(cx, |_| {
+                    let session = crate::interruption::SessionLayout {
+                        scroll_stack: true,
+                        ..Default::default()
+                    };
+                    let preview = viewport_shell(
+                        dismiss_toolbar("Web preview", el()),
+                        None,
+                        el(),
+                        |_: &mut (), _, tx| tx.live_only(),
+                    );
+                    crate::interruption::session_surface(session)
+                        .child(in_session(preview, session, false))
+                        .child(el().h(44.0))
+                })
+            },
+            (320.0, 56.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let (rect, _) = rt.presented("web-preview-viewport").unwrap();
+        assert!(
+            rect[3] > 1.0,
+            "the web guest must have scrollable space: {rect:?}"
+        );
+    }
+
+    #[test]
+    fn web_preview_address_remains_editable_next_to_the_picker_on_a_narrow_canvas() {
         let mut rt = Runtime::new(
             TextEdit::new("http://localhost:3000/"),
             |edit, cx| {
                 layout::render(cx, |_| {
+                    let picker = viewport_picker(
+                        "Viewport size",
+                        "Dimensions only",
+                        &["Responsive", "Desktop", "Tablet", "Mobile"],
+                        "Responsive",
+                        false,
+                        |_: &mut TextEdit, _| {},
+                        |_, _| {},
+                        |_, _, _| {},
+                        None,
+                    );
                     let bar = toolbar(
                         "Web preview",
+                        true,
                         None,
                         edit,
                         "Preview URL",
                         "https://staging.example.com",
                         true,
                         false,
+                        false,
                         "Back",
                         "Forward",
                         "Refresh",
                         "Go",
-                        "Open",
                         |_, _| {},
                         |_, _| {},
                         |_, _| {},
                         |e| e,
                         |_, _| {},
-                        |_, _| {},
-                        el().key("web-preview-close"),
+                        Some(picker),
+                        crate::window_control::close_button(layout::dark(), false)
+                            .key("preview-test-close"),
                     );
                     viewport_shell(
                         bar,
@@ -513,16 +653,23 @@ mod tests {
                     )
                 })
             },
-            (960.0, 640.0),
+            (240.0, 640.0),
             Env::new(true, 1.0),
         );
         rt.frame(0.0);
-        assert!(rt.find("web-preview-toolbar").is_some());
-        assert!(rt.find("web-preview-viewport").is_some());
-        assert!(rt.find("web-preview-back").is_some());
-        assert!(rt.find("web-preview-forward").is_some());
-        assert!(rt.find("web-preview-refresh").is_some());
-        assert!(rt.find("web-preview-go").is_some());
-        assert!(rt.find("web-preview-external").is_some());
+        assert!(
+            rt.find("preview-test-close")
+                .is_some_and(|(x, _)| x < 240.0)
+        );
+        let (x, y) = rt.find("web-preview-address").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.01);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text("x".into()),
+            mods: Default::default(),
+        });
+        rt.frame(0.02);
+        assert!(rt.state.text.contains('x'));
     }
 }

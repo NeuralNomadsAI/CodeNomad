@@ -673,6 +673,18 @@ fn resident_first_hit_auto_selects_once_and_invalidate_does_not_rejump() {
 
     let mut rt = Runtime::new(s, combined_view, (900.0, 600.0), Env::new(true, 1.0));
     rt.update(|s, tx| {
+        crate::preview::toggle_active_session(s, tx);
+        let m = state(s);
+        m.open = true;
+        m.query = TextEdit::new("terminal");
+        m.text = "terminal".into();
+        m.results = Some(make_complete());
+        auto_select_resident_first(s, tx);
+        assert!(crate::preview::is_showing_for_active_session(s));
+        assert!(state(s).selected.is_none());
+        crate::preview::close_active(s, tx);
+    });
+    rt.update(|s, tx| {
         let m = state(s);
         m.open = true;
         m.query = TextEdit::new("terminal");

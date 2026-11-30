@@ -169,7 +169,10 @@ fn body(
     conversation: impl FnOnce(&State, &mut Cx<State>) -> El,
 ) -> El {
     if crate::preview::is_active_sidecar(s) {
-        return crate::preview::view::view(s);
+        return crate::preview::view::view_with_toolbar(
+            s,
+            rune_theme_codenomad::web_preview::compact_toolbar(s.shell.width()),
+        );
     }
     if launcher_replaces_project(s) {
         return launcher_view::view(s);
@@ -201,9 +204,18 @@ pub(crate) fn right_panel_visible(s: &State) -> bool {
         && s.shell.visible(1)
 }
 
-pub fn reader(s: &State, history: impl FnOnce() -> El) -> El {
+pub fn reader(
+    s: &State,
+    layout: rune_theme_codenomad::interruption::SessionLayout,
+    compact_preview: bool,
+    history: impl FnOnce() -> El,
+) -> El {
     if crate::preview::has_active_preview(s) {
-        crate::preview::view::view(s)
+        rune_theme_codenomad::web_preview::in_session(
+            crate::preview::view::view_with_toolbar(s, compact_preview),
+            layout,
+            compact_preview,
+        )
     } else if crate::git::has_preview(s) {
         crate::git::reader(s)
     } else if crate::files::has_preview(s) {
