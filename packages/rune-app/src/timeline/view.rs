@@ -118,13 +118,16 @@ fn ba44_shell_tools_use_terminal_icon_in_timeline() {
         "SHELL",
     ] {
         assert_eq!(
-            icons::for_tool(Some(name)).name,
+            timeline::tool_icon(Some(name)).name,
             icons::TERMINAL.name,
             "expected terminal icon for tool {name}"
         );
     }
-    assert_eq!(icons::for_tool(Some("read")).name, icons::LAYOUT_GRID.name);
-    assert_eq!(icons::for_tool(None).name, icons::LAYOUT_GRID.name);
+    assert_eq!(
+        timeline::tool_icon(Some("read")).name,
+        icons::LAYOUT_GRID.name
+    );
+    assert_eq!(timeline::tool_icon(None).name, icons::LAYOUT_GRID.name);
 }
 
 #[cfg(test)]
@@ -623,7 +626,7 @@ fn glyph(s: &State, index: usize) -> timeline::Marker<'_> {
         ),
         Tool => (
             "messageTimeline.tool.fallbackLabel",
-            icons::for_tool(m.tool.as_deref()),
+            timeline::tool_icon(m.tool.as_deref()),
             if m.pending {
                 "session-status-permission-fg"
             } else {

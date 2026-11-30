@@ -12,6 +12,19 @@ pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
 
+/// Select the timeline rail glyph for a tool marker (`BA44`: terminal `>_` for shell tools).
+pub fn tool_icon(tool_name: Option<&str>) -> &'static Icon {
+    let normalized = tool_name
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let canonical = normalized.strip_prefix("opencode_").unwrap_or(&normalized);
+    match canonical {
+        "bash" | "shell" | "terminal" | "command" => &icons::TERMINAL,
+        _ => &icons::LAYOUT_GRID,
+    }
+}
+
 /// Compact left-aligned bordered status box matching Solid `.history-navigation-status`
 /// (12 px text + compact bordered tertiary retry button adjacent to the message).
 pub fn status_notice<S: 'static>(
