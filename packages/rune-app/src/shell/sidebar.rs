@@ -4976,31 +4976,53 @@ mod visual_parity_tests {
     }
 
     #[test]
-    fn ba30_interrupted_session_displays_clearable_orange_badge_until_cleared() {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn interrupted_badge_recovers_from_session_list_and_honors_saved_clear() {
+        use crate::files::test_http::{Http, wait};
+        use serde_json::json;
+
         fn french(s: &State, cx: &mut Cx<State>) -> El {
             strings::with_locale("fr", || crate::view(s, cx))
         }
 
         let mut s = ready_project_state();
         let project = s.screen.launcher().unwrap().project.clone().unwrap();
-        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        backend
-            .client
-            .set_session_interrupted_boundary(&project.id, "ses_aborted", Some(900));
-        {
+        let load_page = |s: &mut State, idle| {
+            let (backend, page) = crate::platform::block_on(async {
+                let http = Http::new().await;
+                let backend = http.backend.clone();
+                let target = project.clone();
+                let read = tokio::spawn(async move { backend.sessions(&target, None).await });
+                let request = http.accept().await;
+                assert!(request.header.starts_with(&format!(
+                    "GET /workspaces/{}/instance/api/session?",
+                    project.id
+                )));
+                let row = |id, title, outcome, idle| {
+                    json!({
+                        "id": id, "title": title, "outcome": outcome,
+                        "location": {"directory": project.path},
+                        "time": {"created": 1, "idle": idle, "updated": 1500}
+                    })
+                };
+                request
+                    .reply(
+                        200,
+                        json!({"data": [
+                            row("ses_ok", "Session normale", "succeeded", 300),
+                            row("ses_aborted", "Intégration API", "interrupted", idle),
+                            row("ses_unseen", "Tidy global", "interrupted", 600),
+                        ]}),
+                    )
+                    .await;
+                let page = wait(read).await.expect("session list task");
+                (http.backend, page.expect("native session list"))
+            });
             let l = s.screen.launcher_mut().unwrap();
-            l.connection = Some(backend.clone());
-            l.sessions = vec![
-                Session {
-                    id: "ses_ok".into(),
-                    title: "Session normale".into(),
-                },
-                Session {
-                    id: "ses_aborted".into(),
-                    title: "Intégration API OpenCode V2".into(),
-                },
-            ];
-        }
+            l.connection = Some(backend);
+            l.sessions = page.rows;
+        };
+        load_page(&mut s, 900);
 
         let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
         settle(&mut rt);
@@ -5031,25 +5053,26 @@ mod visual_parity_tests {
             rt.find("session-status-ses_aborted").is_none(),
             "BA30 clicking clearable INTERROMPU badge must dismiss it for the current idle boundary"
         );
-        // Simulate a restart: rehydrate a fresh workspace Ui from the persisted snapshot.
-        let persisted_snapshot = rt.state.workspace.as_mut().unwrap().snapshot();
-        let encoded = crate::workspace::encode(&persisted_snapshot).expect("encode snapshot");
+        let snapshot = rt.state.workspace.as_mut().unwrap().snapshot();
+        let encoded = crate::workspace::encode(&snapshot).expect("encode snapshot");
         let decoded = crate::workspace::decode(&encoded).expect("decode snapshot");
-        rt.update(|s, _| {
-            let mut fresh = crate::workspace::Ui::new();
-            fresh.fixture_hydrate(decoded);
-            s.workspace = Some(fresh);
-        });
+        drop(rt);
+        let mut s = ready_project_state();
+        let mut restored = crate::workspace::Ui::new();
+        restored.fixture_hydrate(decoded);
+        s.workspace = Some(restored);
+        load_page(&mut s, 900);
+        let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
         settle(&mut rt);
         assert!(
             rt.find("session-status-ses_aborted").is_none(),
-            "BA30 cleared INTERROMPU badge must stay hidden after restart with the same idle boundary"
+            "a cleared interruption stays hidden on a fresh connection with the same idle boundary"
         );
-        rt.update(|_, _| {
-            backend
-                .client
-                .set_session_interrupted_boundary(&project.id, "ses_aborted", Some(1200));
-        });
+        assert!(
+            rt.find("session-status-ses_unseen").is_some(),
+            "an interruption without a saved clear is recovered from the native list alone"
+        );
+        rt.update(|s, _| load_page(s, 1200));
         settle(&mut rt);
         assert!(
             rt.find("session-status-ses_aborted").is_some(),
