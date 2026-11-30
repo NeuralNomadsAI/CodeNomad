@@ -11,7 +11,7 @@ use crate::{
     tokens,
 };
 use rune::{Cursor, El, Icon, Span, TextStyle, Tx, col, el, icon, rich, row, text};
-use rune_kit::{Checkbox, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant};
 use std::rc::Rc;
 
 pub(crate) mod overlays;
@@ -300,35 +300,184 @@ pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, t
         )
 }
 
-/// ST5/ST6: Floating popover for right-panel tabs and Status sections customization.
+/// Width of Solid's `.right-panel-customization-popover` (`18rem`).
+const CUSTOMIZE_WIDTH: f32 = 288.0;
+/// Solid's `.right-panel-customization-row-indent` (`1.5rem`).
+const CUSTOMIZE_INDENT: f32 = 24.0;
+/// A native checkbox, as Solid's popover shows it.
+const CUSTOMIZE_CHECK: f32 = 13.0;
+
+static DISCLOSURE_CLOSED: Icon = Icon {
+    name: "disclosure-closed",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M8 5l11 7-11 7z"/>"#,
+};
+
+static DISCLOSURE_OPEN: Icon = Icon {
+    name: "disclosure-open",
+    view: 24.0,
+    body: r#"<path fill="currentColor" d="M5 8h14l-7 11z"/>"#,
+};
+
+static FILE_ARCHIVE: Icon = Icon {
+    name: "lucide-file-archive",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12v-1"/><path d="M10 18v-2"/><path d="M10 7V6"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v16a2 2 0 0 0 .274 1.01"/><circle cx="10" cy="20" r="2"/></g>"#,
+};
+
+/// A press handler shared by a button and its Enter key.
+pub type Press<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
+/// An offered action: its label, whether it is disabled, and what it does.
+pub type Offer<'a, S> = (&'a str, bool, Press<S>);
+/// Moves a row one step up (-1) or down (1).
+pub type Move<S> = Rc<dyn Fn(&mut S, i8, &mut Tx)>;
+
+/// The popover's own text: Solid's `.right-panel-customization-label` (`0.75rem`).
+fn customize_font(weight: &str) -> TextStyle {
+    TextStyle::new(12.0, tokens(layout::dark()).number(weight).px())
+}
+
+fn customize_text(label: &str) -> El {
+    text(label)
+        .font(customize_font("font-weight-regular"))
+        .color(tokens(layout::dark()).color("text-primary"))
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+/// A paragraph of the Extensions section: it wraps to the popover's width.
+fn customize_paragraph(message: &str, color: &str) -> El {
+    text(message)
+        .font(customize_font("font-weight-regular"))
+        .color(tokens(layout::dark()).color(color))
+        .wrap()
+        .w_full()
+        .min_w(0.0)
+}
+
+fn customize_check(checked: bool) -> El {
+    let dark = layout::dark();
+    let k = &*kit(dark);
+    // Solid leaves these boxes to the browser: Chromium's own checkbox colours, per scheme.
+    let (on, off, edge, tick) = if dark {
+        (0x99C8FF, 0x3B3B3B, 0x858585, 0x3B3B3B)
+    } else {
+        (0x0075FF, 0xFFFFFF, 0x767676, 0xFFFFFF)
+    };
+    let mut mark = el()
+        .size(CUSTOMIZE_CHECK, CUSTOMIZE_CHECK)
+        .center()
+        .radius(2.0)
+        .fill(crate::tool_card::srgb_hex(if checked { on } else { off }))
+        .border(
+            1.0,
+            crate::tool_card::srgb_hex(if checked { on } else { edge }),
+        )
+        .border_layout()
+        .a11y_hidden();
+    if checked {
+        mark = mark.child(
+            icon(k.glyph.check_small, 10.0)
+                .color(crate::tool_card::srgb_hex(tick))
+                .a11y_hidden(),
+        );
+    }
+    mark
+}
+
+/// Solid's `.window-action`: a small bordered text button.
+fn customize_action<S: 'static>(
+    key: &str,
+    label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let action = Rc::new(press);
+    let on_press = action.clone();
+    let button = row()
+        .key(key)
+        .min_h(COMPACT_ICON_BTN)
+        .center()
+        .px(t.space(Space::Sm).px())
+        .role("button")
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .child(
+            text(label)
+                .font(TextStyle::new(
+                    t.number("font-size-xs").px(),
+                    t.number("font-weight-medium").px(),
+                ))
+                .color(t.color("text-secondary")),
+        );
+    if disabled {
+        return button.opacity(0.5);
+    }
+    button
+        .hover(t.color("surface-hover"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_key(enter_action(action))
+}
+
+/// ST5/ST6: Floating popover for right-panel tabs and Status sections customization, following
+/// Solid's `RightPanelCustomizationPopover`: the tab rows, Reset, then the Extensions section.
+/// `panel_width` is the right panel's: the popover is `min(18rem, 100% - 1rem)` wide, and it
+/// scrolls once it would pass the panel's bottom edge.
 pub fn customization_popover<S: 'static>(
     title: &str,
+    panel_width: f32,
     rows: impl IntoIterator<Item = El>,
     reset_label: &str,
     on_reset: impl Fn(&mut S, &mut Tx) + 'static,
     on_dismiss: impl Fn(&mut S, &mut Tx) + 'static,
+    extensions: impl IntoIterator<Item = El>,
 ) -> El {
     let t = tokens(layout::dark());
-    let reset_btn = layout::button_tx(reset_label, false, on_reset)
-        .full_width()
-        .key("right-panel-customize-reset");
-    col()
+    let sm = t.space(Space::Sm).px();
+    let reset = Rc::new(on_reset);
+    let reset_press = reset.clone();
+    let reset_btn = row()
+        .key("right-panel-customize-reset")
+        .w_full()
+        .center()
+        .mt(sm)
+        .px(sm)
+        .py(t.space(Space::Xs).px())
+        .role("button")
+        .label(reset_label)
+        .focusable(true)
+        .border(1.0, t.color("border-base"))
+        .border_layout()
+        .hover(t.color("surface-hover"))
+        .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+        .on_press_tx(move |s, tx| reset_press(s, tx))
+        .on_key(enter_action(reset))
+        .child(
+            text(reset_label)
+                .font(customize_font("font-weight-medium"))
+                .color(t.color("text-secondary")),
+        );
+    let popover = col()
         .key("right-panel-customization-popover")
         .role("group")
         .label(title)
-        .pin(
-            Some(t.space(Space::Sm).px()),
-            Some(t.length(Length::PanelHeader).px() + t.space(Space::Xs).px()),
-            None,
-            None,
-        )
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
         .raise()
-        .w(272.0)
-        .fill(t.color("surface-overlay"))
+        .fill(t.color("surface-secondary"))
         .border(1.0, t.color("border-base"))
         .border_layout()
         .pad(Space::Sm)
-        .separate(Space::Xs)
         .on_mount(|_: &mut S, tx| {
             tx.focus("right-panel-customization-popover", tx.focus_visible());
         })
@@ -341,8 +490,26 @@ pub fn customization_popover<S: 'static>(
                 false
             }
         })
-        .children(rows)
+        .child(
+            col()
+                .key("right-panel-customization-grid")
+                .w_full()
+                .gap(sm)
+                .children(rows),
+        )
         .child(reset_btn)
+        .children(extensions);
+    // The room the popover may take, down to the panel's bottom edge: it is as tall as its
+    // content until that passes the frame, then it shrinks to the frame and scrolls.
+    col()
+        .pin(
+            Some(sm),
+            Some(t.length(Length::PanelHeader).px() + t.space(Space::Xs).px()),
+            None,
+            Some(sm),
+        )
+        .w(CUSTOMIZE_WIDTH.min(panel_width - 2.0 * sm).max(0.0))
+        .child(popover)
 }
 
 /// ST6: Parent "Status" row in customization popover with expand chevron.
@@ -357,7 +524,7 @@ pub fn customization_status_parent_row<S: 'static>(
     } else {
         (&git_panel::CHEVRON_RIGHT, true)
     };
-    let mut chev = icon(glyph, 12.0).color(t.color("text-muted")).a11y_hidden();
+    let mut chev = icon(glyph, 14.0).color(t.color("text-muted")).a11y_hidden();
     if directional {
         chev = chev.mirror_in_rtl();
     }
@@ -366,90 +533,425 @@ pub fn customization_status_parent_row<S: 'static>(
     row()
         .key("right-panel-customize-status-group")
         .w_full()
-        .min_h(26.0)
         .items_center()
-        .gap(t.space(Space::Xs).px())
-        .px(t.space(Space::Xs).px())
+        .gap(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
         .role("button")
         .label(label)
         .expanded(expanded)
         .focusable(true)
-        .hover(t.color("menu-item-hover-bg"))
+        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
         .on_press_tx(move |s, tx| on_press(s, tx))
         .on_key(enter_action(action))
         .child(chev)
-        .child(
-            text(label)
-                .text_role(TextRole::Body)
-                .color(t.color("text-primary"))
-                .truncate()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        )
+        .child(customize_text(label))
 }
 
-/// ST6: Checkbox row in customization popover (for tabs or indented Status sections) with optional
-/// up/down reorder buttons.
+/// ST6: Checkbox row in customization popover, for a tab or an indented Status section.
+/// `locked` keeps the box checked while the row stays focusable; `on_move` reorders the row with
+/// the Up and Down keys, as Solid's popover does.
 #[allow(clippy::too_many_arguments)]
 pub fn customization_item_row<S: 'static>(
     key: String,
     label: &str,
     checked: bool,
-    disable_uncheck: bool,
+    locked: bool,
+    disabled: bool,
     indented: bool,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
-    reorder: Option<(
-        &str,
-        bool,
-        Rc<dyn Fn(&mut S, &mut Tx)>,
-        &str,
-        bool,
-        Rc<dyn Fn(&mut S, &mut Tx)>,
-    )>,
+    on_move: Option<Move<S>>,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let k = &*kit(dark);
-    let mut checkbox = Checkbox::new(checked).label(label);
-    if !disable_uncheck {
-        let on_toggle = Rc::new(on_toggle);
-        checkbox = checkbox.on_toggle_tx(move |s, tx| on_toggle(s, tx));
-    } else {
-        checkbox = checkbox.disabled(true);
-    }
-    let mut r = row()
+    let t = tokens(layout::dark());
+    let item = row()
         .key(key)
         .w_full()
-        .min_h(26.0)
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .py(t.space(Space::Xs).px())
+        .pl(if indented { CUSTOMIZE_INDENT } else { 0.0 })
+        .role("checkbox")
+        .checked(checked)
+        .label(label)
+        .disabled(disabled)
+        .focusable(!disabled)
+        .child(customize_check(checked))
+        .child(customize_text(label));
+    if disabled {
+        return item.opacity(0.55);
+    }
+    // A locked box cannot be unchecked, yet it keeps the focus: its row still moves.
+    let mut item = item.aria_disabled(locked);
+    if on_move.is_some() {
+        item = item.shortcut_hint("ArrowUp ArrowDown");
+    }
+    let toggle = Rc::new(on_toggle);
+    let press = toggle.clone();
+    item.focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+        .on_press_tx(move |s, tx| {
+            if !locked {
+                press(s, tx);
+            }
+        })
+        .on_key(move |s: &mut S, key, tx| {
+            if key.mods != rune::Mods::default() {
+                return false;
+            }
+            let step = match key.key {
+                rune::Key::Up => -1,
+                rune::Key::Down => 1,
+                _ => 0,
+            };
+            if step != 0 {
+                let Some(on_move) = &on_move else {
+                    return false;
+                };
+                on_move(s, step, tx);
+                return true;
+            }
+            let activate =
+                key.key == rune::Key::Enter || matches!(&key.key, rune::Key::Text(ch) if ch == " ");
+            if !activate {
+                return false;
+            }
+            if !locked && !tx.key_repeat() {
+                toggle(s, tx);
+            }
+            true
+        })
+}
+
+/// Solid's `.panel-extension-divider` between Reset and the Extensions section.
+pub fn customization_divider() -> El {
+    let t = tokens(layout::dark());
+    row()
+        .key("right-panel-customize-divider")
+        .w_full()
+        .min_h(1.0)
+        .max_h(1.0)
+        .my(t.space(Space::Sm).px())
+        .fill(t.color("border-divider"))
+        .a11y_hidden()
+}
+
+/// The Extensions section's summary line, a native disclosure in Solid.
+pub fn customization_disclosure<S: 'static>(
+    label: &str,
+    expanded: bool,
+    toggle: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let glyph = if expanded {
+        &DISCLOSURE_OPEN
+    } else {
+        &DISCLOSURE_CLOSED
+    };
+    let mut marker = icon(glyph, 10.0)
+        .color(t.color("text-primary"))
+        .a11y_hidden();
+    if !expanded {
+        marker = marker.mirror_in_rtl();
+    }
+    let action = Rc::new(toggle);
+    let on_press = action.clone();
+    row()
+        .key("right-panel-customize-extensions")
+        .w_full()
         .items_center()
         .gap(t.space(Space::Xs).px())
-        .pl(if indented {
-            t.space(Space::Lg).px()
-        } else {
-            t.space(Space::Xs).px()
-        })
-        .pr(t.space(Space::Xs).px())
-        .child(checkbox.build(k).grow(1.0).min_w(0.0).shrink());
+        .py(t.space(Space::Xs).px())
+        .role("button")
+        .label(label)
+        .expanded(expanded)
+        .focusable(true)
+        .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+        .on_press_tx(move |s, tx| on_press(s, tx))
+        .on_key(enter_action(action))
+        .child(marker)
+        .child(customize_text(label))
+}
 
-    if let Some((up_label, can_up, on_up, down_label, can_down, on_down)) = reorder {
-        r = r
-            .child(compact_icon_button(
-                &ARROW_UP,
-                up_label,
-                !can_up,
+/// The Extensions section's search field with its refresh and install-from-file buttons.
+/// `install` is `None` where the host cannot read a package file.
+pub fn extension_toolbar<S: 'static>(
+    search: El,
+    refresh_label: &str,
+    refreshing: bool,
+    on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
+    install: Option<Offer<'_, S>>,
+) -> El {
+    let t = tokens(layout::dark());
+    let mut bar = row()
+        .key("panel-extension-search-row")
+        .w_full()
+        .items_center()
+        .gap(t.space(Space::Sm).px())
+        .mt(t.space(Space::Sm).px())
+        .mb(t.space(Space::Sm).px())
+        .child(search.grow(1.0).shrink().min_w(0.0))
+        .child(
+            compact_ghost_icon_button(
+                &crate::workspace_tree::icons::REFRESH_CW,
+                refresh_label,
+                refreshing,
                 false,
-                move |s, tx| on_up(s, tx),
-            ))
-            .child(compact_icon_button(
-                &ARROW_DOWN,
-                down_label,
-                !can_down,
-                false,
-                move |s, tx| on_down(s, tx),
-            ));
+                on_refresh,
+            )
+            .key("panel-extension-refresh"),
+        );
+    if let Some((label, disabled, press)) = install {
+        bar = bar.child(
+            compact_ghost_icon_button(&FILE_ARCHIVE, label, disabled, false, move |s, tx| {
+                press(s, tx)
+            })
+            .key("panel-extension-zip"),
+        );
     }
-    r
+    bar
+}
+
+/// One extension of the Extensions section: its name and version, then what can be done with
+/// it. `install` offers the catalogue's package (or its other version), `remove` an installed one.
+pub fn extension_row<S: 'static>(
+    id: &str,
+    name: &str,
+    version: &str,
+    details: &str,
+    install: Option<Offer<'_, S>>,
+    remove: Option<Offer<'_, S>>,
+    below: Option<El>,
+) -> El {
+    let t = tokens(layout::dark());
+    let mut actions = row().items_center().gap(t.space(Space::Sm).px());
+    if let Some((label, disabled, press)) = install {
+        actions = actions.child(
+            compact_ghost_icon_button(
+                &crate::attachment::DOWNLOAD,
+                label,
+                disabled,
+                false,
+                move |s, tx| press(s, tx),
+            )
+            .key("install"),
+        );
+    }
+    if let Some((label, disabled, press)) = remove {
+        actions = actions.child(
+            compact_ghost_icon_button(&TRASH_2, label, disabled, false, move |s, tx| press(s, tx))
+                .key("remove"),
+        );
+    }
+    let title = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .items_center()
+        .gap(t.space(Space::Xs).px())
+        .help(details)
+        .child(customize_text(name))
+        .child(
+            text(version)
+                .font(TextStyle::new(
+                    t.number("font-size-xs").px(),
+                    t.number("font-weight-regular").px(),
+                ))
+                .color(t.color("text-muted")),
+        );
+    col()
+        .key(format!("panel-extension-{id}"))
+        .w_full()
+        .role("group")
+        .label(name)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-divider"))
+        .child(
+            row()
+                .w_full()
+                .min_h(28.0)
+                .items_center()
+                .gap(t.space(Space::Xs).px())
+                .child(title)
+                .child(actions),
+        )
+        .children(below)
+}
+
+/// A line of the Extensions section that reports its state: `alert` for a failure.
+pub fn extension_note(key: &str, message: &str, alert: bool) -> El {
+    customize_paragraph(message, if alert { "text-primary" } else { "text-muted" })
+        .key(key)
+        .role(if alert { "alert" } else { "status" })
+        .my(tokens(layout::dark()).space(Space::Sm).px())
+}
+
+/// The question an installed extension's removal asks, inside its row.
+pub fn extension_removal<S: 'static>(
+    message: &str,
+    confirm_label: &str,
+    cancel_label: &str,
+    busy: bool,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let sm = t.space(Space::Sm).px();
+    col()
+        .key("removal")
+        .w_full()
+        .py(sm)
+        .gap(sm)
+        .child(customize_paragraph(message, "text-primary"))
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(sm)
+                .child(customize_action("confirm", confirm_label, busy, on_confirm))
+                .child(customize_action("cancel", cancel_label, busy, on_cancel)),
+        )
+}
+
+/// What an extension asks before it is installed: who made it, each permission it declares,
+/// the warning, and the acknowledgement that unlocks the install button. `summary` is a
+/// disclosure: open, `details` gives the package's repository and digest under it.
+#[allow(clippy::too_many_arguments)]
+pub fn extension_review<S: 'static>(
+    title: &str,
+    summary: &str,
+    details: Option<(&str, &str)>,
+    on_details: impl Fn(&mut S, &mut Tx) + 'static,
+    permissions_title: &str,
+    permissions: &[String],
+    warning: &str,
+    trust_label: &str,
+    trusted: bool,
+    confirm_label: &str,
+    cancel_label: &str,
+    busy: bool,
+    on_trust: impl Fn(&mut S, &mut Tx) + 'static,
+    on_confirm: impl Fn(&mut S, &mut Tx) + 'static,
+    on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(layout::dark());
+    let sm = t.space(Space::Sm).px();
+    let xs = t.space(Space::Xs).px();
+    let trust = Rc::new(on_trust);
+    let trust_press = trust.clone();
+    let details_toggle = Rc::new(on_details);
+    let details_press = details_toggle.clone();
+    let mut marker = icon(
+        if details.is_some() {
+            &DISCLOSURE_OPEN
+        } else {
+            &DISCLOSURE_CLOSED
+        },
+        10.0,
+    )
+    .color(t.color("text-muted"))
+    .a11y_hidden();
+    if details.is_none() {
+        marker = marker.mirror_in_rtl();
+    }
+    let bullets = permissions.iter().enumerate().map(|(index, permission)| {
+        row()
+            .key(format!("permission-{index}"))
+            .w_full()
+            .gap(xs)
+            .child(
+                text("•")
+                    .font(customize_font("font-weight-regular"))
+                    .color(t.color("text-primary"))
+                    .a11y_hidden(),
+            )
+            .child(
+                customize_paragraph(permission, "text-primary")
+                    .grow(1.0)
+                    .shrink(),
+            )
+    });
+    col()
+        .key("panel-extension-review")
+        .w_full()
+        .mt(sm)
+        .gap(sm)
+        .child(
+            text(title)
+                .font(customize_font("font-weight-semibold"))
+                .color(t.color("text-primary"))
+                .wrap()
+                .w_full()
+                .min_w(0.0),
+        )
+        .child(
+            row()
+                .key("panel-extension-details")
+                .w_full()
+                .gap(xs)
+                .role("button")
+                .label(summary)
+                .expanded(details.is_some())
+                .focusable(true)
+                .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+                .on_press_tx(move |s, tx| details_press(s, tx))
+                .on_key(enter_action(details_toggle))
+                .child(row().min_h(16.0).items_center().child(marker))
+                .child(
+                    customize_paragraph(summary, "text-muted")
+                        .grow(1.0)
+                        .shrink(),
+                ),
+        )
+        .children(details.map(|(repository, digest)| {
+            col()
+                .key("panel-extension-details-body")
+                .w_full()
+                .gap(xs)
+                .child(customize_paragraph(repository, "text-muted").wrap_anywhere())
+                .child(
+                    text(digest)
+                        .font(TextStyle::new(
+                            t.number("font-size-xs").px(),
+                            t.number("font-weight-regular").px(),
+                        ))
+                        .color(t.color("text-muted"))
+                        .wrap_anywhere()
+                        .w_full()
+                        .min_w(0.0),
+                )
+        }))
+        .child(customize_paragraph(permissions_title, "text-primary"))
+        .child(col().w_full().gap(xs).pl(xs).children(bullets))
+        .child(customize_paragraph(warning, "text-primary"))
+        .child(
+            row()
+                .key("panel-extension-trust")
+                .w_full()
+                .gap(xs)
+                .role("checkbox")
+                .checked(trusted)
+                .label(trust_label)
+                .focusable(true)
+                .focus_ring(1.0, 2.0, t.color("focus-ring-color"))
+                .on_press_tx(move |s, tx| trust_press(s, tx))
+                .on_key(enter_action(trust))
+                .child(customize_check(trusted).mt(2.0))
+                .child(
+                    customize_paragraph(trust_label, "text-primary")
+                        .grow(1.0)
+                        .shrink(),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(sm)
+                .child(customize_action(
+                    "confirm",
+                    confirm_label,
+                    busy || !trusted,
+                    on_confirm,
+                ))
+                .child(customize_action("cancel", cancel_label, busy, on_cancel)),
+        )
 }
 
 /// Semantic drag step reported by [`status_section_header`]'s reorder grip.

@@ -17,6 +17,9 @@ pub struct Package {
     pub name: String,
     pub version: String,
     pub author: String,
+    pub license: String,
+    pub repository: String,
+    pub api_version: u64,
     pub description: String,
     pub permissions: Vec<String>,
     pub digest: String,
@@ -31,6 +34,9 @@ fn package(row: &Value) -> Option<Package> {
         name: text(&manifest["name"])?,
         version: text(&manifest["version"])?,
         author: text(&manifest["author"]).unwrap_or_default(),
+        license: text(&manifest["license"]).unwrap_or_default(),
+        repository: text(&manifest["repository"]).unwrap_or_default(),
+        api_version: manifest["apiVersion"].as_u64().unwrap_or_default(),
         description: text(&row["description"]).unwrap_or_default(),
         permissions: manifest["permissions"]
             .as_array()?
@@ -83,9 +89,30 @@ impl Backend {
         self.panel_script_rows("/catalog").await
     }
 
-    /// Installs the catalogue's package `id` at exactly `digest`, the user having read its permissions.
-    pub async fn install_panel_script(&self, id: &str, digest: &str) -> Result<()> {
-        let body = json!({ "id": id, "digest": digest, "acknowledged": true });
+    /// Installs the catalogue's `package`, the user having read its manifest over `installed`,
+    /// the digest installed then (`None`: none). The backend refuses when the archive's
+    /// manifest is another one, or when the installed package has changed since.
+    pub async fn install_panel_script(
+        &self,
+        package: &Package,
+        installed: Option<&str>,
+    ) -> Result<()> {
+        let body = json!({
+            "id": package.id,
+            "digest": package.digest,
+            "manifest": {
+                "id": package.id,
+                "name": package.name,
+                "version": package.version,
+                "author": package.author,
+                "license": package.license,
+                "repository": package.repository,
+                "apiVersion": package.api_version,
+                "permissions": package.permissions,
+            },
+            "installed": installed,
+            "acknowledged": true,
+        });
         timed(
             self.client
                 .post(self.panel_scripts_url("/catalog/install"))

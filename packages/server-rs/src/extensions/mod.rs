@@ -42,7 +42,7 @@ static VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-[a-zA-Z0-9.-]{1,40})?$").unwrap());
 static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$").unwrap());
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Manifest {
     id: String,

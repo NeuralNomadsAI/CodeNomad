@@ -302,6 +302,7 @@ pub(crate) fn section_label(id: &str) -> &'static str {
 
 pub(super) fn popover_view(
     s: &State,
+    panel_width: f32,
     available_tabs: &[RightPanelTab],
     available_sections: &[&'static str],
 ) -> Option<El> {
@@ -332,31 +333,17 @@ pub(super) fn popover_view(
             ));
             if state.status_group_expanded {
                 let displayed: Vec<&'static str> = ordered_sections.clone();
-                let total = displayed.len();
-                for (idx, section_id) in displayed.iter().copied().enumerate() {
+                for section_id in displayed.iter().copied() {
                     let visible = !config.is_section_hidden(section_id);
                     let disable_hide = visible && visible_section_count <= 1;
                     let label = section_label(section_id);
                     let avail_copy: Vec<&'static str> = available_sections.to_vec();
                     let scope_toggle = s.input_scope.clone();
-                    let scope_up = s.input_scope.clone();
-                    let scope_down = s.input_scope.clone();
-                    let disp_up = displayed.clone();
-                    let disp_down = displayed.clone();
-
-                    let up_label = t("instanceShell.rightPanel.customize.moveStatusSectionUp")
-                        .replace("{label}", label);
-                    let down_label = t("instanceShell.rightPanel.customize.moveStatusSectionDown")
-                        .replace("{label}", label);
-
-                    let on_up: Rc<dyn Fn(&mut State, &mut Tx)> = Rc::new(move |s, _tx| {
-                        if s.current_scope(&scope_up) {
-                            mutate(|cfg| cfg.move_status_section(&disp_up, section_id, -1));
-                        }
-                    });
-                    let on_down: Rc<dyn Fn(&mut State, &mut Tx)> = Rc::new(move |s, _tx| {
-                        if s.current_scope(&scope_down) {
-                            mutate(|cfg| cfg.move_status_section(&disp_down, section_id, 1));
+                    let scope_move = s.input_scope.clone();
+                    let moved = displayed.clone();
+                    let on_move: status_panel::Move<State> = Rc::new(move |s, step, _tx| {
+                        if s.current_scope(&scope_move) {
+                            mutate(|cfg| cfg.move_status_section(&moved, section_id, step));
                         }
                     });
 
@@ -365,6 +352,7 @@ pub(super) fn popover_view(
                         label,
                         visible,
                         disable_hide,
+                        false,
                         true,
                         move |s: &mut State, _tx| {
                             if s.current_scope(&scope_toggle) {
@@ -373,14 +361,7 @@ pub(super) fn popover_view(
                                 });
                             }
                         },
-                        Some((
-                            &up_label,
-                            idx > 0,
-                            on_up,
-                            &down_label,
-                            idx + 1 < total,
-                            on_down,
-                        )),
+                        Some(on_move),
                     ));
                 }
             }
@@ -392,6 +373,7 @@ pub(super) fn popover_view(
                 format!("customize-tab-{id}"),
                 tab_label(tab),
                 visible,
+                false,
                 false,
                 false,
                 move |s: &mut State, tx| {
@@ -408,12 +390,17 @@ pub(super) fn popover_view(
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    extension_rows(s, &mut rows);
+    extension_tabs(s, &mut rows);
+    #[cfg(not(target_arch = "wasm32"))]
+    let extensions = extension_section(s);
+    #[cfg(target_arch = "wasm32")]
+    let extensions: Vec<El> = Vec::new();
 
     let scope_reset = s.input_scope.clone();
     let scope_dismiss = s.input_scope.clone();
     Some(status_panel::customization_popover(
         t("instanceShell.rightPanel.customize.title"),
+        panel_width,
         rows,
         t("instanceShell.rightPanel.customize.reset"),
         move |s: &mut State, tx| {
@@ -428,84 +415,215 @@ pub(super) fn popover_view(
                 tx.return_focus("right-panel-customize-toggle", false);
             }
         },
+        extensions,
     ))
 }
 
-/// The Extensions section: the installed panel scripts, then the catalogue's other ones. A
-/// checked row is an enabled package; checking a catalogue row installs it first.
+/// A handler of the Extensions section: it acts only while its window scope is current.
 #[cfg(not(target_arch = "wasm32"))]
-fn extension_rows(s: &State, rows: &mut Vec<El>) {
-    use crate::panel_scripts::Catalogue;
-    let host = &s.panel_scripts;
+fn scoped(
+    s: &State,
+    act: impl Fn(&mut State, &codenomad_client::Wake) + 'static,
+) -> Rc<dyn Fn(&mut State, &mut Tx)> {
     let scope = s.input_scope.clone();
-    rows.push(
-        status_panel::customization_status_parent_row(
-            t("panelExtensions.section"),
-            host.section_open,
-            move |s: &mut State, _tx| {
-                if s.current_scope(&scope) {
-                    let wake = s.wake.clone();
-                    s.panel_scripts.open_section(&wake);
-                }
-            },
-        )
-        .key("right-panel-customize-extensions"),
-    );
-    if !host.section_open {
-        return;
-    }
-    let installed = host.installed();
-    let catalogue: &[_] = match &host.catalogue {
-        Catalogue::Listed(catalogue) => catalogue,
-        _ => &[],
-    };
-    let offered = catalogue
-        .iter()
-        .filter(|package| !installed.iter().any(|row| row.id == package.id));
-    for package in installed.iter().chain(offered).cloned() {
-        let scope = s.input_scope.clone();
-        let label = format!("{} {}", package.name, package.version);
-        let key = format!("customize-extension-{}", package.id);
-        // The catalogue's other version of an installed package, offered on its own row.
-        let newer = catalogue
-            .iter()
-            .find(|listed| listed.id == package.id && listed.digest != package.digest)
-            .filter(|_| installed.iter().any(|row| row.id == package.id))
-            .cloned();
+    Rc::new(move |s, tx| {
+        if s.current_scope(&scope) {
+            let wake = s.wake.clone();
+            act(s, &wake);
+            tx.instant();
+        }
+    })
+}
+
+/// One checkbox per installed panel script, after the panel's own tabs: a checked script shows
+/// its tab and runs its panel.
+#[cfg(not(target_arch = "wasm32"))]
+fn extension_tabs(s: &State, rows: &mut Vec<El>) {
+    let host = &s.panel_scripts;
+    for package in host.installed().iter().cloned() {
+        let (key, name, enabled) = (
+            format!("customize-tab-extension-{}", package.id),
+            package.name.clone(),
+            package.enabled,
+        );
+        let toggle = scoped(s, move |s, wake| {
+            s.panel_scripts.set_enabled(&package, !enabled, wake)
+        });
         rows.push(status_panel::customization_item_row(
             key,
-            &label,
-            package.enabled,
+            &name,
+            enabled,
+            false,
             host.busy(),
-            true,
-            move |s: &mut State, tx| {
-                if s.current_scope(&scope) {
-                    let wake = s.wake.clone();
-                    s.panel_scripts.toggle(&package, &wake);
-                    tx.instant();
-                }
-            },
+            false,
+            move |s: &mut State, tx| toggle(s, tx),
             None,
         ));
-        if let Some(newer) = newer {
-            let scope = s.input_scope.clone();
-            rows.push(status_panel::customization_item_row(
-                format!("customize-extension-replace-{}", newer.id),
-                &format!("{} {}", t("panelExtensions.catalog.replace"), newer.version),
-                false,
-                host.busy(),
-                true,
-                move |s: &mut State, tx| {
-                    if s.current_scope(&scope) {
-                        let wake = s.wake.clone();
-                        s.panel_scripts.replace(&newer, &wake);
-                        tx.instant();
-                    }
-                },
-                None,
-            ));
-        }
     }
+}
+
+/// The Extensions section under Reset: the search field, then the installed panel scripts and
+/// the catalogue's other ones, or the review of the package about to be installed.
+#[cfg(not(target_arch = "wasm32"))]
+fn extension_section(s: &State) -> Vec<El> {
+    use crate::panel_scripts::Catalogue;
+    let host = &s.panel_scripts;
+    let open = scoped(s, |s, wake| s.panel_scripts.open_section(wake));
+    let mut out = vec![
+        status_panel::customization_divider(),
+        status_panel::customization_disclosure(
+            t("panelExtensions.section"),
+            host.section_open,
+            move |s: &mut State, tx| open(s, tx),
+        ),
+    ];
+    // Shown with the section closed too: a tab's checkbox above may be what failed.
+    if host.failed {
+        out.push(status_panel::extension_note(
+            "panel-extension-error",
+            t("panelExtensions.error"),
+            true,
+        ));
+    }
+    if !host.section_open {
+        return out;
+    }
+    let busy = host.busy();
+    if let Some(package) = &host.reviewed {
+        let permissions: Vec<String> = codenomad_panel_script::Permission::ALL
+            .iter()
+            .map(|permission| permission.name())
+            // Every package reads the session context: the heading says so, no line repeats it.
+            .filter(|name| *name != codenomad_panel_script::Permission::SessionContext.name())
+            .filter(|name| package.permissions.iter().any(|held| held == name))
+            .map(|name| t(&format!("panelExtensions.api4.{name}")).to_owned())
+            .collect();
+        let trust = scoped(s, |s, _| s.panel_scripts.trusted = !s.panel_scripts.trusted);
+        let install = scoped(s, |s, wake| s.panel_scripts.install(wake));
+        let cancel = scoped(s, |s, _| s.panel_scripts.close_review());
+        let details = scoped(s, |s, _| {
+            s.panel_scripts.details_open = !s.panel_scripts.details_open
+        });
+        out.push(status_panel::extension_review(
+            &format!("{} {}", package.name, package.version),
+            &format!(
+                "{} · {} · API {}",
+                package.author, package.license, package.api_version
+            ),
+            host.details_open
+                .then_some((package.repository.as_str(), package.digest.as_str())),
+            move |s: &mut State, tx| details(s, tx),
+            t("panelExtensions.api4.permissions"),
+            &permissions,
+            t("panelExtensions.warning"),
+            t("panelExtensions.trust"),
+            host.trusted,
+            t("panelExtensions.confirm"),
+            t("panelExtensions.cancel"),
+            busy,
+            move |s: &mut State, tx| trust(s, tx),
+            move |s: &mut State, tx| install(s, tx),
+            move |s: &mut State, tx| cancel(s, tx),
+        ));
+        return out;
+    }
+    let refresh = scoped(s, |s, wake| s.panel_scripts.refresh(wake));
+    let label = t("panelExtensions.catalog.search");
+    let search =
+        rune_theme_codenomad::git_panel::filter_input(&host.query, label, |s: &mut State| {
+            &mut s.panel_scripts.query
+        })
+        .key("panel-extension-search");
+    out.push(status_panel::extension_toolbar(
+        search,
+        t("instanceShell.rightPanel.actions.refresh"),
+        host.reading() || busy,
+        move |s: &mut State, tx| refresh(s, tx),
+        None,
+    ));
+    if matches!(host.catalogue, Catalogue::Failed) {
+        out.push(status_panel::extension_note(
+            "panel-extension-catalog-error",
+            t("panelExtensions.catalog.error"),
+            true,
+        ));
+    }
+    let installed = host.installed();
+    let offered = host.offered();
+    let wanted = host.query.text.trim().to_lowercase();
+    let listed: Vec<_> = installed
+        .iter()
+        .chain(
+            offered
+                .iter()
+                .filter(|package| !installed.iter().any(|row| row.id == package.id)),
+        )
+        .filter(|package| {
+            let entry = offered.iter().find(|entry| entry.id == package.id);
+            format!(
+                "{} {} {}",
+                package.name,
+                package.id,
+                entry.map_or("", |entry| entry.description.as_str())
+            )
+            .to_lowercase()
+            .contains(&wanted)
+        })
+        .collect();
+    if listed.is_empty() && !host.reading() {
+        out.push(status_panel::extension_note(
+            "panel-extension-empty",
+            t("panelExtensions.catalog.empty"),
+            false,
+        ));
+    }
+    for package in listed {
+        let is_installed = installed.iter().any(|row| row.id == package.id);
+        let entry = offered.iter().find(|entry| entry.id == package.id);
+        let other = entry.filter(|entry| !is_installed || entry.digest != package.digest);
+        let install_label = t(if is_installed {
+            "panelExtensions.catalog.replace"
+        } else {
+            "panelExtensions.catalog.install"
+        });
+        let install = other
+            .cloned()
+            .map(|entry| scoped(s, move |s, _| s.panel_scripts.review(entry.clone())));
+        let remove = is_installed.then(|| {
+            let package = package.clone();
+            scoped(s, move |s, _| s.panel_scripts.ask_removal(&package))
+        });
+        let asked = host
+            .removal
+            .as_ref()
+            .is_some_and(|(id, digest)| *id == package.id && *digest == package.digest);
+        let below = (is_installed && asked).then(|| {
+            let confirm = scoped(s, |s, wake| s.panel_scripts.remove(wake));
+            let cancel = scoped(s, |s, _| s.panel_scripts.removal = None);
+            status_panel::extension_removal(
+                t("panelExtensions.removeWarning"),
+                t("panelExtensions.removeConfirm"),
+                t("panelExtensions.cancel"),
+                busy,
+                move |s: &mut State, tx| confirm(s, tx),
+                move |s: &mut State, tx| cancel(s, tx),
+            )
+        });
+        let description = entry.map_or("", |entry| entry.description.as_str());
+        out.push(status_panel::extension_row(
+            &package.id,
+            &package.name,
+            &package.version,
+            &format!(
+                "{description}\n{}\n{}\n{}\n{}",
+                package.id, package.author, package.repository, package.digest
+            ),
+            install.map(|press| (install_label, busy || host.reading(), press)),
+            remove.map(|press| (t("panelExtensions.remove"), busy, press)),
+            below,
+        ));
+    }
+    out
 }
 fn read_string_array(value: Option<&serde_json::Value>) -> Vec<String> {
     value
