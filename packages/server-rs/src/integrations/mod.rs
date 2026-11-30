@@ -283,6 +283,7 @@ async fn get_integrations(
     State(app): State<Shared>,
     workspace: Result<Path<String>, PathRejection>,
     RawQuery(raw): RawQuery,
+    headers: HeaderMap,
     principal: Option<Extension<Principal>>,
 ) -> Response {
     let Ok(Path(workspace_id)) = workspace else {
@@ -294,7 +295,13 @@ async fn get_integrations(
     let Some(location) = parse_read_query(raw.as_deref()) else {
         return no_store((Status::BAD_REQUEST, Json(json!({ "error": INVALID_READ }))).into_response());
     };
-    match reader::read(&app, &workspace_id, &location, principal_token(principal).as_ref()).await {
+    let reuse_catalog = headers
+        .get_all("prefer")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|value| value.trim().eq_ignore_ascii_case("codenomad-cached-catalog"));
+    match reader::read(&app, &workspace_id, &location, principal_token(principal).as_ref(), reuse_catalog).await {
         Ok(view) => no_store((Status::OK, Json(view)).into_response()),
         Err(Fail::Status(status, message)) => no_store((status, Json(json!({ "error": message }))).into_response()),
         Err(Fail::Generic) => no_store(

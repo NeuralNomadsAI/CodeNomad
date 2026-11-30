@@ -52,6 +52,65 @@ use super::{
 const SECRET: &str = "SECRET_SENTINEL_TOKEN_SCRIPT_BINDING_PORT";
 const GIT_PREFIX: &str = "github:NeuralNomadsAI/opencode-integrations#";
 
+#[tokio::test]
+async fn integrations_display_uses_known_catalog_while_one_refresh_is_pending() {
+    let h = Harness::new().await;
+    h.app
+        .integration_catalog
+        .seed_view_for_test(
+            CatalogAvailability::Stale,
+            Some("2026-11-30T12:00:00Z".into()),
+            IntegrationCatalog { integrations: vec![entry("mail", "api")] },
+        )
+        .await;
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let fetch = {
+        let (hits, started, release) = (hits.clone(), started.clone(), release.clone());
+        move || {
+            let (hits, started, release) = (hits.clone(), started.clone(), release.clone());
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                started.notify_one();
+                release.notified().await;
+                Json(json!([]))
+            }
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/releases", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, Router::new().fallback(any(fetch))).await.unwrap() });
+    h.app.integration_catalog.set_releases_url(Some(url)).await;
+
+    let dir = h.dir();
+    let read = || h.client.get(h.url("")).query(&[("directory", &dir)]);
+    let display = || read().header("prefer", "codenomad-cached-catalog").send();
+    let start_time = std::time::Instant::now();
+    let (a, b) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(display(), display()) })
+        .await
+        .expect("display reads waited for the held catalog refresh");
+    let elapsed = start_time.elapsed();
+    eprintln!("Integrations concurrent display pair: {elapsed:?}");
+    for response in [a.unwrap(), b.unwrap()] {
+        assert_eq!(response.status(), Status::OK);
+        let body = response.json::<Value>().await.unwrap();
+        assert_eq!(body["integrations"][0]["id"], "mail");
+    }
+    tokio::time::timeout(Duration::from_secs(2), started.notified()).await.unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let refresh = read().send();
+    tokio::pin!(refresh);
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut refresh).await.is_err());
+    release.notify_one();
+    let response = tokio::time::timeout(Duration::from_secs(5), refresh).await.unwrap().unwrap();
+    let response = response.json::<Value>().await.unwrap();
+    assert_eq!(response["catalog"]["state"], "stale");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    server.abort();
+}
+
 struct TempDir(PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {

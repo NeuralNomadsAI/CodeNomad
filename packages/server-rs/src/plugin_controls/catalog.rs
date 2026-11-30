@@ -145,12 +145,13 @@ impl CatalogState {
 pub(crate) struct CatalogSource {
     state_file: Option<PathBuf>,
     state: Arc<Mutex<CatalogState>>,
+    events: std::sync::Weak<crate::events::Hub>,
 }
 
 impl CatalogSource {
-    pub(crate) fn new(state_file: Option<PathBuf>) -> Self {
+    pub(crate) fn new(state_file: Option<PathBuf>, events: std::sync::Weak<crate::events::Hub>) -> Self {
         let releases_url = if cfg!(test) { None } else { Some(INTEGRATION_CATALOG_RELEASES_URL.to_owned()) };
-        Self { state_file, state: Arc::new(Mutex::new(CatalogState { releases_url, ..Default::default() })) }
+        Self { state_file, state: Arc::new(Mutex::new(CatalogState { releases_url, ..Default::default() })), events }
     }
 
     #[cfg(test)]
@@ -204,6 +205,14 @@ impl CatalogSource {
     }
 
     pub(crate) async fn read_view(&self, refresh: bool) -> IntegrationCatalogView {
+        self.view(refresh, false).await
+    }
+
+    pub(crate) async fn display_view(&self) -> IntegrationCatalogView {
+        self.view(true, true).await
+    }
+
+    async fn view(&self, refresh: bool, reuse_known: bool) -> IntegrationCatalogView {
         self.ensure_loaded().await;
         if !refresh {
             return self.state.lock().await.view();
@@ -220,7 +229,7 @@ impl CatalogSource {
             if fresh {
                 return st.view();
             }
-            if let Some(notify) = st.refreshing.clone() {
+            let waiter = if let Some(notify) = st.refreshing.clone() {
                 notify
             } else {
                 let notify = Arc::new(Notify::new());
@@ -231,11 +240,16 @@ impl CatalogSource {
                 let list_etag = st.list_tag.as_ref().map(|t| t.etag.clone());
                 let list_release = st.list_tag.as_ref().and_then(|t| t.release.clone());
                 let notify_done = notify.clone();
+                let events = self.events.clone();
                 tokio::spawn(async move {
-                    run_refresh(state, state_file, url, known_rev, list_etag, list_release, notify_done).await;
+                    run_refresh(state, state_file, url, known_rev, list_etag, list_release, notify_done, events).await;
                 });
                 notify
+            };
+            if reuse_known && st.known.is_some() {
+                return st.view();
             }
+            waiter
         };
         let notified = waiter.notified();
         tokio::pin!(notified);
@@ -284,6 +298,7 @@ async fn run_refresh(
     cached_etag: Option<String>,
     cached_release: Option<Release>,
     notify_done: Arc<Notify>,
+    events: std::sync::Weak<crate::events::Hub>,
 ) {
     let total_budget = Duration::from_millis(INTEGRATION_CATALOG_TIMEOUT_MS);
     let outcome = match Client::builder().build() {
@@ -321,9 +336,13 @@ async fn run_refresh(
             }
             let mut st = state.lock().await;
             st.list_tag = new_tag;
+            let fetched_at = known.fetched_at.clone();
             st.known = Some(known);
             st.attempt = Some(Attempt { at_ms: now_ms(), ok: true, until_ms: None });
             st.refreshing = None;
+            if let Some(events) = events.upgrade() {
+                events.publish(json!({"type":"integrations.catalogChanged","fetchedAt":fetched_at}));
+            }
         }
         Ok(Ok((Some(RefreshMatch::Unchanged), new_tag))) => {
             let mut st = state.lock().await;
