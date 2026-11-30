@@ -548,12 +548,17 @@ pub fn mission_row<S: 'static>(
     let title_style = TextStyle::new(
         title_size,
         if selected {
-            t.number("font-weight-semibold").px()
+            t.number("font-weight-medium").px()
         } else {
             t.number("font-weight-regular").px()
         },
     )
     .lh(title_size * t.number("line-height-normal").px());
+    let title_color = t.color(if selected {
+        "text-primary"
+    } else {
+        "text-secondary"
+    });
     let action = Rc::new(on_select);
     let press = action.clone();
     let leading = chevron.unwrap_or_else(|| row().w(CHEVRON_SLOT_WIDTH).h(TOOLBAR_BUTTON_SIZE));
@@ -574,7 +579,7 @@ pub fn mission_row<S: 'static>(
         .child(
             text(title)
                 .font(title_style)
-                .color(t.color("text-primary"))
+                .color(title_color)
                 .truncate()
                 .remaining()
                 .min_w(0.0),
@@ -932,11 +937,48 @@ pub fn task_card(
     outer
 }
 
-/// Mission Reader top toolbar with heading, semantic status pill, optional subtitle, and close button.
+/// Compact Missions filter field height matching Solid `.mission-picker-search`
+/// (`--control-height-sm`, rising to `--touch-target-size` on coarse pointers).
+pub fn search_field_height(touch: bool) -> f32 {
+    tokens(dark())
+        .length(if touch {
+            Length::TouchTarget
+        } else {
+            Length::ControlSmall
+        })
+        .px()
+}
+
+/// Centered narrow reading column (`~640px`, matching Solid `.mission-reader article` `90ch`).
+pub fn reader_column(content: El) -> El {
+    let t = tokens(dark());
+    row().full_width().justify_center().child(
+        content
+            .full_width()
+            .max_w(640.0)
+            .px(t.space(Space::Md).px())
+            .py(t.space(Space::Sm).px()),
+    )
+}
+
+/// Compact section heading inside the Mission Reader body.
+pub fn reader_section_heading(label: &str) -> El {
+    let t = tokens(dark());
+    let size = t.number("font-size-sm").px();
+    let style = TextStyle::new(size, t.number("font-weight-semibold").px())
+        .lh(size * t.number("line-height-tight").px());
+    text(label)
+        .font(style)
+        .color(t.color("text-secondary"))
+        .role("heading")
+}
+
+/// Mission Reader top toolbar with heading, optional info cue or status pill, optional subtitle,
+/// and close button.
 pub fn reader_header(
     title: &str,
-    status_label: &str,
-    status_tone: StatusTone,
+    status: Option<(&str, StatusTone)>,
+    info_help: Option<&str>,
     subtitle: Option<&str>,
     close_button: El,
 ) -> El {
@@ -944,25 +986,48 @@ pub fn reader_header(
     let title_size = t.number("font-size-base").px();
     let title_style = TextStyle::new(title_size, t.number("font-weight-semibold").px())
         .lh(title_size * t.number("line-height-tight").px());
-    let mut left = col().remaining().min_w(0.0).separate(Space::Xxs).child(
-        row()
-            .full_width()
-            .min_w(0.0)
-            .flex_wrap()
-            .center_y()
-            .gap(t.space(Space::Xs).px())
-            .child(
-                text(title)
-                    .font(title_style)
-                    .color(t.color("text-primary"))
-                    .role("heading")
-                    .help(title)
-                    .wrap_anywhere()
-                    .shrink()
-                    .min_w(0.0),
-            )
-            .child(status_badge(status_label, status_tone)),
-    );
+    let mut heading_row = row()
+        .full_width()
+        .min_w(0.0)
+        .flex_wrap()
+        .center_y()
+        .gap(t.space(Space::Xs).px())
+        .child(
+            text(title)
+                .font(title_style)
+                .color(t.color("text-primary"))
+                .role("heading")
+                .help(title)
+                .wrap_anywhere()
+                .shrink()
+                .min_w(0.0),
+        );
+    if let Some(tip) = info_help {
+        heading_row = heading_row.child(
+            row()
+                .key("mission-reader-info")
+                .size(20.0, 20.0)
+                .center()
+                .focusable(true)
+                .role("button")
+                .label(tip)
+                .help(tip)
+                .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+                .child(
+                    icon(&crate::timeline::icons::INFO, 14.0)
+                        .color(t.color("text-muted"))
+                        .a11y_hidden(),
+                ),
+        );
+    }
+    if let Some((status_label, status_tone)) = status {
+        heading_row = heading_row.child(status_badge(status_label, status_tone));
+    }
+    let mut left = col()
+        .remaining()
+        .min_w(0.0)
+        .separate(Space::Xxs)
+        .child(heading_row);
     if let Some(sub) = subtitle {
         left = left.child(
             text(sub)

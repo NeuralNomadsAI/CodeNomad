@@ -45,12 +45,13 @@ fn io_language_font() -> TextStyle {
     TextStyle::new(size, weight).lh(lh).tracking(size * 0.04)
 }
 
-/// Thin small monospace typography matching Solid `.tool-call-markdown` (`font-size-xs`, weight 400).
+/// Monospace typography matching Solid `.markdown-body pre` / `.tool-call-markdown`
+/// (`--font-size-sm` 12px / `--line-height-normal` 18px).
 pub fn tool_mono_font() -> TextStyle {
     let t = tokens(dark());
-    let size = t.number("font-size-xs").px();
+    let size = t.number("font-size-sm").px();
     let weight = t.number("font-weight-regular").px();
-    let lh = (size * t.number("line-height-tight").px()).ceil();
+    let lh = (size * t.number("line-height-normal").px()).round();
     TextStyle::new(size, weight).lh(lh).mono()
 }
 
@@ -364,7 +365,7 @@ pub(crate) fn code_body(body: El, wrap: bool) -> El {
         .full_width()
         .inset_surface()
         .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
+        .py(t.space(Space::Md).px())
         .child(viewport)
 }
 
@@ -537,7 +538,8 @@ mod tests {
     #[test]
     fn tool_mono_font_is_thin_and_small() {
         let font = tool_mono_font();
-        assert_eq!(font.size, 11.0);
+        assert_eq!(font.size, 12.0);
+        assert_eq!(font.line_height, 18.0);
         assert_eq!(font.weight, 400.0);
     }
 
@@ -708,7 +710,24 @@ mod tests {
         let live_h = measure(2);
         assert!(
             (plain_h - ansi_h).abs() < 0.5 && (plain_h - live_h).abs() < 0.5,
-            "plain={plain_h}, ansi={ansi_h}, live={live_h} must share 11px thin mono height"
+            "plain={plain_h}, ansi={ansi_h}, live={live_h} must share 12px/18px mono height"
         );
+    }
+
+    #[test]
+    fn tool_mono_font_matches_solid_12px_18px_geometry() {
+        layout::with_appearance(true, || {
+            let font = tool_mono_font();
+            assert_eq!(font.size, 12.0, "BA41: shell/code mono font must be 12px");
+            assert_eq!(
+                font.line_height, 18.0,
+                "BA41: shell/code mono line-height must be 18px"
+            );
+            assert_eq!(
+                font,
+                TextStyle::new(12.0, font.weight).lh(18.0).mono(),
+                "BA41: tool output font must be monospace"
+            );
+        });
     }
 }

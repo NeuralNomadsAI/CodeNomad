@@ -478,13 +478,15 @@ pub fn status_section_header<S: 'static>(
     } else {
         (&git_panel::CHEVRON_RIGHT, true)
     };
-    let mut chev = icon(glyph, 12.0).color(t.color("text-muted")).a11y_hidden();
+    let mut chev = icon(glyph, 14.0)
+        .color(t.color("text-secondary"))
+        .a11y_hidden();
     if directional {
         chev = chev.mirror_in_rtl();
     }
     let header_font = TextStyle::new(
-        t.text(TextRole::Small).size,
-        t.number("font-weight-regular").px(),
+        t.number("font-size-base").px(),
+        t.number("font-weight-medium").px(),
     );
     let action = Rc::new(toggle);
     let on_press = action.clone();
@@ -497,7 +499,7 @@ pub fn status_section_header<S: 'static>(
         .child(
             text(title)
                 .font(header_font)
-                .color(t.color("text-secondary"))
+                .color(t.color("text-primary"))
                 .truncate()
                 .shrink()
                 .min_w(0.0),
@@ -506,12 +508,12 @@ pub fn status_section_header<S: 'static>(
         .key("trigger")
         .grow(1.0)
         .min_w(0.0)
-        .min_h(26.0)
+        .min_h(36.0)
         .items_center()
         .gap(t.space(Space::Xs).px())
         .pl(t.space(Space::Md).px())
         .pr(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px())
+        .py(t.space(Space::Sm).px())
         .role("button")
         .expanded(expanded)
         .focusable(true)
@@ -875,6 +877,32 @@ pub fn compact_icon_button<S: 'static>(
     btn
 }
 
+/// Borderless compact 24×24 icon button matching Solid plugin row overflow `…` triggers.
+pub fn compact_ghost_icon_button<S: 'static>(
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    expanded: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    compact_ghost_button(glyph, label, disabled, press).expanded(expanded)
+}
+
+/// MCP server status card on `--surface-secondary` with a subtle border, matching Solid `InstanceServiceStatus`.
+pub fn mcp_server_card(help_text: &str, child: El) -> El {
+    let t = tokens(layout::dark());
+    col()
+        .full_width()
+        .fill(t.color("surface-secondary"))
+        .border(1.0, t.color("border-base").alpha(0.5))
+        .border_layout()
+        .px(t.space(Space::Sm).px())
+        .py(t.space(Space::Sm).px())
+        .separate(Space::Xs)
+        .help(help_text)
+        .child(child)
+}
+
 fn compact_ghost_button<S: 'static>(
     glyph: &'static Icon,
     label: &str,
@@ -1076,8 +1104,8 @@ pub fn plugin_control_row(
 ) -> El {
     let t = tokens(layout::dark());
     let name_font = TextStyle::new(
-        t.text(TextRole::Body).size,
-        t.number("font-weight-medium").px(),
+        t.number("font-size-base").px(),
+        t.number("font-weight-semibold").px(),
     );
     let version_font = TextStyle::new(10.0, t.number("font-weight-regular").px());
     let mut identity = row()
@@ -1125,10 +1153,11 @@ pub fn plugin_control_row(
     let mut card = col()
         .key(row_key)
         .full_width()
+        .min_h(32.0)
         .fill(t.color("surface-secondary"))
         .px(t.space(Space::Sm).px())
-        .py(t.space(Space::Xs).px() + 1.0)
-        .border(1.0, t.color("border-base"))
+        .py(t.space(Space::Xs).px())
+        .border(1.0, t.color("border-base").alpha(0.5))
         .border_layout()
         .role("group")
         .label(name)
@@ -1271,7 +1300,7 @@ pub fn token_metric_chip(label: &str, value: &str, full: &str) -> El {
         .gap(5.0)
         .px(t.space(Space::Sm).px())
         .py(2.0)
-        .radius(t.length(Length::ChipRadius).px())
+        .radius(0.0)
         .border(1.0, t.color("border-base"))
         .border_layout()
         .label(caption.clone())
@@ -1430,5 +1459,69 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.02);
         assert!(!rt.state, "clicking activation_switch must toggle state");
+    }
+
+    #[test]
+    fn status_panel_batch2_rectangular_chips_headers_and_ghost_overflow() {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                layout::with_appearance(true, || {
+                    col()
+                        .w_full()
+                        .h_full()
+                        .child(status_section_header(
+                            "plugins",
+                            "Plugins",
+                            true,
+                            None,
+                            None,
+                            None,
+                            "Reorder Plugins",
+                            false,
+                            |_: &mut (), _| {},
+                            |_: &mut (), _, _| {},
+                            |_: &mut (), _, _| {},
+                        ))
+                        .child(token_metric_chip("Input", "669K", "669,000").key("rect-chip"))
+                        .child(
+                            compact_ghost_icon_button(
+                                &MORE_HORIZONTAL,
+                                "Details",
+                                false,
+                                false,
+                                |_: &mut (), _| {},
+                            )
+                            .key("ghost-more"),
+                        )
+                })
+            },
+            (360.0, 200.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let chip = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("rect-chip"))
+            .expect("token chip");
+        assert_eq!(chip.radius, 0.0, "BA35: token chip must be rectangular");
+        let trigger = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("trigger"))
+            .expect("section header trigger");
+        assert!(
+            trigger.rect[3] >= 36.0,
+            "BA36: section header must match Solid ~38-40px height, got {}",
+            trigger.rect[3]
+        );
+        let ghost = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("ghost-more"))
+            .expect("ghost overflow trigger");
+        assert_eq!(
+            ghost.border_color, None,
+            "BA26: plugin overflow trigger must be borderless"
+        );
     }
 }

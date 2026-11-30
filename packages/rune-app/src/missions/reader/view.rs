@@ -74,7 +74,7 @@ pub(crate) fn view<S: 'static>(
             .as_ref()
             .filter(|s| s.header.root.id == mid)
     });
-    let (heading, status_label, badge_tone, subtitle) = header_meta(panel, target, snapshot);
+    let (heading, status, info_help, subtitle) = header_meta(panel, target, snapshot);
     let close_owner = scoped.clone();
     let close_btn = window_close_button::scoped_close_button(
         &panel.reader.close,
@@ -86,13 +86,13 @@ pub(crate) fn view<S: 'static>(
     );
     let header = mtheme::reader_header(
         &heading,
-        &status_label,
-        badge_tone,
+        status.as_ref().map(|(label, tone)| (label.as_str(), *tone)),
+        info_help.as_deref(),
         subtitle.as_deref(),
         close_btn,
     );
 
-    let mut content = col().full_width().pad(Space::Md).separate(Space::Md);
+    let mut content = col().full_width().separate(Space::Sm);
     if let ReaderTarget::Playbook {
         template,
         task_mode,
@@ -214,46 +214,54 @@ pub(crate) fn view<S: 'static>(
         .role("region")
         .label(heading)
         .child(header)
-        .child(theme::scroll().remaining().child(content))
+        .child(
+            theme::scroll()
+                .remaining()
+                .child(mtheme::reader_column(content)),
+        )
 }
 
 fn header_meta(
     panel: &Panel,
     target: &ReaderTarget,
     snapshot: Option<&Snapshot>,
-) -> (String, String, StatusTone, Option<String>) {
+) -> (
+    String,
+    Option<(String, StatusTone)>,
+    Option<String>,
+    Option<String>,
+) {
     match target {
         ReaderTarget::Overview { mission_id } => {
             if let Some(snap) = snapshot {
                 let root = &snap.header.root;
-                let name = root
-                    .title
-                    .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .or_else(|| {
-                        panel
-                            .summaries
-                            .iter()
-                            .find(|row| row.id == root.id)
-                            .map(title)
-                    })
-                    .unwrap_or(t("missions.control.overview"));
-                let (state_text, state_tone) =
+                let has_summary = root.body("summary").is_some_and(|b| b.characters > 0);
+                let has_briefing =
+                    !has_summary && root.body("briefing").is_some_and(|b| b.characters > 0);
+                let heading = t(if has_briefing {
+                    "missions.briefing.title"
+                } else {
+                    "missions.control.overview"
+                })
+                .to_owned();
+                let name = root.title.as_deref().filter(|s| !s.is_empty()).or_else(|| {
+                    panel
+                        .summaries
+                        .iter()
+                        .find(|row| row.id == root.id)
+                        .map(title)
+                });
+                let (state_text, _) =
                     mission_status_and_tone(panel, &root.id, root.status, root.run_state);
-                (name.to_owned(), state_text.to_owned(), state_tone, None)
+                let info = name.map(|mission_name| format!("{mission_name} · {state_text}"));
+                (heading, None, info, None)
             } else {
-                let fallback = panel
+                let info = panel
                     .summaries
                     .iter()
                     .find(|row| row.id == *mission_id)
-                    .map(title)
-                    .unwrap_or(t("missions.control.overview"));
-                (
-                    fallback.to_owned(),
-                    t("missions.control.overview").to_owned(),
-                    StatusTone::Neutral,
-                    None,
-                )
+                    .map(|row| title(row).to_owned());
+                (t("missions.control.overview").to_owned(), None, info, None)
             }
         }
         ReaderTarget::Task {
@@ -278,15 +286,18 @@ fn header_meta(
                 };
                 (
                     heading,
-                    meta.label.to_owned(),
-                    meta.badge_tone,
+                    Some((meta.label.to_owned(), meta.badge_tone)),
+                    None,
                     Some(subtitle),
                 )
             } else {
                 (
                     task_key.clone(),
-                    t("missions.control.task.details").to_owned(),
-                    StatusTone::Neutral,
+                    Some((
+                        t("missions.control.task.details").to_owned(),
+                        StatusTone::Neutral,
+                    )),
+                    None,
                     None,
                 )
             }
@@ -304,7 +315,12 @@ fn header_meta(
                     "missions.taskMode.independent"
                 }
             });
-            (title_text, mode_label.to_owned(), StatusTone::Neutral, None)
+            (
+                title_text,
+                Some((mode_label.to_owned(), StatusTone::Neutral)),
+                None,
+                None,
+            )
         }
     }
 }

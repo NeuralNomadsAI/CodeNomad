@@ -275,6 +275,7 @@ pub(crate) fn view(s: &State, disabled: bool) -> El {
     let field_disabled = disabled || state.busy;
     let placeholder = t("folderSelection.browseMenu.addField");
     let input = theme::hinted_literal_field(&state.input, placeholder)
+        .plain()
         .disabled(field_disabled)
         .label(placeholder)
         .input_mode(rune::InputMode::Url)
@@ -326,6 +327,7 @@ pub(crate) fn view(s: &State, disabled: bool) -> El {
     let submit_disabled = field_disabled || state.input.text.trim().is_empty();
     theme::server_add_field(
         input,
+        state.input.focused,
         SUBMIT_KEY,
         t("folderSelection.browseMenu.add"),
         submit_disabled,

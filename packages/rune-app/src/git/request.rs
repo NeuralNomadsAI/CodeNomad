@@ -317,10 +317,14 @@ impl Requests {
             self.wake.clone(),
         );
         platform::spawn(async move {
-            let Some(permit) = (if lane == Lane::Preview {
-                reads.preview(&cancel).await
-            } else {
-                reads.background(&cancel).await
+            let Some(permit) = (match lane {
+                Lane::Preview => reads.preview(&cancel).await,
+                Lane::History | Lane::Details | Lane::Changes | Lane::Worktrees => {
+                    reads.visible(&cancel).await
+                }
+                Lane::Preferences | Lane::InitSessions | Lane::AmendDetails => {
+                    reads.background(&cancel).await
+                }
             }) else {
                 return;
             };

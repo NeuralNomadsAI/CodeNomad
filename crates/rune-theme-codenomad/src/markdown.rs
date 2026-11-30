@@ -252,21 +252,28 @@ fn codenomad_markdown_code(
 ) -> Box<MarkdownStyle> {
     let t = tokens(dark);
     let body_size = t.number("font-size-base").px();
-    let inline_code_size = t.number("font-size-sm").px();
+    let code_size = t.number("font-size-sm").px();
+    let code_block_font = rune::TextStyle::new(code_size, t.number("font-weight-regular").px())
+        .lh((code_size * t.number("line-height-normal").px()).round())
+        .mono();
+    // Solid `.markdown-body code` uses `--surface-muted` + `1px solid --border-base`, where
+    // `--surface-muted` matches `--message-assistant-bg` in dark mode and the border creates
+    // chip separation. Since rune-kit renders inline code as a background span without a border,
+    // use opaque `--border-base` as the chip surface so inline code separates cleanly from both
+    // assistant messages and `--surface-canvas` while keeping high contrast for `--text-primary`.
+    let inline_code_bg = t.color("border-base");
     Box::new(
         (*style)
             .code_block(t.color("surface-inset"), code_block_border)
-            .code_block_padding(12.0, 10.0)
+            .code_block_padding(12.0, 12.0)
             .code_block_radius(0.0)
-            .code_block_font(t.text(TextRole::MonoSmall))
+            .code_block_font(code_block_font)
             .code_block_text(t.color("text-primary"))
             .plain_code_text(t.color("text-primary"))
-            .inline_code_bg(t.color("surface-muted"))
+            .inline_code_bg(inline_code_bg)
             .inline_code_text(t.color("text-primary"))
-            .inline_code_font(
-                inline_code_size / body_size,
-                t.number("font-weight-regular").px(),
-            ),
+            .inline_code_pad(4.5)
+            .inline_code_font(code_size / body_size, t.number("font-weight-regular").px()),
     )
 }
 

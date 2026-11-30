@@ -87,6 +87,23 @@ pub(super) fn settle(rt: &mut Runtime<crate::State>) {
 }
 
 pub(super) fn click(rt: &mut Runtime<crate::State>, key: &str) {
+    if let Some((prefix, path)) = key.split_once(":discard:") {
+        let trigger = format!("{prefix}:menu:{path}:trigger");
+        let (tx, ty) = rt
+            .find(&trigger)
+            .unwrap_or_else(|| panic!("missing menu trigger {trigger}"));
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        settle(rt);
+        let item = format!("{prefix}:menu:{path}:item:discard");
+        let (ix, iy) = rt
+            .find(&item)
+            .unwrap_or_else(|| panic!("missing menu discard item {item}"));
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        settle(rt);
+        return;
+    }
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing key {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);

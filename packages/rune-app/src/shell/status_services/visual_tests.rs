@@ -220,13 +220,16 @@ fn status_services_cards_surfaces_geometry_errors_and_tooltips_in_both_themes() 
                 let ref_title = find("ref-title");
                 let ref_badge = find("ref-badge");
 
-                // MCP cards use square inset surface, tooltips, switches, and error tones.
+                // MCP cards use square secondary surface, tooltips, switches, and error tones.
                 for key in [
                     "mcp-row-docs-server",
                     "mcp-row-failing-mcp-with-very-long-identifier",
                 ] {
                     let card = find(key);
-                    assert_eq!(card.fill, ref_inset.fill, "{key} must use inset surface");
+                    assert_eq!(
+                        card.fill, ref_secondary.fill,
+                        "{key} must use secondary surface"
+                    );
                     assert_eq!(card.radius, 0.0, "{key} must keep square corners");
                 }
                 let failing_row = find("mcp-row-failing-mcp-with-very-long-identifier");

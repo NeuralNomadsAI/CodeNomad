@@ -23,7 +23,8 @@ pub struct Metric<'a> {
 }
 
 pub fn metric(label: &str, value: &str, full: &str) -> El {
-    crate::status_panel::token_metric_chip(label, value, full)
+    let radius = tokens(layout::dark()).length(Length::ChipRadius).px();
+    crate::status_panel::token_metric_chip(label, value, full).radius(radius)
 }
 
 fn metrics_caption(items: &[Metric<'_>]) -> String {

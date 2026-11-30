@@ -1,6 +1,6 @@
 use super::{
     calendars::summary as cal_summary,
-    directory::{Kind, Panel, StagedPrimaryKind, ToolbarStaging, title},
+    directory::{Kind, Panel, StagedPrimaryKind, ToolbarStaging},
     reader::ReaderTarget,
     task_rows::OpenTask,
 };
@@ -45,7 +45,7 @@ impl<S> Scoped<S> {
 /// Panel content only. The Shell owns its occurrence, visibility and mounting.
 #[cfg(test)]
 pub(crate) fn panel<S: 'static>(ui: &Panel, owner: Owner<S>) -> El {
-    panel_body(ui, owner, rune::el(), None, |_, _| {})
+    panel_body(ui, owner, rune::el(), None, false, |_, _| {})
 }
 
 pub(crate) fn panel_body<S: 'static>(
@@ -53,6 +53,7 @@ pub(crate) fn panel_body<S: 'static>(
     owner: Owner<S>,
     actions: El,
     open_task: Option<OpenTask<S>>,
+    touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
 ) -> El {
     let staged = ui.toolbar_staging.take();
@@ -71,9 +72,8 @@ pub(crate) fn panel_body<S: 'static>(
         shown = true;
         let id = item.id.clone();
         let expand_id = item.id.clone();
-        let raw_name = title(item);
-        let compact_name = single_line_title(raw_name);
-        let name = compact_name.as_ref();
+        let name = display_row_title(item);
+        let name = name.as_ref();
         let selected = ui.selected.as_deref() == Some(&id);
         let (_mark, row_status, row_tone, row_flag, programming) = mission_row_state(ui, item);
         let leaf = item.task_count == Some(0) && programming.is_none();
@@ -248,6 +248,7 @@ pub(crate) fn panel_body<S: 'static>(
     let toolbar_scoped = scoped.clone();
     let mut field = layout::hinted_field(&ui.filter, search)
         .label(search)
+        .height(mtheme::search_field_height(touch))
         .input_mode(rune::InputMode::Search);
     if partial {
         field = field.description(t("missionsPanel.pages.searchLoaded"));
@@ -1099,11 +1100,53 @@ fn mission_row_state<'a>(
     (mark, state_text, tone, glyph, programming)
 }
 
-fn single_line_title(raw: &str) -> std::borrow::Cow<'_, str> {
-    if !raw.contains(['\n', '\r', '\t']) {
-        return std::borrow::Cow::Borrowed(raw.trim());
+/// Matches Solid `missionDisplayTitle` / `missionShortTitle`: an explicit title wins; otherwise
+/// extract only the first line/sentence of the objective without trailing sentence punctuation.
+pub(super) fn display_row_title(item: &Summary) -> std::borrow::Cow<'_, str> {
+    if let Some(explicit) = item.title.as_deref() {
+        let collapsed = collapse_whitespace(explicit);
+        if !collapsed.is_empty() {
+            return collapsed;
+        }
     }
-    std::borrow::Cow::Owned(raw.split_whitespace().collect::<Vec<_>>().join(" "))
+    short_objective_title(&item.objective)
+}
+
+fn collapse_whitespace(raw: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = raw.trim();
+    if !trimmed.contains(['\n', '\r', '\t']) && !trimmed.contains("  ") {
+        return std::borrow::Cow::Borrowed(trimmed);
+    }
+    std::borrow::Cow::Owned(trimmed.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+pub(super) fn short_objective_title(raw: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = raw.trim();
+    let mut end = trimmed.len();
+    let mut chars = trimmed.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\n' || ch == '\r' {
+            end = idx;
+            break;
+        }
+        if matches!(ch, '.' | '!' | '?' | '。' | '！' | '？') {
+            match chars.peek() {
+                None => {
+                    end = idx;
+                    break;
+                }
+                Some((_, next)) if next.is_whitespace() => {
+                    end = idx;
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    let head = trimmed[..end]
+        .trim_end_matches(['.', '!', '?', '。', '！', '？'])
+        .trim();
+    collapse_whitespace(head)
 }
 
 fn row_description(row_status: &str, item: &Summary, programming: Option<&CalendarView>) -> String {
@@ -1181,4 +1224,27 @@ pub(super) fn status_tone(status: Status, run_state: Option<RunState>) -> Status
 
 pub(super) fn template_label(template: Template) -> &'static str {
     t(cal_summary::template_label_key(template))
+}
+
+#[cfg(test)]
+mod batch2_tests {
+    use super::*;
+
+    #[test]
+    fn short_objective_title_keeps_first_sentence_without_concatenating_body() {
+        assert_eq!(
+            short_objective_title(
+                "Fiche 26 — Favoris et priorités dans la liste des sessions. Livrer et conserver pour essai deux implémentations."
+            ),
+            "Fiche 26 — Favoris et priorités dans la liste des sessions"
+        );
+        assert_eq!(
+            short_objective_title("First line title\nSecond line details"),
+            "First line title"
+        );
+        assert_eq!(
+            short_objective_title("v1.2.3 release prep. Next step"),
+            "v1.2.3 release prep"
+        );
+    }
 }

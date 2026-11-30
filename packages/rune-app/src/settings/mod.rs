@@ -150,6 +150,37 @@ pub(crate) fn take_pending_sidecar_open(
     s.settings.shared.borrow_mut().sidecars.take_pending_open()
 }
 
+pub(crate) fn ensure_sidecars_loaded(s: &State) -> bool {
+    let Some(launcher) = s.screen.launcher() else {
+        return false;
+    };
+    let mut prefs = s.settings.shared.borrow_mut();
+    let backend = (!launcher.authentication_required && !prefs.authentication_required())
+        .then_some(launcher.connection.as_ref())
+        .flatten()
+        .filter(|b| b.client.supports("sidecars"));
+    prefs.sidecars.ensure_loaded(backend, Some(&s.wake), false)
+}
+
+pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
+    let mut items = s.settings.shared.borrow().sidecars.items().to_vec();
+    items.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    items
+}
+
+#[cfg(test)]
+pub(crate) fn seed_sidecars_for_test(
+    s: &mut State,
+    items: Vec<codenomad_client::sidecars::SideCar>,
+) {
+    s.settings.shared.borrow_mut().sidecars.seed_for_test(items);
+}
+
 pub(crate) fn apply_sidecar_event(
     s: &mut State,
     source_owner: Option<&str>,
