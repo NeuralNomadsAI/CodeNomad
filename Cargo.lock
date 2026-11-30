@@ -4117,7 +4117,7 @@ dependencies = [
 [[package]]
 name = "rune-luau"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=9d01cca8194c3d052bb04d4c7ef629382870223d#9d01cca8194c3d052bb04d4c7ef629382870223d"
+source = "git+https://github.com/NeuralNomadsAI/rune?rev=a716f5555edc42c8db748f2c5a7f2b747b6bb43d#a716f5555edc42c8db748f2c5a7f2b747b6bb43d"
 dependencies = [
  "js-sys",
  "mlua",
