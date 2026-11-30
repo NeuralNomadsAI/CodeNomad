@@ -33,14 +33,28 @@ pub(super) fn project(
             }
         }
     }
-    let mut latest_updated: HashMap<&str, u64> = HashMap::new();
+    let mut children_by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
     for (&id, member) in &by_id {
-        if let Some(root_id) = root(id, &by_id, &mut resolved) {
-            let entry = latest_updated.entry(root_id).or_insert(0);
-            *entry = (*entry).max(member.updated);
+        if let Some(parent_id) = member.parent.as_deref()
+            && parent_id != id
+            && by_id.contains_key(parent_id)
+        {
+            children_by_parent.entry(parent_id).or_default().push(id);
         }
     }
-    let mut out: Vec<(u64, Session)> = members
+    // Match Solid `projectUnarchivedSessionThreads` + `buildThread`: compute subtree `latestUpdated`
+    // iteratively over surviving unarchived branches (retaining an archived branch only when it holds `selected`).
+    let mut latest_updated: HashMap<&str, u64> = HashMap::new();
+    for &root_id in &roots {
+        collect_subtree_latest(
+            root_id,
+            selected,
+            &by_id,
+            &children_by_parent,
+            &mut latest_updated,
+        );
+    }
+    let mut out: Vec<(u64, u64, Session)> = members
         .iter()
         .filter(|m| roots.contains(m.session.id.as_str()))
         .map(|m| {
@@ -48,7 +62,7 @@ pub(super) fn project(
                 .get(m.session.id.as_str())
                 .copied()
                 .unwrap_or(m.updated);
-            (updated, m.session.clone())
+            (updated, m.updated, m.session.clone())
         })
         .collect();
     let children: Vec<ChildSession> = members
@@ -71,12 +85,70 @@ pub(super) fn project(
             })
         })
         .collect();
-    // Match Solid `projectSessionFamilies` ("activity"): latestUpdated desc, then id desc.
-    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
+    // Match Solid `buildSessionThreadsFromMap` + `projectSessionFamilies` ("activity"):
+    // latestUpdated desc, then own updated desc, then id desc.
+    out.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| b.2.id.cmp(&a.2.id))
+    });
     (
-        out.into_iter().map(|(_, session)| session).collect(),
+        out.into_iter().map(|(_, _, session)| session).collect(),
         children,
     )
+}
+
+fn collect_subtree_latest<'a>(
+    root_id: &'a str,
+    selected: Option<&str>,
+    by_id: &HashMap<&'a str, &'a Member>,
+    children_by_parent: &HashMap<&'a str, Vec<&'a str>>,
+    out: &mut HashMap<&'a str, u64>,
+) {
+    let mut visited = HashSet::new();
+    let mut order: Vec<(&'a str, bool)> = Vec::new();
+    let mut stack = vec![(root_id, false)];
+    while let Some((id, inherited_archived)) = stack.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let Some(member) = by_id.get(id) else {
+            continue;
+        };
+        let archived = inherited_archived || member.archived;
+        order.push((id, archived));
+        if let Some(children) = children_by_parent.get(id) {
+            for &child_id in children {
+                if !visited.contains(child_id) {
+                    stack.push((child_id, archived));
+                }
+            }
+        }
+    }
+    let mut results: HashMap<&'a str, (bool, Option<u64>)> = HashMap::with_capacity(order.len());
+    for (id, archived) in order.into_iter().rev() {
+        let Some(member) = by_id.get(id) else {
+            continue;
+        };
+        let mut live = selected == Some(id);
+        let mut latest = member.updated;
+        if let Some(children) = children_by_parent.get(id) {
+            for &child_id in children {
+                if let Some(&(child_live, child_latest)) = results.get(child_id) {
+                    live |= child_live;
+                    if let Some(child_updated) = child_latest {
+                        latest = latest.max(child_updated);
+                    }
+                }
+            }
+        }
+        if archived && !live {
+            results.insert(id, (false, None));
+        } else {
+            out.insert(id, latest);
+            results.insert(id, (live, Some(latest)));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +197,16 @@ mod tests {
     }
 
     fn member_at(id: &str, directory: &str, parent: Option<&str>, updated: u64) -> Member {
+        member_archived(id, directory, parent, updated, false)
+    }
+
+    fn member_archived(
+        id: &str,
+        directory: &str,
+        parent: Option<&str>,
+        updated: u64,
+        archived: bool,
+    ) -> Member {
         Member {
             session: Session {
                 id: id.into(),
@@ -133,6 +215,7 @@ mod tests {
             directory: directory.into(),
             parent: parent.map(str::to_owned),
             updated,
+            archived,
         }
     }
 
@@ -252,5 +335,38 @@ mod tests {
                 "selected={selected:?}: only children of listed roots may appear in child map"
             );
         }
+    }
+
+    #[test]
+    fn ba9_ba10_archived_descendants_do_not_lift_parent_and_ties_break_by_own_updated() {
+        let host = "D:/main";
+        let members = vec![
+            // Root A has older own updated (100) and a newer ARCHIVED child (900).
+            member_at("root-a", host, None, 100),
+            member_archived("child-a-archived", host, Some("root-a"), 900, true),
+            // Root B has own updated 500 and no children: must sort ahead of Root A.
+            member_at("root-b", host, None, 500),
+            // Root C and Root D share the same latestUpdated (700) via a child on C,
+            // while D has higher own updated (700 vs 200): D must precede C (session-tree.ts:279).
+            member_at("root-c", host, None, 200),
+            member_at("child-c", host, Some("root-c"), 700),
+            member_at("root-d", host, None, 700),
+        ];
+        let ids: Vec<_> = rows(members.clone(), host, &[], None)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["root-d", "root-c", "root-b", "root-a"],
+            "archived descendants must not lift root-a above root-b, and ties break by own updated"
+        );
+
+        // When the archived child is explicitly selected, its branch stays live and lifts root-a.
+        let ids_selected: Vec<_> = rows(members, host, &[], Some("child-a-archived"))
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids_selected[0], "root-a");
     }
 }

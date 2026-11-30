@@ -472,13 +472,9 @@ pub fn view(
         dictation_button,
         conversation_button,
     );
-    let scroll_corner = (!s.no_session_composer_active()
-        && s.shell.width() >= 420.0
-        && (!s.messages.is_empty() || s.can_older || s.history_detached))
+    let scroll_corner = (!s.no_session_composer_active() && crate::timeline::uses_scroll_corner(s))
         .then(|| {
-            let has_items = !s.messages.is_empty();
-            let show_first = has_items || s.can_older;
-            let show_latest = has_items || s.history_detached;
+            let (show_first, show_latest) = crate::timeline::scroll_button_visibility(s);
             let first_disabled =
                 s.paging || s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline;
             theme_composer::scroll_corner(

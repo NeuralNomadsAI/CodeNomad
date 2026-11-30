@@ -895,6 +895,70 @@ impl Http {
             .map_or(0, |m| m.updated)
     }
 
+    /// Snapshot effective family activity (`latestUpdated` over unarchived descendants, matching
+    /// Solid `projectUnarchivedSessionThreads`) for every known session in `project_id` with one
+    /// lock per map instead of per-row locking.
+    pub fn session_activity_map(&self, project_id: &str) -> std::collections::HashMap<String, u64> {
+        let mut activity: std::collections::HashMap<String, u64> = {
+            let meta = self.6.session_meta.lock().unwrap();
+            meta.iter()
+                .filter_map(|((pid, sid), m)| {
+                    (pid == project_id && m.updated > 0).then(|| (sid.clone(), m.updated))
+                })
+                .collect()
+        };
+        let archived: std::collections::HashSet<String> = {
+            let set = self.6.archived_sessions.lock().unwrap();
+            set.iter()
+                .filter_map(|(pid, sid)| (pid == project_id).then(|| sid.clone()))
+                .collect()
+        };
+        let parent_of: std::collections::HashMap<String, (String, u64)> = {
+            let all = self.6.session_children.lock().unwrap();
+            let Some(by_parent) = all.get(project_id) else {
+                return activity;
+            };
+            by_parent
+                .iter()
+                .flat_map(|(parent_id, siblings)| {
+                    siblings
+                        .iter()
+                        .map(move |child| (child.id.clone(), (parent_id.clone(), child.updated)))
+                })
+                .collect()
+        };
+        for (child_id, (_, child_updated)) in &parent_of {
+            if archived.contains(child_id) {
+                continue;
+            }
+            let effective = activity
+                .get(child_id)
+                .copied()
+                .unwrap_or(0)
+                .max(*child_updated);
+            if effective == 0 {
+                continue;
+            }
+            let mut cursor = child_id.as_str();
+            let mut hops = 0usize;
+            while let Some((parent_id, _)) = parent_of.get(cursor) {
+                if hops >= 64 || parent_id == cursor {
+                    break;
+                }
+                hops += 1;
+                if archived.contains(parent_id) {
+                    break;
+                }
+                let entry = activity.entry(parent_id.clone()).or_insert(0);
+                if effective > *entry {
+                    *entry = effective;
+                }
+                cursor = parent_id.as_str();
+            }
+        }
+        activity
+    }
+
     pub fn record_workspace_name(&self, workspace_id: &str, name: &str) {
         let trimmed = name.trim();
         if trimmed.is_empty() {

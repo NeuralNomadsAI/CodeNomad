@@ -459,3 +459,44 @@ fn impossible_active_total_stops_on_the_first_page() {
     assert!(accept(&mut scan, first).is_err());
     assert!(scan.entries.is_empty() && scan.cursor.is_none());
 }
+
+#[test]
+fn ba1_two_page_outline_over_16384_entries_accepts_and_projects_19069_messages() {
+    let total = 19_069usize;
+    let first_entries: Vec<Value> = (1..=PAGE_ENTRIES)
+        .map(|seq| entry(&format!("m-{seq}"), seq as u64))
+        .collect();
+    let second_entries: Vec<Value> = ((PAGE_ENTRIES + 1)..=total)
+        .map(|seq| entry(&format!("m-{seq}"), seq as u64))
+        .collect();
+    let mut first = page(-1, PAGE_ENTRIES as u64, Some(total as u64), first_entries);
+    first["total"] = total.into();
+    let mut second = page(PAGE_ENTRIES as i64, total as u64, None, second_entries);
+    second["total"] = total.into();
+
+    let mut scan = Scan::default();
+    assert_eq!(accept(&mut scan, first).unwrap(), None);
+    assert_eq!(accept(&mut scan, second).unwrap(), Some(total as u64));
+    assert_eq!(scan.entries.len(), total);
+
+    let tail_id = format!("m-{total}");
+    let resident_marker = [Marker {
+        message: &tail_id,
+        kind: MarkerKind::User,
+        ordinal: 0,
+        continued: false,
+        omitted_before: false,
+        tool_name: None,
+    }];
+    let markers = project(
+        &scan.entries,
+        &[Resident {
+            message: &tail_id,
+            markers: &resident_marker,
+        }],
+        WindowPosition::Latest,
+    )
+    .expect("19,069-entry 2-page outline must project cleanly");
+    assert_eq!(markers.len(), (total - 1) * 3 + 1);
+    assert_eq!(markers.last().map(|m| m.message), Some(tail_id.as_str()));
+}

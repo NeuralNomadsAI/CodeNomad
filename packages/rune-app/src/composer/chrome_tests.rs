@@ -947,6 +947,10 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
             }];
             s.agent = Some(agent);
             s.can_older = true;
+            crate::settings::fixture_transcript(
+                &mut s,
+                json!({ "showMessageTimeline": true, "scrollControlsInTimelineCorner": true }),
+            );
 
             let mut rt = Runtime::new(
                 s,
@@ -955,6 +959,10 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
                 Env::new(dark, 1.0),
             );
             rt.frame(0.0);
+            rt.frame(0.02);
+            rt.update(|s, tx| {
+                crate::timeline::poll(s, tx);
+            });
             rt.frame(0.02);
 
             let phase_name = if phase == Phase::Streaming {

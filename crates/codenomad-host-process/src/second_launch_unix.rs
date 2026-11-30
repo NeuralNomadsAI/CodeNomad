@@ -6,10 +6,10 @@
 //! self-pipe + `poll(2)` loop for zero-CPU idle waiting and instant shutdown on `Drop`.
 use super::{AttachProbe, AttachState, SecondLaunch, format_attach_line, parse_attach_response};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, DirBuilder, File, OpenOptions},
     io::{Read, Write},
     os::unix::{
-        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         io::{AsRawFd, FromRawFd, OwnedFd},
         net::{UnixListener, UnixStream},
     },
@@ -45,7 +45,9 @@ fn ensure_private_dir(path: &Path, euid: u32) -> Option<PathBuf> {
     if path.as_os_str().len() > 64 {
         return None;
     }
-    match fs::create_dir(path) {
+    // Create atomically with 0o700 so concurrent threads/processes never observe `AlreadyExists`
+    // on a transient 0o755 directory and fall back to a different `socket_dir` root.
+    match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
         }
@@ -454,6 +456,49 @@ impl Drop for Coordinator {
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod unix_tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn ensure_private_dir_is_atomic_under_concurrent_creation() {
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let euid = current_euid();
+        let pid = std::process::id();
+        for round in 0..16 {
+            let target = PathBuf::from(format!("/tmp/cn-r-atomic-{pid}-{round}"));
+            let _ = fs::remove_dir_all(&target);
+            let _cleanup = RemoveOnDrop(target.clone());
+            let barrier = Arc::new(Barrier::new(8));
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let barrier = Arc::clone(&barrier);
+                    let target = target.clone();
+                    thread::spawn(move || {
+                        barrier.wait();
+                        ensure_private_dir(&target, euid)
+                    })
+                })
+                .collect();
+            for handle in handles {
+                assert_eq!(
+                    handle.join().unwrap().as_deref(),
+                    Some(target.as_path()),
+                    "every racing caller must observe private 0700 dir without falling back"
+                );
+            }
+            let mode = fs::symlink_metadata(&target).unwrap().mode() & 0o777;
+            assert_eq!(mode, 0o700, "private dir must be created with 0700 mode");
         }
     }
 }

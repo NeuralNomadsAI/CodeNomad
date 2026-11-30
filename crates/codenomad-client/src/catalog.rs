@@ -412,7 +412,7 @@ impl Backend {
                 sessions.push((member.updated, member.session.clone()));
             }
         }
-        inventory::record_page_archived(&self.client, &project.id, &data);
+        inventory::record_page_archived(&self.client, &project.id, &page.members);
         inventory::record_page_children(&self.client, &project.id, &page.members);
         inventory::record_page_meta(&self.client, &project.id, &page.members);
         sort_root_sessions(&mut sessions);

@@ -44,6 +44,89 @@ pub(crate) fn protected_session_ids(s: &State) -> HashSet<String> {
     protected
 }
 
+/// Merge preserved protected rows (favorites / active session) into `rows` in O(N + K log K)
+/// using a single family-activity snapshot (unarchived descendant `latestUpdated`), avoiding
+/// quadratic per-row locking and staying consistent with `catalogue::families::project`.
+fn merge_protected_by_activity(
+    rows: &mut Vec<Session>,
+    protected_rows: Vec<Session>,
+    backend: Option<&Backend>,
+    project: Option<&crate::catalog::Project>,
+) {
+    if protected_rows.is_empty() {
+        return;
+    }
+    let Some((backend, project)) = backend.zip(project) else {
+        rows.extend(protected_rows);
+        return;
+    };
+    let activity = backend.cached_session_activity_map(project);
+    let mut known: Vec<(u64, Session)> = Vec::new();
+    let mut unknown: Vec<Session> = Vec::new();
+    for row in protected_rows {
+        let updated = activity.get(&row.id).copied().unwrap_or(0);
+        if updated > 0 {
+            known.push((updated, row));
+        } else {
+            unknown.push(row);
+        }
+    }
+    if known.is_empty() {
+        rows.extend(unknown);
+        return;
+    }
+    known.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.id.cmp(&a.1.id)));
+    let existing = std::mem::take(rows);
+    let mut merged = Vec::with_capacity(existing.len() + known.len() + unknown.len());
+    let mut known_iter = known.into_iter().peekable();
+    for row in existing {
+        let row_updated = activity.get(&row.id).copied().unwrap_or(0);
+        if row_updated > 0 {
+            while let Some((k_updated, k_row)) = known_iter.peek() {
+                if *k_updated > row_updated
+                    || (*k_updated == row_updated && k_row.id.as_str() > row.id.as_str())
+                {
+                    merged.push(known_iter.next().unwrap().1);
+                } else {
+                    break;
+                }
+            }
+        }
+        merged.push(row);
+    }
+    merged.extend(known_iter.map(|(_, row)| row));
+    merged.extend(unknown);
+    *rows = merged;
+}
+
+fn insert_opened_by_activity(
+    rows: &mut Vec<Session>,
+    row: Session,
+    backend: Option<&Backend>,
+    project: Option<&crate::catalog::Project>,
+) {
+    let Some((backend, project)) = backend.zip(project) else {
+        rows.insert(0, row);
+        return;
+    };
+    let activity = backend.cached_session_activity_map(project);
+    let updated = activity.get(&row.id).copied().unwrap_or(0);
+    if updated == 0 {
+        rows.insert(0, row);
+        return;
+    }
+    if let Some(pos) = rows.iter().position(|existing| {
+        let existing_updated = activity.get(&existing.id).copied().unwrap_or(0);
+        existing_updated > 0
+            && (existing_updated < updated
+                || (existing_updated == updated && existing.id.as_str() < row.id.as_str()))
+    }) {
+        rows.insert(pos, row);
+    } else {
+        rows.push(row);
+    }
+}
+
 impl Launcher {
     pub(super) fn apply_directory_refresh(&mut self, page: Sessions, selected: Option<&str>) {
         self.apply_directory_refresh_preserving(page, selected, &HashSet::new());
@@ -129,6 +212,7 @@ impl Launcher {
             .iter()
             .map(|row| row.id.len() + row.title.len())
             .sum();
+        let mut preserved_protected = Vec::new();
         for row in self.sessions.drain(..) {
             if listed.contains(&row.id) {
                 continue;
@@ -142,8 +226,18 @@ impl Launcher {
                 continue;
             }
             bytes = bytes.saturating_add(row_bytes);
-            page.rows.push(row);
+            if is_protected {
+                preserved_protected.push(row);
+            } else {
+                page.rows.push(row);
+            }
         }
+        merge_protected_by_activity(
+            &mut page.rows,
+            preserved_protected,
+            self.connection.as_ref(),
+            self.project.as_ref(),
+        );
         self.sessions = page.rows;
         self.visits.observe_listing(&listed);
         let root_page = authoritative || !includes_linked;
@@ -191,12 +285,22 @@ impl Launcher {
             if self.creation_uncertain_linked.is_none() {
                 self.creation_uncertain = false;
             }
-            for old in &self.sessions {
-                let is_protected = Some(old.id.as_str()) == selected || protected.contains(&old.id);
-                if is_protected && !listed.contains(&old.id) {
-                    page.rows.push(old.clone());
-                }
-            }
+            let preserved_protected: Vec<Session> = self
+                .sessions
+                .iter()
+                .filter(|old| {
+                    let is_protected =
+                        Some(old.id.as_str()) == selected || protected.contains(&old.id);
+                    is_protected && !listed.contains(&old.id)
+                })
+                .cloned()
+                .collect();
+            merge_protected_by_activity(
+                &mut page.rows,
+                preserved_protected,
+                self.connection.as_ref(),
+                self.project.as_ref(),
+            );
             self.sessions = page.rows;
             self.listed_sessions = listed;
         }
@@ -780,17 +884,21 @@ fn bind_at(
         } else if let Some(row) = l.linked.rows.iter_mut().find(|row| row.id == b.session) {
             row.title.clone_from(&title);
         } else {
-            l.sessions.insert(
-                0,
+            insert_opened_by_activity(
+                &mut l.sessions,
                 Session {
                     id: b.session.clone(),
                     title: title.clone(),
                 },
+                l.connection.as_ref(),
+                l.project.as_ref(),
             );
         }
     }
     let draft = crate::workspace::bound_with_adopt(s, &b, should_adopt);
+    let timeline_rebind = crate::timeline::rebind_state(s);
     s.transcript_display.bind(&b.base, &b.workspace, &b.session);
+    crate::timeline::restore_rebind_state(s, timeline_rebind);
     s.chat_title = title;
     if !same_session {
         s.reader = None;

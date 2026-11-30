@@ -169,11 +169,11 @@ fn scroll_edge_flags(pos: timeline::ScrollPosition) -> (bool, bool, bool) {
     )
 }
 
-fn scroll_button_visibility(s: &State) -> (bool, bool) {
+pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     let has_items = !s.messages.is_empty();
     let (measured, not_at_top, not_at_bottom) = s.transcript_display.timeline.scroll_edges;
     if !measured {
-        return (has_items, has_items || s.history_detached);
+        return (has_items || s.can_older, has_items || s.history_detached);
     }
     let show_oldest = s.can_older || (has_items && not_at_top);
     let show_latest = s.history_detached || (has_items && not_at_bottom);
@@ -422,7 +422,7 @@ pub(crate) fn notice_key(s: &State) -> Option<&'static str> {
         Some("timeline-destination-filtered")
     } else if t.jump.retry.is_some() {
         Some("timeline-jump-retry")
-    } else if super::demanded(s) && t.outline_error && t.scan.is_none() {
+    } else if super::demanded(s) && (t.outline_error || t.projection_error) && t.scan.is_none() {
         Some("timeline-outline-retry")
     } else {
         None
@@ -438,40 +438,46 @@ pub(crate) fn view(
     let t = &s.transcript_display.timeline;
     let scope = s.input_scope.clone();
     let locale = locale();
-    let (show_oldest, show_latest) = scroll_button_visibility(s);
-    let oldest = show_oldest.then(|| {
-        transcript::scroll_button(
-            "oldest",
-            crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
-            true,
-            s.paging || s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline,
-            screen::action_tx(&s.input_scope, crate::chat::reader::oldest),
-        )
-    });
-    let latest = show_latest.then(|| {
-        transcript::scroll_button(
-            "latest",
-            crate::strings::t("rune.latest"),
-            false,
-            false,
-            screen::action_tx(&s.input_scope, crate::latest),
-        )
-    });
-    let scroll_controls = transcript::scroll_controls(locale, oldest, latest);
+    let scroll_controls = if super::uses_scroll_corner(s) {
+        None
+    } else {
+        let (show_oldest, show_latest) = scroll_button_visibility(s);
+        let oldest = show_oldest.then(|| {
+            transcript::scroll_button(
+                "oldest",
+                crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
+                true,
+                s.paging || s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline,
+                screen::action_tx(&s.input_scope, crate::chat::reader::oldest),
+            )
+        });
+        let latest = show_latest.then(|| {
+            transcript::scroll_button(
+                "latest",
+                crate::strings::t("rune.latest"),
+                false,
+                false,
+                screen::action_tx(&s.input_scope, crate::latest),
+            )
+        });
+        transcript::scroll_controls(locale, oldest, latest)
+    };
     let measured_fits = cx.layout_with("conversation-history", |rect| timeline::fits(rect[2]));
     let threshold_probe = measured_fits
         .filter(|&fits| fits != timeline::fits(t.width))
         .and_then(|fits| {
             let width = layout::layout_rect(cx, "conversation-history")?[2];
             let scope = s.input_scope.clone();
-            let key = if fits {
-                "timeline-width-fits"
-            } else {
-                "timeline-width-narrow"
-            };
+            let key = format!(
+                "timeline-width-{}-{}",
+                if fits { "fits" } else { "narrow" },
+                t.width_probe.0,
+            );
             Some(
                 layout::layout_probe(key).on_layout_tx(move |s: &mut State, _, tx| {
-                    if !s.current_scope(&scope) || !super::apply_width(s, width, tx) {
+                    if !s.current_scope(&scope) {
+                        super::bump_width_probe(s);
+                    } else if !super::apply_width(s, width, tx) {
                         tx.live_only();
                     }
                 }),
@@ -480,7 +486,9 @@ pub(crate) fn view(
     let mut area = timeline::conversation(layout)
         .key("conversation-history")
         .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
-            if !s.current_scope(&scope) || !super::apply_width(s, width, tx) {
+            if !s.current_scope(&scope) {
+                super::bump_width_probe(s);
+            } else if !super::apply_width(s, width, tx) {
                 tx.live_only();
             }
         })
@@ -544,6 +552,7 @@ pub(crate) fn view(
 fn retry_outline(s: &mut State, _: &mut rune::Tx) {
     let owner = super::owner(s);
     owner.outline_error = false;
+    owner.projection_error = false;
     owner.refresh = true;
     (s.wake)();
 }

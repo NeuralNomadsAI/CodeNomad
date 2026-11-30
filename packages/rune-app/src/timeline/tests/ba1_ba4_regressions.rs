@@ -1,0 +1,332 @@
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn backend_for(base: &str, session: &str) -> Backend {
+    Backend {
+        client: codenomad_client::http::Http::new().unwrap(),
+        base: base.into(),
+        workspace: "w".into(),
+        session: session.into(),
+        client_id: "c".into(),
+        session_directory: Some("/project".into()),
+        fresh_mode: false,
+    }
+}
+
+fn spawn_outline_server(session_id: &str, entry_id: &str) -> (String, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let session_id = session_id.to_owned();
+    let entry_id = entry_id.to_owned();
+    // Exact 3 requests for a single-page outline scan: initial session, outline page, post-page session.
+    let handle = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            let body = if first.contains("/session-history/outline") {
+                json!({
+                    "status": "outline",
+                    "entries": [
+                        {"id": entry_id, "seq": 1, "type": "user", "tools": 0, "reasoning": 0, "text": 1},
+                        {"id": "row-0", "seq": 2, "type": "user", "tools": 0, "reasoning": 0, "text": 1}
+                    ],
+                    "total": 2,
+                    "cursor": null,
+                    "checkpoints": [
+                        {"after": -1, "through": 2, "digest": "a".repeat(64), "changed": true}
+                    ]
+                })
+                .to_string()
+            } else {
+                json!({
+                    "data": {
+                        "id": session_id,
+                        "projectID": "proj-1",
+                        "location": {"directory": "/project"},
+                        "revert": null
+                    }
+                })
+                .to_string()
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    (format!("http://{addr}/"), handle)
+}
+
+#[test]
+fn ba1_rail_mounts_after_connected_and_renew_scope_without_wedging_width() {
+    let mut s = crate::init();
+    s.messages = vec![user("m-1"), assistant("m-2"), user("m-3")];
+    let mut rt = Runtime::new(s, view, (1280.0, 720.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+
+    // Cold start (t.width starts at 0.0, never manually seeded).
+    settle(&mut rt);
+    assert!(
+        rt.find("timeline").is_some(),
+        "BA1: initial 3-message session must mount timeline rail without manual width seeding"
+    );
+
+    // Simulate a fast session switch: Display::bind resets timeline, followed immediately
+    // by Event::Connected + s.renew_scope() while conversation-history keeps the exact same rect.
+    let backend = backend_for("http://127.0.0.1:9/", "ses-3-msg");
+    rt.update(|s, _| {
+        s.transcript_display
+            .bind(&backend.base, &backend.workspace, &backend.session);
+        s.messages = vec![user("s2-1"), assistant("s2-2"), user("s2-3")];
+        s.renew_scope();
+    });
+    // One frame mounts threshold_probe for scope_1 while t.width == 0.0.
+    rt.frame(0.016);
+    // Event::Connected + renew_scope() arrives before threshold_probe unmounts!
+    rt.update(|s, _| {
+        super::observe(s, &crate::transport::Event::Connected(backend.clone()));
+        s.renew_scope();
+    });
+    settle(&mut rt);
+
+    assert!(
+        rt.state.transcript_display.timeline.width >= 420.0,
+        "BA1: width must converge after bind + Event::Connected + renew_scope, got {}",
+        rt.state.transcript_display.timeline.width
+    );
+    assert!(
+        rt.find("timeline").is_some(),
+        "BA1: timeline rail must mount after session switch even when conversation-history rect is unchanged"
+    );
+    assert!(
+        rt.state.transcript_display.timeline.markers.len() >= 3,
+        "BA1: resident messages must project immediately without waiting for ReaderSync"
+    );
+}
+
+#[test]
+fn ba1_outline_scan_completes_while_background_and_preview_reads_are_saturated() {
+    let (base, server) = spawn_outline_server("ses-big", "hist-1");
+    let backend = backend_for(&base, "ses-big");
+
+    let mut s = crate::init();
+    s.messages = vec![user("row-0")];
+    // Saturate ALL background permits AND the preview permit (11k-session catalogue sweep + active diff preview).
+    let (_cancel_tx, cancel_rx) = codenomad_client::bounded::<()>(1);
+    let (release_tx, release_rx) = codenomad_client::bounded::<()>(1);
+    let held_permits = Arc::new(Mutex::new(0usize));
+    let reads = s.reads.clone();
+    let held_clone = Arc::clone(&held_permits);
+    crate::platform::spawn(async move {
+        let _p1 = reads.background(&cancel_rx).await.unwrap();
+        let _p2 = reads.background(&cancel_rx).await.unwrap();
+        let _p3 = reads.preview(&cancel_rx).await.unwrap();
+        *held_clone.lock().unwrap() = 3;
+        let _ = release_rx.recv().await;
+    });
+    let wait_start = Instant::now();
+    while *held_permits.lock().unwrap() < 3 {
+        assert!(wait_start.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let mut rt = Runtime::new(s, view, (1280.0, 720.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    rt.frame(0.016);
+    rt.update(|s, _| {
+        super::observe(s, &crate::transport::Event::Connected(backend.clone()));
+        super::observe(
+            s,
+            &crate::transport::Event::Sync(crate::history::Page {
+                rows: vec![user("row-0")],
+                older: None,
+                newer: None,
+                running: false,
+                user_file_references: false,
+            }),
+        );
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        rt.frame(0.016);
+        if rt
+            .state
+            .transcript_display
+            .timeline
+            .markers
+            .iter()
+            .any(|m| m.message == "hist-1")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = release_tx.try_send(());
+    server
+        .join()
+        .expect("mock outline server must finish cleanly");
+
+    assert!(
+        rt.state
+            .transcript_display
+            .timeline
+            .markers
+            .iter()
+            .any(|m| m.message == "hist-1"),
+        "BA1: active outline scan must complete even when both background and preview read permits are held"
+    );
+}
+
+#[test]
+fn ba1_non_unplaced_projection_error_falls_back_to_resident_markers_and_shows_retry() {
+    let mut s = crate::init();
+    s.messages = vec![user("row-0")];
+    owner(&mut s).width = 900.0;
+    owner(&mut s).online = true;
+    owner(&mut s).refresh = false;
+    // Invalid layout byte ('Z') triggers a non-UnplacedWindow projection error.
+    owner(&mut s).outline = Some(Arc::new(Outline {
+        entries: vec![
+            serde_json::from_value(json!({
+                "id": "bad-entry",
+                "seq": 1,
+                "type": "assistant",
+                "tools": 0,
+                "reasoning": 0,
+                "text": 1,
+                "layout": "Z"
+            }))
+            .unwrap(),
+            serde_json::from_value(json!({
+                "id": "row-0",
+                "seq": 2,
+                "type": "user",
+                "tools": 0,
+                "reasoning": 0,
+                "text": 1
+            }))
+            .unwrap(),
+        ],
+        total: 2,
+        cacheable: false,
+        saved: None,
+    }));
+    owner(&mut s).changed = true;
+    owner(&mut s).index_changed = true;
+
+    let mut rt = Runtime::new(s, view, (900.0, 600.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+
+    assert!(
+        rt.state.transcript_display.timeline.projection_error,
+        "BA1: non-UnplacedWindow projection failure must surface projection_error"
+    );
+    assert!(
+        rt.find("timeline-outline-retry").is_some(),
+        "BA1: retry notice must render when outline projection fails"
+    );
+    assert!(
+        rt.find("timeline").is_some()
+            && rt
+                .state
+                .transcript_display
+                .timeline
+                .markers
+                .iter()
+                .any(|m| m.message == "row-0"),
+        "BA1: resident markers must still render as fallback when outline projection fails"
+    );
+
+    // When projection recovers to Ok (e.g. valid outline replaces bad one), retry notice clears.
+    rt.update(|s, _| {
+        owner(s).outline = None;
+        owner(s).changed = true;
+        owner(s).index_changed = true;
+    });
+    settle(&mut rt);
+    assert!(
+        !rt.state.transcript_display.timeline.projection_error
+            && rt.find("timeline-outline-retry").is_none(),
+        "BA1: projection_error and retry notice must clear once projection succeeds again"
+    );
+}
+
+#[test]
+fn ba4_scroll_controls_in_timeline_corner_toggles_floating_vs_corner() {
+    let mut s = crate::init();
+    s.messages = (0..12).map(|i| user(&format!("m-{i}"))).collect();
+    s.can_older = true;
+    let mut rt = Runtime::new(s, view, (1200.0, 640.0), Env::new(false, 1.0));
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+
+    // 1. Default (`scrollControlsInTimelineCorner: false`): floating button shown, corner absent.
+    assert!(
+        !crate::timeline::uses_scroll_corner(&rt.state),
+        "BA4: corner mode must be off by default"
+    );
+    assert!(
+        rt.find("oldest").is_some(),
+        "BA4: floating scroll-to-first button must render when scrollControlsInTimelineCorner is false"
+    );
+    assert!(
+        rt.find("composer-scroll-corner").is_none(),
+        "BA4: composer scroll corner must not render when scrollControlsInTimelineCorner is false"
+    );
+
+    // 2. Enabled (`scrollControlsInTimelineCorner: true`) with visible timeline rail:
+    //    corner owns controls and floating buttons disappear.
+    rt.update(|s, _| {
+        crate::settings::fixture_transcript(
+            s,
+            json!({ "showMessageTimeline": true, "scrollControlsInTimelineCorner": true }),
+        );
+    });
+    settle(&mut rt);
+    assert!(
+        crate::timeline::uses_scroll_corner(&rt.state),
+        "BA4: corner mode must activate when setting is true and timeline rail is shown"
+    );
+    assert!(
+        rt.find("oldest").is_none() && rt.find("latest").is_none(),
+        "BA4: floating scroll controls must hide when scrollControlsInTimelineCorner is true and rail is shown"
+    );
+    assert!(
+        rt.find("composer-scroll-first").is_some() && rt.find("composer-scroll-latest").is_some(),
+        "BA4: composer scroll corner must mount when scrollControlsInTimelineCorner is true and rail is shown"
+    );
+
+    // 3. When `showMessageTimeline: false` hides the rail, corner hides and floating fallback returns.
+    rt.update(|s, _| {
+        crate::settings::fixture_transcript(
+            s,
+            json!({ "showMessageTimeline": false, "scrollControlsInTimelineCorner": true }),
+        );
+    });
+    settle(&mut rt);
+    assert!(
+        !crate::timeline::uses_scroll_corner(&rt.state),
+        "BA4: corner mode must fall back when timeline rail is disabled"
+    );
+    assert!(
+        rt.find("composer-scroll-corner").is_none(),
+        "BA4: composer scroll corner must hide when timeline rail is disabled"
+    );
+    assert!(
+        rt.find("oldest").is_some(),
+        "BA4: floating scroll control must return when timeline rail is disabled"
+    );
+}
