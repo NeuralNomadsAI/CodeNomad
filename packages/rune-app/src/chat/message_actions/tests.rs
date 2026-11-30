@@ -698,3 +698,175 @@ fn single_part_and_cross_message_group_delete_prune_selected_indexes_and_reject_
         http.quiet().await;
     });
 }
+
+#[test]
+fn ba75_turn_wide_eraser_covers_preceding_technical_messages_and_tts_respects_playback_support() {
+    use codenomad_client::settings::speech::SpeechCapabilities;
+
+    let _playback = crate::platform::speech::playback::mock_playback(true);
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut s = crate::init();
+        s.phase = Phase::Ready;
+        s.transcript_display.messages.backend = Some(http.backend.clone());
+        s.messages = [
+            json!({"id":"u1","type":"user","text":"Check the repo"}),
+            json!({"id":"a1","type":"assistant","time":{"completed":1},"content":[
+                {"type":"reasoning","text":"Inspecting files"},
+                {"type":"tool","name":"read","id":"call_1","state":{"status":"completed"}}
+            ]}),
+            json!({"id":"a2","type":"assistant","time":{"completed":2},"content":[
+                {"type":"text","text":"Everything looks clean."}
+            ]}),
+        ]
+        .iter()
+        .map(|row| crate::history::decode_message(row).unwrap().into())
+        .collect();
+
+        let speech_caps = |streaming: bool| SpeechCapabilities {
+            available: true,
+            configured: true,
+            provider: "openai".into(),
+            supports_stt: true,
+            supports_tts: true,
+            supports_streaming_tts: streaming,
+            base_url: None,
+            stt_model: "whisper-1".into(),
+            tts_model: "tts-1".into(),
+            tts_voice: "alloy".into(),
+            tts_formats: vec!["mp3".into()],
+            streaming_tts_formats: if streaming {
+                vec!["mp3".into()]
+            } else {
+                vec![]
+            },
+            supports_separate_providers: false,
+            separate_providers: false,
+            stt_configured: true,
+            tts_configured: true,
+            stt_base_url: None,
+            tts_base_url: None,
+            voice_conversation: None,
+            desktop_voice_conversation_engine: false,
+            desktop_live_voice_consent_gemini: None,
+            desktop_live_voice_consent_openai: None,
+        };
+
+        // Streaming playback mode (default) with supports_streaming_tts = false must hide Speak.
+        s.composer.voice.fixture_capabilities(speech_caps(false));
+
+        let mut rt = runtime(s);
+        assert!(
+            rt.find("speak-message-a2").is_none(),
+            "BA75: Speak must stay hidden when streaming playback mode is unsupported"
+        );
+        assert!(
+            rt.find("prune-message-a2").is_some(),
+            "BA75: Eraser must appear on a2 because preceding assistant message a1 in the same turn has technical parts"
+        );
+
+        // Enabling streaming TTS exposes Speak on a2.
+        rt.update(|s, _| {
+            s.composer.voice.fixture_capabilities(speech_caps(true));
+        });
+        settle(&mut rt);
+        assert!(
+            rt.find("speak-message-a2").is_some(),
+            "BA75: Speak must appear when speech playback support is available"
+        );
+
+        // Clicking eraser on a2 opens turn-wide confirmation (1 tool + 1 reasoning from a1)
+        // and confirming prunes a1's technical parts.
+        activate_inline(&mut rt, "prune-message-a2");
+        assert!(
+            rt.state
+                .transcript_display
+                .messages
+                .confirmation_open(&rt.state.input_scope),
+            "BA75: turn-wide eraser must open confirmation dialog"
+        );
+        assert!(
+            rt.elements().iter().any(|el| {
+                el.text.as_deref().is_some_and(|txt| {
+                    txt.contains("Tool outputs: 1") && txt.contains("reasoning blocks: 1")
+                })
+            }),
+            "BA75: confirmation dialog must display turn-wide tool/reasoning counts"
+        );
+        click(&mut rt, "file-decision-confirm");
+        received(&mut rt, "turn-wide prune dispatch", |s| {
+            s.transcript_display.messages.pending()
+        })
+        .await;
+        let preview = http.accept().await;
+        assert_eq!(
+            preview.body,
+            json!({"sessionID":"session","messageID":"a1"})
+        );
+        preview
+            .reply(
+                200,
+                json!({
+                    "status":"preview",
+                    "liveMutation":true,
+                    "revision":"1".repeat(64),
+                    "parts":[
+                        {"index":0,"type":"reasoning","bytes":16},
+                        {"index":1,"type":"tool","bytes":24}
+                    ]
+                }),
+            )
+            .await;
+        let read_a1 = http.accept().await;
+        assert!(
+            read_a1
+                .header
+                .starts_with("GET /workspaces/owned/instance/api/session/session/message/a1 ")
+        );
+        read_a1
+            .reply(
+                200,
+                json!({
+                    "data": {
+                        "id":"a1",
+                        "type":"assistant",
+                        "time":{"completed":1},
+                        "content":[
+                            {"type":"reasoning","text":"Inspecting files"},
+                            {"type":"tool","name":"read","id":"call_1","state":{"status":"completed"}}
+                        ]
+                    }
+                }),
+            )
+            .await;
+        let prune = http.accept().await;
+        assert_eq!(
+            prune.body,
+            json!({
+                "sessionID":"session",
+                "messageID":"a1",
+                "revision":"1".repeat(64),
+                "indexes":[0, 1]
+            })
+        );
+        prune
+            .reply(
+                200,
+                json!({"status":"pruned","messageID":"a1","revision":"2".repeat(64),"removedCount":2}),
+            )
+            .await;
+        received(&mut rt, "turn-wide prune settled", |s| {
+            !s.transcript_display.messages.pending()
+        })
+        .await;
+        let revert_read = http.accept().await;
+        revert_read
+            .reply(200, json!({"data":{"id":"session","revert":null}}))
+            .await;
+        received(&mut rt, "revert read settled", |s| {
+            s.transcript_display.messages.read.is_none()
+        })
+        .await;
+        http.quiet().await;
+    });
+}

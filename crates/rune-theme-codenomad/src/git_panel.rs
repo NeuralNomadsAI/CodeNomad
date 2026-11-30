@@ -304,7 +304,6 @@ pub fn stage_action_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
-    let border = t.metric("gitContext", "borderBottomWidth").px();
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let action = action.into();
     let accessible = match path {
@@ -354,9 +353,7 @@ pub fn stage_action_button<S: 'static>(
         .justify_center()
         .items_center()
         .pad(Space::Sm)
-        .fill(t.color("surface-canvas"))
-        .border(border, t.color("border-base"))
-        .border_layout()
+        .fill(rune::Color::TRANSPARENT)
         .role("button")
         .label(accessible)
         .focusable(!disabled)
@@ -372,6 +369,7 @@ pub fn stage_action_button<S: 'static>(
         let press = Rc::new(press);
         let key_press = press.clone();
         button
+            .cursor(rune::Cursor::Pointer)
             .hover(t.color("surface-hover"))
             .on_press_tx(move |s, tx| press(s, tx))
             .on_key(move |s: &mut S, key, tx| {
@@ -1326,8 +1324,8 @@ mod tests {
                 .iter()
                 .find(|el| el.key.as_deref() == Some("single-stage"))
                 .expect("single-stage button");
-            assert_eq!(btn.fill, t.color("surface-canvas"));
-            assert_eq!(btn.border_color, Some(t.color("border-base")));
+            assert_eq!(btn.fill, rune::Color::TRANSPARENT);
+            assert_eq!(btn.border_color, None);
 
             let verb = elements
                 .iter()
@@ -1497,6 +1495,7 @@ mod tests {
                             slug: "root",
                             label: "Workspace",
                             directory: "D:\\CodeNomad",
+                            display_path: ".",
                             selected: false,
                             removable: false,
                             selectable: true,
@@ -1505,6 +1504,7 @@ mod tests {
                             slug: "wt-1",
                             label: "rune/visual-parity-batch2",
                             directory: "D:\\CodeNomad\\.codenomad\\worktrees\\rune-chat-b6-b9-c5",
+                            display_path: ".codenomad/worktrees/rune-chat-b6-b9-c5",
                             selected: true,
                             removable: true,
                             selectable: true,
@@ -1558,23 +1558,34 @@ mod tests {
             menu.rect[2]
         );
         assert!(
-            elements.iter().any(|el| {
-                el.text.as_deref()
-                    == Some("D:\\CodeNomad\\.codenomad\\worktrees\\rune-chat-b6-b9-c5")
-            }),
-            "BA47: full worktree path must be rendered"
-        );
-        assert!(
             elements
                 .iter()
-                .any(|el| el.key.as_deref() == Some("session-worktree-copy-wt-1")),
-            "BA47: copy path action must be rendered on worktree entry"
+                .any(|el| el.text.as_deref() == Some(".codenomad/worktrees/rune-chat-b6-b9-c5")),
+            "BA69: relative worktree path must be rendered"
         );
+        let row = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("session-worktree-row-wt-1"))
+            .expect("BA69: worktree row");
         assert!(
-            elements
-                .iter()
-                .any(|el| el.key.as_deref() == Some("session-worktree-delete-wt-1")),
-            "BA47: delete action must be rendered on removable worktree entry"
+            row.rect[3] >= 59.0,
+            "BA69: worktree row must be >= 59px tall, got {}",
+            row.rect[3]
+        );
+        let copy_btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("session-worktree-copy-wt-1"))
+            .expect("BA47: copy path action must be rendered on worktree entry");
+        let delete_btn = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("session-worktree-delete-wt-1"))
+            .expect("BA47: delete action must be rendered on removable worktree entry");
+        assert!(
+            delete_btn.rect[1] < copy_btn.rect[1]
+                && (delete_btn.rect[0] - copy_btn.rect[0]).abs() < 2.0,
+            "BA69: delete button must be stacked vertically above copy button (delete={:?}, copy={:?})",
+            delete_btn.rect,
+            copy_btn.rect
         );
 
         // Narrow 360px viewport clamps the menu width to stay inside the viewport,
@@ -1595,6 +1606,7 @@ mod tests {
                         slug: "wt-1",
                         label: "rune/visual-parity-batch2",
                         directory: "D:\\CodeNomad\\.codenomad\\worktrees\\rune-chat-b6-b9-c5",
+                        display_path: ".codenomad/worktrees/rune-chat-b6-b9-c5",
                         selected: true,
                         removable: true,
                         selectable: true,

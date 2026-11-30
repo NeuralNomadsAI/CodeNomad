@@ -242,6 +242,7 @@ fn root_directory(session: &Value, id: &str) -> Option<String> {
 pub enum Action {
     Model(Value),
     Agent(String),
+    AgentModel(String, Value),
     Permission(String, String, String),
     Answer(String, Value, Vec<Value>, FormOwner),
     Cancel(String, FormOwner),
@@ -423,6 +424,51 @@ impl Backend {
     pub async fn model_catalog(&self, directory: &str) -> Option<Vec<Model>> {
         self.model_catalog_within(directory, CONTROL_READ_BUDGET)
             .await
+    }
+    pub async fn provider_names(
+        &self,
+        directory: &str,
+    ) -> std::collections::BTreeMap<String, String> {
+        self.provider_names_within(directory, CONTROL_READ_BUDGET)
+            .await
+    }
+    async fn provider_names_within(
+        &self,
+        directory: &str,
+        timeout: Duration,
+    ) -> std::collections::BTreeMap<String, String> {
+        let mut names = std::collections::BTreeMap::new();
+        if timeout.is_zero() {
+            return names;
+        }
+        let Ok(response) = self
+            .client
+            .get(self.control_url("provider"))
+            .query(&[("location[directory]", directory)])
+            .timeout(timeout)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+        else {
+            return names;
+        };
+        let Ok(value) = read_json(response).await else {
+            return names;
+        };
+        let Some(rows) = value["data"].as_array().filter(|v| v.len() <= 2048) else {
+            return names;
+        };
+        for row in rows {
+            if let Some(id) = row["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let name = row["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(id);
+                names.insert(id.to_owned(), name.to_owned());
+            }
+        }
+        names
     }
     async fn model_catalog_within(&self, directory: &str, timeout: Duration) -> Option<Vec<Model>> {
         if timeout.is_zero() {
@@ -972,11 +1018,24 @@ impl Backend {
     pub async fn apply_agent(&self, agent: &str) -> Result<(Snapshot, Option<String>)> {
         self.action_agent_within(agent, CONTROL_READ_BUDGET).await
     }
+    pub async fn apply_agent_and_model(
+        &self,
+        agent: &str,
+        reference: &Value,
+    ) -> Result<(Snapshot, Option<String>)> {
+        let _first = self.action_agent_within(agent, CONTROL_READ_BUDGET).await?;
+        self.action_model_within(reference, CONTROL_READ_BUDGET)
+            .await
+    }
     pub async fn agent_action(&self, action: &Action) -> Result<()> {
         let path = format!("session/{}", self.session);
         match action {
             Action::Model(reference) => self.apply_model(reference).await.map(|_| ()),
             Action::Agent(agent) => self.apply_agent(agent).await.map(|_| ()),
+            Action::AgentModel(agent, reference) => self
+                .apply_agent_and_model(agent, reference)
+                .await
+                .map(|_| ()),
             Action::Permission(id, decision, message) => {
                 let pending = self
                     .control_get_permissions_within(
@@ -1129,6 +1188,13 @@ fn decode_model_limit(value: &Value) -> Option<ModelLimit> {
 }
 
 pub fn models(value: &Value) -> Result<Vec<Model>> {
+    models_with_providers(value, &std::collections::BTreeMap::new())
+}
+
+pub fn models_with_providers(
+    value: &Value,
+    provider_names: &std::collections::BTreeMap<String, String>,
+) -> Result<Vec<Model>> {
     let rows = value["data"]
         .as_array()
         .filter(|v| v.len() <= 2048)
@@ -1141,12 +1207,22 @@ pub fn models(value: &Value) -> Result<Vec<Model>> {
         if id.is_empty() || provider.is_empty() {
             return Err("empty model identity".into());
         }
+        let provider_label = provider_names
+            .get(&provider)
+            .map(String::as_str)
+            .or_else(|| {
+                row["providerName"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or(&provider);
         let cost = model_cost(&row["cost"]);
         let included = cost["input"].as_f64() == Some(0.0) && cost["output"].as_f64() == Some(0.0);
         let limit = decode_model_limit(&row["limit"]);
         out.push(Model {
             reference: json!({"id":id,"providerID":provider}),
-            label: format!("{provider} · {name}"),
+            label: format!("{provider_label} · {name}"),
             included,
             limit,
         });
@@ -1156,7 +1232,7 @@ pub fn models(value: &Value) -> Result<Vec<Model>> {
                 let variant_limit = decode_model_limit(&variant["limit"]).or(limit);
                 out.push(Model {
                     reference: json!({"id":id,"providerID":provider,"variant":v}),
-                    label: format!("{provider} · {name} · {v}"),
+                    label: format!("{provider_label} · {name} · {v}"),
                     included,
                     limit: variant_limit,
                 });

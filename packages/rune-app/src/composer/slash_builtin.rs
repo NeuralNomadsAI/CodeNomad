@@ -49,24 +49,28 @@ pub(crate) fn catalogue_items() -> [super::picker::Item; 4] {
             name: "btw".into(),
             description: t("promptInput.btw.commandDescription").to_owned(),
             primary: false,
+            model: None,
         }),
         super::picker::Item::Command(Named {
             id: "builtin:compact".into(),
             name: "compact".into(),
             description: t("commands.compactSession.description").to_owned(),
             primary: false,
+            model: None,
         }),
         super::picker::Item::Command(Named {
             id: "builtin:undo".into(),
             name: "undo".into(),
             description: t("commands.undoLastMessage.description").to_owned(),
             primary: false,
+            model: None,
         }),
         super::picker::Item::Command(Named {
             id: "builtin:redo".into(),
             name: "redo".into(),
             description: t("commands.redoLastMessage.description").to_owned(),
             primary: false,
+            model: None,
         }),
     ]
 }

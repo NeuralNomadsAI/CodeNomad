@@ -74,7 +74,23 @@ impl Picker {
             name: name.into(),
             description: String::new(),
             primary: false,
+            model: None,
         }));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_open(&mut self, slash: bool, entries: Vec<Item>) {
+        self.current = Some((
+            if slash {
+                Query::Command(0..1)
+            } else {
+                Query::Mention(0..1)
+            },
+            String::new(),
+        ));
+        self.entries = entries;
+        self.selected = 0;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn bind(&mut self, backend: Backend) {

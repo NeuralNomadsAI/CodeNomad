@@ -1186,7 +1186,8 @@ pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
     let locale = crate::strings::locale();
     let running = is_conversation_running(s);
     let retained = matches!(s.composer.live_voice.phase, LivePhase::Ended(_, _));
-    let reason = if running || retained {
+    let dictation_active = s.composer.voice.is_recording() || s.composer.voice.is_transcribing();
+    let reason = if running || retained || dictation_active {
         None
     } else {
         conversation_unavailable_reason(s)
@@ -1200,15 +1201,15 @@ pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
                 ("reason", t(reason_key)),
             ],
         ),
-        None => t(if running {
-            "promptInput.conversationMode.disable.title"
-        } else {
-            "voice.command.conversation"
-        })
-        .to_owned(),
+        None => t("voice.command.conversation").to_owned(),
     };
     let open_settings = reason.is_some_and(|(_, open)| open);
-    let disabled = reason.is_some_and(|(_, open)| !open) || s.composer.voice.is_recording();
+    let disabled = dictation_active || reason.is_some_and(|(_, open)| !open);
+    let checkbox = if running {
+        &rune_theme_codenomad::composer::icons::CHECK_SQUARE
+    } else {
+        &rune_theme_codenomad::composer::icons::SQUARE
+    };
     let mut item = Item::new(
         "conversation",
         &label,
@@ -1220,9 +1221,8 @@ pub(crate) fn menu_item(s: &State) -> Rc<Item<State>> {
             }
         }),
     );
-    item.icon = Some(Rc::new(|| {
-        workspace_tree::action_glyph(&theme_live::icons::AUDIO_LINES)
-    }));
+    item.checked = Some(running);
+    item.icon = Some(Rc::new(move || workspace_tree::action_glyph(checkbox)));
     item.disabled = disabled;
     Rc::new(item)
 }

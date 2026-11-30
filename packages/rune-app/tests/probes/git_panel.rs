@@ -726,32 +726,30 @@ mod tests {
             })
             .expect("unstaged stage button in git scene");
 
-        // 1. Real tap_ready blocks while the stage action is disabled (!focusable) and clicks once ready.
+        // 1. BA70: stale index still blocks commit safety while keeping stage enabled,
+        // and real tap_ready blocks while the stage action is disabled (!focusable) offline and clicks once ready.
         assert!(
             focusable(&rt, "git-commit-message"),
             "composite text input must report focusable via its inner editor"
         );
         rt.update(|state, _| {
-            state
-                .git
-                .owner
-                .as_mut()
-                .unwrap()
-                .fixture_set_index_stale(true);
+            let owner = state.git.owner.as_mut().unwrap();
+            owner.fixture_set_index_stale(true);
+            assert!(
+                !owner.can_commit(),
+                "stale index must still block commit safety"
+            );
+            owner.fixture_set_index_stale(false);
+            owner.online(false);
         });
         rt.frame(1.0 / 60.0);
         assert!(
             !focusable(&rt, &stage_key),
-            "stale index must disable stage action"
+            "offline git owner must disable stage action"
         );
-        fn clear_stale_after_two_frames(state: &mut State, now: f64, _: &mut rune::Tx) -> bool {
+        fn restore_online_after_two_frames(state: &mut State, now: f64, _: &mut rune::Tx) -> bool {
             if now >= 3.0 / 60.0 - 1e-4 {
-                state
-                    .git
-                    .owner
-                    .as_mut()
-                    .unwrap()
-                    .fixture_set_index_stale(false);
+                state.git.owner.as_mut().unwrap().online(true);
                 true
             } else {
                 false
@@ -761,7 +759,7 @@ mod tests {
             crate::git::probe_slots_diagnostic(&rt.state).contains("mutation=None"),
             "no mutation must be running before tap_ready"
         );
-        rt.poll = Some(clear_stale_after_two_frames);
+        rt.poll = Some(restore_online_after_two_frames);
         tap_ready(&mut rt, "stage focusable", &stage_key);
         rt.poll = None;
         let after_tap = crate::git::probe_slots_diagnostic(&rt.state);

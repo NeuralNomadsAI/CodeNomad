@@ -1,6 +1,7 @@
 //! Geometry shared by the application bar and conversation panels.
 pub mod blank_cleanup;
 pub mod command_palette;
+pub mod dialogs;
 mod header_tabs;
 pub mod icons;
 pub mod notices;

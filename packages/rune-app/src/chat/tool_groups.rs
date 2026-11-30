@@ -190,9 +190,7 @@ impl Groups {
                 Part::Text(text) => !text.text.trim().is_empty(),
                 Part::Reasoning(fragment) => show_thinking && fragment.visible(),
                 Part::Tool(tool) => {
-                    !tools::is_pending_question(tool)
-                        && (index.awaiting(&message.id, &tool.id)
-                            || tools::visible(s, &message.id, tool))
+                    index.awaiting(&message.id, &tool.id) || tools::visible(s, &message.id, tool)
                 }
                 Part::SubagentReport(_) | Part::System(_) => false,
                 _ => true,
@@ -263,7 +261,6 @@ impl Groups {
                             _ => run.chunks.push((row, part..part + 1)),
                         }
                     }
-                    Part::Tool(tool) if tools::is_pending_question(tool) => (),
                     Part::Tool(tool) if index.awaiting(&message.id, &tool.id) => {
                         index.finish(run.take(), true)
                     }

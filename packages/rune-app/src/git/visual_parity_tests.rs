@@ -385,15 +385,13 @@ fn git_changes_sections_commit_box_and_notices_match_solid_in_light_and_dark() {
             "FG11: git-bulk-unstaged must stand alone across full commit-box inner width ({expected_inner_w}), got {}",
             bulk.rect[2]
         );
-        assert_eq!(
-            bulk.fill,
-            kit(dark).c.page,
-            "git-bulk-unstaged must sit on --surface-canvas in dark={dark}"
+        assert!(
+            bulk.fill.a == 0.0,
+            "BA70: git-bulk-unstaged must render without dark framed background in dark={dark}"
         );
         assert_eq!(
-            bulk.border_color,
-            Some(kit(dark).c.border_base),
-            "git-bulk-unstaged must carry 1px --border-base in dark={dark}"
+            bulk.border_color, None,
+            "BA70: git-bulk-unstaged must render without border frame in dark={dark}"
         );
         assert!(
             elements.iter().all(|el| {

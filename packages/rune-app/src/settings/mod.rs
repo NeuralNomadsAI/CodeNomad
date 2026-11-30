@@ -61,6 +61,39 @@ pub(crate) fn set_model_thinking_selection(
         .set_model_thinking_selection(provider_id, model_id, variant);
 }
 
+pub(crate) fn model_favorites(s: &crate::State) -> Vec<(String, String)> {
+    s.settings.shared.borrow().model_favorites()
+}
+
+pub(crate) fn toggle_favorite_model(s: &mut crate::State, provider_id: &str, model_id: &str) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .toggle_favorite_model(provider_id, model_id);
+}
+
+pub(crate) fn model_favorites_only(s: &crate::State) -> bool {
+    s.settings.shared.borrow().model_favorites_only()
+}
+
+pub(crate) fn set_model_favorites_only(s: &mut crate::State, enabled: bool) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .set_model_favorites_only(enabled);
+}
+
+pub(crate) fn recent_models(s: &crate::State) -> Vec<(String, String)> {
+    s.settings.shared.borrow().recent_models()
+}
+
+pub(crate) fn add_recent_model(s: &mut crate::State, provider_id: &str, model_id: &str) {
+    s.settings
+        .shared
+        .borrow_mut()
+        .add_recent_model(provider_id, model_id);
+}
+
 pub(crate) fn show_timeline(s: &crate::State) -> bool {
     s.settings.shared.borrow().show_timeline()
 }

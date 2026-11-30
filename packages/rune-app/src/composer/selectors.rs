@@ -108,8 +108,7 @@ fn active_agent_index(agent: &crate::agent::Ui, items: &[(String, String, String
 }
 
 pub(super) fn agent_can_open(s: &State) -> bool {
-    !s.composer.shell_mode
-        && matches!(s.phase, Phase::Ready | Phase::Streaming)
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| {
             !agent.model_locked() && (!selectable_agents(agent).is_empty() || agent.known)
         })
@@ -145,6 +144,40 @@ fn close_agent_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, t
     tx.instant();
 }
 
+fn is_catalog_model_available(agent: &crate::agent::Ui, provider_id: &str, model_id: &str) -> bool {
+    !provider_id.is_empty()
+        && !model_id.is_empty()
+        && (agent.models.is_empty()
+            || agent.models.iter().any(|m| {
+                super::model_picker::ref_pair(&m.reference) == Some((provider_id, model_id))
+            }))
+}
+
+fn default_model_for_agent(
+    s: &State,
+    agent: &crate::agent::Ui,
+    agent_id: &str,
+) -> Option<serde_json::Value> {
+    let pair = agent
+        .agents
+        .iter()
+        .find(|entry| entry.id == agent_id)
+        .and_then(|entry| entry.model.clone())
+        .filter(|(p, m)| is_catalog_model_available(agent, p, m))
+        .or_else(|| {
+            super::recall::agent_model_selection(s, agent_id)
+                .filter(|(p, m)| is_catalog_model_available(agent, p, m))
+        })
+        .or_else(|| {
+            crate::settings::recent_models(s)
+                .into_iter()
+                .find(|(p, m)| is_catalog_model_available(agent, p, m))
+        })?;
+    let fallback = serde_json::json!({ "providerID": pair.0, "id": pair.1 });
+    let resolved = super::model_picker::resolve_model_choice(s, agent, &pair.0, &pair.1, &fallback);
+    (agent.current.as_ref() != Some(&resolved)).then_some(resolved)
+}
+
 fn commit_agent_choice(
     s: &mut State,
     chosen: Option<String>,
@@ -156,10 +189,17 @@ fn commit_agent_choice(
         s.composer.agent_search = TextEdit::new("");
         if let Some(id) = chosen
             && matches!(s.phase, Phase::Ready | Phase::Streaming)
-            && let Some(agent) = s.agent.as_mut()
-            && !agent.model_locked()
         {
-            agent.choose_agent(id);
+            let target_model = s
+                .agent
+                .as_ref()
+                .filter(|agent| !agent.model_locked())
+                .and_then(|agent| default_model_for_agent(s, agent, &id));
+            if let Some(agent) = s.agent.as_mut()
+                && !agent.model_locked()
+            {
+                agent.choose_agent_with_model(id, target_model);
+            }
         }
         tx.focus("composer-agent-selector", focus_visible);
         tx.instant();

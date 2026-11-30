@@ -28,12 +28,10 @@ pub fn dialog<S: 'static>(
     on_discard: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
+    let k = kit(layout::dark());
     let inset = t.space(Space::Md).px();
     let vw = if viewport.0 > 0.0 { viewport.0 } else { 1400.0 };
-    let vh = if viewport.1 > 0.0 { viewport.1 } else { 900.0 };
     let width = (vw - inset * 2.0).clamp(0.0, 440.0);
-    let left = ((vw - width) / 2.0).max(inset);
-    let top = (vh * 0.16).clamp(inset, 128.0);
     let on_cancel = Rc::new(on_cancel);
     let cancel_press = on_cancel.clone();
     let dismiss_action = on_cancel;
@@ -104,17 +102,19 @@ pub fn dialog<S: 'static>(
                 .child(discard_btn)
                 .child(keep_btn),
         );
-    col()
+    let surface = col()
         .key(DIALOG)
         .role("alertdialog")
         .label(title)
         .w(width)
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
+        .border_layout()
         .child(header)
-        .child(body)
-        .pin(Some(left), Some(top), None, None)
+        .child(body);
+    let card = k
+        .elevate(surface, &k.elevation.overlay)
         .on_key(on_key)
-        .modal_tx(true, move |s, tx| dismiss_action(s, tx))
-        .raise()
+        .modal_tx(true, move |s, tx| dismiss_action(s, tx));
+    super::dialogs::centered_modal_backdrop(DIALOG, card)
 }

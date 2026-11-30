@@ -614,7 +614,7 @@ fn idle_stop_is_disabled_and_footer_selectors_drive_model_and_thinking_variant()
     let shell_thinking =
         node(&shell_tree, "composer-thinking-selector").expect("thinking in shell mode");
     assert!(!has_state(shell_thinking, "expanded"));
-    assert!(has_state(shell_thinking, "disabled"));
+    assert!(!has_state(shell_thinking, "disabled"));
 
     // Outside shell mode, Thinking stays enabled with its Default option even when no extra variants exist.
     rt.update(|s, _| {
@@ -685,18 +685,21 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
                 name: "Build".into(),
                 description: "Default coding agent".into(),
                 primary: true,
+                model: None,
             },
             Named {
                 id: "plan".into(),
                 name: "Plan".into(),
                 description: "Planning mode without file writes".into(),
                 primary: true,
+                model: None,
             },
             Named {
                 id: "explore".into(),
                 name: "Explore".into(),
                 description: "Subagent only".into(),
                 primary: false,
+                model: None,
             },
         ];
         agent.record_recent_model(
@@ -788,13 +791,12 @@ fn co3_co4_four_selectors_agent_recents_shortcuts_and_no_stray_older_button() {
         "expanded"
     ));
     assert!(
-        rt.find("model-recents-heading").is_some(),
-        "model picker must render Recents heading when recent models exist"
+        rt.find("model-recents-heading").is_none(),
+        "BA21: model picker must not render a History/Recents section"
     );
     assert!(
-        rt.find(r#"model-recent-{"id":"sonnet-4","providerID":"anthropic"}"#)
-            .is_some(),
-        "recent model entry must be rendered under Recents"
+        rt.find("model-group-0").is_some(),
+        "BA21: model picker must group models under provider headings"
     );
     // Outside click on Agent dismisses the floating Model popover; clicking Agent again opens it.
     rt.update(|s, _| {
@@ -956,6 +958,7 @@ fn co8_co9_four_selectors_uniform_active_style_and_no_up_arrow_in_footer() {
                 name: "Build".into(),
                 description: "Default coding agent".into(),
                 primary: true,
+                model: None,
             }];
             s.agent = Some(agent);
             s.can_older = true;
@@ -1108,18 +1111,21 @@ fn ba21_ba24_ba29_floating_model_picker_default_agent_and_remembered_thinking() 
             name: "Build".into(),
             description: "Default coding agent".into(),
             primary: true,
+            model: None,
         },
         Named {
             id: "plan".into(),
             name: "Plan".into(),
             description: "Planning mode".into(),
             primary: true,
+            model: None,
         },
         Named {
             id: "explore".into(),
             name: "Explore".into(),
             description: "Subagent".into(),
             primary: false,
+            model: None,
         },
     ];
     // BA24: fresh session has current_agent == None.
@@ -1438,12 +1444,14 @@ fn ba46_agent_menu_has_search_input_and_two_line_rows() {
             name: "Build".into(),
             description: "Default coding agent".into(),
             primary: true,
+            model: None,
         },
         Named {
             id: "plan".into(),
             name: "Plan".into(),
             description: "Read-only planning mode".into(),
             primary: true,
+            model: None,
         },
     ];
     rt.update(|s, _| s.agent = Some(ui));

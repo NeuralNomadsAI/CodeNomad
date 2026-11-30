@@ -22,19 +22,14 @@ impl Ui {
     }
 
     pub(super) fn can_change_index(&self) -> bool {
-        let changes = self.requests.slot(Lane::Changes);
-        let preference = self.requests.slot(Lane::Preferences);
-        self.can_mutate()
+        self.can_read_panel()
+            && self.requests.mutation.is_none()
+            && self.tree().is_some()
             // The catalogue-only connection does not fence index mutations.
             && !self.backend.session.is_empty()
             && self.mode == Mode::Changes
             && self.repository() == Repository::Git
             && self.changes.ready()
-            && self.index_checked == Some(self.index_revision)
-            && changes.error.is_none()
-            && !preference.busy()
-            && !preference.dirty
-            && preference.error.is_none()
     }
 
     pub(super) fn head_commit_id(&self) -> Option<&str> {
@@ -167,9 +162,15 @@ impl Ui {
     }
 
     fn mutation(&mut self, action: Mutation) {
-        if self.can_mutate()
-            && let Some(tree) = self.tree().cloned()
-        {
+        let allowed = match &action {
+            Mutation::Paths(..) | Mutation::Discard { .. } => {
+                self.can_read_panel() && self.requests.mutation.is_none() && self.tree().is_some()
+            }
+            Mutation::Commit { .. } | Mutation::CommitAmend { .. } | Mutation::Init(_) => {
+                self.can_mutate()
+            }
+        };
+        if allowed && let Some(tree) = self.tree().cloned() {
             for lane in [Lane::Changes, Lane::History, Lane::Preview] {
                 self.requests.slot_mut(lane).cancel();
             }
@@ -286,6 +287,7 @@ impl Ui {
         };
         pending.epoch == self.tree_epoch
             && self.can_change_index()
+            && self.index_checked == Some(self.index_revision)
             && self.pending_discard_matches_current()
     }
 
@@ -308,14 +310,21 @@ impl Ui {
         });
     }
 
-    pub(super) fn can_commit(&self) -> bool {
+    pub(crate) fn can_commit(&self) -> bool {
         let changes = self.requests.slot(Lane::Changes);
+        let preference = self.requests.slot(Lane::Preferences);
         let ready_target = if self.changes.amend {
             self.has_head_commit()
         } else {
             self.changes.section(Section::Staged).next().is_some()
         };
-        self.can_change_index()
+        self.can_mutate()
+            && self.can_change_index()
+            && self.index_checked == Some(self.index_revision)
+            && changes.error.is_none()
+            && !preference.busy()
+            && !preference.dirty
+            && preference.error.is_none()
             && self.passive_due.is_none()
             && !changes.dirty
             && !changes.busy()

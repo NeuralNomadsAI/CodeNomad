@@ -1,4 +1,4 @@
-use super::{Actions, Intent, available, empty_draft, start};
+use super::{Actions, Intent, PruneConfirmation, available, empty_draft, start};
 use crate::{
     Message, State,
     content::Part,
@@ -72,13 +72,122 @@ struct ActionEntry {
     press: Rc<dyn Fn(&mut State, &mut Tx)>,
 }
 
+fn collect_message_technical_parts(
+    message: &Message,
+    tools: &mut usize,
+    reasoning: &mut usize,
+    targets: &mut Vec<super::PartTarget>,
+) {
+    for part in &message.parts {
+        match part {
+            Part::Tool(tool) => {
+                *tools += 1;
+                targets.push(super::tool_target(&message.id, &tool.id));
+            }
+            Part::Reasoning(part) => {
+                *reasoning += 1;
+                targets.push(super::reasoning_target(&message.id, part));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Collects all technical (`Tool` + `Reasoning`) parts belonging to the assistant turn ending at
+/// `message`, walking backward across preceding completed assistant messages until the prior
+/// response text boundary or user message (matching Solid `getTechnicalCleanupParts`).
+fn has_turn_technical_parts(s: &State, message: &Message) -> bool {
+    if message
+        .parts
+        .iter()
+        .any(|part| matches!(part, Part::Tool(_) | Part::Reasoning(_)))
+    {
+        return true;
+    }
+    let visible = s.transcript_display.messages.visible(&s.messages);
+    let Some(pos) = visible.iter().position(|row| row.id == message.id) else {
+        return false;
+    };
+    for row in visible[..pos].iter().rev() {
+        if row.role != "assistant" || !row.completed {
+            break;
+        }
+        if row.parts.is_empty() {
+            if !row.body.trim().is_empty() {
+                break;
+            }
+            continue;
+        }
+        for part in row.parts.iter().rev() {
+            match part {
+                Part::Text(t) if !t.text.trim().is_empty() => return false,
+                Part::Tool(_) | Part::Reasoning(_) => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+fn turn_technical_targets(
+    s: &State,
+    message: &Message,
+) -> (usize, usize, Vec<super::PartTarget>, bool) {
+    let mut tools = 0usize;
+    let mut reasoning = 0usize;
+    let mut targets = Vec::new();
+    let mut spans_turn = false;
+
+    let visible = s.transcript_display.messages.visible(&s.messages);
+    if let Some(pos) = visible.iter().position(|row| row.id == message.id) {
+        let mut preceding_parts: Vec<(bool, super::PartTarget)> = Vec::new();
+        'turn: for row in visible[..pos].iter().rev() {
+            if row.role != "assistant" || !row.completed {
+                break;
+            }
+            if row.parts.is_empty() {
+                if !row.body.trim().is_empty() {
+                    break;
+                }
+                continue;
+            }
+            for part in row.parts.iter().rev() {
+                match part {
+                    Part::Text(t) if !t.text.trim().is_empty() => break 'turn,
+                    Part::Tool(tool) => {
+                        preceding_parts.push((true, super::tool_target(&row.id, &tool.id)));
+                    }
+                    Part::Reasoning(part) => {
+                        preceding_parts.push((false, super::reasoning_target(&row.id, part)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        preceding_parts.reverse();
+        if !preceding_parts.is_empty() {
+            spans_turn = true;
+            for (is_tool, target) in preceding_parts {
+                if is_tool {
+                    tools += 1;
+                } else {
+                    reasoning += 1;
+                }
+                targets.push(target);
+            }
+        }
+    }
+    collect_message_technical_parts(message, &mut tools, &mut reasoning, &mut targets);
+    (tools, reasoning, targets, spans_turn)
+}
+
 fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEntry> {
     let owner = &s.transcript_display.messages;
     let user = message.role == "user";
     let eligible = user || message.role == "assistant" && message.completed;
     let id = &message.id;
     let mut actions = Vec::new();
-    if !message.body.trim().is_empty() {
+    if !raw(message).trim().is_empty() {
         actions.push(ActionEntry {
             kind: ActionKind::Copy,
             menu_key: "copy",
@@ -158,13 +267,7 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
             })),
         });
     }
-    if eligible
-        && !user
-        && message
-            .parts
-            .iter()
-            .any(|part| matches!(part, Part::Tool(_) | Part::Reasoning(_)))
-    {
+    if eligible && !user && has_turn_technical_parts(s, message) {
         let id_owned = id.clone();
         actions.push(ActionEntry {
             kind: ActionKind::Prune,
@@ -177,9 +280,27 @@ fn entries_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<ActionEn
                 .then(|| t("history.sessionUnavailable")),
             disabled: !available(s) || owner.backend.is_none(),
             press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
-                if lookup(s, &id_owned).is_some_and(|row| row.role == "assistant" && row.completed)
-                {
+                let Some(row) = lookup(s, &id_owned)
+                    .filter(|row| row.role == "assistant" && row.completed)
+                    .cloned()
+                else {
+                    return;
+                };
+                let (tools, reasoning, targets, spans_turn) = turn_technical_targets(s, &row);
+                if targets.is_empty() {
+                    return;
+                }
+                if !spans_turn {
                     start(s, Intent::PreviewPrune(id_owned.clone()));
+                } else if available(s) && s.transcript_display.messages.backend.is_some() {
+                    s.transcript_display.messages.confirmation = Some((
+                        Rc::downgrade(&s.input_scope),
+                        PruneConfirmation::Turn {
+                            tools,
+                            reasoning,
+                            targets,
+                        },
+                    ));
                 }
             })),
         });
@@ -293,11 +414,16 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     {
         layers.push(popup);
     }
-    if let Some((scope, preview)) = &owner.confirmation
+    if let Some((scope, confirmation)) = &owner.confirmation
         && scope.ptr_eq(&Rc::downgrade(&s.input_scope))
     {
         let owner_scope = scope.clone();
-        let (tools, reasoning) = preview.counts();
+        let (tools, reasoning) = match confirmation {
+            PruneConfirmation::Single(preview) => preview.counts(),
+            PruneConfirmation::Turn {
+                tools, reasoning, ..
+            } => (*tools, *reasoning),
+        };
         let message = catalogue::format(
             locale(),
             "messageItem.actions.deleteTechnicalParts.confirmMessage",
@@ -315,10 +441,15 @@ pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
                 if !owner_scope.ptr_eq(&Rc::downgrade(&s.input_scope)) {
                     return;
                 }
-                if let Some((_, preview)) = s.transcript_display.messages.confirmation.take()
+                if let Some((_, confirmation)) = s.transcript_display.messages.confirmation.take()
                     && accepted
                 {
-                    start(s, Intent::Prune(preview));
+                    match confirmation {
+                        PruneConfirmation::Single(preview) => start(s, Intent::Prune(preview)),
+                        PruneConfirmation::Turn { targets, .. } => {
+                            super::delete_parts(s, targets);
+                        }
+                    }
                 }
             },
         ));

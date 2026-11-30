@@ -3,11 +3,9 @@ use crate::{State, platform, screen, strings::t};
 use rune::{El, Tx};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
-    composer as theme_composer,
-    file_row_actions::icons as file_icons,
-    git_panel,
+    composer as theme_composer, git_panel,
     shell::icons as shell_icons,
-    workspace_tree::{self, icons as tree_icons},
+    workspace_tree,
 };
 use std::rc::Rc;
 
@@ -114,7 +112,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     let attach_glyph = if device_busy {
         &shell_icons::HOURGLASS
     } else {
-        &tree_icons::FILE
+        &theme_composer::icons::PAPERCLIP
     };
     attach.icon = Some(Rc::new(move || workspace_tree::action_glyph(attach_glyph)));
     attach.disabled = !device::available(s) || device_busy;
@@ -130,22 +128,24 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
     );
     // Browser file selection must run in the original input gesture.
     attach.select_before_close = true;
-    let mut items = vec![
-        Rc::new(queue),
-        super::speech::menu_item(s),
-        super::live_voice::menu_item(s),
-        Rc::new(attach),
-    ];
-    for (previous, action, label) in [
+    let mut items = vec![Rc::new(queue), super::speech::menu_item(s)];
+    if let Some(cancel_voice) = super::speech::cancel_menu_item(s) {
+        items.push(cancel_voice);
+    }
+    items.push(super::live_voice::menu_item(s));
+    items.push(Rc::new(attach));
+    for (previous, action, label, glyph) in [
         (
             true,
             super::shortcuts::Action::PreviousUser,
             "commands.previousUserMessage.label",
+            &theme_composer::icons::ARROW_UP,
         ),
         (
             false,
             super::shortcuts::Action::NextUser,
             "commands.nextUserMessage.label",
+            &theme_composer::icons::ARROW_DOWN,
         ),
     ] {
         let mut item = Item::new(
@@ -155,6 +155,7 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
                 crate::chat::reading::jump_user(s, previous, tx);
             }),
         );
+        item.icon = Some(Rc::new(move || workspace_tree::action_glyph(glyph)));
         item.disabled = !crate::chat::reading::can_jump_user(s, previous);
         item.description = action.label(s);
         items.push(Rc::new(item));
@@ -191,7 +192,9 @@ pub(crate) fn view(s: &State) -> (El, Option<El>) {
         t("promptInput.clear.title"),
         screen::action_tx(scope, clear),
     );
-    clear.icon = Some(Rc::new(|| workspace_tree::action_glyph(&file_icons::TRASH)));
+    clear.icon = Some(Rc::new(|| {
+        workspace_tree::action_glyph(&theme_composer::icons::CLOSE_X)
+    }));
     clear.disabled = !can_clear(s);
     clear.description = super::shortcuts::Action::Clear.label(s);
     clear.select_before_close = true;
