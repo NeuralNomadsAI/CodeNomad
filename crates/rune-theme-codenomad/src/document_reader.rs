@@ -172,7 +172,7 @@ fn source_spans(
                 use syntax::Syntax::*;
                 let role = match paint {
                     syntax::Paint::Kind(Comment | Punctuation) => "text-muted",
-                    syntax::Paint::Kind(Keyword | Type) => "accent-primary",
+                    syntax::Paint::Kind(Keyword | Type | Property) => "accent-primary",
                     syntax::Paint::Kind(String) => "status-success",
                     syntax::Paint::Kind(Number | Attribute) => "status-warning",
                     _ => return None,

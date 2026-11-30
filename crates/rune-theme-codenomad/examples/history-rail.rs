@@ -63,6 +63,7 @@ fn view(s: &Scene, cx: &mut Cx<Scene>) -> El {
                     "message-assistant-border"
                 },
                 active: s.active == s.ids[i],
+                search: timeline::SearchMark::None,
             },
             |s, key, _| s.active = key.into(),
             |_, _, button| button,

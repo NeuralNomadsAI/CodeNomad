@@ -321,6 +321,7 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
             "missionID": "msn_run_20",
             "status": "active",
             "coordinatorSessionID": "ses_coord_hist",
+            "launches": 20,
             "history": history,
             "at": 1700002000000u64
         })),
@@ -377,9 +378,40 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     let detail_json = find_node(&tree, "mission-calendar-detail")
         .expect("detail region")
         .to_string();
-    assert!(detail_json.contains("Nightly sweep"));
+    // BA77: detail omits redundant repeated title/scenario/goal lines and renders the 4 Solid facts.
+    assert!(
+        !detail_json.contains("Nightly sweep"),
+        "BA77: expanded recurring detail must not repeat the mission title: {detail_json}"
+    );
+    assert!(
+        !detail_json.contains("Flexible mission"),
+        "BA77: expanded recurring detail must not repeat the scenario label: {detail_json}"
+    );
+    assert!(detail_json.contains("Launch when"));
     assert!(detail_json.contains("if · Explicit files change · Cargo.toml"));
-    assert!(detail_json.contains("Keep coordinator active with /goal"));
+    assert!(detail_json.contains("Desired state"));
+    assert!(detail_json.contains("Running"));
+    assert!(detail_json.contains("Launched passages"));
+    assert!(detail_json.contains("20"));
+    assert!(
+        find_node(&tree, "mission-detail-playbook").is_none(),
+        "BA77: recurring mission detail omits trailing playbook chip"
+    );
+    // BA77: detail sits directly on panel background (no inset card fill or border).
+    let elements = rt.elements();
+    let detail_el = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-calendar-detail"))
+        .expect("detail element mounted");
+    assert_eq!(
+        detail_el.fill.a, 0.0,
+        "BA77: recurring mission detail must not paint an inset card fill: {:?}",
+        detail_el.fill
+    );
+    assert_eq!(
+        detail_el.border_color, None,
+        "BA77: recurring mission detail must not draw a framed card border"
+    );
     let first_history = find_node(&tree, "mission-calendar-history-0")
         .expect("newest history entry")
         .to_string();
@@ -407,12 +439,56 @@ fn ui_renders_calendars_pre_first_launch_history_and_inline_editor() {
     );
     assert!(newest.ends_with("· Completed"));
     assert!(
+        !newest.contains(":00 "),
+        "BA77: short date/time must omit seconds: {newest}"
+    );
+    assert!(
         first_history.contains(&newest),
         "history-0 should render newest entry {newest}, got {first_history}"
     );
     assert!(
         last_history.contains(&oldest),
         "history-19 should render oldest entry {oldest}, got {last_history}"
+    );
+
+    // BA77: filter field stays inline to the right of the toolbar icons even in a narrow panel.
+    let mut narrow = Runtime::new(
+        (
+            {
+                let mut p = test_panel("http://127.0.0.1:1/");
+                p.summaries.push(summary(
+                    "msn_narrow",
+                    Status::Active,
+                    Some(RunState::Running),
+                ));
+                p
+            },
+            TextEdit::new(""),
+        ),
+        |s, _| {
+            crate::strings::with_locale("en", || {
+                panel_view(&s.0, |s: &mut (Panel, TextEdit)| (Some(&mut s.0), &mut s.1))
+            })
+        },
+        (260.0, 500.0),
+        Env::new(true, 1.0),
+    );
+    narrow.frame(0.0);
+    let narrow_els = narrow.elements();
+    let more_btn = narrow_els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("mission-toolbar-more"))
+        .expect("toolbar more button");
+    let search_box = narrow_els
+        .iter()
+        .find(|el| el.key.as_deref() == Some("missions-search"))
+        .expect("missions search input");
+    assert!(
+        (search_box.rect[1] - more_btn.rect[1]).abs() <= 6.0
+            && search_box.rect[0] >= more_btn.rect[0] + more_btn.rect[2],
+        "BA77: missions-search must sit to the right of toolbar icons on one row even at 260px: more={:?} search={:?}",
+        more_btn.rect,
+        search_box.rect
     );
 
     // Open inline editor via Barre 2 `…` -> Edit and verify controls + criterion remove button.
@@ -921,10 +997,15 @@ fn passive_refresh_does_not_flicker_loading_and_recovers_after_transient_first_e
     rt.frame(0.02);
     let tree = rt.accessibility_json();
     assert!(find_node(&tree, "mission-calendars-section").is_none());
+    let row = find_node(&tree, "mission-row-msn_keep")
+        .expect("mission row stays visible")
+        .to_string();
+    assert!(row.contains("Keep visible"));
     let detail = find_node(&tree, "mission-calendar-detail")
         .expect("expanded programming detail stays visible")
         .to_string();
-    assert!(detail.contains("Keep visible"));
+    assert!(detail.contains("Launch when"));
+    assert!(detail.contains("Desired state"));
     assert!(
         !detail.contains("Loading"),
         "passive refresh must not flicker a Loading note over the snapshot"

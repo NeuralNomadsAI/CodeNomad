@@ -7,6 +7,7 @@ use codenomad_client::missions::{
 };
 use rune_theme_codenomad::catalogue;
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DisplayStatus {
     Paused,
@@ -19,6 +20,7 @@ pub(crate) enum DisplayStatus {
 /// Derives the concise status of a programmed Mission.
 /// Pre-first-launch (#1803) is determined from the prepared Mission's own
 /// `Summary` (`Active` + `Prepared`), matching `CalendarView::is_awaiting_first_launch`.
+#[cfg(test)]
 pub(crate) fn display_status(calendar: &CalendarView, summaries: &[Summary]) -> DisplayStatus {
     if calendar.paused {
         return DisplayStatus::Paused;
@@ -46,6 +48,7 @@ pub(crate) fn display_status(calendar: &CalendarView, summaries: &[Summary]) -> 
     }
 }
 
+#[cfg(test)]
 pub(crate) fn status_text(status: DisplayStatus, locale: &str) -> String {
     let msg = |key| catalogue::message(locale, key).expect("shared catalogue key");
     match status {
@@ -285,13 +288,49 @@ fn history_outcome_label<'a>(outcome: &'a str, locale: &str) -> &'a str {
 pub(crate) fn format_epoch_ms(millis: u64, locale: &str, zone: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     let localized = {
-        let _ = zone;
-        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(millis as f64));
-        date.to_locale_string(locale, &wasm_bindgen::JsValue::UNDEFINED)
-            .as_string()
+        use wasm_bindgen::{JsCast, JsValue};
+        let format_with_zone = |zone_opt: Option<&str>| -> Option<String> {
+            let intl = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("Intl")).ok()?;
+            let ctor: js_sys::Function =
+                js_sys::Reflect::get(&intl, &JsValue::from_str("DateTimeFormat"))
+                    .ok()?
+                    .dyn_into()
+                    .ok()?;
+            let opts = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(
+                &opts,
+                &JsValue::from_str("dateStyle"),
+                &JsValue::from_str("medium"),
+            );
+            let _ = js_sys::Reflect::set(
+                &opts,
+                &JsValue::from_str("timeStyle"),
+                &JsValue::from_str("short"),
+            );
+            if let Some(tz) = zone_opt {
+                let _ = js_sys::Reflect::set(
+                    &opts,
+                    &JsValue::from_str("timeZone"),
+                    &JsValue::from_str(tz),
+                );
+            }
+            let locales = js_sys::Array::of1(&JsValue::from_str(locale));
+            let args = js_sys::Array::of2(&locales, &opts);
+            let fmt: js_sys::Intl::DateTimeFormat = js_sys::Reflect::construct(&ctor, &args)
+                .ok()?
+                .dyn_into()
+                .ok()?;
+            let date = js_sys::Date::new(&JsValue::from_f64(millis as f64));
+            fmt.format()
+                .call1(&fmt, &date)
+                .ok()
+                .and_then(|value| value.as_string())
+        };
+        let tz = (!zone.trim().is_empty()).then_some(zone.trim());
+        format_with_zone(tz).or_else(|| tz.and_then(|_| format_with_zone(None)))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let localized = codenomad_host_process::local_date_time(millis, locale, zone);
+    let localized = codenomad_host_process::local_date_time_medium(millis, locale, zone);
     localized
         .unwrap_or_else(|| codenomad_client::settings::stats::utc_stamp(millis).unwrap_or_default())
 }

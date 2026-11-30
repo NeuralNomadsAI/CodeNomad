@@ -25,7 +25,7 @@ fn assistant(id: &str) -> crate::history::Row {
 
 fn user(id: &str) -> crate::history::Row {
     crate::history::decode_message(&json!({
-        "id":id,"type":"user","text":"Long transcript below this anchor.\n\n".repeat(10)
+        "id":id,"type":"user","text":"Long transcript below this anchor.\n\n".repeat(18)
     }))
     .unwrap()
     .into()

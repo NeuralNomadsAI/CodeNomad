@@ -99,6 +99,37 @@ pub(super) fn month_day(millis: f64, locale: &str) -> Option<String> {
     format(millis, locale, "MMMd", None)
 }
 
+/// Format an epoch timestamp with ICU's `UDAT_MEDIUM` date + `UDAT_SHORT` time (no seconds),
+/// matching `Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone })`.
+pub(super) fn medium_date_short_time(
+    millis: f64,
+    locale: &str,
+    zone: Option<&str>,
+) -> Option<String> {
+    const UDAT_MEDIUM: i32 = 2;
+    const UDAT_SHORT: i32 = 3;
+    let icu = ICU.get_or_init(Icu::load).as_ref()?;
+    let locale = CString::new(locale).ok()?;
+    let locale_ptr = locale.as_ptr().cast();
+    let zone_utf16 = zone
+        .map(str::trim)
+        .filter(|z| !z.is_empty())
+        .map(|z| z.encode_utf16().collect::<Vec<_>>());
+    icu.format_styled(
+        millis,
+        locale_ptr,
+        zone_utf16.as_deref(),
+        UDAT_SHORT,
+        UDAT_MEDIUM,
+    )
+    .or_else(|| {
+        zone_utf16
+            .is_some()
+            .then(|| icu.format_styled(millis, locale_ptr, None, UDAT_SHORT, UDAT_MEDIUM))
+            .flatten()
+    })
+}
+
 pub(super) fn format(
     millis: f64,
     locale: &str,
@@ -154,6 +185,47 @@ impl Icu {
                 zone.map_or(0, |zone| zone.len() as i32),
                 pattern.as_ptr(),
                 pattern.len() as i32,
+                &mut status,
+            );
+            if format.is_null() {
+                return None;
+            }
+            let len = (self.format_date)(
+                format.cast(),
+                millis,
+                text.as_mut_ptr(),
+                text.len() as i32,
+                null_mut(),
+                &mut status,
+            );
+            (self.close_date)(format);
+            if status > 0 || len <= 0 {
+                return None;
+            }
+            String::from_utf16(text.get(..len as usize)?).ok()
+        }
+    }
+
+    fn format_styled(
+        &self,
+        millis: f64,
+        locale: *const u8,
+        zone: Option<&[u16]>,
+        time_style: i32,
+        date_style: i32,
+    ) -> Option<String> {
+        let mut status = 0;
+        let mut text = [0; 128];
+        // ICU owns the formatter until closed; a null zone uses the host's default timezone.
+        unsafe {
+            let format = (self.open_date)(
+                time_style,
+                date_style,
+                locale,
+                zone.map_or(null(), |zone| zone.as_ptr()),
+                zone.map_or(0, |zone| zone.len() as i32),
+                null(),
+                0,
                 &mut status,
             );
             if format.is_null() {

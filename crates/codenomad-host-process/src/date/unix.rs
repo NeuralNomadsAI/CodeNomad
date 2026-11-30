@@ -1,4 +1,4 @@
-use crate::posix_date::{civil, fixed_zone, offset_name, offset_seconds};
+use crate::posix_date::{civil, civil_medium, fixed_zone, offset_name, offset_seconds};
 use std::{
     env, fs,
     path::Path,
@@ -82,21 +82,27 @@ fn current_offset() -> Option<String> {
     offset_name(clock(seconds, false)?.tm_gmtoff as i64)
 }
 
-pub fn local_date_time(millis: u64, locale: &str, zone: &str) -> Option<String> {
+fn civil_parts(millis: u64, zone: &str) -> Option<[i32; 6]> {
     let seconds = i64::try_from(millis / 1000).ok()?;
     let offset = offset_seconds(zone);
     let time = clock(seconds.checked_add(offset.unwrap_or(0))?, offset.is_some())?;
-    Some(civil(
-        [
-            time.tm_year + 1900,
-            time.tm_mon + 1,
-            time.tm_mday,
-            time.tm_hour,
-            time.tm_min,
-            time.tm_sec,
-        ],
-        locale,
-    ))
+    Some([
+        time.tm_year + 1900,
+        time.tm_mon + 1,
+        time.tm_mday,
+        time.tm_hour,
+        time.tm_min,
+        time.tm_sec,
+    ])
+}
+
+pub fn local_date_time(millis: u64, locale: &str, zone: &str) -> Option<String> {
+    Some(civil(civil_parts(millis, zone)?, locale))
+}
+
+pub fn local_date_time_medium(millis: u64, locale: &str, zone: &str) -> Option<String> {
+    let [y, m, d, h, min, _] = civil_parts(millis, zone)?;
+    Some(civil_medium([y, m, d, h, min], locale))
 }
 
 #[cfg(test)]

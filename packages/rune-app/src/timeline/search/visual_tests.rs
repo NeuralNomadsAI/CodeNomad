@@ -155,20 +155,28 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
         );
         let query_field_fill = search_row_fill;
 
+        assert!(
+            panel.rect[0] <= 16.0,
+            "BA72 history-search window must align to the left of the transcript (dark={dark}): {:?}",
+            panel.rect
+        );
+
         let count = elements
             .iter()
             .find(|el| el.key.as_deref() == Some("history-search-count"))
-            .expect("match counter badge mounted");
+            .expect("match counter label mounted");
         assert_eq!(count.role, "status");
-        assert!(
-            count.radius > 0.0,
-            "numeric match count badge uses chip radius"
+        assert_eq!(
+            count.radius, 0.0,
+            "BA72 match counter must be plain text, not a pill badge"
         );
-        let count_prefix = format!("{}/", count.path);
-        assert!(
-            elements
-                .iter()
-                .any(|el| el.path.starts_with(&count_prefix) && el.text.as_deref() == Some("2 / 3")),
+        assert_eq!(
+            count.fill.a, 0.0,
+            "BA72 match counter must not paint a blue pill background"
+        );
+        assert_eq!(
+            count.text.as_deref(),
+            Some("2 / 3"),
             "match counter must display active/total index"
         );
 
@@ -206,6 +214,61 @@ fn search_window_surfaces_match_counter_and_tooltips_hold_in_light_and_dark() {
     assert_ne!(
         light_field, dark_field,
         "field surface must adapt across themes"
+    );
+
+    // BA72: matching timeline markers map to Active (selected hit) / Match (other hits) / None.
+    let (mut s, _) = connected_state();
+    let mk = |message: &str, kind: codenomad_client::timeline::MarkerKind| super::super::Marker {
+        id: format!("{message}:{kind:?}:0:false"),
+        message: message.into(),
+        kind,
+        ordinal: 0,
+        continued: false,
+        omitted_before: false,
+        tool: None,
+        pending: false,
+    };
+    let m0 = mk("m-0", codenomad_client::timeline::MarkerKind::Assistant);
+    let m1 = mk("m-1", codenomad_client::timeline::MarkerKind::Assistant);
+    let m2 = mk("m-2", codenomad_client::timeline::MarkerKind::Tool);
+    let m3 = mk("m-3", codenomad_client::timeline::MarkerKind::User);
+    s.transcript_display.timeline.markers = vec![m0.clone(), m1.clone(), m2.clone(), m3.clone()];
+    let m = state(&mut s);
+    m.open = true;
+    m.text = "needle".into();
+    m.selected = Some(1);
+    m.results = Some(Ranked::Ranked {
+        version: 1,
+        capped: false,
+        examined_before: 0,
+        exclusions: Vec::new(),
+        page: Page {
+            hits: vec![
+                hit("here", "m-0", Kind::Text, "First"),
+                hit("here", "m-1", Kind::Text, "Second"),
+                hit("here", "m-2", Kind::Tool, "Third"),
+                hit("other-session", "m-3", Kind::Text, "Other session"),
+            ],
+            cursor: None,
+            scanned: 4,
+            skipped: 0,
+        },
+    });
+    assert_eq!(
+        marker_match(&s, &m0),
+        rune_theme_codenomad::timeline::SearchMark::Match
+    );
+    assert_eq!(
+        marker_match(&s, &m1),
+        rune_theme_codenomad::timeline::SearchMark::Active
+    );
+    assert_eq!(
+        marker_match(&s, &m2),
+        rune_theme_codenomad::timeline::SearchMark::Match
+    );
+    assert_eq!(
+        marker_match(&s, &m3),
+        rune_theme_codenomad::timeline::SearchMark::None
     );
 }
 
