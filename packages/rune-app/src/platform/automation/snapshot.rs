@@ -7,7 +7,7 @@ pub(crate) const DEFAULT_SNAPSHOT_BUDGET: usize = 32_000;
 const STRING_LIMIT: usize = 120;
 const REF_COST: usize = 10;
 
-/// Metadata retained per issued `[eN]` ref inside the active document.
+/// Metadata retained per issued ref inside the active document.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RefTarget {
     pub(crate) ref_id: String,
@@ -30,17 +30,23 @@ pub(crate) struct RefTarget {
     pub(crate) bounds: Option<[f32; 4]>,
 }
 
-/// Stable per-document mapping between element identities and `[eN]` refs.
+/// Stable per-document mapping between element identities and refs.
 #[derive(Default)]
 pub(crate) struct RefStore {
+    namespace: String,
     next_id: u64,
     identity_to_ref: HashMap<String, String>,
     targets: HashMap<String, RefTarget>,
 }
 
 impl RefStore {
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn reset(&mut self, document_id: &str) {
+        self.clear();
+        self.namespace = format!("-{document_id}");
         self.next_id = 0;
+    }
+
+    pub(crate) fn clear(&mut self) {
         self.identity_to_ref.clear();
         self.targets.clear();
     }
@@ -61,7 +67,7 @@ impl RefStore {
             existing.clone()
         } else {
             self.next_id += 1;
-            let assigned = format!("e{}", self.next_id);
+            let assigned = format!("e{}{}", self.next_id, self.namespace);
             self.identity_to_ref
                 .insert(identity.to_owned(), assigned.clone());
             assigned
@@ -519,6 +525,7 @@ struct ViewNode {
     target: RefTarget,
     children: Vec<ViewNode>,
     node_count: usize,
+    own: usize,
     full: usize,
 }
 
@@ -566,7 +573,7 @@ pub(crate) fn render_snapshot(
             .collect();
     }
 
-    let total = measure_forest(&mut forest, 0);
+    let total = measure_forest(&mut forest, 0, REF_COST + refs.namespace.len());
     if forest.is_empty() {
         let text = match raw_query {
             Some(query) => format!("No element matches {}", quote(query)),
@@ -635,6 +642,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
             target,
             children: Vec::new(),
             node_count: 1,
+            own: 0,
             full: 0,
         }];
     }
@@ -701,6 +709,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
         target,
         children,
         node_count: 1,
+        own: 0,
         full: 0,
     }]
 }
@@ -762,24 +771,21 @@ fn filter_view(mut item: ViewNode, query: &str) -> Vec<ViewNode> {
     }
 }
 
-fn measure_forest(items: &mut [ViewNode], depth: usize) -> usize {
+fn measure_forest(items: &mut [ViewNode], depth: usize, ref_cost: usize) -> usize {
     let mut total = 0;
     for item in items.iter_mut() {
-        let inside = measure_forest(&mut item.children, depth + 1);
+        let inside = measure_forest(&mut item.children, depth + 1, ref_cost);
         item.node_count = 1 + inside;
         let child_full: usize = item.children.iter().map(|child| child.full).sum();
-        item.full = own_cost(item, depth) + child_full;
+        item.own = depth * 2 + 3 + utf16_len(&item.head) + utf16_len(&item.tail) + ref_cost;
+        item.full = item.own + child_full;
         total += item.node_count;
     }
     total
 }
 
-fn own_cost(item: &ViewNode, depth: usize) -> usize {
-    depth * 2 + 3 + utf16_len(&item.head) + utf16_len(&item.tail) + REF_COST
-}
-
 fn minimum(item: &ViewNode, depth: usize) -> usize {
-    own_cost(item, depth)
+    item.own
         + if item.children.is_empty() {
             0
         } else {
@@ -904,7 +910,7 @@ fn render_view(
         emit_full(item, depth, refs, lines, shown);
         return;
     }
-    let child_budget = budget.saturating_sub(own_cost(item, depth));
+    let child_budget = budget.saturating_sub(item.own);
     let Some(layout) = allocate(&item.children, depth + 1, child_budget) else {
         emit_line(
             item,

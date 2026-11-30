@@ -22,6 +22,10 @@ pub fn available() -> bool {
 
 #[allow(dead_code)] // First callers: the OpenCode service start and browser automation.
 pub async fn request(method: &str, params: Value, deadline: Duration) -> Result<Value, String> {
+    #[cfg(test)]
+    if let Ok(result) = tests::REQUEST.try_with(|handler| handler(method, &params)) {
+        return result;
+    }
     if !available() {
         return Err("Native control is unavailable in this host".into());
     }
@@ -107,6 +111,11 @@ pub mod tests {
     use tokio::sync::mpsc;
 
     pub static SINK: Mutex<Option<mpsc::UnboundedSender<String>>> = Mutex::new(None);
+
+    type RequestHandler = Box<dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync>;
+    tokio::task_local! {
+        pub(crate) static REQUEST: RequestHandler;
+    }
 
     /// One test owns the process-wide pending table: the fake parent reads stdout lines and answers.
     #[tokio::test]

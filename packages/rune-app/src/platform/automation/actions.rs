@@ -43,7 +43,7 @@ pub(super) fn execute(
 
     let session_id = params.get("sessionID").and_then(Value::as_str);
 
-    match action {
+    let result = match action {
         "context" => run_context(bridge, session_id, expires, cancelled),
         "inspect" => run_inspect(bridge, command, session_id, expires, cancelled),
         "wait" => run_wait(bridge, command, expires, cancelled),
@@ -56,7 +56,13 @@ pub(super) fn execute(
         "select" => run_select(bridge, command, expires, cancelled),
         "screenshot" => run_screenshot(bridge, expires, cancelled),
         _ => action_error("Unsupported native automation action"),
+    };
+    if matches!(action, "context" | "inspect" | "screenshot")
+        && let Err(gone) = bridge.verify_target(identity, params)
+    {
+        return gone;
     }
+    result
 }
 
 fn run_context(
@@ -109,8 +115,8 @@ fn run_inspect(
             },
         )
     });
-    let title = if captured.tree.root.name.is_empty() {
-        "CodeNomad Rune"
+    let title = if bridge.window_id != super::MAIN_WINDOW_ID || captured.tree.root.name.is_empty() {
+        bridge.title
     } else {
         captured.tree.root.name.as_str()
     };
@@ -415,7 +421,7 @@ fn run_scroll(
     };
 
     let gen_at_apply = match bridge.dispatch_tx(
-        move |_s, tx| {
+        move |tx| {
             tx.scroll_to_instant(key, nx, ny);
             true
         },
@@ -681,7 +687,7 @@ fn run_select(
                 || opt_bounds[1] + opt_bounds[3] > list_bounds[1] + list_bounds[3];
             if outside_list {
                 if let Ok(gen_at_apply) = bridge.dispatch_tx(
-                    move |_s, tx| {
+                    move |tx| {
                         tx.scroll_into_view(opt_key);
                         true
                     },
@@ -825,7 +831,7 @@ fn focus_ref(
     let confirmed_key = status_header.map_or(focus_key, |_| target.identity.as_str());
     let focus_key = focus_key.to_owned();
     let _ = bridge.dispatch_tx(
-        move |_s, tx| {
+        move |tx| {
             tx.focus(focus_key, ring);
             tx.request_urgent_frame();
             true
@@ -872,7 +878,7 @@ fn send_keys(
         return Ok(());
     }
     let gen_at_apply = bridge.dispatch_tx(
-        move |_s, tx| {
+        move |tx| {
             for event in events {
                 tx.send_key(event);
             }

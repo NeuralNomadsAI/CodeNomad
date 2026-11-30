@@ -100,9 +100,11 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
                 wake();
             }
         } else {
-            request.requested.set(true);
-            window.focus();
             let mut prefs = host.shared.borrow_mut();
+            request.requested.set(true);
+            if request.guard_close.get() {
+                window.focus();
+            }
             prefs.hide_opencode();
             if let Some(wake) = &prefs.window_wake {
                 wake();
@@ -207,6 +209,8 @@ pub(crate) fn close_request(
 pub(crate) fn close(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
+        close_secondary(SETTINGS_WINDOW_ID);
         crate::platform::preferences_placement::closed();
         s.notifications.preferences_focused.set(false);
         s.settings.shared.borrow_mut().hide_opencode();

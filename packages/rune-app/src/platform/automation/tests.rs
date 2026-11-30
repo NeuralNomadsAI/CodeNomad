@@ -380,16 +380,20 @@ fn real_rune_runtime_supports_inspect_focus_type_press_and_scroll() {
 #[test]
 fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract() {
     let bridge = Arc::new(AutomationBridge::default());
+    let registry = super::windows::SecondaryWindows::default();
     let identity = test_identity();
 
     // Before ready: status reports starting and targets lists no windows.
-    let initial = bridge.handle_request(
-        "developer.targets",
-        &json!({}),
-        &identity,
-        future(),
-        &never_cancelled,
-    );
+    let initial = registry
+        .handle(
+            &bridge,
+            "developer.targets",
+            &json!({}),
+            &identity,
+            future(),
+            &never_cancelled,
+        )
+        .unwrap();
     assert_eq!(initial["status"]["state"], "starting");
     assert_eq!(initial["status"]["nativeIdentity"], "rune:0123456789abcdef");
     assert_eq!(initial["status"]["runId"], "run-test-1");
@@ -411,20 +415,22 @@ fn targets_status_context_document_fencing_and_refusals_follow_bridge_contract()
     bridge.mark_ready("win-1-abc".into(), "doc-1-xyz".into());
     bridge.set_focused(true);
 
-    let targets = bridge.handle_request(
-        "developer.targets",
-        &json!({}),
-        &identity,
-        future(),
-        &never_cancelled,
-    );
+    let targets = registry
+        .handle(
+            &bridge,
+            "developer.targets",
+            &json!({}),
+            &identity,
+            future(),
+            &never_cancelled,
+        )
+        .unwrap();
     assert_eq!(targets["status"]["state"], "ready");
     assert_eq!(targets["status"]["windowId"], "main");
     assert_eq!(targets["status"]["windowInstance"], "win-1-abc");
-    assert_eq!(
-        targets["windows"],
-        json!([{ "windowId": "main", "windowInstance": "win-1-abc", "focused": true }])
-    );
+    assert_eq!(targets["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(targets["windows"][0]["focused"], true);
+    assert_eq!(targets["windows"][0]["state"], "open");
 
     // Mismatched windowInstance reports starting on developer.status.
     let mismatch = bridge.handle_request(
@@ -1029,7 +1035,7 @@ fn bridge_repeated_scroll_and_type_read_live_element_state_from_current_frame() 
                 // Startup draw happens with no automation demand.
                 bridge.on_frame_drawn(&rt);
                 while let Ok(task) = rx.recv() {
-                    let changed = rt.update_if(task);
+                    let changed = rt.update_if(|s, tx| task(s, tx));
                     if changed {
                         rt.frame(0.0);
                         let tree = CapturedTree::from_accessibility_json(&rt.accessibility_json())
@@ -1243,7 +1249,7 @@ fn covered_window_refuses_stale_after_demand_drops_and_abandoned_dispatch_never_
     let executed = Arc::new(AtomicBool::new(false));
     let executed_in_task = executed.clone();
     let result = bridge.dispatch_tx(
-        move |_s, _tx| {
+        move |_tx| {
             executed_in_task.store(true, Ordering::SeqCst);
             true
         },
@@ -1268,6 +1274,42 @@ fn covered_window_refuses_stale_after_demand_drops_and_abandoned_dispatch_never_
         !executed.load(Ordering::SeqCst),
         "abandoned dispatch_tx closure must never run after reporting timeout"
     );
+}
+
+#[test]
+fn closing_a_window_revokes_an_already_queued_ui_action() {
+    struct PausedDispatcher(mpsc::Sender<UiTask>);
+    impl WindowDispatcher for PausedDispatcher {
+        fn dispatch(&self, task: UiTask) -> bool {
+            self.0.send(task).is_ok()
+        }
+    }
+
+    let bridge = Arc::new(AutomationBridge::default());
+    let (tx, rx) = mpsc::channel();
+    bridge.set_dispatcher(Arc::new(PausedDispatcher(tx)));
+    bridge.mark_ready("window".into(), "document".into());
+    let worker = {
+        let bridge = bridge.clone();
+        thread::spawn(move || {
+            bridge.dispatch_tx(
+                |_| panic!("a closed window must not apply the queued action"),
+                future(),
+                &never_cancelled,
+            )
+        })
+    };
+    let task = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    bridge.mark_closed();
+    assert!(!task(&mut (), &mut rune::Tx::default()));
+    assert_eq!(worker.join().unwrap().unwrap_err()["stage"], "target");
+    let result = bridge.dispatch_tx(
+        |_| panic!("a closed window must not enqueue new actions"),
+        future(),
+        &never_cancelled,
+    );
+    assert_eq!(result.unwrap_err()["stage"], "target");
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -1841,7 +1883,7 @@ fn sh46_live_screenshot_skips_inspect_demand_and_avoids_a11y_serialization() {
         );
         rt.frame(0.0);
         while let Ok(task) = rx.recv() {
-            let changed = rt.update_if(task);
+            let changed = rt.update_if(|s, tx| task(s, tx));
             if changed {
                 if worker_bridge.inspect_demand.load(Ordering::Acquire) == 0 {
                     saw_zero_worker.store(true, Ordering::Release);
