@@ -22818,7 +22818,7 @@
     "packages/ui/tests/test-support/production-ast.ts": "c6687106611b430614d150ff21f962b0b8b5a68acfa4f981ef288238c6983e8d",
     "packages/ui/tsconfig.json": "38937bebaac57bdcbb1c1208a81bbcfb3e822df89e088b9d17092862dc910c7d",
     "scripts/rune/component-inventory-ast.mjs": "6f02aacf3502eb10a7e5118be3d50051df793df720451d134fc1479afc71148c",
-    "scripts/rune/component-inventory.mjs": "0d20e1c9c0e79dda9bd60b5a0794f00ee38683164df3e5b0b610decfd8de9d92"
+    "scripts/rune/component-inventory.mjs": "4b66f9fbeb8a8b5b78731aa4cec8953261f243b2fa0a67754b073de0dd645078"
   },
   "componentCount": 309,
   "modules": [

@@ -175,7 +175,7 @@ test('cross-OS path sorting is identical for Windows and POSIX roots and produce
   })
 })
 
-test('generate refuses mismatched lockfile versions and reports drift on stale checks', async () => fixture(async (root, put) => {
+test('generation and checks require the checkout’s locked dependencies', async () => fixture(async (root, put) => {
   await put('package-lock.json', JSON.stringify({
     lockfileVersion: 3,
     packages: {
@@ -185,12 +185,13 @@ test('generate refuses mismatched lockfile versions and reports drift on stale c
       'node_modules/@esbuild/linux-x64': {version: '0.25.0', optional: true},
     },
   }))
+  await assert.rejects(generate({root}), /@opencode\/client: missing or unreadable, lockfile 2\.4\.2/)
+  await assert.rejects(generate({root, check: true}), /@opencode\/client: missing or unreadable, lockfile 2\.4\.2/)
+
   await put('node_modules/@opencode/client/package.json', JSON.stringify({name: '@opencode/client', version: '2.4.1'}))
   assert.deepEqual(await lockfileMismatches(root), [{pkg: '@opencode/client', installed: '2.4.1', expected: '2.4.2'}])
   await assert.rejects(generate({root}), /@opencode\/client: installed 2\.4\.1, lockfile 2\.4\.2/)
-
-  await put('dev-docs/rune-components.generated.json', '{}\n')
-  await assert.rejects(generate({root, check: true}), /stale; node_modules mismatches package-lock\.json \(@opencode\/client: installed 2\.4\.1, lockfile 2\.4\.2\)/)
+  await assert.rejects(generate({root, check: true}), /@opencode\/client: installed 2\.4\.1, lockfile 2\.4\.2/)
 
   await put('node_modules/@opencode/client/package.json', JSON.stringify({name: '@opencode/client', version: '2.4.2'}))
   assert.deepEqual(await lockfileMismatches(root), [])

@@ -24,25 +24,25 @@ export function sortPaths(files, root = defaultRoot) {
 }
 export async function lockfileMismatches(root = defaultRoot) {
   const lockPath = path.join(root, 'package-lock.json')
-  const nodeModulesPath = path.join(root, 'node_modules')
-  if (!existsSync(lockPath) || !existsSync(nodeModulesPath)) return []
+  if (!existsSync(lockPath)) return []
   const lock = JSON.parse(await readFile(lockPath, 'utf8'))
   const mismatches = []
   for (const [pkgPath, meta] of Object.entries(lock.packages ?? {})) {
     if (!pkgPath.startsWith('node_modules/') || meta?.link || !meta?.version) continue
-    const pkgJsonPath = path.join(root, pkgPath, 'package.json')
-    if (!existsSync(pkgJsonPath)) continue
+    let installed
     try {
-      const installed = JSON.parse(await readFile(pkgJsonPath, 'utf8')).version
-      if (installed && installed !== meta.version) {
-        mismatches.push({pkg: pkgPath.slice('node_modules/'.length), installed, expected: meta.version})
-      }
-    } catch {}
+      installed = JSON.parse(await readFile(path.join(root, pkgPath, 'package.json'), 'utf8')).version
+    } catch (error) {
+      if (meta.optional && error.code === 'ENOENT') continue
+    }
+    if (installed !== meta.version) {
+      mismatches.push({pkg: pkgPath.slice('node_modules/'.length), installed: installed ?? null, expected: meta.version})
+    }
   }
   return mismatches.sort((a, b) => compareStrings(a.pkg, b.pkg))
 }
 function formatMismatches(mismatches) {
-  const sample = mismatches.slice(0, 5).map(({pkg, installed, expected}) => `${pkg}: installed ${installed}, lockfile ${expected}`).join('; ')
+  const sample = mismatches.slice(0, 5).map(({pkg, installed, expected}) => `${pkg}: ${installed ? `installed ${installed}` : 'missing or unreadable'}, lockfile ${expected}`).join('; ')
   return mismatches.length > 5 ? `${sample}; +${mismatches.length - 5} more` : sample
 }
 function normalize(value, root = defaultRoot) {
@@ -244,11 +244,10 @@ export async function buildInventory(root = defaultRoot) {
   return new Map([...output].map(([key, value]) => [key, normalize(value, root)]))
 }
 export async function generate({root = defaultRoot, check = false} = {}) {
-  if (!check) {
-    const mismatches = await lockfileMismatches(root)
-    if (mismatches.length) {
-      throw new Error(`node_modules mismatches package-lock.json (${formatMismatches(mismatches)}); run npm ci before running node scripts/rune/component-inventory.mjs`)
-    }
+  // Node and TypeScript can resolve dependencies in the parent of a nested worktree.
+  const mismatches = await lockfileMismatches(root)
+  if (mismatches.length) {
+    throw new Error(`node_modules mismatches package-lock.json (${formatMismatches(mismatches)}); run npm ci in this checkout before running node scripts/rune/component-inventory.mjs`)
   }
   const output = await buildInventory(root)
   for (const [relative, value] of output) {
@@ -257,11 +256,7 @@ export async function generate({root = defaultRoot, check = false} = {}) {
     if (check) {
       let existing
       try { existing = await readFile(target, 'utf8') } catch { throw new Error(`${relative} missing; run node scripts/rune/component-inventory.mjs`) }
-      if (existing.replaceAll('\r\n', '\n') !== content) {
-        const mismatches = await lockfileMismatches(root)
-        const suffix = mismatches.length ? `; node_modules mismatches package-lock.json (${formatMismatches(mismatches)})` : ''
-        throw new Error(`${relative} stale${suffix}; run node scripts/rune/component-inventory.mjs`)
-      }
+      if (existing.replaceAll('\r\n', '\n') !== content) throw new Error(`${relative} stale; run node scripts/rune/component-inventory.mjs`)
     } else { await mkdir(path.dirname(target), {recursive: true}); await writeFile(target, content) }
   }
   // Obsolete sheets must fail checks, so a removed component cannot retain a positive-looking fiche.

@@ -596,7 +596,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 s.draft.insert(&text);
                 done.complete("added");
             }
-            Request::Show(session) => crate::launcher::choose_mission_conversation(s, session, tx),
+            Request::Show(session) => {
+                crate::launcher::choose_mission_conversation(s, session, None, tx)
+            }
         }
         changed = true;
     }
