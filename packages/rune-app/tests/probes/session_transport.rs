@@ -164,6 +164,7 @@ pub fn contract() {
             | Event::Inbox { .. }
             | Event::InboxDelta(_)
             | Event::InboxFailed
+            | Event::ShellObserved { .. }
             | Event::PagingFailed => {}
             Event::Message(message) => {
                 assert!(
