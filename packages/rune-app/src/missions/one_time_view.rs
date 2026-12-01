@@ -35,10 +35,11 @@ pub(super) fn view<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
+    layers: &mut Vec<El>,
 ) -> Option<El> {
     let ctrl = &ui.one_time;
     match ctrl.mode.as_ref()? {
-        Mode::Create(draft) => Some(create_view(ui, draft, owner, on_reader_open)),
+        Mode::Create(draft) => Some(create_view(ui, draft, owner, on_reader_open, layers)),
         Mode::Edit(draft) => Some(edit_view(ui, draft, owner, on_reader_open)),
         Mode::Delete(draft) => Some(delete_view(ui, draft, owner)),
     }
@@ -49,10 +50,14 @@ fn create_view<S: 'static>(
     draft: &CreateDraft,
     owner: Scoped<S>,
     on_reader_open: fn(&mut S, &mut Tx),
+    layers: &mut Vec<El>,
 ) -> El {
     let ctrl = &ui.one_time;
-    let busy = ctrl.busy;
-    let locked = busy || draft.uncertain_request.is_some();
+    let programmed = draft.calendar.as_deref();
+    let busy = ctrl.busy || programmed.is_some() && ui.calendars.busy_mutation();
+    let calendar_held = programmed.is_some_and(|calendar| calendar.last_request.is_some());
+    let editable = !busy && !calendar_held && draft.uncertain_request.is_none();
+    let locked = !editable;
     let dark = layout::dark();
 
     let close_owner = owner.clone();
@@ -273,17 +278,53 @@ fn create_view<S: 'static>(
         body = body.child(profiles_section(ui, draft, locked, owner.clone()));
     }
 
-    body = body
-        .child(chrome::setting_row_with_info(
-            start_label,
-            None,
-            start_checkbox,
-        ))
-        .child(chrome::setting_row_with_info(
+    body = body.child(chrome::setting_row_with_info(
+        start_label,
+        None,
+        start_checkbox,
+    ));
+    if let Some(calendar) = programmed {
+        body = body
+            .child(mtheme::editor_field_label(t("missions.scheduling.when")))
+            .child(super::calendars::schedule_view(
+                &calendar.schedule,
+                locked,
+                owner.clone(),
+            ))
+            .child(coordinator_picker(
+                &calendar.coordinator,
+                locked,
+                owner.clone(),
+                layers,
+            ));
+    } else {
+        body = body.child(chrome::setting_row_with_info(
             goal_label,
             None,
             goal_checkbox,
         ));
+        if !ui.calendars.unavailable {
+            let schedule_owner = owner.clone();
+            body = body
+                .child(mtheme::editor_field_label(t("missions.scheduling.when")))
+                .child(
+                    mtheme::action_bar().child(
+                        theme::button(
+                            t("missions.scheduling.group.schedule"),
+                            Flat,
+                            locked || ui.calendars.busy_mutation(),
+                            move |state, tx| {
+                                if let Some(panel) = schedule_owner.get(state).0 {
+                                    panel.schedule_new_mission();
+                                    tx.instant();
+                                }
+                            },
+                        )
+                        .key("mission-create-schedule"),
+                    ),
+                );
+        }
+    }
 
     if let Some(err_key) = draft.validation_error.or_else(|| draft.compare_error()) {
         body = body.child(
@@ -291,7 +332,8 @@ fn create_view<S: 'static>(
                 .key("mission-one-time-validation-error"),
         );
     }
-    if let Some(err_key) = ctrl.error {
+    let calendar_feedback = programmed.and(ui.calendars.feedback);
+    if let Some(err_key) = calendar_feedback.or(ctrl.error) {
         body = body.child(
             mtheme::callout(t(err_key), CalloutTone::Danger, "alert").key("mission-one-time-error"),
         );
@@ -321,12 +363,17 @@ fn create_view<S: 'static>(
             .key("mission-one-time-reconcile"),
         );
     } else {
-        let submit_disabled =
-            locked || draft.objective.text.trim().is_empty() || draft.compare_error().is_some();
+        let submit_disabled = busy
+            || !calendar_held
+                && (draft.objective.text.trim().is_empty() || draft.compare_error().is_some());
         let submit_owner = owner.clone();
         footer = footer.child(
             theme::button(
-                t("missions.create.submit"),
+                t(if calendar_held {
+                    "missionsPanel.reader.retry"
+                } else {
+                    "missions.create.submit"
+                }),
                 Submit,
                 submit_disabled,
                 move |state: &mut S, tx| {
@@ -360,6 +407,114 @@ fn create_view<S: 'static>(
         .role("region")
         .label(t("missions.control.create"))
         .child(body.child(footer))
+}
+
+fn coordinator_picker<S: 'static>(
+    choice: &super::calendars::CoordinatorChoice,
+    locked: bool,
+    owner: Scoped<S>,
+    layers: &mut Vec<El>,
+) -> El {
+    let label = t("missions.scheduling.coordinatorMode");
+    let mut group = mtheme::column().child(mtheme::editor_field_label(label));
+    let mut actions = layout::action_row();
+    for (existing, key) in [
+        (false, "missions.scheduling.coordinatorNew"),
+        (true, "missions.scheduling.coordinatorExisting"),
+    ] {
+        let owner = owner.clone();
+        let selected = existing == choice.existing;
+        actions = actions.child(
+            theme::button(
+                t(key),
+                if selected { Submit } else { Flat },
+                locked,
+                move |state, tx| {
+                    if let Some(panel) = owner.get(state).0
+                        && let Some(choice) = panel.coordinator_choice()
+                    {
+                        let changed = choice.existing != existing;
+                        choice.use_existing(existing);
+                        if changed && existing && choice.rows.is_empty() {
+                            panel.load_calendar_coordinators();
+                        }
+                        tx.instant();
+                    }
+                },
+            )
+            .focus_selected(selected)
+            .key(key),
+        );
+    }
+    group = group.child(actions);
+    if !choice.existing {
+        return group;
+    }
+    let describe = |row: &codenomad_client::catalog::Session| format!("{} ({})", row.title, row.id);
+    let labels: Vec<_> = choice.rows.iter().map(describe).collect();
+    let options: Vec<_> = labels.iter().map(String::as_str).collect();
+    let ids: Vec<_> = choice.rows.iter().map(|row| row.id.clone()).collect();
+    let current = choice.selected.as_ref().map(describe);
+    let is_open = choice.picker_open;
+    let toggle_owner = owner.clone();
+    let close_owner = owner.clone();
+    let choose_owner = owner.clone();
+    let picker = chrome::wide_picker(
+        "mission-calendar-coordinator",
+        t("missions.scheduling.coordinatorSelect"),
+        &options,
+    )
+    .current(current.as_deref())
+    .open(is_open)
+    .disabled(locked || choice.rows.is_empty())
+    .on_toggle(move |state: &mut S| {
+        if let Some(choice) = toggle_owner
+            .get(state)
+            .0
+            .and_then(Panel::coordinator_choice)
+        {
+            choice.picker_open = !is_open;
+        }
+    })
+    .on_close(move |state: &mut S| {
+        if let Some(choice) = close_owner.get(state).0.and_then(Panel::coordinator_choice) {
+            choice.picker_open = false;
+        }
+    })
+    .on_choose(move |state: &mut S, label, _| {
+        if let Some(choice) = choose_owner
+            .get(state)
+            .0
+            .and_then(Panel::coordinator_choice)
+            && let Some(index) = labels.iter().position(|value| value == label)
+        {
+            choice.select(&ids[index]);
+        }
+    });
+    group = group.child(chrome::build_stacked_picker(picker, layers));
+    if choice.busy() {
+        group = group.child(theme::note(t("missions.control.form.loading"), "status"));
+    } else if choice.failed || choice.has_more() || choice.rows.is_empty() {
+        let label = if choice.failed {
+            "missionsPanel.reader.retry"
+        } else if choice.has_more() {
+            "missions.scheduling.moreSources"
+        } else {
+            "missions.control.refresh"
+        };
+        group = group.child(layout::action_row().child(theme::button(
+            t(label),
+            Flat,
+            locked,
+            move |state, tx| {
+                if let Some(panel) = owner.get(state).0 {
+                    panel.load_calendar_coordinators();
+                    tx.instant();
+                }
+            },
+        )));
+    }
+    group
 }
 
 fn profiles_section<S: 'static>(

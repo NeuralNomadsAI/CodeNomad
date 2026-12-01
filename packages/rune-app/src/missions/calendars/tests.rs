@@ -17,6 +17,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+mod creation;
+
 fn test_panel(base: &str) -> Panel {
     let mut backend = Backend::unauthenticated(base).unwrap();
     backend.workspace = "ws_1".into();
@@ -229,27 +232,27 @@ fn editor_validates_launch_when_opaque_replacement_and_coordinator_goal() {
         None,
     ));
     let mut ed = CalendarEditor::from_view(&cal);
-    assert!(!ed.retained_opaque);
+    assert!(!ed.schedule.retained_opaque);
     assert!(ed.coordinator_goal);
-    assert_eq!(ed.criteria.len(), 1);
+    assert_eq!(ed.schedule.criteria.len(), 1);
 
     // Duplicate cron fails closed locally.
-    ed.add_criterion();
-    assert_eq!(ed.criteria.len(), 2);
+    ed.schedule.add_criterion();
+    assert_eq!(ed.schedule.criteria.len(), 2);
     assert_eq!(
         ed.build_request().unwrap_err(),
         "missions.scheduling.error.duplicate"
     );
 
     // Switch second criterion to FilesChanged -> becomes `if` condition, valid!
-    ed.criteria[1].switch_kind(CriterionKind::FilesChanged, "UTC");
-    ed.criteria[1].primary = TextEdit::new("Cargo.toml\nsrc/lib.rs");
+    ed.schedule.criteria[1].switch_kind(CriterionKind::FilesChanged, "UTC");
+    ed.schedule.criteria[1].primary = TextEdit::new("Cargo.toml\nsrc/lib.rs");
     let req = ed.build_request().unwrap();
     assert_eq!(req.configuration.launch.when.len(), 2);
     assert_eq!(req.configuration.coordinator_goal, Some(true));
 
     // Reordering event before cron makes cron a fallback (`else`), which calendar rejects locally.
-    ed.move_criterion(1, -1);
+    ed.schedule.move_criterion(1, -1);
     assert_eq!(
         ed.build_request().unwrap_err(),
         "missions.scheduling.error.unsupported"
@@ -265,13 +268,13 @@ fn editor_validates_launch_when_opaque_replacement_and_coordinator_goal() {
         None,
     ));
     let mut opaque_ed = CalendarEditor::from_view(&opaque_cal);
-    assert!(opaque_ed.retained_opaque);
+    assert!(opaque_ed.schedule.retained_opaque);
     assert_eq!(
         opaque_ed.build_request().unwrap_err(),
         "missions.scheduling.error.retained"
     );
-    opaque_ed.replace_retained();
-    assert!(!opaque_ed.retained_opaque);
+    opaque_ed.schedule.replace_retained();
+    assert!(!opaque_ed.schedule.retained_opaque);
     assert!(opaque_ed.build_request().is_ok());
 
     // Missing explicit profiles fails locally with profilesRequired.
@@ -546,7 +549,7 @@ fn hide_cancels_calendar_read_and_ignores_stale_completion() {
             ))])),
         })
         .unwrap();
-    let (changed, _) = panel
+    let (changed, _, _) = panel
         .calendars
         .poll(true, &panel.backend, &panel.reads, &panel.wake);
     assert!(!changed);
@@ -750,7 +753,7 @@ fn http_crud_pause_resume_delete_and_auth_expired_round_trip() {
         {
             let ed = panel.calendars.editor.as_mut().unwrap();
             ed.title = TextEdit::new("Weekly audit");
-            ed.criteria[0].primary = TextEdit::new("0 10 * * 1");
+            ed.schedule.criteria[0].primary = TextEdit::new("0 10 * * 1");
         }
         panel.save_calendar_editor();
         wait_poll(&mut panel, |p| !p.calendars.busy_mutation()).await;
@@ -851,7 +854,7 @@ fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
             .refresh(&panel.backend, &panel.reads, &panel.wake);
         assert!(!panel.calendars.busy_read());
         assert!(panel.calendars.owed_refresh);
-        let (changed, mutated) =
+        let (changed, mutated, _) =
             panel
                 .calendars
                 .poll(true, &panel.backend, &panel.reads, &panel.wake);
@@ -870,7 +873,7 @@ fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
             )
             .await;
         crate::files::test_http::wait(wake_rx.recv()).await.unwrap();
-        let (changed, mutated) =
+        let (changed, mutated, _) =
             panel
                 .calendars
                 .poll(true, &panel.backend, &panel.reads, &panel.wake);
@@ -893,7 +896,7 @@ fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
         deferred.disconnected().await;
 
         // A 404 calendar-missing mutation while hidden does not start a background read.
-        panel.calendars.active_mutation = Some(98);
+        panel.calendars.active_mutation = Some((98, None));
         panel
             .calendars
             .out
@@ -903,7 +906,7 @@ fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
                 outcome: Ok(CalendarOutcome::Missing),
             })
             .unwrap();
-        let (changed, mutated) =
+        let (changed, mutated, _) =
             panel
                 .calendars
                 .poll(false, &panel.backend, &panel.reads, &panel.wake);
@@ -913,7 +916,7 @@ fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
         http.quiet().await;
 
         // A 404 calendar-missing mutation while visible schedules a follow-up resync read.
-        panel.calendars.active_mutation = Some(99);
+        panel.calendars.active_mutation = Some((99, None));
         panel
             .calendars
             .out
@@ -923,7 +926,7 @@ fn mutation_cancels_inflight_read_and_defers_passive_refresh_until_settled() {
                 outcome: Ok(CalendarOutcome::Missing),
             })
             .unwrap();
-        let (changed, mutated) =
+        let (changed, mutated, _) =
             panel
                 .calendars
                 .poll(true, &panel.backend, &panel.reads, &panel.wake);

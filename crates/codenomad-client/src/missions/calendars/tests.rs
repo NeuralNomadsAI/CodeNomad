@@ -650,6 +650,18 @@ fn settle_calendar_maps_all_error_codes_and_rejects_malformed_errors() {
         .is_err()
     );
     assert!(settle_calendar(StatusCode::NOT_FOUND, json!({"error": "Not Found"})).is_err());
+    for (status, body) in [
+        (StatusCode::NOT_FOUND, json!({"message":"Not Found"})),
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"Route not implemented in this prototype"}),
+        ),
+    ] {
+        assert_eq!(
+            settle_calendar(status, body).unwrap(),
+            CalendarOutcome::RouteUnavailable
+        );
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -878,6 +890,7 @@ mod http_tests {
             let save_req = CalendarSaveRequest {
                 configuration: sample_configuration(vec![cron("0 9 * * *", "UTC")]),
                 directory: Some("D:/repo with space".into()),
+                paused: None,
             };
             let CalendarOutcome::Ok(saved) = backend
                 .save_mission_calendar("cal_review", &save_req)
@@ -928,6 +941,7 @@ mod http_tests {
                     mission_id: "msn_other".into(),
                 }]),
                 directory: None,
+                paused: None,
             };
             assert_eq!(
                 backend

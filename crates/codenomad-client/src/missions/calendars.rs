@@ -434,6 +434,8 @@ pub struct CalendarSaveRequest {
     pub configuration: CalendarConfiguration,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
 }
 
 impl CalendarSaveRequest {
@@ -457,6 +459,7 @@ pub enum CalendarOutcome {
     Missing,
     InvalidInput,
     Unavailable,
+    RouteUnavailable,
     AuthExpired,
 }
 
@@ -585,6 +588,12 @@ pub(crate) fn settle_calendar(status: StatusCode, body: Value) -> Result<Calenda
         let list: CalendarListResponse = serde_json::from_value(body)?;
         validate_calendar_list(&list.calendars)?;
         return Ok(CalendarOutcome::Ok(list.calendars));
+    }
+    if status == StatusCode::NOT_IMPLEMENTED
+        && body == serde_json::json!({"error":"Route not implemented in this prototype"})
+        || status == StatusCode::NOT_FOUND && body == serde_json::json!({"message":"Not Found"})
+    {
+        return Ok(CalendarOutcome::RouteUnavailable);
     }
     let err: CalendarErrorBody = serde_json::from_value(body)?;
     match (status.as_u16(), err.code.as_deref()) {

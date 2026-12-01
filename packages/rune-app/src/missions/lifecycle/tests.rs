@@ -46,6 +46,232 @@ fn witness() -> (Wake, Receiver<()>) {
     )
 }
 
+fn calendar(paused: bool) -> Value {
+    json!({"calendars":[{
+        "id":"cal_audit","title":"Audit","paused":paused,"missionID":"mission","mission":{},
+        "rules":[{"automationID":"aut_1","trigger":{"type":"cron","cron":"0 9 * * *","tz":"UTC"},
+                  "tz":"UTC","runCount":0}]
+    }]})
+}
+
+fn lifecycle_ack(request: &LifecycleRequest) -> Value {
+    let revision = request.expected_revision + 1;
+    let mut control = json!({
+        "missionID":"mission","requestID":request.request_id,"action":request.action,
+        "expectedRevision":request.expected_revision,"pending":[],"receipts":[],
+        "completedRevision":revision
+    });
+    if let Some(graceful) = request.graceful {
+        control["graceful"] = json!(graceful);
+    }
+    json!({"mission":{"id":"mission","projectID":"project","projectCanonical":"/fixture",
+        "coordinatorSessionId":"session","revision":revision,"control":control}})
+}
+
+#[test]
+fn programmed_pause_waits_and_keeps_the_captured_request_if_calendar_reply_is_unknown() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, done) = witness();
+        let source = source("a");
+        let request = action(LifecycleAction::Pause, 7);
+        let original = header(7, None);
+        let mut owner = Lifecycle::default();
+        owner.retain_checks_for(Some(&source));
+        owner.start_programmed(
+            &source,
+            request.clone(),
+            None,
+            http.backend.clone(),
+            wake.clone(),
+            Some(CalendarAction::Pause),
+        );
+        http.accept().await.reply(200, calendar(false)).await;
+        let first = http.accept().await;
+        assert!(
+            first
+                .header
+                .starts_with("POST /api/workspaces/owned/missions/calendars/cal_audit/pause ")
+        );
+        http.quiet().await;
+        drop(first);
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+        assert!(owner.unresolved(&source, &original));
+        http.quiet().await;
+
+        assert!(owner.check(&source, &original, false, 1));
+        assert_eq!(owner.readback(&source, Some(&original), 2), None);
+        assert!(owner.replayable(&source, 7));
+        assert!(owner.check(&source, &original, true, 2));
+        let replay = owner.readback(&source, Some(&original), 3).unwrap();
+        assert_eq!(replay, request);
+        owner.start(&source, replay, None, http.backend.clone(), wake);
+        let read = http.accept().await;
+        assert!(
+            read.header
+                .starts_with("GET /api/workspaces/owned/missions/calendars ")
+        );
+        read.reply(200, calendar(false)).await;
+        let pause = http.accept().await;
+        assert!(
+            pause
+                .header
+                .starts_with("POST /api/workspaces/owned/missions/calendars/cal_audit/pause ")
+        );
+        http.quiet().await;
+        pause.reply(200, calendar(true)).await;
+        let mission = http.accept().await;
+        assert!(
+            mission
+                .header
+                .starts_with("POST /api/workspaces/owned/missions/mission/control ")
+        );
+        assert_eq!(mission.body, serde_json::to_value(&request).unwrap());
+        mission.reply(200, lifecycle_ack(&request)).await;
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Acknowledged(8));
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn programmed_resume_waits_for_the_exact_lifecycle_receipt_and_keeps_calendar_identity() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, done) = witness();
+        let source = source("a");
+        let request = action(LifecycleAction::Start, 7);
+        let mut owner = Lifecycle::default();
+        owner.retain_checks_for(Some(&source));
+        owner.start_programmed(
+            &source,
+            request.clone(),
+            None,
+            http.backend.clone(),
+            wake.clone(),
+            Some(CalendarAction::Resume),
+        );
+        let discovery = http.accept().await;
+        assert!(
+            discovery
+                .header
+                .starts_with("GET /api/workspaces/owned/missions/calendars ")
+        );
+        discovery.reply(200, calendar(false)).await;
+        let first = http.accept().await;
+        assert!(
+            first
+                .header
+                .starts_with("POST /api/workspaces/owned/missions/mission/control ")
+        );
+        assert_eq!(first.body, serde_json::to_value(&request).unwrap());
+        http.quiet().await;
+        drop(first);
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+        let mut partial = header(8, Some(receipt(&request, 1, 0)));
+        partial.root.run_state = Some(RunState::Running);
+        assert_eq!(owner.readback(&source, Some(&partial), 1), None);
+        http.quiet().await;
+
+        let mut confirmed = header(8, Some(receipt(&request, 0, 0)));
+        confirmed.root.status = Status::Completed;
+        let continuation = owner.readback(&source, Some(&confirmed), 2).unwrap();
+        assert_eq!(continuation, request);
+        owner.start(
+            &source,
+            continuation,
+            None,
+            http.backend.clone(),
+            wake.clone(),
+        );
+        http.accept().await.reply(200, calendar(true)).await;
+        let resume = http.accept().await;
+        let path = "POST /api/workspaces/owned/missions/calendars/cal_audit/resume ";
+        assert!(resume.header.starts_with(path));
+        drop(resume);
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+        assert!(owner.unresolved(&source, &confirmed));
+        assert!(owner.check(&source, &confirmed, true, 2));
+        let replay = owner.readback(&source, Some(&confirmed), 3).unwrap();
+        assert_eq!(replay, request);
+        owner.start(&source, replay, None, http.backend.clone(), wake);
+        http.accept().await.reply(200, calendar(false)).await;
+        let same = http.accept().await;
+        assert!(same.header.starts_with(path));
+        same.reply(200, calendar(false)).await;
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Acknowledged(8));
+        assert_eq!(owner.readback(&source, Some(&confirmed), 4), None);
+        assert!(!owner.unresolved(&source, &confirmed));
+        http.quiet().await;
+    });
+}
+
+#[test]
+fn stale_programmed_pause_can_finish_partial_calendar_without_sending_the_old_lifecycle() {
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let (wake, done) = witness();
+        let source = source("a");
+        let request = action(LifecycleAction::Pause, 7);
+        let mut owner = Lifecycle::default();
+        owner.retain_checks_for(Some(&source));
+        owner.start_programmed(
+            &source,
+            request.clone(),
+            None,
+            http.backend.clone(),
+            wake.clone(),
+            Some(CalendarAction::Pause),
+        );
+        http.accept().await.reply(200, calendar(false)).await;
+        let unknown = http.accept().await;
+        assert!(
+            unknown
+                .header
+                .starts_with("POST /api/workspaces/owned/missions/calendars/cal_audit/pause ")
+        );
+        drop(unknown);
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+        let later = header(8, None);
+        assert!(owner.check(&source, &later, false, 1));
+        let check = owner.readback(&source, Some(&later), 2).unwrap();
+        assert_eq!(check, request);
+        owner.start(&source, check, None, http.backend.clone(), wake.clone());
+        let read = http.accept().await;
+        assert!(
+            read.header
+                .starts_with("GET /api/workspaces/owned/missions/calendars ")
+        );
+        read.reply(200, calendar(false)).await;
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Unconfirmed);
+        http.quiet().await;
+        assert!(owner.replayable(&source, 8));
+        assert!(owner.check(&source, &later, true, 2));
+        let retry = owner.readback(&source, Some(&later), 3).unwrap();
+        assert_eq!(retry, request);
+        owner.start(&source, retry, None, http.backend.clone(), wake);
+        http.accept().await.reply(200, calendar(false)).await;
+        let pause = http.accept().await;
+        assert!(
+            pause
+                .header
+                .starts_with("POST /api/workspaces/owned/missions/calendars/cal_audit/pause ")
+        );
+        pause.reply(200, calendar(true)).await;
+        wait(done.recv()).await.unwrap();
+        assert_eq!(owner.poll()[0].2, LifecycleOutcome::Rejected);
+        assert!(owner.idle(&source, &later));
+        assert!(owner.can_stop(&source, &later));
+        http.quiet().await;
+    });
+}
+
 #[test]
 fn durable_partial_allows_stop_but_unknown_ack_and_supersession_stay_distinct() {
     let mut owner = Lifecycle::default();

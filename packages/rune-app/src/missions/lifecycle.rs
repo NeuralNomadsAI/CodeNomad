@@ -1,3 +1,5 @@
+mod programming;
+
 use super::Panel;
 use crate::platform;
 use codenomad_client::{
@@ -5,10 +7,11 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     missions::{
-        ControlReceipt, LifecycleAction, LifecycleOutcome, LifecycleRequest, LifecycleTarget,
-        MapHeader, RunState, Status,
+        CalendarAction, ControlReceipt, LifecycleAction, LifecycleOutcome, LifecycleRequest,
+        LifecycleTarget, MapHeader, RunState, Status,
     },
 };
+use programming::{Programming, Step};
 use std::collections::HashMap;
 
 const CAPACITY: usize = 64;
@@ -85,6 +88,7 @@ impl Panel {
                 && Lifecycle::allow(header, action, graceful, working)
         };
         let mut predecessor = None;
+        let mut programming = None;
         let request = match gesture {
             Gesture::ReadField(part, offset) => {
                 self.read_control_field(part, offset);
@@ -101,6 +105,16 @@ impl Panel {
                     && action != LifecycleAction::Stop
                     && allowed(action, graceful) =>
             {
+                programming = match (action, graceful, header.root.run_state) {
+                    (LifecycleAction::Pause, true, _) => Some(CalendarAction::Pause),
+                    (LifecycleAction::Start, _, Some(RunState::Paused)) => {
+                        Some(CalendarAction::Resume)
+                    }
+                    _ => None,
+                };
+                if programming.is_some() && self.calendars.busy_mutation() {
+                    return;
+                }
                 LifecycleRequest::new(action, revision, graceful).ok()
             }
             Gesture::StopDialog(witnessed)
@@ -148,12 +162,13 @@ impl Panel {
             _ => None,
         };
         if let Some(request) = request {
-            owner.start(
+            owner.start_programmed(
                 source,
                 request,
                 predecessor,
                 self.backend.clone(),
                 self.wake.clone(),
+                programming,
             );
         }
     }
@@ -208,10 +223,12 @@ struct Intent {
     target: LifecycleTarget,
     request: LifecycleRequest,
     predecessor: Option<LifecycleRequest>,
-    flight: Option<Receiver<LifecycleOutcome>>,
+    flight: Option<Receiver<(Step, Option<Programming>, LifecycleOutcome)>>,
     checking: Option<(bool, u64)>,
     checked: Option<u64>,
     acknowledged: Option<u64>,
+    programming: Option<Programming>,
+    step: Step,
 }
 
 impl Intent {
@@ -228,6 +245,8 @@ impl Intent {
             checking: None,
             checked: None,
             acknowledged: None,
+            programming: None,
+            step: Step::Mission,
         }
     }
 }
@@ -344,17 +363,75 @@ impl Lifecycle {
         if intent
             .acknowledged
             .is_some_and(|revision| header.root.revision >= revision)
-            || header
-                .control
-                .as_ref()
-                .is_some_and(|receipt| completed(receipt, &intent.request))
         {
             self.intents.remove(&source.mission);
-        } else if header.control.as_ref().is_some_and(|receipt| {
+            return None;
+        }
+        let receipt = header
+            .control
+            .as_ref()
+            .filter(|receipt| completed(receipt, &intent.request));
+        let superseded = header.control.as_ref().is_some_and(|receipt| {
             !receipt.matches(&intent.request)
                 && receipt.expected_revision >= intent.request.expected_revision
                 && header.root.revision > intent.request.expected_revision
-        }) {
+        });
+        if intent.step == Step::PauseCalendar
+            && header.root.revision > intent.request.expected_revision
+            && !superseded
+            && let Some((resend, _)) = checking
+            && self.current.as_ref() == Some(source)
+        {
+            // The original lifecycle CAS is stale and was never sent. A positive
+            // calendar read can settle the held pause without another mutation.
+            if !resend {
+                intent.checked = Some(header.root.revision);
+            }
+            intent.step = if resend {
+                Step::FinishStalePause
+            } else {
+                Step::CheckStalePause
+            };
+            return Some(intent.request.clone());
+        }
+        let calendar_current = match intent.step {
+            Step::PauseCalendar => Some(header.root.revision == intent.request.expected_revision),
+            Step::ResumeCalendar(revision) => {
+                Some(header.root.revision >= revision && receipt.is_some())
+            }
+            _ => None,
+        };
+        if let Some(current) = calendar_current {
+            if !current {
+                if superseded {
+                    self.intents.remove(&source.mission);
+                    self.set_feedback(source, "missions.control.run.superseded");
+                }
+                return None;
+            }
+            if let Some((resend, _)) = checking
+                && self.current.as_ref() == Some(source)
+            {
+                intent.checked = Some(header.root.revision);
+                return resend.then(|| intent.request.clone());
+            }
+            return None;
+        }
+        if let Some(revision) = receipt.and_then(|receipt| receipt.completed_revision)
+            && intent
+                .programming
+                .as_ref()
+                .is_some_and(|programming| programming.action == CalendarAction::Resume)
+        {
+            if intent.acknowledged.is_some() || self.current.as_ref() != Some(source) {
+                return None;
+            }
+            intent.step = Step::ResumeCalendar(revision);
+            return Some(intent.request.clone());
+        }
+        if receipt.is_some() {
+            self.intents.remove(&source.mission);
+        } else if superseded {
             self.intents.remove(&source.mission);
             self.set_feedback(source, "missions.control.run.superseded");
         } else if intent.request.action == LifecycleAction::Stop
@@ -422,6 +499,18 @@ impl Lifecycle {
         backend: Backend,
         wake: Wake,
     ) {
+        self.start_programmed(source, request, predecessor, backend, wake, None);
+    }
+
+    fn start_programmed(
+        &mut self,
+        source: &Source,
+        request: LifecycleRequest,
+        predecessor: Option<LifecycleRequest>,
+        backend: Backend,
+        wake: Wake,
+        programming: Option<CalendarAction>,
+    ) {
         if self.busy(source)
             || !self.intents.contains_key(&source.mission) && self.intents.len() >= CAPACITY
         {
@@ -430,7 +519,13 @@ impl Lifecycle {
         let intent = self
             .intents
             .entry(source.mission.clone())
-            .or_insert_with(|| Intent::new(source, request.clone(), predecessor));
+            .or_insert_with(|| {
+                let mut intent = Intent::new(source, request.clone(), predecessor);
+                if let Some(action) = programming {
+                    intent.step = Step::Discover(action);
+                }
+                intent
+            });
         if intent.target != source.target
             || intent.request != request
             || intent.flight.is_some()
@@ -442,13 +537,14 @@ impl Lifecycle {
         let target = source.target.clone();
         let (out, inbox) = bounded(1);
         intent.flight = Some(inbox);
-        intent.checked = None;
+        if intent.step != Step::CheckStalePause {
+            intent.checked = None;
+        }
+        let programming = intent.programming.clone();
+        let step = intent.step;
         self.feedback = None;
         platform::spawn(async move {
-            let result = backend
-                .control_mission(&target, &request)
-                .await
-                .unwrap_or(LifecycleOutcome::Unconfirmed);
+            let result = programming::run(&backend, &target, &request, programming, step).await;
             if out.send(result).await.is_ok() {
                 wake();
             }
@@ -458,7 +554,7 @@ impl Lifecycle {
     pub fn poll(&mut self) -> Vec<(MissionKey, LifecycleTarget, LifecycleOutcome)> {
         let mut finished = Vec::new();
         self.intents.retain(|source, intent| {
-            let Some(outcome) = intent
+            let Some((step, programming, outcome)) = intent
                 .flight
                 .as_ref()
                 .and_then(|inbox| inbox.try_recv().ok())
@@ -467,6 +563,8 @@ impl Lifecycle {
             };
             finished.push((source.clone(), intent.target.clone(), outcome));
             intent.flight = None;
+            intent.step = step;
+            intent.programming = programming;
             if let LifecycleOutcome::Acknowledged(revision) = outcome {
                 intent.acknowledged = Some(revision);
             }
