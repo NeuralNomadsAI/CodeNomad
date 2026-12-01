@@ -124,7 +124,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         None => None,
     };
     let devices = Some(auth::devices::open(&data, tls.as_ref())?);
-    let settings = settings::Settings::new(launch.settings);
+    let settings = settings::Settings::open(launch.settings)?;
     let server_id = if identity_ok {
         match settings.server_id() {
             Ok(id) => Some(id),

@@ -417,7 +417,7 @@ mod tests {
             vec![("R100", "new.rs", Some("old.rs"))]
         );
         assert_eq!(
-            numstats("3\t1\ta.rs\04\t0\t\0old.rs\0new.rs\05\t2\t\0orphan.rs\0").collect::<Vec<_>>(),
+            numstats("3\t1\ta.rs\x004\t0\t\0old.rs\0new.rs\x005\t2\t\0orphan.rs\0").collect::<Vec<_>>(),
             vec![("a.rs", None, (3, 1, false)), ("new.rs", Some("old.rs"), (4, 0, false))]
         );
     }
@@ -428,7 +428,7 @@ mod tests {
         let unstaged = pt("M\0staged.rs\0M\0dirty.rs\0", false);
         let untracked = pt("u1.txt\0u2.txt\0u3.txt\0u4.txt\0", false);
         let staged_stats = pt("2\t1\tstaged.rs\0", false);
-        let unstaged_stats = pt("3\t0\tstaged.rs\05\t2\tdirty.rs\0", false);
+        let unstaged_stats = pt("3\t0\tstaged.rs\x005\t2\tdirty.rs\0", false);
 
         // Cap at 3 entries: staged.rs + dirty.rs + u1.txt fit; u2..u4 trigger truncation.
         let (map, truncated) = assemble_status(&staged, &unstaged, &untracked, &staged_stats, &unstaged_stats, None, 3);

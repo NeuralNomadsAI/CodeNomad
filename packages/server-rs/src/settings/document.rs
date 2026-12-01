@@ -20,6 +20,7 @@ pub struct Location {
     pub base: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
+    pub(super) legacy_json: PathBuf,
     pub instances: PathBuf,
 }
 
@@ -43,7 +44,8 @@ impl Location {
         } else {
             (path.clone(), path.join("config.yaml"))
         };
-        Location { state: base.join("state.yaml"), instances: base.join("instances"), base, config }
+        let legacy_json = if lower.ends_with(".json") { path } else { base.join("config.json") };
+        Location { state: base.join("state.yaml"), instances: base.join("instances"), legacy_json, base, config }
     }
 }
 
@@ -62,12 +64,61 @@ pub fn read(file: &Path) -> Result<Doc, Unreadable> {
 /// escapes literal YAML 1.1 Unicode line breaks (U+0085, U+2028, U+2029) inside double-quoted
 /// scalars so `serde_norway` matches the TypeScript YAML 1.2 core schema parser.
 fn quote_yaml11_binary_scalars(text: &str) -> std::borrow::Cow<'_, str> {
+    normalize_scalars(text, false)
+}
+
+const BINARY_TAGS: &[&str] = &["!!binary", "!<tag:yaml.org,2002:binary>"];
+const MIGRATING_BINARY_TAG: &str = "codenomad-migration-binary";
+const MIGRATING_INTEGER_TAG: &str = "codenomad-migration-integer";
+
+fn tag_directives(text: &str) -> std::collections::BTreeMap<&str, &str> {
+    let mut handles = std::collections::BTreeMap::from([("!!", "tag:yaml.org,2002:"), ("!", "!")]);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if line.starts_with('%') {
+            let mut fields = line.split_ascii_whitespace();
+            if let (Some("%TAG"), Some(handle), Some(prefix)) = (fields.next(), fields.next(), fields.next()) {
+                handles.insert(handle, prefix);
+            }
+        } else if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+            break;
+        }
+    }
+    handles
+}
+
+fn migration_tag<'a>(property: &'a str, handles: &std::collections::BTreeMap<&str, &str>) -> &'a str {
+    let (prefix, suffix) = if let Some(tag) = property.strip_prefix("!<").and_then(|tag| tag.strip_suffix('>')) {
+        ("", tag)
+    } else if let Some(tag) = property.strip_prefix('!') {
+        let end = tag.find('!').map_or(1, |n| n + 2);
+        let Some(prefix) = handles.get(&property[..end]) else { return property };
+        (*prefix, &property[end..])
+    } else {
+        return property;
+    };
+    let Ok(prefix) = percent_encoding::percent_decode_str(prefix).decode_utf8() else { return property };
+    let Ok(suffix) = percent_encoding::percent_decode_str(suffix).decode_utf8() else { return property };
+    let resolves_to = |tag: &str| tag.strip_prefix(prefix.as_ref()) == Some(suffix.as_ref());
+    if resolves_to("tag:yaml.org,2002:binary") {
+        "!<!codenomad-migration-binary>"
+    } else if resolves_to("tag:yaml.org,2002:int") {
+        "!<!codenomad-migration-integer>"
+    } else if resolves_to("tag:yaml.org,2002:str") {
+        "!<tag:yaml.org,2002:str>"
+    } else {
+        property
+    }
+}
+
+fn normalize_scalars(text: &str, migrating: bool) -> std::borrow::Cow<'_, str> {
     if !text.as_bytes().windows(2).any(|w| w == b"0b" || w == b"0B")
         && !text.contains(['\u{0085}', '\u{2028}', '\u{2029}'])
+        && !(migrating && text.contains('!'))
     {
         return std::borrow::Cow::Borrowed(text);
     }
     let bytes = text.as_bytes();
+    let handles = migrating.then(|| tag_directives(text));
     let mut out = String::with_capacity(text.len() + 16);
     let mut i = 0;
     let mut line_start = true;
@@ -142,6 +193,24 @@ fn quote_yaml11_binary_scalars(text: &str) -> std::borrow::Cow<'_, str> {
                 i += 1;
             }
             out.push_str(&text[start..i]);
+            continue;
+        }
+        if let Some(handles) = &handles
+            && can_start_scalar
+            && matches!(b, b'!' | b'&')
+        {
+            let rest = &text[i..];
+            let end = match rest.strip_prefix("!<").and_then(|tag| tag.find('>')) {
+                Some(n) => i + n + 3,
+                None => bytes[i..]
+                    .iter()
+                    .position(|byte| byte.is_ascii_whitespace() || b",[]{}".contains(byte))
+                    .map_or(bytes.len(), |n| i + n),
+            };
+            let property = &text[i..end];
+            // A local tag lets serde expose the binary type for block and escaped scalars too.
+            out.push_str(migration_tag(property, handles));
+            i = end;
             continue;
         }
         if can_start_scalar && b == b'"' {
@@ -337,7 +406,9 @@ fn quote_yaml11_binary_scalars(text: &str) -> std::borrow::Cow<'_, str> {
                 can_start_scalar = flow_depth > 0;
             }
             ':' => {
-                if bytes.get(i).is_none_or(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n')) {
+                if bytes.get(i).is_none_or(|c| matches!(c, b' ' | b'\t' | b'\r' | b'\n'))
+                    || (migrating && flow_depth > 0 && i >= 2 && matches!(bytes[i - 2], b'\'' | b'"'))
+                {
                     can_start_scalar = true;
                     plain_scalar_indent = None;
                     if flow_depth == 0 {
@@ -406,7 +477,6 @@ fn js_f64_key(v: f64) -> String {
 /// Reads the YAML document once and also extracts `ui.remoteProjectHistory` mapping key order
 /// from that exact same snapshot so concurrent writes cannot tear data and key order.
 pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unreadable> {
-    use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
         Err(e)
@@ -417,6 +487,33 @@ pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unread
         }
         Err(_) => return Err(Unreadable),
     };
+    parse_with_history_order(&text, false)
+}
+
+/// Scalar spellings the YAML deserializer can otherwise report as borrowed strings.
+pub(crate) enum NonStringScalar {
+    DecimalInteger,
+    Binary,
+}
+
+pub(crate) fn non_string_scalar(source: &str, value: &str) -> Option<NonStringScalar> {
+    let offset = (value.as_ptr() as usize).checked_sub(source.as_ptr() as usize)?;
+    let prefix = source.get(..offset)?;
+    let tag = prefix.trim_end_matches(['\'', '"']).split_whitespace().next_back();
+    if tag.is_some_and(|tag| BINARY_TAGS.contains(&tag)) {
+        return Some(NonStringScalar::Binary);
+    }
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    (!prefix.ends_with(['\'', '"'])
+        && digits.len() > 1
+        && digits.starts_with('0')
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !matches!(tag, Some("!!str" | "!<tag:yaml.org,2002:str>")))
+    .then_some(NonStringScalar::DecimalInteger)
+}
+
+pub(super) fn parse_with_history_order(text: &str, migrating: bool) -> Result<(Doc, Vec<String>), Unreadable> {
+    use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     enum KeyKind {
         Str,
@@ -424,14 +521,21 @@ pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unread
         Num,
         Null,
     }
-    struct StrictKey;
-    impl<'de> Visitor<'de> for StrictKey {
+    struct StrictKey<'de>(Option<&'de str>);
+    impl<'de> Visitor<'de> for StrictKey<'de> {
         type Value = (KeyKind, String);
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("a YAML scalar mapping key")
         }
         fn visit_str<E: de::Error>(self, v: &str) -> Result<(KeyKind, String), E> {
             Ok((KeyKind::Str, v.to_owned()))
+        }
+        fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<(KeyKind, String), E> {
+            if matches!(self.0.and_then(|source| non_string_scalar(source, v)), Some(NonStringScalar::DecimalInteger)) {
+                self.visit_f64(v.parse().map_err(E::custom)?)
+            } else {
+                self.visit_str(v)
+            }
         }
         fn visit_string<E: de::Error>(self, v: String) -> Result<(KeyKind, String), E> {
             Ok((KeyKind::Str, v))
@@ -463,25 +567,77 @@ pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unread
         fn visit_some<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(KeyKind, String), D::Error> {
             deserializer.deserialize_any(self)
         }
-    }
-    struct KeySeed;
-    impl<'de> DeserializeSeed<'de> for KeySeed {
-        type Value = (KeyKind, String);
-        fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(KeyKind, String), D::Error> {
-            deserializer.deserialize_any(StrictKey)
+        fn visit_enum<A: de::EnumAccess<'de>>(self, data: A) -> Result<(KeyKind, String), A::Error> {
+            use de::VariantAccess;
+            if self.0.is_none() {
+                return Err(de::Error::custom("Expected a YAML scalar mapping key"));
+            }
+            let (tag, variant) = data.variant::<String>()?;
+            if tag == MIGRATING_INTEGER_TAG {
+                let raw: String = variant.newtype_variant()?;
+                return match integer(&raw) {
+                    Some(number) => self.visit_f64(number),
+                    None => self.visit_string(raw),
+                };
+            }
+            if tag == MIGRATING_BINARY_TAG {
+                let data = binary::<A::Error>(&variant.newtype_variant::<String>()?)?;
+                return self.visit_str(&String::from_utf8_lossy(&data));
+            }
+            variant.newtype_variant_seed(self)
         }
     }
-    struct YamlJsonSeed<'a> {
+    impl<'de> DeserializeSeed<'de> for StrictKey<'de> {
+        type Value = (KeyKind, String);
+        fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(KeyKind, String), D::Error> {
+            deserializer.deserialize_any(self)
+        }
+    }
+    struct YamlJsonSeed<'a, 'de> {
         depth: u8,
         history_order: &'a mut Vec<String>,
+        migration_source: Option<&'de str>,
     }
-    impl<'de> DeserializeSeed<'de> for YamlJsonSeed<'_> {
+    fn binary<E: de::Error>(value: &str) -> Result<Vec<u8>, E> {
+        use base64::{
+            Engine, alphabet,
+            engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
+        };
+        const BASE64: GeneralPurpose = GeneralPurpose::new(
+            &alphabet::STANDARD,
+            GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+        );
+        BASE64.decode(value.split_ascii_whitespace().collect::<String>()).map_err(E::custom)
+    }
+    fn integer(value: &str) -> Option<f64> {
+        if let Some((digits, radix)) = value
+            .strip_prefix("0x")
+            .map(|digits| (digits, 16))
+            .or_else(|| value.strip_prefix("0o").map(|digits| (digits, 8)))
+            && !digits.is_empty()
+            && digits.chars().all(|digit| digit.is_digit(radix))
+        {
+            let number = digits
+                .chars()
+                .fold(0.0, |acc, digit| acc * f64::from(radix) + f64::from(digit.to_digit(radix).unwrap()));
+            return Some(number);
+        }
+        let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+        if !digits.is_empty()
+            && digits.bytes().all(|digit| digit.is_ascii_digit())
+            && let Ok(integer) = value.parse::<f64>()
+        {
+            return Some(integer);
+        }
+        None
+    }
+    impl<'de> DeserializeSeed<'de> for YamlJsonSeed<'_, 'de> {
         type Value = Value;
         fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
             deserializer.deserialize_any(self)
         }
     }
-    impl<'de> Visitor<'de> for YamlJsonSeed<'_> {
+    impl<'de> Visitor<'de> for YamlJsonSeed<'_, 'de> {
         type Value = Value;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             f.write_str("any valid YAML value")
@@ -520,19 +676,44 @@ pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unread
         fn visit_str<E: de::Error>(self, v: &str) -> Result<Value, E> {
             Ok(Value::String(v.to_owned()))
         }
+        fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Value, E> {
+            if matches!(
+                self.migration_source.and_then(|source| non_string_scalar(source, v)),
+                Some(NonStringScalar::DecimalInteger)
+            ) {
+                self.visit_f64(v.parse().map_err(E::custom)?)
+            } else {
+                self.visit_str(v)
+            }
+        }
         fn visit_string<E: de::Error>(self, v: String) -> Result<Value, E> {
             Ok(Value::String(v))
         }
         fn visit_enum<A: de::EnumAccess<'de>>(self, data: A) -> Result<Value, A::Error> {
             use de::VariantAccess;
-            let (_, variant) = data.variant::<de::IgnoredAny>()?;
+            let (tag, variant) = data.variant::<String>()?;
+            if self.migration_source.is_some() {
+                if tag == MIGRATING_BINARY_TAG {
+                    let data = binary::<A::Error>(&variant.newtype_variant::<String>()?)?;
+                    return Ok(serde_json::json!({"type": "Buffer", "data": data}));
+                }
+                if tag == MIGRATING_INTEGER_TAG {
+                    let raw: String = variant.newtype_variant()?;
+                    return match integer(&raw) {
+                        Some(number) => self.visit_f64(number),
+                        None => self.visit_string(raw),
+                    };
+                }
+            }
             variant.newtype_variant_seed(self)
         }
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
             let mut items = Vec::new();
-            while let Some(item) =
-                seq.next_element_seed(YamlJsonSeed { depth: 3, history_order: self.history_order })?
-            {
+            while let Some(item) = seq.next_element_seed(YamlJsonSeed {
+                depth: 3,
+                history_order: self.history_order,
+                migration_source: self.migration_source,
+            })? {
                 items.push(item);
             }
             Ok(Value::Array(items))
@@ -540,7 +721,7 @@ pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unread
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
             let mut out = Map::new();
             let mut seen_keys = std::collections::HashSet::new();
-            while let Some((kind, key)) = map.next_key_seed(KeySeed)? {
+            while let Some((kind, key)) = map.next_key_seed(StrictKey(self.migration_source))? {
                 if !seen_keys.insert((kind, key.clone())) {
                     return Err(de::Error::custom("duplicate key"));
                 }
@@ -552,18 +733,25 @@ pub fn read_with_history_order(file: &Path) -> Result<(Doc, Vec<String>), Unread
                 if self.depth == 2 && !out.contains_key(&key) {
                     self.history_order.push(key.clone());
                 }
-                let value =
-                    map.next_value_seed(YamlJsonSeed { depth: child_depth, history_order: self.history_order })?;
+                let value = map.next_value_seed(YamlJsonSeed {
+                    depth: child_depth,
+                    history_order: self.history_order,
+                    migration_source: self.migration_source,
+                })?;
                 out.insert(key, value);
             }
             Ok(Value::Object(out))
         }
     }
-    let normalized = quote_yaml11_binary_scalars(&text);
+    let normalized = normalize_scalars(text, migrating);
     let mut history_order = Vec::new();
     let deserializer = serde_norway::Deserializer::from_str(&normalized);
     // Reject multi-document streams and non-mapping roots; allow u128/i128 YAML integers as JS f64.
-    let seed = YamlJsonSeed { depth: 0, history_order: &mut history_order };
+    let seed = YamlJsonSeed {
+        depth: 0,
+        history_order: &mut history_order,
+        migration_source: migrating.then_some(&normalized),
+    };
     match seed.deserialize(deserializer) {
         Ok(Value::Object(doc)) => Ok((doc, history_order)),
         _ => Err(Unreadable),
@@ -648,14 +836,14 @@ pub fn write(file: &Path, doc: &Doc) -> io::Result<()> {
 }
 
 pub fn write_with_history_order(file: &Path, doc: &Doc, history_order: Option<&[String]>) -> io::Result<()> {
-    write_with_history_order_checked(file, doc, history_order, || Ok(()))
+    write_with_history_order_checked(file, doc, history_order, |_| Ok(()))
 }
 
 pub fn write_with_history_order_checked(
     file: &Path,
     doc: &Doc,
     history_order: Option<&[String]>,
-    before_rename: impl FnOnce() -> io::Result<()>,
+    before_rename: impl FnOnce(&str) -> io::Result<()>,
 ) -> io::Result<()> {
     let target = destination(file)?;
     if let Some(parent) = target.parent() {
@@ -689,7 +877,7 @@ pub fn write_with_history_order_checked(
             handle.write_all(text.as_bytes())?;
             handle.sync_all()?;
         }
-        before_rename()?;
+        before_rename(&text)?;
         fs::rename(&temp, &target)
     })();
     if result.is_err() {
