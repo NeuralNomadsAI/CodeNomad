@@ -373,18 +373,8 @@ impl SettingsPicker for SettingsSelect {
                     .child(value_label),
             );
         }
-        trigger = trigger.child(
-            rune::icon(
-                if open {
-                    &super::icons::CHEVRON_UP
-                } else {
-                    &crate::git_panel::CHEVRON_DOWN
-                },
-                12.0,
-            )
-            .color(t.color("text-muted"))
-            .a11y_hidden(),
-        );
+        trigger = trigger
+            .child(crate::disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")));
 
         let enabled_keys: Vec<String> = self
             .options

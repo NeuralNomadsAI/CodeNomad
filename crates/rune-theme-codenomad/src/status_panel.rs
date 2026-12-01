@@ -6,7 +6,7 @@
 //! - ST7: Compact small-caps token metric chips (`ENTRÉE`, `SORTIE`, `RAISONNEMENT`, `COÛT`)
 
 use crate::{
-    Length, Space, TextRole, action_menu, git_panel, kit,
+    Length, Space, TextRole, action_menu, kit,
     layout::{self, Layout, enter_action},
     tokens,
 };
@@ -334,12 +334,6 @@ static DISCLOSURE_CLOSED: Icon = Icon {
     body: r#"<path fill="currentColor" d="M8 5l11 7-11 7z"/>"#,
 };
 
-static DISCLOSURE_OPEN: Icon = Icon {
-    name: "disclosure-open",
-    view: 24.0,
-    body: r#"<path fill="currentColor" d="M5 8h14l-7 11z"/>"#,
-};
-
 static FILE_ARCHIVE: Icon = Icon {
     name: "lucide-file-archive",
     view: 24.0,
@@ -540,15 +534,7 @@ pub fn customization_status_parent_row<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (glyph, directional) = if expanded {
-        (&git_panel::CHEVRON_DOWN, false)
-    } else {
-        (&git_panel::CHEVRON_RIGHT, true)
-    };
-    let mut chev = icon(glyph, 14.0).color(t.color("text-muted")).a11y_hidden();
-    if directional {
-        chev = chev.mirror_in_rtl();
-    }
+    let chev = crate::disclosure::chevron(expanded, 14.0).color(t.color("text-muted"));
     let action = Rc::new(toggle);
     let on_press = action.clone();
     row()
@@ -661,17 +647,8 @@ pub fn customization_disclosure<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let glyph = if expanded {
-        &DISCLOSURE_OPEN
-    } else {
-        &DISCLOSURE_CLOSED
-    };
-    let mut marker = icon(glyph, 10.0)
-        .color(t.color("text-primary"))
-        .a11y_hidden();
-    if !expanded {
-        marker = marker.mirror_in_rtl();
-    }
+    let marker = crate::disclosure::glyph(&DISCLOSURE_CLOSED, expanded, 10.0, true)
+        .color(t.color("text-primary"));
     let action = Rc::new(toggle);
     let on_press = action.clone();
     row()
@@ -859,19 +836,8 @@ pub fn extension_review<S: 'static>(
     let trust_press = trust.clone();
     let details_toggle = Rc::new(on_details);
     let details_press = details_toggle.clone();
-    let mut marker = icon(
-        if details.is_some() {
-            &DISCLOSURE_OPEN
-        } else {
-            &DISCLOSURE_CLOSED
-        },
-        10.0,
-    )
-    .color(t.color("text-muted"))
-    .a11y_hidden();
-    if details.is_none() {
-        marker = marker.mirror_in_rtl();
-    }
+    let marker = crate::disclosure::glyph(&DISCLOSURE_CLOSED, details.is_some(), 10.0, true)
+        .color(t.color("text-muted"));
     let bullets = permissions.iter().enumerate().map(|(index, permission)| {
         row()
             .key(format!("permission-{index}"))
@@ -1002,17 +968,7 @@ pub fn status_section_header<S: 'static>(
     on_move_key: impl Fn(&mut S, i8, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (glyph, directional) = if expanded {
-        (&git_panel::CHEVRON_DOWN, false)
-    } else {
-        (&git_panel::CHEVRON_RIGHT, true)
-    };
-    let mut chev = icon(glyph, 14.0)
-        .color(t.color("text-secondary"))
-        .a11y_hidden();
-    if directional {
-        chev = chev.mirror_in_rtl();
-    }
+    let chev = crate::disclosure::chevron(expanded, 14.0).color(t.color("text-secondary"));
     let header_font = TextStyle::new(
         t.number("font-size-sm").px(),
         t.number("font-weight-regular").px(),
@@ -1343,15 +1299,7 @@ pub fn automations_done_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (glyph, directional) = if expanded {
-        (&git_panel::CHEVRON_DOWN, false)
-    } else {
-        (&git_panel::CHEVRON_RIGHT, true)
-    };
-    let mut chev = icon(glyph, 12.0).color(t.color("text-muted")).a11y_hidden();
-    if directional {
-        chev = chev.mirror_in_rtl();
-    }
+    let chev = crate::disclosure::chevron(expanded, 12.0).color(t.color("text-muted"));
     let action = Rc::new(press);
     let on_press = action.clone();
     let mut btn = row()

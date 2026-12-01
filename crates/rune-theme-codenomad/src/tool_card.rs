@@ -5,7 +5,7 @@ use crate::{
     layout::{self, Layout, dark},
     tokens, transcript,
 };
-use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, icon, rich, row, text};
+use rune::{Color, El, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, State, syntax};
 use std::rc::Rc;
 
@@ -62,18 +62,7 @@ fn tool_lines(lines: usize) -> f32 {
 
 fn chevron(expanded: bool) -> El {
     let t = tokens(dark());
-    let (glyph, directional) = if expanded {
-        (&git_panel::CHEVRON_DOWN, false)
-    } else {
-        (&git_panel::CHEVRON_RIGHT, true)
-    };
-    let mut arrow = icon(glyph, CHEVRON_SIZE)
-        .color(t.color("text-secondary"))
-        .a11y_hidden();
-    if directional {
-        arrow = arrow.mirror_in_rtl();
-    }
-    arrow
+    crate::disclosure::chevron(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
 }
 
 /// Tool call header matching Solid `.tool-call-header`: chevron, tool name, detail, status/duration,

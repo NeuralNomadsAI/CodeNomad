@@ -1047,11 +1047,10 @@ fn task_body<S: 'static>(
                 let toggle_owner = scoped.clone();
                 let toggle_id = disc_id.clone();
                 let mut block = col().full_width().separate(Space::Xs).child(
-                    mtheme::reader_disclosure_trigger(&label, open, move |s: &mut S, tx| {
+                    mtheme::reader_disclosure_trigger(&label, open, move |s: &mut S, _tx| {
                         if let Some(p) = toggle_owner.get(s) {
                             p.reader.toggle_disclosure(&toggle_id);
                             p.wake();
-                            tx.instant();
                         }
                     })
                     .key(format!("mission-reader-toggle-{disc_id}")),
@@ -1084,11 +1083,10 @@ fn task_body<S: 'static>(
             mtheme::reader_disclosure_trigger(
                 t("missions.control.brief"),
                 open,
-                move |s: &mut S, tx| {
+                move |s: &mut S, _tx| {
                     if let Some(p) = toggle_owner.get(s) {
                         p.reader.toggle_disclosure("task-brief");
                         p.wake();
-                        tx.instant();
                     }
                 },
             )
@@ -1116,11 +1114,10 @@ fn task_body<S: 'static>(
         mtheme::reader_disclosure_trigger(
             t("missions.control.task.details"),
             tech_open,
-            move |s: &mut S, tx| {
+            move |s: &mut S, _tx| {
                 if let Some(p) = tech_owner.get(s) {
                     p.reader.toggle_disclosure("task-technical");
                     p.wake();
-                    tx.instant();
                 }
             },
         )
@@ -1276,11 +1273,10 @@ fn render_full_history_item<S: 'static>(
     let toggle_owner = scoped.clone();
     let toggle_id = disc_id.clone();
     let mut block = col().full_width().separate(Space::Xs).child(
-        mtheme::reader_disclosure_trigger(&label, open, move |s: &mut S, tx| {
+        mtheme::reader_disclosure_trigger(&label, open, move |s: &mut S, _tx| {
             if let Some(p) = toggle_owner.get(s) {
                 p.reader.toggle_disclosure(&toggle_id);
                 p.wake();
-                tx.instant();
             }
         })
         .key(format!("mission-reader-toggle-{disc_id}")),
@@ -1469,11 +1465,10 @@ fn render_report<S: 'static>(
                 mtheme::reader_disclosure_trigger(
                     t("missions.control.artifact"),
                     open,
-                    move |s: &mut S, tx| {
+                    move |s: &mut S, _tx| {
                         if let Some(p) = toggle_owner.get(s) {
                             p.reader.toggle_disclosure(&toggle_disc);
                             p.wake();
-                            tx.instant();
                         }
                     },
                 )

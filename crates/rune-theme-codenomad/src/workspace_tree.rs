@@ -140,15 +140,9 @@ pub fn row(dark: bool, rtl: bool, row: Row<'_>) -> El {
         e = e.expanded(open);
     }
     let lane = match row.expanded {
-        Some(open) => icon(
-            if open {
-                &icons::CHEVRON_DOWN
-            } else {
-                &icons::CHEVRON_RIGHT
-            },
-            m("chevron"),
-        )
-        .color(muted),
+        Some(open) => {
+            crate::disclosure::glyph(&icons::CHEVRON_RIGHT, open, m("chevron"), false).color(muted)
+        }
         None => rune::el().w(m("chevron")),
     };
     e = e

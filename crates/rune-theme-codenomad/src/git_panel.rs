@@ -203,14 +203,7 @@ pub fn change_section_button<S: 'static>(
         .label(label)
         .expanded(open)
         .focusable(true)
-        .child(
-            icon(
-                if open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT },
-                t.length(crate::Length::Icon).px(),
-            )
-            .color(ink)
-            .a11y_hidden(),
-        )
+        .child(crate::disclosure::chevron(open, t.length(crate::Length::Icon).px()).color(ink))
         .child(
             text(name.to_uppercase())
                 .key("git-section-title")

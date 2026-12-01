@@ -454,11 +454,7 @@ pub fn selector_trigger_with_keys<S: 'static>(
                 .truncate()
                 .a11y_hidden(),
         )
-        .child(
-            rune::icon(&icons::CHEVRON_DOWN, 12.0)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        );
+        .child(crate::disclosure::selector_chevron(props.open, 12.0).color(t.color("text-muted")));
     if props.disabled {
         trigger = trigger.opacity(disabled_opacity());
     } else {
@@ -890,11 +886,7 @@ pub(crate) fn worktree_bar_trigger<S: 'static>(
             .h(h)
             .center()
             .motion(rune::Spring::NONE)
-            .child(
-                rune::icon(&icons::CHEVRON_DOWN, 12.0)
-                    .color(t.color("text-muted"))
-                    .a11y_hidden(),
-            );
+            .child(crate::disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")));
         if disabled {
             cell = cell.opacity(disabled_opacity());
         } else {

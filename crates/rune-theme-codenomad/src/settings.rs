@@ -529,18 +529,7 @@ pub fn compact_bar<S: 'static>(
                 .truncate()
                 .a11y_hidden(),
         )
-        .child(
-            rune::icon(
-                if open {
-                    &icons::CHEVRON_UP
-                } else {
-                    &crate::git_panel::CHEVRON_DOWN
-                },
-                12.0,
-            )
-            .color(t.color("text-muted"))
-            .a11y_hidden(),
-        )
+        .child(crate::disclosure::selector_chevron(open, 12.0).color(t.color("text-muted")))
         .on_press_tx(move |s, tx| toggle_click(s, tx))
         .on_key(move |s, event, tx| {
             if event.mods != rune::Mods::default() {
@@ -1755,16 +1744,8 @@ pub fn build_language_picker<S: 'static>(
             ),
         )
         .child(
-            rune::icon(
-                if open && !disabled {
-                    &icons::CHEVRON_UP
-                } else {
-                    &crate::git_panel::CHEVRON_DOWN
-                },
-                12.0,
-            )
-            .color(t.color("text-muted"))
-            .a11y_hidden(),
+            crate::disclosure::selector_chevron(open && !disabled, 12.0)
+                .color(t.color("text-muted")),
         );
     if disabled {
         trigger = trigger.opacity(0.55);
@@ -3622,15 +3603,8 @@ pub fn disclosure_with_badges<S: 'static>(
     let kit = &*crate::kit(dark);
     let toggle = std::rc::Rc::new(toggle);
     let press = toggle.clone();
-    let glyph = if open {
-        kit.glyph.triangle_down
-    } else {
-        kit.glyph.triangle_right
-    };
-    let mut arrow = rune::icon(glyph, 13.0).color(t.color("text-muted"));
-    if !open {
-        arrow = arrow.mirror_in_rtl();
-    }
+    let arrow = crate::disclosure::glyph(kit.glyph.triangle_right, open, 13.0, true)
+        .color(t.color("text-muted"));
     let label_group = row()
         .shrink()
         .min_w(0.0)
@@ -3977,15 +3951,8 @@ pub fn disclosure_with_meta<S: 'static>(
     let kit = &*crate::kit(dark);
     let toggle = std::rc::Rc::new(toggle);
     let press = toggle.clone();
-    let glyph = if open {
-        kit.glyph.triangle_down
-    } else {
-        kit.glyph.triangle_right
-    };
-    let mut arrow = rune::icon(glyph, 13.0).color(t.color("text-muted"));
-    if !open {
-        arrow = arrow.mirror_in_rtl();
-    }
+    let arrow = crate::disclosure::glyph(kit.glyph.triangle_right, open, 13.0, true)
+        .color(t.color("text-muted"));
     let mut trigger_inner = row()
         .shrink()
         .min_w(0.0)
@@ -4138,11 +4105,6 @@ mod icons {
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3m-7-4V8"/></g>"#,
     };
 
-    pub static CHEVRON_UP: Icon = Icon {
-        name: "lucide-chevron-up",
-        view: 24.0,
-        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></g>"#,
-    };
     pub static SLIDERS_HORIZONTAL: Icon = Icon {
         name: "lucide-sliders-horizontal",
         view: 24.0,

@@ -405,7 +405,11 @@ pub fn filter_row<S: 'static>(
         )
         .child(decorate(
             toggle_cell(
-                if visible { &EYE } else { &EYE_OFF },
+                icon(
+                    if visible { &EYE } else { &EYE_OFF },
+                    t.length(Length::Icon).px().min(15.0),
+                )
+                .a11y_hidden(),
                 visibility_name,
                 disabled,
                 disabled_tag,
@@ -417,11 +421,7 @@ pub fn filter_row<S: 'static>(
         ))
         .child(decorate(
             toggle_cell(
-                if expanded {
-                    &CHEVRON_DOWN
-                } else {
-                    &CHEVRON_RIGHT
-                },
+                crate::disclosure::chevron(expanded, t.length(Length::Icon).px().min(15.0)),
                 expansion_name,
                 disabled || !visible,
                 disabled_tag,
@@ -440,7 +440,7 @@ pub fn filter_row<S: 'static>(
 }
 
 fn toggle_cell<S: 'static>(
-    glyph: &'static Icon,
+    glyph: El,
     label: &str,
     disabled: bool,
     disabled_tag: &str,
@@ -472,11 +472,7 @@ fn toggle_cell<S: 'static>(
         } else {
             Color::TRANSPARENT
         })
-        .child(
-            icon(glyph, t.length(Length::Icon).px().min(15.0))
-                .color(fg)
-                .a11y_hidden(),
-        );
+        .child(glyph.color(fg));
     #[cfg(target_arch = "wasm32")]
     let cell = if disabled {
         cell.description(disabled_tag)

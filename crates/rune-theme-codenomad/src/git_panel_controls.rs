@@ -311,15 +311,7 @@ pub fn section_button<S: 'static>(
                 .items_center()
                 .gap(t.metric("gitSection", "columnGap").px())
                 .child(
-                    rune::icon(
-                        if open {
-                            &super::CHEVRON_DOWN
-                        } else {
-                            &super::CHEVRON_RIGHT
-                        },
-                        t.length(crate::Length::Icon).px(),
-                    )
-                    .color(ink),
+                    crate::disclosure::chevron(open, t.length(crate::Length::Icon).px()).color(ink),
                 )
                 .child(
                     text(name)
@@ -501,9 +493,7 @@ pub fn session_worktree_bar<S: 'static>(
             .center()
             .motion(rune::Spring::NONE)
             .child(
-                rune::icon(&crate::workspace_tree::icons::CHEVRON_DOWN, 12.0)
-                    .color(t.color("text-muted"))
-                    .a11y_hidden(),
+                crate::disclosure::selector_chevron(props.open, 12.0).color(t.color("text-muted")),
             );
         if props.disabled {
             cell = cell.opacity(0.5);

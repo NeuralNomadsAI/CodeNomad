@@ -5,7 +5,7 @@ use crate::{
     layout::{self, Layout},
     tokens,
 };
-use rune::{El, Span, SpanBox, icon, rich, row, text};
+use rune::{El, Span, SpanBox, rich, row, text};
 use std::rc::Rc;
 
 const CHIP_HEIGHT: f32 = 22.0;
@@ -89,20 +89,11 @@ pub fn disclosure<S: 'static>(
     press: impl Fn(&mut S) + 'static,
 ) -> El {
     let theme = tokens(layout::dark());
-    let (glyph, directional) = if expanded {
-        (&crate::git_panel::CHEVRON_DOWN, false)
-    } else {
-        (&crate::git_panel::CHEVRON_RIGHT, true)
-    };
     let gap = theme.space(Space::Xs).px();
     let chip_h = chip_height(theme);
     let focus_width = theme.metric("windowIconFocus", "outlineWidth").px();
-    let mut chevron_icon = icon(glyph, CHEVRON_SIZE)
-        .color(theme.color("text-muted"))
-        .a11y_hidden();
-    if directional {
-        chevron_icon = chevron_icon.mirror_in_rtl();
-    }
+    let chevron_icon =
+        crate::disclosure::chevron(expanded, CHEVRON_SIZE).color(theme.color("text-muted"));
     let chevron = row()
         .w(16.0)
         .h(chip_h)

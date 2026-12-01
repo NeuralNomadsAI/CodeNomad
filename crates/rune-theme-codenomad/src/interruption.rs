@@ -358,11 +358,6 @@ pub fn dock_header<S: 'static>(
     let accent = t.color("accent-primary");
     let bg = mix_color(accent, t.color("surface-chrome"), 0.09);
     let border = mix_color(accent, t.color("border-base"), 0.38);
-    let chevron = if collapsed {
-        &crate::shell::icons::CHEVRON_UP
-    } else {
-        &crate::shell::icons::CHEVRON_DOWN
-    };
     let kind_icon = match kind {
         DockKind::Question => &crate::shell::icons::MESSAGE_CIRCLE_QUESTION,
         DockKind::Permission => &crate::shell::icons::SHIELD_CHECK,
@@ -407,9 +402,7 @@ pub fn dock_header<S: 'static>(
         .on_press(move |s: &mut S| click(s))
         .on_key(layout::enter_action(key_action))
         .child(
-            rune::icon(chevron, 14.0)
-                .color(t.color("text-secondary"))
-                .a11y_hidden(),
+            crate::disclosure::selector_chevron(collapsed, 14.0).color(t.color("text-secondary")),
         )
         .child(rune::icon(kind_icon, 18.0).color(accent).a11y_hidden())
         .child(title_col);

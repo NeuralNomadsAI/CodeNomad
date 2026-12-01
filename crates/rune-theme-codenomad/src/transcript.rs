@@ -275,18 +275,7 @@ pub fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
 
 fn chevron(expanded: bool) -> El {
     let t = tokens(dark());
-    let (glyph, directional) = if expanded {
-        (&git_panel::CHEVRON_DOWN, false)
-    } else {
-        (&git_panel::CHEVRON_RIGHT, true)
-    };
-    let mut arrow = icon(glyph, CHEVRON_SIZE)
-        .color(t.color("text-secondary"))
-        .a11y_hidden();
-    if directional {
-        arrow = arrow.mirror_in_rtl();
-    }
-    arrow
+    crate::disclosure::chevron(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
 }
 
 fn bare_action<S: 'static>(

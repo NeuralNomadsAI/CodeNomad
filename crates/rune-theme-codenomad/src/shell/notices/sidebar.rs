@@ -677,11 +677,6 @@ pub fn row_expander<S: 'static>(
     let color = activity
         .map(|kind| kind.colors(t).0)
         .unwrap_or_else(|| t.color("text-muted"));
-    let glyph = if expanded {
-        &icons::CHEVRON_DOWN
-    } else {
-        &icons::CHEVRON_RIGHT
-    };
     let toggle = Rc::new(toggle);
     let press = toggle.clone();
     row()
@@ -702,7 +697,7 @@ pub fn row_expander<S: 'static>(
         )
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(enter_action(toggle))
-        .child(rune::icon(glyph, EXPANDER_GLYPH).color(color).a11y_hidden())
+        .child(crate::disclosure::chevron(expanded, EXPANDER_GLYPH).color(color))
 }
 
 /// Empty alignment spacer for rows without children, matching `.session-item-expander--spacer`.

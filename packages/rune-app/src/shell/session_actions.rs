@@ -522,11 +522,10 @@ pub(crate) fn clear_selection(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn toggle_expanded(s: &mut State, session_id: String, tx: &mut Tx) {
+pub(crate) fn toggle_expanded(s: &mut State, session_id: String, _tx: &mut Tx) {
     if !s.session_actions.expanded.remove(&session_id) {
         s.session_actions.expanded.insert(session_id);
     }
-    tx.instant();
 }
 
 #[cfg(test)]

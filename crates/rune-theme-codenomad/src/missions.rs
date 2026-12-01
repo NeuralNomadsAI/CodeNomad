@@ -183,7 +183,7 @@ pub fn panel_with_overlay(panel_el: El, overlay: Option<El>) -> El {
 }
 
 pub fn column() -> El {
-    col().full_width().min_w(0.0)
+    col().full_width().min_w(0.0).instant_changes()
 }
 
 /// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):
@@ -499,18 +499,12 @@ pub fn row_chevron<S: 'static>(
         view: 24.0,
         body: r#"<path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"/>"#,
     };
-    static ACTIVE_DOWN: Glyph = Glyph {
-        name: "mission-active-chevron-down",
-        view: 24.0,
-        body: r#"<path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/>"#,
+    let base = if activity.is_some() {
+        &ACTIVE_RIGHT
+    } else {
+        &CHEVRON_RIGHT
     };
-    let glyph = match (expanded, activity.is_some()) {
-        (false, false) => &CHEVRON_RIGHT,
-        (true, false) => &CHEVRON_DOWN,
-        (false, true) => &ACTIVE_RIGHT,
-        (true, true) => &ACTIVE_DOWN,
-    };
-    let mut glyph = icon(glyph, 14.0).a11y_hidden();
+    let mut glyph = crate::disclosure::glyph(base, expanded, 14.0, true);
     glyph = if let Some(kind) = activity {
         glyph.color(kind.colors(t).0)
     } else {
@@ -1110,7 +1104,7 @@ pub fn search_field_height(touch: bool) -> f32 {
 /// Left-aligned narrow reading column (`~640px`, matching Solid `.mission-reader article` `90ch`).
 pub fn reader_column(content: El) -> El {
     let t = tokens(dark());
-    row().full_width().child(
+    row().full_width().instant_changes().child(
         content
             .full_width()
             .max_w(640.0)
@@ -1260,7 +1254,6 @@ pub fn reader_disclosure_trigger<S: 'static>(
     let size = t.number("font-size-sm").px();
     let style = TextStyle::new(size, t.number("font-weight-regular").px())
         .lh(size * t.number("line-height-normal").px());
-    let glyph = if open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT };
     let action = Rc::new(on_toggle);
     let click = action.clone();
     row()
@@ -1280,11 +1273,7 @@ pub fn reader_disclosure_trigger<S: 'static>(
         .expanded(open)
         .on_press_tx(move |s, tx| click(s, tx))
         .on_key(layout::enter_action(action))
-        .child(
-            icon(glyph, META_ICON_SIZE)
-                .color(t.color("text-secondary"))
-                .a11y_hidden(),
-        )
+        .child(crate::disclosure::chevron(open, META_ICON_SIZE).color(t.color("text-secondary")))
         .child(
             text(label)
                 .font(style)

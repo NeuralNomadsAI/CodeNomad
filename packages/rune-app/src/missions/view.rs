@@ -114,10 +114,9 @@ pub(crate) fn panel_body<S: 'static>(
                     label: t("sessionList.expand.markRead"),
                     on_mark,
                 }),
-                move |state, tx| {
+                move |state, _tx| {
                     if let Some(panel) = scoped_expand.get(state).0 {
                         panel.toggle_mission_expanded(&expand_id);
-                        tx.instant();
                     }
                 },
             )

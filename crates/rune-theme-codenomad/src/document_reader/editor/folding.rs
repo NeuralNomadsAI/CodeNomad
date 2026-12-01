@@ -1,5 +1,4 @@
 use super::*;
-use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use std::{fmt::Write, rc::Rc};
 
 pub struct FoldGutter<'a> {
@@ -35,11 +34,6 @@ pub fn fold_gutter<S: 'static>(
         if folds.ends[line] != 0 {
             let closed = folds.closed[line];
             let help = label(line + 1, closed);
-            let icon = if closed {
-                &CHEVRON_RIGHT
-            } else {
-                &CHEVRON_DOWN
-            };
             let press = press.clone();
             let run = Rc::new(move |s: &mut S, tx: &mut Tx| press(s, line, tx));
             let click = run.clone();
@@ -61,7 +55,10 @@ pub fn fold_gutter<S: 'static>(
                     )
                     .on_press_tx(move |s, tx| click(s, tx))
                     .on_key(crate::layout::enter_action(run))
-                    .child(rune::icon(icon, t.length(Length::Icon).px()).a11y_hidden())
+                    .child(crate::disclosure::chevron(
+                        !closed,
+                        t.length(Length::Icon).px(),
+                    ))
                     .pin(Some(width - t.space(Space::Sm).px()), Some(y), None, None),
             );
         }
