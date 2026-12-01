@@ -513,7 +513,8 @@ pub fn customization_popover<S: 'static>(
                 .children(rows),
         )
         .child(reset_btn)
-        .children(extensions);
+        .children(extensions)
+        .instant_changes();
     // The room the popover may take, down to the panel's bottom edge: it is as tall as its
     // content until that passes the frame, then it shrinks to the frame and scrolls.
     col()
@@ -534,7 +535,7 @@ pub fn customization_status_parent_row<S: 'static>(
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let chev = crate::disclosure::chevron(expanded, 14.0).color(t.color("text-muted"));
+    let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-muted"));
     let action = Rc::new(toggle);
     let on_press = action.clone();
     row()
@@ -968,7 +969,7 @@ pub fn status_section_header<S: 'static>(
     on_move_key: impl Fn(&mut S, i8, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let chev = crate::disclosure::chevron(expanded, 14.0).color(t.color("text-secondary"));
+    let chev = crate::disclosure::chevron_rtl(expanded, 14.0).color(t.color("text-secondary"));
     let header_font = TextStyle::new(
         t.number("font-size-sm").px(),
         t.number("font-weight-regular").px(),
@@ -1299,7 +1300,7 @@ pub fn automations_done_toggle<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let chev = crate::disclosure::chevron(expanded, 12.0).color(t.color("text-muted"));
+    let chev = crate::disclosure::chevron_rtl(expanded, 12.0).color(t.color("text-muted"));
     let action = Rc::new(press);
     let on_press = action.clone();
     let mut btn = row()

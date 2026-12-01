@@ -62,7 +62,7 @@ fn tool_lines(lines: usize) -> f32 {
 
 fn chevron(expanded: bool) -> El {
     let t = tokens(dark());
-    crate::disclosure::chevron(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
+    crate::disclosure::chevron_rtl(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
 }
 
 /// Tool call header matching Solid `.tool-call-header`: chevron, tool name, detail, status/duration,

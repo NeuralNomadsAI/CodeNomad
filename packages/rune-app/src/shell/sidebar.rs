@@ -1522,8 +1522,8 @@ pub fn view(
                     activity.highest_kind(),
                     &aria,
                     &tip,
-                    screen::action_tx(&s.input_scope, move |s, tx| {
-                        session_actions::toggle_expanded(s, expand_id.clone(), tx)
+                    screen::action_tx(&s.input_scope, move |s, _tx| {
+                        session_actions::toggle_expanded(s, expand_id.clone())
                     }),
                 ))
             } else if any_has_children {

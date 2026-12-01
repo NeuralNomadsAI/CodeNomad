@@ -556,6 +556,7 @@ pub fn session_rows<S: 'static>(
         .w_full()
         .growth(GrowthSpec::default())
         .no_scroll_anchor()
+        .instant_changes()
         .virtual_rows(count, 29.0, key, move |state, index| {
             crate::palettes::with_resolved(palette.clone(), || {
                 with_appearance(appearance, || build(state, index))

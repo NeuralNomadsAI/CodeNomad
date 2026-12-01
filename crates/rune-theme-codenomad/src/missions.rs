@@ -183,7 +183,11 @@ pub fn panel_with_overlay(panel_el: El, overlay: Option<El>) -> El {
 }
 
 pub fn column() -> El {
-    col().full_width().min_w(0.0).instant_changes()
+    col().full_width().min_w(0.0)
+}
+
+pub fn list_column() -> El {
+    column().instant_changes()
 }
 
 /// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):
@@ -504,7 +508,7 @@ pub fn row_chevron<S: 'static>(
     } else {
         &CHEVRON_RIGHT
     };
-    let mut glyph = crate::disclosure::glyph(base, expanded, 14.0, true);
+    let mut glyph = crate::disclosure::glyph(base, expanded, 14.0, false);
     glyph = if let Some(kind) = activity {
         glyph.color(kind.colors(t).0)
     } else {

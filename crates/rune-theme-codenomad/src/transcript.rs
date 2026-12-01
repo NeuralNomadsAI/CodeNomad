@@ -275,7 +275,7 @@ pub fn part_header_text(tool_type: &str, detail: Option<&str>) -> El {
 
 fn chevron(expanded: bool) -> El {
     let t = tokens(dark());
-    crate::disclosure::chevron(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
+    crate::disclosure::chevron_rtl(expanded, CHEVRON_SIZE).color(t.color("text-secondary"))
 }
 
 fn bare_action<S: 'static>(

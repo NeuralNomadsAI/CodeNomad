@@ -432,6 +432,21 @@ fn scoped(
     })
 }
 
+/// Same scoped Extensions handler without `tx.instant()` so disclosure chevrons rotate smoothly
+/// while the popover's `.instant_changes()` snaps its layout.
+fn scoped_disclosure(
+    s: &State,
+    act: impl Fn(&mut State, &codenomad_client::Wake) + 'static,
+) -> Rc<dyn Fn(&mut State, &mut Tx)> {
+    let scope = s.input_scope.clone();
+    Rc::new(move |s, _tx| {
+        if s.current_scope(&scope) && s.status_services.customize.popover_open {
+            let wake = s.wake.clone();
+            act(s, &wake);
+        }
+    })
+}
+
 /// One checkbox per installed panel script, after the panel's own tabs: a checked script shows
 /// its tab and runs its panel.
 #[cfg(not(target_arch = "wasm32"))]
@@ -464,7 +479,7 @@ fn extension_tabs(s: &State, rows: &mut Vec<El>) {
 fn extension_section(s: &State) -> Vec<El> {
     use crate::panel_scripts::Catalogue;
     let host = &s.panel_scripts;
-    let open = scoped(s, |s, wake| s.panel_scripts.open_section(wake));
+    let open = scoped_disclosure(s, |s, wake| s.panel_scripts.open_section(wake));
     let mut out = vec![
         status_panel::customization_divider(),
         status_panel::customization_disclosure(
@@ -502,7 +517,7 @@ fn extension_section(s: &State) -> Vec<El> {
         let trust = scoped(s, |s, _| s.panel_scripts.trusted = !s.panel_scripts.trusted);
         let install = scoped(s, |s, wake| s.panel_scripts.install(wake));
         let cancel = scoped(s, |s, _| s.panel_scripts.close_review());
-        let details = scoped(s, |s, _| {
+        let details = scoped_disclosure(s, |s, _| {
             s.panel_scripts.details_open = !s.panel_scripts.details_open
         });
         let replacement = host.replaces.as_ref().map(|old| {

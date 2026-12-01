@@ -12,7 +12,7 @@ pub mod automation_scene;
 pub mod catalogue;
 pub mod clipboard;
 pub mod composer;
-pub mod disclosure;
+pub(crate) mod disclosure;
 pub mod document_reader;
 pub mod empty_state;
 pub mod file_row_actions;

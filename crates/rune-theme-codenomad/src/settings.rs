@@ -3603,7 +3603,7 @@ pub fn disclosure_with_badges<S: 'static>(
     let kit = &*crate::kit(dark);
     let toggle = std::rc::Rc::new(toggle);
     let press = toggle.clone();
-    let arrow = crate::disclosure::glyph(kit.glyph.triangle_right, open, 13.0, true)
+    let arrow = crate::disclosure::glyph_from_down(kit.glyph.triangle_down, open, 13.0, true)
         .color(t.color("text-muted"));
     let label_group = row()
         .shrink()
@@ -3951,7 +3951,7 @@ pub fn disclosure_with_meta<S: 'static>(
     let kit = &*crate::kit(dark);
     let toggle = std::rc::Rc::new(toggle);
     let press = toggle.clone();
-    let arrow = crate::disclosure::glyph(kit.glyph.triangle_right, open, 13.0, true)
+    let arrow = crate::disclosure::glyph_from_down(kit.glyph.triangle_down, open, 13.0, true)
         .color(t.color("text-muted"));
     let mut trigger_inner = row()
         .shrink()

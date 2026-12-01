@@ -326,7 +326,6 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 if current.as_deref() != Some(slug.as_str()) && git::can_place(s) {
                     launcher::place(s, slug);
                 }
-                tx.instant();
             },
             move |s: &mut State, tx: &mut Tx| {
                 if !s.current_scope(&create_scope) {
@@ -421,7 +420,6 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
             if let Some(slug) = chosen {
                 launcher::place(s, slug);
             }
-            tx.instant();
         },
         overlays,
     )

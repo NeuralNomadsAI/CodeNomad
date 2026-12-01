@@ -213,7 +213,6 @@ fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mu
     if focus_trigger {
         tx.focus("composer-model-selector", focus_visible);
     }
-    tx.instant();
 }
 
 fn model_visible(s: &State, model: &BaseModel) -> bool {

@@ -981,7 +981,6 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                         persist_and_apply_thinking(s, chosen_variant.clone(), chosen_ref.clone());
                     }
                     tx.focus("composer-thinking-selector", false);
-                    tx.instant();
                 },
                 move |s: &mut State, inside, tx| {
                     if inside
@@ -1002,10 +1001,9 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
             move |s: &mut State, event, tx| {
                 s.current_scope(&key_scope) && thinking_selector_key(s, event, tx)
             },
-            move |s: &mut State, tx| {
+            move |s: &mut State, _tx| {
                 if s.current_scope(&dismiss_scope) {
                     s.composer.thinking_picker = None;
-                    tx.instant();
                 }
             },
             list,

@@ -141,7 +141,6 @@ fn close_agent_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, t
     if focus_trigger {
         tx.focus("composer-agent-selector", focus_visible);
     }
-    tx.instant();
 }
 
 fn is_catalog_model_available(agent: &crate::agent::Ui, provider_id: &str, model_id: &str) -> bool {
@@ -202,7 +201,6 @@ fn commit_agent_choice(
             }
         }
         tx.focus("composer-agent-selector", focus_visible);
-        tx.instant();
     }
     true
 }

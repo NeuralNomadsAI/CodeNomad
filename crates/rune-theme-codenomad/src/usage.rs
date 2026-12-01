@@ -93,7 +93,7 @@ pub fn disclosure<S: 'static>(
     let chip_h = chip_height(theme);
     let focus_width = theme.metric("windowIconFocus", "outlineWidth").px();
     let chevron_icon =
-        crate::disclosure::chevron(expanded, CHEVRON_SIZE).color(theme.color("text-muted"));
+        crate::disclosure::chevron_rtl(expanded, CHEVRON_SIZE).color(theme.color("text-muted"));
     let chevron = row()
         .w(16.0)
         .h(chip_h)
@@ -120,18 +120,29 @@ pub fn disclosure<S: 'static>(
         .key(format!("toggle-{key}"));
 
     if !expanded {
-        trigger = trigger.min_h(chip_h).items_center().child(chevron);
+        trigger = trigger.min_h(chip_h).items_center();
         if let Some(heading) = heading {
-            trigger = trigger.child(
-                text(heading)
-                    .text_role(TextRole::Label)
-                    .color(theme.color("text-muted"))
-                    .a11y_hidden(),
-            );
+            let head = row()
+                .key("head")
+                .min_h(chip_h)
+                .items_center()
+                .gap(gap)
+                .child(chevron)
+                .child(
+                    text(heading)
+                        .text_role(TextRole::Label)
+                        .color(theme.color("text-muted"))
+                        .a11y_hidden(),
+                )
+                .a11y_hidden();
+            trigger = trigger.child(head);
+        } else {
+            trigger = trigger.child(chevron);
         }
         trigger = trigger.child(summary_strip(key, items, theme).a11y_hidden());
     } else if let Some(heading) = heading {
         let head = row()
+            .key("head")
             .min_h(chip_h)
             .items_center()
             .gap(gap)
