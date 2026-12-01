@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(not(target_os = "android"))]
+const TAURI_IMPORT_BLOCKED: &str = "tauri-import-blocked";
+
 pub struct Files {
     directory: PathBuf,
     lock: File,
@@ -429,6 +432,67 @@ impl Store {
         })
         .await?
     }
+    #[cfg(not(target_os = "android"))]
+    pub(crate) async fn hydrate_draft_snapshot(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<crate::workspace::Snapshot> {
+        let files = self.files.clone();
+        let state_lock = self.state_lock.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
+            files.load_snapshot_from_bytes(&bytes)
+        })
+        .await?
+    }
+    #[cfg(not(target_os = "android"))]
+    pub(crate) async fn load_or_import(
+        &self,
+        import: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+    ) -> Result<(Option<Vec<u8>>, bool)> {
+        let files = self.files.clone();
+        let state_lock = self.state_lock.clone();
+        let gate = self.gate.clone();
+        let generation = gate.lock().ok().and_then(|gate| gate.admit());
+        tokio::task::spawn_blocking(move || {
+            let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
+            if let Some(bytes) = files.load()? {
+                return Ok((Some(bytes), false));
+            }
+            let Some(generation) = generation else {
+                return Ok((None, false));
+            };
+            if !matches!(
+                fs::symlink_metadata(files.directory.join(TAURI_IMPORT_BLOCKED)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            ) {
+                return Ok((None, false));
+            }
+            let Some(bytes) = import() else {
+                return Ok((None, false));
+            };
+            let published = files.save_file_with(
+                "state.json",
+                MAX_BYTES,
+                &bytes,
+                || true,
+                |temporary, destination| {
+                    let gate = gate.lock().map_err(|_| "state store unavailable")?;
+                    if !gate.allows(generation) {
+                        return Ok(false);
+                    }
+                    fs::rename(temporary, destination)?;
+                    Ok(true)
+                },
+            );
+            match published {
+                Ok(false) => Ok((None, false)),
+                // Keep the recovered data available in this launch even if the disk write failed.
+                Ok(true) | Err(_) => Ok((Some(bytes), true)),
+            }
+        })
+        .await?
+    }
     pub async fn restore_enabled(&self) -> Result<bool> {
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
@@ -471,8 +535,14 @@ impl Store {
                 if let Ok(mut staged) = staged.lock() {
                     *staged = None;
                 }
-                let state_ok =
-                    files.remove_file("state.json").is_ok() && files.clear_blobs().is_ok();
+                // An explicit clear must not resurrect the old Tauri snapshot on the next launch.
+                #[cfg(not(target_os = "android"))]
+                let blocked = files.save_file(TAURI_IMPORT_BLOCKED, 0, b"").is_ok();
+                #[cfg(target_os = "android")]
+                let blocked = true;
+                let state_ok = blocked
+                    && files.remove_file("state.json").is_ok()
+                    && files.clear_blobs().is_ok();
                 let outlines_ok = files.remove_file("outlines-v1.json").is_ok();
                 let transcripts_ok = files.remove_file(crate::chat::session_cache::FILE).is_ok();
                 (state_ok, outlines_ok, transcripts_ok)

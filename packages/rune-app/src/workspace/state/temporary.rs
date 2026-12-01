@@ -177,7 +177,7 @@ pub(crate) fn next_temporary_name(ui: &Ui, base: &str) -> String {
                     .unwrap_or_else(|| tabs::path_basename(&w.folder))
                     .to_owned(),
             ),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
         .collect();
     if !existing.contains(base) {

@@ -24,7 +24,7 @@ fn parts(snapshot: &Snapshot) -> impl Iterator<Item = &SavedParts> {
         .chain((0..snapshot.tabs.len()).filter(|index| Some(*index) != snapshot.active))
         .filter_map(|index| match snapshot.tabs.get(index)? {
             Tab::Workspace(workspace) => Some(workspace.attachment_parts.values()),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
         .flatten()
 }
@@ -121,7 +121,11 @@ impl Files {
             let _ = self.clear_blobs();
             return Ok(None);
         };
-        let mut snapshot = parse(&bytes)?;
+        self.load_snapshot_from_bytes(&bytes).map(Some)
+    }
+
+    pub(super) fn load_snapshot_from_bytes(&self, bytes: &[u8]) -> Result<Snapshot> {
+        let mut snapshot = parse(bytes)?;
         let payloads = if self.blob_dir(false).is_ok_and(|dir| dir.is_some()) {
             admitted(&snapshot, |digest, limit| {
                 let bytes = self.load_file(&blob_name(digest), limit).ok()??;
@@ -134,13 +138,13 @@ impl Files {
         let _ = self.sweep_blobs(|digest| payloads.contains_key(digest));
         for workspace in snapshot.tabs.iter_mut().filter_map(|tab| match tab {
             Tab::Workspace(workspace) => Some(workspace),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         }) {
             for parts in workspace.attachment_parts.values_mut() {
                 parts.set_blob_bytes(|digest| payloads.get(digest).cloned());
             }
         }
-        Ok(Some(snapshot))
+        Ok(snapshot)
     }
 
     pub(super) fn save_snapshot(&self, bytes: &[u8], payloads: &Payloads) -> Result<()> {

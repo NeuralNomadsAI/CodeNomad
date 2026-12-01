@@ -1,0 +1,64 @@
+{
+  "clientState": {
+    "version": 3,
+    "activeWindowId": "c80fc15d-3d5c-4c87-94de-fc0fb5eb7355",
+    "windowOrder": [
+      "984bbadf-75c4-48b3-a680-ea68189f659f",
+      "c80fc15d-3d5c-4c87-94de-fc0fb5eb7355"
+    ],
+    "windows": {
+      "984bbadf-75c4-48b3-a680-ea68189f659f": {
+        "restoreEnabled": true,
+        "snapshot": {
+          "version": 1,
+          "revision": 22,
+          "savedAt": 1781200000001,
+          "layout": {},
+          "session": {"tabs": [{"kind": "blank"}], "activeTabIndex": 0}
+        }
+      },
+      "c80fc15d-3d5c-4c87-94de-fc0fb5eb7355": {
+        "restoreEnabled": true,
+        "snapshot": {
+          "version": 2,
+          "revision": 17,
+          "savedAt": 1781200000000,
+          "layout": {
+            "opencode-session-sidebar-width-v8": "347.6",
+            "opencode-session-right-drawer-width-v1": "586",
+            "opencode-session-right-panel-files-word-wrap-v1": "on"
+          },
+          "sessionPartition": "fcc328dc65b007a0954a5fef31542d7c48dd2189d4c3082a4334e6ea237cb08a",
+          "partitionKeys": [
+            "382564ff512e277d7a3e583c69e8669a7006a1b00a5aac2e15409ef92de2c803",
+            "691ab6cf71553608798d1f73f4eaf9427ce470d819b64faa92f6c4f17ac55359",
+            "91b4981c07d98db8911ea4cce9867c115117ac93a0a3e8a0aef2cac7e6c25360",
+            "b9720e799f0e420a0a63195253479892d001ff248d30feebcfece4b6e76a73fe",
+            "d907142701a1902a1430852d78ef2de2906fbc44fffe38e88e357116e83c004a",
+            "e55bf725ce38574726131e93a42f7aa62b6738333ea2cb832b73bd1c87042bf1",
+            "fcc328dc65b007a0954a5fef31542d7c48dd2189d4c3082a4334e6ea237cb08a"
+          ]
+        },
+        "partitionProtocolVersion": 1,
+        "partitionKeys": [
+          "382564ff512e277d7a3e583c69e8669a7006a1b00a5aac2e15409ef92de2c803",
+          "691ab6cf71553608798d1f73f4eaf9427ce470d819b64faa92f6c4f17ac55359",
+          "91b4981c07d98db8911ea4cce9867c115117ac93a0a3e8a0aef2cac7e6c25360",
+          "b9720e799f0e420a0a63195253479892d001ff248d30feebcfece4b6e76a73fe",
+          "d907142701a1902a1430852d78ef2de2906fbc44fffe38e88e357116e83c004a",
+          "e55bf725ce38574726131e93a42f7aa62b6738333ea2cb832b73bd1c87042bf1",
+          "fcc328dc65b007a0954a5fef31542d7c48dd2189d4c3082a4334e6ea237cb08a"
+        ]
+      }
+    }
+  },
+  "partitions": {
+    "382564ff512e277d7a3e583c69e8669a7006a1b00a5aac2e15409ef92de2c803": "{\"draft\":\"parent\",\"format\":2}",
+    "691ab6cf71553608798d1f73f4eaf9427ce470d819b64faa92f6c4f17ac55359": "{\"activeParentSessionId\":\"ses_parent\",\"activeSessionId\":\"ses_child\",\"format\":2,\"sessions\":{\"ses_child\":{\"documentPartition\":\"91b4981c07d98db8911ea4cce9867c115117ac93a0a3e8a0aef2cac7e6c25360\",\"partitionKeys\":[\"91b4981c07d98db8911ea4cce9867c115117ac93a0a3e8a0aef2cac7e6c25360\",\"e55bf725ce38574726131e93a42f7aa62b6738333ea2cb832b73bd1c87042bf1\"]},\"ses_parent\":{\"documentPartition\":\"382564ff512e277d7a3e583c69e8669a7006a1b00a5aac2e15409ef92de2c803\",\"partitionKeys\":[\"382564ff512e277d7a3e583c69e8669a7006a1b00a5aac2e15409ef92de2c803\"]}}}",
+    "91b4981c07d98db8911ea4cce9867c115117ac93a0a3e8a0aef2cac7e6c25360": "{\"attachments\":[{\"display\":\"pasted #1 (2 lines)\",\"filename\":\"paste-1.txt\",\"id\":\"90bcdc86-fdb8-4a76-99c8-511b670504cb\",\"mediaType\":\"text/plain\",\"source\":{\"type\":\"text\",\"valuePartitions\":[\"e55bf725ce38574726131e93a42f7aa62b6738333ea2cb832b73bd1c87042bf1\"]},\"type\":\"text\",\"url\":\"\"}],\"draft\":\"écrire [pasted #1]\",\"format\":2}",
+    "b9720e799f0e420a0a63195253479892d001ff248d30feebcfece4b6e76a73fe": "{\"format\":2,\"sessions\":{\"__no_session_draft__\":{\"documentPartition\":\"d907142701a1902a1430852d78ef2de2906fbc44fffe38e88e357116e83c004a\",\"partitionKeys\":[\"d907142701a1902a1430852d78ef2de2906fbc44fffe38e88e357116e83c004a\"]}}}",
+    "d907142701a1902a1430852d78ef2de2906fbc44fffe38e88e357116e83c004a": "{\"draft\":\"nouvelle conversation\",\"format\":2}",
+    "e55bf725ce38574726131e93a42f7aa62b6738333ea2cb832b73bd1c87042bf1": "{\"data\":\"bGlnbmUgdW4KbGlnbmUgZGV1eA==\",\"format\":2,\"index\":0}",
+    "fcc328dc65b007a0954a5fef31542d7c48dd2189d4c3082a4334e6ea237cb08a": "{\"format\":2,\"session\":{\"activeTabIndex\":2,\"tabs\":[{\"folder\":\"/projects/code\",\"kind\":\"workspace\",\"workspaceId\":\"ws_root\",\"workspacePartition\":\"b9720e799f0e420a0a63195253479892d001ff248d30feebcfece4b6e76a73fe\"},{\"kind\":\"blank\"},{\"folder\":\"D:/projects/code/.codenomad/worktrees/try\",\"kind\":\"workspace\",\"occurrence\":1,\"projectName\":\"Essai\",\"workspaceId\":\"ws_worktree\",\"workspacePartition\":\"691ab6cf71553608798d1f73f4eaf9427ce470d819b64faa92f6c4f17ac55359\"}]}}"
+  }
+}

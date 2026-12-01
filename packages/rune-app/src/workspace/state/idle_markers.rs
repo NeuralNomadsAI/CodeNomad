@@ -532,7 +532,7 @@ fn apply_hints(
             .map(|p| p.id.as_str())
             .or(match &entry.saved {
                 Tab::Workspace(w) => w.workspace_id.as_deref(),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
         else {
             continue;
@@ -838,7 +838,7 @@ pub(super) fn poll(s: &mut State, ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
         if is_active && viewing_chat {
             let active_session = match &ui.entries[index].saved {
                 Tab::Workspace(saved) => saved.active_session_id.clone(),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             };
             if let Some(viewed_id) = active_session {
                 let known_root = entry_knows_root(&ui.entries[index], true, s, &viewed_id);

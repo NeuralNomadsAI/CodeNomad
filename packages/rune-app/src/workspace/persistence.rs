@@ -1,4 +1,4 @@
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_os = "android"))]
 use super::decode;
 use super::{Snapshot, encode_for_save, panel_layout};
 use crate::{
@@ -10,6 +10,32 @@ use crate::{
 use codenomad_client::TryRecvError;
 use codenomad_client::{Receiver, bounded};
 use std::path::PathBuf;
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(super) async fn load_desktop_snapshot(
+    store: &Store,
+    directory: &std::path::Path,
+    sources: Vec<PathBuf>,
+) -> Result<Option<Vec<u8>>> {
+    if sources.is_empty() {
+        return store.load().await;
+    }
+    let (bytes, imported) = store
+        .load_or_import(move || super::tauri_import::load(&sources))
+        .await?;
+    if imported
+        && let Some(snapshot) = bytes.as_deref().and_then(|bytes| decode(bytes).ok())
+        && snapshot.panel_widths.iter().any(Option::is_some)
+    {
+        let directory = directory.to_owned();
+        let _ = tokio::task::spawn_blocking(move || {
+            let widths = panel_layout::load_native_with_fallback(&directory, snapshot.panel_widths);
+            panel_layout::save_native(&directory, widths);
+        })
+        .await;
+    }
+    Ok(bytes)
+}
 
 type Loaded = (
     Store,
@@ -150,6 +176,21 @@ impl Persistence {
                 let restore_enabled = store.restore_enabled().await.ok();
                 let (snapshot, drafts) = match restore_enabled {
                     Some(true) => {
+                        #[cfg(all(
+                            not(test),
+                            not(any(target_arch = "wasm32", target_os = "android"))
+                        ))]
+                        let snapshot = {
+                            let sources = crate::host::tauri_client_state_sources(&layout_dir);
+                            match load_desktop_snapshot(&store, &layout_dir, sources).await {
+                                Ok(Some(bytes)) => {
+                                    store.hydrate_draft_snapshot(bytes).await.map(Some)
+                                }
+                                Ok(None) => Ok(None),
+                                Err(err) => Err(err),
+                            }
+                        };
+                        #[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
                         let snapshot = load_snapshot(&store).await;
                         let drafts = store.load_file_drafts().await;
                         (snapshot, drafts)

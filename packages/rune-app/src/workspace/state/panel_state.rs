@@ -34,7 +34,7 @@ pub fn panel_width(s: &mut State, index: usize, width: u16) {
 fn view_state(ui: &Ui) -> Option<&super::super::ViewState> {
     match &ui.entries[ui.active].saved {
         Tab::Workspace(saved) => Some(&saved.view),
-        Tab::Blank => None,
+        Tab::Blank | Tab::SideCar(_) => None,
     }
 }
 

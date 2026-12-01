@@ -62,11 +62,30 @@ pub(super) fn stash(s: &mut State) {
     }
 }
 pub(super) fn activate(s: &mut State, tx: &mut Tx) {
+    let sidecar_changed = s.workspace.as_ref().is_some_and(|ui| {
+        let entry = &ui.entries[ui.active];
+        let next = matches!(entry.saved, Tab::SideCar(_)).then_some(&entry.key);
+        ui.sidecar_activation.as_ref().map(|(key, _)| key) != next
+    });
+    if sidecar_changed
+        && s.workspace
+            .as_ref()
+            .is_some_and(|ui| ui.sidecar_activation.is_some())
+        && crate::preview::is_active_sidecar(s)
+    {
+        crate::preview::close_active(s, tx);
+    }
     s.shell.leave_project();
     let Some(ui) = &mut s.workspace else {
         return;
     };
     let item = &mut ui.entries[ui.active];
+    if sidecar_changed {
+        ui.sidecar_activation = match &item.saved {
+            Tab::SideCar(_) => Some((item.key.clone(), false)),
+            _ => None,
+        };
+    }
     s.shell.wanted = item.wanted_panels;
     if let Some(l) = s.screen.launcher_mut() {
         crate::launcher::set_project(l, item.project.clone());
@@ -94,7 +113,7 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
             ui.closed_unconfirmed_id(saved, session_id)
                 .map(str::to_owned)
         }),
-        Tab::Blank => None,
+        Tab::Blank | Tab::SideCar(_) => None,
     };
     #[cfg(not(target_arch = "wasm32"))]
     let startup_mutating = ui.persistence.mutating;
@@ -161,6 +180,44 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     crate::settings::tab_activated(s);
     crate::chat::resume(s, tx);
     tx.instant();
+}
+
+pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(id) = s.workspace.as_ref().and_then(|ui| {
+        let (key, opened) = ui.sidecar_activation.as_ref()?;
+        let entry = &ui.entries[ui.active];
+        match &entry.saved {
+            Tab::SideCar(id) if !opened && key == &entry.key => Some(id),
+            _ => None,
+        }
+    }) else {
+        return false;
+    };
+    if !s.screen.launcher().is_some_and(|l| {
+        l.local_connection()
+            && !l.authentication_required
+            && l.connection
+                .as_ref()
+                .is_some_and(|b| b.client.supports("sidecars"))
+    }) {
+        return false;
+    }
+    crate::settings::ensure_sidecars_loaded(s);
+    let Some(sidecar) = crate::settings::sidecars_snapshot(s)
+        .into_iter()
+        .find(|sidecar| sidecar.id == *id && sidecar.status.is_running())
+    else {
+        return false;
+    };
+    if let Some((_, opened)) = s
+        .workspace
+        .as_mut()
+        .and_then(|ui| ui.sidecar_activation.as_mut())
+    {
+        *opened = true;
+    }
+    crate::preview::open_sidecar(s, sidecar, tx);
+    true
 }
 pub fn select(s: &mut State, id: &str, tx: &mut Tx) {
     let allowed = s.workspace.as_ref().is_some_and(|ui| {
@@ -229,6 +286,15 @@ pub(super) fn select_destination(s: &mut State, id: &str, tx: &mut Tx) {
     };
     if s.workspace.as_ref().is_some_and(|ui| ui.active == index) {
         crate::shell::Panels::dismiss_outside(s, tx);
+        if !crate::preview::is_active_sidecar(s)
+            && let Some((_, opened)) = s
+                .workspace
+                .as_mut()
+                .and_then(|ui| ui.sidecar_activation.as_mut())
+        {
+            *opened = false;
+            poll_sidecar_activation(s, tx);
+        }
         return;
     }
     if busy(s) {
@@ -413,7 +479,7 @@ pub fn tab_folder(s: &State, tab_key: &str) -> Option<String> {
         .find(|entry| entry.key == tab_key)
         .and_then(|entry| match &entry.saved {
             Tab::Workspace(w) => Some(w.folder.clone()),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
 }
 
@@ -465,7 +531,7 @@ pub fn rename_tab(s: &mut State, tab_key: &str, raw_name: &str) -> bool {
             Tab::Workspace(w) => {
                 Some((w.folder.clone(), w.backend_id.clone(), w.server_id.clone()))
             }
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
     else {
         return false;
@@ -679,7 +745,7 @@ fn detach_entry(
                     active_visit_deleted.into_iter().collect();
                 let scope = ui.entries.get(index).and_then(|entry| match &entry.saved {
                     Tab::Workspace(saved) => Some(super::ProjectScope::from_workspace(saved)),
-                    Tab::Blank => None,
+                    Tab::Blank | Tab::SideCar(_) => None,
                 });
                 if let Some(scope) = scope.as_ref() {
                     for (c_scope, c_id) in &ui.closed_pending_deleted {

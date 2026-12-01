@@ -138,6 +138,17 @@ impl ActiveProfile {
         )
     }
 
+    #[cfg(all(not(test), not(target_os = "android")))]
+    pub(crate) fn tauri_client_state_sources(&self) -> Vec<PathBuf> {
+        if self.key.starts_with("trial-") || self.key.starts_with("compare-") {
+            return Vec::new();
+        }
+        match self.scoped_client_state() {
+            Some(path) => vec![path],
+            None => self.selection.default_state_files.to_vec(),
+        }
+    }
+
     #[cfg(not(target_os = "android"))]
     pub(crate) fn storage(
         &self,
@@ -267,7 +278,7 @@ fn desktop_roots(home: &Path) -> (PathBuf, PathBuf, PathBuf) {
     }
 }
 
-fn linked(meta: &fs::Metadata) -> bool {
+pub(crate) fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

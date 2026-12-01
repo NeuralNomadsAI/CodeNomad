@@ -246,6 +246,7 @@ pub struct Ui {
     mission_briefing: Box<crate::missions::BriefingRequests>,
     mission_task_seen: Option<crate::missions::task_seen::SeenProjects>,
     entries: Vec<Entry>,
+    sidecar_activation: Option<(String, bool)>,
     active: usize,
     next_key: u64,
     revision: u64,
@@ -513,6 +514,7 @@ impl Ui {
             mission_briefing: Default::default(),
             mission_task_seen: None,
             entries: vec![entry("tab-0".into(), Tab::Blank)],
+            sidecar_activation: None,
             active: 0,
             next_key: 1,
             revision: 0,
@@ -932,7 +934,7 @@ impl Ui {
                 .iter_mut()
                 .map(|tab| match tab {
                     Tab::Workspace(w) => w.project_name.take(),
-                    Tab::Blank => None,
+                    Tab::Blank | Tab::SideCar(_) => None,
                 })
                 .collect();
             let mut any_fallback_added = false;
@@ -1386,7 +1388,7 @@ impl Ui {
                                 att_empty: w.attachment_drafts.is_empty(),
                                 parts_empty: w.attachment_parts.is_empty(),
                             }),
-                            Tab::Blank => None,
+                            Tab::Blank | Tab::SideCar(_) => None,
                         })
                         .collect();
                     let can_host_session = |i: usize, extra_local: bool| -> bool {
@@ -2048,7 +2050,7 @@ pub fn active_session(s: &State) -> Option<&str> {
     let ui = s.workspace.as_ref()?;
     match &ui.entries[ui.active].saved {
         Tab::Workspace(w) => w.active_session_id.as_deref(),
-        Tab::Blank => None,
+        Tab::Blank | Tab::SideCar(_) => None,
     }
 }
 pub fn unselect_session(s: &mut State, id: &str) -> bool {
@@ -2068,6 +2070,7 @@ pub fn unselect_session(s: &mut State, id: &str) -> bool {
             return false;
         };
         saved.active_session_id = None;
+        saved.view.restore_parent_session = None;
         let pending = entry.pending_deleted.remove(id) || stream_deleted;
         ui.changed();
         ui.stage_with_stashed(s.temporary.stashed_for_snapshot());
@@ -2093,6 +2096,7 @@ pub fn unselect_missing(s: &mut State, id: &str) -> bool {
             return false;
         };
         saved.active_session_id = None;
+        saved.view.restore_parent_session = None;
         entry.pending_deleted.remove(id);
         ui.changed();
         ui.stage_with_stashed(stashed);

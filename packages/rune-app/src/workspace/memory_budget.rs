@@ -568,7 +568,7 @@ fn active_tab_identity(
     };
     let session = match entry.saved_ref() {
         Tab::Workspace(saved) => saved.active_session_id.clone(),
-        Tab::Blank => None,
+        Tab::Blank | Tab::SideCar(_) => None,
     };
     let project_root = entry.project_root().map(str::to_owned);
     let backend = entry.binding_ref().cloned().or_else(|| {
