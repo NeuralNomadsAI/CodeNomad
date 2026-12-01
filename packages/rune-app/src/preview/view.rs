@@ -195,10 +195,33 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
     }
     let edit_scope = scope.clone();
     let edit_sid = session_id;
-    #[cfg(target_arch = "wasm32")]
-    let viewport_picker = super::viewport_picker::view(s, entry, None);
-    #[cfg(not(target_arch = "wasm32"))]
-    let viewport_picker = None;
+    #[cfg(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    let controls = [
+        super::viewport_picker::view(s, entry, None),
+        Some(theme::comment_button(
+            t("sessionPreview.comment.mode"),
+            super::comment::enabled(s),
+            !entry.can_navigate_resolved()
+                || entry.loading
+                || entry.error.is_some()
+                || s.composer.shell_mode,
+            screen::action_tx(&scope, super::comment::toggle),
+        )),
+    ]
+    .into_iter()
+    .flatten();
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    )))]
+    let controls = std::iter::empty();
     let toolbar = theme::toolbar(
         t("sessionPreview.title"),
         compact,
@@ -226,7 +249,7 @@ pub(crate) fn view_with_toolbar(s: &State, compact: bool) -> El {
             }
         },
         screen::action_tx(&scope, submit_address),
-        viewport_picker,
+        controls,
         close,
     );
     let content = if let Some(error) = entry.error.as_deref() {

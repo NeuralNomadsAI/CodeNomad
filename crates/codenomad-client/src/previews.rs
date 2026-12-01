@@ -229,28 +229,37 @@ pub async fn delete(backend: &Backend, token: &str) -> Result<()> {
 /// Bounded linear navigation journal matching `packages/ui/src/lib/browser-history.ts`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrowserHistory {
-    urls: Vec<String>,
+    entries: Vec<(String, Option<String>)>,
     index: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameHistoryAction {
+    Load,
+    SameLengthLoad,
+    Visit,
+    Replace,
+    Traverse,
 }
 
 impl BrowserHistory {
     pub fn new(initial: impl Into<String>) -> Self {
         Self {
-            urls: vec![initial.into()],
+            entries: vec![(initial.into(), None)],
             index: 0,
         }
     }
 
     pub fn current(&self) -> Option<&str> {
-        self.urls.get(self.index).map(String::as_str)
+        self.entries.get(self.index).map(|(url, _)| url.as_str())
     }
 
     pub fn can_back(&self) -> bool {
-        self.index > 0 && !self.urls.is_empty()
+        self.index > 0 && !self.entries.is_empty()
     }
 
     pub fn can_forward(&self) -> bool {
-        !self.urls.is_empty() && self.index + 1 < self.urls.len()
+        !self.entries.is_empty() && self.index + 1 < self.entries.len()
     }
 
     pub fn visit(&mut self, url: impl Into<String>) {
@@ -258,15 +267,95 @@ impl BrowserHistory {
         if self.current() == Some(url.as_str()) {
             return;
         }
-        if !self.urls.is_empty() {
-            self.urls.truncate(self.index + 1);
+        self.push((url, None));
+    }
+
+    fn push(&mut self, entry: (String, Option<String>)) {
+        self.discard_forward();
+        self.entries.push(entry);
+        if self.entries.len() > MAX_HISTORY_ENTRIES {
+            self.entries.remove(0);
         }
-        self.urls.push(url);
-        if self.urls.len() > MAX_HISTORY_ENTRIES {
-            let overflow = self.urls.len() - MAX_HISTORY_ENTRIES;
-            self.urls.drain(..overflow);
+        self.index = self.entries.len() - 1;
+    }
+
+    pub fn discard_forward(&mut self) {
+        self.entries.truncate(self.index + 1);
+    }
+
+    pub fn replace_current(&mut self, url: String) {
+        if let Some((current, _)) = self.entries.get_mut(self.index) {
+            *current = url;
+        } else {
+            self.visit(url);
         }
-        self.index = self.urls.len().saturating_sub(1);
+    }
+
+    pub fn record_frame(&mut self, url: String, key: String, action: FrameHistoryAction) {
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|(_, id)| id.as_ref() == Some(&key))
+        {
+            self.index = index;
+            self.entries[index].0 = url;
+            return;
+        }
+        let entry = (url, Some(key));
+        if let Some(current) = self.entries.get_mut(self.index)
+            && (action == FrameHistoryAction::Replace
+                || action == FrameHistoryAction::SameLengthLoad
+                || (action == FrameHistoryAction::Load && current.1.is_none())
+                || (current.0 == entry.0 && current.1.is_none()))
+        {
+            *current = entry;
+        } else {
+            self.push(entry);
+        }
+    }
+
+    pub fn await_frame(&mut self) {
+        if let Some(current) = self.entries.get_mut(self.index) {
+            current.1 = None;
+        }
+    }
+
+    pub fn frame_step(&self, forward: bool) -> Option<&str> {
+        let index = if forward {
+            self.index.checked_add(1)?
+        } else {
+            self.index.checked_sub(1)?
+        };
+        self.entries.get(index)?.1.as_deref()
+    }
+
+    pub fn reconcile_native_traversal(
+        &mut self,
+        url: &str,
+        can_forward: bool,
+        previously_could_forward: bool,
+    ) -> bool {
+        if self.current() == Some(url) {
+            return true;
+        }
+        if can_forward
+            && let Some(index) = self.entries[..self.index]
+                .iter()
+                .rposition(|(existing, _)| existing == url)
+        {
+            self.index = index;
+            return true;
+        }
+        if (can_forward || previously_could_forward)
+            && self
+                .entries
+                .get(self.index + 1)
+                .is_some_and(|(next, _)| next == url)
+        {
+            self.index += 1;
+            return true;
+        }
+        false
     }
 
     pub fn back(&mut self) -> Option<&str> {

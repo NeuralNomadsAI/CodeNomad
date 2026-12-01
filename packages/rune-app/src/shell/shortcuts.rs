@@ -27,6 +27,10 @@ const SESSION_TAB_IDS: [&str; 9] = [
 ];
 
 pub(super) fn modal_open(s: &State) -> bool {
+    crate::preview::comment_dialog_open(s) || other_modal_open(s)
+}
+
+fn other_modal_open(s: &State) -> bool {
     #[cfg(target_arch = "wasm32")]
     if crate::platform::pairing::required(s) {
         return true;
@@ -69,8 +73,8 @@ fn overlay_open(s: &State) -> bool {
         || (!s.screen.is_launcher() && s.transcript_display.messages.menu_open())
 }
 
-pub(crate) fn any_overlay_or_modal_open(s: &State) -> bool {
-    modal_open(s) || overlay_open(s)
+pub(crate) fn occludes_preview(s: &State) -> bool {
+    other_modal_open(s) || overlay_open(s)
 }
 
 fn any_editor_composing(s: &State) -> bool {

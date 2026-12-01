@@ -4,8 +4,10 @@ pub use rune_kit::markdown::CodeFrame;
 use rune_kit::markdown::{Block, parse};
 use rune_kit::{Markdown, MarkdownStyle, syntax};
 
+mod details;
 pub mod editor;
 mod toolbar;
+pub use details::DetailsState;
 pub use toolbar::{PAPERCLIP, attach_button, copy_button, search_bar, search_button, wrap_button};
 
 #[derive(Clone, Copy)]
@@ -423,27 +425,53 @@ fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
             .list_markers_outside(true),
     )
 }
+#[allow(clippy::too_many_arguments)]
 pub fn markdown<S: 'static>(
     dark: bool,
     text: &str,
     diagram_label: &'static str,
+    details_label: &str,
+    details_state: DetailsState,
     open: impl Fn(&mut S, &str, &mut rune::Tx) + 'static,
-    wrap: impl Fn(usize, &str) -> bool + 'static,
-    code_header: impl Fn(&CodeFrame<'_>) -> El + 'static,
+    wrap: impl Fn((usize, usize), &str) -> bool + 'static,
+    code_header: impl Fn(usize, &CodeFrame<'_>) -> El + 'static,
     image: impl Fn(&str) -> Option<rune::Image> + 'static,
 ) -> El {
-    Markdown::new(text)
-        .style(*markdown_style(dark))
-        .tasks_read_only()
-        .selectable(true)
-        .scroll_wide(true)
-        .code_wrap(wrap)
-        .code_frame(move |body, code| rune::col().w_full().child(code_header(code)).child(body))
-        .quote_frame(crate::markdown::blockquote_frame(dark))
-        .on_link_tx(open)
-        .images(image)
-        .diagram_frame(move |diagram, _| diagram.label(diagram_label))
-        .build(&kit(dark))
+    let open = std::rc::Rc::new(open);
+    let wrap = std::rc::Rc::new(wrap);
+    let code_header = std::rc::Rc::new(code_header);
+    let image = std::rc::Rc::new(image);
+    details::render::<S>(
+        dark,
+        text,
+        details_label,
+        details_state,
+        move |section, text| {
+            let (open, wrap, code_header, image) = (
+                open.clone(),
+                wrap.clone(),
+                code_header.clone(),
+                image.clone(),
+            );
+            Markdown::new(text)
+                .style(*markdown_style(dark))
+                .tasks_read_only()
+                .selectable(true)
+                .scroll_wide(true)
+                .code_wrap(move |index, source| wrap((section, index), source))
+                .code_frame(move |body, code| {
+                    rune::col()
+                        .w_full()
+                        .child(code_header(section, code))
+                        .child(body)
+                })
+                .quote_frame(crate::markdown::blockquote_frame(dark))
+                .on_link_tx(move |state, href, tx| open(state, href, tx))
+                .images(move |source| image(source))
+                .diagram_frame(move |diagram, _| diagram.label(diagram_label))
+                .build(&kit(dark))
+        },
+    )
 }
 pub fn markdown_image_sources(text: &str) -> Vec<String> {
     fn collect(blocks: Vec<Block>, found: &mut Vec<String>) {
@@ -464,7 +492,9 @@ pub fn markdown_image_sources(text: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut found = Vec::new();
-    collect(parse(text), &mut found);
+    details::image_sources(text, &mut |part| collect(parse(part), &mut found));
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|source| seen.insert(source.clone()));
     found
 }
 pub fn code_header(dark: bool, language: &str, wrap: El, copy: El) -> El {
@@ -548,9 +578,11 @@ mod mermaid_tests {
                     false,
                     md,
                     "Mermaid diagram",
+                    "Details",
+                    DetailsState::default(),
                     |_: &mut String, _, _| {},
                     |_, _| false,
-                    |_| rune::el(),
+                    |_, _| rune::el(),
                     |_| None,
                 )
             },

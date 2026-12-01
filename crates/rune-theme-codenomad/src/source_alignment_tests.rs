@@ -253,9 +253,11 @@ fn unified_markdown_style_matches_solid_values() {
                         is_dark,
                         &format!("{HEADINGS_MD}\n\n> Reader quote\n\n```rust\nlet x = 1;\n```"),
                         "Diagram",
+                        "Details",
+                        document_reader::DetailsState::default(),
                         |_, _, _| {},
                         |_, _| false,
-                        move |code| {
+                        move |_, code| {
                             document_reader::code_header(
                                 is_dark,
                                 code.language.unwrap_or(""),

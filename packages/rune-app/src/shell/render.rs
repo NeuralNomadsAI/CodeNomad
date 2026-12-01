@@ -26,8 +26,16 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         layer.extend(crate::workspace::mission_confirmation(s));
         shell::notifications::app_layers(s, &mut layer);
         layer.extend(shell::command_palette::overlay(s));
-        #[cfg(target_arch = "wasm32")]
-        crate::preview::viewport_picker::overlays(s, &mut layer);
+        #[cfg(any(
+            target_arch = "wasm32",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux"
+        ))]
+        {
+            crate::preview::viewport_picker::overlays(s, &mut layer);
+            crate::preview::comment::overlay(s, &mut layer);
+        }
         layer.extend(shell::tab_rename::overlay(s));
         layer.extend(shell::session_actions::overlay(s));
         layer.extend(shell::worktree_dialogs::overlay(s));

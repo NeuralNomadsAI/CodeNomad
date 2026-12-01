@@ -252,21 +252,19 @@ impl Panel {
             .palette(Rc::new(panel_script::color))
             .node(
                 HostNode::new("button", |args| {
-                    let label = args
-                        .content()
-                        .or(args.string("label"))
-                        .unwrap_or_default()
-                        .to_owned();
+                    let name = args.string("label");
+                    let caption = args.content().or(name.clone()).unwrap_or_default();
                     let press = args.press_later("onPress");
-                    Ok(layout::button_tx::<S>(
-                        &label,
-                        args.flag("disabled"),
-                        move |s, tx| {
+                    let button =
+                        layout::button_tx::<S>(&caption, args.flag("disabled"), move |s, tx| {
                             if let Some(press) = &press {
                                 press.run(s, tx, Vec::new());
                             }
-                        },
-                    ))
+                        });
+                    Ok(match name {
+                        Some(name) => button.label(name),
+                        None => button,
+                    })
                 })
                 .props(|name| matches!(name, "label" | "onPress")),
             );
@@ -509,6 +507,41 @@ mod tests {
             ),
             ""
         );
+    }
+
+    #[test]
+    fn a_script_button_names_its_glyph_with_the_explicit_accessible_label() {
+        let panel = Panel::new::<Panel>(
+            "design",
+            Sources::single(
+                r#"
+                local ui = require("@rune/ui")
+                return { render = function()
+                    return ui.button("↻", { label = "Actualiser", onPress = function() end })
+                end }
+            "#,
+            ),
+            &[Permission::SessionContext],
+            Context {
+                session_id: Some("s1".into()),
+                locale: "fr".into(),
+                dark: true,
+            },
+            Rc::new(Lent::default()),
+        );
+        let mut rt = Runtime::new(
+            panel,
+            |panel, cx| rune_theme_codenomad::layout::render(cx, |cx| panel.script().view(cx)),
+            (160.0, 100.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|el| el.label.as_deref() == Some("Actualiser"))
+        );
+        assert!(rt.accessibility_json().to_string().contains("Actualiser"));
     }
 
     #[test]

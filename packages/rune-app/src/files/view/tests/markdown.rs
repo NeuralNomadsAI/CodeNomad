@@ -170,7 +170,7 @@ fn rendered_code_wrap_and_copy_are_per_block() {
                 .iter()
                 .copied()
                 .collect::<Vec<_>>(),
-            [0]
+            [(0, 0)]
         );
         rt.update(|_, tx| tx.focus("file-code-copy-1", true));
         rt.frame(0.02);

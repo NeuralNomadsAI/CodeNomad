@@ -44,6 +44,8 @@ Dosya yenilendiğinde veya okuyucu yeniden boyutlandırıldığında ilk görün
 
 ## Salt okunur ve sınırlı önizlemeler {#preview-limits}
 
+Rune'un Markdown önizlemesinde bir ayrıntı bölümünü açmak veya kapatmak için başlığını seçin. Dosyada `open` belirtilmedikçe ayrıntılar başlangıçta kapalıdır.
+
 1. Göz eylemiyle bir görüntüyü, ikili dosyayı veya geçmiş değişikliği açın.
 2. Bir fark için, gerektiği şekilde **Bölünmüş görünüme geç** / **Birleşik görünüme geç**, sözcük kaydırma ve değişmemiş bölge kontrollerini kullanın.
 3. Sohbete geri dönmek için okuyucuyu kapatın.

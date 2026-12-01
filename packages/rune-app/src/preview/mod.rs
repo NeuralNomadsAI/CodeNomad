@@ -1,6 +1,22 @@
 //! Session Web Preview and integrated SideCar host using Tauri's native child-webview technique.
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(
+    test,
+    target_arch = "wasm32",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+))]
+mod bridge;
+#[cfg(any(
+    test,
+    target_arch = "wasm32",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux"
+))]
+pub(crate) mod comment;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native;
 pub(crate) mod owners;
@@ -18,7 +34,6 @@ mod stub;
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod viewport_picker;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -80,8 +95,15 @@ pub(crate) struct Host {
     pub(crate) viewport_bounds: Option<[f32; 4]>,
     session_stack_bounds: Option<[f32; 4]>,
     pub(crate) close_button: WindowCloseState,
-    #[cfg(target_arch = "wasm32")]
     viewport_picker_scope: Option<std::rc::Rc<()>>,
+    #[cfg(any(
+        test,
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    comment: comment::State,
     proxy_seq: u64,
     proxy_flights: HashMap<String, ProxyFlight>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
@@ -163,6 +185,17 @@ pub(crate) fn show_chat(s: &mut State, tx: &mut Tx) {
     if let Some(session_id) = active_session_id(s) {
         let tab = active_tab_key(s);
         if s.preview.shown.remove(&(tab, session_id)) {
+            s.preview.viewport_picker_scope = None;
+            #[cfg(any(
+                test,
+                target_arch = "wasm32",
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "linux"
+            ))]
+            {
+                s.preview.comment = Default::default();
+            }
             s.preview.viewport_bounds = None;
             sync(s);
             tx.instant();
@@ -171,6 +204,15 @@ pub(crate) fn show_chat(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn is_composing(s: &State) -> bool {
+    #[cfg(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    if comment::is_open(s) {
+        return comment::is_composing(s);
+    }
     if let Some(sidecar) = &s.preview.active_sidecar {
         return sidecar.path_edit.is_composing();
     }
@@ -196,7 +238,7 @@ pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
 
 /// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.
 pub(crate) fn is_occluded(s: &State) -> bool {
-    crate::shell::any_overlay_or_modal_open(s)
+    crate::shell::occludes_preview(s)
         || crate::composer::menu::more_open(s)
         || (!is_active_sidecar(s)
             && is_showing_for_active_session(s)
@@ -208,7 +250,26 @@ pub(crate) fn is_occluded(s: &State) -> bool {
         || window_minimized(s)
 }
 
-#[cfg(target_arch = "wasm32")]
+pub(crate) fn comment_dialog_open(s: &State) -> bool {
+    #[cfg(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    return comment::is_open(s);
+    #[cfg(not(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    )))]
+    {
+        let _ = s;
+        false
+    }
+}
+
 fn viewport_picker_open(s: &State) -> bool {
     s.preview
         .viewport_picker_scope
@@ -308,7 +369,7 @@ pub(crate) fn open_session_preview(
         if url_changed {
             entry.target_url = desired_url.clone();
             entry.address = TextEdit::new(&desired_url);
-            entry.history.visit(desired_url.clone());
+            entry.visit(desired_url.clone());
         }
         if is_remote {
             if url_changed || mode_changed || !entry.can_navigate_resolved() {
@@ -386,9 +447,16 @@ pub(crate) fn open_sidecar(s: &mut State, sidecar: SideCar, tx: &mut Tx) {
 }
 
 pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
-    #[cfg(target_arch = "wasm32")]
+    s.preview.viewport_picker_scope = None;
+    #[cfg(any(
+        test,
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
     {
-        s.preview.viewport_picker_scope = None;
+        s.preview.comment = Default::default();
     }
     if s.preview.active_sidecar.take().is_some() {
         s.preview.viewport_bounds = None;
@@ -480,15 +548,32 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
     let Some(session_id) = active_session_id(s) else {
         return;
     };
-    let native = s.preview.platform.is_native_active();
+    let active_view = s.preview.is_target(ViewKind::WebPreview, &session_id);
+    let native = active_view && s.preview.platform.is_native_active();
     let target = {
         let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
             return;
         };
-        if native && entry.native_can_back {
-            entry.error = None;
-            s.preview.platform.go_back();
-            tx.instant();
+        #[cfg(target_arch = "wasm32")]
+        if !entry.loading
+            && active_view
+            && let Some(key) = entry.history.frame_step(false)
+            && s.preview.platform.step(key, false)
+        {
+            return;
+        }
+        if native && entry.native_history_known {
+            if entry.native_can_back {
+                entry.error = None;
+                entry.history.back();
+                s.preview.platform.go_back();
+                tx.instant();
+                return;
+            }
+            if let Some(url) = entry.restore_native_step(false) {
+                s.preview.platform.close();
+                navigate_session_history_url(s, &session_id, &url, tx);
+            }
             return;
         }
         entry.history.back().map(str::to_owned)
@@ -513,15 +598,32 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
     let Some(session_id) = active_session_id(s) else {
         return;
     };
-    let native = s.preview.platform.is_native_active();
+    let active_view = s.preview.is_target(ViewKind::WebPreview, &session_id);
+    let native = active_view && s.preview.platform.is_native_active();
     let target = {
         let Some(entry) = s.preview.sessions.get_mut(&session_id) else {
             return;
         };
-        if native && entry.native_can_forward {
-            entry.error = None;
-            s.preview.platform.go_forward();
-            tx.instant();
+        #[cfg(target_arch = "wasm32")]
+        if !entry.loading
+            && active_view
+            && let Some(key) = entry.history.frame_step(true)
+            && s.preview.platform.step(key, true)
+        {
+            return;
+        }
+        if native && entry.native_history_known {
+            if entry.native_can_forward {
+                entry.error = None;
+                entry.history.forward();
+                s.preview.platform.go_forward();
+                tx.instant();
+                return;
+            }
+            if let Some(url) = entry.restore_native_step(true) {
+                s.preview.platform.close();
+                navigate_session_history_url(s, &session_id, &url, tx);
+            }
             return;
         }
         entry.history.forward().map(str::to_owned)
@@ -578,6 +680,8 @@ pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
         } else if s.preview.is_target(ViewKind::WebPreview, &session_id) {
             if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
                 entry.error = None;
+                #[cfg(target_arch = "wasm32")]
+                entry.history.await_frame();
             }
             s.preview.platform.reload();
         }
@@ -709,6 +813,17 @@ pub(crate) fn close_all(s: &mut State) {
     s.preview.viewport_bounds = None;
     s.preview.owners.release(MAIN_WINDOW_ID, None);
     s.preview.shown.clear();
+    s.preview.viewport_picker_scope = None;
+    #[cfg(any(
+        test,
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    {
+        s.preview.comment = Default::default();
+    }
     s.preview.active_sidecar = None;
     for (_, flight) in s.preview.proxy_flights.drain() {
         s.preview
@@ -740,6 +855,8 @@ fn start_proxy_preview(s: &mut State, session_id: &str, url: &str) {
     let request_id = s.preview.proxy_seq;
     if let Some(entry) = s.preview.sessions.get_mut(session_id) {
         entry.loading = true;
+        #[cfg(target_arch = "wasm32")]
+        entry.history.await_frame();
         entry.proxy_request_id = request_id;
         entry.resolved_url.clear();
     }
@@ -772,7 +889,6 @@ fn cleanup_proxy_token(backend: Backend, token: String) {
 /// Synchronize the native child WebView2 (or WASM iframe) with current ownership, bounds, and occlusion.
 pub(crate) fn sync(s: &mut State) {
     let occluded = is_occluded(s);
-    #[cfg(target_arch = "wasm32")]
     if occluded {
         s.preview.viewport_picker_scope = None;
     }
@@ -806,6 +922,8 @@ pub(crate) fn sync(s: &mut State) {
     };
 
     let Some((kind, id, url, restricted, sidecar_auth)) = desired else {
+        #[cfg(target_arch = "wasm32")]
+        s.preview.platform.set_comment_mode(false);
         s.preview.platform.hide();
         #[cfg(test)]
         {
@@ -819,7 +937,6 @@ pub(crate) fn sync(s: &mut State) {
     } else {
         None
     };
-    #[cfg(target_arch = "wasm32")]
     let (preset, picker_open) = if kind == ViewKind::WebPreview {
         let preset = s.preview.sessions.get(&id).map(|entry| entry.viewport);
         (preset.unwrap_or_default(), viewport_picker_open(s))
@@ -835,6 +952,18 @@ pub(crate) fn sync(s: &mut State) {
         let auth_ref = sidecar_auth
             .as_ref()
             .map(|(backend, prefix)| (backend, prefix.as_str()));
+        if kind == ViewKind::WebPreview
+            && !s.preview.is_target(kind, &id)
+            && let Some(entry) = s.preview.sessions.get_mut(&id)
+        {
+            entry.native_history_known = false;
+            #[cfg(target_arch = "wasm32")]
+            entry.history.await_frame();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                entry.native_restore = Some(entry.history.clone());
+            }
+        }
         s.preview.platform.ensure(
             s.preview.window.as_ref(),
             (kind, id),
@@ -851,18 +980,38 @@ pub(crate) fn sync(s: &mut State) {
         Some(clip) => bounds.and_then(|rect| clip_to_stack(rect, clip)),
         None => bounds,
     };
-    let visible = !occluded && !session_error && bounds.is_some();
+    let visible = !occluded && !session_error && !picker_open && bounds.is_some();
     let zoom = rune_theme_codenomad::shell::clamp_zoom(s.ui_zoom);
     let bounds = bounds.map(|rect| rect.map(|value| value * zoom));
     #[cfg(target_arch = "wasm32")]
     let clip = clip.map(|rect| rect.map(|value| value * zoom));
-    #[cfg(target_arch = "wasm32")]
-    let visible = visible && !picker_open;
+    #[cfg(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    let visible = visible && !comment::is_open(s);
+    #[cfg(any(
+        target_arch = "wasm32",
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))]
+    {
+        let enabled = visible && kind == ViewKind::WebPreview && comment::enabled(s);
+        s.preview.platform.set_comment_mode(enabled);
+    }
     s.preview.platform.sync_geometry(
         s.preview.window.as_ref(),
         bounds,
         visible,
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(
+            target_arch = "wasm32",
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux"
+        ))]
         preset,
         #[cfg(target_arch = "wasm32")]
         clip,
@@ -902,6 +1051,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 let resolved = created.resolved_proxy_url(&flight.backend.base);
                 let accepted = if let Some(entry) = s.preview.sessions.get_mut(&session_id)
                     && entry.proxy_request_id == flight.request_id
+                    && created.session_id == session_id
                 {
                     entry.loading = false;
                     entry.error = None;
@@ -916,6 +1066,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     false
                 };
                 if !accepted {
+                    if let Some(entry) = s.preview.sessions.get_mut(&session_id)
+                        && entry.proxy_request_id == flight.request_id
+                    {
+                        entry.loading = false;
+                        entry.error = Some(strings::t("rune.connect_error").to_owned());
+                    }
                     cleanup_proxy_token(flight.backend, created.token);
                 } else if s.preview.platform.active_key()
                     == Some(&(ViewKind::WebPreview, session_id.clone()))
@@ -950,11 +1106,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    {
+        changed |= comment::poll_frame(s, tx);
+    }
+
     // 2. Drain native WebView2 events routed strictly to the platform's active key.
     let active_platform_key = s.preview.platform.active_key().cloned();
     let events = s.preview.platform.poll_events();
+    let previously_could_forward = active_platform_key
+        .as_ref()
+        .and_then(|(_, id)| s.preview.sessions.get(id))
+        .is_some_and(|entry| entry.native_can_forward);
+    let mut committed_url = None;
     for event in events {
         changed = true;
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if matches!(event, WebViewEvent::NavigationStarting(_))
+            && let Some((ViewKind::WebPreview, id)) = active_platform_key.as_ref()
+        {
+            comment::navigated(s, id);
+        }
+        let source_changed = matches!(event, WebViewEvent::SourceChanged(_));
         match event {
             WebViewEvent::Ready => {}
             WebViewEvent::InitFailed(err) => {
@@ -989,20 +1162,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             sidecar.history.visit(url);
                         }
                     }
-                    Some((ViewKind::WebPreview, session_id)) => {
-                        if let Some(entry) = s.preview.sessions.get_mut(session_id)
-                            && !entry.restricted
-                            && previews::is_allowed_url(&url)
-                        {
-                            entry.target_url = url.clone();
-                            entry.resolved_url = url.clone();
-                            if !entry.address.focused {
-                                entry.address = TextEdit::new(&url);
-                            }
-                            entry.history.visit(url);
-                        }
+                    Some((ViewKind::WebPreview, _))
+                        if source_changed && previews::is_allowed_url(&url) =>
+                    {
+                        committed_url = Some(url);
                     }
-                    None => {}
+                    _ => {}
                 }
             }
             WebViewEvent::NavigationCompleted {
@@ -1026,6 +1191,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     if let Some(entry) = s.preview.sessions.get_mut(session_id) {
                         entry.native_can_back = can_go_back;
                         entry.native_can_forward = can_go_forward;
+                        entry.native_history_known = true;
                     }
                 }
                 None => {}
@@ -1047,12 +1213,64 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
+    if let Some(url) = committed_url
+        && let Some((ViewKind::WebPreview, id)) = active_platform_key.as_ref()
+        && let Some(entry) = s.preview.sessions.get_mut(id)
+    {
+        if !entry.restricted {
+            entry.resolved_url = url.clone();
+            entry.record_native_location(url, previously_could_forward);
+        } else {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            if let Some(path) = entry
+                .proxy_token
+                .as_deref()
+                .and_then(|token| bridge::logical_path(&entry.resolved_url, &url, token))
+                && let Some(logical) = bridge::path_url(&entry.target_url, &path)
+            {
+                entry.resolved_url = url;
+                entry.record_native_location(logical.into(), previously_could_forward);
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if let Some(id) = active_session_id(s)
+        && s.preview.is_target(ViewKind::WebPreview, &id)
+        && is_showing_for_active_session(s)
+        && conflict_for_active(s).is_none()
+        && let Some(entry) = s.preview.sessions.get(&id)
+        && let Some(mut target) = s.preview.platform.poll_comment(&entry.resolved_url, tx)
+    {
+        let valid = !entry.restricted
+            || entry.proxy_token.as_ref().is_some_and(|token| {
+                let prefix = format!("/previews/{token}");
+                if let Some(path) = target
+                    .path
+                    .strip_prefix(&prefix)
+                    .filter(|path| path.starts_with('/'))
+                {
+                    target.path = path.to_owned();
+                    true
+                } else {
+                    false
+                }
+            });
+        if valid {
+            changed |= comment::select(s, &id, target, tx);
+        }
+    }
+
     // 3. Always re-sync bounds and occlusion so modals/menus hide the child view immediately.
     sync(s);
     // Keep GLib/WebKitGTK responsive while a Linux child WebView is active inside winit's loop.
     #[cfg(target_os = "linux")]
     if s.preview.is_native_active() {
         tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    #[cfg(target_os = "macos")]
+    if s.preview.is_native_active() && has_active_preview(s) {
+        tx.wake_after(std::time::Duration::from_millis(250));
     }
     changed
 }

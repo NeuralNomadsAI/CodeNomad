@@ -10,6 +10,16 @@ import { mkdir, writeFile } from "node:fs/promises"
 let fixture, target
 const sockets = new Set()
 const observed = []
+export function comparable(result) {
+  // Both runtimes expose the location bridge; Rune's iframe adds document and history identities.
+  const content = ({ body, ...response }) => ({
+    ...response,
+    body: typeof body === "string"
+      ? body.replace(/<script>(?:(?!<\/script>)[\s\S])*?codenomad-preview-location(?:(?!<\/script>)[\s\S])*?<\/script>\r?\n?/, "<preview-bridge>")
+      : body,
+  })
+  return { ...result, html: content(result.html), host: content(result.host) }
+}
 export async function ui(root) {
   const dir = path.join(root, "preview-ui")
   await mkdir(dir)

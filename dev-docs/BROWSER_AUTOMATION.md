@@ -277,6 +277,14 @@ Tauri uses a child webview owned by the local application window: WebView2 on Wi
 
 Native views follow the preview bounds and hide beneath local menus, lists and dialogs. Reshow applies the latest bounds before revealing the retained document. Windows/GTK HTML fullscreen fills its owning window, preserves normal guest bounds and the previous window mode, and restores both on exit/hide/close; WKWebView uses native fullscreen. WebKit Back/Forward uses each view's native back-forward list, with registration-owned entry identities and a 32-entry journal; restored sessions load the selected saved URL on explicit opening. WebKit presets apply fitted native CSS viewports and per-view mobile identity, with density/input differences specified in `BROWSER_DEVICE_EMULATION.md`. Element comments are unavailable in native previews.
 
+Rune's session Web Preview accepts messages from the exact active guest's
+window proxy, opaque origin and issued proxy path. Its trusted wrapper restricts
+guest navigation to that content source with `frame-src`. Address and history
+retain logical site URLs. The native Rune child reports navigation through its
+view callbacks and reads element selections with a fixed main-frame program in
+an isolated world while Comment mode is active. Confirmation inserts the
+comment into the current conversation's draft.
+
 Local Tauri primary renderers receive `__CODENOMAD_BROWSER_CAPABILITIES__` during initialization, with independent `embedding`, `history`, `emulation` and `automation` flags. WebKit publishes all four true and `reason: "webkit"` for its native profile hints; unsupported targets publish `reason: "unsupported-platform"`. UI host selection consumes this contract; registration/history readiness stays independent of device emulation. UI registrations request hidden construction and recheck `localOverlayOpen()`, clipped bounds and display scale before the first reveal, including asynchronous construction beneath a dialog. WebKit registration/update/profile commands await native scale and configuration off the UI thread.
 
 Agent browser automation (`tools.browser.*`, including open, probe, history/reload and page actions) routes through the authenticated backend and guarded native-parent channel on Electron and Tauri Windows/macOS/Linux. Plain-browser and remote-view clients use the sandboxed iframe proxy.

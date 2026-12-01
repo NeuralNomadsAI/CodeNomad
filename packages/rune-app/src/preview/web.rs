@@ -1,6 +1,12 @@
 //! Web (`wasm32`) sandboxed `<iframe>` overlay synchronized to Rune's measured preview bounds.
-use super::viewport_picker::{Frame, Preset};
+mod bridge;
+
+use super::{
+    bridge::Message,
+    viewport_picker::{Frame, Preset},
+};
 use crate::backend::Backend;
+use bridge::FrameBridge;
 use rune::WindowHandle;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlIFrameElement;
@@ -46,6 +52,8 @@ pub(super) struct PlatformHost {
     last_frame: Option<Frame>,
     last_visible: bool,
     unavailable_key: Option<&'static str>,
+    bridge: Option<FrameBridge>,
+    wake: Option<codenomad_client::Wake>,
 }
 
 impl PlatformHost {
@@ -69,7 +77,7 @@ impl PlatformHost {
         url: &str,
         _restricted: bool,
         _sidecar_auth: Option<(&Backend, &str)>,
-        _wake: codenomad_client::Wake,
+        wake: codenomad_client::Wake,
     ) {
         if self.active_key.as_ref() == Some(&key) && self.iframe.is_some() {
             return;
@@ -91,35 +99,54 @@ impl PlatformHost {
             self.unavailable_key = Some("rune.open_error");
             return;
         };
-        let sandbox = match key.0 {
-            ViewKind::WebPreview => WEB_PREVIEW_SANDBOX,
-            ViewKind::SideCar => SIDECAR_SANDBOX,
-        };
-        let _ = iframe.set_attribute("sandbox", sandbox);
         let _ = iframe.set_attribute("allow", "microphone 'none'; camera 'none'");
         let _ = iframe.set_attribute("referrerpolicy", "same-origin");
         let _ = iframe.set_attribute("data-codenomad-preview", "1");
+        if key.0 == ViewKind::WebPreview {
+            iframe.set_title(crate::strings::t("sessionPreview.title"));
+        } else {
+            let _ = iframe.set_attribute("sandbox", SIDECAR_SANDBOX);
+            iframe.set_src(url);
+        }
         let style = iframe.style();
         let _ = style.set_property("position", "fixed");
         let _ = style.set_property("border", "0");
         let _ = style.set_property("display", "none");
         let _ = style.set_property("z-index", "10");
         let _ = style.set_property("background", "transparent");
-        iframe.set_src(url);
         if body.append_child(&iframe).is_err() {
             self.unavailable_key = Some("rune.open_error");
             return;
         }
+        if key.0 == ViewKind::WebPreview {
+            self.bridge = bridge::fenced_guest(&iframe, url)
+                .and_then(|guest| FrameBridge::attach(&guest, url, wake.clone()));
+            if self.bridge.is_none() {
+                iframe.remove();
+                self.unavailable_key = Some("rune.open_error");
+                return;
+            }
+        }
         self.active_key = Some(key);
         self.iframe = Some(iframe);
         self.current_src = url.to_owned();
+        self.wake = Some(wake);
         self.last_frame = None;
         self.last_visible = false;
         self.unavailable_key = None;
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<(), &'static str> {
-        if let Some(iframe) = &self.iframe {
+        if let (Some((ViewKind::WebPreview, id)), Some(wake)) = (&self.active_key, &self.wake) {
+            // A new WindowProxy fences messages posted by the document being replaced.
+            let key = (ViewKind::WebPreview, id.clone());
+            let wake = wake.clone();
+            self.close();
+            self.ensure(None, key, url, true, None, wake);
+            if let Some(key) = self.unavailable_key {
+                return Err(key);
+            }
+        } else if let Some(iframe) = &self.iframe {
             iframe.set_src(url);
             self.current_src = url.to_owned();
         }
@@ -130,10 +157,34 @@ impl PlatformHost {
     pub(super) fn go_forward(&mut self) {}
 
     pub(super) fn reload(&mut self) {
-        if let Some(iframe) = &self.iframe {
-            let src = self.current_src.clone();
-            iframe.set_src(&src);
+        let src = self.current_src.clone();
+        let _ = self.navigate(&src);
+    }
+
+    pub(super) fn set_comment_mode(&mut self, enabled: bool) {
+        if let Some(bridge) = &self.bridge {
+            bridge.set_comment_mode(enabled);
         }
+    }
+
+    pub(super) fn poll_bridge(&mut self) -> Vec<Message> {
+        self.bridge
+            .as_ref()
+            .map_or_else(Vec::new, FrameBridge::drain)
+    }
+
+    pub(super) fn document(&self) -> Option<String> {
+        self.bridge.as_ref().and_then(FrameBridge::document)
+    }
+
+    pub(super) fn step(&self, entry: &str, forward: bool) -> bool {
+        self.bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.step(entry, forward))
+    }
+
+    pub(super) fn record_location(&mut self, resolved: &str) {
+        self.current_src = resolved.to_owned();
     }
 
     pub(super) fn sync_geometry(
@@ -196,6 +247,8 @@ impl PlatformHost {
     }
 
     pub(super) fn close(&mut self) {
+        self.bridge = None;
+        self.wake = None;
         if let Some(iframe) = self.iframe.take() {
             iframe.remove();
         }

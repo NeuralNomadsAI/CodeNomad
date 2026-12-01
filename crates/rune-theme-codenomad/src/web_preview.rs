@@ -2,7 +2,7 @@
 use crate::{
     Space, TextRole, field_kit,
     layout::{self, Layout},
-    shell::icons::{BACK, FORWARD, GLOBE},
+    shell::icons::{BACK, FORWARD, GLOBE, PENCIL},
     tokens,
     workspace_tree::icons::REFRESH_CW,
 };
@@ -131,7 +131,7 @@ pub fn toolbar<S: 'static>(
     on_refresh: impl Fn(&mut S, &mut Tx) + 'static,
     on_edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
     on_submit: impl Fn(&mut S, &mut Tx) + 'static,
-    extra_control: Option<El>,
+    extra_controls: impl IntoIterator<Item = El>,
     close_button: El,
 ) -> El {
     let dark = layout::dark();
@@ -216,7 +216,7 @@ pub fn toolbar<S: 'static>(
                     .flex_wrap()
                     .separate(Space::Xs)
                     .children(navigation)
-                    .children(extra_control),
+                    .children(extra_controls),
             )
             .child(close_button);
         toolbar_surface(col().separate(Space::Xs), title)
@@ -234,7 +234,7 @@ pub fn toolbar<S: 'static>(
             .children(navigation)
             .child(address_row)
             .child(go)
-            .children(extra_control)
+            .children(extra_controls)
             .child(close_button)
     }
 }
@@ -247,6 +247,21 @@ pub fn external_button<S: 'static>(label: &str, press: impl Fn(&mut S, &mut Tx) 
         false,
         press,
     )
+}
+
+pub fn comment_button<S: 'static>(
+    label: &str,
+    enabled: bool,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let button = toolbar_icon_button("web-preview-comment", &PENCIL, label, disabled, press)
+        .checked(enabled);
+    if enabled {
+        button.fill(tokens(layout::dark()).color("icon-toggle-active-bg"))
+    } else {
+        button
+    }
 }
 
 fn toolbar_row(title: &str) -> El {
@@ -279,7 +294,7 @@ fn toolbar_height() -> f32 {
 }
 
 pub fn compact_toolbar(width: f32) -> bool {
-    width < 320.0
+    width < 440.0
 }
 
 pub fn minimum_session_height(compact: bool) -> f32 {
@@ -308,7 +323,6 @@ pub fn in_session(view: El, session: crate::interruption::SessionLayout, compact
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 #[allow(clippy::too_many_arguments)]
 pub fn viewport_picker<S: 'static>(
     label: &str,

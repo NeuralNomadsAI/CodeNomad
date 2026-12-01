@@ -501,10 +501,19 @@ fn reader_content(s: &State) -> El {
                                     dark,
                                     text,
                                     t("markdown.mermaid.diagram"),
+                                    t("rune.details"),
+                                    ui.presentation.details.clone(),
                                     document_link(s),
                                     move |index, _| !unwrapped.contains(&index),
-                                    move |code| {
-                                        code_controls(dark, &input_scope, scope, revision, code)
+                                    move |section, code| {
+                                        code_controls(
+                                            dark,
+                                            &input_scope,
+                                            scope,
+                                            revision,
+                                            section,
+                                            code,
+                                        )
                                     },
                                     move |source| pictures.get(source).cloned(),
                                 ))
@@ -712,9 +721,15 @@ fn code_controls(
     input_scope: &std::rc::Rc<()>,
     scope: u64,
     revision: u64,
+    section: usize,
     code: &theme::CodeFrame<'_>,
 ) -> El {
     let index = code.index;
+    let node_key = if section == 0 {
+        index.to_string()
+    } else {
+        format!("{section}-{index}")
+    };
     let wrap = theme::wrap_button(
         dark,
         t(if code.wrapped {
@@ -726,13 +741,13 @@ fn code_controls(
         screen::action_tx(input_scope, move |s, _| {
             if let Some(ui) = current_markdown(s, scope, revision) {
                 let overrides = &mut ui.presentation.unwrapped_blocks;
-                if !overrides.remove(&index) {
-                    overrides.insert(index);
+                if !overrides.remove(&(section, index)) {
+                    overrides.insert((section, index));
                 }
             }
         }),
     )
-    .key(format!("file-code-wrap-{index}"));
+    .key(format!("file-code-wrap-{node_key}"));
     let text = code.source.to_owned();
     let copy = theme::code_copy(
         dark,
@@ -744,7 +759,7 @@ fn code_controls(
             }
         }),
     )
-    .key(format!("file-code-copy-{index}"));
+    .key(format!("file-code-copy-{node_key}"));
     theme::code_header(dark, code.language.unwrap_or_default(), wrap, copy)
 }
 fn current_markdown(s: &mut State, scope: u64, revision: u64) -> Option<&mut super::Ui> {

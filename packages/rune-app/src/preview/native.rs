@@ -1,30 +1,27 @@
 //! Desktop native child-webview adapter attached to Rune's window handle
 //! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
+use super::{
+    bridge::{self, Element},
+    viewport_picker::Preset,
+};
 use crate::backend::Backend;
 use codenomad_desktop_webview::{
     Bounds, CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind,
     WebViewError, WebViewEvent,
 };
 use rune::WindowHandle;
+use std::{cell::RefCell, rc::Rc};
 
+#[derive(Default)]
 pub(super) struct PlatformHost {
     active_key: Option<(ViewKind, String)>,
     active_restricted: bool,
     failed_key: Option<(ViewKind, String)>,
     view: Option<EmbeddedWebView>,
     unavailable_key: Option<&'static str>,
-}
-
-impl Default for PlatformHost {
-    fn default() -> Self {
-        Self {
-            active_key: None,
-            active_restricted: false,
-            failed_key: None,
-            view: None,
-            unavailable_key: None,
-        }
-    }
+    profile: Option<(Preset, f64)>,
+    comment_mode: bool,
+    comment_read: Option<Rc<RefCell<Option<String>>>>,
 }
 
 fn error_to_i18n_key(err: WebViewError) -> &'static str {
@@ -232,6 +229,7 @@ impl PlatformHost {
         window: Option<&WindowHandle>,
         logical_rect: Option<[f32; 4]>,
         visible: bool,
+        preset: Preset,
     ) {
         let Some(view) = &mut self.view else {
             return;
@@ -243,10 +241,15 @@ impl PlatformHost {
         let scale = window
             .map(rune_theme_codenomad::web_preview::display_scale)
             .unwrap_or(1.0);
-        if let Some(rect) = logical_rect
-            && let Some(bounds) = Bounds::from_logical(rect, scale)
+        if let Some((bounds, zoom)) = logical_rect
+            .and_then(|rect| Bounds::from_logical(rect, scale))
+            .and_then(|bounds| fit_native_viewport(bounds, scale, preset))
         {
             let _ = view.set_bounds(bounds, scale);
+            let profile = (preset, zoom);
+            if self.profile != Some(profile) && view.set_preview_profile(preset.mobile(), zoom) {
+                self.profile = Some(profile);
+            }
             view.set_visible(true);
         } else {
             view.set_visible(false);
@@ -259,20 +262,28 @@ impl PlatformHost {
         };
         let events = view.poll_events();
         for event in &events {
-            if let WebViewEvent::InitFailed(err) = event {
-                self.unavailable_key = Some(error_to_i18n_key(*err));
+            match event {
+                WebViewEvent::InitFailed(err) => {
+                    self.unavailable_key = Some(error_to_i18n_key(*err))
+                }
+                WebViewEvent::NavigationStarting(_) => self.comment_read = None,
+                _ => {}
             }
         }
         events
     }
 
     pub(super) fn hide(&mut self) {
+        self.set_comment_mode(false);
         if let Some(view) = &mut self.view {
             view.set_visible(false);
         }
     }
 
     pub(super) fn close(&mut self) {
+        self.comment_mode = false;
+        self.comment_read = None;
+        self.profile = None;
         if let Some(mut view) = self.view.take() {
             view.close();
         }
@@ -281,6 +292,123 @@ impl PlatformHost {
         self.failed_key = None;
         self.unavailable_key = None;
     }
+
+    pub(super) fn set_comment_mode(&mut self, enabled: bool) {
+        if std::mem::replace(&mut self.comment_mode, enabled) && !enabled {
+            self.comment_read = None;
+            if let Some(view) = &self.view {
+                view.stop_preview_comment();
+            }
+        }
+    }
+
+    pub(super) fn poll_comment(&mut self, current: &str, tx: &mut rune::Tx) -> Option<Element> {
+        if !self.comment_mode {
+            return None;
+        }
+        let view = self.view.as_ref()?;
+        tx.wake_after(std::time::Duration::from_millis(100));
+        if let Some(read) = &self.comment_read {
+            let result = read.borrow_mut().take()?;
+            self.comment_read = None;
+            if let Some(target) = parse_selection(current, &result) {
+                return Some(target);
+            }
+        }
+        let read = Rc::new(RefCell::new(None));
+        let owned = read.clone();
+        if view.read_preview_comment(move |result| *owned.borrow_mut() = Some(result)) {
+            self.comment_read = Some(read);
+        }
+        None
+    }
+}
+
+fn fit_native_viewport(canvas: Bounds, dpi: f64, preset: Preset) -> Option<(Bounds, f64)> {
+    let Some([target_w, target_h]) = preset.dimensions() else {
+        return Some((canvas, 1.0));
+    };
+    // GTK rounds its allocation to integer DIPs; WebView2 and AppKit accept physical bounds.
+    let unit = if cfg!(target_os = "linux") { dpi } else { 1.0 };
+    let pixels = |n: u32| (f64::from(n) * unit).round() as u32;
+    let available = [canvas.width, canvas.height].map(|v| (f64::from(v) / unit).floor());
+    let max_w = available[0]
+        .min((available[1] * target_w / target_h).ceil() + 1.0)
+        .min((target_w * dpi / unit).ceil()) as u32;
+    for w in (1..=max_w).rev() {
+        let ideal_h = f64::from(w) * target_h / target_w;
+        for h in [ideal_h.floor() as u32, ideal_h.ceil() as u32] {
+            if h == 0 || f64::from(h) > available[1] {
+                continue;
+            }
+            let [width, height] = [pixels(w), pixels(h)];
+            let [view_w, view_h] = if cfg!(target_os = "linux") {
+                [f64::from(w), f64::from(h)]
+            } else {
+                [width, height].map(|v| f64::from(v) / dpi)
+            };
+            let lower = (view_w / (target_w + 1.0)).max(view_h / (target_h + 1.0));
+            let upper = (view_w / target_w).min(view_h / target_h).min(1.0);
+            if lower < upper {
+                let zoom = if view_w == target_w && view_h == target_h {
+                    1.0
+                } else {
+                    (lower + upper) / 2.0
+                };
+                let x = canvas.x.checked_add(((canvas.width - width) / 2) as i32)?;
+                return Some((
+                    Bounds {
+                        x,
+                        y: canvas.y,
+                        width,
+                        height,
+                    },
+                    zoom,
+                ));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn native_fixed_viewport_preserves_the_css_breakpoint_at_fractional_zoom() {
+    let canvas = Bounds {
+        x: 0,
+        y: 0,
+        width: 1000,
+        height: 499,
+    };
+    for dpi in [1.0, 1.25, 2.0] {
+        let (fitted, zoom) = fit_native_viewport(canvas, dpi, Preset::Desktop).unwrap();
+        let css = [fitted.width, fitted.height].map(|physical| {
+            let logical = f64::from(physical) / dpi;
+            let logical = if cfg!(target_os = "linux") {
+                logical.round()
+            } else {
+                logical
+            };
+            (logical / zoom).floor()
+        });
+        assert_eq!(css, [1440.0, 900.0]);
+        assert!(fitted.width <= canvas.width && fitted.height <= canvas.height);
+    }
+}
+
+fn parse_selection(current: &str, result: &str) -> Option<Element> {
+    if result.len() > 8192 {
+        return None;
+    }
+    let data: serde_json::Value = serde_json::from_str(result).ok()?;
+    let location = url::Url::parse(data.get("url")?.as_str()?).ok()?;
+    let current = url::Url::parse(current).ok()?;
+    if location != current {
+        return None;
+    }
+    let mut target = bridge::element(&data)?;
+    target.path = location[url::Position::BeforePath..].to_owned();
+    Some(target)
 }
 
 pub(super) fn event_init_error_key(err: WebViewError) -> &'static str {
