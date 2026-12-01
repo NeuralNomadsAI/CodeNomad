@@ -1,0 +1,24 @@
+name: Rune Stable Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_android:
+        description: "Build and upload the Android arm64 APK"
+        default: true
+        type: boolean
+  # A push trigger can target a stable Rune branch or tags matching rune-v*.
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/reusable-rune-release.yml
+    with:
+      channel: stable
+      windows_signing_policy: ${{ vars.SIGNPATH_RELEASE_SIGNING == 'true' && 'release-signing' || '' }}
+      include_android: ${{ github.event_name != 'workflow_dispatch' || inputs.include_android }}
+    secrets: inherit

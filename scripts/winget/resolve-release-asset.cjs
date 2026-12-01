@@ -60,7 +60,7 @@ function normalizeVersionFromTag(tag) {
   if (!tag) {
     throw new Error("A release tag is required to derive the package version")
   }
-  return tag.startsWith("v") ? tag.slice(1) : tag
+  return tag.replace(/^(?:rune-)?v/, "")
 }
 
 function buildMatcher({ version, assetNameTemplate, assetRegex }) {
@@ -82,6 +82,14 @@ function buildMatcher({ version, assetNameTemplate, assetRegex }) {
     description: expectedName,
     regex: new RegExp(`^${escapeRegex(expectedName)}$`),
   }
+}
+
+function classifyRuneInstaller(tag, name, version) {
+  const isRune = /^CodeNomad-Rune-/i.test(name)
+  if ((isRune || /^rune-v/i.test(tag)) && name !== `CodeNomad-Rune-windows-x64-${version}-setup.exe`) {
+    throw new Error("Rune release requires its exact Windows installer name")
+  }
+  return isRune
 }
 
 async function githubJson(url, token) {
@@ -172,12 +180,14 @@ async function main() {
     throw new Error(`Timed out after ${timeoutSeconds}s waiting for release asset ${matcher.description}`)
   }
 
+  const isRune = classifyRuneInstaller(tag, asset.name, version)
   const sha256 = await downloadAndHash(asset.browser_download_url)
   const result = {
     asset_name: asset.name,
     asset_regex: matcher.regex.source,
     asset_sha256: sha256,
     asset_url: asset.browser_download_url,
+    is_rune: isRune,
     release_url: release.html_url,
     tag_name: release.tag_name,
     version,
@@ -195,7 +205,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error))
-  process.exitCode = 1
-})
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  })
+}
+
+module.exports = { buildMatcher, normalizeVersionFromTag, classifyRuneInstaller }
