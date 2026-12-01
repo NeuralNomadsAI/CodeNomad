@@ -24,7 +24,8 @@ export function shell(messages, direction) {
 <html lang="fr" dir="${escapeHtml(direction)}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark"><title>${escapeHtml(messages.title)}</title>
-<link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./shell.css"></head>
+<link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./shell.css">
+<link rel="preload" href="./app_bg.wasm" as="fetch" type="application/wasm" crossorigin="anonymous"></head>
 <body><div id="rune-boot" role="status" aria-live="polite" data-state="loading" data-failure="${escapeHtml(messages.failed)}">
 <span id="rune-status">${escapeHtml(messages.loading)}</span><button id="rune-retry" hidden>${escapeHtml(messages.retry)}</button></div>
 <script type="module" src="./boot.js"></script></body></html>\n`

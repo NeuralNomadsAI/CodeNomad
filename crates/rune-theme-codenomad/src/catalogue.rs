@@ -20,19 +20,20 @@ pub fn with_locale<T>(locale: &'static str, render: impl FnOnce() -> T) -> T {
 }
 
 fn index(locale: &str) -> usize {
-    let normalized = locale.trim().replace('_', "-").to_ascii_lowercase();
+    let locale = locale.trim();
     SOURCES
         .iter()
-        .position(|(tag, _, _)| tag.to_ascii_lowercase() == normalized)
+        .position(|(tag, _, _)| tag.eq_ignore_ascii_case(locale))
         .or_else(|| {
+            let language = locale.split(['-', '_']).next().unwrap_or_default();
+            let tag = if language.eq_ignore_ascii_case("zh") {
+                "zh-Hans"
+            } else {
+                language
+            };
             SOURCES
                 .iter()
-                .position(|(tag, _, _)| *tag == normalized.split('-').next().unwrap_or_default())
-        })
-        .or_else(|| {
-            (normalized.split('-').next() == Some("zh"))
-                .then(|| SOURCES.iter().position(|(tag, _, _)| *tag == "zh-Hans"))
-                .flatten()
+                .position(|(id, _, _)| id.eq_ignore_ascii_case(tag))
         })
         .unwrap_or_else(|| {
             SOURCES
@@ -162,6 +163,15 @@ mod tests {
         );
         assert!(message("fr", "not-a-real-key").is_none());
     }
+
+    #[test]
+    fn canonical_locale_accepts_platform_tags() {
+        assert_eq!(canonical_locale(" zh_HaNS "), "zh-Hans");
+        assert_eq!(canonical_locale(" HE_il "), "he");
+        assert_eq!(canonical_locale("fr-CA"), "fr");
+        assert_eq!(canonical_locale("xx_YY"), "en");
+    }
+
     #[test]
     fn interpolation_preserves_unrecognized_braces() {
         assert_eq!(

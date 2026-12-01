@@ -65,7 +65,7 @@ debug = "line-tables-only"
 [profile.dist]
 inherits = "release"
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 debug = false
 strip = "symbols"

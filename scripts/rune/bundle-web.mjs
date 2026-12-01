@@ -29,7 +29,8 @@ const versions = lock.split('[[package]]').filter(block => /^\s*name = "wasm-bin
 assert.equal(versions.length, 1, 'Expected one wasm-bindgen version in Cargo.lock')
 const version = versions[0]
 const bindgen = values.bindgen ?? process.env.RUNE_WASM_BINDGEN ?? 'wasm-bindgen'
-const wasmBrotliQuality = values['brotli-only-wasm'] ? 7 : undefined
+// The server decodes this stream on demand for clients that request identity.
+const wasmBrotliQuality = values['brotli-only-wasm'] ? 9 : undefined
 async function run(binary, args) {
   return await new Promise((resolve, reject) => {
     const child = spawn(binary, args, {cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']})
@@ -103,10 +104,12 @@ try {
     const file = path.join(staging, relative)
     const logical = relative.replaceAll(path.sep, '/')
     const packed = values['brotli-only-wasm'] && logical === 'app_bg.wasm'
-    const [raw, gzip, brotli] = await Promise.all([
-      stat(file).then(info => info.size),
+    const raw = (await stat(file)).size
+    const brotliParams = {[constants.BROTLI_PARAM_QUALITY]: packed ? wasmBrotliQuality : 5}
+    if (packed) brotliParams[constants.BROTLI_PARAM_SIZE_HINT] = raw
+    const [gzip, brotli] = await Promise.all([
       compressedSize(file, createGzip({level: 9})),
-      compressBuffer(file, createBrotliCompress({params: {[constants.BROTLI_PARAM_QUALITY]: packed ? wasmBrotliQuality : 5}})),
+      compressBuffer(file, createBrotliCompress({params: brotliParams})),
     ])
     if (brotli.length < raw) {
       await writeFile(`${file}.br`, brotli)

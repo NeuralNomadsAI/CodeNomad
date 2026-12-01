@@ -2,6 +2,7 @@
 # setup on their own dist settings.
 [profile.dist]
 opt-level = "s"
+lto = "fat"
 
 [profile.dist.package]
 # Keep the transcript's shared views, text shaping, layout and syntax at -O3.
