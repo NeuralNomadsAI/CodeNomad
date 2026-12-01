@@ -679,6 +679,44 @@ test("two scoped declarations keep one integration row and exact scoped removal"
   } finally { await page.close() }
 })
 
+test("a disabled catalogue integration keeps the package removal on its single switch row", async () => {
+  const { page, calls, count } = await open(routes => {
+    routes.model.integrations[0] = integrationView("blender", {
+      state: "inactive", status: undefined, version: undefined, plugin: { declared: true },
+      configuredRules: [{ scope: "global", entryIndex: 4, expectedRevision: "a".repeat(64) }],
+    })
+  })
+  try {
+    const snapshot = await fx(page, "base")
+    const pluginId = "neuralnomads.blender"
+    const source = snapshot.configured.sources.find((item: any) => item.pluginId === pluginId)
+    delete source.pluginId
+    snapshot.runtime = snapshot.runtime.filter((item: any) => item.id !== pluginId)
+    const control = snapshot.controls.find((item: any) => item.id === pluginId)
+    delete control.runtime
+    control.global = control.effective = "disabled"
+    snapshot.configured.rules.push({ selector: pluginId, enabled: false, scope: "global", path: source.path, entryIndex: 4, order: 0 })
+    await fx(page, "plugins", snapshot)
+
+    await waitLine(page, "inactive", "Not loaded")
+    assert.equal(await page.locator('.plugin-control-name').getByText("OpenCode for Blender", { exact: true }).count(), 1)
+    const toggle = row(page).getByRole("checkbox", { name: /Global/ })
+    assert.equal(await toggle.isChecked(), false)
+    await openMenu(page)
+    await page.getByRole("menuitem", { name: "Remove from Global", exact: true }).click()
+    const consent = confirmation(page, /Remove from Global.*OpenCode for Blender/)
+    const remove = consent.getByRole("button", { name: "Remove from Global", exact: true })
+    await remove.waitFor()
+    await page.waitForTimeout(650)
+    await remove.click()
+    await waitFor(() => count("remove") === 1, "one package removal")
+    assert.deepEqual(calls.find(call => call.action === "remove")!.body, {
+      location: { directory: "/repo" }, scope: source.scope, target: source.target, entryIndex: source.entryIndex,
+      expectedRevision: "a".repeat(64),
+    })
+  } finally { await page.close() }
+})
+
 test("the row renders in French and right-to-left Hebrew with translated labels", async () => {
   for (const locale of ["fr", "he"] as const) {
     const { page, errors } = await open(routes => { routes.model.bindings["first:blender"] = { state: "attached", label: "western_ia.blend" } }, { locale })
