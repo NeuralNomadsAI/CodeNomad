@@ -358,7 +358,9 @@ impl Host {
     pub(crate) fn attach(&mut self, backend: Option<&Backend>) {
         let backend = backend.filter(|backend| !backend.workspace.is_empty());
         let same = match (&self.backend, backend) {
-            (Some(held), Some(next)) => scope(held) == scope(next),
+            (Some(held), Some(next)) => {
+                scope(held) == scope(next) && held.client.same_connection(&next.client)
+            }
             (None, None) => true,
             _ => false,
         };
@@ -392,9 +394,6 @@ impl Host {
     pub(crate) fn bind(&mut self, backend: Option<&Backend>, _wake: &codenomad_client::Wake) {
         self.attach(backend);
         self.failed_loads.clear();
-        if self.packages.is_empty() {
-            self.listed = false;
-        }
     }
 
     fn list(&mut self, wake: &codenomad_client::Wake) {

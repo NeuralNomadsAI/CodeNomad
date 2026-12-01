@@ -616,7 +616,6 @@ fn drain_chat(
                 } = &event
                 {
                     s.session_snapshots.remove_session(workspace_id, session_id);
-                    s.cached_context_avail = None;
                     s.loading_from_connected_workspace = false;
                     s.composer.clear_optimistic(None);
                     s.status_permissions.online(false);
@@ -889,10 +888,19 @@ fn drain_chat(
                     Phase::Ready
                 };
                 s.loading_from_connected_workspace = false;
-                if crate::shell::context_avail_tokens(s).is_some() {
-                    s.cached_context_avail = None;
-                }
                 s.stream_offline = false;
+                if visible {
+                    if let Some((_, old)) = s
+                        .reader
+                        .as_mut()
+                        .and_then(|reader| reader.snapshot_scope.as_deref_mut())
+                        && old.placement_current()
+                        && let Some(backend) = s.transcript_display.messages.backend()
+                    {
+                        *old = backend.history_fence();
+                    }
+                    super::session_cache::remember(s);
+                }
             }
             Event::Older(page) => chat::reader::install_page(s, page, None),
             Event::PageOffered {
@@ -955,6 +963,7 @@ fn drain_chat(
                 s.history_error = true;
             }
             Event::RevertChanged => {
+                super::session_cache::invalidate_current(s);
                 if let Some(reader) = &mut s.reader
                     && (reader.resuming_oldest() || reader.resuming_latest())
                 {
@@ -987,15 +996,14 @@ fn drain_chat(
                 if matches!(event, Event::SessionDeleted) {
                     session_deleted = true;
                 }
+                super::session_cache::invalidate_current(s);
                 if let Some((_, ws, ses)) = s
                     .transcript_display
                     .scope()
                     .map(|(b, w, s)| (b.to_owned(), w.to_owned(), s.to_owned()))
                 {
-                    s.session_snapshots.remove_session(&ws, &ses);
                     s.saved_form_drafts.remove_session(&ws, &ses);
                 }
-                s.cached_context_avail = None;
                 s.loading_from_connected_workspace = false;
                 s.transcript_display.messages.invalidate_boundary();
                 chat::reader::cancel_page(s);
@@ -1058,9 +1066,6 @@ fn drain_chat(
                 composer::reconcile(s);
                 s.phase = Phase::Ready;
                 s.loading_from_connected_workspace = false;
-                if crate::shell::context_avail_tokens(s).is_some() {
-                    s.cached_context_avail = None;
-                }
                 s.stream_offline = false;
             }
             Event::Message(m) => {
@@ -1405,7 +1410,12 @@ fn drain_chat(
                     .reading_mut()
                     .note_content_layout_change();
             }
-            Event::Done => s.phase = Phase::Ready,
+            Event::Done => {
+                s.phase = Phase::Ready;
+                if visible {
+                    super::session_cache::remember(s);
+                }
+            }
             Event::Failed if content => {
                 let mut show_outline = false;
                 if let Some(reader) = &mut s.reader {
@@ -1449,7 +1459,6 @@ fn drain_chat(
                     s.conversation_stream_connected = false;
                     s.session_snapshots.clear();
                     s.saved_form_drafts.clear();
-                    s.cached_context_avail = None;
                 }
                 s.transcript_display.receipts.clear();
                 s.transcript_display.children.clear();
@@ -1559,8 +1568,9 @@ fn drain_chat(
     {
         // The broker and point read agree on placement. The live reader still owns activity,
         // attachments and settlement until its fenced sync completes.
-        s.can_older = page.older.is_some();
-        s.messages = page.rows;
+        let (rows, can_older) = initial_viewport(s, page.rows, page.older.is_some());
+        s.can_older = can_older;
+        s.messages = rows;
         if s.conversation_stream_connected {
             crate::timeline::first_window_visible(s);
         }
@@ -1605,6 +1615,7 @@ fn install_initial_preview(
     {
         return false;
     }
+    let (rows, can_older) = initial_viewport(s, rows, can_older);
     s.messages = rows;
     s.can_older = can_older;
     s.transcript_display
@@ -1613,6 +1624,23 @@ fn install_initial_preview(
     crate::timeline::first_window_visible(s);
     s.revision += 1;
     true
+}
+
+fn initial_viewport(
+    s: &State,
+    mut rows: Vec<crate::history::Row>,
+    can_older: bool,
+) -> (Vec<crate::history::Row>, bool) {
+    let first_rows = chat::reader::FIRST_DRAW_ROWS;
+    if s.reader
+        .as_ref()
+        .is_some_and(|reader| reader.awaiting_first_draw().is_some())
+        && rows.len() > first_rows
+    {
+        rows = rows.split_off(rows.len() - first_rows);
+        return (rows, true);
+    }
+    (rows, can_older)
 }
 
 fn suspend_preserving_page_retry(s: &mut State) {

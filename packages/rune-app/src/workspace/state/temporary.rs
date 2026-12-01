@@ -29,6 +29,13 @@ pub(crate) struct StashedTemporary {
 }
 
 impl StashedTemporary {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forget_transcript_cache(&mut self) {
+        if let Some(cache) = &mut self.entry.cache {
+            cache.forget_transcript_cache();
+        }
+    }
+
     pub(crate) fn is_temporary(&self) -> bool {
         matches!(&self.entry.saved, Tab::Workspace(w) if w.temporary)
     }

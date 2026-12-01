@@ -98,7 +98,6 @@ struct State {
     messages: Vec<history::Row>,
     session_snapshots: Box<chat::session_cache::Cache>,
     saved_form_drafts: Box<agent::SavedDrafts>,
-    cached_context_avail: Option<u64>,
     loading_from_connected_workspace: bool,
     draft: TextEdit,
     composer: Box<composer::Owner>,
@@ -200,7 +199,6 @@ fn init() -> State {
         messages: vec![],
         session_snapshots: Default::default(),
         saved_form_drafts: Default::default(),
-        cached_context_avail: None,
         loading_from_connected_workspace: false,
         draft: TextEdit::new(""),
         composer: Default::default(),
@@ -331,9 +329,14 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return true;
     }
     chat::reader::expire_sync_undo(s, tx.clock());
+    git::defer_panel_reads(s);
     let gesture = timeline::poll_edge(s, tx);
     let conversation_visible = timeline::conversation_shown(s);
-    let defer_reader_sync = conversation_visible && !s.messages.is_empty();
+    let defer_reader_sync = conversation_visible
+        && (!s.messages.is_empty()
+            || s.reader
+                .as_ref()
+                .is_some_and(|reader| reader.awaiting_first_draw().is_some()));
     let chat = !timeline::input_precedes_admission(s, tx)
         && chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock());
     if std::mem::take(&mut s.composer.announce_send_error) {
@@ -389,6 +392,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         | restored
         | transcript_state::Display::poll(s, chat, now, tx);
     workspace::outlines::poll(s);
+    #[cfg(not(target_arch = "wasm32"))]
+    chat::session_cache::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
     platform::web_form_cap::sync(agent::focused_form_editor_utf16(s));
     changed |= platform::titlebar::poll(s);
@@ -397,6 +402,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= platform::pairing::poll(s, tx);
     }
     changed |= launcher::poll(s, tx);
+    git::defer_panel_reads(s);
     #[cfg(not(target_arch = "wasm32"))]
     {
         changed |= launcher::desktop_updates::poll(s, tx);
@@ -432,13 +438,18 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= settings::poll_stats(s, now, tx);
     }
-    changed |= shell::status_permissions::poll(s, tx);
-    changed |= shell::status_services::poll(s, now, tx);
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        changed |= panel_scripts::poll(s, now, tx);
+    let panel_ready = !shell::panel_reads_deferred(s);
+    if panel_ready || s.status_permissions.settling() {
+        changed |= shell::status_permissions::poll(s, tx);
     }
-    changed |= shell::status_usage::poll(s, now, tx);
+    if panel_ready {
+        changed |= shell::status_services::poll(s, now, tx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            changed |= panel_scripts::poll(s, now, tx);
+        }
+        changed |= shell::status_usage::poll(s, now, tx);
+    }
     changed |= shell::temporary::poll(s, tx);
     changed |= shell::blank_cleanup::poll(s, tx);
     changed |= shell::session_actions::poll(s, tx);
@@ -451,7 +462,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= chat::authentication::poll(s);
     }
-    changed |= files::poll(s, now, tx);
+    if !shell::panel_reads_deferred(s) {
+        changed |= files::poll(s, now, tx);
+    }
     changed |= git::poll(s, now, tx);
     changed |= workspace::poll_file_drafts(s, now, tx);
     changed |= shell::notifications::poll(s, tx);

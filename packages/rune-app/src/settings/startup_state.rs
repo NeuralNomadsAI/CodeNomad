@@ -92,6 +92,10 @@ impl StartupState {
                     cleanup_ok,
                 }),
             ) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !enabled {
+                    crate::chat::session_cache::forget_saved(s, cleanup_ok);
+                }
                 if let Some(ui) = s.workspace.as_mut() {
                     ui.apply_restore_enabled(
                         enabled,
@@ -124,6 +128,8 @@ impl StartupState {
                     .set_result_feedback("settings.appearance.startup.updateError", true);
             }
             (Command::Clear, Ok(CommandOutcome::Cleared(outcome))) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::chat::session_cache::forget_saved(s, outcome.transcripts_ok);
                 if let Some(ui) = s.workspace.as_mut() {
                     ui.apply_startup_cleared(
                         outcome,

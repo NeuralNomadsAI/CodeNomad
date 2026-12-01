@@ -66,6 +66,31 @@ fn optional_outline_bytes_round_trip_without_touching_restored_drafts() {
 }
 
 #[test]
+fn recent_transcript_cache_cannot_reappear_from_a_write_admitted_before_clear() {
+    let root = Root::new();
+    crate::platform::block_on(async {
+        let filename = crate::chat::session_cache::FILE;
+        let store = super::Store::open(root.0.join("rune")).await.unwrap();
+        assert!(
+            store
+                .start_save_startup_cache(filename, 128, || b"settled".to_vec())
+                .await
+                .unwrap()
+        );
+        let late = store.start_save_startup_cache(filename, 128, || b"stale".to_vec());
+        assert!(store.clear_startup_state().await.unwrap().all_ok());
+        assert!(!late.await.unwrap());
+        assert!(
+            store
+                .load_startup_cache(filename, 128)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    });
+}
+
+#[test]
 fn oversized_write_preserves_previous_snapshot() {
     let root = Root::new();
     let store = root.open();

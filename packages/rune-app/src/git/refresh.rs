@@ -130,6 +130,9 @@ impl Ui {
                 self.requests.slot_mut(lane).cancel();
             }
         }
+        if self.panel_reads_deferred {
+            return;
+        }
         if tree_wanted && self.requests.mutation.is_none() {
             self.ensure(
                 Read::Worktrees(self.inventory.is_some()),

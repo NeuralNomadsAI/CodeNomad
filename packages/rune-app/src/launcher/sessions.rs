@@ -20,12 +20,40 @@ pub(super) struct ColdSelection {
     window: Option<WindowPrefetch>,
     fence: codenomad_client::backend::HistoryFence,
     retried: bool,
+    departing: Option<crate::chat::switch_display::Display>,
 }
 
 pub(super) struct ColdHistory {
     stamp: Option<String>,
     window: Option<WindowPrefetch>,
     fence: codenomad_client::backend::HistoryFence,
+    selection: bool,
+    departing: Option<crate::chat::switch_display::Display>,
+}
+
+pub(super) fn placement_fence(
+    backend: &Backend,
+    project: &crate::catalog::Project,
+    session: &str,
+) -> Option<codenomad_client::backend::HistoryFence> {
+    Some(
+        backend
+            .history_selection_candidate(project, session)?
+            .history_fence(),
+    )
+}
+
+pub(crate) type PlacementProof = Option<(codenomad_client::backend::HistoryFence, String)>;
+
+fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
+    let (fence, stamp) = proof?;
+    fence.is_current().then_some(ColdHistory {
+        stamp: Some(stamp),
+        window: None,
+        fence,
+        selection: false,
+        departing: None,
+    })
 }
 
 impl ColdSelection {
@@ -42,6 +70,8 @@ impl ColdSelection {
             stamp: self.stamp.try_recv().ok().filter(|_| reusable),
             window: self.window.filter(|_| reusable),
             fence: self.fence,
+            selection: true,
+            departing: self.departing,
         })
     }
 }
@@ -75,6 +105,7 @@ pub(super) fn retry_cold_selection(
         window: None,
         fence: candidate.history_fence(),
         retried: true,
+        departing: pending.departing,
     });
     l.selection_ticket = ticket;
     l.close_mission_reader_on_bind = close_mission_reader;
@@ -96,6 +127,15 @@ pub(crate) fn pending_selection(s: &State) -> Option<(&str, &str)> {
         && l.pending_connection_generation == l.connection_generation
         && !l.authentication_required)
         .then_some((&selection.id, &selection.title))
+}
+
+pub(crate) fn departing_display(s: &State) -> Option<&crate::chat::switch_display::Display> {
+    s.screen
+        .launcher()?
+        .cold_selection
+        .as_ref()?
+        .departing
+        .as_ref()
 }
 
 fn cursor_hash(cursor: &str) -> u64 {
@@ -521,14 +561,19 @@ pub fn create_blank(s: &mut State) {
             Err(_) if linked => return Ok(Reply::CreateUncertainLinked(directory)),
             Err(error) => return Err(error),
         };
-        match b.bind_created_session(&p, &session.id, &directory).await {
-            Ok((backend, _, slug)) => Ok(Reply::Created(
+        let fence = placement_fence(&b, &p, &session.id);
+        match b
+            .bind_created_history_selection(&p, &session.id, &directory)
+            .await
+        {
+            Ok((backend, _, slug, stamp)) => Ok(Reply::Created(
                 backend,
                 session.title,
                 slug,
                 String::new(),
                 dismiss,
                 Some(ticket),
+                fence.map(|fence| (fence, stamp)),
             )),
             Err(_) => Ok(Reply::CreatedUnbound(session, String::new())),
         }
@@ -568,14 +613,16 @@ pub fn create(s: &mut State, _: &mut Tx) {
             }
             Err(error) => return Err(error),
         };
-        match b.bind_session_placed(&p, &session.id, true).await {
-            Ok((backend, _, slug)) => Ok(Reply::Created(
+        let fence = placement_fence(&b, &p, &session.id);
+        match b.bind_history_selection(&p, &session.id, true).await {
+            Ok((backend, _, slug, stamp)) => Ok(Reply::Created(
                 backend,
                 session.title,
                 slug,
                 title,
                 dismiss,
                 Some(ticket),
+                fence.map(|fence| (fence, stamp)),
             )),
             Err(_) => Ok(Reply::CreatedUnbound(session, title)),
         }
@@ -739,7 +786,6 @@ fn choose_from_inner(
             .flatten()
             .cloned()
         })
-        .filter(|row| s.session_snapshots.get(&b.base, &p.id, &row.id).is_none())
         .and_then(|row| Some((b.history_selection_candidate(&p, &row.id)?, row)));
     for (id, _) in &candidates {
         crate::shell::blank_cleanup::abort_for_session(s, id);
@@ -755,6 +801,9 @@ fn choose_from_inner(
         crate::timeline::suspend_for_selection(s);
     }
     let ticket = ticket.or_else(|| known.as_ref().map(|_| s.notifications.navigation_ticket()));
+    let departing = known
+        .as_ref()
+        .and_then(|_| crate::chat::switch_display::Display::capture(s));
     let Some(l) = s.screen.launcher_mut() else {
         return;
     };
@@ -778,7 +827,7 @@ fn choose_from_inner(
         let fence = candidate.history_fence();
         let (stamp_out, stamp) = bounded(1);
         let wake = l.wake.clone();
-        let window = {
+        let window = candidate.client.supports("history-prefetch").then(|| {
             let fence = fence.prefetched_window_fence();
             let (window_out, reader) = bounded(1);
             let (display_out, display) = bounded(1);
@@ -804,14 +853,15 @@ fn choose_from_inner(
                 reader,
                 fence,
             }
-        };
+        });
         l.cold_selection = Some(ColdSelection {
             id: row.id,
             title: row.title,
             stamp,
-            window: Some(window),
+            window,
             fence,
             retried: false,
+            departing,
         });
         (l.wake)();
         stamp_out
@@ -820,7 +870,7 @@ fn choose_from_inner(
         let mut missing = Vec::new();
         for (id, step) in candidates {
             let started = Instant::now();
-            match b.bind_history_selection(&p, &id).await {
+            match b.bind_history_selection(&p, &id, false).await {
                 Ok((bound, session, slug, proof)) => {
                     if let Some(stamp) = &stamp {
                         let _ = stamp.try_send(proof);
@@ -851,6 +901,7 @@ fn choose_from_inner(
         .launcher()
         .is_some_and(|l| l.cold_selection.is_some())
     {
+        crate::git::defer_panel_reads(s);
         s.renew_scope();
     }
 }
@@ -922,7 +973,6 @@ fn clear_conversation_only(s: &mut State) {
     s.status_usage.invalidate();
     s.history_detached = false;
     s.stream_offline = false;
-    s.cached_context_avail = None;
     s.loading_from_connected_workspace = false;
     s.messages.clear();
     s.chat_title.clear();
@@ -1035,8 +1085,46 @@ pub(super) fn bind_selected(
     bind_at(s, b, title, visit, slug, None, false, cold, tx);
 }
 
-pub(super) fn bind_created(s: &mut State, b: Backend, title: String, slug: &str, tx: &mut Tx) {
-    bind_at(s, b, title, None, slug, None, true, None, tx);
+pub(super) fn bind_created(
+    s: &mut State,
+    b: Backend,
+    title: String,
+    slug: &str,
+    proof: PlacementProof,
+    tx: &mut Tx,
+) {
+    bind_at(
+        s,
+        b,
+        title,
+        None,
+        slug,
+        None,
+        true,
+        cold_from_proof(proof),
+        tx,
+    );
+}
+
+pub(crate) fn bind_restored(
+    s: &mut State,
+    b: Backend,
+    title: String,
+    slug: &str,
+    proof: PlacementProof,
+    tx: &mut Tx,
+) {
+    bind_at(
+        s,
+        b,
+        title,
+        None,
+        slug,
+        None,
+        false,
+        cold_from_proof(proof),
+        tx,
+    );
 }
 
 pub(crate) fn bind_search(
@@ -1059,7 +1147,7 @@ fn bind_at(
     slug: &str,
     anchor: Option<String>,
     adopt_recovered: bool,
-    cold: Option<ColdHistory>,
+    mut cold: Option<ColdHistory>,
     tx: &mut Tx,
 ) {
     let same_session =
@@ -1084,31 +1172,6 @@ fn bind_at(
             .messages
             .backend()
             .is_some_and(|old| old.same_checkout(&b));
-    if !same_session
-        && !s.screen.is_launcher()
-        && !s.messages.is_empty()
-        && matches!(s.phase, Phase::Ready | Phase::Streaming)
-        && !s.history_error
-        && !s.history_detached
-        && !s
-            .reader
-            .as_ref()
-            .is_some_and(crate::chat::reader::Reader::provisional)
-        && let Some((out_base, out_ws, out_ses)) = s
-            .transcript_display
-            .scope()
-            .map(|(base, ws, ses)| (base.to_owned(), ws.to_owned(), ses.to_owned()))
-    {
-        let rows: Vec<_> = s
-            .messages
-            .iter()
-            .filter(|row| !s.composer.is_optimistic(&row.id))
-            .cloned()
-            .collect();
-        let avail = crate::shell::context_avail_tokens(s).or(s.cached_context_avail);
-        s.session_snapshots
-            .save(&out_base, &out_ws, &out_ses, &rows, s.can_older, avail);
-    }
     let should_adopt = adopt_recovered
         || s.screen
             .launcher_mut()
@@ -1145,6 +1208,9 @@ fn bind_at(
         s.saved_form_drafts.save(out_base, out_ws, out_ses, agent);
     }
     let picker = same_checkout.then(|| std::mem::take(&mut s.composer.picker));
+    if !same_session {
+        crate::chat::session_cache::remember(s);
+    }
     let draft = crate::workspace::bound_with_adopt(s, &b, should_adopt);
     if let Some(picker) = picker {
         s.composer.picker.reuse_checkout(picker, &b);
@@ -1175,18 +1241,8 @@ fn bind_at(
             s.agent = None;
         }
         s.attachments = Default::default();
-        if !changed_placement
-            && anchor.is_none()
-            && let Some(snapshot) = s.session_snapshots.get(&b.base, &b.workspace, &b.session)
-        {
-            s.messages = snapshot.messages;
-            s.can_older = snapshot.can_older;
-            s.cached_context_avail = snapshot.avail_tokens;
-        } else {
-            s.messages.clear();
-            s.can_older = false;
-            s.cached_context_avail = None;
-        }
+        s.messages.clear();
+        s.can_older = false;
     } else if let Some(agent) = &mut s.agent {
         if !agent.uses_connection(&b) {
             agent.reauthenticate(crate::agent::start(b.clone(), s.wake.clone()));
@@ -1224,7 +1280,10 @@ fn bind_at(
     s.history_error = false;
     s.history_detached = false;
     s.revision += 1;
-    let fence = cold.as_ref().map(|cold| cold.fence.clone());
+    let fence = cold
+        .as_ref()
+        .filter(|cold| cold.selection)
+        .map(|cold| cold.fence.clone());
     let initial_window = cold.as_ref().and_then(|cold| {
         let window = cold.window.as_ref()?;
         Some(codenomad_client::recovery::InitialWindow {
@@ -1233,7 +1292,39 @@ fn bind_at(
             fence: window.fence.clone(),
         })
     });
+    let cache_scope = cold.as_ref().and_then(|cold| {
+        let project = s.screen.launcher()?.project.as_ref()?;
+        crate::chat::session_cache::Scope::new(&b, &project.path, cold.stamp.as_deref()?)
+    });
     crate::transport::start_bound_at(s, b, anchor, same_checkout, fence, initial_window);
+    let may_restore = s
+        .workspace
+        .as_ref()
+        .is_none_or(|ui| ui.transcript_cache_readable());
+    if let Some(reader) = &mut s.reader
+        && let Some(cold) = &mut cold
+    {
+        if cold.selection {
+            reader.prioritize_first_draw();
+            if same_checkout {
+                reader.departing_display = cold.departing.take().map(Box::new);
+            }
+        }
+        if may_restore
+            && let Some(scope) = &cache_scope
+            && let Some(snapshot) = s.session_snapshots.get(scope)
+            && reader.mark_cached_preview(cold.fence.clone())
+        {
+            let skip = snapshot
+                .messages
+                .len()
+                .saturating_sub(crate::chat::reader::FIRST_DRAW_ROWS);
+            s.messages = snapshot.messages.into_iter().skip(skip).collect();
+            s.can_older = snapshot.can_older || skip > 0;
+            reader.cached_context_avail = snapshot.avail_tokens;
+        }
+        reader.snapshot_scope = cache_scope.map(|scope| Box::new((scope, cold.fence.clone())));
+    }
     if let Some(ColdHistory {
         stamp: Some(stamp),
         window: Some(window),

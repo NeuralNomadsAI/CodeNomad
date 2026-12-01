@@ -565,6 +565,12 @@ pub(super) fn poll_missions(
             if !visible {
                 panel.show(false);
             }
+            if crate::shell::panel_reads_deferred(s) && !panel.has_reader() {
+                if !mounted {
+                    panel.cancel_probe();
+                }
+                continue;
+            }
             if mounted {
                 panel.probe();
             } else {

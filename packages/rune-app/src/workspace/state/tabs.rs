@@ -25,7 +25,6 @@ pub(super) fn stash(s: &mut State) {
     s.status_services.show(false);
     s.status_services.close_customization();
     s.status_usage.suspend();
-    s.cached_context_avail = None;
     s.loading_from_connected_workspace = false;
     let cache = Cache::take(s);
     if let Some(ui) = &mut s.workspace {
@@ -97,8 +96,14 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
         }),
         Tab::Blank => None,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let startup_mutating = ui.persistence.mutating;
     let item = &mut ui.entries[ui.active];
-    if let Some(cache) = item.cache.take() {
+    if let Some(mut cache) = item.cache.take() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if startup_mutating {
+            cache.forget_transcript_cache();
+        }
         cache.apply(s);
         #[cfg(not(target_arch = "wasm32"))]
         s.panel_scripts.revalidate();

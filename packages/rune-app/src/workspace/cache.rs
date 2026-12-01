@@ -38,6 +38,19 @@ pub(super) struct Cache {
     panel_scripts: Box<crate::panel_scripts::Host>,
 }
 impl Cache {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forget_transcript_cache(&mut self) {
+        if self
+            .reader
+            .as_mut()
+            .is_some_and(crate::chat::reader::Reader::forget_cached_preview)
+        {
+            self.messages.clear();
+            self.can_older = false;
+            self.revision += 1;
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn git_mut(&mut self) -> &mut crate::git::Binding {
         &mut self.git

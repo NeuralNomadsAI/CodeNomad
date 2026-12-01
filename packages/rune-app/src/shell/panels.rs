@@ -596,7 +596,24 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
     } else if let Some(warning) = connection_warning(s) {
         center = center.child(shell::floating_notice(warning).key("connection-warning"));
     }
-    let center = center.child(body.remaining());
+    let mut center = center.child(body.remaining());
+    if crate::launcher::pending_selection(s).is_none()
+        && (!s.messages.is_empty()
+            || s.history_error
+            || s.phase == crate::Phase::Failed
+            || !crate::timeline::conversation_shown(s)
+            || s.reader
+                .as_ref()
+                .is_some_and(crate::chat::reader::Reader::has_visible_window))
+        && let Some(drawn) = s
+            .reader
+            .as_ref()
+            .and_then(crate::chat::reader::Reader::awaiting_first_draw)
+    {
+        // The layout is published by Rune after drawing; a history completion alone
+        // can't start secondary reads on the same update before the frame.
+        center = center.drawn_rect_into(drawn);
+    }
     let mut header_overlays = Vec::new();
     if show_header {
         if collapsed_actions {
@@ -804,7 +821,9 @@ fn header(
     mobile_two_row: bool,
     collapsed_actions: bool,
 ) -> El {
-    let title = if let Some((_, title)) = crate::launcher::pending_selection(s) {
+    let title = if let Some(departing) = crate::chat::switch_display::current(s) {
+        &departing.title
+    } else if let Some((_, title)) = crate::launcher::pending_selection(s) {
         title
     } else if s.chat_title.is_empty() && project {
         crate::workspace::active_project_title(s).unwrap_or_else(|| {
@@ -998,7 +1017,11 @@ fn context_meter(s: &State, density: shell::ContextMeterDensity) -> El {
             })
             .find(|&tokens| tokens > 0)
             .unwrap_or(0);
-        let avail = context_avail_tokens(s).or(s.cached_context_avail);
+        let avail = context_avail_tokens(s).or_else(|| {
+            s.reader
+                .as_ref()
+                .and_then(|reader| reader.cached_context_avail)
+        });
         (used, avail)
     };
     let locale = strings::locale();

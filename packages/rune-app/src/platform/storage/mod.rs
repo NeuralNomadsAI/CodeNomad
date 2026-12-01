@@ -100,11 +100,16 @@ pub struct ClearOutcome {
     pub state_ok: bool,
     pub outlines_ok: bool,
     pub drafts_ok: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub transcripts_ok: bool,
 }
 
 impl ClearOutcome {
     pub fn all_ok(self) -> bool {
-        self.state_ok && self.outlines_ok && self.drafts_ok
+        let cleared = self.state_ok && self.outlines_ok && self.drafts_ok;
+        #[cfg(not(target_arch = "wasm32"))]
+        let cleared = cleared && self.transcripts_ok;
+        cleared
     }
 }
 

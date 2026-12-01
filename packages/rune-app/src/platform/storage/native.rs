@@ -466,7 +466,7 @@ impl Store {
         staged: &std::sync::Mutex<Option<Vec<u8>>>,
         queue: &std::sync::Mutex<FileDraftQueue>,
     ) -> ClearOutcome {
-        let (state_ok, outlines_ok) = match state_lock.lock() {
+        let (state_ok, outlines_ok, transcripts_ok) = match state_lock.lock() {
             Ok(_guard) => {
                 if let Ok(mut staged) = staged.lock() {
                     *staged = None;
@@ -474,9 +474,10 @@ impl Store {
                 let state_ok =
                     files.remove_file("state.json").is_ok() && files.clear_blobs().is_ok();
                 let outlines_ok = files.remove_file("outlines-v1.json").is_ok();
-                (state_ok, outlines_ok)
+                let transcripts_ok = files.remove_file(crate::chat::session_cache::FILE).is_ok();
+                (state_ok, outlines_ok, transcripts_ok)
             }
-            Err(_) => (false, false),
+            Err(_) => (false, false, false),
         };
         // Release state_lock before waiting for file_drafts_lock so startup-state
         // reads and writes are never blocked behind a slow file-draft sync.
@@ -491,6 +492,7 @@ impl Store {
             state_ok,
             outlines_ok,
             drafts_ok,
+            transcripts_ok,
         }
     }
     pub async fn set_restore_enabled(&self, enabled: bool) -> Result<bool> {
@@ -623,11 +625,20 @@ impl Store {
         .await?
     }
     pub async fn load_outlines(&self) -> Result<Option<Vec<u8>>> {
+        self.load_startup_cache("outlines-v1.json", OUTLINE_BYTES)
+            .await
+    }
+
+    pub(crate) async fn load_startup_cache(
+        &self,
+        name: &'static str,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>> {
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
         tokio::task::spawn_blocking(move || {
             let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
-            files.load_file("outlines-v1.json", OUTLINE_BYTES)
+            files.load_file(name, limit)
         })
         .await?
     }
@@ -643,8 +654,17 @@ impl Store {
         &self,
         encode: impl FnOnce() -> Vec<u8> + Send + 'static,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
+        self.start_save_startup_cache("outlines-v1.json", OUTLINE_BYTES, encode)
+    }
+
+    pub(crate) fn start_save_startup_cache(
+        &self,
+        name: &'static str,
+        limit: usize,
+        encode: impl FnOnce() -> Vec<u8> + Send + 'static,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
         // Capture generation synchronously at admission so a task polled after Clear cannot pass,
-        // while keeping outline serialization and hashing off the UI thread.
+        // while keeping serialization off the UI thread.
         let generation = self.gate.lock().ok().and_then(|g| g.admit());
         let files = self.files.clone();
         let state_lock = self.state_lock.clone();
@@ -670,9 +690,7 @@ impl Store {
                 {
                     return Ok(false);
                 }
-                files
-                    .save_file("outlines-v1.json", OUTLINE_BYTES, &bytes)
-                    .map(|()| true)
+                files.save_file(name, limit, &bytes).map(|()| true)
             })
             .await?
         }

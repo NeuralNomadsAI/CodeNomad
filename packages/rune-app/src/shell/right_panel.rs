@@ -319,6 +319,70 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         },
     );
 
+    let active_status = script_view.is_none() && active_tab == RightPanelTab::Status;
+    let mut sections = if active_status {
+        status_sections(s)
+    } else {
+        Vec::new()
+    };
+    let available_sections = if active_status {
+        sections.iter().map(|(id, _)| *id).collect()
+    } else if s.status_services.customize.popover_open {
+        available_section_ids(s)
+    } else {
+        Vec::new()
+    };
+    let popover =
+        right_panel_customize::popover_view(s, width, &available_tabs, &available_sections);
+
+    crate::chat::reading::track_other_scroller_hover(
+        col()
+            .full_width()
+            .full_height()
+            .child(status_panel::right_panel_header(
+                floating,
+                true,
+                touch,
+                customize_btn,
+                picker,
+            ))
+            .child(match (script_view, active_tab) {
+                (Some(script), _) => script.remaining(),
+                (None, RightPanelTab::Files) => {
+                    let tree = if crate::git::mode(s) == crate::git::Mode::Workspace {
+                        crate::files::tree(s, width, touch)
+                    } else {
+                        rune::el()
+                    };
+                    crate::git::panel(s, width, tree).remaining()
+                }
+                (None, RightPanelTab::Missions) => workspace::mission_panel(s, touch).remaining(),
+                (None, RightPanelTab::Status) => {
+                    let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
+                    let ordered = config.ordered_visible_sections(&available_sections);
+                    col()
+                        .remaining()
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .on_scroll_offset(move |at| {
+                            status_scroll.set((at.offset[1], at.max[1]));
+                        })
+                        .children(super::status_automations::view(s))
+                        .child(col().full_width().children(ordered.into_iter().filter_map(
+                            |wanted| {
+                                let pos = sections.iter().position(|(id, _)| *id == wanted)?;
+                                Some(sections.swap_remove(pos).1)
+                            },
+                        )))
+                }
+            })
+            .children(popover),
+        crate::chat::reading::HOVER_RIGHT_PANEL,
+    )
+}
+
+fn status_sections(s: &State) -> Vec<(&'static str, El)> {
     let attached = project_status_attached(s);
     let show_tokens = attached || (!s.screen.is_launcher() && s.agent.is_some());
     let show_empty_permissions =
@@ -344,54 +408,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         section_entries.push((SECTION_PLUGINS, el));
     }
 
-    let available_section_ids: Vec<&'static str> =
-        section_entries.iter().map(|(id, _)| *id).collect();
-    let visible_section_ids = config.ordered_visible_sections(&available_section_ids);
-
-    let mut ordered_sections = Vec::with_capacity(visible_section_ids.len());
-    for wanted in visible_section_ids {
-        if let Some(pos) = section_entries.iter().position(|(id, _)| *id == wanted) {
-            ordered_sections.push(section_entries.remove(pos).1);
-        }
-    }
-
-    let popover =
-        right_panel_customize::popover_view(s, width, &available_tabs, &available_section_ids);
-
-    crate::chat::reading::track_other_scroller_hover(
-        col()
-            .full_width()
-            .full_height()
-            .child(status_panel::right_panel_header(
-                floating,
-                true,
-                touch,
-                customize_btn,
-                picker,
-            ))
-            .child(match (script_view, active_tab) {
-                (Some(script), _) => script.remaining(),
-                (None, RightPanelTab::Files) => {
-                    crate::git::panel(s, width, crate::files::tree(s, width, touch)).remaining()
-                }
-                (None, RightPanelTab::Missions) => workspace::mission_panel(s, touch).remaining(),
-                (None, RightPanelTab::Status) => {
-                    let status_scroll = s.tool_diff_preferences.right_panel_status_scroll.clone();
-                    col()
-                        .remaining()
-                        .scroll(rune::ScrollSpec {
-                            stick_bottom: false,
-                        })
-                        .on_scroll_offset(move |at| {
-                            status_scroll.set((at.offset[1], at.max[1]));
-                        })
-                        .children(super::status_automations::view(s))
-                        .child(col().full_width().children(ordered_sections))
-                }
-            })
-            .children(popover),
-        crate::chat::reading::HOVER_RIGHT_PANEL,
-    )
+    section_entries
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

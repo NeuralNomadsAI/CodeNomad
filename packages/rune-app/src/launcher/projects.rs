@@ -178,11 +178,17 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
         let opening = pending.create(&saved.folder).await?;
         let rows = backend.sessions(&opening.project, None).await?;
         let bound = if let Some(id) = &saved.active_session_id {
+            let fence = super::sessions::placement_fence(&backend, &opening.project, id);
             match backend
-                .bind_session_placed(&opening.project, id, false)
+                .bind_history_selection(&opening.project, id, false)
                 .await
             {
-                Ok((bound, session, slug)) => Restored::Bound(bound, session.title, slug),
+                Ok((bound, session, slug, stamp)) => Restored::Bound(
+                    bound,
+                    session.title,
+                    slug,
+                    fence.map(|fence| (fence, stamp)),
+                ),
                 Err(err) if err.is::<SessionMissing>() => Restored::Missing(
                     id.clone(),
                     err.downcast_ref::<SessionMissing>()
