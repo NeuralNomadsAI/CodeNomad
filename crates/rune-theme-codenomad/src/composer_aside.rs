@@ -1,11 +1,11 @@
-//! Ephemeral `/btw` side-question floating window anchored above the composer,
-//! matching `PromptAsideWindow.tsx` and `styles/components/session-aside.css`.
+//! Ephemeral `/btw` side-question floating overlay window,
+//! matching `PromptAsideWindow.tsx`, `DismissibleWindow`, and `styles/components/session-aside.css`.
 use crate::{
     Space,
     composer::icons,
-    field_kit, form_controls,
+    field_kit, form_controls, kit,
     layout::{self, Layout},
-    markdown, tokens, window_control,
+    tokens, window_control,
 };
 use rune::{
     El, Key, KeyEvent, Mods, ScrollSpec, TextStyle, Tx, col, edit::TextEdit, el, row, text,
@@ -16,6 +16,7 @@ type Action<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 pub struct Props<'a> {
     pub title: &'a str,
+    pub description: &'a str,
     pub close_label: &'a str,
     pub question_label: &'a str,
     pub ask_label: &'a str,
@@ -29,24 +30,17 @@ pub struct Props<'a> {
     pub can_ask: bool,
     pub pending: bool,
     pub error: Option<&'a str>,
-    pub answer: &'a str,
+    pub has_answer: bool,
     pub copy_failed: bool,
-    pub compact: bool,
+    pub viewport: [f32; 2],
 }
 
 fn button_key<S: 'static>(
     action: Action<S>,
-    close: Action<S>,
 ) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static {
     move |s, event, tx| {
         if event.mods != Mods::default() {
             return false;
-        }
-        if event.key == Key::Escape {
-            if !tx.key_repeat() {
-                close(s, tx);
-            }
-            return true;
         }
         let activate = event.key == Key::Enter || matches!(&event.key, Key::Text(ch) if ch == " ");
         if activate {
@@ -89,7 +83,6 @@ fn window_action<S: 'static>(
     disabled: bool,
     icon: Option<&'static rune::Icon>,
     press: Action<S>,
-    close: Action<S>,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
@@ -140,23 +133,27 @@ fn window_action<S: 'static>(
         btn = btn
             .hover(t.color("surface-interactive-hover"))
             .on_press_tx(move |s, tx| click(s, tx))
-            .on_key(button_key(press, close));
+            .on_key(button_key(press));
     }
     btn.focus_ring(1.0, -1.0, kit.c.border_focus)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn window<S: 'static>(
+pub fn overlay<S: 'static>(
     props: Props<'_>,
+    answer_content: Option<El>,
     on_edit: impl Fn(&mut S) -> &mut TextEdit + 'static,
     on_question_key: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
+    on_escape: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
     on_ask: impl Fn(&mut S, &mut Tx) + 'static,
     on_cancel: impl Fn(&mut S, &mut Tx) + 'static,
     on_copy: impl Fn(&mut S, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &mut Tx) + 'static,
-) -> El {
+    layer: &mut Vec<El>,
+) {
     let dark = layout::dark();
     let t = tokens(dark);
+    let k = kit(dark);
     let field = &*field_kit(dark);
     let close_rc: Action<S> = Rc::new(on_close);
     let close_click = close_rc.clone();
@@ -168,7 +165,7 @@ pub fn window<S: 'static>(
         .focusable(true)
         .hover(t.color("surface-interactive-hover"))
         .on_press_tx(move |s, tx| close_click(s, tx))
-        .on_key(button_key(close_rc.clone(), close_rc.clone()));
+        .on_key(button_key(close_rc));
 
     let header = row()
         .key("composer-btw-header")
@@ -219,7 +216,6 @@ pub fn window<S: 'static>(
                 false,
                 None,
                 Rc::new(on_cancel),
-                close_rc.clone(),
             ))
     } else {
         row()
@@ -235,7 +231,6 @@ pub fn window<S: 'static>(
                 !props.can_ask,
                 None,
                 Rc::new(on_ask),
-                close_rc.clone(),
             ))
     };
 
@@ -248,6 +243,9 @@ pub fn window<S: 'static>(
         .px(t.space(Space::Md).px())
         .py(t.space(Space::Sm).px())
         .separate(Space::Sm)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .child(
             text(props.question_label)
                 .font(label_style())
@@ -260,55 +258,66 @@ pub fn window<S: 'static>(
         body = body.child(form_controls::field_error("composer-btw-error", error));
     }
 
-    let has_answer = !props.answer.is_empty();
-    if has_answer {
-        let rendered = markdown::prose::<S>(
-            props.answer,
-            false,
-            false,
-            true,
-            None,
-            |_, _, _| {},
-            |_, _, _, _| {},
-            |_| None,
-            |_, _| false,
-            |el, _| el,
-            |el, _| el,
-        );
-        let max_answer_h = if props.compact { 160.0 } else { 240.0 };
+    if props.has_answer
+        && let Some(rendered) = answer_content
+    {
         body = body.child(divider()).child(
             col()
                 .key("composer-btw-answer")
                 .role("region")
                 .label(props.answer_label)
+                .focusable(true)
+                .focus_ring(1.0, -1.0, k.c.border_focus)
                 .w_full()
                 .min_w(0.0)
-                .min_h(0.0)
-                .max_h(max_answer_h)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
+                .pt(t.space(Space::Md).px())
                 .child(rendered),
         );
     }
 
+    let margin = t.space(Space::Md).px();
+    let viewport_w = if props.viewport[0].is_finite() && props.viewport[0] > 0.0 {
+        props.viewport[0]
+    } else {
+        960.0
+    };
+    let viewport_h = if props.viewport[1].is_finite() && props.viewport[1] > 0.0 {
+        props.viewport[1]
+    } else {
+        720.0
+    };
     let max_width = 36.0 * t.number("font-size-base").px();
+    let width = max_width.min((viewport_w - 2.0 * margin).max(0.0));
+    let top = (viewport_h * 0.15).round().max(margin);
+    let max_height = (viewport_h * 0.75)
+        .round()
+        .min((viewport_h - top - margin).max(0.0));
+
+    let dialog_description = if props.description.trim().is_empty() {
+        props.title.to_owned()
+    } else {
+        props.description.to_owned()
+    };
     let mut panel = col()
         .key("composer-btw-window")
         .role("dialog")
         .label(props.title)
-        .w_full()
-        .max_w(max_width)
+        .description(dialog_description)
+        .w(width)
+        .max_w(width)
+        .max_h(max_height)
         .min_w(0.0)
         .min_h(0.0)
         .shrink()
         .fill(t.color("surface-overlay"))
         .border(1.0, t.color("border-base"))
+        .on_press(|_: &mut S| {})
+        .on_key_preview(on_escape)
         .child(header)
         .child(divider())
         .child(body);
 
-    if has_answer {
+    if props.has_answer {
         let mut footer = row()
             .key("composer-btw-footer")
             .w_full()
@@ -331,33 +340,10 @@ pub fn window<S: 'static>(
             false,
             Some(&icons::COPY),
             Rc::new(on_copy),
-            close_rc,
         ));
         panel = panel.child(divider()).child(footer);
     }
 
-    let pad_x = t
-        .space(if props.compact { Space::Sm } else { Space::Md })
-        .px();
-    col()
-        .key("composer-btw-anchor")
-        .w_full()
-        .min_w(0.0)
-        .px(pad_x)
-        .pt(t.space(Space::Xs).px())
-        .pb(t.space(Space::Xs).px())
-        .items_end()
-        .child(panel)
-}
-
-pub fn stack_above_composer(aside: Option<El>, composer: El) -> El {
-    match aside {
-        Some(window) => col()
-            .key("composer-with-aside")
-            .w_full()
-            .min_w(0.0)
-            .child(window)
-            .child(composer),
-        None => composer,
-    }
+    let elevated = k.elevate(panel, &k.elevation.floating);
+    layer.push(elevated.pin(None, Some(top), Some(margin), None));
 }

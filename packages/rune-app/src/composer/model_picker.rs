@@ -127,10 +127,17 @@ fn matches_query(model: &BaseModel, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    model.name.to_lowercase().contains(query)
-        || model.provider_label.to_lowercase().contains(query)
-        || model.provider_id.to_lowercase().contains(query)
-        || model.model_id.to_lowercase().contains(query)
+    let search_text = format!(
+        "{} {} {} {} {}/{}",
+        model.name,
+        model.provider_label,
+        model.provider_id,
+        model.model_id,
+        model.provider_id,
+        model.model_id
+    )
+    .to_lowercase();
+    search_text.contains(query)
 }
 
 fn provider_heading(model: &BaseModel) -> String {
@@ -277,7 +284,7 @@ fn choose_base(s: &mut State, choice: &BaseModel, focus_visible: bool, tx: &mut 
         &choice.model_id,
         &choice.reference,
     );
-    let agent_id = super::selectors::effective_agent_id(agent).map(str::to_owned);
+    let agent_id = super::selectors::effective_agent_id(s, agent).map(str::to_owned);
     if let Some(result) = s
         .agent
         .as_mut()
@@ -324,7 +331,8 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
     });
 
     let toggle_scope = scope.clone();
-    let toggle_disabled = !has_favorites && !favorites_only;
+    let search_active = !query.is_empty();
+    let toggle_disabled = (!has_favorites && !favorites_only) || search_active;
     let toggle_label = if favorites_only {
         t("modelSelector.favoritesOnly.showAll")
     } else {
@@ -335,7 +343,11 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         favorites_only,
         toggle_disabled,
         move |s: &mut State, tx| {
-            if !s.current_scope(&toggle_scope) {
+            if !s.current_scope(&toggle_scope)
+                || s.agent
+                    .as_ref()
+                    .is_some_and(|a| !a.search.text.trim().is_empty())
+            {
                 return;
             }
             let next = !crate::settings::model_favorites_only(s);

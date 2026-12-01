@@ -949,7 +949,11 @@ fn rejected_b_does_not_release_recalled_a_with_a_lost_receipt() {
             .push(Item::Command(named(name)));
     }
     let submit = |rt: &mut Runtime<State>, text: &str| {
-        rt.state.draft.replace_text(text);
+        rt.update(|s, tx| {
+            s.draft.replace_text(text);
+            tx.focus("composer", false);
+        });
+        rt.frame(0.0);
         press(rt, Key::Enter, Mods::default());
         let Command::Slash { attempt, .. } = receiver.try_recv().unwrap() else {
             panic!("expected slash")

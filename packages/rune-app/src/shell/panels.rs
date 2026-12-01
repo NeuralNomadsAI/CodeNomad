@@ -44,7 +44,7 @@ pub struct Panels {
     #[cfg(target_arch = "wasm32")]
     orientation_watch_attempted: bool,
     #[cfg(test)]
-    pub(super) touch_override: bool,
+    pub(crate) touch_override: bool,
     #[cfg(test)]
     pub(super) test_orientation_pending: Option<Option<bool>>,
 }

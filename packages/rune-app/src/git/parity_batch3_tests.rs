@@ -307,3 +307,148 @@ fn ba70_stage_buttons_stay_enabled_during_background_refreshes_and_after_row_cli
     assert_eq!(bar_el.fill.a, 0.0);
     assert_eq!(bar_el.border_color, None);
 }
+
+#[test]
+fn worktree_selector_shows_open_in_file_manager_for_local_projects_and_emits_copy_toast() {
+    let trees = vec![
+        Worktree {
+            slug: "root".into(),
+            label: None,
+            directory: "D:\\CodeNomad".into(),
+            service_directory: None,
+            branch: Some("rust".into()),
+            head: Some("1111111".into()),
+            missing: false,
+        },
+        Worktree {
+            slug: "wt-a".into(),
+            label: Some("alpha".into()),
+            directory: "D:\\CodeNomad-worktrees\\alpha".into(),
+            service_directory: None,
+            branch: Some("alpha".into()),
+            head: Some("2222222".into()),
+            missing: false,
+        },
+    ];
+    let mut s = crate::init();
+    let mut owner = sample_owner(trees, vec![]);
+    let backend = owner.backend.clone();
+    owner.placement_picker = Some(vec![]);
+    s.git.owner = Some(owner);
+    let project = crate::catalog::Project {
+        id: "ws_1".into(),
+        path: "D:/CodeNomad".into(),
+        temporary: false,
+    };
+    let mut ws = crate::workspace::Ui::new();
+    ws.mark_ready();
+    s.workspace = Some(ws);
+    let mut launcher = crate::launcher::Launcher::fixture();
+    launcher.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+        crate::platform::ManagedRenewal::Denied
+    }));
+    launcher.pending = false;
+    launcher.authentication_required = false;
+    launcher.project = Some(project.clone());
+    launcher.connection = Some(backend.clone());
+    s.screen = crate::Screen::Chat {
+        launcher: Some(Box::new(launcher)),
+    };
+    s.phase = crate::Phase::Ready;
+    crate::workspace::opened(&mut s, &project);
+    let _ = crate::workspace::bound(&mut s, &backend);
+
+    fn render_worktree_menu(s: &State, cx: &mut Cx<State>) -> El {
+        use rune_theme_codenomad::layout::Layout;
+        crate::settings::render(s, cx, |_| {
+            let mut overlays = Vec::new();
+            let ctx = rune_theme_codenomad::composer::WorktreeBarContext {
+                prefix: "Worktree".into(),
+                workspace_label: "Workspace".into(),
+                is_root: true,
+                show_prefix: true,
+                compact_icon_only: false,
+            };
+            let trigger = rune_theme_codenomad::composer::with_worktree_bar(ctx, || {
+                super::session_worktree(s, &mut overlays)
+            })
+            .unwrap_or_else(rune::el);
+            let mut root = rune::col().full_width().full_height().child(trigger);
+            for layer in overlays {
+                root = root.child(layer);
+            }
+            root
+        })
+    }
+
+    let mut rt = Runtime::new(s, render_worktree_menu, (960.0, 640.0), Env::new(true, 1.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.poll = Some(|s, _, _| crate::shell::workspace_open::poll(s));
+    settle(&mut rt);
+
+    // Local loopback desktop project renders the inline Open in file manager action beside Copy.
+    let open_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("session-worktree-open-wt-a"))
+        .expect("local desktop project must render open-in-file-manager button");
+    let copy_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("session-worktree-copy-wt-a"))
+        .expect("copy button");
+    assert!(
+        open_el.rect[0] > copy_el.rect[0] && (open_el.rect[1] - copy_el.rect[1]).abs() < 2.0,
+        "open button must sit beside copy button (copy={:?}, open={:?})",
+        copy_el.rect,
+        open_el.rect
+    );
+    let a11y = rt.accessibility_json();
+    let open_node = find_node(&a11y, "session-worktree-open-wt-a").expect("open a11y node");
+    assert_eq!(
+        open_node["name"],
+        crate::strings::t("instanceShell.worktree.openInFileManager.action")
+    );
+
+    // Clicking Copy path copies the absolute path and emits a Copy category toast.
+    click(&mut rt, "session-worktree-copy-wt-a");
+    assert_eq!(
+        clipboard.text().as_deref().map(String::as_str),
+        Some("D:\\CodeNomad-worktrees\\alpha")
+    );
+    assert!(
+        rt.state
+            .notifications
+            .queued_messages()
+            .iter()
+            .any(|(cat, body)| {
+                *cat == crate::shell::notifications::Category::Copy
+                    && body == crate::strings::t("instanceShell.filesShell.toast.copyPathSuccess")
+            }),
+        "copying a worktree path must emit the copy-path success toast"
+    );
+
+    // Remote backend hides the Open in file manager button.
+    rt.update(|s, _| {
+        let mut remote = Backend::unauthenticated("https://remote.example/").unwrap();
+        remote.workspace = "ws_1".into();
+        remote.session = "ses_1".into();
+        let mut remote_launcher = crate::launcher::Launcher::fixture();
+        remote_launcher.pending = false;
+        remote_launcher.authentication_required = false;
+        remote_launcher.project = Some(project.clone());
+        remote_launcher.connection = Some(remote);
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(remote_launcher)),
+        };
+        if let Some(ui) = s.git.owner.as_mut() {
+            ui.placement_picker = Some(vec![]);
+        }
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("session-worktree-open-wt-a").is_none(),
+        "remote project must not show local file manager action"
+    );
+}

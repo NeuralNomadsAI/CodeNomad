@@ -1,24 +1,32 @@
 //! Ephemeral `/btw` side-question window controller (`PromptAsideWindow.tsx` + `usePromptAside.ts`).
-use crate::{Phase, State, platform, screen, strings::t};
+use crate::{Phase, State, chat::links, platform, screen, strings::t};
 use codenomad_client::{Receiver, Sender, bounded};
 use rune::{El, Key, KeyEvent, Tx, edit::TextEdit};
-use rune_theme_codenomad::{
-    composer::{self as theme_composer, aside as theme_aside},
-    layout,
+use rune_theme_codenomad::{composer::aside as theme_aside, layout, markdown, transcript};
+use std::{
+    collections::HashSet,
+    rc::{Rc, Weak},
 };
-use std::rc::{Rc, Weak};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum AsideError {
     Empty,
-    Failed,
+    Failed(Option<String>),
 }
 
 impl AsideError {
-    fn key(self) -> &'static str {
+    fn key(&self) -> &'static str {
         match self {
             Self::Empty => "promptInput.btw.empty",
-            Self::Failed => "promptInput.btw.failed",
+            Self::Failed(_) => "promptInput.btw.failed",
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Empty => t("promptInput.btw.empty").to_owned(),
+            Self::Failed(Some(detail)) if !detail.trim().is_empty() => detail.clone(),
+            Self::Failed(_) => t("promptInput.btw.failed").to_owned(),
         }
     }
 }
@@ -27,7 +35,7 @@ struct PendingAsk {
     scope: Weak<()>,
     session: (String, String),
     cancel: Sender<()>,
-    replies: Receiver<Result<String, ()>>,
+    replies: Receiver<Result<String, Option<String>>>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -44,6 +52,8 @@ pub(crate) struct Aside {
     error: Option<AsideError>,
     copied: bool,
     copy_failed: bool,
+    unwrapped_code: HashSet<usize>,
+    viewport: [f32; 2],
     pending: Option<PendingAsk>,
     #[cfg(target_arch = "wasm32")]
     copying: Option<PendingCopy>,
@@ -69,6 +79,7 @@ impl Aside {
         self.error = None;
         self.copied = false;
         self.copy_failed = false;
+        self.unwrapped_code.clear();
         #[cfg(target_arch = "wasm32")]
         {
             self.copying = None;
@@ -77,7 +88,12 @@ impl Aside {
 
     #[cfg(test)]
     pub(crate) fn error_key(&self) -> Option<&'static str> {
-        self.error.map(AsideError::key)
+        self.error.as_ref().map(AsideError::key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn error_text(&self) -> Option<String> {
+        self.error.as_ref().map(AsideError::text)
     }
 }
 
@@ -132,13 +148,17 @@ pub(crate) fn launch(s: &mut State, args: &str, tx: &mut Tx) -> bool {
         return false;
     }
     s.composer.aside.question = TextEdit::new(trimmed);
+    if s.stream_offline {
+        tx.focus_when_shown("composer-btw-question", false);
+        return true;
+    }
     ask(s, tx);
     true
 }
 
 pub(crate) fn ask(s: &mut State, tx: &mut Tx) {
     let text = s.composer.aside.question.text.trim().to_owned();
-    if text.is_empty() || s.composer.aside.pending() {
+    if text.is_empty() || s.composer.aside.pending() || s.stream_offline {
         return;
     }
     let Some(session) = active_session(s) else {
@@ -153,6 +173,7 @@ pub(crate) fn ask(s: &mut State, tx: &mut Tx) {
     s.composer.aside.error = None;
     s.composer.aside.copied = false;
     s.composer.aside.copy_failed = false;
+    s.composer.aside.unwrapped_code.clear();
     #[cfg(target_arch = "wasm32")]
     {
         s.composer.aside.copying = None;
@@ -170,23 +191,67 @@ pub(crate) fn ask(s: &mut State, tx: &mut Tx) {
     platform::spawn(async move {
         let outcome = platform::reads::cancellable(&cancelled, backend.ask_btw(&text)).await;
         if let Some(result) = outcome {
-            let reply = result.map(|answer| answer.text).map_err(|_| ());
+            let reply = result
+                .map(|answer| answer.text)
+                .map_err(|err| err.server_message().map(str::to_owned));
             let _ = done.send(reply).await;
             wake();
         }
     });
 }
 
-pub(crate) fn cancel(s: &mut State) {
+pub(crate) fn cancel(s: &mut State, tx: &mut Tx) {
     s.composer.aside.cancel();
+    if s.composer.aside.open {
+        tx.focus_when_shown("composer-btw-question", false);
+    }
 }
 
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
+    let restore_composer =
+        s.composer_active() && (tx.focused().is_none() || tx.focus_within("composer-btw-window"));
     s.composer.aside.cancel();
     s.composer.aside.open = false;
     s.composer.aside.copied = false;
     s.composer.aside.copy_failed = false;
-    tx.focus("composer", false);
+    if restore_composer {
+        tx.focus("composer", false);
+    }
+}
+
+pub(crate) fn handle_escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.composer.aside.open
+        || !s.composer_active()
+        || crate::shell::shortcuts::modal_open(s)
+        || s.shell.has_floating()
+        || s.shell.header_menu_open
+        || crate::settings::transcript_filters::is_open(s)
+        || crate::composer::menu::more_open(s)
+        || crate::shell::shortcuts::overlay_open(s)
+        || s.status_services.background_shells.output_dialog.is_some()
+        || crate::shell::shortcuts::any_editor_composing(s)
+        || event.key != Key::Escape
+        || event.mods != rune::Mods::default()
+    {
+        return false;
+    }
+    if !tx.key_repeat() {
+        close(s, tx);
+    }
+    true
+}
+
+pub(crate) fn measure(s: &mut State, bounds: [f32; 4]) -> bool {
+    let next = [bounds[2], bounds[3]];
+    if !next[0].is_finite()
+        || !next[1].is_finite()
+        || (s.composer.aside.viewport[0] - next[0]).abs() <= 0.5
+            && (s.composer.aside.viewport[1] - next[1]).abs() <= 0.5
+    {
+        return false;
+    }
+    s.composer.aside.viewport = next;
+    s.composer.aside.open
 }
 
 fn copy_answer(s: &mut State, tx: &mut Tx) {
@@ -196,6 +261,7 @@ fn copy_answer(s: &mut State, tx: &mut Tx) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        crate::chat::tools::children::note_clipboard_write();
         tx.copy(answer);
         s.composer.aside.copied = true;
         s.composer.aside.copy_failed = false;
@@ -223,8 +289,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.composer.aside.bound = current.clone();
         s.composer.aside.close_and_reset();
         changed = true;
-    } else if current.is_none() && s.composer.aside.pending() {
+    } else if (current.is_none() || s.stream_offline) && s.composer.aside.pending() {
+        let restore_question = tx.focused().is_none() || tx.focus_within("composer-btw-window");
         s.composer.aside.cancel();
+        if s.composer.aside.open && restore_question {
+            tx.focus_when_shown("composer-btw-question", false);
+        }
         changed = true;
     }
 
@@ -243,11 +313,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         } else {
                             s.composer.aside.answer = trimmed.to_owned();
                             s.composer.aside.error = None;
+                            s.composer.aside.unwrapped_code.clear();
                         }
                     }
-                    Err(()) => {
-                        s.composer.aside.error = Some(AsideError::Failed);
-                        layout::announce_alert(tx, t(AsideError::Failed.key()));
+                    Err(detail) => {
+                        let err = AsideError::Failed(detail);
+                        let msg = err.text();
+                        s.composer.aside.error = Some(err);
+                        layout::announce_alert(tx, &msg);
                     }
                 }
                 s.composer.aside.copied = false;
@@ -255,7 +328,15 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             changed = true;
         } else if pending.replies.is_closed() {
+            let valid = pending.scope.ptr_eq(&Rc::downgrade(&s.input_scope))
+                && current.as_ref() == Some(&pending.session);
             s.composer.aside.pending = None;
+            if valid {
+                let err = AsideError::Failed(None);
+                let msg = err.text();
+                s.composer.aside.error = Some(err);
+                layout::announce_alert(tx, &msg);
+            }
             changed = true;
         }
     }
@@ -283,12 +364,6 @@ fn question_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.composer.aside.question.is_composing() {
         return false;
     }
-    if event.key == Key::Escape && event.mods == rune::Mods::default() {
-        if !tx.key_repeat() {
-            close(s, tx);
-        }
-        return true;
-    }
     if crate::settings::matches_shortcut(s, "aside-send", event, tx)
         || (event.key == Key::Enter
             && (event.mods.ctrl || event.mods.cmd)
@@ -303,29 +378,105 @@ fn question_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
-    if !s.composer.aside.open {
+fn toggle_code_wrap(s: &mut State, index: usize) {
+    if !s.composer.aside.unwrapped_code.remove(&index) {
+        s.composer.aside.unwrapped_code.insert(index);
+    }
+}
+
+fn render_answer(s: &State) -> Option<El> {
+    if s.composer.aside.answer.is_empty() {
         return None;
+    }
+    let scope = s.input_scope.clone();
+    let link_scope = scope.clone();
+    let code_scope = scope.clone();
+    let diff_scope = scope;
+    let active_locale = crate::strings::locale();
+    let unwrapped = s.composer.aside.unwrapped_code.clone();
+    Some(markdown::prose::<State>(
+        &s.composer.aside.answer,
+        false,
+        false,
+        true,
+        None,
+        links::on_open(link_scope.clone()),
+        links::on_menu(link_scope, active_locale),
+        links::help,
+        move |index, _| !unwrapped.contains(&index),
+        move |card, frame| {
+            let index = frame.index;
+            let copy = markdown::copy_button(
+                t("markdown.codeBlock.copy.label"),
+                screen::action_tx(&code_scope, {
+                    let source = frame.source.to_owned();
+                    move |_, tx| {
+                        crate::chat::tools::children::note_clipboard_write();
+                        tx.copy(source.as_str());
+                    }
+                }),
+            )
+            .key(format!("composer-btw-code-{index}-copy"));
+            let wrap = transcript::wrap_button(
+                t(if frame.wrapped {
+                    "markdown.codeBlock.wrap.disable"
+                } else {
+                    "markdown.codeBlock.wrap.enable"
+                }),
+                frame.wrapped,
+                false,
+                screen::action(&code_scope, move |s| toggle_code_wrap(s, index)),
+            )
+            .key(format!("composer-btw-code-{index}-wrap"));
+            transcript::code_block_frame(frame.language, vec![wrap, copy], card)
+        },
+        move |card, frame| {
+            let copy = markdown::copy_button(
+                t("markdown.codeBlock.copy.label"),
+                screen::action_tx(&diff_scope, {
+                    let source = frame.source.to_owned();
+                    move |_, tx| {
+                        crate::chat::tools::children::note_clipboard_write();
+                        tx.copy(source.as_str());
+                    }
+                }),
+            )
+            .key(format!("composer-btw-diff-{}-copy", frame.index));
+            transcript::code_block_frame(Some(t("toolCall.diff.label")), vec![copy], card)
+        },
+    ))
+}
+
+pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
+    if !s.composer.aside.open {
+        return;
     }
     let scope = s.input_scope.clone();
     let edit_scope = scope.clone();
     let key_scope = scope.clone();
-    let measured = s.tool_diff_preferences.composer_bounds.get()[2];
-    let width = if measured.is_finite() && measured > 0.0 {
-        measured
+    let escape_scope = scope.clone();
+    let viewport = if s.composer.aside.viewport[0] > 0.0 && s.composer.aside.viewport[1] > 0.0 {
+        s.composer.aside.viewport
     } else {
-        s.shell.width()
+        let w = s.shell.width();
+        let h = s.composer.resize_viewport_height.get();
+        [
+            if w.is_finite() && w > 0.0 { w } else { 960.0 },
+            if h.is_finite() && h > 0.0 { h } else { 720.0 },
+        ]
     };
-    let compact = width < theme_composer::COMPACT_PADDING_BREAKPOINT;
     let ask_help = crate::settings::with_shortcut_label(s, t("promptInput.btw.ask"), "aside-send");
     let copy_label = t(if s.composer.aside.copied {
         "promptInput.btw.copied"
     } else {
         "promptInput.btw.copy"
     });
-    Some(theme_aside::window(
+    let error_text = s.composer.aside.error.as_ref().map(AsideError::text);
+    let answer_content = render_answer(s);
+    theme_aside::overlay(
         theme_aside::Props {
             title: t("promptInput.btw.title"),
+            description: t("promptInput.btw.commandDescription"),
             close_label: t("promptInput.btw.close"),
             question_label: t("promptInput.btw.question"),
             ask_label: t("promptInput.btw.ask"),
@@ -338,13 +489,15 @@ pub(crate) fn view(s: &State) -> Option<El> {
             question: &s.composer.aside.question,
             can_ask: !s.composer.aside.pending()
                 && !s.composer.aside.question.text.trim().is_empty()
+                && !s.stream_offline
                 && can_launch(s),
             pending: s.composer.aside.pending(),
-            error: s.composer.aside.error.map(|err| t(err.key())),
-            answer: &s.composer.aside.answer,
+            error: error_text.as_deref(),
+            has_answer: answer_content.is_some(),
             copy_failed: s.composer.aside.copy_failed,
-            compact,
+            viewport,
         },
+        answer_content,
         move |s: &mut State| {
             if s.current_scope(&edit_scope) {
                 &mut s.composer.aside.question
@@ -353,9 +506,13 @@ pub(crate) fn view(s: &State) -> Option<El> {
             }
         },
         move |s: &mut State, event, tx| s.current_scope(&key_scope) && question_key(s, event, tx),
+        move |s: &mut State, event, tx| {
+            s.current_scope(&escape_scope) && handle_escape(s, event, tx)
+        },
         screen::action_tx(&scope, ask),
-        screen::action_tx(&scope, |s, _| cancel(s)),
+        screen::action_tx(&scope, cancel),
         screen::action_tx(&scope, copy_answer),
         screen::action_tx(&scope, close),
-    ))
+        layer,
+    );
 }

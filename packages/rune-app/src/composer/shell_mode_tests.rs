@@ -657,10 +657,11 @@ fn in_flight_shell_reserves_command_and_reconciles_from_history_and_clear_keeps_
     assert_eq!(rt.state.draft.text, "echo stashed");
 
     // Recalling in shell mode, exiting shell mode, then clearing (Ctrl+K) still preserves parked attachments.
-    rt.update(|s, _| {
+    rt.update(|s, tx| {
         s.draft.clear();
         s.composer.shell_mode = true;
         assert_eq!(s.composer.draft.attachments.len(), 1);
+        tx.focus("composer", false);
     });
     rt.frame(0.0);
     send_key(&mut rt, Key::Up, Mods::default());

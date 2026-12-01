@@ -448,6 +448,7 @@ pub struct Ui {
     model_pick: bool,
     departed_model_pick: bool,
     pub current_agent: Option<String>,
+    pub is_child: bool,
     pub(crate) synced_thinking: Option<(String, String, Option<String>)>,
     pub recent_models: Vec<serde_json::Value>,
     pub usage: Option<crate::content::Usage>,
@@ -963,6 +964,7 @@ impl Ui {
         self.model_pick = false;
         self.departed_model_pick = false;
         self.current_agent = None;
+        self.is_child = false;
         self.directory = None;
         self.reading = false;
         self.catalog_reading = false;
@@ -1174,12 +1176,18 @@ impl Ui {
         }
         true
     }
-    pub fn selectable_agents(&self) -> Vec<&codenomad_client::prompt_catalogue::Named> {
+    pub fn selectable_agents_for(
+        &self,
+        is_child: bool,
+    ) -> Vec<&codenomad_client::prompt_catalogue::Named> {
         let current = self.current_agent.as_deref();
         self.agents
             .iter()
-            .filter(|entry| entry.primary || current == Some(entry.id.as_str()))
+            .filter(|entry| is_child || entry.primary || current == Some(entry.id.as_str()))
             .collect()
+    }
+    pub fn selectable_agents(&self) -> Vec<&codenomad_client::prompt_catalogue::Named> {
+        self.selectable_agents_for(self.is_child)
     }
     pub fn choose_agent_with_model(&mut self, id: String, model: Option<serde_json::Value>) {
         if self.model_locked() {
@@ -1423,6 +1431,7 @@ impl Ui {
             model_pick: false,
             departed_model_pick: false,
             current_agent: None,
+            is_child: false,
             synced_thinking: None,
             recent_models: vec![],
             usage: None,
@@ -1863,6 +1872,7 @@ impl Ui {
                 }
                 self.current = s.current;
                 self.current_agent = s.agent;
+                self.is_child = s.is_child;
                 self.confirmed_model_generation = generation;
             }
         }

@@ -1,5 +1,7 @@
 //! Session composer view and input ownership.
 mod actions;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod aside_and_focus_tests;
 mod auto_session;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod auto_session_tests;

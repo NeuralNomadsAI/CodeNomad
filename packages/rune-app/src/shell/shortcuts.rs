@@ -26,7 +26,7 @@ const SESSION_TAB_IDS: [&str; 9] = [
     "session-tab-9",
 ];
 
-pub(super) fn modal_open(s: &State) -> bool {
+pub(crate) fn modal_open(s: &State) -> bool {
     crate::preview::comment_dialog_open(s) || other_modal_open(s)
 }
 
@@ -60,7 +60,7 @@ fn other_modal_open(s: &State) -> bool {
                 || s.transcript_display.pictures.preview_open()))
 }
 
-fn overlay_open(s: &State) -> bool {
+pub(crate) fn overlay_open(s: &State) -> bool {
     s.titlebar_menu.is_open()
         || s.status_services.customize.popover_open
         || s.composer.picker.open()
@@ -74,11 +74,12 @@ fn overlay_open(s: &State) -> bool {
 }
 
 pub(crate) fn occludes_preview(s: &State) -> bool {
-    other_modal_open(s) || overlay_open(s)
+    other_modal_open(s) || overlay_open(s) || s.composer.aside.open
 }
 
-fn any_editor_composing(s: &State) -> bool {
+pub(crate) fn any_editor_composing(s: &State) -> bool {
     s.draft.is_composing()
+        || s.composer.aside.question.is_composing()
         || crate::preview::is_composing(s)
         || super::directory_browser::is_composing(s)
         || super::new_instance_launcher::is_composing(s)
@@ -512,6 +513,63 @@ pub(crate) fn open_selector(s: &mut State, id: &str, tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+fn printable_type_to_focus_text(event: &KeyEvent) -> Option<&str> {
+    if event.mods.ctrl || event.mods.cmd || event.mods.alt || event.mods.logo {
+        return None;
+    }
+    let Key::Text(text) = &event.key else {
+        return None;
+    };
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    (chars.next().is_none() && ch != ' ' && !ch.is_control()).then_some(text.as_str())
+}
+
+pub(crate) fn should_type_into_composer(s: &State, event: &KeyEvent, tx: &Tx) -> bool {
+    if s.shell.touch()
+        || !s.composer_active()
+        || s.composer_editing_locked()
+        || s.draft.focused
+        || modal_open(s)
+        || global_blocked(s, event, tx)
+        || s.shell.has_floating()
+        || s.shell.header_menu_open
+        || crate::settings::transcript_filters::is_open(s)
+        || crate::composer::menu::more_open(s)
+        || s.status_services.background_shells.output_dialog.is_some()
+        || s.composer.device.busy()
+        || crate::chat::reader::placement_pending(s)
+    {
+        return false;
+    }
+    if printable_type_to_focus_text(event).is_none() {
+        return false;
+    }
+    matches!(tx.focused(), None | Some("history"))
+}
+
+pub(super) fn type_to_focus(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !should_type_into_composer(s, event, tx) {
+        return false;
+    }
+    let Some(text) = printable_type_to_focus_text(event) else {
+        return false;
+    };
+    if text == "!" && !s.composer.shell_mode && s.draft.text.is_empty() {
+        crate::composer::view::enter_shell_mode(s, tx);
+        s.draft.focused = true;
+        tx.focus("composer", false);
+        tx.scroll_into_view("composer");
+        return true;
+    }
+    s.draft.insert(text);
+    crate::composer::view::changed(s, tx);
+    s.draft.focused = true;
+    tx.focus("composer", false);
+    tx.scroll_into_view("composer");
+    true
 }
 
 pub(crate) fn open_about(s: &mut State) {

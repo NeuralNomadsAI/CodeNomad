@@ -281,6 +281,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
             .map(|(_, label, _, _, _, _)| label.as_str());
         let create_scope = toggle_scope.clone();
         let copy_scope = toggle_scope.clone();
+        let open_scope = toggle_scope.clone();
         let delete_scope = toggle_scope.clone();
         return theme::session_worktree_bar(
             theme::WorktreeMenuProps {
@@ -291,6 +292,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 create_description: t("instanceShell.worktree.create.fromCurrentBranch"),
                 create_disabled: !can_create,
                 copy_label: t("instanceShell.filesShell.actions.copyPath"),
+                open_in_file_manager_label: t("instanceShell.worktree.openInFileManager.action"),
+                can_open_in_file_manager: crate::shell::workspace_open::can_open_worktree(s),
                 delete_label: t("instanceShell.worktree.delete.action"),
                 viewport_width: s.shell.width(),
                 open,
@@ -347,7 +350,16 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 if let Some(ui) = &mut s.git.owner {
                     ui.placement_picker = None;
                 }
-                tx.copy(dir);
+                crate::shell::workspace_open::copy_path(s, &dir, tx);
+            },
+            move |s: &mut State, slug: String, dir: String, _tx: &mut Tx| {
+                if !s.current_scope(&open_scope) {
+                    return;
+                }
+                if let Some(ui) = &mut s.git.owner {
+                    ui.placement_picker = None;
+                }
+                let _ = crate::shell::workspace_open::open_worktree_folder(s, slug, dir);
             },
             move |s: &mut State, slug: String, tx: &mut Tx| {
                 if !s.current_scope(&delete_scope) {

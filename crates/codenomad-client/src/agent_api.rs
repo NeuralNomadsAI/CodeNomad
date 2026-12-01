@@ -271,6 +271,7 @@ pub struct Snapshot {
     pub models: Option<Vec<Model>>,
     pub current: Option<Value>,
     pub agent: Option<String>,
+    pub is_child: bool,
     pub directory: Option<String>,
     pub session_known: bool,
     pub usage: Option<crate::content::Usage>,
@@ -577,10 +578,15 @@ impl Backend {
             v["data"]["time"]["busy"].as_f64().unwrap_or(0.0)
                 > v["data"]["time"]["idle"].as_f64().unwrap_or(0.0)
         });
+        let is_child = session.as_ref().ok().is_some_and(|v| {
+            let parent = &v["data"]["parentID"];
+            !parent.is_null() && parent.as_str() != Some("")
+        });
         let snapshot = Snapshot {
             models,
             current,
             agent,
+            is_child,
             directory: raw_directory
                 .as_deref()
                 .filter(|directory| crate::absolute_server_path(directory))

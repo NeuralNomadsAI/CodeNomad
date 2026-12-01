@@ -20,6 +20,38 @@ pub struct AsideAnswer {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AsideRequestError {
+    ServerMessage(String),
+    HttpStatus(u16),
+    InvalidRequest,
+    UnexpectedResponse,
+    Transport,
+}
+
+impl AsideRequestError {
+    pub fn server_message(&self) -> Option<&str> {
+        match self {
+            Self::ServerMessage(message) => Some(message.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for AsideRequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ServerMessage(message) => f.write_str(message),
+            Self::HttpStatus(code) => write!(f, "HTTP {code}"),
+            Self::InvalidRequest => f.write_str("invalid session generate request"),
+            Self::UnexpectedResponse => f.write_str("unexpected session generate response"),
+            Self::Transport => f.write_str("session generate request failed"),
+        }
+    }
+}
+
+impl std::error::Error for AsideRequestError {}
+
 /// Formats a user question with the native `/btw` system instructions.
 pub fn format_btw_prompt(question: &str) -> String {
     format!("{BTW_INSTRUCTIONS}\n\n{}", question.trim())
@@ -43,10 +75,36 @@ fn extract_text(body: &Value) -> Option<String> {
         .map(|s| s.trim().to_owned())
 }
 
+fn extract_error_message(body: &[u8]) -> Option<String> {
+    if let Ok(value) = serde_json::from_slice::<Value>(body) {
+        let candidate = value["error"]["message"]
+            .as_str()
+            .or_else(|| value["error"].as_str())
+            .or_else(|| value["message"].as_str())
+            .or_else(|| value["data"]["message"].as_str())
+            .or_else(|| value["data"]["error"].as_str());
+        if let Some(msg) = candidate.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(msg.chars().take(512).collect());
+        }
+    }
+    let plain = std::str::from_utf8(body).ok()?.trim();
+    if plain.is_empty()
+        || plain.starts_with('<')
+        || plain.starts_with('{')
+        || plain.starts_with('[')
+    {
+        return None;
+    }
+    Some(plain.chars().take(512).collect())
+}
+
 impl Backend {
     /// Performs a single session-scoped generation without mutating conversation history
     /// or session environment (`POST /workspaces/:id/instance/api/session/:session/generate`).
-    pub async fn session_generate(&self, prompt: &str) -> Result<AsideAnswer> {
+    pub async fn session_generate(
+        &self,
+        prompt: &str,
+    ) -> std::result::Result<AsideAnswer, AsideRequestError> {
         let prompt = prompt.trim();
         if !valid_id(&self.workspace)
             || !valid_id(&self.session)
@@ -54,7 +112,7 @@ impl Backend {
             || prompt.len() > MAX_PROMPT_BYTES
             || prompt.contains('\0')
         {
-            return Err("invalid session generate request".into());
+            return Err(AsideRequestError::InvalidRequest);
         }
         let url = format!(
             "{}workspaces/{}/instance/api/session/{}/generate",
@@ -62,18 +120,33 @@ impl Backend {
         );
         let response = with_timeout(self.client.post(url).json(&json!({"prompt": prompt})))
             .send()
-            .await?
-            .error_for_status()?;
-        let body = read_json_limited(response, GENERATE_RESPONSE_BYTES).await?;
-        let text = extract_text(&body).ok_or("unexpected session generate response")?;
+            .await
+            .map_err(|_| AsideRequestError::Transport)?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let bytes = crate::backend::read_bytes_limited(response, 16 * 1024)
+                .await
+                .unwrap_or_default();
+            if let Some(detail) = extract_error_message(&bytes) {
+                return Err(AsideRequestError::ServerMessage(detail));
+            }
+            return Err(AsideRequestError::HttpStatus(status.as_u16()));
+        }
+        let body = read_json_limited(response, GENERATE_RESPONSE_BYTES)
+            .await
+            .map_err(|_| AsideRequestError::UnexpectedResponse)?;
+        let text = extract_text(&body).ok_or(AsideRequestError::UnexpectedResponse)?;
         Ok(AsideAnswer { text })
     }
 
     /// Sends a `/btw` side question using the native `/btw` instructions prefix.
-    pub async fn ask_btw(&self, question: &str) -> Result<AsideAnswer> {
+    pub async fn ask_btw(
+        &self,
+        question: &str,
+    ) -> std::result::Result<AsideAnswer, AsideRequestError> {
         let trimmed = question.trim();
         if trimmed.is_empty() {
-            return Err("empty btw question".into());
+            return Err(AsideRequestError::InvalidRequest);
         }
         self.session_generate(&format_btw_prompt(trimmed)).await
     }
@@ -200,7 +273,25 @@ mod tests {
             client_id: "c1".into(),
             fresh_mode: false,
         };
-        assert!(block_on(backend.ask_btw("   ")).is_err());
+        assert_eq!(
+            block_on(backend.ask_btw("   ")),
+            Err(AsideRequestError::InvalidRequest)
+        );
+    }
+
+    #[test]
+    fn extract_error_message_accepts_json_and_plain_text_but_rejects_html_and_raw_json() {
+        assert_eq!(
+            extract_error_message(br#"{"error":{"message":"Rate limit exceeded"}}"#).as_deref(),
+            Some("Rate limit exceeded")
+        );
+        assert_eq!(
+            extract_error_message(b"HTTP upstream quota exhausted").as_deref(),
+            Some("HTTP upstream quota exhausted")
+        );
+        assert_eq!(extract_error_message(b"<html>502 Bad Gateway</html>"), None);
+        assert_eq!(extract_error_message(b"[\"raw\",\"array\"]"), None);
+        assert_eq!(extract_error_message(b"{}"), None);
     }
 
     #[test]

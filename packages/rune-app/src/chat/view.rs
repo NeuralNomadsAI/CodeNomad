@@ -125,8 +125,7 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
         .layout_size("session-stack")
         .map_or(s.shell.width(), |size| size[0]);
     let compact_preview = rune_theme_codenomad::web_preview::compact_toolbar(preview_width);
-    let expanded = interruption_expanded(s)
-        || (showing_web && (s.composer.aside.open || s.composer.live_voice.is_open()));
+    let expanded = interruption_expanded(s) || (showing_web && s.composer.live_voice.is_open());
     let visible_viewport = cx
         .layout_size("session-shell")
         .or_else(|| cx.layout_size("session-stack"))

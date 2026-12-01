@@ -435,6 +435,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if panel_keys(s, event, tx) {
         return true;
     }
+    if crate::composer::btw::handle_escape(s, event, tx) {
+        return true;
+    }
     if !tx.key_repeat() && event.mods == Mods::default() && event.key == Key::Escape {
         if crate::git::has_preview(s) {
             crate::git::close_preview(s);
@@ -470,6 +473,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if crate::platform::titlebar::handle_key(s, event, tx) {
+        return true;
+    }
+    if shortcuts::type_to_focus(s, event, tx) {
         return true;
     }
     crate::chat::reading::history_paging_key(s, event, tx)

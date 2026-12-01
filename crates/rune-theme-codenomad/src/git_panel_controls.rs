@@ -440,7 +440,7 @@ pub struct WorktreeMenuEntry<'a> {
     pub selectable: bool,
 }
 
-/// Properties for the rich session worktree menu (`~440px` wide with full path, Copy, and Delete).
+/// Properties for the rich session worktree menu (`~440px` wide with full path, Copy, Open, and Delete).
 pub struct WorktreeMenuProps<'a> {
     pub entries: &'a [WorktreeMenuEntry<'a>],
     pub current_label: Option<&'a str>,
@@ -449,6 +449,8 @@ pub struct WorktreeMenuProps<'a> {
     pub create_description: &'a str,
     pub create_disabled: bool,
     pub copy_label: &'a str,
+    pub open_in_file_manager_label: &'a str,
+    pub can_open_in_file_manager: bool,
     pub delete_label: &'a str,
     pub viewport_width: f32,
     pub open: bool,
@@ -463,6 +465,7 @@ pub fn session_worktree_bar<S: 'static>(
     choose: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
     on_create: impl Fn(&mut S, &mut Tx) + 'static,
     on_copy: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+    on_open_in_file_manager: impl Fn(&mut S, String, String, &mut Tx) + Clone + 'static,
     on_delete: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
     overlays: &mut Vec<El>,
 ) -> Option<El> {
@@ -633,7 +636,7 @@ pub fn session_worktree_bar<S: 'static>(
                 label_col = label_col.opacity(0.5);
             }
 
-            let mut actions_col = col().items_center().justify_between().gap(4.0);
+            let mut actions_col = col().items_end().justify_between().gap(4.0);
             if entry.removable {
                 let del_slug = entry.slug.to_owned();
                 let del_cb = on_delete.clone();
@@ -671,27 +674,57 @@ pub fn session_worktree_bar<S: 'static>(
                 let copy_action =
                     Rc::new(move |s: &mut S, tx: &mut Tx| copy_cb(s, copy_dir.clone(), tx));
                 let copy_click = copy_action.clone();
-                actions_col = actions_col.child(
-                    row()
-                        .key(format!("session-worktree-copy-{}", entry.slug))
-                        .role("button")
-                        .label(props.copy_label)
-                        .help(props.copy_label)
-                        .focusable(true)
-                        .size(20.0, 20.0)
-                        .center()
-                        .cursor(rune::Cursor::Pointer)
-                        .fill(Color::TRANSPARENT)
-                        .hover(t.color("surface-interactive-hover"))
-                        .focus_ring(1.0, -1.0, k.c.border_focus)
-                        .on_press_tx(move |s, tx| copy_click(s, tx))
-                        .on_key(layout::enter_action(copy_action))
-                        .child(
-                            rune::icon(&crate::shell::icons::COPY, 12.0)
-                                .color(t.color("text-secondary"))
-                                .a11y_hidden(),
-                        ),
-                );
+                let copy_btn = row()
+                    .key(format!("session-worktree-copy-{}", entry.slug))
+                    .role("button")
+                    .label(props.copy_label)
+                    .help(props.copy_label)
+                    .focusable(true)
+                    .size(20.0, 20.0)
+                    .center()
+                    .cursor(rune::Cursor::Pointer)
+                    .fill(Color::TRANSPARENT)
+                    .hover(t.color("surface-interactive-hover"))
+                    .focus_ring(1.0, -1.0, k.c.border_focus)
+                    .on_press_tx(move |s, tx| copy_click(s, tx))
+                    .on_key(layout::enter_action(copy_action))
+                    .child(
+                        rune::icon(&crate::shell::icons::COPY, 12.0)
+                            .color(t.color("text-secondary"))
+                            .a11y_hidden(),
+                    );
+                let mut bottom_actions = row().items_center().gap(4.0).child(copy_btn);
+                if props.can_open_in_file_manager {
+                    let open_slug = entry.slug.to_owned();
+                    let open_dir = entry.directory.to_owned();
+                    let open_cb = on_open_in_file_manager.clone();
+                    let open_action = Rc::new(move |s: &mut S, tx: &mut Tx| {
+                        open_cb(s, open_slug.clone(), open_dir.clone(), tx);
+                    });
+                    let open_click = open_action.clone();
+                    bottom_actions = bottom_actions.child(
+                        row()
+                            .key(format!("session-worktree-open-{}", entry.slug))
+                            .role("button")
+                            .label(props.open_in_file_manager_label)
+                            .help(props.open_in_file_manager_label)
+                            .focusable(true)
+                            .size(20.0, 20.0)
+                            .center()
+                            .cursor(rune::Cursor::Pointer)
+                            .fill(Color::TRANSPARENT)
+                            .hover(t.color("surface-interactive-hover"))
+                            .focus_ring(1.0, -1.0, k.c.border_focus)
+                            .on_press_tx(move |s, tx| open_click(s, tx))
+                            .on_key(layout::enter_action(open_action))
+                            .child(
+                                rune::icon(&crate::workspace_tree::icons::FOLDER_OPEN, 12.0)
+                                    .color(t.color("text-secondary"))
+                                    .a11y_hidden(),
+                            ),
+                    );
+                }
+                actions_col = actions_col.child(bottom_actions);
             }
 
             let mut item_row = row()
