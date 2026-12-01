@@ -1,24 +1,15 @@
 use crate::composer::device::Error;
-#[cfg(not(target_arch = "wasm32"))]
+use rune::file_dialog::FileHandle;
 use std::path::Path;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
-pub async fn read(path: PathBuf, limit: usize) -> Result<Arc<[u8]>, Error> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        tokio::task::spawn_blocking(move || read_bounded(&path, limit))
-            .await
-            .map_err(|_| Error::Unreadable)?
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (path, limit);
-        Err(Error::Unreadable)
-    }
+pub async fn read(file: FileHandle, limit: usize) -> Result<Arc<[u8]>, Error> {
+    tokio::task::spawn_blocking(move || read_bounded(&file, limit))
+        .await
+        .map_err(|_| Error::Unreadable)?
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn read_bounded(path: &Path, limit: usize) -> Result<Arc<[u8]>, Error> {
+fn read_bounded(handle: &FileHandle, limit: usize) -> Result<Arc<[u8]>, Error> {
     use std::io::Read;
     let limit = limit.min(crate::composer::draft::MAX_FILE);
     let over = if limit == crate::composer::draft::MAX_FILE {
@@ -26,22 +17,24 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Arc<[u8]>, Error> {
     } else {
         Error::Limit
     };
-    let metadata = std::fs::metadata(path).map_err(|_| Error::Unreadable)?;
-    if !metadata.is_file() {
-        return Err(Error::Unreadable);
-    }
-    if metadata.len() > limit as u64 {
-        return Err(over);
-    }
-    let mut file = std::fs::File::open(path).map_err(|_| Error::Unreadable)?;
-    let metadata = file.metadata().map_err(|_| Error::Unreadable)?;
-    if !metadata.is_file() {
-        return Err(Error::Unreadable);
-    }
-    if metadata.len() > limit as u64 {
-        return Err(over);
-    }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut file: Box<dyn Read + Send> = if let Some(path) = handle.path() {
+        let check = |metadata: std::fs::Metadata| {
+            if !metadata.is_file() {
+                Err(Error::Unreadable)
+            } else if metadata.len() > limit as u64 {
+                Err(over)
+            } else {
+                Ok(())
+            }
+        };
+        check(std::fs::metadata(path).map_err(|_| Error::Unreadable)?)?;
+        let file = std::fs::File::open(path).map_err(|_| Error::Unreadable)?;
+        check(file.metadata().map_err(|_| Error::Unreadable)?)?;
+        Box::new(file)
+    } else {
+        handle.reader().map_err(|_| Error::Unreadable)?
+    };
+    let mut bytes = Vec::new();
     let mut block = [0u8; 16 * 1024];
     loop {
         let remaining = limit - bytes.len();
@@ -63,7 +56,6 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Arc<[u8]>, Error> {
     Ok(bytes.into())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn mime(path: &Path) -> &'static str {
     let extension = path
         .file_name()

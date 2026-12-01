@@ -336,7 +336,7 @@ fn save_report<S: 'static>(
         };
         let owner = info.owner.clone();
         info.diagnostics.saving = true;
-        tx.save_file(
+        tx.pick_save_file(
             rune::file_dialog::FileDialogOptions {
                 file_name: Some(name),
                 ..Default::default()
@@ -346,11 +346,11 @@ fn save_report<S: 'static>(
                     return;
                 };
                 match result {
-                    Ok(Some(path)) => {
+                    Ok(Some(file)) => {
                         let (out, reply) = bounded(1);
                         info.diagnostics.save = Some((seq, reply));
                         platform::spawn(async move {
-                            send(out, device::save(path, report).await, &wake);
+                            send(out, device::save(file, report).await, &wake);
                         });
                     }
                     result => {

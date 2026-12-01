@@ -228,8 +228,8 @@ pub(crate) fn copy(text: &str, done: impl FnOnce(bool) + 'static) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn save(path: std::path::PathBuf, text: String) -> bool {
-    tokio::task::spawn_blocking(move || std::fs::write(path, text))
+pub(crate) async fn save(file: rune::file_dialog::FileHandle, text: String) -> bool {
+    tokio::task::spawn_blocking(move || file.write_bytes(text.as_bytes()))
         .await
         .is_ok_and(|result| result.is_ok())
 }

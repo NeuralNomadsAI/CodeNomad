@@ -11,10 +11,19 @@ use std::sync::Arc;
 
 pub enum Source {
     #[cfg(not(target_arch = "wasm32"))]
-    Path(std::path::PathBuf),
+    Document(rune::file_dialog::FileHandle),
     #[cfg(target_arch = "wasm32")]
     File(web_sys::File),
     Png(rune::clipboard::ClipboardImage),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn document_offer(file: rune::file_dialog::FileHandle) -> Offer {
+    Offer {
+        name: file.name().into(),
+        mime: super::device_file::mime(std::path::Path::new(file.name())).into(),
+        source: Source::Document(file),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,11 +31,10 @@ pub fn drop_files(s: &mut State, paths: &[std::path::PathBuf]) {
     device::enqueue(
         s,
         paths.iter().take(MAX_FILES + 1).filter_map(|path| {
-            Some(Offer {
-                name: path.file_name()?.to_string_lossy().into_owned(),
-                mime: super::device_file::mime(path).into(),
-                source: Source::Path(path.clone()),
-            })
+            path.file_name()?;
+            Some(document_offer(rune::file_dialog::FileHandle::from_path(
+                path,
+            )))
         }),
     );
 }
@@ -69,7 +77,7 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
     {
         let scope = s.input_scope.clone();
         let generation = s.composer.device.generation;
-        tx.open_file(
+        tx.pick_files(
             rune::file_dialog::FileDialogOptions {
                 title: t("promptInput.attachFiles.ariaLabel").into(),
                 ..Default::default()
@@ -80,7 +88,10 @@ pub fn choose(s: &mut State, tx: &mut Tx) {
                 }
                 s.composer.device.choosing = false;
                 match result {
-                    Ok(Some(path)) => drop_files(s, &[path]),
+                    Ok(Some(files)) => device::enqueue(
+                        s,
+                        files.into_iter().take(MAX_FILES + 1).map(document_offer),
+                    ),
                     Ok(None) => {}
                     Err(_) => {
                         s.composer.device.notice =
@@ -107,7 +118,7 @@ pub async fn read(source: &Source, limit: usize) -> Result<Arc<[u8]>, Error> {
     let limit = limit.min(MAX_FILE);
     match source {
         #[cfg(not(target_arch = "wasm32"))]
-        Source::Path(path) => super::device_file::read(path.clone(), limit).await,
+        Source::Document(file) => super::device_file::read(file.clone(), limit).await,
         Source::Png(image) if image.png().len() <= limit => Ok(image.png().into()),
         Source::Png(_) => Err(Error::Limit),
         #[cfg(target_arch = "wasm32")]
@@ -138,6 +149,28 @@ pub async fn read(source: &Source, limit: usize) -> Result<Arc<[u8]>, Error> {
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, closure::Closure};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pathless_document_keeps_its_name_and_respects_the_remaining_budget() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let offer = document_offer(rune::file_dialog::FileHandle::from_bytes(
+            "note.txt", b"abc",
+        ));
+        assert_eq!(offer.name, "note.txt");
+        assert_eq!(offer.mime, "text/plain");
+        assert!(matches!(
+            runtime.block_on(read(&offer.source, 2)),
+            Err(Error::Limit)
+        ));
+        assert_eq!(&*runtime.block_on(read(&offer.source, 3)).unwrap(), b"abc");
+    }
+}
 
 #[cfg(target_arch = "wasm32")]
 pub struct Choice {
