@@ -336,7 +336,6 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
         close_control: WindowCloseState::default(),
     }));
     tx.focus_when_shown(CREATE_FOCUS, true);
-    tx.instant();
     true
 }
 
@@ -380,7 +379,6 @@ pub(crate) fn open_delete(
         close_control: WindowCloseState::default(),
     }));
     tx.focus_when_shown(theme::DELETE_CANCEL, true);
-    tx.instant();
     true
 }
 

@@ -119,29 +119,8 @@ pub fn disclosure<S: 'static>(
         .on_key(layout::enter_action(action))
         .key(format!("toggle-{key}"));
 
-    if !expanded {
-        trigger = trigger.min_h(chip_h).items_center();
-        if let Some(heading) = heading {
-            let head = row()
-                .key("head")
-                .min_h(chip_h)
-                .items_center()
-                .gap(gap)
-                .child(chevron)
-                .child(
-                    text(heading)
-                        .text_role(TextRole::Label)
-                        .color(theme.color("text-muted"))
-                        .a11y_hidden(),
-                )
-                .a11y_hidden();
-            trigger = trigger.child(head);
-        } else {
-            trigger = trigger.child(chevron);
-        }
-        trigger = trigger.child(summary_strip(key, items, theme).a11y_hidden());
-    } else if let Some(heading) = heading {
-        let head = row()
+    let make_head = |heading: &str, chevron: El| {
+        row()
             .key("head")
             .min_h(chip_h)
             .items_center()
@@ -153,17 +132,27 @@ pub fn disclosure<S: 'static>(
                     .color(theme.color("text-muted"))
                     .a11y_hidden(),
             )
-            .a11y_hidden();
-        trigger =
-            trigger
-                .flex_wrap()
-                .items_center()
-                .child(head)
-                .children(items.iter().enumerate().map(|(i, item)| {
-                    metric(item.label, item.value, item.full)
-                        .key(format!("chip-{key}-{i}"))
-                        .a11y_hidden()
-                }));
+            .a11y_hidden()
+    };
+
+    if !expanded {
+        trigger = trigger.min_h(chip_h).items_center();
+        if let Some(heading) = heading {
+            trigger = trigger.child(make_head(heading, chevron));
+        } else {
+            trigger = trigger.child(chevron);
+        }
+        trigger = trigger.child(summary_strip(key, items, theme).a11y_hidden());
+    } else if let Some(heading) = heading {
+        trigger = trigger
+            .flex_wrap()
+            .items_center()
+            .child(make_head(heading, chevron))
+            .children(items.iter().enumerate().map(|(i, item)| {
+                metric(item.label, item.value, item.full)
+                    .key(format!("chip-{key}-{i}"))
+                    .a11y_hidden()
+            }));
     } else {
         let chips = row()
             .remaining()

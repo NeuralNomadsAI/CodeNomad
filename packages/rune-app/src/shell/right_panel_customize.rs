@@ -422,14 +422,7 @@ fn scoped(
     s: &State,
     act: impl Fn(&mut State, &codenomad_client::Wake) + 'static,
 ) -> Rc<dyn Fn(&mut State, &mut Tx)> {
-    let scope = s.input_scope.clone();
-    Rc::new(move |s, tx| {
-        if s.current_scope(&scope) && s.status_services.customize.popover_open {
-            let wake = s.wake.clone();
-            act(s, &wake);
-            tx.instant();
-        }
-    })
+    scoped_with(s, true, act)
 }
 
 /// Same scoped Extensions handler without `tx.instant()` so disclosure chevrons rotate smoothly
@@ -438,11 +431,22 @@ fn scoped_disclosure(
     s: &State,
     act: impl Fn(&mut State, &codenomad_client::Wake) + 'static,
 ) -> Rc<dyn Fn(&mut State, &mut Tx)> {
+    scoped_with(s, false, act)
+}
+
+fn scoped_with(
+    s: &State,
+    instant: bool,
+    act: impl Fn(&mut State, &codenomad_client::Wake) + 'static,
+) -> Rc<dyn Fn(&mut State, &mut Tx)> {
     let scope = s.input_scope.clone();
-    Rc::new(move |s, _tx| {
+    Rc::new(move |s, tx| {
         if s.current_scope(&scope) && s.status_services.customize.popover_open {
             let wake = s.wake.clone();
             act(s, &wake);
+            if instant {
+                tx.instant();
+            }
         }
     })
 }

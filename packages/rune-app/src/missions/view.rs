@@ -66,7 +66,10 @@ pub(crate) fn panel_body<S: 'static>(
         scope: ui.scope.clone(),
     };
     let mut actions = Some(actions);
-    let mut list = mtheme::list_column().role("list").label(heading);
+    let mut list = mtheme::column()
+        .key("missions-list")
+        .role("list")
+        .label(heading);
     let mut shown = false;
     let mut selected_mounted = false;
     for item in ui.shown_rows() {
@@ -161,7 +164,7 @@ pub(crate) fn panel_body<S: 'static>(
             )));
         }
     }
-    let mut body = theme::scroll();
+    let mut body = mtheme::panel_scroll();
     let mut editor_layers = Vec::new();
     if let Some(brief) = super::briefs_view::view(ui, scoped.clone()) {
         body = body.child(brief);

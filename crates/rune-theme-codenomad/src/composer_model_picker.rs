@@ -103,13 +103,10 @@ fn searchable_picker_popover<S: 'static>(
 
     layer.push(scrim_tx(scrim_key, on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(popover::anchored(
-        &k,
-        elevated,
-        anchor,
-        Placement::TopStart,
-        4.0,
-    ));
+    layer.push(
+        popover::anchored(&k, elevated, anchor, Placement::TopStart, 4.0)
+            .transition(rune::Transition::identity()),
+    );
 }
 
 /// Square star toggle next to the model search input (`BA21`).
@@ -335,13 +332,10 @@ pub fn thinking_picker_popover<S: 'static>(
 
     layer.push(scrim_tx("composer-thinking-menu-scrim", on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);
-    layer.push(popover::anchored(
-        &k,
-        elevated,
-        anchor,
-        Placement::TopStart,
-        4.0,
-    ));
+    layer.push(
+        popover::anchored(&k, elevated, anchor, Placement::TopStart, 4.0)
+            .transition(rune::Transition::identity()),
+    );
 }
 
 /// Inline star button for toggling a model as favorite without closing the picker.

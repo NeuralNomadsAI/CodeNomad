@@ -315,7 +315,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                     ui.placement_picker = None;
                 }
             },
-            move |s: &mut State, slug: String, tx: &mut Tx| {
+            move |s: &mut State, slug: String, _tx: &mut Tx| {
                 if !s.current_scope(&choose_scope) {
                     return;
                 }
@@ -420,6 +420,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
             if let Some(slug) = chosen {
                 launcher::place(s, slug);
             }
+            tx.instant();
         },
         overlays,
     )

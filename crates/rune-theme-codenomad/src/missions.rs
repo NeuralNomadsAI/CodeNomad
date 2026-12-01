@@ -186,8 +186,8 @@ pub fn column() -> El {
     col().full_width().min_w(0.0)
 }
 
-pub fn list_column() -> El {
-    column().instant_changes()
+pub fn panel_scroll() -> El {
+    crate::git_panel::scroll().instant_changes()
 }
 
 /// Solid-parity Missions header (`MissionPanelHeader` in `mission-picker.tsx`):

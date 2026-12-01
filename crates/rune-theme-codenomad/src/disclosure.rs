@@ -6,7 +6,7 @@ use rune::{El, Icon, Spring, icon};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Critically-damped spring driven by `.disclosure-chevron`'s generated CSS duration token.
-pub(crate) fn spring() -> Spring {
+fn spring() -> Spring {
     kit(layout::dark()).motion.disclosure
 }
 
@@ -43,25 +43,6 @@ pub(crate) fn glyph(icon_glyph: &'static Icon, open: bool, size: f32, mirror_rtl
     arrow
 }
 
-/// Animated 90° disclosure turn for a down-pointing glyph (`-90°` closed → `0°` open), preserving
-/// the exact unrotated open glyph. Mirrored in RTL when `mirror_rtl` is true.
-pub(crate) fn glyph_from_down(
-    icon_glyph: &'static Icon,
-    open: bool,
-    size: f32,
-    mirror_rtl: bool,
-) -> El {
-    let mut arrow = icon(icon_glyph, size)
-        .key("disclosure-chevron")
-        .icon_rotation(if open { 0.0 } else { -FRAC_PI_2 })
-        .motion(spring())
-        .a11y_hidden();
-    if mirror_rtl {
-        arrow = arrow.mirror_in_rtl();
-    }
-    arrow
-}
-
 /// Animated 180° selector chevron (`v` → `^`) for combobox/select triggers and dock toggles.
 pub(crate) fn selector_chevron(open: bool, size: f32) -> El {
     icon(&crate::workspace_tree::icons::CHEVRON_DOWN, size)
@@ -79,7 +60,6 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Variant {
         Right { mirror_rtl: bool },
-        Down { mirror_rtl: bool },
         Selector,
     }
 
@@ -101,10 +81,6 @@ mod tests {
                     mirror_rtl,
                 )
                 .color(Color::WHITE),
-                Variant::Down { mirror_rtl } => {
-                    glyph_from_down(kit(true).glyph.triangle_down, s.open, 13.0, mirror_rtl)
-                        .color(Color::WHITE)
-                }
                 Variant::Selector => selector_chevron(s.open, 12.0).color(Color::WHITE),
             };
             let mut root = col().size(120.0, 120.0).child(arrow);
@@ -135,7 +111,6 @@ mod tests {
     #[test]
     fn disclosure_chevron_springs_both_ways_and_snaps_on_first_frame_under_reduced_motion() {
         for reduced in [false, true] {
-            // Mount closed -> open -> close.
             let mut rt = Runtime::new(
                 Toggle {
                     open: false,
@@ -184,7 +159,6 @@ mod tests {
                 );
             }
 
-            // Mount open -> close (proves closing works directly from an open mount).
             let mut open_mount = Runtime::new(
                 Toggle {
                     open: true,
@@ -235,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn disclosure_glyphs_respect_rtl_policy_and_preserve_down_glyph_when_open() {
+    fn disclosure_glyphs_respect_rtl_mirror_policy() {
         let mut rtl_mirrored = Runtime::new(
             Toggle {
                 open: true,
@@ -273,46 +247,6 @@ mod tests {
             "non-mirrored RTL open chevron preserves +90 deg turn: {}",
             glyph_turn(&rtl_fixed)
         );
-
-        // Down-pointing glyph starts at -90 deg (LTR) or +90 deg (RTL) when closed, and 0 when open.
-        let mut down_ltr = Runtime::new(
-            Toggle {
-                open: false,
-                variant: Variant::Down { mirror_rtl: true },
-                rtl: false,
-                instant_parent: false,
-                sibling_body: false,
-            },
-            render,
-            (120.0, 120.0),
-            Env::new(true, 1.0),
-        );
-        down_ltr.frame(0.0);
-        assert!((glyph_turn(&down_ltr) + FRAC_PI_2).abs() < 1e-4);
-        down_ltr.update(|s, _| s.open = true);
-        down_ltr.frame(1.0 / 60.0);
-        down_ltr.frame(1.0 / 60.0);
-        let mid = glyph_turn(&down_ltr);
-        assert!(mid > -FRAC_PI_2 + 0.05 && mid < -0.05);
-
-        let mut down_rtl = Runtime::new(
-            Toggle {
-                open: false,
-                variant: Variant::Down { mirror_rtl: true },
-                rtl: true,
-                instant_parent: false,
-                sibling_body: false,
-            },
-            render,
-            (120.0, 120.0),
-            Env::new(true, 1.0),
-        );
-        down_rtl.frame(0.0);
-        assert!(
-            (glyph_turn(&down_rtl) - FRAC_PI_2).abs() < 1e-4,
-            "RTL closed down-glyph points left (+90 deg): {}",
-            glyph_turn(&down_rtl)
-        );
     }
 
     #[test]
@@ -345,7 +279,6 @@ mod tests {
             "chevron still springs mid-turn on frame 1 while layout snapped: {turn_f1}"
         );
 
-        // Collapsing also snaps the sibling row back immediately while the chevron turns back.
         for _ in 0..20 {
             rt.frame(1.0 / 60.0);
         }
