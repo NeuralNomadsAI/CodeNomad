@@ -1,0 +1,43 @@
+# Use only for the Windows desktop client build. Keep the WASM bundle, server and
+# setup on their own dist settings.
+[profile.dist]
+opt-level = "s"
+
+[profile.dist.package]
+# Keep the transcript's shared views, text shaping, layout and syntax at -O3.
+codenomad-client.opt-level = 3
+rune-theme-codenomad.opt-level = 3
+rune.opt-level = 3
+rune-core.opt-level = 3
+rune-edit.opt-level = 3
+rune-kit.opt-level = 3
+rune-motion.opt-level = 3
+rune-taffy.opt-level = 3
+taffy.opt-level = 3
+rune-text.opt-level = 3
+harfrust.opt-level = 3
+skrifa.opt-level = 3
+swash.opt-level = 3
+parley.opt-level = 3
+parley_engine.opt-level = 3
+fontique.opt-level = 3
+read-fonts.opt-level = 3
+icu_segmenter.opt-level = 3
+rune-highlights.opt-level = 3
+pulldown-cmark.opt-level = 3
+# GPU submission, native images and media.
+rune-gpu.opt-level = 3
+wgpu.opt-level = 3
+wgpu-core.opt-level = 3
+wgpu-hal.opt-level = 3
+naga.opt-level = 3
+rune-image.opt-level = 3
+rune-media.opt-level = 3
+image.opt-level = 3
+rav1d.opt-level = 3
+yuv.opt-level = 3
+resvg.opt-level = 3
+# HTTP, SSE and TLS.
+reqwest.opt-level = 3
+rustls.opt-level = 3
+tokio.opt-level = 3
