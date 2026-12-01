@@ -156,7 +156,7 @@ mod tests {
         let meta = json!({"revision":7,"target":"report","taskKey":"worker"});
         let first = input(&m, &meta).unwrap();
         assert_eq!(first["sessionID"], "ses_worker");
-        assert_eq!(first["id"], format!("msg_{}", token("recovery\0msn_fixture\07\0report\0worker", 28)));
+        assert_eq!(first["id"], format!("msg_{}", token("recovery\0msn_fixture\x007\0report\0worker", 28)));
         assert!(input(&m, &json!({"revision":6,"target":"report","taskKey":"worker"})).is_err());
         assert!(input(&m, &json!({"revision":7,"target":"coordinator","taskKey":"worker"})).is_err());
         let mut ended = m;
