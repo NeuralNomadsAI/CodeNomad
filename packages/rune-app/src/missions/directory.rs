@@ -1,4 +1,5 @@
 use super::{
+    child_activity::{self, TaskFact},
     detail::{CancelToken, Detail, read_window},
     observation::{Observation, RowActivity},
     reader::Reader,
@@ -10,13 +11,16 @@ use codenomad_client::{
     bounded,
     history::Result,
     missions::{
-        Cleanup, DirectoryChanged, DirectoryPage, DirectoryRows, RunState, Status, Summary, Window,
+        ActorState, Cleanup, DirectoryChanged, DirectoryPage, DirectoryRows, RunState, Status,
+        Summary, TaskMark, TaskStatus, Window,
     },
     runtime::timeout,
 };
 use rune::edit::TextEdit;
+use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
 use std::{
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::Duration,
 };
 
@@ -24,11 +28,50 @@ const MAX_ROW_ACTIVITY_PROBES: usize = 8;
 const MAX_CONCURRENT_ROW_ACTIVITY_PROBES: usize = 1;
 const ROW_ACTIVITY_INTERVAL: f64 = 5.0;
 
+#[derive(Default)]
 struct RowObservation {
     display: RowActivity,
     family_sessions: Option<HashSet<String>>,
+    // Marks are captured at the summary revision; native activity changes independently.
+    marks: Option<Arc<child_activity::Marks>>,
+    detail_marks: Option<child_activity::Marks>,
+    actors: Option<HashMap<String, ActorState>>,
+    native: child_activity::native::Evidence,
+    activity_attempted: bool,
+    flag_attempted: bool,
+    flag_observed: bool,
+    flag_only: bool,
+    marks_only: bool,
 }
 
+fn flag_probe_wanted(row: &Summary) -> bool {
+    row.status == Status::Active
+        && !matches!(
+            row.run_state,
+            Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
+        )
+}
+
+fn task_marks_wanted(row: &Summary, seen: Option<u64>) -> bool {
+    row.task_count != Some(0)
+        && (matches!(row.status, Status::Active | Status::Failed)
+            || seen.is_some_and(|seen| row.updated_at > seen as f64))
+}
+
+fn row_probe_targets<'a>(
+    rows: &'a [Summary],
+    selected: Option<&'a str>,
+    seen: &'a super::TaskSeen,
+) -> impl Iterator<Item = (&'a Summary, bool, bool)> {
+    let mut flags = 0;
+    rows.iter().filter_map(move |row| {
+        let selected = selected == Some(row.id.as_str());
+        let flag = !selected && flag_probe_wanted(row) && flags < MAX_ROW_ACTIVITY_PROBES;
+        flags += usize::from(flag);
+        let marks = task_marks_wanted(row, seen.through(&row.id));
+        (flag || marks).then_some((row, flag, marks))
+    })
+}
 #[derive(Default)]
 struct RowInvalidation {
     sessions: HashSet<String>,
@@ -153,6 +196,10 @@ pub(crate) struct Panel {
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
     seen_initialized: bool,
+    pub(crate) task_seen: super::TaskSeen,
+    #[cfg(not(test))]
+    solid_task_seen_scope: Option<String>,
+    cached_session_activity: HashMap<String, ActorState>,
     row_activity_out: Sender<(String, u64, u64, Result<RowObservation>)>,
     row_activity_in: Receiver<(String, u64, u64, Result<RowObservation>)>,
     row_activity_epoch: u64,
@@ -160,8 +207,11 @@ pub(crate) struct Panel {
     row_activity_settled: Option<f64>,
     row_activity_dirty: HashMap<String, RowInvalidation>,
     row_activity_deferred: HashMap<String, u64>,
+    row_flag_deferred: HashMap<String, u64>,
     row_activities: HashMap<String, (u64, u64, RowObservation)>,
     row_activity_flights: HashMap<String, (u64, CancelToken)>,
+    row_chevron_flights: HashMap<String, (u64, CancelToken)>,
+    row_chevron_slot: Arc<async_lock::Semaphore>,
     reader_suspended: bool,
     pub(super) overflow_menu_open: bool,
     pub(super) toolbar_staging: std::cell::RefCell<ToolbarStaging>,
@@ -210,6 +260,10 @@ impl Panel {
             expanded_missions: HashSet::new(),
             seen_completed: HashSet::new(),
             seen_initialized: false,
+            task_seen: super::TaskSeen::default(),
+            #[cfg(not(test))]
+            solid_task_seen_scope: None,
+            cached_session_activity: HashMap::new(),
             row_activity_out,
             row_activity_in,
             row_activity_epoch: 1,
@@ -217,8 +271,11 @@ impl Panel {
             row_activity_settled: None,
             row_activity_dirty: HashMap::new(),
             row_activity_deferred: HashMap::new(),
+            row_flag_deferred: HashMap::new(),
             row_activities: HashMap::new(),
             row_activity_flights: HashMap::new(),
+            row_chevron_flights: HashMap::new(),
+            row_chevron_slot: Arc::new(async_lock::Semaphore::new(1)),
             reader_suspended: false,
             overflow_menu_open: false,
             toolbar_staging: std::cell::RefCell::new(ToolbarStaging::default()),
@@ -286,7 +343,11 @@ impl Panel {
         if include_control {
             self.control_fields.mark_cancel();
         }
-        for (_, cancel) in self.row_activity_flights.values() {
+        for (_, cancel) in self
+            .row_activity_flights
+            .values()
+            .chain(self.row_chevron_flights.values())
+        {
             cancel.mark_aborted();
         }
         self.calendars.mark_cancel_reads();
@@ -477,6 +538,7 @@ impl Panel {
                 task_id: task_id.to_owned(),
                 task_key: task_key.to_owned(),
             });
+            self.acknowledge_task(mission_id, task_id, task_key);
             self.reader.open_task(
                 mission_id.to_owned(),
                 task_id.to_owned(),
@@ -532,6 +594,7 @@ impl Panel {
             self.cancel_row_activities();
             self.row_activity_dirty.clear();
             self.row_activity_deferred.clear();
+            self.row_flag_deferred.clear();
             if !self.summaries.is_empty() {
                 self.row_activity_due = Some(self.now + 0.25);
             }
@@ -791,19 +854,19 @@ impl Panel {
             if self.selected.is_some() {
                 self.observation.invalidate(now);
             }
-            for row in self
-                .summaries
-                .iter()
-                .filter(|row| {
-                    row.status == Status::Active
-                        && self.selected.as_deref() != Some(row.id.as_str())
-                        && !matches!(
-                            row.run_state,
-                            Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
-                        )
-                })
-                .take(MAX_ROW_ACTIVITY_PROBES)
+            for (row, flag, marks) in
+                row_probe_targets(&self.summaries, self.selected.as_deref(), &self.task_seen)
             {
+                let can_change = marks
+                    && self
+                        .row_activities
+                        .get(&row.id)
+                        .filter(|(rev, _, _)| *rev == row.revision)
+                        .and_then(|(_, _, entry)| entry.marks.as_deref())
+                        .is_none_or(|marks| marks.tasks.iter().any(TaskMark::live));
+                if !(flag || can_change) {
+                    continue;
+                }
                 let family = self
                     .row_activities
                     .get(&row.id)
@@ -811,6 +874,7 @@ impl Panel {
                         *revision == row.revision
                             && *epoch == self.row_activity_epoch
                             && !self.row_activity_flights.contains_key(&row.id)
+                            && !self.row_chevron_flights.contains_key(&row.id)
                             && !self.row_activity_dirty.contains_key(&row.id)
                     })
                     .and_then(|(_, _, observation)| observation.family_sessions.as_ref());
@@ -1076,20 +1140,19 @@ impl Panel {
                 );
                 let coord = snapshot.header.root.coordinator_session_id();
                 if let Some(live) = self.observation.row_activity(coord) {
-                    let entry = (
-                        snapshot.header.root.revision,
-                        // Selection owns a separate observation; revalidate the row after
-                        // deselection even when a pending selected refresh was cancelled.
-                        0,
-                        RowObservation {
-                            display: live,
-                            family_sessions: None,
-                        },
-                    );
-                    if self.row_activities.get(id).map(|(_, _, a)| a.display) != Some(live) {
-                        changed = true;
+                    let (revision, freshness, entry) =
+                        self.row_activities.entry(id.clone()).or_insert_with(|| {
+                            (snapshot.header.root.revision, 0, RowObservation::default())
+                        });
+                    if *revision <= snapshot.header.root.revision {
+                        if *revision != snapshot.header.root.revision {
+                            *revision = snapshot.header.root.revision;
+                            *freshness = 0;
+                            *entry = RowObservation::default();
+                        }
+                        changed |= entry.display != live;
+                        entry.display = live;
                     }
-                    self.row_activities.insert(id.clone(), entry);
                 }
             }
         } else if self.reader.is_open()
@@ -1168,6 +1231,7 @@ impl Panel {
                     task_id: tid.clone(),
                     task_key: key.clone(),
                 });
+                self.acknowledge_task(&mid, &tid, &key);
                 self.reader.resolve_lookup(mid, tid, key);
                 changed = true;
             } else if self.detail.take_lookup_failed("", &tkey) {
@@ -1357,21 +1421,95 @@ impl Panel {
             if self
                 .row_activity_flights
                 .get(&id)
+                .or_else(|| self.row_chevron_flights.get(&id))
                 .is_none_or(|(flight_epoch, _)| *flight_epoch != epoch)
             {
                 continue;
             }
-            self.row_activity_flights.remove(&id);
-            self.row_activity_settled = Some(self.now);
+            if let Ok(flag) = &result
+                && flag.flag_only
+            {
+                if let Some(flight) = self.row_activity_flights.remove(&id) {
+                    self.row_chevron_flights.insert(id.clone(), flight);
+                    self.row_activity_settled = Some(self.now);
+                    row_activity_settled = true;
+                    if !flag.flag_attempted {
+                        self.row_flag_deferred.insert(id.clone(), revision);
+                    }
+                }
+                if flag.flag_attempted
+                    && epoch == self.row_activity_epoch
+                    && self
+                        .summaries
+                        .iter()
+                        .any(|row| row.id == id && row.revision == revision)
+                {
+                    let (old_revision, freshness, entry) =
+                        self.row_activities.entry(id).or_default();
+                    if *old_revision != revision {
+                        *old_revision = revision;
+                        *freshness = 0;
+                        *entry = RowObservation::default();
+                    }
+                    changed |= entry.display != flag.display;
+                    entry.display = flag.display;
+                    entry.family_sessions.clone_from(&flag.family_sessions);
+                }
+                continue;
+            }
+            if let Ok(stage) = &result
+                && stage.marks_only
+            {
+                if epoch == self.row_activity_epoch
+                    && self
+                        .summaries
+                        .iter()
+                        .any(|row| row.id == id && row.revision == revision)
+                {
+                    let (old_revision, freshness, entry) =
+                        self.row_activities.entry(id).or_default();
+                    if *old_revision != revision {
+                        *old_revision = revision;
+                        *freshness = 0;
+                        let display = entry.display;
+                        *entry = RowObservation {
+                            display,
+                            ..RowObservation::default()
+                        };
+                    }
+                    entry.marks.clone_from(&stage.marks);
+                    changed = true;
+                }
+                continue;
+            }
+            if self.row_activity_flights.remove(&id).is_some() {
+                self.row_activity_settled = Some(self.now);
+                if result.is_err() {
+                    self.row_flag_deferred.insert(id.clone(), revision);
+                }
+            }
+            self.row_chevron_flights.remove(&id);
             self.row_activity_deferred.insert(id.clone(), revision);
             row_activity_settled = true;
-            if let Ok(activity) = result
+            if let Ok(mut activity) = result
                 && epoch == self.row_activity_epoch
                 && self
                     .summaries
                     .iter()
                     .any(|row| row.id == id && row.revision == revision)
             {
+                if let Some((old_revision, _, old)) = self.row_activities.get_mut(&id) {
+                    if activity.actors.is_none() && *old_revision == revision {
+                        activity.actors = old.actors.take();
+                        activity.native = std::mem::take(&mut old.native);
+                    }
+                    if *old_revision == revision {
+                        activity.detail_marks = old.detail_marks.take();
+                    }
+                    if !activity.flag_observed {
+                        activity.display = old.display;
+                    }
+                }
                 let superseded = self
                     .row_activity_dirty
                     .get(&id)
@@ -1379,6 +1517,9 @@ impl Panel {
                 if !superseded {
                     self.row_activity_dirty.remove(&id);
                     self.row_activity_deferred.remove(&id);
+                    if activity.flag_observed {
+                        self.row_flag_deferred.remove(&id);
+                    }
                 }
                 // Keep the last good display. An overlapping event fences this result's
                 // family scope and owes one trailing read.
@@ -1388,6 +1529,8 @@ impl Panel {
             }
         }
         if row_activity_settled && self.visible {
+            // A task can be acknowledged while its shortened marks page is in flight.
+            self.reopen_unseen_tail(false);
             self.sync_row_activities();
         }
         changed | self.poll_control_fields()
@@ -1436,6 +1579,20 @@ impl Panel {
                             self.seen_completed.insert(row.id.clone());
                         }
                     }
+                }
+                if self.task_seen.through.is_none() && read == Read::Refresh {
+                    let baseline = self
+                        .summaries
+                        .iter()
+                        .map(|row| row.updated_at)
+                        .fold(0.0, f64::max);
+                    #[cfg(not(test))]
+                    let baseline = self
+                        .solid_task_seen_scope
+                        .as_deref()
+                        .and_then(|scope| super::task_seen::solid_baseline(scope, &page.project_id))
+                        .map_or(baseline, |solid| solid as f64);
+                    self.task_seen.seed(baseline);
                 }
                 // A page that does not cover the directory cannot prove a selection is gone.
                 if page.window.end == page.window.total {
@@ -1488,10 +1645,43 @@ impl Panel {
         self.overflow_menu_open = false;
         if self.selected.as_deref() != Some(id) {
             if let Some(previous) = &self.selected {
-                if let Some((_, freshness, _)) = self.row_activities.get_mut(previous) {
+                if let Some(snap) = &self.detail.snapshot
+                    && snap.header.root.id == *previous
+                    && let Some(summary) = self.summaries.iter().find(|row| row.id == *previous)
+                {
+                    let (revision, _, entry) =
+                        self.row_activities.entry(previous.clone()).or_default();
+                    if *revision != summary.revision {
+                        *revision = summary.revision;
+                        let display = entry.display;
+                        *entry = RowObservation {
+                            display,
+                            ..RowObservation::default()
+                        };
+                    }
+                    if entry
+                        .marks
+                        .as_ref()
+                        .is_none_or(|marks| marks.revision < snap.header.root.revision)
+                    {
+                        entry.detail_marks =
+                            Some(child_activity::Marks::from_detail(snap, summary.updated_at));
+                    }
+                }
+                if let Some((revision, freshness, entry)) = self.row_activities.get_mut(previous) {
+                    let actors = self.observation.actor_states();
+                    if self.observation.revision() == Some(*revision)
+                        && self.observation.has_current_page()
+                    {
+                        entry
+                            .actors
+                            .get_or_insert_with(HashMap::new)
+                            .extend(actors.iter().map(|(id, state)| (id.clone(), *state)));
+                    }
                     *freshness = 0;
                 }
                 self.row_activity_deferred.remove(previous);
+                self.row_flag_deferred.remove(previous);
             }
             self.calendars.editor = None;
             self.control_fields.cancel();
@@ -1535,6 +1725,7 @@ impl Panel {
             task_id: task_id.to_owned(),
             task_key: task_key.to_owned(),
         });
+        self.acknowledge_task(mission_id, task_id, task_key);
         if viewing {
             self.reader.open_task(
                 mission_id.to_owned(),
@@ -1545,6 +1736,18 @@ impl Panel {
             true
         } else {
             false
+        }
+    }
+
+    pub(super) fn acknowledge_task(&mut self, mission_id: &str, task_id: &str, task_key: &str) {
+        if let Some(snap) = &self.detail.snapshot
+            && snap.header.root.id == mission_id
+            && let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key)
+            && task.status == TaskStatus::Completed
+        {
+            self.task_seen
+                .acknowledge(mission_id, &task.id, task.updated_at());
+            self.reopen_unseen_tail(false);
         }
     }
 
@@ -1586,6 +1789,138 @@ impl Panel {
             .map(|(_, _, activity)| activity.display)
     }
 
+    pub(super) fn child_activity(&self, item: &Summary) -> Option<SessionBadgeKind> {
+        let row = self
+            .row_activities
+            .get(&item.id)
+            .filter(|(rev, _, _)| *rev == item.revision)
+            .map(|(_, _, row)| row);
+        let selected = self.selected.as_deref() == Some(item.id.as_str());
+        let actors = row.and_then(|row| row.actors.as_ref());
+        let live = (selected && self.observation.has_current_page())
+            .then(|| self.observation.actor_states());
+        let native = row.map(|row| &row.native.states);
+        let seen = |task: TaskFact<'_>| self.task_seen.seen(&item.id, task.id, task.updated_at);
+        let detail = selected
+            .then_some(self.detail.snapshot.as_ref())
+            .flatten()
+            .filter(|snap| {
+                snap.header.root.id == item.id && snap.header.root.revision >= item.revision
+            });
+        if let Some(marks) = row.and_then(|row| {
+            row.marks
+                .as_deref()
+                .into_iter()
+                .chain(row.detail_marks.as_ref())
+                .max_by_key(|marks| marks.revision)
+        }) && detail.is_none_or(|snap| snap.header.root.revision <= marks.revision)
+        {
+            return child_activity::activity(
+                marks.tasks.iter().map(TaskFact::from),
+                marks.partial,
+                &item.coordinator_session_id,
+                actors,
+                live.as_deref(),
+                native,
+                &self.cached_session_activity,
+                seen,
+            );
+        }
+        let partial = task_marks_wanted(item, self.task_seen.through(&item.id))
+            && detail.is_none_or(|snap| snap.tasks.len() < snap.header.tasks.page.total);
+        child_activity::activity(
+            detail
+                .into_iter()
+                .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
+            partial,
+            &item.coordinator_session_id,
+            actors,
+            live.as_deref(),
+            native,
+            &self.cached_session_activity,
+            seen,
+        )
+    }
+
+    pub(super) fn unseen_children_through(&self, item: &Summary) -> Option<u64> {
+        let marks = self
+            .row_activities
+            .get(&item.id)
+            .filter(|(revision, _, _)| *revision == item.revision)
+            .and_then(|(_, _, row)| row.marks.as_deref());
+        let detail = self.detail.snapshot.as_ref().filter(|snap| {
+            snap.header.root.id == item.id && snap.header.root.revision == item.revision
+        });
+        let mut tasks = marks
+            .into_iter()
+            .flat_map(|marks| marks.tasks.iter().map(TaskFact::from))
+            .chain(
+                detail
+                    .into_iter()
+                    .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
+            );
+        tasks
+            .any(|task| {
+                task.status == TaskStatus::Completed
+                    && !self.task_seen.seen(&item.id, task.id, task.updated_at)
+            })
+            .then_some(
+                marks.map_or(item.updated_at, |marks| marks.through.max(item.updated_at)) as u64,
+            )
+    }
+
+    pub(super) fn mark_children_read(&mut self, mission: &str, through: u64) {
+        if self.summaries.iter().any(|row| row.id == mission) {
+            self.task_seen.acknowledge_through(mission, through);
+        }
+    }
+
+    pub(crate) fn merge_task_seen(&mut self, shared: &super::TaskSeen) {
+        let before = self.task_seen.clone();
+        self.task_seen.merge(shared);
+        if self.task_seen != before {
+            self.reopen_unseen_tail(self.task_seen.through != before.through);
+        }
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn seed_solid_task_seen_scope(&mut self, scope: String) {
+        self.solid_task_seen_scope = Some(scope);
+    }
+
+    pub(crate) fn session_activity(&mut self, states: HashMap<String, ActorState>) -> bool {
+        if self.cached_session_activity == states {
+            return false;
+        }
+        self.cached_session_activity = states;
+        true
+    }
+
+    fn reopen_unseen_tail(&mut self, changed_baseline: bool) {
+        let mut reread = false;
+        for (mission, (_, epoch, row)) in &mut self.row_activities {
+            if changed_baseline
+                || row.marks.as_ref().is_some_and(|marks| {
+                    marks.unseen_tail
+                        && marks
+                            .tasks
+                            .iter()
+                            .filter(|task| task.status == TaskStatus::Completed)
+                            .all(|task| self.task_seen.seen(mission, &task.id, task.updated_at))
+                })
+            {
+                row.marks = None;
+                *epoch = 0;
+                self.row_activity_deferred.remove(mission);
+                reread = true;
+            }
+        }
+        if reread && self.visible {
+            self.row_activity_due = Some(self.now);
+            (self.wake)();
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn fixture_row_activity(&mut self, id: &str, revision: u64, activity: RowActivity) {
         self.row_activities.insert(
@@ -1595,7 +1930,7 @@ impl Panel {
                 self.row_activity_epoch,
                 RowObservation {
                     display: activity,
-                    family_sessions: None,
+                    ..RowObservation::default()
                 },
             ),
         );
@@ -1603,7 +1938,11 @@ impl Panel {
 
     fn cancel_row_activities(&mut self) {
         self.row_activity_due = None;
-        for (_, (_, cancel)) in self.row_activity_flights.drain() {
+        for (_, (_, cancel)) in self
+            .row_activity_flights
+            .drain()
+            .chain(self.row_chevron_flights.drain())
+        {
             cancel.cancel();
         }
     }
@@ -1615,44 +1954,46 @@ impl Panel {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let all_active_ids: HashSet<&str> = self
+        let current_ids: HashSet<&str> = self
             .summaries
             .iter()
             .filter(|row| {
-                row.status == Status::Active
-                    && !matches!(
-                        row.run_state,
-                        Some(RunState::Prepared | RunState::Paused | RunState::Stopped)
-                    )
+                flag_probe_wanted(row) || task_marks_wanted(row, self.task_seen.through(&row.id))
             })
             .map(|row| row.id.as_str())
             .collect();
         self.row_activities
-            .retain(|id, _| all_active_ids.contains(id.as_str()));
-        if self.detail.busy() || self.busy(Kind::Summaries) {
+            .retain(|id, _| current_ids.contains(id.as_str()));
+        for row in &self.summaries {
+            if !flag_probe_wanted(row)
+                && let Some((_, _, entry)) = self.row_activities.get_mut(&row.id)
+            {
+                entry.display = RowActivity::default();
+            }
+        }
+        if self.busy(Kind::Summaries) {
             self.row_activity_due.get_or_insert(self.now + 0.25);
             return;
         }
-        let active: Vec<(String, u64, String)> = self
-            .summaries
-            .iter()
-            .filter(|row| {
-                self.selected.as_deref() != Some(row.id.as_str())
-                    && all_active_ids.contains(row.id.as_str())
-            })
-            .take(MAX_ROW_ACTIVITY_PROBES)
-            .map(|row| {
-                (
-                    row.id.clone(),
-                    row.revision,
-                    row.coordinator_session_id.clone(),
-                )
-            })
-            .collect();
-        let probe_ids: HashSet<&str> = active.iter().map(|(id, _, _)| id.as_str()).collect();
+        let mut active: Vec<_> =
+            row_probe_targets(&self.summaries, self.selected.as_deref(), &self.task_seen)
+                .map(|(row, flag, marks)| {
+                    (
+                        row.id.clone(),
+                        row.revision,
+                        row.coordinator_session_id.clone(),
+                        marks,
+                        flag,
+                    )
+                })
+                .collect();
+        active.sort_by_key(|(_, _, _, _, flag)| !flag);
+        let probe_ids: HashSet<&str> = active.iter().map(|(id, ..)| id.as_str()).collect();
         self.row_activity_dirty
             .retain(|id, _| probe_ids.contains(id.as_str()));
         self.row_activity_deferred
+            .retain(|id, _| probe_ids.contains(id.as_str()));
+        self.row_flag_deferred
             .retain(|id, _| probe_ids.contains(id.as_str()));
         for (id, (_, epoch, observation)) in &mut self.row_activities {
             if !probe_ids.contains(id.as_str()) {
@@ -1660,93 +2001,298 @@ impl Panel {
                 observation.family_sessions = None;
             }
         }
-        let stale_flights: Vec<String> = self
-            .row_activity_flights
-            .keys()
-            .filter(|id| !probe_ids.contains(id.as_str()))
-            .cloned()
-            .collect();
-        for id in stale_flights {
-            if let Some((_, cancel)) = self.row_activity_flights.remove(&id) {
-                cancel.cancel();
-            }
+        for lane in [
+            &mut self.row_activity_flights,
+            &mut self.row_chevron_flights,
+        ] {
+            lane.retain(|id, _| probe_ids.contains(id.as_str()));
         }
         let epoch = self.row_activity_epoch;
-        let invalidate_due = !self.row_activity_dirty.is_empty()
-            && self.row_activity_flights.is_empty()
-            && self
-                .row_activity_settled
-                .is_none_or(|last| self.now >= last + ROW_ACTIVITY_INTERVAL);
-        if invalidate_due {
-            for (id, _) in self.row_activity_dirty.drain() {
-                self.row_activity_deferred.remove(&id);
-                if let Some((_, seen, _)) = self.row_activities.get_mut(&id) {
-                    *seen = 0;
-                }
-            }
-        } else if !self.row_activity_dirty.is_empty() {
+        let invalidate_due = self
+            .row_activity_settled
+            .is_none_or(|last| self.now >= last + ROW_ACTIVITY_INTERVAL);
+        if !invalidate_due && !self.row_activity_dirty.is_empty() {
             self.row_activity_due =
                 Some(self.row_activity_settled.map_or(self.now + 0.25, |last| {
                     (self.now + 0.25).max(last + ROW_ACTIVITY_INTERVAL)
                 }));
             (self.wake)();
         }
-        for (id, revision, coordinator) in active {
-            if self.row_activity_flights.len() >= MAX_CONCURRENT_ROW_ACTIVITY_PROBES {
-                break;
+        for (id, revision, coordinator, wants_marks, wants_flag) in active {
+            let dirty = self.row_activity_dirty.contains_key(&id);
+            if dirty && !invalidate_due {
+                continue;
             }
-            if self.row_activity_deferred.get(&id) == Some(&revision)
-                || self
-                    .row_activities
-                    .get(&id)
-                    .is_some_and(|(rev, cached_epoch, _)| {
-                        *rev == revision && *cached_epoch == epoch
-                    })
+            if dirty && wants_flag && self.row_activity_flights.is_empty() {
+                // A fresh flag observation takes precedence over a slow follow-up
+                // chevron read for this row. Its old result cannot settle the new flight.
+                if self.row_chevron_flights.remove(&id).is_some() {
+                    self.row_activity_epoch = self.row_activity_epoch.wrapping_add(1).max(1);
+                    self.cancel_row_activities();
+                    self.row_activity_due = Some(self.now);
+                    (self.wake)();
+                    return;
+                }
+            }
+            if wants_flag && self.row_activity_flights.len() >= MAX_CONCURRENT_ROW_ACTIVITY_PROBES
+                || !wants_flag && !self.row_chevron_flights.is_empty()
+            {
+                continue;
+            }
+            let wants_flag =
+                wants_flag && (dirty || self.row_flag_deferred.get(&id) != Some(&revision));
+            let wants_marks =
+                wants_marks && (dirty || self.row_activity_deferred.get(&id) != Some(&revision));
+            if !(wants_flag || wants_marks)
+                || !dirty
+                    && self.row_activities.get(&id).is_some_and(
+                        |(rev, cached_epoch, observation)| {
+                            *rev == revision
+                                && *cached_epoch == epoch
+                                && (!wants_flag || observation.flag_attempted)
+                                && (!wants_flag
+                                    && observation.marks.as_ref().is_some_and(|marks| {
+                                        !marks.tasks.iter().any(TaskMark::live)
+                                    })
+                                    || observation.activity_attempted)
+                        },
+                    )
                 || self
                     .row_activity_flights
                     .get(&id)
+                    .or_else(|| self.row_chevron_flights.get(&id))
                     .is_some_and(|(flight_epoch, _)| *flight_epoch == epoch)
             {
                 continue;
             }
-            let Ok(read) = self.backend.mission_activity(&project, &id, 0, None) else {
-                continue;
-            };
+            let cached_marks = self
+                .row_activities
+                .get(&id)
+                .filter(|(rev, _, _)| *rev == revision)
+                .and_then(|(_, _, old)| old.marks.clone());
+            let native_links = self
+                .row_activities
+                .get(&id)
+                .map(|(_, _, old)| old.native.links.clone())
+                .unwrap_or_default();
             // This read starts after the recorded activity. Only later events can supersede it.
             self.row_activity_dirty.remove(&id);
+            if dirty {
+                self.row_activity_deferred.remove(&id);
+                self.row_flag_deferred.remove(&id);
+            }
             let (cancel, signal) = CancelToken::new();
-            if let Some((_, old)) = self
-                .row_activity_flights
-                .insert(id.clone(), (epoch, cancel))
-            {
+            let lane = if wants_flag {
+                &mut self.row_activity_flights
+            } else {
+                &mut self.row_chevron_flights
+            };
+            if let Some((_, old)) = lane.insert(id.clone(), (epoch, cancel)) {
                 old.cancel();
             }
             let reads = self.reads.clone();
             let out = self.row_activity_out.clone();
             let wake = self.wake.clone();
+            let backend = self.backend.clone();
+            let project = project.clone();
+            let seen = self.task_seen.clone();
+            let chevron_slot = self.row_chevron_slot.clone();
             platform::spawn(async move {
-                let task = async {
-                    let read_fut = async {
-                        read_window(read, &reads, &signal)
-                            .await
-                            .ok_or("cancelled Mission row observation")?
-                    };
-                    let activity = timeout(Duration::from_secs(30), read_fut)
+                let observe = async || {
+                    let read = backend.mission_activity(&project, &id, 0, None)?;
+                    read_window(read, &reads, &signal)
                         .await
-                        .ok_or("Mission row observation timed out")??;
-                    if activity.revision < revision {
-                        return Err("Mission observation is older than its summary".into());
-                    }
-                    Ok(RowObservation {
-                        display: RowActivity::from_activity(&activity, &coordinator),
-                        // A newer activity snapshot remains usable for display. Only a
-                        // matching revision can identify the summary's complete family.
-                        family_sessions: activity
-                            .family_sessions
-                            .filter(|_| activity.revision == revision),
-                    })
+                        .ok_or("cancelled Mission row observation")?
                 };
-                if let Some(result) = signal.run(task).await
+                let work = async {
+                    let mut observation = RowObservation {
+                        marks: cached_marks,
+                        flag_attempted: wants_flag,
+                        ..RowObservation::default()
+                    };
+                    let first = if wants_flag {
+                        match timeout(Duration::from_secs(30), observe()).await {
+                            Some(Ok(page)) if page.revision >= revision => {
+                                observation.display =
+                                    RowActivity::from_activity(&page, &coordinator);
+                                observation.flag_observed = true;
+                                if wants_marks && !signal.is_cancelled() {
+                                    // The existing flag has its own read deadline. A stalled
+                                    // task scan or native lookup cannot hide its observation.
+                                    let flag = RowObservation {
+                                        display: observation.display,
+                                        family_sessions: page
+                                            .family_sessions
+                                            .clone()
+                                            .filter(|_| page.revision == revision),
+                                        flag_only: true,
+                                        flag_attempted: true,
+                                        ..RowObservation::default()
+                                    };
+                                    if out
+                                        .send((id.clone(), revision, epoch, Ok(flag)))
+                                        .await
+                                        .is_ok()
+                                    {
+                                        wake();
+                                    }
+                                }
+                                Some(page)
+                            }
+                            _ if wants_marks => {
+                                let flag = RowObservation {
+                                    flag_only: true,
+                                    ..RowObservation::default()
+                                };
+                                if !signal.is_cancelled()
+                                    && out
+                                        .send((id.clone(), revision, epoch, Ok(flag)))
+                                        .await
+                                        .is_ok()
+                                {
+                                    wake();
+                                }
+                                None
+                            }
+                            _ => return Err("Mission row observation unavailable".into()),
+                        }
+                    } else {
+                        None
+                    };
+                    let _permit = if wants_marks {
+                        Some(chevron_slot.acquire().await)
+                    } else {
+                        None
+                    };
+                    if wants_marks && observation.marks.is_none() {
+                        observation.marks = child_activity::read_marks(
+                            &backend, &project, &id, revision, &seen, &reads, &signal,
+                        )
+                        .await
+                        .ok()
+                        .map(Arc::new);
+                        if observation.marks.is_some() && !signal.is_cancelled() {
+                            let stage = RowObservation {
+                                marks: observation.marks.clone(),
+                                marks_only: true,
+                                ..RowObservation::default()
+                            };
+                            if out
+                                .send((id.clone(), revision, epoch, Ok(stage)))
+                                .await
+                                .is_ok()
+                            {
+                                wake();
+                            }
+                        }
+                    }
+                    let task = async {
+                        let needs_actors = observation
+                            .marks
+                            .as_ref()
+                            .is_none_or(|marks| marks.tasks.iter().any(TaskMark::live));
+                        observation.activity_attempted =
+                            first.is_some() || wants_marks && needs_actors;
+                        if observation.activity_attempted {
+                            let read = match first {
+                                Some(activity)
+                                    if observation.marks.as_ref().is_some_and(|marks| {
+                                        marks.revision > activity.revision
+                                    }) && needs_actors =>
+                                {
+                                    observe().await
+                                }
+                                Some(activity) => Ok(activity),
+                                None => observe().await,
+                            };
+                            let mut activity = match read {
+                                Ok(activity) => activity,
+                                Err(_) if observation.marks.is_some() => return Ok(observation),
+                                Err(error) => return Err(error),
+                            };
+                            if activity.revision < revision {
+                                return Ok(observation);
+                            }
+                            if wants_flag {
+                                observation.display =
+                                    RowActivity::from_activity(&activity, &coordinator);
+                                observation.flag_observed = true;
+                            }
+                            if activity.revision
+                                == observation
+                                    .marks
+                                    .as_ref()
+                                    .map_or(revision, |marks| marks.revision)
+                            {
+                                observation.family_sessions = activity
+                                    .family_sessions
+                                    .take()
+                                    .filter(|_| activity.revision == revision);
+                                if wants_marks {
+                                    let (mut actors, mut children) =
+                                        child_activity::actor_evidence(
+                                            &backend, &project, &id, activity, &reads, &signal,
+                                        )
+                                        .await;
+                                    if let Some(marks) = &observation.marks {
+                                        child_activity::native::fill_unknown_actors(
+                                            &backend,
+                                            &coordinator,
+                                            &marks.tasks,
+                                            &mut actors,
+                                            &reads,
+                                            &signal,
+                                        )
+                                        .await;
+                                        if observation.family_sessions.is_none()
+                                            && marks.tasks.iter().any(|task| {
+                                                child_activity::needs_native(task, &coordinator)
+                                            })
+                                        {
+                                            let direct = child_activity::native::children(
+                                                &backend,
+                                                &project,
+                                                &coordinator,
+                                                &reads,
+                                                &signal,
+                                            )
+                                            .await;
+                                            for child in direct {
+                                                if !children
+                                                    .iter()
+                                                    .any(|old| old.session_id == child.session_id)
+                                                {
+                                                    children.push(child);
+                                                }
+                                            }
+                                        }
+                                        observation.native = child_activity::native::observe(
+                                            &backend,
+                                            &id,
+                                            &coordinator,
+                                            &marks.tasks,
+                                            &children,
+                                            &native_links,
+                                            &reads,
+                                            &signal,
+                                        )
+                                        .await;
+                                    }
+                                    observation.actors = Some(actors);
+                                } else {
+                                    observation.actors = Some(HashMap::new());
+                                }
+                            } else {
+                                observation.actors = Some(HashMap::new());
+                            }
+                        }
+                        Ok(observation)
+                    };
+                    timeout(Duration::from_secs(30), task)
+                        .await
+                        .ok_or("Mission chevron observation timed out")?
+                };
+                if let Some(result) = signal.run(work).await
                     && !signal.is_cancelled()
                     && out.send((id, revision, epoch, result)).await.is_ok()
                 {

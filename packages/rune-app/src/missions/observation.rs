@@ -99,6 +99,7 @@ impl Observation {
                 requests: Coverage::Observed,
                 actors: vec![actor],
                 family_sessions: None,
+                native_children: Vec::new(),
             });
             self.current_end = Some(1);
         }
@@ -123,6 +124,10 @@ impl Observation {
 
     pub fn actor_states(&self) -> Rc<HashMap<String, ActorState>> {
         self.current_actor_states.clone()
+    }
+
+    pub(super) fn has_current_page(&self) -> bool {
+        self.pages.iter().any(|page| self.current(page))
     }
 
     fn rebuild_current_actors(&mut self) {
@@ -431,6 +436,7 @@ mod tests {
             requests: Coverage::Unknown,
             actors: vec![],
             family_sessions: None,
+            native_children: Vec::new(),
         }
     }
 

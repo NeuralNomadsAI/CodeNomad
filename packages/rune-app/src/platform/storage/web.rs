@@ -103,6 +103,33 @@ impl Drop for BrowserListener {
     }
 }
 impl Store {
+    pub(crate) fn mission_task_seen(&self) -> crate::missions::task_seen::SeenProjects {
+        use crate::missions::task_seen::{STORE_BYTES, decode_projects};
+        web_sys::window()
+            .and_then(|window| window.local_storage().ok().flatten())
+            .and_then(|storage| storage.get_item(Self::MISSION_TASK_SEEN).ok().flatten())
+            .filter(|value| value.len() <= STORE_BYTES)
+            .map_or_else(Default::default, |value| decode_projects(value.as_bytes()))
+    }
+
+    pub(crate) async fn save_mission_task_seen(
+        &self,
+        key: String,
+        seen: crate::missions::TaskSeen,
+    ) -> Result<()> {
+        use crate::missions::task_seen::{encode_projects, store_project};
+        let mut projects = self.mission_task_seen();
+        store_project(&mut projects, key, &seen);
+        let storage = web_sys::window()
+            .and_then(|window| window.local_storage().ok().flatten())
+            .ok_or("state store unavailable")?;
+        let bytes = encode_projects(projects);
+        storage
+            .set_item(Self::MISSION_TASK_SEEN, std::str::from_utf8(&bytes)?)
+            .map_err(|_| "Mission task seen store unavailable".into())
+    }
+
+    const MISSION_TASK_SEEN: &'static str = "codenomad.rune.mission-task-seen.v1";
     const KEY: &'static str = "codenomad.rune.alpha.client-state.v1";
     const FILE_DRAFTS: &'static str = "codenomad.rune.alpha.workspace-file-drafts.v1";
     const OUTLINES: &'static str = "codenomad.rune.alpha.outlines.v1";

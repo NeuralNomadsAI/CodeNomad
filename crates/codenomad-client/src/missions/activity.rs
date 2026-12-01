@@ -43,6 +43,13 @@ pub struct Activity {
     pub actors: Vec<Actor>,
     /// Present only when absence from the complete actor families is established.
     pub family_sessions: Option<HashSet<String>>,
+    pub native_children: Vec<NativeChild>,
+}
+
+pub struct NativeChild {
+    pub session_id: String,
+    pub request: Option<ActorState>,
+    pub requests_observed: bool,
 }
 
 pub struct Actor {
@@ -274,6 +281,7 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         return invalid();
     }
     let mut requests = HashMap::new();
+    let mut child_requests = HashMap::new();
     for item in &row.requests.items {
         let id = item.actor_session_id.as_str();
         let session = item.request.session_id.as_str();
@@ -292,6 +300,9 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         if state == ActorState::Permission {
             *prior = state;
         }
+        if session != id {
+            child_requests.entry(session).or_insert(state);
+        }
     }
     let actors = ctx
         .actors
@@ -304,6 +315,21 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
                 .copied()
                 .unwrap_or(ActorState::Unknown),
             request: requests.get(actor.session_id.as_str()).copied(),
+        })
+        .collect();
+    let native_children = row
+        .activity
+        .family
+        .members
+        .iter()
+        .filter(|member| member.parent_session_id.as_deref() == Some(&ctx.coordinator_session_id))
+        .map(|member| NativeChild {
+            session_id: member.session_id.clone(),
+            requests_observed: row.requests.state == Coverage::Observed,
+            request: child_requests
+                .get(member.session_id.as_str())
+                .copied()
+                .or_else(|| requests.get(member.session_id.as_str()).copied()),
         })
         .collect();
     let family_sessions = (window.total == ctx.actors.len() as u64
@@ -323,6 +349,7 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         requests: row.requests.state,
         actors,
         family_sessions,
+        native_children,
     })
 }
 

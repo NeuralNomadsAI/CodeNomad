@@ -283,6 +283,37 @@ pub struct Store {
     pub(super) gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 }
 impl Store {
+    pub(crate) fn mission_task_seen(&self) -> crate::missions::task_seen::SeenProjects {
+        use crate::missions::task_seen::{STORE_BYTES, decode_projects};
+        self.files
+            .load_file("mission-task-seen.json", STORE_BYTES)
+            .ok()
+            .flatten()
+            .map_or_else(Default::default, |bytes| decode_projects(&bytes))
+    }
+
+    pub(crate) async fn save_mission_task_seen(
+        &self,
+        key: String,
+        seen: crate::missions::TaskSeen,
+    ) -> Result<()> {
+        use crate::missions::task_seen::{
+            STORE_BYTES, decode_projects, encode_projects, store_project,
+        };
+        let files = self.files.clone();
+        let lock = self.state_lock.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock.lock().map_err(|_| "state store unavailable")?;
+            let name = "mission-task-seen.json";
+            let mut projects = files
+                .load_file(name, STORE_BYTES)?
+                .map_or_else(Default::default, |bytes| decode_projects(&bytes));
+            store_project(&mut projects, key, &seen);
+            files.save_file(name, STORE_BYTES, &encode_projects(projects))
+        })
+        .await?
+    }
+
     pub(crate) fn memory_seen(&self) -> Result<std::collections::BTreeMap<String, i64>> {
         let _guard = self
             .state_lock

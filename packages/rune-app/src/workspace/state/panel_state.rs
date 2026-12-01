@@ -414,6 +414,50 @@ pub(super) fn poll_missions(
     let mounted = crate::shell::right_panel_visible(s);
     let replaced = crate::shell::launcher_replaces_project(s);
     let current = &ui.entries[ui.active];
+    let active_session = current
+        .binding
+        .as_ref()
+        .map(|backend| backend.session.clone());
+    let task_seen_scope = match &current.saved {
+        Tab::Workspace(saved) => Some(super::ProjectScope::from_workspace(saved)),
+        _ => None,
+    };
+    let task_seen_key = task_seen_scope.as_ref().map(|scope| {
+        let folder =
+            if scope.folder.as_bytes().get(1) == Some(&b':') || scope.folder.starts_with("\\\\") {
+                scope.folder.replace('\\', "/").to_lowercase()
+            } else {
+                scope.folder.clone()
+            };
+        let scope = serde_json::json!([scope.backend_id, scope.server_id, folder]).to_string();
+        codenomad_client::missions::content_digest(&scope)
+    });
+    if ui.mission_task_seen.is_none()
+        && (mounted
+            || current
+                .missions
+                .as_ref()
+                .is_some_and(|panel| panel.has_reader()))
+        && let Some(store) = ui.persistence_store()
+    {
+        ui.mission_task_seen = Some(store.mission_task_seen());
+    }
+    let same_project = |saved: &super::super::Workspace| {
+        task_seen_scope
+            .as_ref()
+            .is_some_and(|scope| scope.matches(saved))
+    };
+    let mut shared_task_seen = task_seen_key
+        .as_ref()
+        .and_then(|key| ui.mission_task_seen.as_ref()?.get(key).cloned())
+        .unwrap_or_default();
+    for entry in &ui.entries {
+        if let Tab::Workspace(saved) = &entry.saved
+            && same_project(saved)
+        {
+            shared_task_seen.merge(&saved.view.mission_task_seen);
+        }
+    }
     let current_source = (mounted
         && matches!(&current.saved, Tab::Workspace(saved)
         if saved.view.right_panel == RightPanelTab::Missions))
@@ -479,11 +523,39 @@ pub(super) fn poll_missions(
                 let mut panel =
                     missions::Panel::new(backend, None, s.reads.clone(), s.wake.clone());
                 panel.selected.clone_from(&saved.view.selected_mission);
+                panel.task_seen.clone_from(&saved.view.mission_task_seen);
+                #[cfg(not(test))]
+                panel.seed_solid_task_seen_scope(match saved.backend_id.as_deref() {
+                    None | Some("local") => saved.folder.clone(),
+                    Some(backend) => format!("{backend}~{}", saved.folder),
+                });
                 entry.missions = Some(panel);
             }
             changed = true;
         }
         if let Some(panel) = &mut entry.missions {
+            use codenomad_client::missions::ActorState;
+            let mut session_states: std::collections::HashMap<_, _> = entry
+                .idle_markers
+                .mission_working_sessions()
+                .map(|id| (id.to_owned(), ActorState::Running))
+                .collect();
+            if let Some(session) = &active_session
+                && let Some(agent) = &s.agent
+            {
+                if !agent.permissions.is_empty() {
+                    session_states.insert(session.clone(), ActorState::Permission);
+                } else if !agent.forms.is_empty() {
+                    session_states.insert(session.clone(), ActorState::Form);
+                }
+            }
+            changed |= panel.session_activity(session_states);
+            if !shared_task_seen.is_empty()
+                && panel.task_seen == saved.view.mission_task_seen
+                && panel.task_seen != shared_task_seen
+            {
+                panel.merge_task_seen(&shared_task_seen);
+            }
             if replaced {
                 panel.suspend();
                 continue;
@@ -524,6 +596,34 @@ pub(super) fn poll_missions(
             if saved.view.selected_mission != panel.selected {
                 saved.view.selected_mission.clone_from(&panel.selected);
                 selection_changed = true;
+            }
+            if saved.view.mission_task_seen != panel.task_seen {
+                saved.view.mission_task_seen.clone_from(&panel.task_seen);
+                selection_changed = true;
+            }
+            shared_task_seen.clone_from(&panel.task_seen);
+        }
+    }
+    for entry in &mut ui.entries {
+        if let Tab::Workspace(saved) = &mut entry.saved
+            && same_project(saved)
+            && saved.view.mission_task_seen != shared_task_seen
+        {
+            saved.view.mission_task_seen.clone_from(&shared_task_seen);
+            selection_changed = true;
+        }
+    }
+    if let Some(key) = task_seen_key
+        && !shared_task_seen.is_empty()
+    {
+        let store = ui.persistence_store();
+        let projects = ui.mission_task_seen.get_or_insert_with(Default::default);
+        if projects.get(&key) != Some(&shared_task_seen) {
+            missions::task_seen::store_project(projects, key.clone(), &shared_task_seen);
+            if let Some(store) = store {
+                crate::platform::spawn(async move {
+                    let _ = store.save_mission_task_seen(key, shared_task_seen).await;
+                });
             }
         }
     }

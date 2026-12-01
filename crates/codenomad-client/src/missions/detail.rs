@@ -675,6 +675,10 @@ impl MapHeader {
 }
 
 impl Task {
+    pub fn updated_at(&self) -> u64 {
+        self.updated_at
+    }
+
     pub fn actor_session_id(&self) -> Option<&str> {
         self.extra
             .get("actorSessionId")

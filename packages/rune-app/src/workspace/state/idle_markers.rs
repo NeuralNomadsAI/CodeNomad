@@ -50,6 +50,13 @@ pub(super) struct Tracker {
 }
 
 impl Tracker {
+    pub(super) fn mission_working_sessions(&self) -> impl Iterator<Item = &str> {
+        self.sessions
+            .iter()
+            .filter(|(_, marker)| marker.working)
+            .map(|(id, _)| id.as_str())
+    }
+
     pub(super) fn hydrate_seen_interrupted(
         &mut self,
         saved: &std::collections::BTreeMap<String, u64>,
