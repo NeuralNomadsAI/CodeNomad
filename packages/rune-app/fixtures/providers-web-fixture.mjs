@@ -15,6 +15,8 @@ const notifications = process.argv.includes('--notifications')
 const shortcuts = process.argv.includes('--shortcuts')
 const about = process.argv.includes('--info')
 const configFiles = process.argv.includes('--config-files')
+const websearchKey = process.argv.find(arg => arg === '--websearch-key' || arg === '--websearch-key-denied')
+const secretEntryAllowed = websearchKey === '--websearch-key'
 const releasePage = 'https://github.com/NeuralNomadsAI/CodeNomad/releases/tag/v9.1.0-dev'
 const stats = process.argv.includes('--stats')
 const noDeviceRegistry = process.argv.includes('--no-device-registry')
@@ -22,6 +24,8 @@ const local = opencodeMode === '--local-opencode' || remoteAccess
 const files = await bundleAssetPaths(bundle)
 const directory = '/fixture/project'
 const project = {id:'catalogue',path:directory,location:{directory}}
+const recentProject = `project · ${directory}`
+let recentFolders = [{path:directory,lastAccessed:Date.now()}]
 const base = '/workspaces/catalogue/instance/api/'
 const streams = new Map()
 const unexpected = []
@@ -44,6 +48,9 @@ function snapshot(to, days, id) {
 }
 const mime = {'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.png':'image/png'}
 let account = 'First fixture account', detached = false
+let searchConnected = false, searchOffered = true
+const searchConnect = `${base}integration/tavily/connect/key`
+const fixtureSearchKey = 'tavily-fixture-only'
 const configPath = '/api/config-files'
 const configFile = `${configPath}/opencode-global-config-jsonc/content`
 const configOther = `${configPath}/opencode-global-config/content`
@@ -91,7 +98,8 @@ const server = createServer(async (req,res) => {
   try {
     if (p === '/api/meta') {
       const meta = {apiContract:1,serverId:'fixture-settings',
-        capabilities:['integrations','settings-atomic-patches',...(configFiles?['config-files']:[]),...(stats?['service-usage']:[])],localRequest:local}
+        capabilities:['integrations','settings-atomic-patches',...(configFiles?['config-files']:[]),...(stats?['service-usage']:[])],localRequest:local,
+        ...(websearchKey && {serversUsable:true,secretEntryAllowed})}
       if (!about) return json(meta)
       infoReads++
       return json({...meta,updateFeed,serverVersion:'9.0.1',ui:{version:'9.0.2',source:'fixture'},
@@ -370,6 +378,7 @@ const server = createServer(async (req,res) => {
         for await (const chunk of req) body += chunk
         const patch = JSON.parse(body)
         stateWrites.push(patch)
+        if (patch.recentFolders) recentFolders = patch.recentFolders
         if (patch.appearancePreferences) {
           appearancePreferences = {
             ...appearancePreferences,
@@ -377,7 +386,7 @@ const server = createServer(async (req,res) => {
           }
         }
       }
-      return json({appearancePreferences,recentFolders:[{path:directory}]})
+      return json({appearancePreferences,recentFolders})
     }
     if (p === '/api/memory/settings') {
       memoryRequests.push(req.method)
@@ -482,14 +491,31 @@ const server = createServer(async (req,res) => {
     }
     if (cleanupSession && p === `${base}session/${cleanupSession}`) return json({data:{id:cleanupSession,title:'Tidy up',location:{directory},time:{}}})
     if (p === `${base}session`) return json({data:[],cursor:{}})
+    if (websearchKey && p === `/api/workspaces/${project.id}/websearch-settings`) {
+      return json({location:{directory},effective:null,scopes:[
+        {scope:'global',path:'/fixture/global.jsonc',selection:null},
+        {scope:'project',path:`${directory}/opencode.jsonc`,selection:null},
+      ]})
+    }
+    if (p === searchConnect && req.method === 'POST') {
+      assert(secretEntryAllowed)
+      let body = ''
+      for await (const chunk of req) body += chunk
+      assert.deepEqual(JSON.parse(body),{key:fixtureSearchKey})
+      assert(!searchConnected,'Web Search credential must be submitted only once')
+      searchConnected = true
+      return res.writeHead(204).end()
+    }
     if (p.startsWith(base) && ['integration','provider','model','websearch/provider'].includes(p.slice(base.length))) {
       reads.push(p)
       const data = {
         integration:[{id:'example',name:'Fixture Provider',connections:[{type:'credential',id:'active',label:account}]}],
         provider:[{id:'example',name:'Fixture Provider'}],
         model:[{id:'model',providerID:'example'}],
-        'websearch/provider':[],
+        'websearch/provider':websearchKey && searchOffered?[{id:'tavily',name:'Tavily'}]:[],
       }
+      if (websearchKey && searchOffered) data.integration.push({id:'tavily',name:'Tavily',methods:[{type:'key'}],
+        connections:searchConnected?[{type:'credential',id:'search-key',label:'Fixture search account'}]:[]})
       return json({location:{directory},data:data[p.slice(base.length)]})
     }
     if (files.has(p)) {
@@ -582,12 +608,12 @@ try {
     click('Connect'),
   ])
   await page.getByRole('button',{name:'Connect',exact:true}).waitFor({state:'detached'})
-  const recent = `project · ${directory}`
-  assert.equal(await page.getByRole('button',{name:recent,exact:true}).count(),0,'No app content while appearance state is pending')
+  assert.equal(await page.getByRole('button',{name:recentProject,exact:true}).count(),0,'No app content while appearance state is pending')
   releaseState()
-  await click(recent)
+  await click(recentProject)
   await visible('Start a conversation')
-  if (configFiles) await checkConfigFiles()
+  if (websearchKey) await checkWebsearchKey()
+  else if (configFiles) await checkConfigFiles()
   else if (about) await checkInfo()
   else if (shortcuts) await checkShortcuts()
   else if (stats) await checkStats()
@@ -595,6 +621,76 @@ try {
   else if (remoteAccess) await checkRemoteAccess()
   else if (opencodeMode) await checkOpenCode()
   else await checkProviders()
+
+  async function checkWebsearchKey() {
+    const select = async name => {
+      await page.getByRole('combobox',{name:'Settings sections',exact:true}).press('Enter')
+      await page.getByRole('option',{name,exact:true}).press('Enter')
+    }
+    const search = page.getByRole('button',{name:'Web search',exact:true})
+    const connect = page.getByRole('button',{name:'Connect',exact:true})
+    const enabled = page.locator(':not([disabled],[aria-disabled="true"])')
+    const password = page.locator('input[type=password]:focus')
+    const open = async () => {
+      await connect.first().and(enabled).press('Enter')
+      await visible('Connect Tavily')
+      assert.equal(await connect.last().getAttribute('aria-disabled'),'true','A reopened form must start empty')
+      if (!await password.count()) await mirrorTextbox('API key').evaluate(el=>el.click())
+      await password.waitFor({state:'attached'})
+      assert.equal(await password.inputValue(),'')
+      assert.equal(await password.getAttribute('autocomplete'),'off')
+    }
+    const typeKey = async key => {
+      await page.keyboard.insertText(key)
+      await connect.last().and(enabled).waitFor({state:'attached'})
+    }
+    await click('Settings')
+    await select('Providers')
+    // Close Models so the Web search action is the only Connect button.
+    await click('Models')
+    await search.press('Enter')
+    await page.getByRole('button',{name:/Web search provider: Tavily/}).waitFor({state:'attached'})
+    if (!secretEntryAllowed) {
+      assert.equal(await connect.getAttribute('aria-disabled'),'true')
+      assert.equal(await mirrorTextbox('API key').count(),0)
+      assert.equal(searchConnected,false)
+      return
+    }
+    await open()
+    await typeKey('discard-on-cancel')
+    await password.evaluate(field=>{
+      field.value = 'x'.repeat(65_536)
+      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}))
+    })
+    await afterPaint()
+    assert.equal(await connect.last().getAttribute('aria-disabled'),null,'Oversized replacement must preserve the draft')
+    await click('Close')
+    await open()
+    await typeKey('discard-on-section-change')
+    await select('Advanced')
+    await select('Providers')
+    await open()
+    await typeKey('discard-when-provider-disappears')
+    searchOffered = false
+    await click('Refresh')
+    await page.getByText('Connect Tavily',{exact:true}).waitFor({state:'detached'})
+    searchOffered = true
+    await click('Refresh')
+    await open()
+    await typeKey('discard-on-settings-close')
+    await click('Close settings')
+    await click('Settings')
+    await open()
+    await typeKey(fixtureSearchKey)
+    const saved = page.waitForResponse(response=>new URL(response.url()).pathname===searchConnect)
+    await page.keyboard.press('Enter')
+    assert.equal((await saved).status(),204)
+    await page.getByRole('button',{name:'Remove saved auth: Tavily — Fixture search account',exact:true}).waitFor({state:'attached'})
+    assert.equal(await mirrorTextbox('API key').count(),0)
+    assert(!(await page.locator('[data-rune-a11y]').innerText()).includes(fixtureSearchKey))
+    assert(!await page.evaluate(key=>[localStorage,sessionStorage].some(storage=>
+      Object.values(storage).some(value=>value.includes(key))),fixtureSearchKey))
+  }
 
   async function checkConfigFiles() {
     await click('Settings')
@@ -627,12 +723,11 @@ try {
       'Hide whitespace-only changes',
       'Hold long assistant replies',
     ])
-    for (const name of ['Auto-cleanup blank sessions','Keep subagent idle markers','Provider credit balance','Hold long assistant replies']) {
-      assert.equal(await page.getByRole('switch',{name,exact:true}).getAttribute('aria-disabled'),'true')
+    for (const setting of await page.getByRole('switch').all()) {
+      assert.equal(await setting.getAttribute('aria-disabled'),null)
     }
-    assert.equal(await whitespace.getAttribute('aria-disabled'),null)
     const info = page.getByRole('button',{name:'Hold long assistant replies',exact:true})
-    assert.equal(await info.getAttribute('aria-description'),'Rune does not apply this setting yet.')
+    assert.equal(await info.getAttribute('aria-description'),'Stop following automatically when a streaming reply grows beyond the viewport.')
     await info.press('Enter')
     assert.deepEqual(writes,[{settings:{hideDiffWhitespaceChanges:false}}])
     await page.getByRole('button',{name:'Environment Variables (0 variables)',exact:true}).press('Enter')

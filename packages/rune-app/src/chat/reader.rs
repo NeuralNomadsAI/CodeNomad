@@ -1579,6 +1579,7 @@ pub(crate) fn resume(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
+    super::reading::release_long_reply(s);
     cancel_page(s);
     crate::timeline::cancel_jump(s);
     let covered = crate::files::has_preview(s)

@@ -45,10 +45,7 @@ impl Toggle {
     }
 
     fn supported_on(self, desktop: Option<Desktop>) -> bool {
-        matches!(
-            self,
-            Self::EmptySessions | Self::UnseenSubagents | Self::Whitespace
-        ) || (desktop.is_some() && self == Self::SecondLaunch)
+        self != Self::SecondLaunch || desktop.is_some()
     }
 
     fn labels(self) -> (&'static str, &'static str) {

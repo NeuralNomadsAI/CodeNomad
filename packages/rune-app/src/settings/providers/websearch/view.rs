@@ -1,5 +1,8 @@
 use super::{Picker, WebSearch};
-use crate::{settings::providers::attach_picker_keys, strings::t};
+use crate::{
+    settings::providers::{Catalog, attach_picker_keys},
+    strings::t,
+};
 use codenomad_client::settings::websearch::{
     self, Scope, SearchConnection, SearchIntegration, Selection,
 };
@@ -12,12 +15,18 @@ use rune_theme_codenomad::{
 use std::{cell::RefCell, rc::Rc};
 
 pub(in crate::settings::providers) const API_KEY_AUTOFILL: rune::Autofill = rune::Autofill::Off;
+const MAX_KEY_BYTES: usize = 16 * 1024;
+
+pub(in crate::settings::providers) struct KeyField<'a, S> {
+    pub value: &'a TextEdit,
+    pub access: fn(&mut S) -> &mut Catalog,
+    pub permit: fn(&S) -> bool,
+}
 
 pub(in crate::settings::providers) fn view<S: 'static>(
     state_rc: &Rc<RefCell<WebSearch>>,
     available: bool,
-    external_key: Option<&TextEdit>,
-    edit_key: Option<fn(&mut S) -> &mut TextEdit>,
+    field: Option<KeyField<'_, S>>,
 ) -> El {
     let state = state_rc.borrow();
     let expanded = state.expanded;
@@ -59,14 +68,13 @@ pub(in crate::settings::providers) fn view<S: 'static>(
                 busy,
                 locked,
                 connections_writable,
-                edit_key,
+                field.as_ref(),
             ));
 
-            if let (Some(active), Some(key_ref), Some(edit)) =
-                (state.active_integration(), external_key, edit_key)
+            if let (Some(active), Some(field)) = (state.active_integration(), field)
                 && connections_writable
             {
-                body = body.child(connect_panel(active, state_rc, locked, key_ref, edit));
+                body = body.child(connect_panel(active, state_rc, locked, field));
             }
 
             body = body.child(configured_list::<S>(
@@ -97,16 +105,15 @@ fn connections_bar<S: 'static>(
     busy: bool,
     locked: bool,
     connections_writable: bool,
-    edit_key: Option<fn(&mut S) -> &mut TextEdit>,
+    field: Option<&KeyField<'_, S>>,
 ) -> El {
     let selected = state.selected_integration();
     let trigger_label = selected
         .map(|item| format!("{} ({})", item.name, item.id))
         .unwrap_or_else(|| t("settings.providers.selectProvider").to_owned());
     let picker_open = state.open_picker == Some(Picker::Provider);
-    let can_connect = edit_key.is_some()
-        && connections_writable
-        && selected.is_some_and(|item| item.supports_key);
+    let can_connect =
+        field.is_some() && connections_writable && selected.is_some_and(|item| item.supports_key);
     let has_options = state
         .snapshot
         .as_ref()
@@ -116,6 +123,7 @@ fn connections_bar<S: 'static>(
     let picker_rc = state_rc.clone();
     let connect_rc = state_rc.clone();
     let refresh_rc = state_rc.clone();
+    let edit = field.map(|field| (field.access, field.permit));
 
     let mut group = col().full_width().separate(Space::Xs).child(
         layout::action_row()
@@ -147,14 +155,14 @@ fn connections_bar<S: 'static>(
                     t("settings.providers.actions.connect"),
                     locked || !can_connect,
                     move |s: &mut S| {
-                        let Some(edit) = edit_key else {
+                        let Some((access, _)) = edit.filter(|(_, permit)| permit(s)) else {
                             return;
                         };
                         let mut ws = connect_rc.borrow_mut();
                         if let Some(id) = ws.selected_integration().map(|i| i.id.clone()) {
                             ws.active_id = id;
                             ws.open_picker = None;
-                            *edit(s) = TextEdit::new("");
+                            access(s).websearch_key = TextEdit::new("");
                         }
                     },
                 )
@@ -229,27 +237,54 @@ fn connect_panel<S: 'static>(
     active: &SearchIntegration,
     state_rc: &Rc<RefCell<WebSearch>>,
     locked: bool,
-    key_ref: &TextEdit,
-    edit_key: fn(&mut S) -> &mut TextEdit,
+    field: KeyField<'_, S>,
 ) -> El {
+    let KeyField {
+        value: key_ref,
+        access,
+        permit,
+    } = field;
     let key_ready = !key_ref.text.trim().is_empty();
     let title = t("settings.providers.auth.title").replace("{provider}", &active.name);
-    let close_rc = state_rc.clone();
-    let submit_rc = state_rc.clone();
-    let submit_id = active.id.clone();
-    let enter_rc = state_rc.clone();
-    let enter_id = active.id.clone();
+    let state_rc = state_rc.clone();
+    let id = active.id.clone();
+    let submit = move |s: &mut S| {
+        let value = std::mem::replace(&mut access(s).websearch_key, TextEdit::new(""));
+        if permit(s) && value.text.len() <= MAX_KEY_BYTES {
+            let mut state = state_rc.borrow_mut();
+            if state.active_id == id {
+                state.connect(id.clone(), value);
+            }
+        }
+    };
+    let enter = submit.clone();
+    let rejects_insert = move |s: &mut S, value: &str| {
+        if !permit(s) {
+            return true;
+        }
+        let edit = &access(s).websearch_key;
+        value.len() > MAX_KEY_BYTES - (edit.text.len() - edit.selected().len()).min(MAX_KEY_BYTES)
+    };
 
     let input = layout::hinted_field(key_ref, t("settings.providers.apiKey.placeholder"))
         .label(t("settings.providers.apiKey.label"))
         .secure()
         .autofill(API_KEY_AUTOFILL)
         .disabled(locked)
-        .on_edit(edit_key)
-        .on_submit(move |s: &mut S, _| {
-            let value = edit_key(s).text.clone();
-            enter_rc.borrow_mut().connect(enter_id.clone(), value);
-        });
+        .on_edit(move |s: &mut S| &mut access(s).websearch_key)
+        .on_input_paste(move |s, content, _| rejects_insert(s, content.text()))
+        .on_key(move |s, event, _| matches!(&event.key, Key::Text(text) if rejects_insert(s, text)))
+        .on_focus_change(|_: &mut S, focused, _| {
+            crate::platform::web_form_cap::sync_password(focused.then_some(MAX_KEY_BYTES));
+        })
+        .on_change(move |s: &mut S, _| {
+            let allowed = permit(s);
+            let edit = &mut access(s).websearch_key;
+            if !allowed || edit.text.len() > MAX_KEY_BYTES {
+                *edit = TextEdit::new("");
+            }
+        })
+        .on_submit(move |s: &mut S, _| enter(s));
 
     chrome::card(
         col()
@@ -263,8 +298,7 @@ fn connect_panel<S: 'static>(
                             t("settings.providers.actions.close"),
                             locked,
                             move |s: &mut S| {
-                                close_rc.borrow_mut().active_id.clear();
-                                *edit_key(s) = TextEdit::new("");
+                                access(s).cancel_websearch_key();
                             },
                         )
                         .key("websearch-connect-close"),
@@ -286,10 +320,7 @@ fn connect_panel<S: 'static>(
                 chrome::primary_action(
                     t("settings.providers.actions.connect"),
                     locked || !key_ready,
-                    move |s: &mut S| {
-                        let value = edit_key(s).text.clone();
-                        submit_rc.borrow_mut().connect(submit_id.clone(), value);
-                    },
+                    submit,
                 )
                 .key("websearch-connect-submit"),
             ),

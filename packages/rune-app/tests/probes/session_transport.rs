@@ -161,6 +161,7 @@ pub fn contract() {
             | Event::SessionUsage(_)
             | Event::FamilyUsage(_)
             | Event::PromptAcknowledged { .. }
+            | Event::ShellObserved { .. }
             | Event::Tool(..)
             | Event::Inbox { .. }
             | Event::InboxDelta(_)

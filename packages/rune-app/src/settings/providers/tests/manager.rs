@@ -58,6 +58,7 @@ fn harness_view(h: &Harness, cx: &mut rune::Cx<Harness>) -> El {
                 h.target.online(),
                 &mut layers,
                 |h: &mut Harness| &mut h.catalog,
+                None,
             );
             col()
                 .full_width()

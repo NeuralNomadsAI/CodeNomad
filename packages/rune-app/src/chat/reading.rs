@@ -7,6 +7,12 @@ use std::{
     rc::{Rc, Weak},
 };
 
+mod long_reply;
+pub(super) use long_reply::{
+    observe as observe_long_reply, release as release_long_reply, streaming_text,
+};
+pub(crate) use long_reply::{poll as poll_long_reply, probe as long_reply_probe};
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Bookmark {
     Latest,
@@ -261,6 +267,11 @@ pub(crate) struct Reading {
     scope: Rc<()>,
     following: bool,
     at_bottom: bool,
+    released_reply: Option<String>,
+    measured_reply: Option<long_reply::Measurement>,
+    reply_hold_probe: u64,
+    reply_hold_armed: bool,
+    reply_input_clock: Option<f64>,
     top: Option<(String, f32, f32)>,
     top_manual_seq: u64,
     min_record_revision: u64,
@@ -304,6 +315,11 @@ impl Default for Reading {
             scope: Rc::new(()),
             following: true,
             at_bottom: true,
+            released_reply: None,
+            measured_reply: None,
+            reply_hold_probe: 0,
+            reply_hold_armed: false,
+            reply_input_clock: None,
             top: None,
             top_manual_seq: 0,
             min_record_revision: 0,
@@ -1504,6 +1520,9 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
                 {
                     tx.wake_after(std::time::Duration::ZERO);
                 }
+                if inside {
+                    s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
+                }
             }
             tx.live_only();
         })
@@ -1566,6 +1585,27 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
         } else {
             false
         };
+        let (dx, dy) = effective_wheel_delta(&ev);
+        let transcript_wheel = same_scope && !inner_can_scroll.1 && dy.abs() > dx.abs().max(0.5);
+        if transcript_wheel {
+            s.transcript_display.reading_mut().reply_input_clock = Some(tx.clock());
+            // Rune can latch the rest of this wheel run and skip our handler.
+            // Give the gesture ownership of this reply before that happens.
+            release_long_reply(s);
+        }
+        // A downward notch at the live end would do nothing. Keep it with
+        // this handler so a reversal is offered here before Rune starts easing.
+        let handled = handled
+            || (transcript_wheel
+                && ev.notch
+                && dy < 0.0
+                && !scroll_stack
+                && !s.history_detached
+                && s.transcript_display
+                    .reading()
+                    .scroll_state
+                    .get()
+                    .at_bottom());
         if same_scope && ev.phase == rune_theme_codenomad::timeline::GesturePhase::Ended {
             s.transcript_display.reading_mut().end_wheel_gesture();
         }
