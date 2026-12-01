@@ -584,10 +584,22 @@ impl Document {
         &mut self,
         batch: impl IntoIterator<Item = (Choice, &'static str)>,
     ) -> bool {
-        let batch: Choices = batch
-            .into_iter()
-            .map(|(choice, value)| (choice, ChoiceValue::Text(value)))
-            .collect();
+        let mut choices = Choices::new();
+        for (choice, value) in batch {
+            if choice == Choice::TranscriptRow(Row::Thinking) && value != "hidden" {
+                choices.insert(
+                    Choice::TranscriptRow(Row::ThinkingVisible),
+                    ChoiceValue::Text("visible"),
+                );
+                choices.insert(
+                    Choice::TranscriptRow(Row::ThinkingDefault),
+                    ChoiceValue::Text(value),
+                );
+            } else {
+                choices.insert(choice, ChoiceValue::Text(value));
+            }
+        }
+        let batch = choices;
         let duplicate_in_flight = self.write.transcript_queue.is_empty()
             && batch.contains_key(&Choice::TranscriptPreset)
             && matches!(
@@ -604,14 +616,21 @@ impl Document {
             // Preserve earlier unsent row edits ahead of the new preset (matching Solid's FIFO
             // order so a 503 on the preset never silently drops them), while coalescing any
             // unsent preset and collapsing earlier row batches into one leading batch.
-            let mut leading_rows = Choices::new();
-            for queued in self.write.transcript_queue.drain(..) {
-                if !queued.contains_key(&Choice::TranscriptPreset) {
-                    leading_rows.extend(queued);
+            if !self
+                .write
+                .transcript_queue
+                .iter()
+                .any(quick_transcript_batch)
+            {
+                let mut leading_rows = Choices::new();
+                for queued in self.write.transcript_queue.drain(..) {
+                    if !queued.contains_key(&Choice::TranscriptPreset) {
+                        leading_rows.extend(queued);
+                    }
                 }
-            }
-            if !leading_rows.is_empty() {
-                self.write.transcript_queue.push_back(leading_rows);
+                if !leading_rows.is_empty() {
+                    self.write.transcript_queue.push_back(leading_rows);
+                }
             }
             self.write.post_preset_rows.clear();
             self.write.failed.retain(|c| !is_transcript(*c));
@@ -621,10 +640,11 @@ impl Document {
             self.write.transcript_queue.push_back(batch);
         } else {
             for (choice, value) in &batch {
-                self.write.failed.remove(choice);
-                self.write.retry.remove(choice);
-                self.write.requested.remove(choice);
-                self.write.post_preset_rows.remove(choice);
+                let keep = |old| !supersedes_transcript_choice(*choice, value, old);
+                self.write.failed.retain(|&old| keep(old));
+                self.write.retry.retain(|&old| keep(old));
+                self.write.requested.retain(|&old, _| keep(old));
+                self.write.uncertain.retain(|&old, _| keep(old));
                 if let (Choice::TranscriptRow(row), ChoiceValue::Text(mode)) = (*choice, value)
                     && row.needs_fresh_snapshot(mode)
                 {
@@ -633,6 +653,8 @@ impl Document {
             }
             if let Some(back) = self.write.transcript_queue.back_mut()
                 && !back.contains_key(&Choice::TranscriptPreset)
+                && !quick_transcript_batch(back)
+                && !quick_transcript_batch(&batch)
             {
                 back.extend(batch);
             } else {
@@ -658,6 +680,8 @@ impl Document {
             self.write.transcript_queue.push_front(batch);
         } else if let Some(front) = self.write.transcript_queue.front_mut()
             && !front.contains_key(&Choice::TranscriptPreset)
+            && !quick_transcript_batch(front)
+            && !quick_transcript_batch(&batch)
         {
             for (choice, value) in batch {
                 front.entry(choice).or_insert(value);
@@ -732,12 +756,16 @@ impl Document {
             {
                 preset = Some("custom");
                 if choices.keys().any(|choice| {
-                    matches!(choice, Choice::TranscriptRow(Row::Thinking | Row::Tool(_)))
+                    matches!(
+                        choice,
+                        Choice::TranscriptRow(Row::Thinking | Row::ThinkingDefault | Row::Tool(_))
+                    )
                 }) {
                     base = "custom";
                 }
-                if let Some(ChoiceValue::Text(mode)) =
-                    choices.get(&Choice::TranscriptRow(Row::Usage))
+                if let Some(ChoiceValue::Text(mode)) = choices
+                    .get(&Choice::TranscriptRow(Row::UsageDefault))
+                    .or_else(|| choices.get(&Choice::TranscriptRow(Row::Usage)))
                     && *mode != "hidden"
                 {
                     usage_exp = Some(*mode);
@@ -805,7 +833,9 @@ impl Document {
 
     fn transcript_superseded(&self, choice: Choice) -> bool {
         self.write.transcript_queue.iter().any(|batch| {
-            batch.contains_key(&Choice::TranscriptPreset) || batch.contains_key(&choice)
+            batch
+                .iter()
+                .any(|(&newer, value)| supersedes_transcript_choice(newer, value, choice))
         })
     }
 
@@ -961,6 +991,46 @@ impl Document {
                 || writes_allowed
                     && (!self.write.pending.is_empty() || self.next_transcript_ready()))
     }
+}
+
+fn quick_transcript_batch(batch: &Choices) -> bool {
+    batch
+        .keys()
+        .any(|choice| matches!(choice, Choice::TranscriptRow(row) if row.is_quick_choice()))
+}
+
+fn supersedes_transcript_choice(newer: Choice, value: &ChoiceValue, earlier: Choice) -> bool {
+    // A row edit owns visibility and expansion; a quick command owns just one of them.
+    // Once the same field is edited again, Retry must not replay the older combined write.
+    newer == earlier
+        || newer == Choice::TranscriptPreset
+        || matches!(
+            (newer, earlier),
+            (
+                Choice::TranscriptRow(Row::Thinking),
+                Choice::TranscriptRow(Row::ThinkingVisible)
+            ) | (
+                Choice::TranscriptRow(Row::ThinkingVisible),
+                Choice::TranscriptRow(Row::Thinking)
+            ) | (
+                Choice::TranscriptRow(Row::Usage),
+                Choice::TranscriptRow(Row::UsageVisible)
+            ) | (
+                Choice::TranscriptRow(Row::UsageVisible),
+                Choice::TranscriptRow(Row::Usage)
+            )
+        )
+        || (!matches!(value, ChoiceValue::Text("hidden"))
+            && matches!(
+                (newer, earlier),
+                (
+                    Choice::TranscriptRow(Row::Thinking),
+                    Choice::TranscriptRow(Row::ThinkingDefault)
+                ) | (
+                    Choice::TranscriptRow(Row::Usage),
+                    Choice::TranscriptRow(Row::UsageDefault)
+                )
+            ))
 }
 
 impl Flight {

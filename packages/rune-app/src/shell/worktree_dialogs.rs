@@ -56,6 +56,7 @@ struct DeleteDialog {
     backend: Backend,
     workspace_id: String,
     selected_slug: String,
+    target_gone: bool,
     can_force: bool,
     force: bool,
     submitting: bool,
@@ -67,8 +68,9 @@ struct DeleteDialog {
 
 impl DeleteDialog {
     fn select_target(&mut self, slug: String) {
-        if self.selected_slug != slug {
+        if self.selected_slug != slug || self.target_gone {
             self.selected_slug = slug;
+            self.target_gone = false;
             self.force = false;
             self.error = None;
         }
@@ -107,14 +109,7 @@ impl Host {
         let Some(inventory) = &self.inventory else {
             return Vec::new();
         };
-        if inventory.repository != Repository::Git {
-            return Vec::new();
-        }
-        inventory
-            .trees
-            .iter()
-            .filter(|tree| tree.slug != "root")
-            .collect()
+        inventory.removable().collect()
     }
 
     fn label_for_slug(&self, slug: &str) -> String {
@@ -217,16 +212,35 @@ pub(crate) fn can_delete(s: &State) -> bool {
     if !can_delete_tree(s) {
         return false;
     }
-    if !s.shell.worktree_dialogs.removable_trees().is_empty() {
-        return true;
+    s.shell
+        .worktree_dialogs
+        .inventory
+        .as_ref()
+        .or_else(|| crate::git::worktrees_inventory(s))
+        .is_some_and(|inv| inv.removable().next().is_some())
+}
+
+pub(super) fn deletable_current(s: &State) -> Option<String> {
+    let slug = crate::git::placement(s)?;
+    if !can_delete_tree(s) || crate::git::placement_unconfirmed(s) {
+        return None;
     }
-    crate::git::worktrees_inventory(s).is_some_and(|inv| {
-        inv.repository == Repository::Git && inv.trees.iter().any(|tree| tree.slug != "root")
-    })
+    let inventory = s
+        .shell
+        .worktree_dialogs
+        .inventory
+        .as_ref()
+        .or_else(|| crate::git::worktrees_inventory(s))?;
+    inventory
+        .removable()
+        .any(|tree| tree.slug == slug)
+        .then(|| slug.to_owned())
 }
 
 fn sync_inventory_from_git(s: &mut State) {
-    if let Some(inv) = crate::git::worktrees_inventory(s).cloned() {
+    if s.shell.worktree_dialogs.inventory.is_none()
+        && let Some(inv) = crate::git::worktrees_inventory(s).cloned()
+    {
         s.shell.worktree_dialogs.inventory = Some(inv);
         s.shell.worktree_dialogs.inventory_attempted = true;
     }
@@ -328,7 +342,7 @@ pub(crate) fn open_create(s: &mut State, return_focus: Option<String>, tx: &mut 
 
 pub(crate) fn open_delete(
     s: &mut State,
-    preferred_slug: Option<String>,
+    selected_slug: String,
     return_focus: Option<String>,
     tx: &mut Tx,
 ) -> bool {
@@ -339,25 +353,15 @@ pub(crate) fn open_delete(
     let Some((backend, project, _)) = active_scope(s) else {
         return false;
     };
-    let removable: Vec<String> = s
+    let removable = s
         .shell
         .worktree_dialogs
         .removable_trees()
         .into_iter()
-        .map(|tree| tree.slug.clone())
-        .collect();
-    if removable.is_empty() {
+        .any(|tree| tree.slug == selected_slug);
+    if !removable {
         return false;
     }
-    let active_placement = crate::git::placement(s);
-    let selected_slug = preferred_slug
-        .filter(|slug| slug != "root" && removable.iter().any(|item| item == slug))
-        .or_else(|| {
-            active_placement
-                .filter(|slug| *slug != "root" && removable.iter().any(|item| item == slug))
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| removable[0].clone());
     let scope = s.input_scope.clone();
     let can_force = can_force_delete(&backend);
     start_inventory_read(s, backend.clone(), true);
@@ -366,6 +370,7 @@ pub(crate) fn open_delete(
         backend,
         workspace_id: project.id,
         selected_slug,
+        target_gone: false,
         can_force,
         force: false,
         submitting: false,
@@ -471,9 +476,13 @@ fn confirm_delete(s: &mut State, target: &str, tx: &mut Tx) {
     let valid = s.shell.worktree_dialogs.delete.as_ref().is_some_and(|d| {
         s.current_scope(&d.scope)
             && !d.submitting
+            && !d.target_gone
             && d.selected_slug == target
-            && !d.selected_slug.is_empty()
-            && d.selected_slug != "root"
+            && s.shell
+                .worktree_dialogs
+                .removable_trees()
+                .iter()
+                .any(|tree| tree.slug == target)
     });
     if !valid {
         return;
@@ -569,6 +578,50 @@ fn cause_and_next_step_keys(
     }
 }
 
+pub(crate) fn observe_git_inventory(s: &mut State, tx: &mut Tx) {
+    let Some((backend, project, generation)) = active_scope(s) else {
+        return;
+    };
+    if s.shell.worktree_dialogs.scope_key.as_ref()
+        != Some(&scope_key(&backend, &project, generation))
+    {
+        return;
+    }
+    if let Some(inventory) = crate::git::worktrees_inventory(s).cloned() {
+        let host = &mut s.shell.worktree_dialogs;
+        host.inventory = Some(inventory);
+        host.inventory_attempted = true;
+        host.inventory_retry_at = None;
+        // A reply from the parallel dialog read must not restore a checkout this inventory lost.
+        host.inventory_read = None;
+        revoke_missing_delete_target(s, tx);
+    }
+}
+
+fn revoke_missing_delete_target(s: &mut State, tx: &mut Tx) -> bool {
+    let inventory = s.shell.worktree_dialogs.inventory.as_ref();
+    let Some(dialog) = s.shell.worktree_dialogs.delete.as_ref() else {
+        return false;
+    };
+    if !s.current_scope(&dialog.scope)
+        || inventory.is_none_or(|inv| {
+            inv.removable()
+                .any(|tree| tree.slug == dialog.selected_slug)
+        })
+    {
+        return false;
+    }
+    if dialog.submitting {
+        if let Some(dialog) = s.shell.worktree_dialogs.delete.as_mut() {
+            dialog.target_gone = true;
+            dialog.force = false;
+        }
+    } else {
+        close_delete(s, tx);
+    }
+    true
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let active = active_scope(s);
@@ -604,23 +657,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 let updated = s.shell.worktree_dialogs.inventory.as_ref() != Some(&worktrees);
                 s.shell.worktree_dialogs.inventory_retry_at = None;
                 s.shell.worktree_dialogs.inventory = Some(worktrees);
-                let removable: Vec<String> = s
-                    .shell
-                    .worktree_dialogs
-                    .removable_trees()
-                    .into_iter()
-                    .map(|tree| tree.slug.clone())
-                    .collect();
-                if let Some(delete_dialog) = s.shell.worktree_dialogs.delete.as_mut() {
-                    if !removable
-                        .iter()
-                        .any(|slug| slug == &delete_dialog.selected_slug)
-                    {
-                        delete_dialog
-                            .select_target(removable.into_iter().next().unwrap_or_default());
-                    }
-                }
-                changed |= updated;
+                crate::git::fence_older_worktree_read(s, &backend);
+                changed |= updated | revoke_missing_delete_target(s, tx);
             }
             Ok(Err(unauthorized)) => {
                 if unauthorized {
@@ -992,14 +1030,15 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             },
             screen::action_tx(&scope, close_delete),
         );
-        let confirm_disabled =
-            dialog.submitting || dialog.selected_slug.is_empty() || dialog.selected_slug == "root";
+        let confirm_disabled = dialog.submitting
+            || dialog.target_gone
+            || !trees.iter().any(|tree| tree.slug == target);
         return Some(theme::delete_dialog(
             t("instanceShell.worktree.delete.action"),
             t("instanceShell.worktree.delete.description"),
             &target_summary,
             &options,
-            dialog.can_force,
+            dialog.can_force && !dialog.target_gone,
             dialog.force,
             t("instanceShell.worktree.delete.force"),
             error_view,
@@ -1027,6 +1066,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                 screen::action(&scope, move |s| {
                     if let Some(d) = s.shell.worktree_dialogs.delete.as_mut()
                         && d.can_force
+                        && !d.target_gone
                         && !d.submitting
                         && d.selected_slug == target
                     {
@@ -1151,6 +1191,7 @@ mod tests {
         let worktrees = Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees,
         };
         crate::git::fixture_inventory(&mut s, worktrees.clone());
@@ -1181,6 +1222,52 @@ mod tests {
                 missing: false,
             },
         ]
+    }
+
+    #[test]
+    fn fresh_inventory_never_changes_the_confirmed_delete_target() {
+        let (base, seen, _handle) = mock_router(
+            |_| {
+                (
+                    "200 OK",
+                    r#"{"gitAvailable":true,"isGitRepo":true,"worktrees":[
+                    {"slug":"root","directory":"/repo"},
+                    {"slug":"other","directory":"/repo/other"},
+                    {"slug":"main","directory":"/main","removable":false}
+                ]}"#
+                    .into(),
+                )
+            },
+            5,
+        );
+        let mut s = ready_state_with_server(&base, sample_trees());
+        let mut tx = Tx::default();
+        assert!(open_delete(&mut s, "feat-wt".into(), None, &mut tx));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while s.shell.worktree_dialogs.inventory_read.is_some() {
+            assert!(Instant::now() < deadline);
+            poll(&mut s, &mut tx);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(s.shell.worktree_dialogs.delete.is_none());
+        let removable = s.shell.worktree_dialogs.removable_trees();
+        assert_eq!(
+            removable
+                .iter()
+                .map(|tree| tree.slug.as_str())
+                .collect::<Vec<_>>(),
+            ["other"]
+        );
+        confirm_delete(&mut s, "feat-wt", &mut tx);
+        confirm_delete(&mut s, "other", &mut tx);
+        assert!(s.shell.worktree_dialogs.delete.is_none());
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|req| req.starts_with("DELETE "))
+        );
     }
 
     #[test]
@@ -1422,15 +1509,10 @@ mod tests {
         replaced.store(true, Ordering::SeqCst);
         rt.update(move |s, _| on_worktrees_changed(s, &project.id));
         let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let dialog = rt.state.shell.worktree_dialogs.delete.as_ref().unwrap();
-            if dialog.selected_slug == "new-wt" {
-                assert!(!dialog.force);
-                break;
-            }
+        while is_open(&rt.state) {
             assert!(
                 Instant::now() < deadline,
-                "worktree inventory did not replace the target"
+                "confirmation stayed open after its target disappeared"
             );
             rt.frame(1.0 / 60.0);
             thread::sleep(Duration::from_millis(5));
@@ -1442,6 +1524,11 @@ mod tests {
                 .iter()
                 .any(|req| req.starts_with("DELETE "))
         );
+        rt.update(|s, tx| {
+            assert!(open_delete(s, "new-wt".into(), None, tx));
+            assert!(!s.shell.worktree_dialogs.delete.as_ref().unwrap().force);
+        });
+        settle(&mut rt);
         click(&mut rt, theme::DELETE_FORCE);
         click(&mut rt, theme::DELETE_CONFIRM);
         let deadline = Instant::now() + Duration::from_secs(3);

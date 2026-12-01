@@ -166,6 +166,7 @@ pub(crate) fn fixture_worktrees(s: &mut State) {
         ui.inventory = Some(codenomad_client::git::Worktrees {
             repository: codenomad_client::git::Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees: vec![
                 codenomad_client::git::Worktree {
                     slug: "root".into(),
@@ -403,7 +404,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     if closed_picker && owner.active {
         tx.focus_when_shown("composer", tx.focus_visible());
     }
+    let before_inventory = owner.inventory_revision;
     let changed = owner.poll(now) || preference_changed || closed_picker;
+    let inventory_changed = before_inventory != owner.inventory_revision;
     let change_slot = owner.requests.slot(super::Lane::Changes);
     let parked = if owner.requests.mutation.is_none() && !change_slot.busy() && !change_slot.dirty {
         owner.pending_row_focus.take().filter(|_| {
@@ -442,6 +445,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         launcher.next = sessions.next;
     }
     let closed_by_event = event_closed && !has_preview(s);
+    if inventory_changed {
+        crate::shell::worktree_dialogs::observe_git_inventory(s, tx);
+    }
     if changed || closed_by_event {
         sync_files(s);
         tx.instant();
@@ -455,7 +461,16 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
 pub(crate) fn poll_notices(s: &mut State, tx: &mut rune::Tx) -> bool {
     let event_closed = std::mem::take(&mut s.git.preview_closed_by_event);
     let had_preview = has_preview(s) || event_closed;
-    let changed = s.git.owner.as_mut().is_some_and(Ui::poll_results);
+    let changed = if let Some(owner) = s.git.owner.as_mut() {
+        let before_inventory = owner.inventory_revision;
+        let changed = owner.poll_results();
+        if before_inventory != owner.inventory_revision {
+            crate::shell::worktree_dialogs::observe_git_inventory(s, tx);
+        }
+        changed
+    } else {
+        false
+    };
     let closed_by_event = event_closed && !has_preview(s);
     if changed || closed_by_event {
         sync_files(s);
@@ -558,6 +573,7 @@ mod conversation_checkout_tests {
         ui.inventory = Some(Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees: vec![
                 Worktree {
                     slug: "root".into(),
@@ -653,6 +669,16 @@ pub(crate) fn file_link_scope(s: &State) -> Option<(&Backend, &str)> {
 
 pub(crate) fn worktrees_inventory(s: &State) -> Option<&codenomad_client::git::Worktrees> {
     s.git.owner.as_ref()?.inventory.as_ref()
+}
+
+pub(crate) fn fence_older_worktree_read(s: &mut State, backend: &Backend) {
+    if let Some(owner) = s.git.owner.as_mut()
+        && owner.backend.workspace == backend.workspace
+        && owner.backend.client.same_connection(&backend.client)
+    {
+        owner.requests.slot_mut(super::Lane::Worktrees).cancel();
+        owner.dirty(&[super::Lane::Worktrees]);
+    }
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ fn history_uses_the_inventory_label_and_falls_back_to_branch_then_slug() {
     owner.inventory = Some(Worktrees {
         repository: Repository::Git,
         default_directory: None,
+        non_removable: Default::default(),
         trees: vec![
             Worktree {
                 slug: "owned-review".into(),
@@ -139,6 +140,7 @@ fn ui() -> Ui {
         Value::Worktrees(Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees: vec![
                 Worktree {
                     slug: "root".into(),
@@ -2077,6 +2079,7 @@ fn git_visual_parity_uninitialized_and_diff_header_tooltips_and_padded_retry() {
     owner.inventory = Some(Worktrees {
         repository: Repository::Uninitialized,
         default_directory: None,
+        non_removable: Default::default(),
         trees: vec![Worktree {
             slug: "root".into(),
             label: None,

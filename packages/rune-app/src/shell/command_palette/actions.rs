@@ -1,7 +1,7 @@
 //! Scoped async session actions triggered from the Command Palette and global hotkeys:
 //! compact, undo, redo, and session-wide tool/reasoning pruning.
 use crate::{
-    Phase, State,
+    State,
     backend::Backend,
     launcher, platform,
     shell::{
@@ -56,13 +56,13 @@ enum Flight {
         scope: Rc<()>,
         backend: Backend,
         session_id: String,
-        rx: Receiver<Result<Option<String>, bool>>,
+        rx: Receiver<Result<Option<(String, String)>, bool>>,
     },
     Redo {
         scope: Rc<()>,
         backend: Backend,
         session_id: String,
-        rx: Receiver<Result<(), bool>>,
+        rx: Receiver<Result<Option<String>, bool>>,
     },
     PruneScan {
         scope: Rc<()>,
@@ -130,13 +130,15 @@ pub(super) fn can_undo(s: &State) -> bool {
 }
 
 pub(super) fn can_redo(s: &State) -> bool {
-    active_session_backend(s).is_some() && !s.command_palette.actions.busy()
+    s.transcript_display.messages.can_restore()
+        && active_session_backend(s).is_some()
+        && !s.command_palette.actions.busy()
 }
 
 pub(super) fn can_prune(s: &State) -> bool {
     active_session_backend(s).is_some()
         && !s.command_palette.actions.busy()
-        && s.phase != Phase::Streaming
+        && s.command_palette.actions.prune_confirm.is_none()
 }
 
 fn handle_unauthorized(s: &mut State, backend: &Backend) {
@@ -226,7 +228,7 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
                 .stage_message_revert(target_id)
                 .await
                 .map_err(|err| is_unauthorized(err.as_ref()))?;
-            Ok(Some(target_body.clone()))
+            Ok(Some((target_id.clone(), target_body.clone())))
         }
         .await;
         let _ = done_tx.send(result).await;
@@ -242,22 +244,45 @@ pub(crate) fn run_undo(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn run_redo(s: &mut State, tx: &mut Tx) {
-    if !can_redo(s) {
+    if s.command_palette.actions.busy() {
         return;
     }
+    let Some(expected) = s
+        .transcript_display
+        .messages
+        .confirmed_revert()
+        .map(str::to_owned)
+    else {
+        return;
+    };
     let Some(backend) = active_session_backend(s) else {
         return;
     };
     let scope = s.input_scope.clone();
     let session_id = backend.session.clone();
     let req_backend = backend.clone();
+    let fence = req_backend.history_fence();
     let (done_tx, done_rx) = bounded(1);
     let wake = s.wake.clone();
     platform::spawn(async move {
-        let result = req_backend
-            .clear_message_revert()
-            .await
-            .map_err(|err| is_unauthorized(err.as_ref()));
+        let result = async {
+            let current = req_backend
+                .staged_revert()
+                .await
+                .map_err(|err| is_unauthorized(err.as_ref()))?;
+            if !fence.is_current() {
+                return Err(false);
+            }
+            if current.as_deref() != Some(&expected) {
+                return Ok(current);
+            }
+            req_backend
+                .clear_message_revert()
+                .await
+                .map_err(|err| is_unauthorized(err.as_ref()))?;
+            Ok(None)
+        }
+        .await;
         let _ = done_tx.send(result).await;
         wake();
     });
@@ -271,7 +296,7 @@ pub(crate) fn run_redo(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn run_remove_technical_parts(s: &mut State, return_focus: Option<String>, tx: &mut Tx) {
-    if !can_prune(s) || s.command_palette.actions.prune_confirm.is_some() {
+    if !can_prune(s) {
         return;
     }
     let Some(backend) = active_session_backend(s) else {
@@ -457,14 +482,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             session_id,
             rx,
         } => match rx.try_recv() {
-            Ok(Ok(restored_text)) => {
+            Ok(Ok(staged)) => {
                 changed = true;
-                if s.current_scope(&scope) {
+                if s.current_scope(&scope)
+                    && let Some((id, text)) = staged
+                {
+                    s.transcript_display.messages.confirm_revert(Some(id));
                     reload_active(s, &session_id, tx);
-                    if let Some(text) = restored_text
-                        && s.draft.text.is_empty()
-                        && s.composer.draft.attachments.is_empty()
-                    {
+                    if s.draft.text.is_empty() && s.composer.draft.attachments.is_empty() {
                         s.composer.exit_shell_mode();
                         s.draft.replace_text(&text);
                         s.composer.picker.changed(&s.draft, &s.reads, &s.wake);
@@ -508,14 +533,18 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             session_id,
             rx,
         } => match rx.try_recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(boundary)) => {
                 changed = true;
                 if s.current_scope(&scope) {
+                    s.transcript_display.messages.confirm_revert(boundary);
                     reload_active(s, &session_id, tx);
                 }
             }
             Ok(Err(unauthorized)) => {
                 changed = true;
+                if s.current_scope(&scope) {
+                    s.transcript_display.messages.invalidate_boundary();
+                }
                 if unauthorized {
                     handle_unauthorized(s, &backend);
                 } else if s.current_scope(&scope) {

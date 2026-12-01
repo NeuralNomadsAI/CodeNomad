@@ -112,6 +112,28 @@ fn edit_and_restore_use_native_revert_with_both_bench_meta_responses() {
     });
 }
 
+#[test]
+fn failed_revert_revalidation_does_not_restore_mutation_authority() {
+    platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = runtime(state(&http.backend));
+        rt.state
+            .transcript_display
+            .messages
+            .fixture_set_boundary(Some("prompt"));
+        assert!(rt.state.transcript_display.messages.can_restore());
+        rt.state.transcript_display.messages.invalidate_boundary();
+        rt.update_if(poll);
+        http.accept().await.reply(503, json!({})).await;
+        received(&mut rt, "failed boundary read", |s| {
+            s.transcript_display.messages.read.is_none()
+        })
+        .await;
+        assert!(rt.state.transcript_display.messages.has_restore());
+        assert!(!rt.state.transcript_display.messages.can_restore());
+    });
+}
+
 fn activate_inline(rt: &mut Runtime<State>, key: &str) {
     rt.update(|_, tx| tx.focus(key.to_owned(), true));
     settle(rt);

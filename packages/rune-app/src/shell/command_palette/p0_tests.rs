@@ -121,6 +121,7 @@ fn active_session_state(base: &str) -> State {
         Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees: vec![
                 Worktree {
                     slug: "root".into(),
@@ -144,6 +145,49 @@ fn active_session_state(base: &str) -> State {
         },
     );
     s
+}
+
+#[test]
+fn session_commands_use_the_live_revert_boundary_and_current_checkout() {
+    let mut s = active_session_state("http://127.0.0.1:9/");
+    let backend = s.composer.picker.backend().unwrap().clone();
+    crate::git::connected_placed(&mut s, &backend, "root");
+    let disabled = |s: &State, id: &str| {
+        commands::collect(s)
+            .into_iter()
+            .find(|item| item.id == id)
+            .unwrap()
+            .disabled
+    };
+    s.phase = crate::Phase::Streaming;
+    assert!(!disabled(&s, "close-session"));
+    // Solid scans the whole session, including history outside the loaded transcript.
+    assert!(!disabled(&s, "remove-session-tools-and-reasoning"));
+    assert!(disabled(&s, "redo"));
+    assert!(disabled(&s, "delete-worktree"));
+
+    s.transcript_display
+        .messages
+        .confirm_revert(Some("msg-1".into()));
+    assert!(!disabled(&s, "redo"));
+    s.transcript_display.messages.confirm_revert(None);
+    assert!(disabled(&s, "redo"));
+    crate::git::connected_placed(&mut s, &backend, "wt-1");
+    assert!(!disabled(&s, "delete-worktree"));
+
+    let clear = commands::collect(&s)
+        .into_iter()
+        .find(|item| item.id == "clear-input")
+        .unwrap();
+    assert_eq!(clear.shortcut_id, Some("clear-input"));
+    assert_eq!(
+        clear.shortcut(&s),
+        crate::settings::shortcut_label(&s, "clear-input").into()
+    );
+    crate::settings::fixture_shortcuts(&s, serde_json::json!({"clear-input":[{"key":"F4"}]}));
+    assert_eq!(clear.shortcut(&s).as_deref(), Some("F4"));
+    crate::settings::fixture_shortcuts(&s, serde_json::json!({"clear-input":[]}));
+    assert_eq!(clear.shortcut(&s), None);
 }
 
 #[test]
@@ -272,16 +316,26 @@ fn palette_executes_compact_undo_redo_and_confirmed_prune_against_backend() {
     let pruned_body = format!(
         r#"{{"results":[{{"messageID":"msg-2","result":{{"status":"pruned","messageID":"msg-2","removedCount":2,"revision":"{rev}"}}}}]}}"#
     );
+    let reverted = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
     let (base, seen, _handle) = mock_router(
         move |line| {
             if line.contains("/compact ") {
                 ("200 OK", r#"{"ok":true}"#.into())
             } else if line.contains("/revert/stage ") {
+                reverted.store(true, Relaxed);
                 ("200 OK", r#"{"data":{"messageID":"msg-1"}}"#.into())
             } else if line.starts_with("DELETE ") && line.contains("/revert ") {
+                reverted.store(false, Relaxed);
                 ("204 No Content", String::new())
             } else if line.starts_with("GET ") && line.contains("/session/ses-1 ") {
-                ("200 OK", r#"{"data":{"id":"ses-1","revert":null}}"#.into())
+                let boundary = reverted
+                    .load(Relaxed)
+                    .then(|| serde_json::json!({"messageID": "msg-1"}));
+                (
+                    "200 OK",
+                    serde_json::json!({"data":{"id":"ses-1","revert":boundary}}).to_string(),
+                )
             } else if line.contains("/session-history/query ") {
                 ("200 OK", query_body.clone())
             } else if line.contains("/session-history/prune ") {

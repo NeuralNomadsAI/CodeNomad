@@ -19,6 +19,7 @@ mod opencode;
 mod palettes;
 mod preferences;
 mod providers;
+pub(crate) mod quick_preferences;
 mod remote;
 mod responsive;
 mod servers;
@@ -430,12 +431,12 @@ pub(crate) fn match_shortcut<T>(
 
 pub(crate) fn blocks_shell_shortcuts(s: &State) -> bool {
     let awaiting = awaiting_appearance(s, &s.settings.shared.borrow());
-    let filters = s.settings.transcript_filters.is_open(&s.input_scope);
+    let preset = s.settings.transcript_filters.preset_is_open(&s.input_scope);
     #[cfg(target_arch = "wasm32")]
-    return awaiting || filters || s.settings.web.shown();
+    return awaiting || preset || s.settings.web.shown();
     #[cfg(not(target_arch = "wasm32"))]
     {
-        awaiting || filters
+        awaiting || preset
     }
 }
 
@@ -741,9 +742,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let (reconnected, missions) = shared.mission_changes();
     let locale = shared.locale().unwrap_or_else(strings::locale);
     let notify_failure = shared.take_notification_failure();
+    let split_diff = shared.general_toggle(preferences::behavior::GeneralToggle::DiffViewMode);
     let update = shared.notification_update.take();
     let startup_notice = shared.startup.take_notice();
     drop(shared);
+    let diff_changed = crate::chat::ToolDiffPreferences::sync_default(s, split_diff);
     let startup_changed = startup_state::StartupState::poll_main(s);
     let startup_notice =
         startup_notice.or_else(|| s.settings.shared.borrow_mut().startup.take_notice());
@@ -776,7 +779,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         }
         crate::workspace::suspend_missions(s);
     } else {
-        if keep_passage {
+        if keep_passage || diff_changed {
             crate::chat::reading::keep_passage(s, tx);
         }
         if reconnected {
@@ -797,6 +800,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         | expired
         | filters_changed
         | transcript_changed
+        | diff_changed
         | display_changed
 }
 

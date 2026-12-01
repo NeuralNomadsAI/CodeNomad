@@ -8,6 +8,7 @@ mod preview;
 mod refresh;
 mod request;
 mod view;
+pub(crate) use binding::fence_older_worktree_read;
 #[cfg(test)]
 pub(crate) use binding::fixture_open_preview;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -194,6 +195,7 @@ pub(crate) struct Ui {
     backend: Backend,
     root: Option<String>,
     inventory: Option<Worktrees>,
+    inventory_revision: u64,
     slug: String,
     session_slug: String,
     workspace_preview: bool,
@@ -246,6 +248,7 @@ impl Ui {
             backend,
             root,
             inventory: None,
+            inventory_revision: 0,
             slug: "root".into(),
             session_slug: "root".into(),
             workspace_preview: false,

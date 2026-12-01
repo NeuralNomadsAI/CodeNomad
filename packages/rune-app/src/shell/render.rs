@@ -63,7 +63,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Elsewhere the shell fills the window.
     #[cfg(not(target_os = "android"))]
     let shell = shell.on_layout_tx(measure);
-    shell
+    settings::transcript_filters::dismiss_on_escape(s, cx, shell)
 }
 
 /// The size the shell and its overlays are laid out in.

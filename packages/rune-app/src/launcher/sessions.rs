@@ -930,39 +930,41 @@ fn clear_conversation_only(s: &mut State) {
     s.phase = Phase::Ready;
 }
 
-pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
+pub(crate) fn can_close_session(s: &State) -> bool {
     let tab_key = s.workspace.as_ref().map(|ui| ui.active_key()).or_else(|| {
         s.screen
             .launcher()
             .and_then(|l| l.project.as_ref())
             .map(|p| p.id.as_str())
     });
-    if s.screen.is_launcher()
-        || s.phase == Phase::Streaming
-        || !can_change_session(s)
-        || s.composer.device.busy()
-        || tab_key.is_some_and(|key| s.documents.has_tab_edits(key))
-        || s.files
+    !s.screen.is_launcher()
+        && can_change_session(s)
+        && !s.composer.device.busy()
+        && !tab_key.is_some_and(|key| s.documents.has_tab_edits(key))
+        && !s
+            .files
             .as_ref()
             .is_some_and(|ui| ui.document.pending() || ui.document.dirty())
-        || s.screen
+        && s.screen
             .launcher()
-            .is_none_or(|l| l.project.is_none() || l.pending)
-    {
+            .is_some_and(|l| l.project.is_some() && !l.pending)
+        && if s.workspace.is_some() {
+            crate::workspace::active_session(s).is_some()
+        } else {
+            s.phase != Phase::Streaming
+                && s.draft.text.is_empty()
+                && s.composer.draft.attachments.is_empty()
+                && s.composer.unconfirmed_id().is_none()
+                && !s.command_receipts.has_for_state(s)
+        }
+}
+
+pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
+    if !can_close_session(s) {
         return false;
     }
-    let active = crate::workspace::active_session(s).map(str::to_owned);
-    if s.workspace.is_some() {
-        let Some(id) = active else {
-            return false;
-        };
+    if let Some(id) = crate::workspace::active_session(s).map(str::to_owned) {
         crate::workspace::unselect_session(s, &id);
-    } else if !s.draft.text.is_empty()
-        || !s.composer.draft.attachments.is_empty()
-        || s.composer.unconfirmed_id().is_some()
-        || s.command_receipts.has_for_state(s)
-    {
-        return false;
     }
     if let Some(agent) = s.agent.as_ref()
         && let Some((out_base, out_ws, out_ses)) = s.transcript_display.scope()

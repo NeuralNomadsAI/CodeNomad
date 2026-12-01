@@ -64,6 +64,7 @@ fn sample_owner(trees: Vec<Worktree>, rows: Vec<Status>) -> Ui {
         Value::Worktrees(Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees,
         }),
     );

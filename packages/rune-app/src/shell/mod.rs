@@ -4,6 +4,7 @@ pub(crate) mod directory_browser;
 pub(crate) mod new_instance_launcher;
 pub(crate) mod notifications;
 mod panels;
+pub(crate) use panels::HEADER_MENU_TRIGGER;
 pub(crate) mod render;
 mod right_panel;
 pub(crate) mod right_panel_customize;
@@ -418,6 +419,9 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
     if shortcuts::modal_open(s) {
         return false;
+    }
+    if crate::settings::transcript_filters::handle_escape(s, event, tx) {
+        return true;
     }
     if panel_keys(s, event, tx) {
         return true;

@@ -267,24 +267,6 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             !can_create_session,
         ));
         if session_open {
-            let tab_key = s.workspace.as_ref().map(|ui| ui.active_key()).or_else(|| {
-                s.screen
-                    .launcher()
-                    .and_then(|l| l.project.as_ref())
-                    .map(|p| p.id.as_str())
-            });
-            let can_close_session = session_nav_allowed
-                && s.phase != crate::Phase::Streaming
-                && !s.composer.device.busy()
-                && !tab_key.is_some_and(|key| s.documents.has_tab_edits(key))
-                && !s
-                    .files
-                    .as_ref()
-                    .is_some_and(|ui| ui.document.pending() || ui.document.dirty())
-                && (s.workspace.is_some()
-                    || (s.draft.text.is_empty()
-                        && s.composer.draft.attachments.is_empty()
-                        && s.composer.unconfirmed_id().is_none()));
             items.push(static_item(
                 "close-session",
                 t("commands.closeSession.label"),
@@ -292,7 +274,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
                 t("commands.closeSession.keywords"),
                 Category::Session,
                 Some("close-session"),
-                !can_close_session,
+                !launcher::can_close_session(s),
             ));
         }
         items.push(static_item(
@@ -413,7 +395,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             t("instanceShell.worktree.delete.action"),
             Category::Session,
             None,
-            !worktree_dialogs::can_delete(s),
+            worktree_dialogs::deletable_current(s).is_none(),
         ));
     }
 
@@ -457,7 +439,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             None,
             t("commands.clearInput.keywords"),
             Category::InputFocus,
-            None,
+            Some("clear-input"),
             !crate::composer::menu::can_clear(s),
         ));
     }
@@ -514,6 +496,7 @@ pub(super) fn collect(s: &State) -> Vec<CommandItem> {
             false,
         ));
     }
+    items.extend(super::behavior::collect(s));
     items.push(static_item(
         "open-help",
         t("commands.openHelp.label"),
@@ -671,9 +654,6 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "create-worktree" => {
             let _ = worktree_dialogs::open_create(s, None, tx);
         }
-        "delete-worktree" => {
-            let _ = worktree_dialogs::open_delete(s, None, None, tx);
-        }
         "open-agent-selector" | "open-model-selector" | "open-variant-selector" => {
             let _ = shortcuts::open_selector(s, id, tx);
         }
@@ -688,6 +668,6 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "toggle-fullscreen" if crate::platform::titlebar::available() => {
             crate::platform::titlebar::toggle_full_screen(tx);
         }
-        _ => {}
+        _ => super::behavior::execute(s, id),
     }
 }

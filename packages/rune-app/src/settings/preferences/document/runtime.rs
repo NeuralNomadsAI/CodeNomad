@@ -2,6 +2,7 @@ use super::{Choice, ChoiceValue, Choices, Document, Flight, Operation, Skip, is_
 use crate::settings::{
     notification_routing,
     preferences::{Backend, Owner, platform},
+    transcript_preset::Row,
 };
 use codenomad_client::{bounded, settings::PatchOutcome};
 use serde_json::{Value, json};
@@ -11,6 +12,58 @@ use std::{
     collections::BTreeSet,
     sync::{Arc, atomic::Ordering},
 };
+
+fn record_post_preset_row(rows: &mut Choices, choice: Choice, value: ChoiceValue) {
+    let thinking = Choice::TranscriptRow(Row::Thinking);
+    let thinking_default = Choice::TranscriptRow(Row::ThinkingDefault);
+    let thinking_visible = Choice::TranscriptRow(Row::ThinkingVisible);
+    let usage = Choice::TranscriptRow(Row::Usage);
+    let usage_default = Choice::TranscriptRow(Row::UsageDefault);
+    let usage_visible = Choice::TranscriptRow(Row::UsageVisible);
+    match (choice, &value) {
+        (Choice::TranscriptRow(Row::UsageVisible), _)
+        | (Choice::TranscriptRow(Row::Usage), ChoiceValue::Text("hidden")) => {
+            if let Some(ChoiceValue::Text(mode @ ("collapsed" | "expanded"))) = rows.remove(&usage)
+            {
+                rows.insert(usage_default, ChoiceValue::Text(mode));
+            }
+            if choice == usage {
+                rows.remove(&usage_visible);
+            }
+        }
+        (Choice::TranscriptRow(Row::Usage), _) => {
+            rows.remove(&usage_default);
+            rows.remove(&usage_visible);
+        }
+        (Choice::TranscriptRow(Row::ThinkingVisible), _)
+        | (Choice::TranscriptRow(Row::Thinking), ChoiceValue::Text("hidden")) => {
+            if let Some(ChoiceValue::Text(mode @ ("collapsed" | "expanded"))) =
+                rows.remove(&thinking)
+            {
+                rows.insert(thinking_default, ChoiceValue::Text(mode));
+            }
+            if choice == thinking {
+                rows.remove(&thinking_visible);
+            }
+        }
+        (Choice::TranscriptRow(Row::ThinkingDefault), _) => {
+            if let Some(ChoiceValue::Text(mode)) = rows.remove(&thinking) {
+                let mode = if mode == "hidden" {
+                    "hidden"
+                } else {
+                    "visible"
+                };
+                rows.insert(thinking_visible, ChoiceValue::Text(mode));
+            }
+        }
+        (Choice::TranscriptRow(Row::Thinking), _) => {
+            rows.remove(&thinking_default);
+            rows.remove(&thinking_visible);
+        }
+        _ => {}
+    }
+    rows.insert(choice, value);
+}
 
 impl Document {
     fn settle(
@@ -65,7 +118,11 @@ impl Document {
                         } else if self.write.failed.contains(&Choice::TranscriptPreset)
                             || self.write.uncertain.contains_key(&Choice::TranscriptPreset)
                         {
-                            self.write.post_preset_rows.insert(choice, value.clone());
+                            record_post_preset_row(
+                                &mut self.write.post_preset_rows,
+                                choice,
+                                value.clone(),
+                            );
                         }
                     } else if !self.transcript_superseded(choice) {
                         self.write.requested.insert(choice, value.clone());
@@ -106,7 +163,7 @@ impl Document {
                         } else if self.write.failed.contains(&Choice::TranscriptPreset)
                             || self.write.uncertain.contains_key(&Choice::TranscriptPreset)
                         {
-                            self.write.post_preset_rows.insert(choice, value);
+                            record_post_preset_row(&mut self.write.post_preset_rows, choice, value);
                         }
                     } else if !self.transcript_superseded(choice) {
                         self.write.requested.insert(choice, value);
@@ -160,7 +217,11 @@ impl Document {
                     } else if matches!(choice, Choice::TranscriptRow(_))
                         && self.write.failed.contains(&Choice::TranscriptPreset)
                     {
-                        self.write.post_preset_rows.insert(choice, value.clone());
+                        record_post_preset_row(
+                            &mut self.write.post_preset_rows,
+                            choice,
+                            value.clone(),
+                        );
                     }
                     false
                 } else {
@@ -184,12 +245,14 @@ impl Document {
                     }
                 }
                 if !preset_retry.is_empty() {
-                    for (choice, value) in std::mem::take(&mut self.write.post_preset_rows) {
-                        row_retry.entry(choice).or_insert_with(|| {
-                            self.write.requested.insert(choice, value.clone());
-                            value
-                        });
+                    let mut rows = std::mem::take(&mut self.write.post_preset_rows);
+                    for (choice, value) in row_retry {
+                        record_post_preset_row(&mut rows, choice, value);
                     }
+                    for (&choice, value) in &rows {
+                        self.write.requested.insert(choice, value.clone());
+                    }
+                    row_retry = rows;
                 }
                 if !row_retry.is_empty() {
                     for &choice in row_retry.keys() {

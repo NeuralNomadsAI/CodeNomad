@@ -135,10 +135,10 @@ pub(super) fn preset_label(preset: &str) -> &'static str {
 
 fn row_icon(row: Row) -> &'static str {
     match row {
-        Row::Thinking => "thinking",
+        Row::Thinking | Row::ThinkingVisible | Row::ThinkingDefault => "thinking",
         Row::Diagnostics => "diagnostics",
         Row::Inputs => "inputs",
-        Row::Usage => "usage",
+        Row::Usage | Row::UsageVisible | Row::UsageDefault => "usage",
         Row::System => "system",
         Row::Groups => "toolgroups",
         Row::Tool(id) => id,
@@ -147,10 +147,14 @@ fn row_icon(row: Row) -> &'static str {
 
 pub(super) fn row_label(row: Row) -> &'static str {
     match row {
-        Row::Thinking => t("settings.behavior.expansionDefaults.thinking"),
+        Row::Thinking | Row::ThinkingVisible | Row::ThinkingDefault => {
+            t("settings.behavior.expansionDefaults.thinking")
+        }
         Row::Diagnostics => t("settings.behavior.diagnosticsDefault.title"),
         Row::Inputs => t("settings.behavior.toolInputsVisibility.title"),
-        Row::Usage => t("settings.behavior.usageMetrics.title"),
+        Row::Usage | Row::UsageVisible | Row::UsageDefault => {
+            t("settings.behavior.usageMetrics.title")
+        }
         Row::System => t("transcriptFilters.systemMessages"),
         Row::Groups => t("transcriptFilters.toolGroups"),
         Row::Tool("other") => t("settings.behavior.expansionDefaults.otherTools"),
