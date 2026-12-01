@@ -11,6 +11,14 @@ pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod launch;
+pub(crate) mod notification_badge;
+pub(crate) mod notification_permission;
+#[cfg(any(
+    target_os = "macos",
+    all(unix, not(target_os = "macos"), not(target_os = "android")),
+    test
+))]
+pub(crate) mod notifications_desktop;
 #[cfg(target_os = "windows")]
 pub(crate) use codenomad_windows_notifications as notifications;
 #[cfg(target_arch = "wasm32")]

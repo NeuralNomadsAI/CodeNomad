@@ -42,7 +42,7 @@ function snapshot(to, days, id) {
     models:id ? [{model:{providerID:'fixture',id,variant:'fast'},steps:52,tokens,cost:0.0025}]:[],
     activity:id ? [{date:'2026-11-20',steps:52}]:[]}}
 }
-const mime = {'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.css':'text/css','.json':'application/json','.woff2':'font/woff2'}
+const mime = {'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.png':'image/png'}
 let account = 'First fixture account', detached = false
 const configPath = '/api/config-files'
 const configFile = `${configPath}/opencode-global-config-jsonc/content`
@@ -377,7 +377,7 @@ const server = createServer(async (req,res) => {
           }
         }
       }
-      return json({appearancePreferences})
+      return json({appearancePreferences,recentFolders:[{path:directory}]})
     }
     if (p === '/api/memory/settings') {
       memoryRequests.push(req.method)
@@ -582,10 +582,11 @@ try {
     click('Connect'),
   ])
   await page.getByRole('button',{name:'Connect',exact:true}).waitFor({state:'detached'})
-  assert.equal(await page.getByRole('button',{name:directory,exact:true}).count(),0,'No app content while appearance state is pending')
+  const recent = `project · ${directory}`
+  assert.equal(await page.getByRole('button',{name:recent,exact:true}).count(),0,'No app content while appearance state is pending')
   releaseState()
-  await click(directory)
-  await visible('No session selected')
+  await click(recent)
+  await visible('Start a conversation')
   if (configFiles) await checkConfigFiles()
   else if (about) await checkInfo()
   else if (shortcuts) await checkShortcuts()
@@ -889,6 +890,11 @@ try {
     assert.equal(streams.size,1,'Notifications shares the single multiplexed EventSource')
     const stream = Array.from(streams.values())[0]
     assert(stream,'Project catalogue stream must be attached')
+    const favicon = page.locator('#rune-favicon')
+    const originalIcon = await favicon.getAttribute('href')
+    assert.equal(originalIcon,'./favicon.png')
+    const unreadIcon = await favicon.getAttribute('data-unread-href')
+    assert.equal(unreadIcon,'./favicon-unread.png')
     const message = 'Short announcement from the fixture'
     const envelope = {type:'instance.event',instanceId:project.id,event:{
       id:'toast-fixture',type:'tui.toast.show',data:{title:'Fixture toast',message,variant:'info',duration:2000},
@@ -899,14 +905,28 @@ try {
     assert.equal(await live.textContent(),`Fixture toast\n${message}`)
     const bubble = page.getByText(message,{exact:true})
     await bubble.waitFor({state:'attached'})
-    const bell = page.getByRole('button',{name:'Notification History · 1 unread',exact:true})
+    const unreadBell = 'Notification History · 1 unread'
+    const bell = page.getByRole('button',{name:unreadBell,exact:true})
     await bell.waitFor({state:'attached'})
+    assert.equal(await favicon.getAttribute('href'),unreadIcon)
+    assert.deepEqual(await page.evaluate(async src => {
+      const image = new Image()
+      image.src = src
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 32
+      const context = canvas.getContext('2d')
+      context.drawImage(image,0,0,32,32)
+      return [...context.getImageData(25,7,1,1).data]
+    },unreadIcon),[220,38,38,255])
     await bubble.waitFor({state:'detached',timeout:4000})
     assert.equal(await bell.count(),1,'Expiration leaves the history entry unread')
+    assert.equal(await favicon.getAttribute('href'),unreadIcon)
 
     await click('Settings')
-    await radio('Notifications').press('Enter')
-    const switcher = page.getByRole('switch',{name:'Notify when the app is focused',exact:true})
+    await page.getByRole('combobox',{name:'Settings sections',exact:true}).press('Enter')
+    await page.getByRole('option',{name:'Notifications',exact:true}).press('Enter')
+    const switcher = page.getByRole('checkbox',{name:'Notify when the app is focused',exact:true})
     const table = page.getByRole('table',{name:'Where each notification appears',exact:true})
     await table.waitFor({state:'attached'})
     for (const heading of ['Notification','On screen','History','System']) {
@@ -950,7 +970,11 @@ try {
     assert.equal(notificationRouting.copy.system,true)
     assert.equal(notifyFocused,true)
     assert.equal(streams.size,1,'Notifications keeps the single multiplexed EventSource')
-    console.log(JSON.stringify({fixture:'notifications-preferences',cells:27,permissionGesture:true,foregroundSaved:true,bubbleAnnounced:true,bubbleExpired:true,accessibleUnread:true}))
+    await click('Close settings')
+    await click(unreadBell)
+    await click('Mark all read')
+    assert.equal(await favicon.getAttribute('href'),originalIcon)
+    console.log(JSON.stringify({fixture:'notifications-preferences',cells:27,permissionGesture:true,foregroundSaved:true,bubbleAnnounced:true,bubbleExpired:true,accessibleUnread:true,faviconRestored:true}))
   }
 
   async function checkRemoteAccess() {

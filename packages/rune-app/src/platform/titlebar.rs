@@ -107,6 +107,8 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let app = crate::platform::automation::attach(app).on_open_url(crate::launcher::open_url);
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    let app = app.app_id(crate::platform::notifications_desktop::desktop_id());
     #[cfg(target_os = "windows")]
     let app = {
         let delivery = crate::shell::notifications::native_delivery();
@@ -121,7 +123,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             crate::platform::window_placement::attach(window.clone());
             let window = window.clone();
             handle.update(move |s, _| {
-                s.notifications.window = Some(window.clone());
+                s.notifications.attach_window(window.clone());
                 crate::preview::attach_window(s, window.clone());
                 crate::platform::launch::attach(s, window);
             });
@@ -136,6 +138,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             crate::platform::window_placement::attach(window.clone());
             let window = window.clone();
             handle.update(move |s, _| {
+                s.notifications.attach_window(window.clone());
                 #[cfg(not(target_os = "android"))]
                 {
                     crate::preview::attach_window(s, window.clone());

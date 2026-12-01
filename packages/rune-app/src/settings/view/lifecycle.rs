@@ -53,6 +53,10 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 let jump = requested
                     .is_some_and(|requested| s.apply_requested_section(requested, Some(tx)));
                 let mut prefs = s.shared.borrow_mut();
+                let notification_permission_changed = s.notification_permission.poll(
+                    s.section == Section::Notifications && !s.closing,
+                    prefs.window_wake.as_ref(),
+                );
                 let environment = s
                     .environment
                     .poll(&mut prefs, s.section == Section::Advanced && !s.closing);
@@ -246,6 +250,7 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     | data_profiles_changed
                     | servers_changed
                     | sidecars_changed
+                    | notification_permission_changed
                     | providers_changed
                     | editor_changed
                     | environment
@@ -396,6 +401,12 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
 
 pub(in crate::settings) fn focus(s: &mut Window, focused: bool, _: &mut rune::Tx) {
     s.focused.set(focused);
+    if focused {
+        s.notification_permission.invalidate();
+        if let Some(wake) = &s.shared.borrow().window_wake {
+            wake();
+        }
+    }
 }
 
 pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {

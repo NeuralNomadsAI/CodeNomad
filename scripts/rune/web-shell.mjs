@@ -24,6 +24,7 @@ export function shell(messages, direction) {
 <html lang="fr" dir="${escapeHtml(direction)}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark"><title>${escapeHtml(messages.title)}</title>
+<link id="rune-favicon" rel="icon" type="image/png" href="./favicon.png" data-unread-href="./favicon-unread.png">
 <link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./shell.css"></head>
 <body><div id="rune-boot" role="status" aria-live="polite" data-state="loading" data-failure="${escapeHtml(messages.failed)}">
 <span id="rune-status">${escapeHtml(messages.loading)}</span><button id="rune-retry" hidden>${escapeHtml(messages.retry)}</button></div>

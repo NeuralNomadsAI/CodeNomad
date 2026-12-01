@@ -133,6 +133,8 @@ pub fn rune_asset_path<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         "/app.js"
         | "/app_bg.wasm"
         | "/boot.js"
+        | "/favicon.png"
+        | "/favicon-unread.png"
         | "/shell.css"
         | "/theme.css"
         | "/Inter-Medium.ttf"
@@ -141,6 +143,17 @@ pub fn rune_asset_path<'a>(method: &Method, path: &'a str) -> Option<&'a str> {
         _ if path.starts_with("/snippets/") && path.ends_with(".js") => Some(path),
         _ => None,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn paired_rune_exposes_only_its_two_favicon_assets() {
+    for path in ["/favicon.png", "/favicon-unread.png"] {
+        assert_eq!(rune_asset_path(&Method::GET, path), Some(path));
+        assert_eq!(rune_asset_path(&Method::HEAD, path), Some(path));
+        assert_eq!(rune_asset_path(&Method::POST, path), None);
+    }
+    assert_eq!(rune_asset_path(&Method::GET, "/another.png"), None);
 }
 
 pub(crate) async fn rune_pair_page(dir: &PathBuf, method: Method) -> Option<Response> {

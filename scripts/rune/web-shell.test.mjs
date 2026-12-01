@@ -15,6 +15,10 @@ test('HTML escapes catalogue values, enables viewport-fit=cover, and preserves b
   assert(pairHtml.includes('content="width=device-width,initial-scale=1,viewport-fit=cover"'))
   assert(!pairHtml.includes('user-scalable=no') && !pairHtml.includes('maximum-scale=1'))
 })
+test('the normal and unread favicons are ordinary PNG assets', () => {
+  const html = shell({title: 'CodeNomad'}, 'ltr')
+  assert(html.includes('type="image/png" href="./favicon.png" data-unread-href="./favicon-unread.png"'))
+})
 test('web boot theme uses both generated appearances and refuses CSS injection', async () => {
   const theme = JSON.parse(await readFile(new URL('../../crates/rune-theme-codenomad/assets/theme.json', import.meta.url), 'utf8'))
   const css = themeCss(theme)

@@ -143,7 +143,7 @@ pub(super) fn launch_preferences(
     let token = Rc::new(Cell::new(false));
     let mut state = view::Window::new(host.shared.clone(), token.clone())
         .with_close_request(request.clone(), editor)
-        .with_notification_permission(notification_settings::native_permission(s));
+        .with_notification_permission(notification_settings::NativePermission::new(s));
     state.focused = s.notifications.preferences_focused.clone();
     let locale = host
         .shared

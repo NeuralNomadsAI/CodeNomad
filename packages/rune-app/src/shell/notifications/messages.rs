@@ -505,8 +505,16 @@ fn publish_with_action(
         let actionable = action.is_some() && cfg!(not(target_arch = "wasm32"));
         let clicks = host.send_click.clone();
         let wake = s.wake.clone();
-        let activate = move || {
-            if actionable && clicks.try_send((id, 0)).is_ok() {
+        let activate = move |token| {
+            if actionable
+                && clicks
+                    .try_send(super::SystemClick {
+                        id,
+                        ticket: 0,
+                        token,
+                    })
+                    .is_ok()
+            {
                 wake();
             }
         };
