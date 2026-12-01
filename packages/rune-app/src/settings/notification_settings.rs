@@ -32,7 +32,10 @@ pub(super) fn native_permission(_state: &crate::State) -> Permission {
         return match delivery.enabled() {
             Ok(true) => Permission::Granted,
             Ok(false) => Permission::Denied,
-            Err(_) => Permission::Unsupported,
+            Err(error) => {
+                eprintln!("Windows notification settings query failed: {error}");
+                Permission::Unsupported
+            }
         };
     }
     Permission::Unsupported

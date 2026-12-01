@@ -10,10 +10,10 @@ use windows::{
         NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier,
     },
     Win32::{
-        Foundation::E_INVALIDARG,
+        Foundation::{E_INVALIDARG, ERROR_NOT_FOUND, RPC_E_CHANGED_MODE},
         System::{
             Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW},
-            WinRT::{RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize},
+            WinRT::{RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED, RoInitialize, RoUninitialize},
         },
         UI::Shell::SetCurrentProcessExplicitAppUserModelID,
     },
@@ -26,6 +26,21 @@ pub struct Delivery {
 }
 
 struct Apartment;
+impl Apartment {
+    fn enter() -> Result<Self> {
+        // Match an already-initialized MTA instead of trying to change its apartment.
+        unsafe {
+            match RoInitialize(RO_INIT_SINGLETHREADED) {
+                Err(error) if error.code() == RPC_E_CHANGED_MODE => {
+                    RoInitialize(RO_INIT_MULTITHREADED)?
+                }
+                result => result?,
+            }
+        };
+        Ok(Self)
+    }
+}
+
 impl Drop for Apartment {
     fn drop(&mut self) {
         // This adapter lives and is dropped on the owning UI thread.
@@ -36,8 +51,7 @@ impl Drop for Apartment {
 impl Delivery {
     /// Use an identity already registered by the desktop host.
     fn new(identity: &str) -> Result<Self> {
-        unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
-        let apartment = Rc::new(Apartment);
+        let apartment = Rc::new(Apartment::enter()?);
         let notifier =
             ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(identity))?;
         Ok(Self {
@@ -78,7 +92,7 @@ impl Delivery {
 
     /// Current Windows notification setting for this registered delivery identity.
     pub fn enabled(&self) -> Result<bool> {
-        Ok(self.notifier.Setting()? == NotificationSetting::Enabled)
+        may_deliver(self.notifier.Setting())
     }
 
     /// The sender owns the returned action lifetime; dropping it removes the click handler.
@@ -110,6 +124,16 @@ impl Delivery {
         };
         self.notifier.Show(&presented.notification)?;
         Ok(Some(presented))
+    }
+}
+
+fn may_deliver(setting: Result<NotificationSetting>) -> Result<bool> {
+    match setting {
+        Ok(setting) => Ok(setting == NotificationSetting::Enabled),
+        // A registered sender can lack a Windows notification settings entry until its
+        // first toast. Attempt delivery and let Windows apply its current policy.
+        Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => Ok(true),
+        Err(error) => Err(error),
     }
 }
 
@@ -151,6 +175,63 @@ fn toast_xml(title: &str, body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_sender_setting_admits_the_first_toast_but_a_denial_does_not() {
+        use windows::core::Error;
+        assert!(may_deliver(Err(Error::from_hresult(ERROR_NOT_FOUND.to_hresult()))).unwrap());
+        assert!(may_deliver(Ok(NotificationSetting::Enabled)).unwrap());
+        for denied in [
+            NotificationSetting::DisabledForApplication,
+            NotificationSetting::DisabledForUser,
+            NotificationSetting::DisabledByGroupPolicy,
+            NotificationSetting::DisabledByManifest,
+        ] {
+            assert!(!may_deliver(Ok(denied)).unwrap());
+        }
+        assert!(may_deliver(Err(Error::from_hresult(E_INVALIDARG))).is_err());
+    }
+
+    #[test]
+    #[ignore = "probes the locally installed Rune sender without a desktop popup"]
+    fn installed_rune_sender_submits_its_first_notification() {
+        let delivery = Delivery::for_rune_profile(None).expect("initialize the installed sender");
+        let xml = XmlDocument::new().unwrap();
+        xml.LoadXml(&HSTRING::from(toast_xml("CodeNomad", "Notification test")))
+            .unwrap();
+        let toast = ToastNotification::CreateToastNotification(&xml).unwrap();
+        toast.SetSuppressPopup(true).unwrap();
+        assert!(
+            delivery
+                .enabled()
+                .expect("query Windows notification settings")
+        );
+        delivery
+            .notifier
+            .Show(&toast)
+            .expect("submit a toast to Windows");
+        delivery
+            .notifier
+            .Hide(&toast)
+            .expect("remove the test toast");
+    }
+
+    #[test]
+    fn winrt_initialization_joins_the_callers_existing_apartment() {
+        for mode in [RO_INIT_SINGLETHREADED, RO_INIT_MULTITHREADED] {
+            std::thread::spawn(move || {
+                unsafe { RoInitialize(mode).expect("initialize the caller's apartment") };
+                let _caller = Apartment;
+                drop(Apartment::enter().expect("join the existing apartment"));
+                unsafe { RoInitialize(mode).expect("the caller's apartment remains available") };
+                let _joined = Apartment;
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
     #[test]
     fn system_notification_keeps_session_content_as_silent_text() {
         let xml = super::toast_xml("Projet & <branche>", "</text><actions>🦀");

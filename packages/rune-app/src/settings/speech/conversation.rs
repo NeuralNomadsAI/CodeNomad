@@ -551,13 +551,16 @@ impl VoiceConversation {
             if pcfg.has_api_key && js_trim(&draft.api_key.text).is_empty() {
                 if draft.clear_key {
                     fields = fields.child(
-                        text(t("settings.speech.apiKey.clearPending"))
-                            .text_role(TextRole::Small)
-                            .role("status"),
+                        chrome::end_aligned_actions().child(
+                            text(t("settings.speech.apiKey.clearPending"))
+                                .text_role(TextRole::Small)
+                                .role("status")
+                                .wrap(),
+                        ),
                     );
                 } else {
                     fields = fields.child(
-                        layout::action_row().child(
+                        chrome::end_aligned_actions().child(
                             chrome::text_link_button(
                                 t("settings.speech.apiKey.clearAction"),
                                 edit_disabled,

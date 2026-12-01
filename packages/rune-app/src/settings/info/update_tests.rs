@@ -50,7 +50,11 @@ fn refresh_on_installed_alpha_b8fd2aa1_shows_localized_up_to_date_without_an_off
     let mut info = Info::default();
     info.fixture_meta(
         &prefs,
-        json!({"updateFeed": "alpha", "serverVersion": ALPHA, "update": null}),
+        json!({
+            "updateFeed": "alpha", "serverVersion": ALPHA, "ui": {"version": ALPHA},
+            "system": {"platform": "win32", "name": "Windows 11 Pro (10.0.26300)"},
+            "update": null,
+        }),
     );
     let out = start_check(&mut info, "alpha");
     finish_check(&mut info, out, CheckResult::Failed("network".into()));
@@ -80,6 +84,8 @@ fn refresh_on_installed_alpha_b8fd2aa1_shows_localized_up_to_date_without_an_off
         let tree = rt.accessibility_json().to_string();
         assert!(tree.contains(current));
         assert!(!tree.contains(t("settings.info.updates.download")));
+        assert!(tree.contains(t("settings.info.version.ui")));
+        assert!(tree.contains("Windows 11 Pro (10.0.26300)"));
     });
 }
 
