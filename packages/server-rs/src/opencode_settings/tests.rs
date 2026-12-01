@@ -60,6 +60,15 @@ struct NativeMock {
     on_model: Option<Box<dyn FnMut() + Send>>,
     /// Optional hook triggered on the N-th `/api/config` call (1-based).
     on_config: Option<(usize, Box<dyn FnMut() + Send>)>,
+    panel: Option<PanelLocations>,
+}
+
+struct PanelLocations {
+    root: PathBuf,
+    linked: PathBuf,
+    session: Value,
+    agent_reads: usize,
+    move_on_agent: Option<Value>,
 }
 
 fn contract_with(experimental: Value) -> Value {
@@ -90,6 +99,36 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
     let query = req.uri().query().unwrap_or_default().to_owned();
     let mut g = mock.lock().unwrap();
 
+    let url = reqwest::Url::parse(&format!("http://127.0.0.1/?{query}")).unwrap();
+    let directory = url.query_pairs().find(|(k, _)| k == "location[directory]").map(|(_, v)| v.into_owned());
+    let in_linked = g.panel.as_ref().is_some_and(|p| directory.as_deref() == p.linked.to_str());
+    if let Some(panel) = g.panel.as_mut() {
+        let body = match path.as_str() {
+            "/api/session/ses_images" => json!({"data":{"id":"ses_images","location":panel.session}}),
+            "/api/location" => json!({
+                "directory": directory.as_deref().unwrap_or_else(|| panel.root.to_str().unwrap()),
+                "project": {"id":"project_gallery","directory":panel.root,"canonical":panel.root}
+            }),
+            "/api/worktree" => json!([{"directory":panel.root},{"directory":panel.linked}]),
+            "/api/worktree/refresh" => return Status::NO_CONTENT.into_response(),
+            "/api/agent" => {
+                panel.agent_reads += 1;
+                if let Some(location) = panel.move_on_agent.take() {
+                    panel.session = location;
+                }
+                json!({"data": if in_linked {
+                    vec![json!({"id":"design","system":"codenomad-design-content: 4\n"})]
+                } else {
+                    vec![]
+                }})
+            }
+            _ => Value::Null,
+        };
+        if !body.is_null() {
+            return Json(body).into_response();
+        }
+    }
+
     if path == "/api/config" {
         g.config_reads += 1;
         let read_no = g.config_reads;
@@ -115,8 +154,12 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         {
             entries.push(json!({ "type": "document", "path": g.ancestor_file.to_string_lossy(), "info": info }));
         }
-        if let Some(info) = parse_jsonc_file(&g.project_file) {
-            entries.push(json!({ "type": "document", "path": g.project_file.to_string_lossy(), "info": info }));
+        let project_file = match &g.panel {
+            Some(p) if in_linked => p.linked.join("opencode.jsonc"),
+            _ => g.project_file.clone(),
+        };
+        if let Some(info) = parse_jsonc_file(&project_file) {
+            entries.push(json!({ "type": "document", "path": project_file, "info": info }));
         }
         return Json(Value::Array(entries)).into_response();
     }
@@ -134,13 +177,12 @@ async fn fake_native(State(mock): State<Arc<Mutex<NativeMock>>>, req: Request) -
         if let Some(mut hook) = g.on_model.take() {
             hook();
         }
-        let params: Vec<(String, String)> = reqwest::Url::parse(&format!("http://127.0.0.1/?{query}"))
-            .ok()
-            .map(|u| u.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect())
-            .unwrap_or_default();
-        assert!(params.iter().any(|(k, v)| k == "types" && v == "image"));
+        assert!(url.query_pairs().any(|(k, v)| k == "types" && v == "image"));
         if g.model_status != Status::OK {
             return (g.model_status, "unavailable").into_response();
+        }
+        if g.panel.is_some() && !in_linked {
+            return Json(json!({"data":[]})).into_response();
         }
         return Json(json!({
             "data": [
@@ -215,6 +257,7 @@ impl Harness {
             config_reads: 0,
             on_model: None,
             on_config: None,
+            panel: None,
         }));
 
         let native_router = Router::new().fallback(any(fake_native)).with_state(mock.clone());
@@ -278,7 +321,10 @@ impl Harness {
         let router = if with_auth {
             super::routes().layer(from_fn_with_state(app.clone(), auth::admit)).with_state(app.clone())
         } else {
-            super::routes().with_state(app.clone())
+            super::routes()
+                .merge(crate::extensions::scripts::routes())
+                .layer(Extension(auth::Principal(CancellationToken::new())))
+                .with_state(app.clone())
         };
         let server_task = tokio::spawn(async move {
             axum::serve(server_listener, router).await.unwrap();
@@ -315,6 +361,107 @@ impl Harness {
     fn project_str(&self) -> String {
         self.project_dir.to_string_lossy().into_owned()
     }
+}
+
+#[tokio::test]
+async fn panel_images_status_uses_owned_session_worktree_and_fences_moves() {
+    async fn git(path: &std::path::Path, args: &[&str]) {
+        let out = crate::git::command(path, args).output().await.unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new(false).await;
+    let linked = h._dir.0.join("linked");
+    let foreign = h._dir.0.join("foreign");
+    fs::create_dir(&foreign).unwrap();
+    git(&h.project_dir, &["init", "--quiet"]).await;
+    git(
+        &h.project_dir,
+        &["-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "--allow-empty", "-m", "root"],
+    )
+    .await;
+    git(&h.project_dir, &["worktree", "add", "--detach", linked.to_str().unwrap()]).await;
+    git(&foreign, &["init", "--quiet"]).await;
+    fs::write(&h.global_file, "{}").unwrap();
+    fs::write(&h.project_file, r#"{"experimental":{"image_generate":false}}"#).unwrap();
+    fs::write(linked.join("opencode.jsonc"), r#"{"experimental":{"image_generate":"openai/gpt-image-2"}}"#).unwrap();
+    let root_location = json!({"directory": h.project_dir});
+    let linked_location = json!({"directory": linked});
+    h.mock.lock().unwrap().panel = Some(PanelLocations {
+        root: h.project_dir.clone(),
+        linked: linked.clone(),
+        session: root_location.clone(),
+        agent_reads: 0,
+        move_on_agent: None,
+    });
+
+    let digest = "a".repeat(64);
+    crate::storage::write(
+        &h.app.data.join("panel-scripts.json"),
+        &json!({"version":1,"records":[{
+            "manifest":{
+                "id":"fixture.images","name":"Images","version":"1.0.0","apiVersion":1,
+                "author":"Fixture","license":"MIT","repository":"https://github.com/fixture/images",
+                "permissions":["session.context","session.images.read"]
+            },
+            "files":{"init.luau":"return {}"},"digest":digest,"enabled":true
+        }]}),
+    )
+    .unwrap();
+    let call = |session: Option<&str>| {
+        let mut body = json!({"instanceId":h.workspace_id,"digest":digest,"method":"images.status"});
+        if let Some(id) = session {
+            body["sessionID"] = json!(id);
+        }
+        h.client.post(format!("{}/api/panel-scripts/fixture.images/call", h.base)).json(&body).send()
+    };
+    for session in [None, Some("ses_images")] {
+        let status: Value = call(session).await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(status["generation"], "disabled");
+        assert_eq!(status["imageModels"], false);
+        assert_eq!(status["designAgent"], "absent");
+    }
+
+    h.mock.lock().unwrap().panel.as_mut().unwrap().session = linked_location.clone();
+    let status: Value = call(Some("ses_images")).await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(status["generation"], "available");
+    assert_eq!(status["imageModels"], true);
+    assert_eq!(status["designAgent"], "present");
+    assert_eq!(status["contentVersion"], 4);
+
+    let before = {
+        let mut mock = h.mock.lock().unwrap();
+        let panel = mock.panel.as_mut().unwrap();
+        panel.session = json!({"directory":foreign});
+        (panel.agent_reads, mock.config_reads, mock.model_reads)
+    };
+    assert_eq!(call(Some("ses_images")).await.unwrap().status(), Status::FORBIDDEN);
+    {
+        let mut mock = h.mock.lock().unwrap();
+        assert_eq!((mock.panel.as_ref().unwrap().agent_reads, mock.config_reads, mock.model_reads), before);
+        let panel = mock.panel.as_mut().unwrap();
+        panel.session = linked_location;
+        panel.move_on_agent = Some(root_location);
+    }
+    assert_eq!(call(Some("ses_images")).await.unwrap().status(), Status::CONFLICT);
+
+    let before_agents = {
+        let mut mock = h.mock.lock().unwrap();
+        let config_read = mock.config_reads + 1;
+        mock.on_config = Some((
+            config_read,
+            Box::new(move || {
+                fs::rename(&linked, linked.with_file_name("removed")).unwrap();
+            }),
+        ));
+        let panel = mock.panel.as_mut().unwrap();
+        panel.session = json!({"directory":panel.linked});
+        panel.agent_reads
+    };
+    let response = call(Some("ses_images")).await.unwrap();
+    assert!(matches!(response.status(), Status::FORBIDDEN | Status::SERVICE_UNAVAILABLE));
+    assert_eq!(h.mock.lock().unwrap().panel.as_ref().unwrap().agent_reads, before_agents);
 }
 
 async fn send_raw_http(addr: SocketAddr, raw: &str, half_close: bool) -> String {

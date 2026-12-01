@@ -62,6 +62,7 @@ pub fn document(
         "workspace-files",
         "workspace-git",
         "linked-worktrees",
+        "force-worktree-delete",
         "workspace-clone",
         "history-search",
         "history-prefetch",
@@ -257,6 +258,7 @@ mod tests {
         // Required ported route families are declared; unported/refused families stay undeclared.
         for required in [
             "workspace-clone",
+            "force-worktree-delete",
             "background-shells",
             "previews",
             "integrations",
@@ -266,9 +268,7 @@ mod tests {
         ] {
             assert!(unique.contains(required), "missing capability {required} in {caps:?}");
         }
-        for undeclared in ["force-worktree-delete", "session-goals"] {
-            assert!(!unique.contains(undeclared), "unported/refused capability {undeclared} must remain undeclared");
-        }
+        assert!(!unique.contains("session-goals"), "unported session-goals capability must remain undeclared");
 
         // Build the real route tree mounted in `main.rs` with a sentinel 418 fallback so any
         // unmounted route returns 418 while mounted route families execute their real handlers.
@@ -344,6 +344,7 @@ mod tests {
             ("workspace-files", reqwest::Method::GET, "/api/workspaces/missing/files"),
             ("workspace-git", reqwest::Method::GET, "/api/workspaces/missing/git-branches"),
             ("linked-worktrees", reqwest::Method::GET, "/api/workspaces/missing/worktrees"),
+            ("force-worktree-delete", reqwest::Method::DELETE, "/api/workspaces/missing/worktrees/wt-1?force=true"),
             ("workspace-clone", reqwest::Method::POST, "/api/workspaces/clone"),
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("history-prefetch", reqwest::Method::POST, "/api/workspaces/missing/session-history/window"),
@@ -450,7 +451,7 @@ mod tests {
         assert_eq!(goals.status(), reqwest::StatusCode::IM_A_TEAPOT);
         let force_delete =
             client.delete(format!("{base}/api/workspaces/missing/worktrees/wt-1?force=true")).send().await.unwrap();
-        assert_eq!(force_delete.status(), reqwest::StatusCode::BAD_REQUEST);
+        assert_eq!(force_delete.status(), reqwest::StatusCode::NOT_FOUND);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

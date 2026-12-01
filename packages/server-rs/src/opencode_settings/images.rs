@@ -205,9 +205,15 @@ async fn context(
     app: &Shared,
     workspace_id: &str,
     directory: &str,
+    endpoint: Option<&Arc<Endpoint>>,
     principal: Option<&CancellationToken>,
 ) -> Result<ImageContext, Fail> {
-    let (workspace, endpoint) = acquire_ready_connection(app, workspace_id, "OpenCode is unavailable").await?;
+    let (workspace, endpoint) = match endpoint {
+        Some(endpoint) => {
+            (app.workspace(workspace_id).map_err(|_| fail(Status::NOT_FOUND, "Workspace not found"))?, endpoint.clone())
+        }
+        None => acquire_ready_connection(app, workspace_id, "OpenCode is unavailable").await?,
+    };
     // Document acquisition proves directory ownership before any native contract request.
     let snapshot = read_config_documents(app, workspace_id, directory, Some(endpoint.clone()), principal).await?;
     assert_current(app, &endpoint, &workspace, principal)?;
@@ -253,9 +259,10 @@ pub(super) async fn read(
     app: &Shared,
     workspace_id: &str,
     directory: &str,
+    endpoint: Option<&Arc<Endpoint>>,
     principal: Option<&CancellationToken>,
 ) -> Result<Value, Fail> {
-    let ctx = context(app, workspace_id, directory, principal).await?;
+    let ctx = context(app, workspace_id, directory, endpoint, principal).await?;
     let global = ctx.documents.iter().find(|(t, _)| !t.project);
     let settings = document_entries(&ctx.entries);
 
@@ -337,7 +344,7 @@ async fn update(
     change: Change,
     principal: Option<CancellationToken>,
 ) -> Result<(), Fail> {
-    let ctx = context(app, workspace_id, directory, principal.as_ref()).await?;
+    let ctx = context(app, workspace_id, directory, None, principal.as_ref()).await?;
     let is_generation = matches!(change, Change::Generation(_));
     let supported = if is_generation { ctx.capability.generation } else { ctx.capability.media_storage };
     if !supported {
@@ -418,7 +425,7 @@ pub(super) async fn get(
         return bad_request(INVALID_REQUEST);
     };
     let principal = principal_token(principal);
-    match read(&app, &id, &directory, principal.as_ref()).await {
+    match read(&app, &id, &directory, None, principal.as_ref()).await {
         Ok(snapshot) => Json(snapshot).into_response(),
         Err(error) => fail_response(error, GENERIC_UNAVAILABLE),
     }

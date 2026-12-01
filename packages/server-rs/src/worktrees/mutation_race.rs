@@ -13,7 +13,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::any,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -23,6 +26,7 @@ struct Fixture {
     checkout: PathBuf,
     session: String,
     trace: Trace,
+    running_terminal: Arc<AtomicBool>,
 }
 
 async fn git_fixture(path: &Path, args: &[&str]) {
@@ -69,10 +73,23 @@ async fn fake(State(f): State<Arc<Fixture>>, request: Request) -> Response {
             let matching = request.uri().query().unwrap_or_default().contains("project=project_fixture");
             json(json!({"data":if matching { vec![session] } else { vec![] }, "cursor":{}}))
         }
+        (Method::GET, "/api/pty") if f.running_terminal.load(Ordering::SeqCst) => {
+            json(json!({"data":[{"status":"running","cwd":f.checkout}]}))
+        }
         (Method::GET, "/api/shell" | "/api/pty") => json(json!({"data":[]})),
         (Method::GET, p) if p == terminal_path => json(json!({"data":[]})),
         (Method::DELETE, "/api/worktree") => {
-            git_fixture(&f.root, &["worktree", "remove", f.checkout.to_str().unwrap()]).await;
+            let bytes = axum::body::to_bytes(request.into_body(), 4096).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            let directory = f.checkout.to_str().unwrap();
+            assert_eq!(body["projectID"], "project_fixture");
+            assert_eq!(body["directory"], directory);
+            let mut args = vec!["worktree", "remove"];
+            if body["force"].as_bool().unwrap() {
+                args.push("--force");
+            }
+            args.push(directory);
+            git_fixture(&f.root, &args).await;
             Status::NO_CONTENT.into_response()
         }
         _ => Status::NOT_IMPLEMENTED.into_response(),
@@ -95,6 +112,7 @@ struct Harness {
     id: Uuid,
     ws: Workspace,
     target: String,
+    running_terminal: Arc<AtomicBool>,
     http: tokio::task::JoinHandle<()>,
 }
 
@@ -142,12 +160,14 @@ impl Harness {
         git_fixture(&root, &["worktree", "add", "--quiet", "--detach", checkout.to_str().unwrap()]).await;
 
         let trace = Arc::new(Mutex::new(Vec::new()));
+        let running_terminal = Arc::new(AtomicBool::new(false));
         let session = format!("ses_probe_{}", label.replace('-', "_"));
         let f = Arc::new(Fixture {
             root: root.clone(),
             checkout: checkout.clone(),
             session: session.clone(),
             trace: trace.clone(),
+            running_terminal: running_terminal.clone(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let native = Native::test_connection(listener.local_addr().unwrap());
@@ -203,7 +223,7 @@ impl Harness {
         app.inner.lock().unwrap().workspaces.push(ws.clone());
         let catalogue = catalogue(&app, &ws, false).await.unwrap();
         let target = catalogue.trees.iter().find(|t| t.registered() == checkout).unwrap().slug.clone();
-        Self { dir, root, checkout, session, trace, app, id, ws, target, http }
+        Self { dir, root, checkout, session, trace, app, id, ws, target, running_terminal, http }
     }
 
     fn prompt_trace(&self) -> String {
@@ -247,12 +267,72 @@ impl Harness {
     async fn delete_checkout(&self, principal: Principal) {
         let deletion = REQUEST.scope(
             ("DELETE", self.trace.clone()),
-            remove_owned(self.app.clone(), self.id.to_string(), self.target.clone(), principal),
+            remove_owned(self.app.clone(), self.id.to_string(), self.target.clone(), false, principal),
         );
         let deleted = bounded(&self.trace, "DELETE while prompt is paused", deletion).await;
         assert!(matches!(deleted, Ok(Status::NO_CONTENT)), "{deleted:?}\n{:?}", self.trace.lock().unwrap());
         assert!(!self.checkout.exists());
     }
+}
+
+#[tokio::test]
+async fn dirty_worktree_removal_requires_explicit_force_and_ownership() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("force-removal").await;
+    let foreign = Harness::new("foreign-removal").await;
+    let changed = h.checkout.join("changes.txt");
+    let foreign_file = foreign.checkout.join("keep.txt");
+    std::fs::write(&changed, "keep unless explicitly discarded").unwrap();
+    std::fs::write(&foreign_file, "must never be discarded by this workspace").unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/api/workspaces/{}/worktrees", listener.local_addr().unwrap(), h.id);
+    let router =
+        crate::worktrees::routes().layer(Extension(Principal(CancellationToken::new()))).with_state(h.app.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let delete = |slug: &str, query: &str| client.delete(format!("{base}/{slug}{query}")).send();
+
+    for query in ["", "?force=false"] {
+        let response = delete(&h.target, query).await.unwrap();
+        assert_eq!(response.status(), Status::CONFLICT);
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], "Worktree has uncommitted changes");
+        assert!(changed.exists());
+    }
+    assert_eq!(delete(&h.target, "?force=yes").await.unwrap().status(), Status::BAD_REQUEST);
+    assert_eq!(delete(&foreign.target, "?force=true").await.unwrap().status(), Status::NOT_FOUND);
+    assert_eq!(delete("root", "?force=true").await.unwrap().status(), Status::BAD_REQUEST);
+    assert!(foreign_file.exists());
+
+    let target = &h.target;
+    let local_file = &changed;
+    let assert_blocked = |message: &'static str| async move {
+        let response = delete(target, "?force=true").await.unwrap();
+        assert_eq!(response.status(), Status::CONFLICT);
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], message);
+        assert!(local_file.exists());
+    };
+    let mut other = h.ws.clone();
+    other.id = Uuid::new_v4();
+    other.path = h.checkout.clone();
+    h.app.inner.lock().unwrap().workspaces.push(other.clone());
+    assert_blocked("Worktree is open in another workspace").await;
+    h.app.inner.lock().unwrap().workspaces.retain(|w| w.id != other.id);
+
+    let directory = h.checkout.to_str().unwrap();
+    git_fixture(&h.root, &["worktree", "lock", directory]).await;
+    assert_blocked("Worktree is locked or not removable").await;
+    git_fixture(&h.root, &["worktree", "unlock", directory]).await;
+
+    h.running_terminal.store(true, Ordering::SeqCst);
+    assert_blocked("A running terminal blocks deletion").await;
+    h.running_terminal.store(false, Ordering::SeqCst);
+    assert!(!h.trace.lock().unwrap().iter().any(|line| line == "native DELETE /api/worktree"));
+
+    assert_eq!(delete(&h.target, "?force=true").await.unwrap().status(), Status::NO_CONTENT);
+    assert!(!h.checkout.exists());
+    assert!(foreign_file.exists());
+    server.abort();
 }
 
 fn new_pause() -> Arc<Pause> {
