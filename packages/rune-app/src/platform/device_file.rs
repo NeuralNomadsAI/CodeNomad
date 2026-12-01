@@ -38,9 +38,11 @@ fn read_bounded(handle: &FileHandle, limit: usize) -> Result<Arc<[u8]>, Error> {
     let mut block = [0u8; 16 * 1024];
     loop {
         let remaining = limit - bytes.len();
-        let count = file
-            .read(&mut block[..(remaining + 1).min(16 * 1024)])
-            .map_err(|_| Error::Unreadable)?;
+        let count = match file.read(&mut block[..(remaining + 1).min(16 * 1024)]) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Error::Unreadable),
+        };
         if count > remaining {
             return Err(over);
         }
