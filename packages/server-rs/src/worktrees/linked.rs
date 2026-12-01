@@ -924,10 +924,8 @@ fn within(target: &Tree, candidate: &str) -> bool {
     path.starts_with(target.registered()) || dunce::canonicalize(path).is_ok_and(|p| p.starts_with(target.registered()))
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Removal {
-    #[serde(default)]
-    force: bool,
+    force: Option<String>,
 }
 pub async fn remove(
     State(app): State<Shared>,
@@ -938,7 +936,8 @@ pub async fn remove(
     if slug == "root" {
         return Err(invalid("Invalid worktree slug"));
     }
-    tokio::spawn(remove_owned(app, id, slug, query.force, principal)).await.map_err(|_| native_error())?
+    let force = query.force.is_some_and(|force| force.eq_ignore_ascii_case("true"));
+    tokio::spawn(remove_owned(app, id, slug, force, principal)).await.map_err(|_| native_error())?
 }
 async fn remove_owned(
     app: Shared,
@@ -958,15 +957,15 @@ async fn remove_owned(
     trace("read catalogue");
     principal.live()?;
     let mut cat = catalogue(&app, &w, true).await?;
-    let preliminary_root = {
+    let preliminary = {
         let target = cat.get(&slug)?;
         if target.locked || !target.removable {
             return Err(conflict("Worktree is locked or not removable"));
         }
-        target.registered().to_path_buf()
+        target.clone()
     };
-    let _deleting =
-        super::fence::reserve_deletion_root(&super::fence::identity(&preliminary_root)).map_err(conflict)?;
+    let preliminary_root = preliminary.registered();
+    let _deleting = super::fence::reserve_deletion_root(&super::fence::identity(preliminary_root)).map_err(conflict)?;
     let _invalidate = blocking_invalidation(&app);
     if app
         .inner
@@ -974,7 +973,7 @@ async fn remove_owned(
         .unwrap()
         .workspaces
         .iter()
-        .any(|other| other.id != w.id && other.path.starts_with(&preliminary_root))
+        .any(|other| other.id != w.id && other.path.starts_with(preliminary_root))
     {
         return Err(conflict("Worktree is open in another workspace"));
     }
@@ -990,7 +989,7 @@ async fn remove_owned(
     if waited {
         cat = catalogue(&app, &w, false).await?;
         let target = cat.get(&slug).map_err(|_| conflict("Worktree changed before deletion"))?;
-        if target.registered() != preliminary_root.as_path() {
+        if !target.same_physical_checkout(&preliminary) {
             return Err(conflict("Worktree changed before deletion"));
         }
         if target.locked || !target.removable {
@@ -1003,7 +1002,7 @@ async fn remove_owned(
         .unwrap()
         .workspaces
         .iter()
-        .any(|other| other.id != w.id && other.path.starts_with(&preliminary_root))
+        .any(|other| other.id != w.id && other.path.starts_with(preliminary_root))
     {
         return Err(conflict("Worktree is open in another workspace"));
     }
@@ -1020,7 +1019,7 @@ async fn remove_owned(
         Err(_) => {
             cat = catalogue(&app, &w, false).await?;
             let target = cat.get(&slug).map_err(|_| conflict("Worktree changed before deletion"))?;
-            if target.registered() != preliminary_root.as_path() {
+            if !target.same_physical_checkout(&preliminary) {
                 return Err(conflict("Worktree changed before deletion"));
             }
             families = evacuation_families(&rows, target)?;

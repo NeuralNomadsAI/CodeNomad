@@ -4,6 +4,8 @@ Fernsteuerung ermöglicht einem gekoppelten Browser- oder Desktop-Client die Nut
 
 ## Starten und koppeln {#start-and-pair}
 
+In CodeNomad Rune können Sie den Start bei **Verbindung wird hergestellt…** mit **Fernsteuerung beenden** abbrechen.
+
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff**.
 2. Wählen Sie **Fernsteuerung starten**. Warten Sie auf **Bereit für Remote-Verbindungen**; erstmalige Bereitstellung von Tunnelidentität und Zertifikat kann dauern.
 3. Scannen Sie unter **Weiteres Gerät verbinden** den QR-Code oder wählen Sie **Link kopieren** und öffnen Sie diesen Einmallink auf dem vorgesehenen Gerät.

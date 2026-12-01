@@ -2083,11 +2083,7 @@ pub fn server_scope_badge(label: &str) -> El {
     el().px(8.0)
         .py(3.0)
         .radius(t.length(Length::ChipRadius).px())
-        .fill(blend(
-            accent,
-            t.color("surface-inset"),
-            if dark { 0.04 } else { 0.12 },
-        ))
+        .fill(blend(accent, t.color("surface-inset"), 0.12))
         .child(text(label).text_role(TextRole::Small).color(accent))
 }
 
@@ -2862,6 +2858,44 @@ pub fn setting_switch<S: 'static>(
     sw.focus_ring(2.0, 2.0, kit.c.border_focus)
 }
 
+#[derive(Clone, Copy)]
+pub enum ActionIcon {
+    Link,
+    Unplug,
+}
+
+fn action_label(
+    label: &str,
+    icon: Option<ActionIcon>,
+    style: rune::TextStyle,
+    ink: rune::Color,
+) -> El {
+    let text = text(label).font(style).color(ink);
+    if let Some(icon) = icon {
+        let icon = match icon {
+            ActionIcon::Link => &icons::LINK_2,
+            ActionIcon::Unplug => &icons::UNPLUG,
+        };
+        row()
+            .center()
+            .separate(Space::Xs)
+            .child(rune::icon(icon, 16.0).color(ink))
+            .child(text)
+            .a11y_hidden()
+    } else {
+        text.a11y_hidden()
+    }
+}
+
+pub fn primary_action_icon<S: 'static>(
+    label: &str,
+    icon: ActionIcon,
+    disabled: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    primary_action_with_icon(label, Some(icon), disabled, move |s, _| press(s))
+}
+
 pub fn primary_action<S: 'static>(
     label: &str,
     disabled: bool,
@@ -2872,6 +2906,15 @@ pub fn primary_action<S: 'static>(
 
 pub fn primary_action_tx<S: 'static>(
     label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    primary_action_with_icon(label, None, disabled, press)
+}
+
+fn primary_action_with_icon<S: 'static>(
+    label: &str,
+    icon: Option<ActionIcon>,
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
@@ -2909,12 +2952,7 @@ pub fn primary_action_tx<S: 'static>(
         .fill(accent)
         .border(1.0, accent)
         .motion(rune::Spring::NONE)
-        .child(
-            text(label)
-                .font(style)
-                .color(t.color("text-on-accent"))
-                .a11y_hidden(),
-        );
+        .child(action_label(label, icon, style, t.color("text-on-accent")));
     if disabled {
         btn = btn.opacity(0.5);
     } else {
@@ -2947,6 +2985,15 @@ pub fn primary_action_tx<S: 'static>(
 
 /// Secondary action button for settings rows: 14px medium weight (500) and primary ink on the
 /// bordered control surface, matching Solid's `.selector-button.selector-button-secondary`.
+pub fn secondary_action_icon<S: 'static>(
+    label: &str,
+    icon: ActionIcon,
+    disabled: bool,
+    press: impl Fn(&mut S) + 'static,
+) -> El {
+    secondary_action_with_icon(label, Some(icon), disabled, move |s, _| press(s))
+}
+
 pub fn secondary_action<S: 'static>(
     label: &str,
     disabled: bool,
@@ -2957,6 +3004,15 @@ pub fn secondary_action<S: 'static>(
 
 pub fn secondary_action_tx<S: 'static>(
     label: &str,
+    disabled: bool,
+    press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    secondary_action_with_icon(label, None, disabled, press)
+}
+
+fn secondary_action_with_icon<S: 'static>(
+    label: &str,
+    icon: Option<ActionIcon>,
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
@@ -2998,7 +3054,7 @@ pub fn secondary_action_tx<S: 'static>(
         .fill(t.color("surface-control"))
         .border(1.0, t.color("border-base"))
         .motion(rune::Spring::NONE)
-        .child(text(label).font(style).color(ink).a11y_hidden());
+        .child(action_label(label, icon, style, ink));
     if disabled {
         btn = btn.opacity(0.55);
     } else {
@@ -4253,6 +4309,11 @@ mod icons {
         name: "lucide-link-2",
         view: 24.0,
         body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></g>"#,
+    };
+    pub static UNPLUG: Icon = Icon {
+        name: "lucide-unplug",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></g>"#,
     };
     pub static GLOBE: Icon = Icon {
         name: "lucide-globe",

@@ -4,6 +4,8 @@ Le Contrôle à distance permet à un navigateur ou client de bureau appairé d�
 
 ## Démarrer et appairer {#start-and-pair}
 
+Dans CodeNomad Rune, choisissez **Arrêter le contrôle à distance** pendant **Connexion en cours…** pour annuler le démarrage.
+
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant**.
 2. Choisissez **Démarrer le contrôle à distance**. Attendez **Prêt pour les connexions distantes** ; la première utilisation peut demander du temps pour provisionner l’identité de tunnel et le certificat.
 3. Sous **Connecter un autre appareil**, scannez le QR code ou choisissez **Copier le lien**, puis ouvrez ce lien à usage unique sur l’appareil voulu.

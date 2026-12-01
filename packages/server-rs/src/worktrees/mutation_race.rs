@@ -198,7 +198,7 @@ impl Harness {
             dir.clone(),
             false,
             settings,
-            Value::Null,
+            crate::meta::document(Some(Uuid::new_v4()), 9899, &root, None, json!({}), false).unwrap(),
             native,
             PathBuf::new(),
             None,
@@ -276,7 +276,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn dirty_worktree_removal_requires_explicit_force_and_ownership() {
+async fn advertised_force_removal_requires_explicit_consent_and_an_owned_worktree() {
     let _git = crate::git::test_git_serial().await;
     let h = Harness::new("force-removal").await;
     let foreign = Harness::new("foreign-removal").await;
@@ -286,20 +286,26 @@ async fn dirty_worktree_removal_requires_explicit_force_and_ownership() {
     std::fs::write(&foreign_file, "must never be discarded by this workspace").unwrap();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}/api/workspaces/{}/worktrees", listener.local_addr().unwrap(), h.id);
-    let router =
-        crate::worktrees::routes().layer(Extension(Principal(CancellationToken::new()))).with_state(h.app.clone());
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = crate::worktrees::routes()
+        .merge(crate::meta::routes())
+        .layer(Extension(Principal(CancellationToken::new())))
+        .with_state(h.app.clone());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let delete = |slug: &str, query: &str| client.delete(format!("{base}/{slug}{query}")).send();
+    let meta: Value =
+        client.get(format!("{base}/api/meta")).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert!(meta["capabilities"].as_array().unwrap().iter().any(|cap| cap == "force-worktree-delete"));
+    let delete = |slug: &str, query: &str| {
+        client.delete(format!("{base}/api/workspaces/{}/worktrees/{slug}{query}", h.id)).send()
+    };
 
-    for query in ["", "?force=false"] {
+    for query in ["", "?force=false", "?force=yes"] {
         let response = delete(&h.target, query).await.unwrap();
         assert_eq!(response.status(), Status::CONFLICT);
         assert_eq!(response.json::<Value>().await.unwrap()["error"], "Worktree has uncommitted changes");
         assert!(changed.exists());
     }
-    assert_eq!(delete(&h.target, "?force=yes").await.unwrap().status(), Status::BAD_REQUEST);
     assert_eq!(delete(&foreign.target, "?force=true").await.unwrap().status(), Status::NOT_FOUND);
     assert_eq!(delete("root", "?force=true").await.unwrap().status(), Status::BAD_REQUEST);
     assert!(foreign_file.exists());
@@ -329,10 +335,41 @@ async fn dirty_worktree_removal_requires_explicit_force_and_ownership() {
     h.running_terminal.store(false, Ordering::SeqCst);
     assert!(!h.trace.lock().unwrap().iter().any(|line| line == "native DELETE /api/worktree"));
 
-    assert_eq!(delete(&h.target, "?force=true").await.unwrap().status(), Status::NO_CONTENT);
+    assert_eq!(delete(&h.target, "?force=TRUE").await.unwrap().status(), Status::NO_CONTENT);
     assert!(!h.checkout.exists());
     assert!(foreign_file.exists());
     server.abort();
+}
+
+#[tokio::test]
+async fn force_removal_refuses_a_checkout_replaced_while_waiting_for_topology() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("force-replacement").await;
+    let common = repo_common(&h.root, Status::BAD_REQUEST).await.unwrap();
+    let topology =
+        crate::worktrees::fence::serialize(format!("worktree\n{}", crate::worktrees::fence::identity(&common))).await;
+    let delete = tokio::spawn(REQUEST.scope(
+        ("delete", h.trace.clone()),
+        remove_owned(h.app.clone(), h.id.to_string(), h.target.clone(), true, Principal(CancellationToken::new())),
+    ));
+    bounded(&h.trace, "delete waiting for topology", async {
+        while !h.trace.lock().unwrap().iter().any(|entry| entry == "delete topology reservation wait") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    let checkout = h.checkout.to_str().unwrap();
+    let original = h.dir.join("original-checkout");
+    git_fixture(&h.root, &["worktree", "move", checkout, original.to_str().unwrap()]).await;
+    git_fixture(&h.root, &["worktree", "add", "--quiet", "--detach", checkout]).await;
+    let uncommitted = h.checkout.join("keep.txt");
+    std::fs::write(&uncommitted, "belongs to the new checkout").unwrap();
+
+    drop(topology);
+    let error = bounded(&h.trace, "refuse replacement", delete).await.unwrap().unwrap_err();
+    assert_eq!(error.0, Status::CONFLICT);
+    assert!(uncommitted.exists());
+    assert!(!h.trace.lock().unwrap().iter().any(|line| line == "native DELETE /api/worktree"));
 }
 
 fn new_pause() -> Arc<Pause> {

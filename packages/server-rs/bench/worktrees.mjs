@@ -19,6 +19,8 @@ export async function pair(ts,rs){
       assert.equal(res.status,status,`${name}: ${route}: ${text.slice(0,2000)}`)
       return text?JSON.parse(text):null
     }
+    const meta=await call("/api/meta",{},200)
+    assert(meta.capabilities.includes("force-worktree-delete"),`${name} must advertise forced worktree deletion`)
     const inventory=await call(tree+"?fresh=true",{},200)
     assert.equal(inventory.worktrees[0].slug,"root")
     assert.equal((await host(tree,post({slug:inventory.worktrees[0].branch}))).status,400)
@@ -45,6 +47,7 @@ export async function pair(ts,rs){
     const dirty=path.join(added.directory,"local-only.txt")
     await writeFile(dirty,"A dirty checkout is not disposable.\n")
     await call(`${tree}/${added.slug}?force=false`,{method:"DELETE"},409)
+    await call(`${tree}/${added.slug}?force=yes`,{method:"DELETE"},409)
     assert((await stat(dirty)).isFile())
     await call(`${tree}/${added.slug}?force=true`,{method:"DELETE"},204)
     const evacuated=await call(`${w.proxyPath}/api/session/${session.id}`,{},200)

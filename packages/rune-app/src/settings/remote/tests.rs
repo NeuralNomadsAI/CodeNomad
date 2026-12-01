@@ -64,6 +64,18 @@ impl MockServer {
     async fn start(
         handler: impl Fn(&str, &str, &str) -> (u16, &'static str, String) + Send + Sync + 'static,
     ) -> Self {
+        Self::start_async(move |method, path, body| {
+            std::future::ready(handler(&method, &path, &body))
+        })
+        .await
+    }
+
+    async fn start_async<F>(
+        handler: impl Fn(String, String, String) -> F + Send + Sync + 'static,
+    ) -> Self
+    where
+        F: std::future::Future<Output = (u16, &'static str, String)> + Send + 'static,
+    {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -119,7 +131,7 @@ impl MockServer {
                     log.lock()
                         .unwrap()
                         .push((method.clone(), path.clone(), body.clone()));
-                    let (status, content_type, reply_body) = handler(&method, &path, &body);
+                    let (status, content_type, reply_body) = handler(method, path, body).await;
                     let reason = match status {
                         200 => "OK",
                         204 => "No Content",
@@ -201,6 +213,168 @@ fn click(rt: &mut Runtime<Harness>, key: &str) {
 
 fn find_text(node: &Value, needle: &str) -> bool {
     node.to_string().contains(needle)
+}
+
+#[test]
+fn remote_control_shows_progress_and_can_refresh_and_cancel_a_pending_start() {
+    platform::block_on(async {
+        let starting = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_starting = starting.clone();
+        let stopped = Arc::new(tokio::sync::Notify::new());
+        let devices_read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_devices_read = devices_read.clone();
+        let release_devices = Arc::new(tokio::sync::Notify::new());
+        let server_release_devices = release_devices.clone();
+        let server = MockServer::start_async(move |method, path, _| {
+            let starting = server_starting.clone();
+            let stopped = stopped.clone();
+            let devices_read = server_devices_read.clone();
+            let release_devices = server_release_devices.clone();
+            async move {
+                use std::sync::atomic::Ordering::SeqCst;
+                let (code, body) = match (method.as_str(), path.as_str()) {
+                    ("POST", "/api/remote-control/start") => {
+                        starting.store(true, SeqCst);
+                        stopped.notified().await;
+                        (502, json!({"error": "Remote Control was stopped"}))
+                    }
+                    ("POST", "/api/remote-control/stop") => {
+                        assert!(starting.swap(false, SeqCst));
+                        stopped.notify_one();
+                        (200, json!({"manageable": true, "state": "stopped"}))
+                    }
+                    ("GET", "/api/remote-control/status") if starting.load(SeqCst) => (
+                        200,
+                        json!({
+                            "manageable": true, "state": "connecting",
+                            "enabled": true, "startsOnLaunch": true
+                        }),
+                    ),
+                    ("GET", "/api/remote-control/status") => (
+                        200,
+                        json!({"manageable": true, "state": "stopped", "startsOnLaunch": true}),
+                    ),
+                    ("GET", "/api/remote-control/devices") => {
+                        if starting.load(SeqCst) {
+                            devices_read.store(true, SeqCst);
+                            release_devices.notified().await;
+                        }
+                        (200, json!({"devices": []}))
+                    }
+                    _ => (404, json!({"error": "not found"})),
+                };
+                (code, "application/json", body.to_string())
+            }
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "ready", |h| h.remote.snapshot_verified).await;
+        assert!(rt.find("remote-control-stop").is_none());
+        click(&mut rt, "remote-control-start");
+        assert!(find_text(&rt.accessibility_json(), "Connecting\u{2026}"));
+        assert!(rt.find("remote-control-stop").is_some());
+
+        pump(&mut rt, "start admitted", |_| {
+            starting.load(std::sync::atomic::Ordering::SeqCst)
+        })
+        .await;
+        click(&mut rt, "remote-control-refresh");
+        pump(&mut rt, "refresh while starting", |_| {
+            devices_read.load(std::sync::atomic::Ordering::SeqCst)
+        })
+        .await;
+        click(&mut rt, "remote-control-stop");
+        pump(&mut rt, "stop while starting", |h| {
+            h.remote
+                .snapshot
+                .as_ref()
+                .is_some_and(|(s, _)| !s.enabled && !s.starts_on_launch)
+        })
+        .await;
+        release_devices.notify_one();
+        assert!(!find_text(
+            &rt.accessibility_json(),
+            "Remote Control was stopped"
+        ));
+        assert!(rt.find("remote-control-stop").is_none());
+        let requests = server.log.lock().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|(method, path, _)| method == "POST" && path == "/api/remote-control/stop")
+                .count(),
+            1
+        );
+    });
+}
+
+#[test]
+fn start_does_not_show_a_pairing_link_replaced_during_device_refresh() {
+    platform::block_on(async {
+        let origin = "https://tunnel.test";
+        let old_id = "11111111-2222-4333-8444-555555555555";
+        let new_id = "11111111-2222-4333-8444-555555555556";
+        let devices_read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let resume_devices = Arc::new(tokio::sync::Notify::new());
+        let held = devices_read.clone();
+        let resume = resume_devices.clone();
+        let pairing = Arc::new(Mutex::new(None));
+        let state = pairing.clone();
+        let server = MockServer::start_async(move |method, path, _| {
+            let state = state.clone();
+            let held = held.clone();
+            let resume = resume.clone();
+            async move {
+                let connected = |id| {
+                    json!({"manageable": true, "enabled": true, "state": "connected",
+                        "remoteUrl": origin, "tunnelPairingId": id})
+                };
+                let body = match (method.as_str(), path.as_str()) {
+                    ("POST", "/api/remote-control/start") => {
+                        *state.lock().unwrap() = Some(old_id);
+                        json!({
+                            "status": connected(old_id),
+                            "pairing": {
+                                "url": format!("{origin}/remote-pair#abcdefghijklmnopqrstuv"),
+                                "expiresAt": future_expiry(), "id": old_id,
+                            }
+                        })
+                    }
+                    ("GET", "/api/remote-control/status") => state.lock().unwrap().map_or_else(
+                        || json!({"manageable": true, "state": "stopped"}),
+                        connected,
+                    ),
+                    ("GET", "/api/remote-control/devices") => {
+                        if state.lock().unwrap().is_some() {
+                            held.store(true, std::sync::atomic::Ordering::SeqCst);
+                            resume.notified().await;
+                        }
+                        json!({"devices": []})
+                    }
+                    _ => return (404, "application/json", "{}".to_owned()),
+                };
+                (200, "application/json", body.to_string())
+            }
+        })
+        .await;
+        let mut rt = new_runtime(&server.base);
+        pump(&mut rt, "ready", |h| h.remote.snapshot_verified).await;
+        click(&mut rt, "remote-control-start");
+        pump(&mut rt, "devices requested", |_| {
+            devices_read.load(std::sync::atomic::Ordering::SeqCst)
+        })
+        .await;
+        *pairing.lock().unwrap() = Some(new_id);
+        resume_devices.notify_one();
+        pump(&mut rt, "new pairing observed", |h| {
+            h.remote
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| status.tunnel_pairing_id.as_deref() == Some(new_id))
+        })
+        .await;
+        assert!(rt.state.remote.pairing.is_none());
+    });
 }
 
 #[test]
@@ -646,7 +820,7 @@ fn partial_stop_and_devices_failure_keep_status_recheck_and_stop_available() {
                     // Partial stop: tunnel stopped, but startsOnLaunch could not be cleared.
                     s.0 = false;
                     s.1 = true;
-                    s.2 = "stopped";
+                    s.2 = "error";
                     s.3 = true;
                     (
                         503,
@@ -699,8 +873,7 @@ fn partial_stop_and_devices_failure_keep_status_recheck_and_stop_available() {
             "Create HTTPS pairing link · https://10.0.0.9:9899"
         ));
 
-        // Partial Stop returns 503 and leaves startsOnLaunch=true with state="stopped".
-        // The error must survive the follow-up refresh and Stop must remain available.
+        // Partial Stop returns 503 and keeps the failed launch-setting write retryable.
         click(&mut rt, "remote-control-stop");
         pump(&mut rt, "partial-stop-refresh", |h| {
             h.remote.flight.is_none()

@@ -55,7 +55,9 @@ pub(super) struct Remote {
     devices_verified: bool,
     snapshot: Option<Snapshot>,
     pairing: Option<ActivePairing>,
-    flight: Option<(FlightStamp, Option<Sender<()>>, Receiver<Reply>)>,
+    flight: Option<Flight>,
+    starting: Option<Starting>,
+    start_pairing: Option<remote::StartResponse>,
     detached_mutations: Vec<(String, Option<String>, Receiver<Reply>)>,
     pending_refresh: bool,
     recheck: Option<(Sender<()>, Receiver<()>)>,
@@ -71,6 +73,12 @@ pub(super) struct Remote {
 }
 
 type FlightStamp = (String, Option<String>, u64, u64, u64);
+type Flight = (FlightStamp, Option<Sender<()>>, Receiver<Reply>);
+
+struct Starting {
+    id: String,
+    flight: Flight,
+}
 
 type Snapshot = (Status, Option<Vec<Device>>);
 
@@ -91,10 +99,17 @@ enum Action {
     Refresh { explicit: bool },
     Start,
     Stop,
+    CancelStart(String),
     SetPreviews(bool),
     PairTunnel,
     PairDirect(String),
     Revoke(String),
+}
+
+fn can_stop(status: &Status) -> bool {
+    status.manageable
+        && !status.disabled_by_administrator
+        && (status.enabled || (status.starts_on_launch && status.state == TunnelState::Error))
 }
 
 #[derive(Clone)]
@@ -142,7 +157,7 @@ impl Mutation {
 
 enum Reply {
     Snapshot(Result<SnapshotRead, remote::Error>, Option<remote::Error>),
-    Started(Result<(Status, Pairing, Option<Vec<Device>>, Option<remote::Error>), remote::Error>),
+    Started(Result<remote::StartResponse, remote::Error>),
     Status(Result<Status, remote::Error>),
     Pairing(Result<(Pairing, bool), remote::Error>),
 }
@@ -214,6 +229,14 @@ impl Remote {
     }
 
     fn detach_active_mutation(&mut self) {
+        self.start_pairing = None;
+        if let Some(Starting {
+            flight: (stamp, _, receiver),
+            ..
+        }) = self.starting.take()
+        {
+            self.detached_mutations.push((stamp.0, stamp.1, receiver));
+        }
         if let Some((stamp, None, receiver)) = self.flight.take() {
             self.detached_mutations.push((stamp.0, stamp.1, receiver));
         }
@@ -339,22 +362,35 @@ impl Remote {
             self.recheck = None;
             if self.flight.is_none()
                 && let Some(backend) = backend
-                && self
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|(status, _)| status.state.is_connecting())
             {
                 self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 changed = true;
             }
         }
-        let Some((flight_stamp, _, flight)) = &self.flight else {
+        let is_start = self.starting.as_ref().is_some_and(|start| {
+            let rx = &start.flight.2;
+            self.flight.is_none() || !rx.is_empty() || rx.is_closed()
+        });
+        if is_start {
+            // A completed Start supersedes any refresh begun while it was connecting.
+            self.flight = None;
+        }
+        let slot = if is_start {
+            self.starting.as_ref().map(|start| &start.flight)
+        } else {
+            self.flight.as_ref()
+        };
+        let Some((flight_stamp, _, flight)) = slot else {
             return changed;
         };
         let result = match flight.try_recv() {
             Ok(result) => result,
             Err(_) if flight.is_closed() => {
                 self.flight = None;
+                self.start_pairing = None;
+                if is_start {
+                    self.starting = None;
+                }
                 self.snapshot_verified = false;
                 self.devices_verified = false;
                 self.needs_read = true;
@@ -365,13 +401,18 @@ impl Remote {
             Err(_) => return changed,
         };
         let flight_stamp = flight_stamp.clone();
-        self.flight = None;
+        if is_start {
+            self.starting = None;
+        } else {
+            self.flight = None;
+        }
         let current_flight = backend.is_some_and(|b| {
             self.matches_backend(prefs, b) && Self::stamp_matches(prefs, b, &flight_stamp)
         });
         match result {
             Reply::Snapshot(Ok(read), revoke_err) => {
                 if !read.verified || !current_flight {
+                    self.start_pairing = None;
                     self.snapshot_verified = false;
                     self.devices_verified = false;
                     self.needs_read = true;
@@ -389,9 +430,13 @@ impl Remote {
                 }
                 let status = read.status;
                 let keep_direct = self.pairing.as_ref().is_some_and(|p| p.direct);
+                let tunnel_pairing_changed = self.pairing.as_ref().is_some_and(|p| {
+                    !p.direct && p.pairing.id.is_some() && p.pairing.id != status.tunnel_pairing_id
+                });
                 if !status.manageable
                     || status.disabled_by_administrator
                     || (!status.enabled && !keep_direct)
+                    || tunnel_pairing_changed
                 {
                     self.clear_pairing();
                 }
@@ -467,8 +512,24 @@ impl Remote {
                         .or_else(|| self.mutation_error.as_ref().map(|(_, err)| err.clone()));
                 }
                 self.snapshot = Some((status, devices));
+                if let Some(started) = self.start_pairing.take()
+                    && self.snapshot.as_ref().is_some_and(|(status, _)| {
+                        status.manageable
+                            && !status.disabled_by_administrator
+                            && status.enabled
+                            && status.remote_url == started.status.remote_url
+                            && started
+                                .pairing
+                                .id
+                                .as_ref()
+                                .is_none_or(|id| status.tunnel_pairing_id.as_ref() == Some(id))
+                    })
+                {
+                    self.set_pairing(started.pairing, false);
+                }
             }
             Reply::Snapshot(Err(err), revoke_err) => {
+                self.start_pairing = None;
                 self.snapshot_verified = false;
                 self.devices_verified = false;
                 self.needs_read = true;
@@ -490,7 +551,7 @@ impl Remote {
                         .or_else(|| Some(ErrorText::from_remote(err, "remoteControl.state.error")));
                 }
             }
-            Reply::Started(Ok((status, pairing, devices, devices_error))) => {
+            Reply::Started(Ok(started)) => {
                 self.unconfirmed = None;
                 self.mutation_error = None;
                 if !current_flight {
@@ -499,28 +560,14 @@ impl Remote {
                     self.needs_read = true;
                     self.clear_pairing();
                     self.error = Some(ErrorText::Key("remoteControl.state.error"));
-                } else {
-                    self.needs_read = false;
-                    self.snapshot_verified = true;
-                    self.error = devices_error.as_ref().map(|err| {
-                        ErrorText::from_remote(err.clone(), "remoteControl.state.error")
-                    });
-                    let existing_devices = self
-                        .devices_verified
-                        .then(|| self.snapshot.as_ref().and_then(|(_, d)| d.clone()))
-                        .flatten();
-                    let next_devices = if devices_error.is_none() {
-                        devices
-                    } else {
-                        existing_devices
-                    };
-                    self.devices_verified =
-                        !status.manageable || (devices_error.is_none() && next_devices.is_some());
-                    self.snapshot = Some((status, next_devices));
-                    self.set_pairing(pairing, false);
+                } else if let Some(backend) = backend {
+                    // A Stop in another window may have invalidated the Start receipt.
+                    self.start_pairing = Some(started);
+                    self.start(prefs, backend, wake, Action::Refresh { explicit: false });
                 }
             }
             Reply::Started(Err(err)) => {
+                self.unconfirmed = Some(Mutation::Start);
                 let err_text = if current_flight {
                     ErrorText::from_remote(err, "remoteControl.state.error")
                 } else {
@@ -657,10 +704,11 @@ impl Remote {
     }
 
     fn sync_connecting_poll(&mut self, wake: &Waker) {
-        let connecting = self
-            .snapshot
-            .as_ref()
-            .is_some_and(|(status, _)| status.state.is_connecting());
+        let connecting = self.starting.is_some()
+            || self
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| status.state.is_connecting());
         if !connecting {
             self.recheck = None;
             return;
@@ -684,23 +732,35 @@ impl Remote {
     }
 
     fn start(&mut self, prefs: &Preferences, backend: &Backend, wake: &Waker, action: Action) {
-        if self.flight.is_some() || !self.matches_backend(prefs, backend) {
+        if !self.matches_backend(prefs, backend) {
             return;
         }
+        let action = if matches!(action, Action::Stop)
+            && let Some(start) = self.starting.take()
+        {
+            self.flight = None;
+            Action::CancelStart(start.id)
+        } else {
+            action
+        };
         let is_refresh = matches!(action, Action::Refresh { .. });
-        if !is_refresh && (!self.snapshot_verified || self.needs_read) {
+        let is_cancel = matches!(action, Action::CancelStart(..));
+        if self.flight.is_some() || (self.starting.is_some() && !is_refresh) {
+            return;
+        }
+        if !is_refresh && !is_cancel && (!self.snapshot_verified || self.needs_read) {
             return;
         }
         let eligible = match &action {
             Action::Refresh { .. } => true,
+            Action::CancelStart(..) => true,
             Action::Start => self.snapshot.as_ref().is_some_and(|(status, _)| {
                 status.manageable && !status.disabled_by_administrator && !status.enabled
             }),
-            Action::Stop => self.snapshot.as_ref().is_some_and(|(status, _)| {
-                status.manageable
-                    && !status.disabled_by_administrator
-                    && (status.enabled || status.starts_on_launch)
-            }),
+            Action::Stop => self
+                .snapshot
+                .as_ref()
+                .is_some_and(|(status, _)| can_stop(status)),
             Action::SetPreviews(_) => self
                 .snapshot
                 .as_ref()
@@ -727,7 +787,7 @@ impl Remote {
                     })
             }
         };
-        if !eligible || (self.needs_read && !is_refresh) {
+        if !eligible {
             return;
         }
         self.recheck = None;
@@ -738,6 +798,7 @@ impl Remote {
         self.explicit_refresh = matches!(action, Action::Refresh { explicit: true });
         let flight_stamp = Self::current_stamp(prefs, backend);
         let expected_server = flight_stamp.1.clone();
+        let verify_start = self.start_pairing.is_some();
         let prepared_gen = flight_stamp.2;
         let prepared_stream_epoch = flight_stamp.3;
         let prefs_auth = prefs.authority_handle();
@@ -748,11 +809,25 @@ impl Remote {
             .and_then(|(status, _)| status.remote_url.clone());
         let (cancel, cancelled) = bounded(1);
         let (out, input) = bounded(1);
-        self.flight = Some((flight_stamp, is_refresh.then_some(cancel), input));
+        let start_id = if matches!(action, Action::Start) {
+            let Ok(id) = codenomad_client::http::random_uuid_v4() else {
+                self.error = Some(ErrorText::Key("remoteControl.state.error"));
+                return;
+            };
+            self.starting = Some(Starting {
+                id: id.clone(),
+                flight: (flight_stamp, None, input),
+            });
+            self.sync_connecting_poll(wake);
+            Some(id)
+        } else {
+            self.flight = Some((flight_stamp, is_refresh.then_some(cancel), input));
+            None
+        };
         let (backend, wake) = (backend.clone(), wake.clone());
         match &action {
-            Action::Start => self.unconfirmed = Some(Mutation::Start),
-            Action::Stop => self.unconfirmed = Some(Mutation::Stop),
+            Action::Start => {}
+            Action::Stop | Action::CancelStart(..) => self.unconfirmed = Some(Mutation::Stop),
             Action::SetPreviews(enabled) => {
                 self.unconfirmed = Some(Mutation::SetPreviews(*enabled))
             }
@@ -796,6 +871,19 @@ impl Remote {
                         match snapshot(&backend).await {
                             Ok(mut read) => {
                                 read.verified = attest().await;
+                                if read.verified && verify_start {
+                                    // The final status ties the active link to the attested server.
+                                    read.status = remote::status(&backend)
+                                        .await
+                                        .map_err(|_| remote::Error::Transport)?;
+                                    read.verified = still_ok()
+                                        && expected_server.as_deref().is_none_or(|expected| {
+                                            read.status.server_id.as_deref().map_or(
+                                                read.status.tunnel_pairing_id.is_none(),
+                                                |server| server == expected,
+                                            )
+                                        });
+                                }
                                 if !read.verified {
                                     read.devices_error =
                                         read.devices_error.map(|_| remote::Error::Transport);
@@ -811,38 +899,30 @@ impl Remote {
                     Reply::Snapshot(result, None)
                 }
                 Action::Start => {
-                    if !attest().await {
-                        Reply::Started(Err(remote::Error::Transport))
-                    } else {
-                        match remote::start(&backend).await {
-                            Ok(started) if attest().await => {
-                                let (devices, devices_error) = match remote::devices(&backend).await
-                                {
-                                    Ok(devices) if attest().await => (devices, None),
-                                    Ok(_) => (None, Some(remote::Error::Transport)),
-                                    Err(err) => (None, Some(sanitize_err(err).await)),
-                                };
-                                Reply::Started(Ok((
-                                    started.status,
-                                    started.pairing,
-                                    devices,
-                                    devices_error,
-                                )))
-                            }
+                    if let Some(id) = start_id.filter(|_| still_ok())
+                        && attest().await
+                    {
+                        match remote::start(&backend, &id).await {
+                            Ok(started) if attest().await => Reply::Started(Ok(started)),
                             Ok(_) => Reply::Started(Err(remote::Error::Transport)),
                             Err(err) => Reply::Started(Err(sanitize_err(err).await)),
                         }
+                    } else {
+                        Reply::Started(Err(remote::Error::Transport))
                     }
                 }
-                Action::Stop => {
-                    if !attest().await {
-                        Reply::Status(Err(remote::Error::Transport))
+                action @ (Action::Stop | Action::CancelStart(..)) => {
+                    let result = if !attest().await {
+                        Err(remote::Error::Transport)
+                    } else if let Action::CancelStart(id) = action {
+                        remote::cancel_start(&backend, &id).await
                     } else {
-                        match remote::stop(&backend).await {
-                            Ok(status) if attest().await => Reply::Status(Ok(status)),
-                            Ok(_) => Reply::Status(Err(remote::Error::Transport)),
-                            Err(err) => Reply::Status(Err(sanitize_err(err).await)),
-                        }
+                        remote::stop(&backend).await
+                    };
+                    match result {
+                        Ok(status) if attest().await => Reply::Status(Ok(status)),
+                        Ok(_) => Reply::Status(Err(remote::Error::Transport)),
+                        Err(err) => Reply::Status(Err(sanitize_err(err).await)),
                     }
                 }
                 Action::SetPreviews(enabled) => {
@@ -909,9 +989,8 @@ impl Remote {
                 }
             };
             let expiry = match &result {
-                Reply::Pairing(Ok((value, _))) | Reply::Started(Ok((_, value, _, _))) => {
-                    Some(value.remaining())
-                }
+                Reply::Pairing(Ok((value, _))) => Some(value.remaining()),
+                Reply::Started(Ok(started)) => Some(started.pairing.remaining()),
                 _ => None,
             };
             if out.send(result).await.is_ok() {
@@ -943,6 +1022,7 @@ impl Remote {
     ) -> El {
         let prefs = shared.borrow();
         let busy = self.flight.is_some();
+        let starting = self.starting.is_some();
         let available = host_ready
             && prefs.can_retry()
             && prefs
@@ -951,15 +1031,23 @@ impl Remote {
                 .is_some_and(|backend| self.matches_backend(&prefs, backend));
         let control = |label: &str, primary: bool, extra_disabled: bool, action: Action| {
             let shared = shared.clone();
-            let is_refresh = matches!(action, Action::Refresh { .. });
+            let cancel_start = starting && matches!(action, Action::Stop);
             let needs_devices = matches!(action, Action::Revoke(_));
             let disabled = !available
-                || busy
                 || extra_disabled
-                || (!is_refresh
-                    && (self.needs_read
+                || (!cancel_start
+                    && (busy
+                        || starting
+                        || self.needs_read
                         || !self.snapshot_verified
                         || (needs_devices && !self.devices_verified)));
+            let icon = match &action {
+                Action::Start | Action::PairTunnel | Action::PairDirect(_) => {
+                    Some(chrome::ActionIcon::Link)
+                }
+                Action::Stop => Some(chrome::ActionIcon::Unplug),
+                _ => None,
+            };
             let press = move |s: &mut S| {
                 let Some(state) = access(s) else {
                     return;
@@ -973,10 +1061,11 @@ impl Remote {
                 };
                 state.start(&prefs, backend, wake, action.clone());
             };
-            if primary {
-                chrome::primary_action(label, disabled, press)
-            } else {
-                chrome::secondary_action(label, disabled, press)
+            match (primary, icon) {
+                (true, Some(icon)) => chrome::primary_action_icon(label, icon, disabled, press),
+                (false, Some(icon)) => chrome::secondary_action_icon(label, icon, disabled, press),
+                (true, None) => chrome::primary_action(label, disabled, press),
+                (false, None) => chrome::secondary_action(label, disabled, press),
             }
         };
         let refresh_shared = shared.clone();
@@ -1010,10 +1099,15 @@ impl Remote {
 
         let mut devices_card = None;
         if let Some((status, devices)) = self.snapshot.as_ref().filter(|_| available) {
+            let display_state = if (starting || self.start_pairing.is_some()) && !status.enabled {
+                TunnelState::Connecting
+            } else {
+                status.state
+            };
             let state_key = if status.disabled_by_administrator {
                 "remoteControl.state.disabled"
             } else {
-                status.state.i18n_key()
+                display_state.i18n_key()
             };
             let disabled_info = status.disabled_by_administrator.then(|| {
                 chrome::info_tip(
@@ -1037,11 +1131,11 @@ impl Remote {
             };
             let tone = if status.disabled_by_administrator {
                 "stopped"
-            } else if status.state == TunnelState::Connected {
+            } else if display_state == TunnelState::Connected {
                 "connected"
-            } else if status.state.is_connecting() {
+            } else if display_state.is_connecting() {
                 "connecting"
-            } else if status.state == TunnelState::Error {
+            } else if display_state == TunnelState::Error {
                 "error"
             } else {
                 "stopped"
@@ -1053,43 +1147,39 @@ impl Remote {
                 subtitle,
                 subtitle_is_url,
             ));
-            if let Some(err) = status
-                .error
-                .as_deref()
-                .filter(|_| status.state == TunnelState::Error)
-            {
+            if let Some(err) = status.error.as_deref().filter(|err| {
+                display_state == TunnelState::Error
+                    && self
+                        .error
+                        .as_ref()
+                        .is_none_or(|shown| shown.as_str() != *err)
+            }) {
                 rc = rc.child(chrome::palette::save_error(err));
             }
 
             if status.manageable && !status.disabled_by_administrator {
                 let mut actions = layout::action_row();
-                if status.enabled {
-                    actions = actions
-                        .child(
-                            control(
-                                t("remoteControl.newLink"),
-                                true,
-                                status.state != TunnelState::Connected
-                                    || status.remote_url.is_none(),
-                                Action::PairTunnel,
-                            )
-                            .key("remote-control-new-link"),
+                if status.enabled || starting {
+                    actions = actions.child(
+                        control(
+                            t("remoteControl.newLink"),
+                            true,
+                            status.state != TunnelState::Connected || status.remote_url.is_none(),
+                            Action::PairTunnel,
                         )
-                        .child(
-                            control(t("remoteControl.stop"), false, false, Action::Stop)
-                                .key("remote-control-stop"),
-                        );
+                        .key("remote-control-new-link"),
+                    );
                 } else {
                     actions = actions.child(
                         control(t("remoteControl.start"), true, false, Action::Start)
                             .key("remote-control-start"),
                     );
-                    if status.starts_on_launch {
-                        actions = actions.child(
-                            control(t("remoteControl.stop"), false, false, Action::Stop)
-                                .key("remote-control-stop"),
-                        );
-                    }
+                }
+                if starting || can_stop(status) {
+                    actions = actions.child(
+                        control(t("remoteControl.stop"), false, false, Action::Stop)
+                            .key("remote-control-stop"),
+                    );
                 }
                 rc = rc.child(actions);
 
@@ -1125,7 +1215,7 @@ impl Remote {
                 let previews_switch = chrome::setting_switch(
                     t("remoteControl.previews.title"),
                     status.previews,
-                    !available || busy || self.needs_read || !self.snapshot_verified,
+                    !available || busy || starting || self.needs_read || !self.snapshot_verified,
                     move |s: &mut S| {
                         let Some(state) = access(s) else { return };
                         let prefs = previews_shared.borrow();

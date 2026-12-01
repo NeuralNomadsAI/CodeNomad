@@ -7,15 +7,16 @@ pub mod tunnel;
 mod tests;
 
 use std::{
+    collections::HashMap,
     path::Path,
     sync::{Arc, Mutex, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
     Json,
     extract::State,
-    http::StatusCode as Status,
+    http::{HeaderMap, StatusCode as Status},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ use lease::OwnerLease;
 use tunnel::{OpenRequest, TunnelOpener, TunnelSession, TunnelState};
 
 pub const REMOTE_CONTROL_DISABLED: &str = "Remote Control is disabled by the administrator";
+const START_REQUEST_HEADER: &str = "x-codenomad-remote-start";
+const MAX_CANCELLED_STARTS: usize = 128;
 
 struct ActiveTunnel {
     id: u64,
@@ -57,6 +60,8 @@ struct ManagerState {
     last_connected_at: Option<String>,
     tunnel: Option<Arc<ActiveTunnel>>,
     starting: Option<InFlightStart>,
+    start_request: Option<Uuid>,
+    cancelled_starts: HashMap<Uuid, Instant>,
     closing: Option<(u64, watch::Receiver<bool>)>,
 }
 
@@ -72,6 +77,10 @@ impl ManagerState {
         if self.closing.as_ref().is_some_and(|(id, _)| *id == close_id) {
             self.closing = None;
         }
+    }
+
+    fn prune_cancelled_starts(&mut self) {
+        self.cancelled_starts.retain(|_, time| time.elapsed() < tunnel::START_TIMEOUT);
     }
 }
 
@@ -266,7 +275,8 @@ impl Manager {
     }
 
     pub fn status(&self, app: &crate::App, local: bool) -> Value {
-        let (disabled_by_admin, starts_on_launch, previews, paired, origins) = match &app.devices {
+        let state = self.state.lock().unwrap();
+        let (disabled_by_admin, starts_on_launch, previews, paired, origins, pairing) = match &app.devices {
             Some(devices) => {
                 let d = devices.lock().unwrap();
                 let origins: Vec<String> = if d.ingress {
@@ -274,14 +284,25 @@ impl Manager {
                 } else {
                     d.origins.iter().filter(|o| direct_origin(o)).cloned().collect()
                 };
-                (d.disabled_by_admin, d.starts_on_launch(), d.previews_allowed(), d.paired_count(), origins)
+                (
+                    d.disabled_by_admin,
+                    d.starts_on_launch(),
+                    d.previews_allowed(),
+                    d.paired_count(),
+                    origins,
+                    d.tunnel_pairing_id(),
+                )
             }
-            None => {
-                (crate::config::remote_control().trim().eq_ignore_ascii_case("disabled"), false, false, 0, Vec::new())
-            }
+            None => (
+                crate::config::remote_control().trim().eq_ignore_ascii_case("disabled"),
+                false,
+                false,
+                0,
+                Vec::new(),
+                None,
+            ),
         };
         let (enabled, remote_url, last_connected_at, error, state_str) = {
-            let state = self.state.lock().unwrap();
             let tunnel_state = state.tunnel.as_ref().map(|t| t.session.state());
             let state_str = if !state.enabled {
                 if state.error.is_some() { "error" } else { "stopped" }
@@ -326,19 +347,33 @@ impl Manager {
         if local && !origins.is_empty() {
             out["directOrigins"] = json!(origins);
         }
+        if local
+            && !disabled_by_admin
+            && enabled
+            && let Some(id) = pairing
+        {
+            out["tunnelPairingId"] = json!(id);
+            if let Some(server) = app.meta.get("serverId") {
+                out["serverId"] = server.clone();
+            }
+        }
         out
     }
 
-    pub async fn start(&self, app: &Shared) -> Result<Value, StartError> {
+    pub async fn start(&self, app: &Shared, request: Option<Uuid>) -> Result<Value, StartError> {
         let Some(devices) = &app.devices else {
             return Err(StartError::Failed("Remote Control registry unavailable".into()));
         };
         // Serialize `startsOnLaunch` persistence with `state` transitions (`state -> devices` order)
         // so concurrent `start`, `stop`, and `shutdown` can never invert persisted vs live state.
-        {
+        let generation = {
             let mut state = self.state.lock().unwrap();
             if state.shutting_down {
                 return Err(StartError::Failed("Remote Control is shutting down".into()));
+            }
+            state.prune_cancelled_starts();
+            if request.is_some_and(|id| state.cancelled_starts.contains_key(&id)) {
+                return Err(StartError::Failed("Remote Control was stopped".into()));
             }
             let mut d = devices.lock().unwrap();
             if d.disabled_by_admin {
@@ -349,16 +384,22 @@ impl Manager {
             if !state.enabled {
                 state.generation = state.generation.wrapping_add(1);
                 state.enabled = true;
+                state.start_request = request;
             }
             state.error = None;
             // Explicit Start proceeds even if another backend holds the launch lease; acquire
             // under `state` lock so it is serialized with `release_lease_if_idle`.
             let _ = self.lease.read().unwrap().try_acquire();
-        }
-        let tunnel = self.ensure_tunnel(app).await.map_err(StartError::Failed)?;
+            state.generation
+        };
+        let tunnel = self.ensure_tunnel(app, generation).await.map_err(StartError::Failed)?;
         let pairing = {
             let state = self.state.lock().unwrap();
-            if state.shutting_down || !state.enabled || state.tunnel.as_ref().is_none_or(|t| t.id != tunnel.id) {
+            if state.shutting_down
+                || !state.enabled
+                || state.tunnel.as_ref().is_none_or(|t| t.id != tunnel.id)
+                || request.is_some_and(|id| state.cancelled_starts.contains_key(&id))
+            {
                 return Err(StartError::Failed("Remote Control was stopped".into()));
             }
             let mut d = devices.lock().unwrap();
@@ -372,7 +413,7 @@ impl Manager {
         let Some(devices) = &app.devices else {
             return;
         };
-        {
+        let generation = {
             let mut state = self.state.lock().unwrap();
             if state.shutting_down || state.enabled {
                 return;
@@ -387,22 +428,40 @@ impl Manager {
             }
             state.generation = state.generation.wrapping_add(1);
             state.enabled = true;
+            state.start_request = None;
             state.error = None;
-        }
+            state.generation
+        };
         // Failure is surfaced through `status()`; `startsOnLaunch` stays true until explicit Stop.
-        let _ = self.ensure_tunnel(app).await;
+        let _ = self.ensure_tunnel(app, generation).await;
     }
 
-    pub async fn stop(&self, app: &Shared) -> Result<Value, String> {
+    pub async fn stop(&self, app: &Shared) -> Result<Value, crate::Error> {
+        self.stop_requested(app, None).await
+    }
+
+    async fn stop_requested(&self, app: &Shared, request: Option<Uuid>) -> Result<Value, crate::Error> {
         let (close_tx, mut close_rx) = watch::channel(false);
         let (stop_gen, close_id, tunnel, prev_cleanup, prev_closing, persist_err) = {
             let mut state = self.state.lock().unwrap();
+            if let Some(id) = request {
+                state.prune_cancelled_starts();
+                if !state.cancelled_starts.contains_key(&id) && state.cancelled_starts.len() >= MAX_CANCELLED_STARTS {
+                    return Err((Status::TOO_MANY_REQUESTS, Json(json!({"code": "remote_control_cancel_limit"}))));
+                }
+                state.cancelled_starts.insert(id, Instant::now());
+                if state.start_request != request {
+                    drop(state);
+                    return Ok(self.status(app, true));
+                }
+            }
             let persist_err = app
                 .devices
                 .as_ref()
                 .and_then(|devices| devices.lock().unwrap().set_starts_on_launch(false).err().map(|e| e.to_string()));
             state.enabled = false;
-            state.error = None;
+            state.start_request = None;
+            state.error = persist_err.clone();
             state.generation = state.generation.wrapping_add(1);
             let prev_cleanup = state.starting.as_ref().map(|s| {
                 s.cancel.cancel();
@@ -414,10 +473,10 @@ impl Manager {
         self.spawn_release(app, stop_gen, close_id, tunnel, prev_cleanup, prev_closing, close_tx);
         let closed = tokio::time::timeout(Duration::from_secs(15), close_rx.wait_for(|&done| done)).await.is_ok();
         if let Some(err) = persist_err {
-            return Err(err);
+            return Err(crate::error(Status::SERVICE_UNAVAILABLE, &err));
         }
         if !closed {
-            return Err("Remote Control tunnel is still closing".into());
+            return Err(crate::error(Status::SERVICE_UNAVAILABLE, "Remote Control tunnel is still closing"));
         }
         Ok(self.status(app, true))
     }
@@ -488,11 +547,14 @@ impl Manager {
         });
     }
 
-    async fn ensure_tunnel(&self, app: &Shared) -> Result<Arc<ActiveTunnel>, String> {
+    async fn ensure_tunnel(&self, app: &Shared, generation: u64) -> Result<Arc<ActiveTunnel>, String> {
         let mut result_rx = {
             let mut state = self.state.lock().unwrap();
             if state.shutting_down {
                 return Err("Remote Control is shutting down".to_owned());
+            }
+            if !state.enabled || state.generation != generation {
+                return Err("Remote Control was stopped".to_owned());
             }
             if let Some(tunnel) = state.tunnel.clone() {
                 return Ok(tunnel);
@@ -504,7 +566,6 @@ impl Manager {
             } else {
                 let prev_cleanup = state.starting.as_ref().map(|s| s.cleanup.clone());
                 let prev_closing = state.closing.as_ref().map(|(_, rx)| rx.clone());
-                let generation = state.generation;
                 let cancel = CancellationToken::new();
                 let (result_tx, result_rx) = watch::channel(None);
                 let (cleanup_tx, cleanup_rx) = watch::channel(false);
@@ -691,8 +752,19 @@ impl Manager {
     }
 }
 
-pub async fn start_route(State(app): State<Shared>) -> Response {
-    match app.remote_control.start(&app).await {
+fn start_request(headers: &HeaderMap) -> Result<Option<Uuid>, Status> {
+    headers
+        .get(START_REQUEST_HEADER)
+        .map(|id| id.to_str().ok().and_then(|id| Uuid::parse_str(id).ok()).ok_or(Status::BAD_REQUEST))
+        .transpose()
+}
+
+pub async fn start_route(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    let request = match start_request(&headers) {
+        Ok(request) => request,
+        Err(status) => return status.into_response(),
+    };
+    match app.remote_control.start(&app, request).await {
         Ok(payload) => Json(payload).into_response(),
         Err(StartError::Disabled) => {
             (Status::FORBIDDEN, Json(json!({ "error": REMOTE_CONTROL_DISABLED, "code": "remote_control_disabled" })))
@@ -703,8 +775,13 @@ pub async fn start_route(State(app): State<Shared>) -> Response {
 }
 
 pub async fn stop_route(State(app): State<Shared>) -> Response {
-    match app.remote_control.stop(&app).await {
-        Ok(status) => Json(status).into_response(),
-        Err(message) => (Status::SERVICE_UNAVAILABLE, Json(json!({ "error": message }))).into_response(),
-    }
+    app.remote_control.stop(&app).await.map(Json).into_response()
+}
+
+pub async fn cancel_route(State(app): State<Shared>, headers: HeaderMap) -> Response {
+    let request = match start_request(&headers) {
+        Ok(request) => request,
+        Err(status) => return status.into_response(),
+    };
+    app.remote_control.stop_requested(&app, request).await.map(Json).into_response()
 }

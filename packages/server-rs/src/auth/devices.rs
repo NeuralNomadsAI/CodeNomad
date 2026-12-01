@@ -79,6 +79,7 @@ struct Pairing {
     hash: [u8; 32],
     until: Instant,
     origin: Option<String>,
+    id: Option<Uuid>,
 }
 pub struct Devices {
     file: PathBuf,
@@ -234,6 +235,10 @@ impl Devices {
     }
     pub fn issue_tunnel(&mut self, base_url: &str) -> Result<Value, Fail> {
         self.issue_with_base(None, base_url)
+    }
+    pub(crate) fn tunnel_pairing_id(&self) -> Option<Uuid> {
+        let pairing = self.pairing.as_ref()?;
+        (pairing.origin.is_none() && pairing.until > Instant::now()).then_some(pairing.id).flatten()
     }
     fn open(file: PathBuf, origin: String, origins: Vec<String>, ingress: bool) -> Result<Self, Fail> {
         let disabled_by_admin = match crate::config::remote_control().trim().to_ascii_lowercase().as_str() {
@@ -463,8 +468,14 @@ impl Devices {
         let expires_at =
             (Utc::now() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let url = format!("{base}/remote-pair#{code}");
-        self.pairing = Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin });
-        Ok(json!({"url":url,"expiresAt":expires_at}))
+        let id = origin.is_none().then(Uuid::new_v4);
+        self.pairing =
+            Some(Pairing { hash: hash(&code), until: Instant::now() + Duration::from_secs(300), origin, id });
+        let mut reply = json!({"url":url,"expiresAt":expires_at});
+        if let Some(id) = id {
+            reply["id"] = json!(id);
+        }
+        Ok(reply)
     }
     fn exchange(
         &mut self,
@@ -748,7 +759,7 @@ mod tests {
             false,
         );
         let until = Instant::now() - Duration::from_secs(1);
-        devices.pairing = Some(Pairing { hash: hash("fixture"), until, origin: None });
+        devices.pairing = Some(Pairing { hash: hash("fixture"), until, origin: None, id: None });
         assert!(devices.exchange("fixture", "Device".into(), None, true, false).unwrap().is_none());
         devices.pairing.as_mut().unwrap().until = Instant::now() + Duration::from_secs(1);
         assert!(
@@ -775,14 +786,22 @@ mod tests {
             false,
         );
 
-        devices.pairing =
-            Some(Pairing { hash: hash("browser-code"), until: Instant::now() + Duration::from_secs(60), origin: None });
+        devices.pairing = Some(Pairing {
+            hash: hash("browser-code"),
+            until: Instant::now() + Duration::from_secs(60),
+            origin: None,
+            id: None,
+        });
         let (browser_pub, _) = devices.exchange("browser-code", "Browser".into(), None, true, false).unwrap().unwrap();
         let browser_id = Uuid::parse_str(browser_pub["id"].as_str().unwrap()).unwrap();
         assert!(!devices.is_server_device(browser_id));
 
-        devices.pairing =
-            Some(Pairing { hash: hash("server-code"), until: Instant::now() + Duration::from_secs(60), origin: None });
+        devices.pairing = Some(Pairing {
+            hash: hash("server-code"),
+            until: Instant::now() + Duration::from_secs(60),
+            origin: None,
+            id: None,
+        });
         let (server_pub, _) = devices.exchange("server-code", "Host".into(), None, true, true).unwrap().unwrap();
         let server_id = Uuid::parse_str(server_pub["id"].as_str().unwrap()).unwrap();
         assert!(devices.is_server_device(server_id));

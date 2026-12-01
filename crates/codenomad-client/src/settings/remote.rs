@@ -10,6 +10,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const MAX_ERROR_BYTES: usize = 4096;
 const MAX_ERROR_CHARS: usize = 320;
 const MAX_ADDRESSES: usize = 128;
+const START_REQUEST_HEADER: &str = "x-codenomad-remote-start";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -53,6 +54,8 @@ impl TunnelState {
 pub struct Status {
     pub manageable: bool,
     #[serde(default)]
+    pub server_id: Option<String>,
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub starts_on_launch: bool,
@@ -66,6 +69,8 @@ pub struct Status {
     pub disabled_by_administrator: bool,
     #[serde(default)]
     pub remote_url: Option<String>,
+    #[serde(default)]
+    pub tunnel_pairing_id: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -87,6 +92,7 @@ pub struct Device {
 pub struct Pairing {
     pub url: String,
     pub expires_at_rfc3339: String,
+    pub id: Option<String>,
     expires_at: OffsetDateTime,
 }
 
@@ -248,11 +254,12 @@ pub async fn status(backend: &Backend) -> Result<Status> {
     )
 }
 
-pub async fn start(backend: &Backend) -> Result<StartResponse> {
+pub async fn start(backend: &Backend, request_id: &str) -> Result<StartResponse> {
     // First use provisions the OpenTunnel identity and certificate (REMOTE_CONTROL.md).
     let request = backend
         .client
         .post(format!("{}api/remote-control/start", backend.base))
+        .header(START_REQUEST_HEADER, request_id)
         .timeout(std::time::Duration::from_secs(300));
     let response = check_response(request.send().await.map_err(|_| Error::Transport)?).await?;
     let mut value = read_json_limited(response, 16384)
@@ -266,6 +273,28 @@ pub async fn start(backend: &Backend) -> Result<StartResponse> {
         .ok_or(Error::InvalidResponse)?;
     let pairing = pairing_result(&value["pairing"], &expected)?;
     Ok(StartResponse { status, pairing })
+}
+
+pub async fn cancel_start(backend: &Backend, request_id: &str) -> Result<Status> {
+    let response = backend
+        .client
+        .post(format!("{}api/remote-control/stop", backend.base))
+        .header(START_REQUEST_HEADER, request_id)
+        .send()
+        .await
+        .map_err(|_| Error::Transport)?;
+    if matches!(
+        response.status(),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
+    ) {
+        return Err(Error::Transport);
+    }
+    let response = check_response(response).await?;
+    parse_status(
+        read_json_limited(response, 8192)
+            .await
+            .map_err(|_| Error::InvalidResponse)?,
+    )
 }
 
 pub async fn stop(backend: &Backend) -> Result<Status> {
@@ -525,6 +554,7 @@ fn parse_status(value: Value) -> Result<Status> {
         .retain(|value| origin(value).is_some());
     status.remote_url = status.remote_url.filter(|value| origin(value).is_some());
     status.error = clean_text(status.error.as_deref(), MAX_ERROR_CHARS);
+    status.tunnel_pairing_id = status.tunnel_pairing_id.filter(|value| device_id(value));
     if !status.manageable || status.disabled_by_administrator {
         status.direct_origins.clear();
     }
@@ -646,6 +676,10 @@ fn pairing_result(value: &Value, origin: &Url) -> Result<Pairing> {
         .to_owned();
     Ok(Pairing {
         url: raw.to_owned(),
+        id: value["id"]
+            .as_str()
+            .filter(|id| device_id(id))
+            .map(str::to_owned),
         expires_at: OffsetDateTime::parse(&expires_at_rfc3339, &Rfc3339)
             .map_err(|_| Error::InvalidResponse)?,
         expires_at_rfc3339,
