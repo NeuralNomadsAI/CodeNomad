@@ -1,5 +1,7 @@
 # Mobil und PWA
 
+Öffne in der nativen Rune-App für Android **Einstellungen → Info → Updates** und wähle **APK herunterladen**, wenn ein Update verfügbar ist. Du kannst auch den Update-Hinweis in der App nutzen. Sprachfunktionen und Systembenachrichtigungen sind in der Android-App nicht verfügbar.
+
 Verwenden Sie die Browseroberfläche auf Telefon oder Tablet, um Arbeit auf dem Backend-Host fortzusetzen. Die PWA-Installation ändert, wie die Oberfläche geöffnet wird, nicht den Ort von Projekten, Zugangsdaten oder Agentenausführung.
 
 ## Mit Telefon oder Tablet verbinden {#connect}

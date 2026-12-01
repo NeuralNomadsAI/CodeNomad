@@ -1,5 +1,7 @@
 # Mobil ve PWA
 
+Rune'un yerel Android uygulamasında **Ayarlar → Bilgi → Güncellemeler** bölümünü açın ve güncelleme varsa **APK’yı indir** seçeneğini kullanın. Uygulama içindeki güncelleme bildirimini de kullanabilirsiniz. Android uygulamasında ses özellikleri ve sistem bildirimleri kullanılamıyor.
+
 Ana bilgisayarda çalışmayı sürdürmek için telefon veya tabletin tarayıcı arayüzünü kullanın. PWA kurmak projelerin, kimlik bilgilerinin veya ajan yürütmesinin yerini değil, arayüzün açılış biçimini değiştirir.
 
 ## Bir telefon veya tabletten bağlanın {#connect}

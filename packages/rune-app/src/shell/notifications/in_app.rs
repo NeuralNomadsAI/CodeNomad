@@ -46,6 +46,10 @@ pub(super) enum RecordAction {
         url: String,
     },
     #[cfg(not(target_arch = "wasm32"))]
+    DownloadApk {
+        version: String,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
     InstallUpdate {
         version: String,
     },
@@ -136,6 +140,15 @@ impl Inbox {
             self.bubbles.retain(|(record, _)| record.id != id);
             self.dirty = true;
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn clear_apk_notice(&mut self) -> bool {
+        let count = self.bubbles.len();
+        self.bubbles
+            .retain(|(record, _)| !matches!(record.action, Some(RecordAction::DownloadApk { .. })));
+        self.dirty |= count != self.bubbles.len();
+        count != self.bubbles.len()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -660,6 +673,11 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
         }
         #[cfg(not(target_arch = "wasm32"))]
         RecordAction::ReleasePage { url } => url,
+        #[cfg(not(target_arch = "wasm32"))]
+        RecordAction::DownloadApk { version } => {
+            crate::launcher::desktop_updates::open_apk(s, version, tx);
+            return;
+        }
     };
     #[cfg(not(target_arch = "wasm32"))]
     let fallback = url.clone();
@@ -692,6 +710,8 @@ fn release_action(
         }
         #[cfg(not(target_arch = "wasm32"))]
         RecordAction::ReleasePage { .. } => t("releases.upgradeRequired.action.getUpdate"),
+        #[cfg(not(target_arch = "wasm32"))]
+        RecordAction::DownloadApk { .. } => t("settings.info.updates.downloadApk"),
         #[cfg(not(target_arch = "wasm32"))]
         RecordAction::InstallUpdate { version } => update_action_label(_s, version),
     };

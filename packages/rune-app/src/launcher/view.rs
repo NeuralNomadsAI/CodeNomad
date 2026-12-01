@@ -322,8 +322,11 @@ pub fn view(s: &State) -> El {
         None
     };
 
-    let version_footer = l.version_meta.as_ref().and_then(|meta| {
-        let label = recent::format_version_pill(meta);
+    let version_footer = (|| {
+        let label = l
+            .version_meta
+            .as_ref()
+            .and_then(recent::format_version_pill);
         let release = crate::launcher::update_offer(s).map(|offer| {
             let url = offer.url.clone();
             let tooltip = rune_theme_codenomad::catalogue::format(
@@ -332,7 +335,9 @@ pub fn view(s: &State) -> El {
                 &[("version", offer.version.as_str())],
             );
             #[cfg(not(target_arch = "wasm32"))]
-            let action_label = if crate::platform::updater::in_place_ready()
+            let action_label = if cfg!(target_os = "android") {
+                t("settings.info.updates.downloadApk")
+            } else if crate::platform::updater::in_place_ready()
                 && s.desktop_updates
                     .installable_offer(&offer.version)
                     .is_some()
@@ -344,6 +349,11 @@ pub fn view(s: &State) -> El {
             #[cfg(target_arch = "wasm32")]
             let action_label = t("releases.devUpdateAvailable.action");
             let on_open = screen::action_tx(&scope, move |s: &mut State, tx| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if cfg!(target_os = "android") {
+                    crate::launcher::desktop_updates::open_apk(s, &offer.version, tx);
+                    return;
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if crate::launcher::start_desktop_update_install_for_version(s, &offer.version, tx)
                 {
@@ -368,7 +378,7 @@ pub fn view(s: &State) -> El {
             ),
             None => theme::version_pill::<State>(label.as_deref(), None),
         })
-    });
+    })();
 
     if l.connection.is_none() || l.authentication_required || launcher::saved_server::can_forget(l)
     {

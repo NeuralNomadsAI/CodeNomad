@@ -14,8 +14,9 @@ pub(crate) const RUNE_STABLE_TAG_PREFIX: &str = "rune-v";
 
 /// Suffix required on every Rune updater target key (e.g. `windows-x86_64-rune`).
 pub const RUNE_TARGET_SUFFIX: &str = "-rune";
+pub const ANDROID_TARGET: &str = "android-arm64";
 
-/// Returns `true` only for known CodeNomad Rune desktop target keys.
+/// Returns `true` only for known CodeNomad Rune target keys.
 pub fn is_rune_target(target: &str) -> bool {
     matches!(
         target,
@@ -24,6 +25,7 @@ pub fn is_rune_target(target: &str) -> bool {
             | "darwin-x86_64-rune"
             | "linux-x86_64-rune"
             | "linux-aarch64-rune"
+            | ANDROID_TARGET
     )
 }
 
@@ -167,18 +169,19 @@ impl ReleaseCandidate {
 
     /// Builds the official HTTPS `latest-rune.json` release asset URL for `repository` (`owner/name`).
     pub fn manifest_url(&self, repository: &str) -> Result<Url, UpdateError> {
+        self.download_url(repository, RUNE_MANIFEST_FILENAME)
+    }
+
+    pub fn android_apk_url(&self, repository: &str) -> Result<Url, UpdateError> {
+        self.download_url(repository, &android_apk_name(&self.version))
+    }
+
+    fn download_url(&self, repository: &str, filename: &str) -> Result<Url, UpdateError> {
         let (owner, repo) = parse_repository(repository)?;
         let mut url = Url::parse("https://github.com").expect("static https base URL");
         url.path_segments_mut()
             .expect("https base URL supports path segments")
-            .extend([
-                owner,
-                repo,
-                "releases",
-                "download",
-                &self.tag,
-                RUNE_MANIFEST_FILENAME,
-            ]);
+            .extend([owner, repo, "releases", "download", &self.tag, filename]);
         Ok(url)
     }
 
@@ -191,6 +194,10 @@ impl ReleaseCandidate {
             .extend([owner, repo, "releases", "tag", &self.tag]);
         Ok(url)
     }
+}
+
+pub(crate) fn android_apk_name(version: &str) -> String {
+    format!("CodeNomad-Rune-android-arm64-{version}.apk")
 }
 
 pub(crate) fn latest_rune_release(

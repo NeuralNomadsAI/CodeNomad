@@ -66,6 +66,9 @@ impl Speech {
     }
 
     fn dictation_status(&self, prompt_voice_enabled: bool) -> &'static str {
+        if cfg!(target_os = "android") {
+            return t("settings.voice.android.unavailable");
+        }
         if !prompt_voice_enabled {
             return t("settings.voice.dictation.off");
         }
@@ -115,6 +118,9 @@ impl Speech {
         server_loaded: bool,
         server_failed: bool,
     ) -> &'static str {
+        if cfg!(target_os = "android") {
+            return t("settings.voice.android.unavailable");
+        }
         if server_failed || self.cap_failed() {
             return t("settings.speech.status.error");
         }
@@ -615,6 +621,9 @@ impl Speech {
         );
 
         let compatibility_warning = self.loaded_capabilities().and_then(|c| {
+            if cfg!(target_os = "android") {
+                return None;
+            }
             if !c.available || !c.tts_configured || !c.supports_tts {
                 return None;
             }

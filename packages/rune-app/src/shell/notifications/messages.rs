@@ -192,6 +192,9 @@ pub(super) fn claim_routes(
 }
 
 fn poll_app_update(s: &mut State) {
+    if cfg!(target_os = "android") {
+        return;
+    }
     let Some(offer) = crate::launcher::server_update_offer(s) else {
         return;
     };
@@ -302,6 +305,10 @@ pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
                         RecordAction::InstallUpdate {
                             version: offer.version.clone(),
                         }
+                    } else if offer.apk_url.is_some() {
+                        RecordAction::DownloadApk {
+                            version: offer.version.clone(),
+                        }
                     } else {
                         RecordAction::ReleasePage {
                             url: offer.release_url.clone(),
@@ -342,9 +349,14 @@ pub(crate) fn desktop_notice(s: &mut State, notice: DesktopNotice<'_>) {
         route.screen = true;
         route.history = true;
     }
+    let message_key = if key == "available" && cfg!(target_os = "android") {
+        "releases.devUpdateAvailable.message".to_owned()
+    } else {
+        format!("releases.desktop.{key}")
+    };
     let body = catalogue::format(
         locale,
-        &format!("releases.desktop.{key}"),
+        &message_key,
         &[("version", version.unwrap_or_default())],
     );
     s.notifications.in_app.replace_desktop_notice();

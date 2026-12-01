@@ -167,10 +167,14 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 let info_changed = s.section == Section::Info
                     && s.confirm_close.is_none()
                     && !s.closing
-                    && prefs
-                        .window_wake
-                        .as_ref()
-                        .is_some_and(|wake| s.info.poll(&prefs, wake));
+                    && prefs.window_wake.as_ref().is_some_and(|wake| {
+                        let changed = s.info.poll(&prefs, wake);
+                        #[cfg(target_os = "android")]
+                        let changed = changed
+                            | s.info
+                                .poll_apk_open(&prefs, tx, |s: &mut Window| Some(&mut s.info));
+                        changed
+                    });
                 let stats_changed = prefs.window_wake.clone().is_some_and(|wake| {
                     let leave =
                         s.section == Section::Stats && !super::super::stats::supported(&prefs);

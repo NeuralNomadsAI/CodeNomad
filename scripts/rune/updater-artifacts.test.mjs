@@ -161,9 +161,9 @@ test("stable publication verifies all five signed fragments, payloads and the si
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "ci-password",
     }
 
-    for (const target of targets) {
+    const stage = (target, extension, assetName) => {
       const payload = Buffer.from(`rune-binary-${target}-${version}`)
-      const srcPath = path.join(root, `raw-${target}${RUNE_TARGETS[target].extension}`)
+      const srcPath = path.join(root, `raw-${target}${extension}`)
       const sigPath = `${srcPath}.sig`
       writeFileSync(srcPath, payload)
 
@@ -204,7 +204,7 @@ test("stable publication verifies all five signed fragments, payloads and the si
       const fragmentPath = path.join(fragmentsDir, `${target}.json`)
       const fragment = JSON.parse(readFileSync(fragmentPath, "utf8"))
       assert.equal(fragment.platform, target)
-      assert.equal(fragment.asset, RUNE_TARGETS[target].assetName(version))
+      assert.equal(fragment.asset, assetName)
       assert.equal(fragment.sha256, createHash("sha256").update(payload).digest("hex"))
       assert.deepEqual(readFileSync(path.join(fragmentsDir, fragment.asset)), payload)
       execFileSync(process.execPath, [SCRIPT_PATH, "sign", fragmentPath, "--version", version], {
@@ -212,7 +212,10 @@ test("stable publication verifies all five signed fragments, payloads and the si
         windowsHide: true,
       })
       writeFileSync(path.join(payloadsDir, fragment.asset), payload)
-      assets.push({ name: fragment.asset, digest: `sha256:${fragment.sha256}`, state: "uploaded" })
+      return { name: fragment.asset, digest: `sha256:${fragment.sha256}`, state: "uploaded" }
+    }
+    for (const target of targets) {
+      assets.push(stage(target, RUNE_TARGETS[target].extension, RUNE_TARGETS[target].assetName(version)))
     }
 
     // Stage rejects version mismatch between signature and --version.
@@ -303,8 +306,20 @@ test("stable publication verifies all five signed fragments, payloads and the si
     assert.throws(() => merge(), /signature verification failed/i)
     writeFileSync(armFragment, original)
 
+    const apkName = `CodeNomad-Rune-android-arm64-${version}.apk`
+    const debugApk = { name: apkName.replace(/\.apk$/, "-debug.apk"), state: "uploaded" }
+    assert.deepEqual(merge({ assets: [...assets, debugApk] }), manifest)
+    assert.throws(() => merge({ assets: [...assets, { name: apkName }] }), /for each target/i)
+    const apk = stage("android-arm64", ".apk", apkName)
+    assert.deepEqual(merge({ assets: [...assets, apk] }).platforms["android-arm64"], {
+      url: `https://github.com/${repository}/releases/download/${tag}/${apkName}`,
+      signature: JSON.parse(readFileSync(path.join(fragmentsDir, "android-arm64.json"), "utf8")).signature,
+      sha256: apk.digest.slice("sha256:".length),
+    })
+    assert.throws(() => merge({ assets: [...assets, { ...apk, digest: assets[0].digest }] }), /digest mismatch/i)
+
     writeFileSync(path.join(payloadsDir, assets[0].name), "tampered bytes")
-    assert.throws(() => merge(), /digest mismatch/i)
+    assert.throws(() => merge({ assets: [...assets, apk] }), /digest mismatch/i)
 
     execFileSync(process.execPath, [SCRIPT_PATH, "sign", manifestPath, "--version", version], {
       env: signEnv,

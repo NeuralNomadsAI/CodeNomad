@@ -19,11 +19,13 @@ plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup
 executable, macOS x64 and arm64 `.app.tar.gz`, and Linux x64 and arm64 AppImages.
 Linux x64 builds on `ubuntu-22.04` with a `GLIBC_2.35` ceiling; arm64 builds on
 `ubuntu-24.04-arm` with a `GLIBC_2.39` ceiling. `readelf --version-info` checks
-both bundled binaries before assembly. Android is an optional release asset.
+both bundled binaries before assembly. Android arm64 is optional; the APK enters
+the update feed when signed with the configured Android release keystore.
 
 Stable Rune builds require `TAURI_UPDATER_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY`.
-For signed releases, the publication job verifies the five signed platform
-fragments, downloads the assets from the draft, and verifies minisign and
+For signed releases, the publication job verifies the five signed desktop
+fragments and the fragment for any release-keystore-signed APK. It downloads
+those assets from the draft and verifies minisign and
 SHA-256 over those bytes. It signs `latest-rune.json`, verifies the signature and
 checks the uploaded manifest and signature digests before publishing the draft.
 
@@ -34,6 +36,11 @@ key and selected version before offering installation, then checks the downloade
 artifact's minisign signature and SHA-256 before staging it. When Windows release
 signing is enabled, the WinGet relay runs after publication and Authenticode
 verification; see [WinGet release automation](../docs/guides/winget-release-automation.md).
+
+The Android app checks the selected Rune feed for `android-arm64` and verifies
+the detached manifest signature for every channel. The update notification and
+Settings → Info offer the repository-bound APK through Android's URL handler.
+Android's package installer checks package signing and version compatibility.
 
 ## Tauri installation contract
 

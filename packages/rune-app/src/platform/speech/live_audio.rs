@@ -212,7 +212,7 @@ pub(crate) mod test_mock {
 }
 
 pub fn live_audio_available() -> bool {
-    #[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
+    #[cfg(all(unix, not(target_os = "android"), not(test)))]
     {
         return super::microphone_available()
             && super::playback_available()
@@ -239,13 +239,18 @@ pub fn start_live_audio(
     {
         windows_impl::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(unix, not(target_os = "android")))]
     {
         unix_impl::start(input_rate, output_rate, send_silence_when_muted, wake)
     }
     #[cfg(target_arch = "wasm32")]
     {
         web_impl::start(input_rate, output_rate, send_silence_when_muted, wake)
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (input_rate, output_rate, send_silence_when_muted, wake);
+        Err(CaptureError::Unavailable)
     }
 }
 
@@ -385,7 +390,7 @@ mod windows_impl {
     }
 }
 
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(all(unix, not(target_os = "android")))]
 mod unix_impl {
     use super::*;
     use std::{

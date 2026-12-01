@@ -64,6 +64,8 @@ pub(super) struct Info {
     updater_trigger: bool,
     #[cfg(not(target_arch = "wasm32"))]
     install_requested: bool,
+    #[cfg(target_os = "android")]
+    apk_open: Option<(String, Receiver<Result<bool, String>>)>,
     #[cfg(target_arch = "wasm32")]
     announced: [Option<&'static str>; 4],
 }
@@ -301,7 +303,7 @@ impl Info {
             && self.flight.is_none()
             && !self.failed
             && !self.feed_unconfirmed
-            && meta.is_object()
+            && self.can_check_feed(meta)
             && (std::mem::take(&mut self.updater_trigger) || !same_feed)
         {
             if !same_feed {
@@ -320,9 +322,14 @@ impl Info {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn can_check_feed(&self, meta: &Value) -> bool {
+        meta.is_object() || cfg!(target_os = "android") && self.owner.is_none()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn check_matches(&self, meta: &Value) -> bool {
         !self.feed_unconfirmed
-            && meta.is_object()
+            && self.can_check_feed(meta)
             && self.updater_checked_feed == Some(resolve_feed(value_text(&meta["updateFeed"])))
     }
 
@@ -346,14 +353,88 @@ impl Info {
                 Some(DesktopRelease::Available(offer)) => {
                     return (
                         Some(&offer.version),
-                        Some(offer.release_url.clone()),
+                        Some(offer.download_url().to_owned()),
                         offer.installable.is_some() && platform::updater::in_place_ready(),
                     );
                 }
                 _ => {}
             }
         }
-        (latest, link, false)
+        if cfg!(target_os = "android") {
+            (None, None, false)
+        } else {
+            (latest, link, false)
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn check_apk_feed(&mut self, prefs: &Preferences, url: &str) -> bool {
+        if super::refuse_external_activation() {
+            return true;
+        }
+        let Some(backend) = prefs.backend.as_ref() else {
+            return false;
+        };
+        if self.apk_open.is_some() || prefs.update_feed_pending() {
+            return true;
+        }
+        let Some(feed) = self.updater_checked_feed else {
+            return true;
+        };
+        let Some(wake) = prefs.window_wake.clone() else {
+            return true;
+        };
+        let (out, reply) = bounded(1);
+        self.release_open.clear();
+        self.apk_open = Some((url.to_owned(), reply));
+        let backend = backend.clone();
+        platform::spawn(async move {
+            if out
+                .try_send(platform::updater::offer_feed_matches(feed, Some(&backend)).await)
+                .is_ok()
+            {
+                wake();
+            }
+        });
+        true
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn poll_apk_open<S: 'static>(
+        &mut self,
+        prefs: &Preferences,
+        tx: &mut rune::Tx,
+        access: fn(&mut S) -> Option<&mut Info>,
+    ) -> bool {
+        let Some((url, reply)) = self.apk_open.as_ref() else {
+            return false;
+        };
+        let matched = match reply.try_recv() {
+            Ok(result) => result.ok(),
+            Err(_) if reply.is_closed() => None,
+            Err(_) => return false,
+        };
+        let url = url.clone();
+        self.apk_open = None;
+        match matched {
+            Some(true)
+                if !prefs.update_feed_pending()
+                    && self.current(prefs).is_some_and(|meta| {
+                        self.update_release(meta).1.as_deref() == Some(url.as_str())
+                    }) =>
+            {
+                self.release_open
+                    .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
+            }
+            Some(_) => {
+                self.feed_unconfirmed = true;
+                self.refresh = true;
+                self.updater_trigger = true;
+                tx.instant();
+            }
+            None => self.release_open.failed = true,
+        }
+        true
     }
 
     pub(super) fn current<'a>(&'a self, prefs: &Preferences) -> Option<&'a Value> {
@@ -400,6 +481,8 @@ impl Info {
         let updater_busy = self.updater_check.is_some() || self.updater_install.is_some();
         #[cfg(target_arch = "wasm32")]
         let updater_busy = false;
+        #[cfg(target_os = "android")]
+        let updater_busy = updater_busy || self.apk_open.is_some();
         let busy = self.flight.is_some() || prefs.update_feed_pending() || updater_busy;
         let (latest, download_link, can_install) = self.update_release(value);
         #[cfg(not(target_arch = "wasm32"))]
@@ -411,7 +494,11 @@ impl Info {
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
         let ui = value_text(&value["ui"]["version"]);
         #[cfg(not(target_arch = "wasm32"))]
-        let ui = ui.or_else(|| Some(platform::updater::current_app_version()));
+        let ui = if cfg!(target_os = "android") {
+            Some(platform::updater::current_app_version())
+        } else {
+            ui.or_else(|| Some(platform::updater::current_app_version()))
+        };
         let ui_source = value_text(&value["ui"]["source"]).filter(|source| *source != "missing");
         let client = platform::diagnostics::Client::snapshot();
         let mut about_rows = vec![row("settings.info.version.app", version)];
@@ -455,11 +542,21 @@ impl Info {
             }
         } else if let Some(url) = download_link {
             has_download_button = true;
+            #[cfg(target_os = "android")]
+            let download_prefs = shared.clone();
             update_actions = update_actions.child(layout::button_tx(
-                t("settings.info.updates.download"),
+                t(if cfg!(target_os = "android") {
+                    "settings.info.updates.downloadApk"
+                } else {
+                    "settings.info.updates.download"
+                }),
                 busy || self.failed,
                 move |s: &mut S, tx| {
                     if let Some(info) = access(s) {
+                        #[cfg(target_os = "android")]
+                        if info.check_apk_feed(&download_prefs.borrow(), &url) {
+                            return;
+                        }
                         info.release_open
                             .open(&url, tx, move |s| access(s).map(|i| &mut i.release_open));
                     }
@@ -489,7 +586,7 @@ impl Info {
         update_actions = update_actions.child(
             layout::button(
                 t("settings.info.updates.refresh"),
-                busy || !prefs.can_retry(),
+                busy || !prefs.can_retry() && !cfg!(target_os = "android"),
                 move |s: &mut S| {
                     if let Some(info) = access(s) {
                         info.refresh = true;
