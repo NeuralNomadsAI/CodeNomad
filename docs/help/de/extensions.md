@@ -19,6 +19,12 @@ Prüfung lädt/validiert das gewählte Paket erneut; dabei wird kein Autorencode
 
 Installation benötigt keinen OpenCode-Neustart und gewährt niemals automatisch Aktivierung.
 
+## Luau-Erweiterungen in Rune {#rune}
+
+Wählen Sie in Rune **Aus ZIP installieren…** und öffnen Sie ein Luau-Paket mit `manifest.json` und `init.luau`. Prüfen Sie die Berechtigungen, bestätigen Sie Ihr Vertrauen und wählen Sie **Deaktiviert installieren**. Lokale ZIP-Dateien funktionieren auch ohne Online-Katalog.
+
+Gibt es im Rune-Katalog ein Gegenstück zu einer Solid-Erweiterung dieses Serverprofils, wählen Sie **Luau-Version installieren…**, um es zu prüfen. Ohne Gegenstück erscheint **Keine Luau-Version**. Solid-Erweiterungen, Einstellungen und Notizen bleiben erhalten. Sie können das Skript im Browser installieren und in der nativen Rune-App aktivieren.
+
 ## Aktivieren und Geltungsbereich verstehen {#activate-scope}
 
 1. Kehren Sie zur Add-on-Zeile über dem Abschnitt **Erweiterungen** in **Rechtes Panel anpassen** zurück. Installierte deaktivierte Add-ons bleiben in dieser Liste.

@@ -285,7 +285,12 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
 }
 
 fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
-    if value["type"] == "storage.stateChanged" && value["owner"] == "panelScripts" {
+    if value["type"] == "storage.stateChanged"
+        && matches!(
+            value["owner"].as_str(),
+            Some("panelScripts" | "panelExtensions")
+        )
+    {
         return Some(WorkspaceEvent::PanelScriptsChanged);
     }
     integration_catalog_event(value)
@@ -367,15 +372,17 @@ mod tests {
     #[test]
     fn panel_script_state_changes_reach_conversations_and_catalogues() {
         let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        let event = json!({"type": "storage.stateChanged", "owner": "panelScripts", "value": {}});
-        assert_eq!(
-            workspace_event(&backend, &event),
-            Some(WorkspaceEvent::PanelScriptsChanged)
-        );
-        assert_eq!(
-            parse_detached_workspace_event(&event),
-            Some(WorkspaceEvent::PanelScriptsChanged)
-        );
+        for owner in ["panelScripts", "panelExtensions"] {
+            let event = json!({"type": "storage.stateChanged", "owner": owner, "value": {}});
+            assert_eq!(
+                workspace_event(&backend, &event),
+                Some(WorkspaceEvent::PanelScriptsChanged)
+            );
+            assert_eq!(
+                parse_detached_workspace_event(&event),
+                Some(WorkspaceEvent::PanelScriptsChanged)
+            );
+        }
     }
 
     #[test]

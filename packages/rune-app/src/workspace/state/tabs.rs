@@ -124,7 +124,6 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
             cache.forget_transcript_cache();
         }
         cache.apply(s);
-        #[cfg(not(target_arch = "wasm32"))]
         s.panel_scripts.revalidate();
         if let Some(attempt_id) = cached_lock
             && s.composer.unconfirmed_state().is_none()

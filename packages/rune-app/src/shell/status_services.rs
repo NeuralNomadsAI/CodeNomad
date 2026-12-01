@@ -246,13 +246,7 @@ impl Services {
 
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     if let crate::Screen::Launcher(launcher) = &s.screen {
-        if let (Some(conn), Some(project)) = (&launcher.connection, &launcher.project)
-            && !launcher.authentication_required
-        {
-            let mut backend = conn.clone();
-            backend.workspace.clone_from(&project.id);
-            backend.session.clear();
-            backend.session_directory = None;
+        if let Some(backend) = launcher.project_backend() {
             if !s.status_services.same_scope(&backend) {
                 s.status_services.bind(&backend);
                 s.status_services.online(true);

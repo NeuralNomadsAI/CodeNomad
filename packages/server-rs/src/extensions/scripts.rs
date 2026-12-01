@@ -5,6 +5,7 @@
 
 use std::{
     collections::BTreeMap,
+    fs::{File, OpenOptions},
     io::{Cursor, Read},
     sync::{Arc, LazyLock},
     time::Duration,
@@ -30,11 +31,13 @@ use super::{
 use crate::{App, Shared, Workspace, auth::Principal, opencode, opencode_settings, storage, unavailable};
 
 const STORE: &str = "panel-scripts.json";
+const STORE_LOCK: &str = "panel-scripts.lock";
 const STORE_LIMIT: usize = 16 * 1024 * 1024;
 const REQUEST_LIMIT: usize = ZIP_LIMIT.div_ceil(3) * 4 + 4096;
 const MODULES: usize = 16;
 const PREFERENCES_LIMIT: usize = 4096;
 const CALL_TIMEOUT: Duration = Duration::from_secs(19);
+const MANIFEST: Failure = (Status::BAD_REQUEST, "manifest");
 const CATALOG: &str = "https://raw.githubusercontent.com/NeuralNomadsAI/CodeNomad-Extensions/main/rune/catalog.json";
 const RELEASES: &str = "https://github.com/NeuralNomadsAI/CodeNomad-Extensions/releases/download";
 const PERMISSIONS: [&str; 7] = [
@@ -48,19 +51,54 @@ const PERMISSIONS: [&str; 7] = [
 ];
 static MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{0,39}\.luau$").unwrap());
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$").unwrap());
-static FETCH: LazyLock<reqwest::Client> =
-    LazyLock::new(|| reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("static client"));
+static FETCH: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(|redirect| {
+            let target = redirect.url();
+            if redirect.previous().first().and_then(reqwest::Url::host_str) == Some("github.com")
+                && redirect.previous().len() <= 3
+                && target.scheme() == "https"
+                && matches!(
+                    target.host_str(),
+                    Some("github.com" | "release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+                )
+                && target.port().is_none()
+                && target.username().is_empty()
+                && target.password().is_none()
+                && target.fragment().is_none()
+            {
+                redirect.follow()
+            } else {
+                redirect.stop()
+            }
+        }))
+        .build()
+        .expect("static client")
+});
 
 pub fn routes() -> axum::Router<Shared> {
+    routes_from(CatalogueSource { index: CATALOG.into(), releases: RELEASES.into() })
+}
+
+#[derive(Clone)]
+struct CatalogueSource {
+    index: Arc<str>,
+    releases: Arc<str>,
+}
+
+fn routes_from(source: CatalogueSource) -> axum::Router<Shared> {
     use axum::routing::{any, get, post};
     axum::Router::new()
         .route("/api/panel-scripts", get(root).post(root))
         .route("/api/panel-scripts/inspect", post(inspect))
+        .route("/api/panel-scripts/solid", get(solid))
         .route("/api/panel-scripts/catalog", get(catalog))
         .route("/api/panel-scripts/catalog/install", post(catalog_install))
         .route("/api/panel-scripts/{id}", any(change))
         .route("/api/panel-scripts/{id}/sources", get(sources))
         .route("/api/panel-scripts/{id}/call", post(call))
+        .layer(Extension(source))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,7 +137,7 @@ fn central_entries(bytes: &[u8], start: u64) -> Option<usize> {
 }
 
 fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
-    if bytes.is_empty() || bytes.len() > ZIP_LIMIT {
+    if bytes.len() > ZIP_LIMIT {
         return Err(LIMIT);
     }
     let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).map_err(|_| INVALID)?;
@@ -112,33 +150,41 @@ fn archive(bytes: Vec<u8>) -> Result<Record, Failure> {
     for index in 0..zip.len() {
         let entry = zip.by_index(index).map_err(|_| INVALID)?;
         let name = String::from_utf8(entry.name_raw().to_vec()).map_err(|_| INVALID)?;
-        let limit = if name == "manifest.json" { 4096 } else { ZIP_LIMIT };
+        let limit = if name == "manifest.json" { 4096 } else { ZIP_LIMIT - total };
         if (name != "manifest.json" && !MODULE.is_match(&name))
             || entry.encrypted()
             || !entry.is_file()
             || entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000)
-            || entry.size() > limit as u64
         {
             return Err(INVALID);
+        }
+        if entry.size() > limit as u64 {
+            return Err(LIMIT);
         }
         let (mut contents, declared) = (Vec::new(), entry.size());
         entry.take(limit as u64 + 1).read_to_end(&mut contents).map_err(|_| INVALID)?;
         total += contents.len();
-        if contents.len() as u64 != declared || total > ZIP_LIMIT {
+        if contents.len() > limit || total > ZIP_LIMIT {
+            return Err(LIMIT);
+        }
+        if contents.len() as u64 != declared {
             return Err(INVALID);
         }
-        let text = String::from_utf8(contents).map_err(|_| INVALID)?;
+        let text = String::from_utf8(contents).map_err(|_| if name == "manifest.json" { MANIFEST } else { INVALID })?;
         if name == "manifest.json" {
             manifest = Some(text);
         } else {
             files.insert(name, text);
         }
     }
-    let mut manifest: Manifest = serde_json::from_str(&manifest.ok_or(INVALID)?).map_err(|_| INVALID)?;
+    let mut manifest: Manifest = serde_json::from_str(&manifest.ok_or(MANIFEST)?).map_err(|_| MANIFEST)?;
     manifest.name = manifest.name.trim().into();
     manifest.author = manifest.author.trim().into();
     manifest.license = manifest.license.trim().into();
-    if !valid_manifest(&manifest) || files.get("init.luau").is_none_or(|entry| entry.trim().is_empty()) {
+    if !valid_manifest(&manifest) {
+        return Err(MANIFEST);
+    }
+    if files.get("init.luau").is_none_or(|entry| entry.trim().is_empty()) {
         return Err(INVALID);
     }
     Ok(Record {
@@ -190,6 +236,19 @@ fn read(app: &App) -> Result<Vec<Record>, Failure> {
     if sound { Ok(parsed.records) } else { Err(UNAVAILABLE) }
 }
 
+// Keep the comparison and atomic write together even when backends share a profile.
+fn lock_store(app: &App) -> Result<File, Failure> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(app.data.join(STORE_LOCK))
+        .map_err(|_| UNAVAILABLE)?;
+    file.try_lock().map_err(|_| UNAVAILABLE)?;
+    Ok(file)
+}
+
 fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
     let value = json!({"version":1,"records":records});
     if records.len() > 32 || value.to_string().len() > STORE_LIMIT {
@@ -207,11 +266,11 @@ fn save(app: &App, records: &[Record]) -> Result<(), Failure> {
 /// `false`: these exact bytes are already installed, nothing changes.
 fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>) -> Result<bool, Failure> {
     let position = data.iter().position(|row| row.manifest.id == record.manifest.id);
-    if position.is_some_and(|position| data[position].digest == record.digest) {
-        return Ok(false);
-    }
     if seen.is_some_and(|seen| seen != position.map(|position| data[position].digest.as_str())) {
         return Err(CONFLICT);
+    }
+    if position.is_some_and(|position| data[position].digest == record.digest) {
+        return Ok(false);
     }
     if let Some(position) = position {
         record.preferences = data.remove(position).preferences;
@@ -220,8 +279,14 @@ fn place(data: &mut Vec<Record>, mut record: Record, seen: Option<Option<&str>>)
     Ok(true)
 }
 
-fn store(app: &App, record: Record, seen: Option<Option<&str>>) -> Result<Value, Failure> {
+fn store(app: &App, record: Record, seen: Option<Option<&str>>, solid_digest: Option<&str>) -> Result<Value, Failure> {
+    let _locked = lock_store(app)?;
     let mut data = read(app)?;
+    if let Some(exact) = solid_digest
+        && !super::solid::inventory(app)?.iter().any(|row| row.matches(&record.manifest) && row.digest == exact)
+    {
+        return Err(CONFLICT);
+    }
     if place(&mut data, record, seen)? {
         save(app, &data)?;
     }
@@ -240,6 +305,7 @@ fn listed(rows: Vec<Record>) -> Value {
 struct Install {
     archive_base64: String,
     digest: String,
+    installed: Option<String>,
     acknowledged: bool,
 }
 
@@ -249,7 +315,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
             return Ok(listed(read(&app)?));
         }
         let p: Install = payload(req, REQUEST_LIMIT).await?;
-        if !p.acknowledged || !digest(&p.digest) {
+        if !p.acknowledged || !digest(&p.digest) || p.installed.as_deref().is_some_and(|value| !digest(value)) {
             return Err(INVALID);
         }
         let record = parse(&app, decode(p.archive_base64)?).await?;
@@ -259,7 +325,7 @@ async fn root(State(app): State<Shared>, Extension(principal): Extension<Princip
         if record.digest != p.digest {
             return Err(CONFLICT);
         }
-        store(&app, record, None)
+        store(&app, record, Some(p.installed.as_deref()), None)
     }
     .await;
     response(result)
@@ -279,6 +345,17 @@ async fn inspect(State(app): State<Shared>, req: Request) -> Response {
         }
         .await,
     )
+}
+
+async fn solid(State(app): State<Shared>) -> Response {
+    response((|| {
+        let installed = read(&app)?;
+        let rows: Vec<_> = super::solid::inventory(&app)?
+            .into_iter()
+            .filter(|row| !installed.iter().any(|package| package.manifest.id == row.id))
+            .collect();
+        Ok(json!(rows))
+    })())
 }
 
 async fn change(
@@ -306,6 +383,7 @@ async fn change(
             if !digest(&p.digest) || p.enabled.is_some() == removal {
                 return Err(INVALID);
             }
+            let _locked = lock_store(&app)?;
             let mut data = read(&app)?;
             let position = data.iter().position(|row| row.manifest.id == id).ok_or(MISSING)?;
             if data[position].digest != p.digest {
@@ -562,8 +640,12 @@ async fn images_status(
 }
 
 fn preferences(app: &App, id: &str, exact: &str, write: bool, input: Value) -> Result<Value, Failure> {
+    let _locked = write.then(|| lock_store(app)).transpose()?;
     let mut data = read(app)?;
     let position = data.iter().position(|row| row.manifest.id == id && row.digest == exact).ok_or(MISSING)?;
+    if !data[position].enabled {
+        return Err(DISABLED);
+    }
     if !write {
         let stored = &data[position].preferences;
         return Ok(if stored.is_object() { stored.clone() } else { json!({}) });
@@ -612,12 +694,12 @@ struct Release {
     asset: String,
 }
 
-async fn listing() -> Result<Vec<Entry>, Failure> {
+async fn listing(source: &CatalogueSource) -> Result<Vec<Entry>, Failure> {
     #[derive(Deserialize)]
     struct Listing {
         extensions: Vec<Entry>,
     }
-    let listing: Listing = serde_json::from_slice(&fetch(CATALOG, 256 * 1024).await?).map_err(|_| UNAVAILABLE)?;
+    let listing: Listing = serde_json::from_slice(&fetch(&source.index, 256 * 1024).await?).map_err(|_| UNAVAILABLE)?;
     Ok(listing
         .extensions
         .into_iter()
@@ -631,11 +713,11 @@ async fn listing() -> Result<Vec<Entry>, Failure> {
         .collect())
 }
 
-async fn catalog() -> Response {
+async fn catalog(Extension(source): Extension<CatalogueSource>) -> Response {
     response(
         async {
             Ok(json!(
-                listing()
+                listing(&source)
                     .await?
                     .into_iter()
                     .map(
@@ -651,6 +733,7 @@ async fn catalog() -> Response {
 async fn catalog_install(
     State(app): State<Shared>,
     Extension(principal): Extension<Principal>,
+    Extension(source): Extension<CatalogueSource>,
     req: Request,
 ) -> Response {
     #[derive(Deserialize)]
@@ -665,6 +748,8 @@ async fn catalog_install(
         /// client from before the review sends none, and nothing is compared.
         #[serde(default, deserialize_with = "sent")]
         installed: Option<Option<String>>,
+        #[serde(rename = "solidDigest")]
+        solid_digest: Option<String>,
         acknowledged: bool,
     }
     fn sent<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
@@ -673,14 +758,21 @@ async fn catalog_install(
     response(
         async {
             let p: Chosen = payload(req, 8192).await?;
-            if !p.acknowledged || !digest(&p.digest) {
+            if !p.acknowledged
+                || !digest(&p.digest)
+                || p.installed.as_ref().and_then(Option::as_deref).is_some_and(|value| !digest(value))
+                || p.solid_digest
+                    .as_deref()
+                    .is_some_and(|value| !digest(value) || p.installed != Some(None) || p.manifest.is_none())
+            {
                 return Err(INVALID);
             }
-            let entry = listing().await?.into_iter().find(|entry| entry.manifest.id == p.id).ok_or(MISSING)?;
+            let entry = listing(&source).await?.into_iter().find(|entry| entry.manifest.id == p.id).ok_or(MISSING)?;
             if entry.digest != p.digest {
                 return Err(CONFLICT);
             }
-            let bytes = fetch(&format!("{RELEASES}/{}/{}", entry.release.tag, entry.release.asset), ZIP_LIMIT).await?;
+            let bytes =
+                fetch(&format!("{}/{}/{}", source.releases, entry.release.tag, entry.release.asset), ZIP_LIMIT).await?;
             let record = parse(&app, bytes).await?;
             if principal.0.is_cancelled() {
                 return Err(DISABLED);
@@ -693,7 +785,7 @@ async fn catalog_install(
             {
                 return Err(CONFLICT);
             }
-            store(&app, record, p.installed.as_ref().map(|seen| seen.as_deref()))
+            store(&app, record, p.installed.as_ref().map(|seen| seen.as_deref()), p.solid_digest.as_deref())
         }
         .await,
     )
@@ -710,17 +802,22 @@ pub fn requests_design(app: &App) -> bool {
 mod tests {
     use super::*;
 
-    fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+    pub(super) fn zip(files: &[(&str, &str)]) -> Vec<u8> {
         use std::io::Write;
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, text) in files {
-            writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            writer
+                .start_file(
+                    *name,
+                    zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+                )
+                .unwrap();
             writer.write_all(text.as_bytes()).unwrap();
         }
         writer.finish().unwrap().into_inner()
     }
 
-    fn manifest(permissions: &str) -> String {
+    pub(super) fn manifest(permissions: &str) -> String {
         format!(
             r#"{{"id":"neuralnomads.design","name":"Design","version":"2.0.0","apiVersion":1,"author":"NeuralNomadsAI","license":"MIT","repository":"https://github.com/NeuralNomadsAI/CodeNomad-Extensions","permissions":{permissions}}}"#
         )
@@ -756,7 +853,7 @@ mod tests {
         assert!(matches!(place(&mut data, second, Some(Some(&old))), Ok(true)));
         assert_eq!((data.len(), data[0].digest.as_str(), data[0].enabled), (1, new.as_str(), false));
         assert_eq!(data[0].preferences, json!({"columns":3}));
-        assert!(matches!(place(&mut data, package("return 2"), Some(None)), Ok(false)), "already these bytes");
+        assert!(matches!(place(&mut data, package("return 2"), Some(Some(&new))), Ok(false)), "already these bytes");
     }
 
     #[test]
@@ -779,3 +876,6 @@ mod tests {
         assert_eq!(permission("process.run"), None);
     }
 }
+
+#[cfg(test)]
+mod route_tests;

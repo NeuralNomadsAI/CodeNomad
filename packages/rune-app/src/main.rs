@@ -16,7 +16,6 @@ mod gallery;
 pub(crate) use platform::host;
 mod launcher;
 mod missions;
-#[cfg(not(target_arch = "wasm32"))]
 mod panel_scripts;
 pub(crate) use launcher::view as launcher_view;
 mod platform;
@@ -89,7 +88,6 @@ struct State {
     goal_commands: Box<shell::status_goal::Commands>,
     goal_read_drain: shell::status_goal::ReadDrain,
     status_usage: Box<shell::status_usage::Panel>,
-    #[cfg(not(target_arch = "wasm32"))]
     panel_scripts: Box<panel_scripts::Host>,
     preview: Box<preview::Host>,
     chat_title: String,
@@ -191,7 +189,6 @@ fn init() -> State {
         goal_commands: Default::default(),
         goal_read_drain: Default::default(),
         status_usage: Default::default(),
-        #[cfg(not(target_arch = "wasm32"))]
         panel_scripts: Default::default(),
         chat_title: String::new(),
         messages: vec![],
@@ -447,10 +444,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if panel_ready {
         changed |= shell::status_services::poll(s, now, tx);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            changed |= panel_scripts::poll(s, now, tx);
-        }
+        changed |= panel_scripts::poll(s, now, tx);
         changed |= shell::status_usage::poll(s, now, tx);
     }
     changed |= shell::temporary::poll(s, tx);

@@ -839,6 +839,7 @@ pub fn extension_review<S: 'static>(
     summary: &str,
     details: Option<(&str, &str)>,
     on_details: impl Fn(&mut S, &mut Tx) + 'static,
+    replacement: Option<&str>,
     permissions_title: &str,
     permissions: &[String],
     warning: &str,
@@ -938,6 +939,7 @@ pub fn extension_review<S: 'static>(
                         .min_w(0.0),
                 )
         }))
+        .children(replacement.map(|label| customize_paragraph(label, "text-primary")))
         .child(customize_paragraph(permissions_title, "text-primary"))
         .child(col().w_full().gap(xs).pl(xs).children(bullets))
         .child(customize_paragraph(warning, "text-primary"))

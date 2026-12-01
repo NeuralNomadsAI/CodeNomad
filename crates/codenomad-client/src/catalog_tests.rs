@@ -134,6 +134,117 @@ fn project(id: &str, claim: &str) -> Value {
 }
 
 #[test]
+fn panel_scripts_zip_sends_exact_bytes_and_reviewed_replacement() {
+    use crate::panel_scripts::{ZIP_BYTES, ZipError};
+    run(async {
+        let manifest = json!({
+            "id":"example.panel", "name":"Panel", "version":"1.0.0", "author":"Example",
+            "license":"MIT", "repository":"https://github.com/example/panel", "apiVersion":1,
+            "permissions":["session.context"]
+        });
+        let server = Server::start(vec![
+            reply(
+                "POST /api/panel-scripts/inspect",
+                Some(json!({"archiveBase64":"emlw"})),
+                200,
+                json!({"manifest":manifest,"digest":"reviewed"}),
+            ),
+            reply(
+                "POST /api/panel-scripts",
+                Some(json!({
+                    "archiveBase64":"emlw","digest":"reviewed","installed":"observed","acknowledged":true,
+                })),
+                409,
+                json!({"error":"panel-extension-conflict"}),
+            ),
+            reply(
+                "POST /api/panel-scripts/inspect",
+                Some(json!({"archiveBase64":"YmFk"})),
+                400,
+                json!({"error":"panel-extension-manifest"}),
+            ),
+        ]);
+        let backend = Backend::unauthenticated(&server.address).unwrap();
+        assert_eq!(
+            backend.inspect_panel_script_zip(&[]).await,
+            Err(ZipError::Invalid)
+        );
+        assert_eq!(
+            backend
+                .inspect_panel_script_zip(&vec![0; ZIP_BYTES + 1])
+                .await,
+            Err(ZipError::TooLarge)
+        );
+        let review = backend.inspect_panel_script_zip(b"zip").await.unwrap();
+        assert_eq!(review.permissions, ["session.context"]);
+        assert_eq!(
+            backend
+                .install_panel_script_zip(b"zip", &review, Some("observed"))
+                .await,
+            Err(ZipError::Conflict)
+        );
+        assert_eq!(
+            backend.inspect_panel_script_zip(b"bad").await,
+            Err(ZipError::Manifest)
+        );
+    });
+}
+
+#[test]
+fn panel_scripts_solid_install_pins_counterpart_and_refuses_unrelated_repository() {
+    run(async {
+        let manifest = json!({
+            "id":"example.panel", "name":"Panel", "version":"1.0.0", "author":"Example",
+            "license":"MIT", "repository":"https://github.com/example/panel", "apiVersion":1,
+            "permissions":["session.context"]
+        });
+        let rows = json!([
+            {"id":"example.panel","name":"Panel","version":"2.0.0","repository":"https://github.com/Example/Panel/","digest":"legacy"},
+            {"id":"example.other","name":"Other","version":"2.0.0","repository":"https://github.com/example/panel","digest":"other"},
+            {"id":"example.panel","name":"Panel","version":"2.0.0","repository":"https://github.com/unrelated/panel","digest":"unrelated"}
+        ]);
+        let server = Server::start(vec![
+            reply("GET /api/panel-scripts/solid", None, 200, rows),
+            reply(
+                "GET /api/panel-scripts/catalog",
+                None,
+                200,
+                json!([{"manifest":manifest,"digest":"reviewed"}]),
+            ),
+            reply(
+                "POST /api/panel-scripts/catalog/install",
+                Some(json!({
+                    "id":"example.panel", "digest":"reviewed", "manifest":manifest, "solidDigest":"legacy",
+                    "installed":null, "acknowledged":true,
+                })),
+                200,
+                json!({"installed":true}),
+            ),
+        ]);
+        let backend = Backend::unauthenticated(&server.address).unwrap();
+        let solid = backend.solid_panel_extensions().await.unwrap();
+        let available = backend.panel_script_catalog().await.unwrap();
+        let package = &available[0];
+        assert!(
+            backend
+                .install_solid_panel_script(package, &solid[1])
+                .await
+                .is_err()
+        );
+        assert!(
+            backend
+                .install_solid_panel_script(package, &solid[2])
+                .await
+                .is_err()
+        );
+        backend
+            .install_solid_panel_script(package, &solid[0])
+            .await
+            .unwrap();
+    });
+}
+
+#[test]
 fn stats_reads_the_service_contract_on_the_captured_backend() {
     use crate::settings::stats::{self, DAY};
     run(async {

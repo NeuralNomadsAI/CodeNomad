@@ -1,38 +1,47 @@
 //! Right-panel extensions written in Luau: the packages the backend stores, the one panel each
 //! enabled package runs, and the application's side of their permissions.
 
+mod import;
+
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 
-use codenomad_client::{Receiver, bounded, panel_scripts::Package};
+use codenomad_client::{
+    Receiver, bounded,
+    panel_scripts::{Package, SolidExtension, transient_inventory_error},
+};
+#[cfg(not(target_arch = "wasm32"))]
 use codenomad_panel_script::{
     Completer, Context, Data, Method, Panel, Permission, Services, Sources, data,
 };
-use rune::{El, ImageCache, Tx};
+use rune::Tx;
+#[cfg(not(target_arch = "wasm32"))]
+use rune::{El, ImageCache};
 
-use crate::{State, backend::Backend, platform, strings};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::strings;
+use crate::{State, backend::Backend, platform};
 
+pub(crate) use import::choose_zip;
 type Listing = std::result::Result<Vec<Package>, ()>;
+type SolidListing = std::result::Result<Vec<SolidExtension>, ()>;
+type Mutation = Result<(), &'static str>;
+#[cfg(not(target_arch = "wasm32"))]
 type Modules = std::result::Result<Vec<(String, String)>, ()>;
 const RETRY_DELAY_SECS: f64 = 4.0;
-
-fn transient_read_failure(error: &crate::history::Error) -> bool {
-    error
-        .downcast_ref::<reqwest::Error>()
-        .and_then(reqwest::Error::status)
-        .is_none_or(|status| status.is_server_error() || matches!(status.as_u16(), 408 | 429))
-}
 
 async fn retry_read<T, F>(read: impl Fn() -> F) -> crate::history::Result<T>
 where
     F: std::future::Future<Output = crate::history::Result<T>>,
 {
     let result = read().await;
-    if result.as_ref().is_err_and(transient_read_failure) {
+    if result.as_ref().is_err_and(transient_inventory_error) {
         platform::sleep(std::time::Duration::from_millis(250)).await;
         return read().await;
     }
@@ -40,11 +49,13 @@ where
 }
 
 /// What a running panel asked that only the window can do.
+#[cfg(not(target_arch = "wasm32"))]
 enum Request {
     Prefill(String, Completer),
     Show(String),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Lent {
     backend: Backend,
     id: String,
@@ -59,6 +70,7 @@ struct Lent {
 
 /// What one panel shares with the futures that answer it.
 #[derive(Default)]
+#[cfg(not(target_arch = "wasm32"))]
 struct Shared {
     /// An image's bytes by target digest; `None` while they are read or when they cannot be.
     bytes: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
@@ -66,6 +78,7 @@ struct Shared {
     arrived: Mutex<bool>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn name(method: Method) -> &'static str {
     match method {
         Method::ImagesStatus => "images.status",
@@ -79,6 +92,7 @@ fn name(method: Method) -> &'static str {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Services for Lent {
     fn call(&self, method: Method, input: Data, done: Completer) {
         let (backend, id, digest, shared) = (
@@ -241,6 +255,7 @@ impl Services for Lent {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Lent {
     /// Whether a picture arrived or finished decoding since the last look.
     fn changed(&self) -> bool {
@@ -255,6 +270,7 @@ impl Lent {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Running {
     digest: String,
     panel: Panel,
@@ -288,31 +304,48 @@ pub(crate) struct Host {
     list_retry_at: Option<f64>,
     list_failed: bool,
     cataloguing: Option<Receiver<Listing>>,
-    changing: Option<(After, Receiver<bool>)>,
+    changing: Option<(After, Receiver<Mutation>)>,
+    solid: Option<SolidListing>,
+    solid_read: Option<(bool, Receiver<SolidListing>)>,
+    import: import::Import,
+    #[cfg(not(target_arch = "wasm32"))]
     loading: HashMap<String, (String, Receiver<Modules>)>,
+    #[cfg(not(target_arch = "wasm32"))]
     failed_loads: HashMap<String, String>,
+    #[cfg(not(target_arch = "wasm32"))]
     panels: HashMap<String, Running>,
+    #[cfg(not(target_arch = "wasm32"))]
     session: Rc<RefCell<Option<String>>>,
     /// The package whose panel covers the right panel's own tabs.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) active: Option<String>,
     pub(crate) section_open: bool,
     /// What the Extensions section's search field holds.
     pub(crate) query: rune::edit::TextEdit,
     /// The catalogue package whose permissions are being read before installing.
     pub(crate) reviewed: Option<Package>,
-    /// The digest installed under the reviewed package's id when its review opened.
-    replaces: Option<String>,
+    review_source: Option<ReviewSource>,
+    /// The installed package as seen when the review opened.
+    pub(crate) replaces: Option<Package>,
     /// Whether the review shows the package's repository and digest.
     pub(crate) details_open: bool,
     pub(crate) trusted: bool,
     /// The installed package, by id and digest, whose removal awaits confirmation.
     pub(crate) removal: Option<(String, String)>,
     /// The last change was refused or did not reach the backend.
-    failed: bool,
+    error: Option<&'static str>,
+}
+
+#[derive(Clone)]
+enum ReviewSource {
+    Catalogue,
+    Zip(Arc<[u8]>),
+    Solid(SolidExtension),
 }
 
 /// What closes once a change has succeeded.
 enum After {
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     Nothing,
     CloseReview,
     CloseRemoval,
@@ -342,6 +375,7 @@ impl Host {
     }
 
     /// The installed packages whose panels run.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn enabled(&self) -> impl Iterator<Item = &Package> {
         self.packages
             .iter()
@@ -352,14 +386,23 @@ impl Host {
         &self.packages
     }
 
-    pub(crate) fn failed(&self) -> bool {
-        self.failed || self.list_failed || !self.failed_loads.is_empty()
+    pub(crate) fn error(&self) -> Option<&'static str> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.failed_loads.is_empty() {
+            return self.error.or(Some("panelExtensions.error"));
+        }
+        self.error
+            .or(self.list_failed.then_some("panelExtensions.error"))
     }
 
     /// A change is under way, or the installed packages are being read: until they are known
     /// again, nothing else may change.
     pub(crate) fn busy(&self) -> bool {
-        self.changing.is_some() || self.listing.is_some()
+        self.changing.is_some() || self.listing.is_some() || self.import.busy()
+    }
+
+    pub(crate) fn can_review(&self) -> bool {
+        self.backend.is_some() && self.listed && !self.list_failed && !self.busy()
     }
 
     /// Updates the backend handle without starting network reads yet.
@@ -387,6 +430,14 @@ impl Host {
     pub(crate) fn revalidate(&mut self) {
         self.listed = false;
         self.list_retry_at = None;
+        self.invalidate_solid();
+    }
+
+    fn invalidate_solid(&mut self) {
+        self.solid = None;
+        if let Some((stale, _)) = &mut self.solid_read {
+            *stale = true;
+        }
     }
 
     pub(crate) fn revalidate_from(&mut self, backend: &Backend) {
@@ -399,8 +450,9 @@ impl Host {
 
     /// Follows the conversation's backend: another backend or workspace starts afresh, the
     /// same one only brings its session. Network reads wait until `poll` sees a visible panel.
-    pub(crate) fn bind(&mut self, backend: Option<&Backend>, _wake: &codenomad_client::Wake) {
+    pub(crate) fn bind(&mut self, backend: Option<&Backend>) {
         self.attach(backend);
+        #[cfg(not(target_arch = "wasm32"))]
         self.failed_loads.clear();
     }
 
@@ -423,8 +475,12 @@ impl Host {
     /// Shows or hides the Extensions section; its first opening reads the online catalogue.
     pub(crate) fn open_section(&mut self, wake: &codenomad_client::Wake) {
         self.section_open = !self.section_open;
-        if self.section_open && matches!(self.catalogue, Catalogue::Unread | Catalogue::Failed) {
-            self.read_catalogue(wake);
+        if self.section_open {
+            if matches!(self.catalogue, Catalogue::Unread | Catalogue::Failed) {
+                self.read_catalogue(wake);
+            }
+        } else {
+            self.forget_pending();
         }
     }
 
@@ -447,14 +503,40 @@ impl Host {
         if self.reading() || self.changing.is_some() {
             return;
         }
-        self.failed = false;
+        self.error = None;
+        self.invalidate_solid();
         self.list(wake);
         self.read_catalogue(wake);
     }
 
+    fn read_solid(&mut self, wake: &codenomad_client::Wake) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let ((send, receive), wake) = (bounded(1), wake.clone());
+        platform::spawn(async move {
+            let _ = send
+                .send(backend.solid_panel_extensions().await.map_err(|_| ()))
+                .await;
+            wake();
+        });
+        self.solid_read = Some((false, receive));
+    }
+
+    pub(crate) fn solid_extensions(&self) -> &[SolidExtension] {
+        self.solid
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn solid_failed(&self) -> bool {
+        matches!(self.solid, Some(Err(())))
+    }
+
     /// Whether the catalogue or the installed packages are being read.
     pub(crate) fn reading(&self) -> bool {
-        self.cataloguing.is_some() || self.listing.is_some()
+        self.cataloguing.is_some() || self.listing.is_some() || self.solid_read.is_some()
     }
 
     /// The catalogue's packages, empty until it is read.
@@ -472,15 +554,15 @@ impl Host {
         after: After,
         run: impl FnOnce(Backend) -> F,
     ) where
-        F: std::future::Future<Output = bool> + Send + 'static,
+        F: std::future::Future<Output = Mutation> + platform::TaskBound + 'static,
     {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if self.busy() {
+        if !self.can_review() {
             return;
         }
-        self.failed = false;
+        self.error = None;
         let ((send, receive), wake, work) = (bounded(1), wake.clone(), run(backend));
         platform::spawn(async move {
             let _ = send.send(work.await).await;
@@ -490,6 +572,7 @@ impl Host {
     }
 
     /// Shows or hides an installed package's tab: an enabled package runs its panel.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn set_enabled(
         &mut self,
         package: &Package,
@@ -501,31 +584,55 @@ impl Host {
             backend
                 .change_panel_script(&id, &digest, Some(enabled))
                 .await
-                .is_ok()
+                .map_err(|_| "panelExtensions.error")
         });
     }
 
     /// Opens the catalogue package's review, where its permissions are read before installing.
     pub(crate) fn review(&mut self, package: Package) {
+        if self.can_review() {
+            self.review_package(package, ReviewSource::Catalogue);
+        }
+    }
+
+    pub(crate) fn review_solid(&mut self, solid: SolidExtension, package: Package) {
+        if self.can_review()
+            && !self.packages.iter().any(|row| row.id == solid.id)
+            && self
+                .solid_extensions()
+                .iter()
+                .any(|row| row.id == solid.id && row.digest == solid.digest)
+            && solid.equivalent(&package)
+            && self.offered().contains(&package)
+        {
+            self.review_package(package, ReviewSource::Solid(solid));
+        }
+    }
+
+    fn review_package(&mut self, package: Package, source: ReviewSource) {
         self.close_review();
+        self.error = None;
         self.replaces = self
             .packages
             .iter()
             .find(|installed| installed.id == package.id)
-            .map(|installed| installed.digest.clone());
+            .cloned();
         (self.reviewed, self.removal) = (Some(package), None);
+        self.review_source = Some(source);
     }
 
     pub(crate) fn close_review(&mut self) {
         (self.reviewed, self.replaces) = (None, None);
+        self.review_source = None;
         (self.trusted, self.details_open) = (false, false);
     }
 
     /// Forgets what was being decided: a review or a removal does not survive its section
     /// being closed.
-    fn forget_pending(&mut self) {
+    pub(crate) fn forget_pending(&mut self) {
         self.close_review();
         self.removal = None;
+        self.import = import::Import::default();
     }
 
     /// Installs the reviewed package once its author is trusted. It starts disabled.
@@ -533,12 +640,31 @@ impl Host {
         let Some(package) = self.reviewed.clone().filter(|_| self.trusted) else {
             return;
         };
-        let replaces = self.replaces.clone();
+        let Some(source) = self.review_source.clone() else {
+            return;
+        };
+        let replaces = self.replaces.as_ref().map(|package| package.digest.clone());
         self.change(wake, After::CloseReview, |backend| async move {
-            backend
-                .install_panel_script(&package, replaces.as_deref())
-                .await
-                .is_ok()
+            match source {
+                ReviewSource::Catalogue => backend
+                    .install_panel_script(&package, replaces.as_deref())
+                    .await
+                    .map_err(|_| "panelExtensions.error"),
+                ReviewSource::Solid(solid) => backend
+                    .install_solid_panel_script(&package, &solid)
+                    .await
+                    .map_err(|_| "panelExtensions.error"),
+                ReviewSource::Zip(bytes) => backend
+                    .install_panel_script_zip(&bytes, &package, replaces.as_deref())
+                    .await
+                    .map_err(|error| {
+                        if error == codenomad_client::panel_scripts::ZipError::TooLarge {
+                            "panelExtensions.error"
+                        } else {
+                            import::error_key(error)
+                        }
+                    }),
+            }
         });
     }
 
@@ -555,9 +681,10 @@ impl Host {
             backend
                 .change_panel_script(&id, &digest, None)
                 .await
-                .is_ok()
+                .map_err(|_| "panelExtensions.error")
         });
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn start(
         &mut self,
         package: &Package,
@@ -608,6 +735,9 @@ impl Host {
 /// Follows the window's backend and session, settles what was asked and runs the panels.
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let wake = s.wake.clone();
+    if let crate::Screen::Launcher(launcher) = &s.screen {
+        s.panel_scripts.attach(launcher.project_backend().as_ref());
+    }
     let ready_to_list = s.shell.visible(1)
         && !crate::shell::launcher_replaces_project(s)
         && (s.conversation_stream_connected
@@ -617,19 +747,26 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     let customizing = s.status_services.customize.popover_open;
     let host = &mut *s.panel_scripts;
-    if !(customizing && host.section_open) {
+    if !customizing {
+        host.section_open = false;
+    }
+    if !host.section_open {
         host.forget_pending();
+        host.invalidate_solid();
     }
     if ready_to_list && !host.list_demanded {
         host.revalidate();
     }
     host.list_demanded = ready_to_list;
+    #[cfg(not(target_arch = "wasm32"))]
     let session = host
         .backend
         .as_ref()
         .map(|backend| backend.session.clone())
         .filter(|session| !session.is_empty());
+    #[cfg(not(target_arch = "wasm32"))]
     let followed = *host.session.borrow() != session;
+    #[cfg(not(target_arch = "wasm32"))]
     if followed {
         *host.session.borrow_mut() = session.clone();
     }
@@ -637,26 +774,28 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         host.listing = None;
         if host.listed {
             host.list_failed = !matches!(listed, Some(Ok(_)));
-            if matches!(&listed, Some(Err(error)) if transient_read_failure(error)) {
+            if matches!(&listed, Some(Err(error)) if transient_inventory_error(error)) {
                 host.list_retry_at = Some(now + RETRY_DELAY_SECS);
             }
             if let Some(Ok(packages)) = listed {
                 host.list_retry_at = None;
-                host.failed_loads.clear();
-                host.panels.retain(|id, running| {
-                    packages.iter().any(|package| {
-                        package.enabled && &package.id == id && package.digest == running.digest
-                    })
-                });
-                host.packages = packages;
-                if host.active.as_ref().is_some_and(|id| {
-                    !host
-                        .packages
-                        .iter()
-                        .any(|package| package.enabled && &package.id == id)
-                }) {
-                    host.active = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    host.failed_loads.clear();
+                    host.panels.retain(|id, running| {
+                        packages.iter().any(|package| {
+                            package.enabled && &package.id == id && package.digest == running.digest
+                        })
+                    });
+                    if host.active.as_ref().is_some_and(|id| {
+                        !packages
+                            .iter()
+                            .any(|package| package.enabled && &package.id == id)
+                    }) {
+                        host.active = None;
+                    }
                 }
+                host.packages = packages;
             }
             changed = true;
         }
@@ -674,19 +813,41 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         .as_ref()
         .and_then(|(_, receive)| settled(receive))
     {
-        let done = done == Some(true);
+        let done = done.unwrap_or(Err("panelExtensions.error"));
         let after = host.changing.take().map(|(after, _)| after);
-        host.failed = !done;
+        host.error = done.err();
         match after {
-            Some(After::CloseReview) if done => {
+            Some(After::CloseReview) if done == Err("panelExtensions.zip.conflict") => {
+                host.close_review();
+            }
+            Some(After::CloseReview) if done.is_ok() => {
                 host.close_review();
                 host.query = rune::edit::TextEdit::default();
             }
-            Some(After::CloseRemoval) if done => host.removal = None,
+            Some(After::CloseRemoval) if done.is_ok() => host.removal = None,
             _ => {}
         }
+        host.revalidate();
         host.list(&wake);
         changed = true;
+    }
+    if let Some((stale, result)) = host
+        .solid_read
+        .as_ref()
+        .and_then(|(stale, rx)| Some((*stale, settled(rx)?)))
+    {
+        host.solid_read = None;
+        if !stale {
+            host.solid = Some(result.unwrap_or(Err(())));
+        }
+        changed = true;
+    }
+    if customizing && host.section_open && ready_to_list {
+        if host.solid.is_none() && host.solid_read.is_none() && host.can_review() {
+            host.read_solid(&wake);
+            changed = true;
+        }
+        changed |= import::settle(host);
     }
     if ready_to_list && host.backend.is_some() && host.listing.is_none() && host.changing.is_none()
     {
@@ -696,6 +857,24 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             tx.wake_at(due);
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        changed |= poll_panels(s, session, followed, now, tx);
+    }
+    changed
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_panels(
+    s: &mut State,
+    session: Option<String>,
+    followed: bool,
+    now: f64,
+    tx: &mut Tx,
+) -> bool {
+    let host = &mut *s.panel_scripts;
+    let wake = s.wake.clone();
+    let mut changed = false;
     let wanted: Vec<Package> = host
         .packages
         .iter()
@@ -753,7 +932,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 host.failed_loads.insert(id, digest);
                 // A source refusal can race an enable/disable, even at the same digest.
                 let due = *host.list_retry_at.get_or_insert(now + RETRY_DELAY_SECS);
-                if ready_to_list {
+                if host.list_demanded {
                     tx.wake_at(due);
                 }
                 changed = true;
@@ -793,6 +972,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 /// The active panel, when a script covers the right panel's own tabs.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn view(s: &State) -> Option<El> {
     let running = s.panel_scripts.active_panel()?;
     Some(
@@ -803,11 +983,12 @@ pub(crate) fn view(s: &State) -> Option<El> {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use crate::files::test_http::{Http, Request as HttpRequest, wait};
     use codenomad_client::transport::{Event, WorkspaceEvent};
+    use serde_json::{Value, json};
 
     fn frame(s: &mut State) {
         let mut tx = Tx::default();
@@ -838,22 +1019,230 @@ mod tests {
         frame(s);
     }
 
+    fn ready(http: &Http) -> State {
+        let mut s = crate::init();
+        s.workspace = Some(crate::workspace::Ui::new());
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
+        };
+        s.conversation_stream_connected = true;
+        s.panel_scripts.attach(Some(&http.backend));
+        if !s.shell.visible(1) {
+            crate::shell::toggle_panel(&mut s, 1, &mut Tx::default());
+        }
+        s
+    }
+
+    fn package_row() -> Value {
+        json!({
+            "manifest": {
+                "id":"test.design", "name":"Design", "version":"1.0.0", "author":"Example",
+                "license":"MIT", "repository":"https://github.com/example/design",
+                "apiVersion":1, "permissions":["session.context","panel.preferences"],
+            },
+            "digest":"reviewed",
+        })
+    }
+
+    async fn until(s: &mut State, ready: impl Fn(&Host) -> bool) {
+        wait(async {
+            while !ready(&s.panel_scripts) {
+                frame(s);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+    }
+
+    #[test]
+    fn a_project_without_a_conversation_can_import_and_scope_changes_cancel_its_picker() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = ready(&http);
+            s.conversation_stream_connected = false;
+            s.panel_scripts.attach(None);
+            let mut launcher = crate::launcher::Launcher::fixture();
+            let mut connection = http.backend.clone();
+            connection.workspace.clear();
+            connection.session.clear();
+            launcher.connection = Some(connection);
+            launcher.authentication_required = false;
+            launcher.project = Some(codenomad_client::catalog::Project {
+                id: http.backend.workspace.clone(),
+                path: "/project".into(),
+                temporary: false,
+            });
+            s.screen = crate::Screen::Launcher(Box::new(launcher));
+            poll(&mut s, 1.0, &mut Tx::default());
+            settle_listing(&mut s, &http).await;
+            assert!(s.panel_scripts.can_review());
+            assert!(
+                s.panel_scripts
+                    .backend
+                    .as_ref()
+                    .is_some_and(|backend| backend.session.is_empty())
+            );
+            s.status_services.customize.popover_open = true;
+            s.panel_scripts.section_open = true;
+            choose_zip(&mut s, &mut Tx::default());
+            assert!(s.panel_scripts.busy());
+            s.renew_scope();
+            assert!(s.panel_scripts.can_review());
+        });
+    }
+
+    #[test]
+    fn zip_import_requires_a_current_review_and_explicit_trust() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = ready(&http);
+            frame(&mut s);
+            let mut installed = package_row();
+            installed["manifest"]["name"] = json!("Installed Design");
+            installed["digest"] = json!("observed");
+            reply_to_listing(&mut s, http.accept().await, 200, json!([installed])).await;
+            s.status_services.customize.popover_open = true;
+            s.panel_scripts.section_open = true;
+            s.panel_scripts.solid = Some(Ok(Vec::new()));
+            let selected =
+                || rune::file_dialog::FileHandle::from_bytes("panel.zip", b"ZIP".to_vec());
+            let oversized = rune::file_dialog::FileHandle::from_bytes(
+                "oversized.zip",
+                vec![0; codenomad_client::panel_scripts::ZIP_BYTES + 1],
+            );
+            import::inspect(&mut s.panel_scripts, oversized, &s.wake);
+            until(&mut s, |host| !host.busy()).await;
+            assert_eq!(
+                s.panel_scripts.error(),
+                Some("panelExtensions.zip.tooLarge")
+            );
+            http.quiet().await;
+            import::inspect(&mut s.panel_scripts, selected(), &s.wake);
+            let request = http.accept().await;
+            assert!(
+                request
+                    .header
+                    .starts_with("POST /api/panel-scripts/inspect ")
+            );
+            assert_eq!(request.body, json!({"archiveBase64":"WklQ"}));
+            request
+                .reply(400, json!({"error":"panel-extension-manifest"}))
+                .await;
+            until(&mut s, |host| !host.busy()).await;
+            assert_eq!(
+                s.panel_scripts.error(),
+                Some("panelExtensions.zip.manifest")
+            );
+            s.panel_scripts.install(&s.wake);
+            http.quiet().await;
+
+            import::inspect(&mut s.panel_scripts, selected(), &s.wake);
+            let stale = http.accept().await;
+            s.panel_scripts.forget_pending();
+            stale.reply(200, package_row()).await;
+            frame(&mut s);
+            assert!(s.panel_scripts.reviewed.is_none());
+
+            import::inspect(&mut s.panel_scripts, selected(), &s.wake);
+            http.accept().await.reply(200, package_row()).await;
+            until(&mut s, |host| host.reviewed.is_some()).await;
+            assert_eq!(
+                s.panel_scripts.replaces.as_ref().unwrap().name,
+                "Installed Design"
+            );
+            assert_eq!(
+                s.panel_scripts.reviewed.as_ref().unwrap().permissions,
+                ["session.context", "panel.preferences"]
+            );
+            s.panel_scripts.install(&s.wake);
+            http.quiet().await;
+            s.panel_scripts.trusted = true;
+            s.panel_scripts.install(&s.wake);
+            let request = http.accept().await;
+            assert!(request.header.starts_with("POST /api/panel-scripts "));
+            assert_eq!(
+                request.body,
+                json!({
+                    "archiveBase64":"WklQ", "digest":"reviewed", "installed":"observed", "acknowledged":true,
+                })
+            );
+            request.reply(200, json!({"installed":true})).await;
+            until(&mut s, |host| host.reviewed.is_none()).await;
+            reply_to_listing(&mut s, http.accept().await, 200, json!([package_row()])).await;
+            assert!(!s.panel_scripts.installed()[0].enabled);
+        });
+    }
+
+    #[test]
+    fn solid_continuity_only_reviews_the_available_counterpart() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = ready(&http);
+            frame(&mut s);
+            settle_listing(&mut s, &http).await;
+            s.status_services.customize.popover_open = true;
+            s.panel_scripts.open_section(&s.wake);
+            let catalog = http.accept().await;
+            assert!(
+                catalog
+                    .header
+                    .starts_with("GET /api/panel-scripts/catalog ")
+            );
+            catalog.reply(200, json!([package_row()])).await;
+            frame(&mut s);
+            let solid = http.accept().await;
+            assert!(solid.header.starts_with("GET /api/panel-scripts/solid "));
+            solid.reply(200, json!([
+                {"id":"test.design","name":"Design","version":"2.0.0","repository":"https://github.com/example/design","digest":"legacy"},
+                {"id":"test.other","name":"Other","version":"2.0.0","repository":"https://github.com/example/other","digest":"other"},
+            ])).await;
+            until(&mut s, |host| !host.reading()).await;
+            let rows = s.panel_scripts.solid_extensions().to_vec();
+            let offered = s.panel_scripts.offered()[0].clone();
+            s.panel_scripts
+                .review_solid(rows[1].clone(), offered.clone());
+            assert!(s.panel_scripts.reviewed.is_none());
+            s.panel_scripts.review_solid(rows[0].clone(), offered);
+            assert_eq!(s.panel_scripts.reviewed.as_ref().unwrap().id, "test.design");
+            s.panel_scripts.install(&s.wake);
+            http.quiet().await;
+            s.panel_scripts.trusted = true;
+            s.panel_scripts.install(&s.wake);
+            let install = http.accept().await;
+            assert!(
+                install
+                    .header
+                    .starts_with("POST /api/panel-scripts/catalog/install ")
+            );
+            assert_eq!(install.body["solidDigest"], "legacy");
+            assert_eq!(install.body["manifest"], package_row()["manifest"]);
+            assert_eq!(install.body["digest"], "reviewed");
+            assert_eq!(install.body["acknowledged"], true);
+            assert!(install.body["installed"].is_null());
+            install.reply(200, json!({"installed":true})).await;
+            until(&mut s, |host| host.reviewed.is_none()).await;
+            reply_to_listing(&mut s, http.accept().await, 200, json!([package_row()])).await;
+            let refreshed = http.accept().await;
+            assert!(
+                refreshed
+                    .header
+                    .starts_with("GET /api/panel-scripts/solid ")
+            );
+            refreshed.reply(200, json!([{
+                "id":"test.other","name":"Other","version":"2.0.0","repository":"https://github.com/example/other","digest":"other",
+            }])).await;
+            until(&mut s, |host| !host.reading()).await;
+            assert_eq!(s.panel_scripts.solid_extensions()[0].id, "test.other");
+        });
+    }
+
     #[test]
     fn quiet_panel_lists_only_on_demand_and_invalidations() {
         platform::block_on(async {
             let http = Http::new().await;
-            let mut s = crate::init();
-            s.workspace = Some(crate::workspace::Ui::new());
-            s.screen = crate::Screen::Chat {
-                launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
-            };
+            let mut s = ready(&http);
             let (events, incoming) = bounded(1);
             s.incoming = Some(incoming);
-            s.conversation_stream_connected = true;
-            s.panel_scripts.attach(Some(&http.backend));
-            if !s.shell.visible(1) {
-                crate::shell::toggle_panel(&mut s, 1, &mut Tx::default());
-            }
             assert!(s.shell.visible(1));
             frame(&mut s);
             let unavailable = http.accept().await;
@@ -872,7 +1261,7 @@ mod tests {
                 .expect("503 schedules recovery");
             poll(&mut s, retry, &mut Tx::default());
             settle_listing(&mut s, &http).await;
-            assert!(!s.panel_scripts.failed());
+            assert!(s.panel_scripts.error().is_none());
             for _ in 0..8 {
                 frame(&mut s);
             }
@@ -895,7 +1284,11 @@ mod tests {
             let (saved, pending) = bounded(1);
             s.panel_scripts
                 .change(&s.wake, After::Nothing, move |_| async move {
-                    pending.recv().await == Ok(true)
+                    pending
+                        .recv()
+                        .await
+                        .map_err(|_| "panelExtensions.error")
+                        .map(|_: bool| ())
                 });
             events
                 .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))

@@ -391,10 +391,7 @@ pub(super) fn popover_view(
 
     #[cfg(not(target_arch = "wasm32"))]
     extension_tabs(s, &mut rows);
-    #[cfg(not(target_arch = "wasm32"))]
     let extensions = extension_section(s);
-    #[cfg(target_arch = "wasm32")]
-    let extensions: Vec<El> = Vec::new();
 
     let scope_reset = s.input_scope.clone();
     let scope_dismiss = s.input_scope.clone();
@@ -412,6 +409,7 @@ pub(super) fn popover_view(
         move |s: &mut State, tx| {
             if s.current_scope(&scope_dismiss) {
                 s.status_services.customize.popover_open = false;
+                s.panel_scripts.forget_pending();
                 tx.return_focus("right-panel-customize-toggle", false);
             }
         },
@@ -420,14 +418,13 @@ pub(super) fn popover_view(
 }
 
 /// A handler of the Extensions section: it acts only while its window scope is current.
-#[cfg(not(target_arch = "wasm32"))]
 fn scoped(
     s: &State,
     act: impl Fn(&mut State, &codenomad_client::Wake) + 'static,
 ) -> Rc<dyn Fn(&mut State, &mut Tx)> {
     let scope = s.input_scope.clone();
     Rc::new(move |s, tx| {
-        if s.current_scope(&scope) {
+        if s.current_scope(&scope) && s.status_services.customize.popover_open {
             let wake = s.wake.clone();
             act(s, &wake);
             tx.instant();
@@ -454,7 +451,7 @@ fn extension_tabs(s: &State, rows: &mut Vec<El>) {
             &name,
             enabled,
             false,
-            host.busy(),
+            !host.can_review(),
             false,
             move |s: &mut State, tx| toggle(s, tx),
             None,
@@ -464,7 +461,6 @@ fn extension_tabs(s: &State, rows: &mut Vec<El>) {
 
 /// The Extensions section under Reset: the search field, then the installed panel scripts and
 /// the catalogue's other ones, or the review of the package about to be installed.
-#[cfg(not(target_arch = "wasm32"))]
 fn extension_section(s: &State) -> Vec<El> {
     use crate::panel_scripts::Catalogue;
     let host = &s.panel_scripts;
@@ -478,25 +474,30 @@ fn extension_section(s: &State) -> Vec<El> {
         ),
     ];
     // Shown with the section closed too: a tab's checkbox above may be what failed.
-    if host.failed() {
+    if let Some(error) = host.error() {
         out.push(status_panel::extension_note(
             "panel-extension-error",
-            t("panelExtensions.error"),
+            t(error),
             true,
         ));
     }
     if !host.section_open {
         return out;
     }
-    let busy = host.busy();
+    let busy = !host.can_review();
     if let Some(package) = &host.reviewed {
-        let permissions: Vec<String> = codenomad_panel_script::Permission::ALL
+        let permissions: Vec<String> = package
+            .permissions
             .iter()
-            .map(|permission| permission.name())
             // Every package reads the session context: the heading says so, no line repeats it.
-            .filter(|name| *name != codenomad_panel_script::Permission::SessionContext.name())
-            .filter(|name| package.permissions.iter().any(|held| held == name))
-            .map(|name| t(&format!("panelExtensions.api4.{name}")).to_owned())
+            .filter(|name| *name != "session.context")
+            .filter_map(|name| {
+                rune_theme_codenomad::catalogue::message(
+                    crate::strings::locale(),
+                    &format!("panelExtensions.api4.{name}"),
+                )
+                .map(str::to_owned)
+            })
             .collect();
         let trust = scoped(s, |s, _| s.panel_scripts.trusted = !s.panel_scripts.trusted);
         let install = scoped(s, |s, wake| s.panel_scripts.install(wake));
@@ -504,8 +505,15 @@ fn extension_section(s: &State) -> Vec<El> {
         let details = scoped(s, |s, _| {
             s.panel_scripts.details_open = !s.panel_scripts.details_open
         });
+        let replacement = host.replaces.as_ref().map(|old| {
+            rune_theme_codenomad::catalogue::format(
+                crate::strings::locale(),
+                "panelExtensions.review.replaces",
+                &[("name", &old.name), ("version", &old.version)],
+            )
+        });
         out.push(status_panel::extension_review(
-            &format!("{} {}", package.name, package.version),
+            &format!("{} {} · {}", package.name, package.version, package.id),
             &format!(
                 "{} · {} · API {}",
                 package.author, package.license, package.api_version
@@ -513,6 +521,7 @@ fn extension_section(s: &State) -> Vec<El> {
             host.details_open
                 .then_some((package.repository.as_str(), package.digest.as_str())),
             move |s: &mut State, tx| details(s, tx),
+            replacement.as_deref(),
             t("panelExtensions.api4.permissions"),
             &permissions,
             t("panelExtensions.warning"),
@@ -528,6 +537,13 @@ fn extension_section(s: &State) -> Vec<El> {
         return out;
     }
     let refresh = scoped(s, |s, wake| s.panel_scripts.refresh(wake));
+    let scope = s.input_scope.clone();
+    let choose = Rc::new(move |s: &mut State, tx: &mut Tx| {
+        if s.current_scope(&scope) {
+            crate::panel_scripts::choose_zip(s, tx);
+            tx.instant();
+        }
+    });
     let label = t("panelExtensions.catalog.search");
     let search =
         rune_theme_codenomad::git_panel::filter_input(&host.query, label, |s: &mut State| {
@@ -537,9 +553,9 @@ fn extension_section(s: &State) -> Vec<El> {
     out.push(status_panel::extension_toolbar(
         search,
         t("instanceShell.rightPanel.actions.refresh"),
-        host.reading() || busy,
+        host.reading() || host.busy(),
         move |s: &mut State, tx| refresh(s, tx),
-        None,
+        Some((t("panelExtensions.install"), busy, choose)),
     ));
     if matches!(host.catalogue, Catalogue::Failed) {
         out.push(status_panel::extension_note(
@@ -548,16 +564,23 @@ fn extension_section(s: &State) -> Vec<El> {
             true,
         ));
     }
+    if host.solid_failed() {
+        out.push(status_panel::extension_note(
+            "panel-extension-solid-error",
+            t("panelExtensions.solid.error"),
+            true,
+        ));
+    }
     let installed = host.installed();
     let offered = host.offered();
+    let solid = host.solid_extensions();
     let wanted = host.query.text.trim().to_lowercase();
     let listed: Vec<_> = installed
         .iter()
-        .chain(
-            offered
-                .iter()
-                .filter(|package| !installed.iter().any(|row| row.id == package.id)),
-        )
+        .chain(offered.iter().filter(|package| {
+            !installed.iter().any(|row| row.id == package.id)
+                && !solid.iter().any(|row| row.equivalent(package))
+        }))
         .filter(|package| {
             let entry = offered.iter().find(|entry| entry.id == package.id);
             format!(
@@ -570,7 +593,19 @@ fn extension_section(s: &State) -> Vec<El> {
             .contains(&wanted)
         })
         .collect();
-    if listed.is_empty() && !host.reading() {
+    let legacy: Vec<_> = solid
+        .iter()
+        .filter(|row| !installed.iter().any(|package| row.id == package.id))
+        .filter_map(|row| {
+            let equivalent = offered.iter().find(|entry| row.equivalent(entry));
+            let description = equivalent.map_or("", |entry| entry.description.as_str());
+            format!("{} {} {description}", row.name, row.id)
+                .to_lowercase()
+                .contains(&wanted)
+                .then_some((row, equivalent))
+        })
+        .collect();
+    if listed.is_empty() && legacy.is_empty() && !host.reading() {
         out.push(status_panel::extension_note(
             "panel-extension-empty",
             t("panelExtensions.catalog.empty"),
@@ -621,6 +656,31 @@ fn extension_section(s: &State) -> Vec<El> {
             install.map(|press| (install_label, busy || host.reading(), press)),
             remove.map(|press| (t("panelExtensions.remove"), busy, press)),
             below,
+        ));
+    }
+    for (row, equivalent) in legacy {
+        let install = equivalent.cloned().map(|package| {
+            let solid = row.clone();
+            scoped(s, move |s, _| {
+                s.panel_scripts.review_solid(solid.clone(), package.clone())
+            })
+        });
+        let status =
+            (equivalent.is_none() && matches!(host.catalogue, Catalogue::Listed(_))).then(|| {
+                status_panel::extension_note(
+                    &format!("panel-extension-solid-unavailable-{}", row.id),
+                    t("panelExtensions.solid.noEquivalent"),
+                    false,
+                )
+            });
+        out.push(status_panel::extension_row(
+            &format!("solid-{}", row.id),
+            &row.name,
+            &format!("{} · {}", row.version, t("panelExtensions.solid.label")),
+            &format!("{}\n{}\n{}", row.id, row.repository, row.digest),
+            install.map(|press| (t("panelExtensions.solid.install"), busy, press)),
+            None,
+            status,
         ));
     }
     out

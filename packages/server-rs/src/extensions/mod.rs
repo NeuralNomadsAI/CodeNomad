@@ -5,6 +5,7 @@ pub mod lifecycle;
 pub mod provision;
 pub mod readiness;
 pub mod scripts;
+mod solid;
 
 use crate::{App, Shared, auth::Principal, storage, unavailable};
 

@@ -83,6 +83,7 @@ pub fn action_tx(
 impl State {
     pub fn renew_scope(&mut self) {
         self.input_scope = Rc::new(());
+        self.panel_scripts.forget_pending();
         self.titlebar_menu.dismiss();
         self.composer.menu = Default::default();
         self.composer.agent_picker = None;
