@@ -31,7 +31,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     };
     ui.clock = now;
     let loading = ui.persistence.loading;
-    let mut changed = false;
+    let mut changed = s.command_receipts.poll_closed_shells();
     if let Some((saved, restored_widths, drafts)) = ui.persistence.poll_load() {
         ui.persistence.file_draft_read_error = match drafts {
             Ok(Some(bytes)) => !s.documents.hydrate_file_drafts(&bytes),

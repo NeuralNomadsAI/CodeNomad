@@ -592,6 +592,48 @@ fn hidden_tab_drains_events_without_changing_active_conversation() {
     assert!(scratch.phase == Phase::Ready);
     assert!(scratch.incoming.as_ref().unwrap().try_recv().is_err());
 }
+
+#[test]
+fn ba106_authoritative_shell_row_unlocks_the_cached_tab_before_http_settlement() {
+    use crate::transport::{Command, Event, PromptOutcome};
+    let mut s = draft_state();
+    bound(&mut s, &backend("ses_shell"));
+    s.show_chat();
+    let (sender, commands) = bounded(1);
+    let (out, incoming) = bounded(2);
+    s.commands = Some(sender);
+    s.incoming = Some(incoming);
+    s.phase = Phase::Ready;
+    s.composer.shell_mode = true;
+    s.draft = TextEdit::new("x".repeat(33 * 1024));
+    let mut rt = runtime(s);
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    let Command::Shell { attempt, .. } = commands.try_recv().unwrap() else {
+        panic!("expected shell");
+    };
+    rt.update(new_tab);
+    assert!(tabs::close_blocked(&rt.state, 0));
+    out.try_send(Event::ShellObserved {
+        id: attempt.clone(),
+    })
+    .unwrap();
+    rt.update(|s, tx| {
+        crate::workspace::poll(s, 0.0, tx);
+        assert!(!tabs::close_blocked(s, 0));
+        close(s, "tab-0", tx);
+    });
+    assert_eq!(rt.state.workspace.as_ref().unwrap().entries.len(), 1);
+    assert!(rt.state.command_receipts.has_for_session("ses_shell"));
+    out.try_send(Event::PromptAcknowledged {
+        attempted: attempt,
+        outcome: PromptOutcome::Unconfirmed,
+    })
+    .unwrap();
+    rt.update(|s, tx| {
+        crate::workspace::poll(s, 0.1, tx);
+    });
+    assert!(!rt.state.command_receipts.has_for_session("ses_shell"));
+}
 #[test]
 fn polling_preserves_the_active_editor_scope_and_tab_switch_expires_it() {
     let mut s = init();
@@ -620,6 +662,36 @@ fn polling_preserves_the_active_editor_scope_and_tab_switch_expires_it() {
         .text
         .push_str("late");
     assert_eq!(rt.state.draft.text, active);
+}
+
+#[test]
+fn ba106_late_shell_confirmation_preserves_an_independent_oversized_edit_after_rebind() {
+    use crate::transport::{Command, PromptOutcome};
+    let mut s = draft_state();
+    let original = backend("ses_shell");
+    bound(&mut s, &original);
+    s.show_chat();
+    let (sender, commands) = bounded(1);
+    s.commands = Some(sender);
+    s.phase = Phase::Ready;
+    s.composer.shell_mode = true;
+    s.draft = TextEdit::new("an earlier shell command");
+    let mut rt = runtime(s);
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    let Command::Shell { attempt, .. } = commands.try_recv().unwrap() else {
+        panic!("expected shell");
+    };
+    let independent = "retained text ".repeat(3_000);
+    rt.update(|s, tx| {
+        crate::composer::settle_pending(s, PromptOutcome::Unconfirmed);
+        s.draft = TextEdit::new(&independent);
+        draft_changed(s, tx);
+        s.draft = TextEdit::new(bound(s, &backend("ses_other")));
+        s.draft = TextEdit::new(bound(s, &original));
+        crate::composer::observe_shell(s, &attempt);
+    });
+    assert_eq!(rt.state.draft.text, independent);
+    assert!(tabs::close_blocked(&rt.state, 0));
 }
 
 #[test]

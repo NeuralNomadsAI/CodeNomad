@@ -13,6 +13,7 @@ pub(super) fn poll_cached(
     let mut projection_sync: Vec<(super::ProjectScope, String)> = Vec::new();
     let mut deleted_by_tab: Vec<(usize, String)> = Vec::new();
     let mut unconfirmed_updates = Vec::new();
+    let mut command_updates = Vec::new();
     for index in 0..ui.entries.len() {
         let other_healthy_stream = active_has_healthy_stream
             || ui.entries.iter().enumerate().any(|(other_index, other)| {
@@ -91,13 +92,14 @@ pub(super) fn poll_cached(
                     next_unconfirmed,
                 ));
             }
-            if awaiting_prompt && !s.composer.pending()
-                || unconfirmed_cleared
-                || prev_command
-                    .as_ref()
-                    .map(|(id, accepted)| (id.as_str(), *accepted))
-                    != s.composer.settled_command()
-            {
+            let command_changed = prev_command
+                .as_ref()
+                .map(|(id, accepted)| (id.as_str(), *accepted))
+                != s.composer.settled_command();
+            if command_changed && let Some((id, accepted)) = s.composer.settled_command() {
+                command_updates.push((id.to_owned(), accepted));
+            }
+            if awaiting_prompt && !s.composer.pending() || unconfirmed_cleared || command_changed {
                 capture_here(item, s);
             }
             if let Some(now) = now {
@@ -112,6 +114,12 @@ pub(super) fn poll_cached(
         }
     }
     active.apply(s);
+    for (id, accepted) in command_updates {
+        if accepted {
+            crate::composer::confirm_shell(s, &id);
+        }
+        drafts::finish_saved_command_for(s.temporary.stashed_for_snapshot_mut(), ui, &id, accepted);
+    }
     for (scope, id) in projection_sync {
         drafts::sync_pending_closed_projections(ui, &scope, &id);
     }

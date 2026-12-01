@@ -158,6 +158,8 @@ pub(crate) fn standalone_directory(backend_base: &str) -> Option<std::path::Path
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::Store;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::draft_payloads;
 
 #[cfg(target_arch = "wasm32")]
 mod web;

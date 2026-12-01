@@ -88,9 +88,10 @@ impl Cache {
     }
 
     pub(super) fn clear_confirmed_command_draft(&mut self, attempt_id: &str) -> bool {
-        self.composer.mark_shell_received(attempt_id);
+        let settled = self.composer.mark_shell_received(attempt_id);
         self.composer
             .clear_confirmed_command_draft(&mut self.draft, attempt_id)
+            || settled
     }
 
     pub(super) fn reject_restored_command(&mut self, id: &str) {
@@ -483,11 +484,29 @@ impl Cache {
         self.transcript_display.evict_rendered();
     }
     pub fn navigation_blocked(&self) -> bool {
+        self.navigation_blocked_by(self.composer.blocks_navigation())
+    }
+
+    pub(super) fn tab_close_blocked(&self) -> bool {
+        self.navigation_blocked_by(self.composer.blocks_tab_close())
+    }
+
+    pub(super) fn retain_confirmed_shell_on_close(
+        &mut self,
+        receipts: &mut crate::composer::command_receipts::CommandReceipts,
+    ) {
+        if let Some(id) = self.composer.received_shell_id() {
+            // The closing transport drains its admitted POSTs before shutting down.
+            receipts.retain_closed_shell(id, self.incoming.take());
+        }
+    }
+
+    fn navigation_blocked_by(&self, composer: bool) -> bool {
         #[cfg(target_arch = "wasm32")]
         if self.phase == Phase::RestoreFailed {
             return false;
         }
-        self.composer.blocks_navigation()
+        composer
             || self
                 .agent
                 .as_ref()

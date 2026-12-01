@@ -38,7 +38,6 @@ pub struct Owner {
     pub(crate) announce_unconfirmed: bool,
     optimistic_ids: Vec<String>,
     unconfirmed: Option<UnconfirmedPrompt>,
-    restored_shell: Option<RestoredShell>,
     restored_command: Option<(UnconfirmedPrompt, bool)>,
     pub restored: bool,
     pub attachments_missing: bool,
@@ -75,7 +74,6 @@ impl Default for Owner {
             announce_unconfirmed: false,
             optimistic_ids: Vec::new(),
             unconfirmed: None,
-            restored_shell: None,
             restored_command: None,
             restored: false,
             attachments_missing: false,
@@ -170,13 +168,6 @@ impl Owner {
         {
             self.shell_mode = true;
         }
-        if self
-            .restored_shell
-            .as_ref()
-            .is_some_and(|restore| restore.id == id)
-        {
-            self.restored_shell = None;
-        }
         self.announce_unconfirmed = false;
         self.send_error = true;
         self.announce_send_error = true;
@@ -188,6 +179,9 @@ impl Owner {
         let restore = UnconfirmedPrompt::with_restored_draft(id, edit, self.draft.clone());
         self.restored_command = Some((restore, shell));
     }
+    pub(crate) fn restore_command_state(&mut self, state: (UnconfirmedPrompt, bool)) {
+        self.restored_command = Some(state);
+    }
     pub(crate) fn mark_prompt_received(&mut self, id: &str) {
         if let Some(send) = &mut self.sending
             && send.command.is_none()
@@ -196,16 +190,13 @@ impl Owner {
             send.received = true;
         }
     }
-    pub(crate) fn mark_shell_received(&mut self, id: &str) {
-        if let Some(send) = &mut self.sending
-            && send.id == id
-            && send
-                .command
-                .as_ref()
-                .is_some_and(|command| matches!(command.kind, CommandKind::Shell { .. }))
+    pub(crate) fn mark_shell_received(&mut self, id: &str) -> bool {
+        if self.outgoing_attempt() == Some((id, "shell"))
+            && let Some(send) = &mut self.sending
         {
-            send.received = true;
+            return !std::mem::replace(&mut send.received, true);
         }
+        false
     }
     pub(crate) fn clear_confirmed_command_draft(&mut self, edit: &mut TextEdit, id: &str) -> bool {
         if !self
@@ -228,8 +219,9 @@ impl Owner {
             self.draft
                 .attachments
                 .retain(|part| !matches!(part, Attachment::Pasted { .. }));
+            self.draft.literal_spans.clear();
+            self.draft_was_empty.set(true);
             self.shell_mode = false;
-            self.restored_shell = None;
             self.announce_unconfirmed = false;
             return true;
         }
@@ -237,6 +229,20 @@ impl Owner {
     }
     pub fn blocks_navigation(&self) -> bool {
         self.sending.is_some()
+    }
+    pub(crate) fn blocks_tab_close(&self) -> bool {
+        self.sending.is_some() && self.received_shell_id().is_none()
+    }
+    pub(crate) fn received_shell_id(&self) -> Option<&str> {
+        let (id, "shell") = self.outgoing_attempt()? else {
+            return None;
+        };
+        self.sending.as_ref()?.received.then_some(id)
+    }
+    pub(crate) fn retire_received_shell(&mut self) {
+        if self.received_shell_id().is_some() {
+            self.sending = None;
+        }
     }
     pub(crate) fn editing_locked(&self) -> bool {
         self.sending.as_ref().is_some_and(|send| !send.recallable)
@@ -400,9 +406,6 @@ impl Owner {
             if let Some((restored, _)) = &mut self.restored_command {
                 restored.mark_edited();
             }
-            if let Some(restored) = &mut self.restored_shell {
-                restored.edited = true;
-            }
         }
     }
     #[cfg(test)]
@@ -418,6 +421,7 @@ pub(crate) struct UnconfirmedPrompt {
     attachments_len: usize,
     attachments_hash: u64,
     saved_parts_fingerprint: Option<(usize, u64)>,
+    missing_device_fingerprint: Option<(usize, u64)>,
     had_device_attachments: bool,
     edited: bool,
 }
@@ -426,9 +430,8 @@ impl UnconfirmedPrompt {
         let (text_len, text_hash) = hash_text(&send.edit.text);
         let (attachments_len, attachments_hash) =
             hash_attachments(&send.edit, &send.draft.attachments);
-        let saved_parts_fingerprint =
-            super::draft_storage::SavedParts::capture(&send.draft, false, &send.edit)
-                .map(|parts| parts.fingerprint());
+        let saved_parts = super::draft_storage::SavedParts::capture(&send.draft, false, &send.edit);
+        let saved_parts_fingerprint = saved_parts.as_ref().map(|parts| parts.fingerprint());
         Self {
             id: send.id.clone(),
             text_len,
@@ -436,6 +439,7 @@ impl UnconfirmedPrompt {
             attachments_len,
             attachments_hash,
             saved_parts_fingerprint,
+            missing_device_fingerprint: saved_parts.map(|parts| parts.missing_device_fingerprint()),
             had_device_attachments: send.draft.inline_usage().0 > 0,
             edited: send.edited,
         }
@@ -448,6 +452,7 @@ impl UnconfirmedPrompt {
             attachments_len: 0,
             attachments_hash: 0,
             saved_parts_fingerprint: None,
+            missing_device_fingerprint: None,
             had_device_attachments: false,
             edited: true,
         }
@@ -478,6 +483,7 @@ impl UnconfirmedPrompt {
             attachments_len,
             attachments_hash,
             saved_parts_fingerprint: None,
+            missing_device_fingerprint: None,
             had_device_attachments: false,
             edited: false,
         }
@@ -500,14 +506,13 @@ impl UnconfirmedPrompt {
         {
             return true;
         }
-        // After closing and reopening a tab, inline device bytes are dropped while non-device
-        // references and literal spans are restored from SavedParts.
+        // A missing-device projection can still belong to the same submitted draft.
         self.had_device_attachments
             && draft.inline_usage().0 == 0
             && super::draft_storage::SavedParts::capture(draft, true, edit)
                 .map(|parts| parts.fingerprint())
-                == self.saved_parts_fingerprint
-            && (missing || self.saved_parts_fingerprint.is_some())
+                == self.missing_device_fingerprint
+            && (missing || self.missing_device_fingerprint.is_some())
     }
     pub(crate) fn matches_saved(
         &self,
@@ -600,13 +605,6 @@ fn hash_attachments(edit: &TextEdit, attachments: &[super::draft::Attachment]) -
     count.hash(&mut hasher);
     (count, hasher.finish())
 }
-struct RestoredShell {
-    id: String,
-    target: command_receipts::Target,
-    command: String,
-    edited: bool,
-}
-
 struct PendingSend {
     id: String,
     edit: TextEdit,
@@ -923,9 +921,6 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             .as_ref()
             .is_some_and(|pipe| pipe.try_send(command).is_ok())
         {
-            if s.composer.recall.is_none() {
-                s.composer.restored_shell = None;
-            }
             let recallable = super::recall::record_command_attempt(s, &id, command_text);
             s.composer.sending = Some(PendingSend {
                 id,
@@ -1131,11 +1126,21 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     }
     // A late exact receipt can settle its own hold even after the composer moved on.
     let command = s.command_receipts.has_attempt(attempted)
+        || s.composer.restored_shell_receipt_id() == Some(attempted)
         || s.composer
             .outgoing_attempt()
             .is_some_and(|(id, role)| id == attempted && role != "user");
-    if command && !matches!(outcome, PromptOutcome::Unconfirmed) {
-        let accepted = matches!(outcome, PromptOutcome::Confirmed(_));
+    let active_target = super::recall::command_target(s);
+    let target_matches = s
+        .command_receipts
+        .target_matches(attempted, active_target.as_ref());
+    let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
+    let observed = s
+        .command_receipts
+        .settle(attempted, &outcome, rows, target_matches)
+        || s.composer.received_shell_id() == Some(attempted);
+    if command && (observed || !matches!(outcome, PromptOutcome::Unconfirmed)) {
+        let accepted = observed || matches!(outcome, PromptOutcome::Confirmed(_));
         s.composer.settled_slash = Some((attempted.to_owned(), accepted));
         workspace::finish_saved_command(s, attempted, accepted);
         if accepted {
@@ -1145,14 +1150,6 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
             s.composer.reject_restored_command(&s.draft, attempted);
         }
     }
-    let active_target = super::recall::command_target(s);
-    let target_matches = s
-        .command_receipts
-        .target_matches(attempted, active_target.as_ref());
-    let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
-    let observed = s
-        .command_receipts
-        .settle(attempted, &outcome, rows, target_matches);
     if !s
         .composer
         .sending
@@ -1169,7 +1166,7 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         || (send.command.is_none()
             && (send.received
                 || s.composer.has_confirmed_prompt(
-                    rows,
+                    confirmed_rows(s.reader.as_ref(), &s.messages),
                     s.transcript_display.queue.items(),
                     attempted,
                 )))
@@ -1206,14 +1203,6 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
                 s.composer.draft = send.draft;
                 if !send.stashed {
                     s.composer.shell_mode = true;
-                }
-                if let CommandKind::Shell { command: cmd } = &command.kind {
-                    s.composer.restored_shell = Some(RestoredShell {
-                        id: send.id.clone(),
-                        target: command.target.clone(),
-                        command: cmd.clone(),
-                        edited: false,
-                    });
                 }
                 s.composer.restored = true;
             }
@@ -1341,30 +1330,55 @@ pub(crate) fn confirm_unconfirmed_id(s: &mut State, attempt_id: &str) -> bool {
     had_local || had_workspace
 }
 
-pub fn reconcile(s: &mut State) {
-    workspace::reconcile_saved_shells(s);
-    let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
-    if let Some((id, "shell")) = s.composer.outgoing_attempt()
-        && rows.iter().any(|row| row.role == "shell" && row.id == id)
-    {
-        let id = id.to_owned();
-        s.composer.mark_shell_received(&id);
+pub(crate) fn confirm_shell(s: &mut State, id: &str) {
+    super::recall::settle_recall(s, id);
+    s.command_receipts.confirm_shell(id);
+    let local_attempt = s.composer.mark_shell_received(id);
+    let restored = s.composer.restored_shell_receipt_id() == Some(id);
+    if local_attempt || restored {
+        s.composer.settled_slash = Some((id.to_owned(), true));
     }
-    let target = super::recall::command_target(s);
-    s.command_receipts.reconcile_shell(target.as_ref(), rows);
-    if target.as_ref().is_some_and(|active| {
-        s.composer.restored_shell.as_ref().is_some_and(|restored| {
-            restored.target == *active
-                && rows
-                    .iter()
-                    .any(|row| row.role == "shell" && row.id == restored.id)
-        })
-    }) && let Some(restored) = s.composer.restored_shell.take()
-        && !restored.edited
-        && super::recall::clear_fresh_shell(s, &restored.command)
-        && s.workspace.is_some()
-    {
+    workspace::finish_saved_command(s, id, true);
+    if s.composer.clear_confirmed_command_draft(&mut s.draft, id) || local_attempt {
         workspace::capture(s);
+    }
+}
+
+pub(crate) fn observe_shell(s: &mut State, id: &str) {
+    let target = super::recall::command_target(s);
+    if s.composer.outgoing_attempt() == Some((id, "shell"))
+        || s.composer.restored_shell_receipt_id() == Some(id)
+        || s.command_receipts.target_matches(id, target.as_ref())
+    {
+        confirm_shell(s, id);
+    } else {
+        workspace::reconcile_saved_shells(s, Some(id));
+    }
+}
+
+pub fn reconcile(s: &mut State) {
+    workspace::reconcile_saved_shells(s, None);
+    let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
+    let target = super::recall::command_target(s);
+    let ids: std::collections::BTreeSet<_> = s
+        .command_receipts
+        .confirmed_shells(target.as_ref(), rows)
+        .into_iter()
+        .chain(
+            s.composer
+                .outgoing_attempt()
+                .filter(|(id, role)| {
+                    *role == "shell" && s.composer.received_shell_id() != Some(*id)
+                })
+                .map(|(id, _)| id)
+                .into_iter()
+                .chain(s.composer.restored_shell_receipt_id())
+                .filter(|id| rows.iter().any(|row| row.role == "shell" && row.id == *id)),
+        )
+        .map(str::to_owned)
+        .collect();
+    for id in ids {
+        confirm_shell(s, &id);
     }
     let rows = confirmed_rows(s.reader.as_ref(), &s.messages);
     let pending = s
@@ -2033,7 +2047,7 @@ mod tests {
         rt.state.draft = TextEdit::new(restored_draft);
         assert_eq!(rt.state.composer.unconfirmed_id(), Some(id.as_str()));
         assert!(!can_send(&rt.state));
-        // Closing the tab and reopening the project preserves the unconfirmed lock without retaining bytes.
+        // Reopening retains the unconfirmed lock and the saved native draft attachments.
         let tab_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
         rt.update(|s, tx| workspace::close(s, &tab_key, tx));
         assert_ne!(
@@ -2053,8 +2067,11 @@ mod tests {
             rt.state
                 .composer
                 .add_unique_inline_usage(&mut reopened_seen, true),
-            (0, 0),
-            "closing a tab must drop retained inline attachment bytes from the lock"
+            if cfg!(target_arch = "wasm32") {
+                (0, 0)
+            } else {
+                (1, 4096)
+            },
         );
         assert!(
             !rt.state.composer.attachments_missing,
@@ -2343,7 +2360,10 @@ mod tests {
         let reopened_text = workspace::bound(&mut rt.state, &first);
         rt.state.draft = TextEdit::new(reopened_text);
         assert!(rt.state.draft.text.is_empty());
-        assert_eq!(rt.state.composer.draft.attachments.len(), 1);
+        assert_eq!(
+            rt.state.composer.draft.attachments.len(),
+            if cfg!(target_arch = "wasm32") { 1 } else { 2 }
+        );
         assert_eq!(rt.state.composer.unconfirmed_id(), Some(id.as_str()));
         crate::chat::reader::install_page(
             &mut rt.state,

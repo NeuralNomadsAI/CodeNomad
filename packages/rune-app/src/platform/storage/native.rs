@@ -1,7 +1,9 @@
+mod draft_blobs;
 mod file_drafts;
 
 use super::*;
 use crate::missions::task_seen::{PendingSeen, SeenWrite};
+pub(crate) use draft_blobs::payloads as draft_payloads;
 use file_drafts::FileDraftQueue;
 use std::{
     fs::{self, File, OpenOptions},
@@ -180,7 +182,8 @@ impl Files {
         }
         let destination = self.directory.join(name);
         plain(&destination, false)?;
-        let temporary = self.directory.join(format!(
+        let directory = destination.parent().ok_or("missing state directory")?;
+        let temporary = directory.join(format!(
             ".state-{}.tmp",
             codenomad_client::http::client_id()?
         ));
@@ -199,7 +202,7 @@ impl Files {
             publish(&temporary, &destination)
         })();
         match published {
-            Ok(true) => match sync_dir(&self.directory) {
+            Ok(true) => match sync_dir(directory) {
                 Ok(()) => Ok(SaveStage::Published),
                 Err(err) => Ok(SaveStage::PublishedDirSyncFailed(err.into())),
             },
@@ -390,6 +393,9 @@ impl Store {
                 Ok(false) => RestoreMode::Disabled,
                 Err(_) => RestoreMode::Unknown,
             };
+            if restore == RestoreMode::Disabled {
+                let _ = files.clear_blobs();
+            }
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>((files, restore))
         })
         .await??;
@@ -411,6 +417,15 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
             files.load()
+        })
+        .await?
+    }
+    pub async fn load_draft_snapshot(&self) -> Result<Option<crate::workspace::Snapshot>> {
+        let files = self.files.clone();
+        let state_lock = self.state_lock.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
+            files.load_snapshot()
         })
         .await?
     }
@@ -456,7 +471,8 @@ impl Store {
                 if let Ok(mut staged) = staged.lock() {
                     *staged = None;
                 }
-                let state_ok = files.remove_file("state.json").is_ok();
+                let state_ok =
+                    files.remove_file("state.json").is_ok() && files.clear_blobs().is_ok();
                 let outlines_ok = files.remove_file("outlines-v1.json").is_ok();
                 (state_ok, outlines_ok)
             }
@@ -668,6 +684,20 @@ impl Store {
         &self,
         bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+        self.start_save_inner(bytes, None)
+    }
+    pub fn start_save_draft_snapshot(
+        &self,
+        bytes: Vec<u8>,
+        payloads: draft_blobs::Payloads,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+        self.start_save_inner(bytes, Some(payloads))
+    }
+    fn start_save_inner(
+        &self,
+        bytes: Vec<u8>,
+        payloads: Option<draft_blobs::Payloads>,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
         // Capture generation and staged sequence synchronously at admission so a task polled
         // after Clear or a newer draft/state edit cannot overwrite newer state.
         let generation = self.gate.lock().ok().and_then(|g| g.admit());
@@ -701,7 +731,10 @@ impl Store {
                 {
                     return Ok(());
                 }
-                files.save(&bytes)
+                match payloads {
+                    Some(payloads) => files.save_snapshot(&bytes, &payloads),
+                    None => files.save(&bytes),
+                }
             })
             .await?
         }
@@ -733,12 +766,30 @@ impl Store {
         }
     }
     pub fn save_exit(&self, bytes: Vec<u8>) -> Result<()> {
+        self.save_exit_inner(bytes, None)
+    }
+    pub fn save_draft_snapshot_exit(
+        &self,
+        bytes: Vec<u8>,
+        payloads: draft_blobs::Payloads,
+    ) -> Result<()> {
+        self.save_exit_inner(bytes, Some(payloads))
+    }
+    fn save_exit_inner(
+        &self,
+        bytes: Vec<u8>,
+        payloads: Option<draft_blobs::Payloads>,
+    ) -> Result<()> {
         if self.gate.lock().ok().and_then(|g| g.admit()).is_none() {
             return Ok(());
         }
         self.stage(&bytes, &[]);
         crate::platform::block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), self.save(bytes)).await?
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.start_save_inner(bytes, payloads),
+            )
+            .await?
         })
     }
 }

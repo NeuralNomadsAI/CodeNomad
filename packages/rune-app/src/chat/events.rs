@@ -10,6 +10,7 @@ pub(crate) fn confirms_prompt(event: &Event, id: &str, role: &str) -> bool {
     use codenomad_client::inbox::InboxDelta;
     let matches_row = |row: &crate::Message| row.id == id && row.role == role;
     match event {
+        Event::ShellObserved { id: observed } => role == "shell" && observed == id,
         Event::Message(row) => matches_row(row),
         Event::History(rows) => rows.iter().any(|row| matches_row(row)),
         Event::Sync(page) | Event::ReaderSync { page, .. } => {
@@ -186,8 +187,9 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
     }
     let _ = chat::reader::settle_discarded_inbox(s);
     if shell_seen && let Some(id) = shell_id {
-        composer::acknowledge(s, &id, transport::PromptOutcome::Confirmed(id.clone()));
-    } else if let Some((attempted, outcome)) = receipt {
+        composer::observe_shell(s, &id);
+    }
+    if let Some((attempted, outcome)) = receipt {
         composer::acknowledge(s, &attempted, outcome);
     }
     session_deleted
@@ -1166,6 +1168,7 @@ fn drain_chat(
                     }
                 }
             }
+            Event::ShellObserved { id } => composer::observe_shell(s, &id),
             Event::Text(id, event) => {
                 let Some(row) = s.messages.iter().rposition(|m| m.id == id) else {
                     continue;

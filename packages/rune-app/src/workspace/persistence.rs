@@ -1,4 +1,6 @@
-use super::{Snapshot, decode, encode_for_save, panel_layout};
+#[cfg(target_arch = "wasm32")]
+use super::decode;
+use super::{Snapshot, encode_for_save, panel_layout};
 use crate::{
     files::document::store::Store as Documents,
     history::Result,
@@ -16,6 +18,17 @@ type Loaded = (
     [Option<u16>; 2],
     Result<Option<Vec<u8>>>,
 );
+
+async fn load_snapshot(store: &Store) -> Result<Option<Snapshot>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return store.load_draft_snapshot().await;
+    #[cfg(target_arch = "wasm32")]
+    store.load().await.and_then(|bytes| {
+        bytes
+            .map(|bytes| decode(&bytes).map_err(|_| "invalid saved workspace".into()))
+            .transpose()
+    })
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 const FILE_DRAFT_DEBOUNCE_SECS: f64 = 0.25;
@@ -137,13 +150,7 @@ impl Persistence {
                 let restore_enabled = store.restore_enabled().await.ok();
                 let (snapshot, drafts) = match restore_enabled {
                     Some(true) => {
-                        let snapshot = store.load().await.and_then(|bytes| {
-                            bytes
-                                .map(|bytes| {
-                                    decode(&bytes).map_err(|_| "invalid saved workspace".into())
-                                })
-                                .transpose()
-                        });
+                        let snapshot = load_snapshot(&store).await;
                         let drafts = store.load_file_drafts().await;
                         (snapshot, drafts)
                     }
@@ -326,6 +333,10 @@ impl Persistence {
         let (out, input) = bounded(1);
         self.saving = Some(input);
         let revision = snapshot.revision;
+        #[cfg(not(target_arch = "wasm32"))]
+        let write = store
+            .start_save_draft_snapshot(bytes, crate::platform::storage::draft_payloads(snapshot));
+        #[cfg(target_arch = "wasm32")]
         let write = store.start_save(bytes);
         crate::platform::spawn(async move {
             let ok = write.await.is_ok();
@@ -388,13 +399,7 @@ impl Persistence {
                 let restore_enabled = store.restore_enabled().await.ok();
                 let (snapshot, drafts) = match restore_enabled {
                     Some(true) => {
-                        let snapshot = store.load().await.and_then(|bytes| {
-                            bytes
-                                .map(|bytes| {
-                                    decode(&bytes).map_err(|_| "invalid saved workspace".into())
-                                })
-                                .transpose()
-                        });
+                        let snapshot = load_snapshot(&store).await;
                         let drafts = store.load_file_drafts().await;
                         (snapshot, drafts)
                     }
@@ -748,6 +753,11 @@ impl Persistence {
             return false;
         };
         self.partial = partial;
+        #[cfg(not(target_arch = "wasm32"))]
+        let ok = store
+            .save_draft_snapshot_exit(bytes, crate::platform::storage::draft_payloads(snapshot))
+            .is_ok();
+        #[cfg(target_arch = "wasm32")]
         let ok = store.save_exit(bytes).is_ok();
         self.write_error = !ok;
         if ok {

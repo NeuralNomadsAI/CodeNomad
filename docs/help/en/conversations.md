@@ -49,6 +49,8 @@ These are execution choices for subsequent sends, not edits to earlier responses
 
 ## Drafts and attachments {#drafts-attachments}
 
+With startup restoration enabled, Rune desktop restores files and pasted images in saved drafts, within the attachment limits.
+
 In Rune, hover over an image attachment to preview it, or use **Enlarge image** to open it at a larger size.
 
 1. Compose in the selected conversation. Switching conversations retains its draft rather than sending it.

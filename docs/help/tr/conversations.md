@@ -49,6 +49,8 @@ Bunlar daha önceki yanıtlara yönelik düzenlemeler değil, sonraki gönderiml
 
 ## Taslaklar ve ekler {#drafts-attachments}
 
+Başlangıçta geri yükleme açıksa Rune masaüstü uygulaması, ek sınırları dahilinde kayıtlı taslaklardaki dosyaları ve yapıştırılan görselleri geri yükler.
+
 Rune'da ekli bir görseli önizlemek için üzerine gelin veya **Görseli büyüt** seçeneğini kullanın.
 
 1. Seçili konuşmada yazın. Konuşma değiştirmek taslağı göndermez, korur.

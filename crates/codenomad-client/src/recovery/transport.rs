@@ -352,8 +352,25 @@ pub(crate) async fn run_with_reading_fenced(
     let (inbox_tx, inbox_rx) = crate::bounded::<InboxReply>(8);
     let mut rx_burst = 0u8;
     let mut pending_shells = std::collections::HashSet::new();
+    let mut shell_checks = std::collections::BTreeSet::new();
+    let mut shell_check_running = false;
+    let mut shell_check_owed = false;
     loop {
         reader.demand(reading);
+        if shell_check_owed && !shell_check_running {
+            shell_check_owed = false;
+            if !shell_checks.is_empty() {
+                shell_check_running = true;
+                receipts::observe_shells(
+                    backend.clone(),
+                    tx.clone(),
+                    wire.clone(),
+                    epoch,
+                    wire.history_revision.load(SeqCst),
+                    shell_checks.iter().cloned().collect(),
+                );
+            }
+        }
         let deadline = [
             retry,
             reader.next_sync_at(opened, &wire, reading),
@@ -449,9 +466,73 @@ pub(crate) async fn run_with_reading_fenced(
                 }
             }
             Some(Input::Command(Command::Close)) => {
-                wire.cancel();
                 pending_commands.close();
+                if !shell_check_running && !pending_shells.is_empty() {
+                    shell_check_running = true;
+                    receipts::observe_shells(
+                        backend.clone(),
+                        tx.clone(),
+                        wire.clone(),
+                        epoch,
+                        wire.history_revision.load(SeqCst),
+                        pending_shells.iter().cloned().collect(),
+                    );
+                }
                 let drain = async {
+                    // Shell rows may appear after the immediate read. Keep their source alive
+                    // until the in-flight POSTs and their last exact-ID reads have drained.
+                    while shell_check_running || !pending_shells.is_empty() {
+                        let Ok(input) = rx.recv().await else { break };
+                        match input {
+                            Input::ShellEvidence(_, _, None) => shell_check_running = false,
+                            Input::ShellEvidence(probe_epoch, revision, Some(id)) => {
+                                if probe_epoch == epoch && wire.history_current(revision) {
+                                    shell_checks.remove(&id);
+                                    publish(&out, &wake, Event::ShellObserved { id }).await;
+                                }
+                            }
+                            Input::Native(e, _, _, ref native)
+                                if e == epoch
+                                    && native["data"]["sessionID"] == backend.session
+                                    && matches!(
+                                        native["type"].as_str(),
+                                        Some("session.shell.started" | "session.shell.ended")
+                                    ) =>
+                            {
+                                shell_check_owed = !shell_checks.is_empty();
+                            }
+                            input => {
+                                if let Input::ShellSettled(_, id, settlement) = &input {
+                                    pending_shells.remove(id);
+                                    if matches!(
+                                        settlement,
+                                        receipts::ShellSettlement::Outcome(
+                                            PromptOutcome::Unconfirmed
+                                        )
+                                    ) {
+                                        shell_check_owed |= shell_checks.contains(id);
+                                    } else {
+                                        shell_checks.remove(id);
+                                    }
+                                }
+                                settle_on_close(input, &out, &wake, (&backend.session, epoch))
+                                    .await;
+                            }
+                        }
+                        if shell_check_owed && !shell_check_running && !shell_checks.is_empty() {
+                            shell_check_owed = false;
+                            shell_check_running = true;
+                            receipts::observe_shells(
+                                backend.clone(),
+                                tx.clone(),
+                                wire.clone(),
+                                epoch,
+                                wire.history_revision.load(SeqCst),
+                                shell_checks.iter().cloned().collect(),
+                            );
+                        }
+                    }
+                    wire.cancel();
                     settle_departing_transport(
                         &rx,
                         async {
@@ -473,6 +554,7 @@ pub(crate) async fn run_with_reading_fenced(
                     futures_lite::future::or(drain, out.closed()),
                 )
                 .await;
+                wire.cancel();
                 return Ok(());
             }
             Some(Input::Opened(e)) if e == epoch => {
@@ -771,6 +853,17 @@ pub(crate) async fn run_with_reading_fenced(
                 let backend = backend.clone();
                 let done = tx.clone();
                 pending_shells.insert(attempt.clone());
+                if shell_checks.len() >= 100
+                    && let Some(old) = shell_checks
+                        .iter()
+                        .find(|id| !pending_shells.contains(*id))
+                        .cloned()
+                {
+                    shell_checks.remove(&old);
+                }
+                if shell_checks.len() < 100 {
+                    shell_checks.insert(attempt.clone());
+                }
                 runtime::spawn(async move {
                     if let Some(settlement) = runtime::until_closed(
                         &done,
@@ -790,6 +883,11 @@ pub(crate) async fn run_with_reading_fenced(
                     receipts::ShellSettlement::Outcome(outcome) => (outcome, false),
                     receipts::ShellSettlement::AuthExpired { outcome } => (outcome, true),
                 };
+                if matches!(outcome, PromptOutcome::Unconfirmed) {
+                    shell_check_owed |= !reader.active_reader || reader.historical;
+                } else {
+                    shell_checks.remove(&attempt);
+                }
                 if auth_expired && dispatch_epoch == epoch {
                     super::authentication::close_for_authentication(&wire, &out).await;
                     publish(
@@ -830,6 +928,15 @@ pub(crate) async fn run_with_reading_fenced(
                     },
                 )
                 .await;
+            }
+            Some(Input::ShellEvidence(_, _, None)) => shell_check_running = false,
+            Some(Input::ShellEvidence(probe_epoch, revision, Some(id))) => {
+                if probe_epoch == epoch
+                    && wire.history_current(revision)
+                    && shell_checks.remove(&id)
+                {
+                    publish(&out, &wake, Event::ShellObserved { id }).await;
+                }
             }
             Some(Input::Command(Command::Prompt(prompt))) => {
                 let Some(id) = &prompt.id else { continue };
@@ -911,6 +1018,15 @@ pub(crate) async fn run_with_reading_fenced(
                 }
                 let _applied = AdvanceApplied(&wire.inbox, mark);
                 let kind = native["type"].as_str().unwrap_or_default();
+                if matches!(kind, "session.shell.started" | "session.shell.ended")
+                    && native["data"]["sessionID"] == backend.session
+                    && (!reader.active_reader
+                        || reader.historical
+                        || reader.latest_snapshot_pending())
+                {
+                    // Shell lifecycle events carry a shell ID, not the submitted message ID.
+                    shell_check_owed = true;
+                }
                 if native["data"]["sessionID"] != backend.session
                     && let Some(change) = content::FamilyChange::decode(&native)
                 {

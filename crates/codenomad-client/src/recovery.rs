@@ -21,6 +21,7 @@ use serde_json::Value;
 pub enum Input {
     Command(Command),
     ShellSettled(u64, String, receipts::ShellSettlement),
+    ShellEvidence(u64, u64, Option<String>),
     Opened(u64),
     Native(u64, u64, u64, Value),
     Workspace(u64, crate::transport::WorkspaceEvent),

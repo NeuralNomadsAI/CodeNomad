@@ -22,6 +22,8 @@ struct Held {
     attempt: CommandAttempt,
     unconfirmed: bool,
     observed: bool,
+    departed_post: bool,
+    closing: Option<codenomad_client::Receiver<crate::transport::Event>>,
 }
 
 #[derive(Default)]
@@ -53,6 +55,8 @@ impl CommandReceipts {
                 attempt,
                 unconfirmed: false,
                 observed: false,
+                departed_post: false,
+                closing: None,
             },
         );
         true
@@ -73,15 +77,18 @@ impl CommandReceipts {
                 attempt,
                 unconfirmed: true,
                 observed: false,
+                departed_post: false,
+                closing: None,
             },
         );
     }
 
     pub(super) fn target_matches(&self, id: &str, target: Option<&Target>) -> bool {
         target.is_some_and(|active| {
-            self.held
-                .get(id)
-                .is_some_and(|held| held.attempt.target == *active)
+            self.held.get(id).is_some_and(|held| {
+                held.attempt.target == *active
+                    && matches!(held.attempt.kind, CommandKind::Shell { .. })
+            })
         })
     }
 
@@ -103,10 +110,10 @@ impl CommandReceipts {
             .is_some_and(|held| matches!(held.attempt.kind, CommandKind::Shell { .. }));
         let observed = is_shell
             && (self.held.get(id).is_some_and(|held| held.observed)
-                || (target_matches
+                || target_matches
                     && messages
                         .iter()
-                        .any(|row| row.role == "shell" && row.id == id)));
+                        .any(|row| row.role == "shell" && row.id == id));
         if matches!(outcome, PromptOutcome::Unconfirmed) {
             if observed {
                 self.held.remove(id);
@@ -121,29 +128,83 @@ impl CommandReceipts {
         observed
     }
 
-    pub(super) fn reconcile_shell(
-        &mut self,
+    pub(super) fn confirmed_shells<'a>(
+        &'a self,
         target: Option<&Target>,
         messages: &[crate::history::Row],
-    ) {
-        let Some(target) = target else {
-            return;
-        };
-        if self.held.is_empty() {
-            return;
-        }
-        for (id, held) in &mut self.held {
-            if held.attempt.target == *target
-                && matches!(held.attempt.kind, CommandKind::Shell { .. })
-                && messages
-                    .iter()
-                    .any(|row| row.role == "shell" && row.id == *id)
-            {
+    ) -> Vec<&'a str> {
+        self.held
+            .iter()
+            .filter_map(|(id, held)| {
+                (!held.observed
+                    && target == Some(&held.attempt.target)
+                    && matches!(held.attempt.kind, CommandKind::Shell { .. })
+                    && messages
+                        .iter()
+                        .any(|row| row.role == "shell" && row.id == *id))
+                .then_some(id.as_str())
+            })
+            .collect()
+    }
+
+    pub(super) fn confirm_shell(&mut self, id: &str) {
+        if let Some(held) = self.held.get_mut(id)
+            && matches!(held.attempt.kind, CommandKind::Shell { .. })
+        {
+            if held.unconfirmed && !held.departed_post {
+                self.held.remove(id);
+            } else {
                 held.observed = true;
             }
         }
-        self.held
-            .retain(|_, held| !(held.unconfirmed && held.observed));
+    }
+
+    pub(crate) fn awaiting_departed_post(&mut self, id: &str) {
+        if let Some(held) = self.held.get_mut(id) {
+            held.departed_post = true;
+        }
+    }
+
+    pub(crate) fn departed_post_settled(&mut self, id: &str) -> bool {
+        let Some(held) = self.held.get_mut(id) else {
+            return false;
+        };
+        held.departed_post = false;
+        held.observed
+    }
+
+    pub(crate) fn retain_closed_shell(
+        &mut self,
+        id: &str,
+        incoming: Option<codenomad_client::Receiver<crate::transport::Event>>,
+    ) {
+        if let Some(incoming) = incoming {
+            if let Some(held) = self.held.get_mut(id) {
+                held.unconfirmed = false;
+                held.observed = true;
+                held.closing = Some(incoming);
+            }
+        } else {
+            self.release_in_flight(id);
+        }
+    }
+
+    pub(crate) fn poll_closed_shells(&mut self) -> bool {
+        use crate::transport::Event;
+        let before = self.held.len();
+        self.held.retain(|id, held| {
+            let Some(incoming) = &held.closing else {
+                return true;
+            };
+            while let Ok(event) = incoming.try_recv() {
+                if matches!(event, Event::PromptAcknowledged { attempted, .. } if attempted == *id)
+                {
+                    return false;
+                }
+            }
+            !incoming.is_closed()
+        });
+        before != self.held.len()
     }
 
     pub(crate) fn has_for_state(&self, s: &State) -> bool {

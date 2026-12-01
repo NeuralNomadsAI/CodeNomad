@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod draft_attachments;
 mod drafts;
 mod missions;
 mod restoration;
