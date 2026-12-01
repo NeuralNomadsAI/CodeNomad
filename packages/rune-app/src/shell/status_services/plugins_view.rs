@@ -3,14 +3,14 @@ pub(super) mod catalog;
 mod menu;
 
 use super::{
-    plugins::PluginsPanel,
+    plugins::{PluginsPanel, integration_matches_source},
     plugins_cards::{add_source_panel, remove_confirm_card, system_attention_block},
 };
 use crate::{State, screen, settings::integrations::connection_text, strings::t};
 use codenomad_client::{
     plugins::{
-        ActivationControl, ConfigScope, RuntimeEntry, RuntimeSource, RuntimeState, Scope,
-        ScopeRuleState, Snapshot,
+        ActivationControl, ConfigScope, ConfiguredSource, RemovalTarget, RuntimeEntry,
+        RuntimeSource, RuntimeState, Scope, ScopeRuleState, Snapshot,
     },
     settings::integrations::{
         ConnectionState, HostState, IntegrationFamily, IntegrationView,
@@ -153,29 +153,44 @@ fn header_row(
 fn rows_list(s: &State, panel: &PluginsPanel, snap: &Snapshot, locked: bool) -> El {
     let controls: Vec<&ActivationControl> = snap.visible_controls().collect();
     let unmatched_rt: Vec<&RuntimeEntry> = snap.unmatched_runtime().collect();
-    let mut pending_targets: Vec<&str> = snap
-        .unmatched_sources()
-        .into_iter()
-        .map(|src| src.target.as_str())
-        .collect();
-    for spec in panel.pending_specs_for(snap) {
-        if !pending_targets.contains(&spec) {
-            pending_targets.push(spec);
-        }
-    }
-    if controls.is_empty() && unmatched_rt.is_empty() && pending_targets.is_empty() {
+    let mut sources = snap.unmatched_sources();
+    let mut pending = panel.pending_specs_for(snap);
+    if controls.is_empty() && unmatched_rt.is_empty() && sources.is_empty() && pending.is_empty() {
         return git_panel::note(t("instanceServiceStatus.plugins.empty"), "status")
             .key("plugins-status");
     }
     let mut list = col().full_width().separate(Space::Xs);
     for control in controls {
-        list = list.child(control_row(s, panel, snap, control, locked));
+        let integration = panel.recognized_integration_for_control(snap, control);
+        let mut removals = snap.removable_for_control(control);
+        if let Some(entry) = integration.filter(|_| control.runtime.is_none()) {
+            sources.retain(|source| {
+                if source.plugin_id.is_none() && integration_matches_source(snap, entry, source) {
+                    removals.extend(snap.removal_for_source(source));
+                    pending.retain(|spec| *spec != source.target);
+                    return false;
+                }
+                true
+            });
+        }
+        list = list.child(control_row(
+            s,
+            panel,
+            snap,
+            control,
+            integration,
+            &removals,
+            locked,
+        ));
     }
     for entry in unmatched_rt {
         list = list.child(runtime_row(s, panel, snap, entry, locked));
     }
-    for target in pending_targets {
-        list = list.child(source_row(s, panel, snap, target, locked));
+    let mut rendered = std::collections::HashSet::new();
+    for target in sources.iter().map(|src| src.target.as_str()).chain(pending) {
+        if rendered.insert(target) {
+            list = list.child(source_row(s, panel, snap, target, &sources, locked));
+        }
     }
     list
 }
@@ -185,9 +200,10 @@ fn control_row(
     panel: &PluginsPanel,
     snap: &Snapshot,
     control: &ActivationControl,
+    integration: Option<&IntegrationView>,
+    removals: &[RemovalTarget],
     locked: bool,
 ) -> El {
-    let integration = panel.recognized_integration_for_control(snap, control);
     let display_name = integration
         .map(|entry| entry.display_name.as_str())
         .unwrap_or(&control.id);
@@ -207,7 +223,6 @@ fn control_row(
 
     let state_line = integration.map(integration_state_line);
     let connection_info = integration.map(connection_text);
-    let removals = snap.removable_for_control(control);
     let pkg = control.runtime.as_ref().map(|r| &r.source);
     let overflow_key = format!("ctrl:{}", control.id);
     let overflow_trigger = menu::button(
@@ -218,7 +233,7 @@ fn control_row(
         menu::Actions {
             package: snap.controls_available.then_some(pkg).flatten(),
             removals: if snap.controls_available {
-                &removals
+                removals
             } else {
                 &[]
             },
@@ -344,14 +359,31 @@ fn runtime_row(
     )
 }
 
-fn source_row(s: &State, panel: &PluginsPanel, snap: &Snapshot, target: &str, locked: bool) -> El {
-    let integration = panel.recognized_integration_for_target(snap, target);
+fn source_row(
+    s: &State,
+    panel: &PluginsPanel,
+    snap: &Snapshot,
+    target: &str,
+    remaining: &[&ConfiguredSource],
+    locked: bool,
+) -> El {
+    let declarations = remaining.iter().copied().filter(|src| src.target == target);
+    let integration = panel.integrations.as_ref().and_then(|catalog| {
+        catalog.integrations.iter().find(|entry| {
+            !entry.ambiguous
+                && declarations
+                    .clone()
+                    .any(|src| integration_matches_source(snap, entry, src))
+        })
+    });
     let name = integration
         .map(|i| i.display_name.as_str())
         .unwrap_or(target);
     let installing = panel.is_install_pending(&snap.directory, target);
     let removals = if snap.controls_available {
-        snap.removable_for_target(target)
+        declarations
+            .filter_map(|src| snap.removal_for_source(src))
+            .collect()
     } else {
         Vec::new()
     };

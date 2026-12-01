@@ -1439,13 +1439,7 @@ fn integration_matches_control(
     let mut ids = HashSet::new();
     let mut matched_sources = false;
     for source in &snap.configured_sources {
-        if ref_correlates(
-            snap,
-            source.scope,
-            source.path.as_deref(),
-            source.entry_index,
-            &entry.configured_sources,
-        ) {
+        if integration_matches_source(snap, entry, source) {
             matched_sources = true;
             if let Some(pid) = &source.plugin_id {
                 ids.insert(pid.as_str());
@@ -1487,16 +1481,23 @@ fn integration_matches_control(
 }
 
 fn integration_matches_target(snap: &Snapshot, entry: &IntegrationView, target: &str) -> bool {
-    snap.configured_sources.iter().any(|source| {
-        source.target == target
-            && ref_correlates(
-                snap,
-                source.scope,
-                source.path.as_deref(),
-                source.entry_index,
-                &entry.configured_sources,
-            )
-    })
+    snap.configured_sources
+        .iter()
+        .any(|source| source.target == target && integration_matches_source(snap, entry, source))
+}
+
+pub(super) fn integration_matches_source(
+    snap: &Snapshot,
+    entry: &IntegrationView,
+    source: &plugins::ConfiguredSource,
+) -> bool {
+    ref_correlates(
+        snap,
+        source.scope,
+        source.path.as_deref(),
+        source.entry_index,
+        &entry.configured_sources,
+    )
 }
 
 fn package_targets(snap: &Snapshot) -> Vec<&str> {

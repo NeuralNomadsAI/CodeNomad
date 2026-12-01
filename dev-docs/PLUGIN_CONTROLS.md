@@ -117,10 +117,11 @@ errors like the activation route and add a stable `code` (`invalid-spec`,
   active or failed row (`error` and native `ref` in the tooltip).
   `PLUGIN_SOURCE_PENDING_TIMEOUT_MS` (120 s) bounds that window: a configured source still
   absent is `unconfirmed` (**Not confirmed**, with a Refresh action). `plugin.list`
-  omits disabled plugins and exposes no package-to-ID link for them, so a disabled
-  package with an exact `-id` rule shows two rows: its ID row with switches, and
-  its unconfirmed source row carrying the Remove items. Removing that source leaves the
-  ID row orphan, with its own Remove items.
+  omits disabled plugins and exposes no package-to-ID link for them. A recognised
+  integration joins its declaration and its exact `-id` rule on one row using the
+  matching configuration revisions; the row carries both switches and source
+  removal. Uncorrelated declarations keep their own row. An orphan ID has its own
+  Remove items.
 - **Correlation**: snapshot sources carry `pluginId` when runtime inventory or a verified
   managed installation associates their source, so Remove items attach to ordinary plugin rows. Each declaration is
   classified first, with OpenCode's rule (`plugin/module.ts`): a target that is absolute after `file://` and `./`/`../`
