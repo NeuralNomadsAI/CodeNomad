@@ -65,6 +65,16 @@ struct DeleteDialog {
     close_control: WindowCloseState,
 }
 
+impl DeleteDialog {
+    fn select_target(&mut self, slug: String) {
+        if self.selected_slug != slug {
+            self.selected_slug = slug;
+            self.force = false;
+            self.error = None;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Host {
     scope_key: Option<(String, String, u64)>,
@@ -457,10 +467,11 @@ fn submit_create(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
-fn confirm_delete(s: &mut State, tx: &mut Tx) {
+fn confirm_delete(s: &mut State, target: &str, tx: &mut Tx) {
     let valid = s.shell.worktree_dialogs.delete.as_ref().is_some_and(|d| {
         s.current_scope(&d.scope)
             && !d.submitting
+            && d.selected_slug == target
             && !d.selected_slug.is_empty()
             && d.selected_slug != "root"
     });
@@ -601,13 +612,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     .map(|tree| tree.slug.clone())
                     .collect();
                 if let Some(delete_dialog) = s.shell.worktree_dialogs.delete.as_mut() {
-                    if removable.is_empty() {
-                        delete_dialog.selected_slug.clear();
-                    } else if !removable
+                    if !removable
                         .iter()
                         .any(|slug| slug == &delete_dialog.selected_slug)
                     {
-                        delete_dialog.selected_slug = removable[0].clone();
+                        delete_dialog
+                            .select_target(removable.into_iter().next().unwrap_or_default());
                     }
                 }
                 changed |= updated;
@@ -919,6 +929,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
 
     if let Some(dialog) = s.shell.worktree_dialogs.delete.as_ref() {
         let scope = dialog.scope.clone();
+        let target = dialog.selected_slug.clone();
         let trees = s.shell.worktree_dialogs.removable_trees();
         let owned_labels: Vec<(String, String)> = trees
             .iter()
@@ -1006,20 +1017,23 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
                         && let Some(d) = s.shell.worktree_dialogs.delete.as_mut()
                         && !d.submitting
                     {
-                        d.selected_slug = slug;
-                        d.error = None;
+                        d.select_target(slug);
                         tx.instant();
                     }
                 }
             },
-            screen::action(&scope, |s| {
-                if let Some(d) = s.shell.worktree_dialogs.delete.as_mut()
-                    && d.can_force
-                    && !d.submitting
-                {
-                    d.force = !d.force;
-                }
-            }),
+            {
+                let target = target.clone();
+                screen::action(&scope, move |s| {
+                    if let Some(d) = s.shell.worktree_dialogs.delete.as_mut()
+                        && d.can_force
+                        && !d.submitting
+                        && d.selected_slug == target
+                    {
+                        d.force = !d.force;
+                    }
+                })
+            },
             screen::action_tx(&scope, move |s, tx| {
                 with_locale(render_locale, || copy_delete_error(s, false, tx));
             }),
@@ -1035,7 +1049,7 @@ pub(crate) fn overlay(s: &State) -> Option<El> {
             },
             screen::action_tx(&scope, close_delete),
             screen::action_tx(&scope, move |s, tx| {
-                with_locale(render_locale, || confirm_delete(s, tx));
+                with_locale(render_locale, || confirm_delete(s, &target, tx));
             }),
         ));
     }
@@ -1060,7 +1074,10 @@ mod tests {
     use std::{
         io::{Read, Write},
         net::TcpListener,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         thread,
         time::{Duration, Instant},
     };
@@ -1349,6 +1366,99 @@ mod tests {
         );
         click(&mut rt, theme::DELETE_COPY_SANITIZED);
         assert!(clipboard.text().unwrap_or_default().contains("[path]"));
+    }
+
+    #[test]
+    fn force_delete_must_be_confirmed_for_the_selected_checkout() {
+        let replaced = Arc::new(AtomicBool::new(false));
+        let switch = replaced.clone();
+        let (base, seen, _handle) = mock_router(
+            move |line| {
+                if line.contains("/api/meta") {
+                    return (
+                        "200 OK",
+                        r#"{"serverId":"force-fixture","apiContract":1,"capabilities":["force-worktree-delete"]}"#.into(),
+                    );
+                }
+                if line.starts_with("DELETE ") {
+                    return ("204 No Content", String::new());
+                }
+                if line.contains("/worktrees") {
+                    let slug = if switch.load(Ordering::SeqCst) {
+                        "new-wt"
+                    } else {
+                        "feat-wt"
+                    };
+                    return ("200 OK", serde_json::json!({
+                        "gitAvailable":true, "isGitRepo":true, "worktrees":[
+                            {"slug":"root","branch":"main","directory":"/repo"},
+                            {"slug":slug,"branch":slug,"directory":format!("/repo/.codenomad/worktrees/{slug}")}
+                        ]
+                    }).to_string());
+                }
+                ("200 OK", r#"{"sessions":[]}"#.into())
+            },
+            16,
+        );
+        let s = ready_state_with_server(&base, sample_trees());
+        let (backend, project, _) = active_scope(&s).unwrap();
+        platform::block_on(backend.attest_server()).unwrap();
+        let mut rt = Runtime::new(s, english, (1400.0, 900.0), Env::new(true, 1.0));
+        rt.poll = Some(|s, _now, tx| crate::shell::poll(s, tx));
+        settle(&mut rt);
+        click(&mut rt, rune_theme_codenomad::composer::WORKTREE_TRIGGER);
+        click(&mut rt, "session-worktree-delete-feat-wt");
+        click(&mut rt, theme::DELETE_FORCE);
+        assert!(
+            rt.state
+                .shell
+                .worktree_dialogs
+                .delete
+                .as_ref()
+                .unwrap()
+                .force
+        );
+
+        replaced.store(true, Ordering::SeqCst);
+        rt.update(move |s, _| on_worktrees_changed(s, &project.id));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let dialog = rt.state.shell.worktree_dialogs.delete.as_ref().unwrap();
+            if dialog.selected_slug == "new-wt" {
+                assert!(!dialog.force);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "worktree inventory did not replace the target"
+            );
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|req| req.starts_with("DELETE "))
+        );
+        click(&mut rt, theme::DELETE_FORCE);
+        click(&mut rt, theme::DELETE_CONFIRM);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while is_open(&rt.state) {
+            assert!(Instant::now() < deadline, "forced deletion did not settle");
+            rt.frame(1.0 / 60.0);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let requests = seen.lock().unwrap();
+        let mut deletes = requests.iter().filter(|req| req.starts_with("DELETE "));
+        assert!(
+            deletes
+                .next()
+                .unwrap()
+                .contains("/worktrees/new-wt?force=true ")
+        );
+        assert!(deletes.next().is_none());
     }
 
     #[test]

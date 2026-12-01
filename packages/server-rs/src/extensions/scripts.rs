@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeMap,
     io::{Cursor, Read},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
@@ -27,7 +27,7 @@ use super::{
     CONFLICT, DISABLED, Failure, INVALID, LIMIT, MISSING, Manifest, UNAVAILABLE, ZIP_LIMIT, digest, payload, response,
     valid_fields,
 };
-use crate::{App, Shared, auth::Principal, storage, unavailable};
+use crate::{App, Shared, Workspace, auth::Principal, opencode, opencode_settings, storage, unavailable};
 
 const STORE: &str = "panel-scripts.json";
 const STORE_LIMIT: usize = 16 * 1024 * 1024;
@@ -434,45 +434,10 @@ async fn call(
                 )
                 .await?
             }
-            // Read at the workspace's own directory: a conversation in another worktree answers
-            // for the main checkout until the panel's host passes its location.
             "images.status" => {
-                let directory = workspace.location["directory"]
-                    .as_str()
-                    .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned);
-                let settings = crate::opencode_settings::image_settings(&app, &p.instance_id, &directory).await;
-                let generation =
-                    settings.as_ref().map(|settings| &settings["generation"]).filter(|group| !group.is_null());
-                let agents = crate::opencode_settings::native_get(
-                    &app,
-                    &endpoint,
-                    "/api/agent",
-                    &[("location[directory]", directory.as_str())],
-                    deadline.saturating_duration_since(Instant::now()),
-                    4 * 1024 * 1024,
-                )
-                .await
-                .map_err(|()| UNAVAILABLE)?;
-                let design =
-                    agents["data"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "design"));
-                let version = design
-                    .and_then(|agent| agent["system"].as_str()?.strip_prefix("codenomad-design-content: "))
-                    .and_then(|rest| rest.lines().next()?.parse::<u32>().ok());
-                json!({
-                    "generation": match generation {
-                        None => "unsupported",
-                        Some(group) if group["effective"] == false => "disabled",
-                        Some(_) => "available",
-                    },
-                    "imageModels": generation.and_then(|group| group["models"].as_array()).is_some_and(|models| !models.is_empty()),
-                    "designAgent": match (design, version) {
-                        (None, _) => "absent",
-                        (Some(_), Some(_)) => "present",
-                        (Some(_), None) => "user",
-                    },
-                    "contentVersion": version,
-                    "chatModelSeesImages": null,
-                })
+                tokio::time::timeout_at(deadline, images_status(&app, &workspace, &endpoint, session, deadline))
+                    .await
+                    .map_err(|_| UNAVAILABLE)??
             }
             // The paths a prefill cites its images by: each target is checked again by the
             // plugin, and one it refuses leaves `null`.
@@ -519,6 +484,81 @@ async fn call(
         _ = principal.0.cancelled() => crate::auth::unauthorized().into_response(),
         result = work => response(result),
     }
+}
+
+async fn images_status(
+    app: &Shared,
+    workspace: &Workspace,
+    endpoint: &Arc<opencode::Endpoint>,
+    session: Option<&str>,
+    deadline: Instant,
+) -> Result<Value, Failure> {
+    use crate::worktrees::ownership::resolve_checked;
+    const FOREIGN: Failure = (Status::FORBIDDEN, "forbidden");
+    let current = || opencode_settings::assert_current(app, endpoint, workspace, None).map_err(|_| UNAVAILABLE);
+    let session_directory = |id| async move {
+        opencode::session_location_at(app, endpoint, id).await.map_err(|_| UNAVAILABLE)?.ok_or(FOREIGN)
+    };
+    current()?;
+    let directory = match session {
+        Some(id) => session_directory(id).await?,
+        None => workspace.location["directory"]
+            .as_str()
+            .map_or_else(|| workspace.path.to_string_lossy().into_owned(), str::to_owned),
+    };
+    let location = resolve_checked(app, workspace, &directory, true).await.map_err(|_| UNAVAILABLE)?.ok_or(FOREIGN)?;
+    current()?;
+    let revalidate = || async {
+        current()?;
+        if let Some(id) = session
+            && session_directory(id).await? != directory
+        {
+            return Err(CONFLICT);
+        }
+        let latest = resolve_checked(app, workspace, &directory, true).await.map_err(|_| UNAVAILABLE)?;
+        if latest.is_none_or(|latest| latest.directory != location.directory || latest.checkout != location.checkout) {
+            return Err(FOREIGN);
+        }
+        current()
+    };
+    let settings = match opencode_settings::image_settings(app, workspace, endpoint, &location.directory).await {
+        Ok(settings) => Some(settings),
+        Err(crate::subagent_depth::Fail::Status(Status::FORBIDDEN, _)) => return Err(FOREIGN),
+        Err(_) => None,
+    };
+    revalidate().await?;
+    let agents = opencode_settings::native_get(
+        app,
+        endpoint,
+        "/api/agent",
+        &[("location[directory]", location.directory.as_str())],
+        deadline.saturating_duration_since(Instant::now()),
+        4 * 1024 * 1024,
+    )
+    .await
+    .map_err(|()| UNAVAILABLE)?;
+    revalidate().await?;
+
+    let generation = settings.as_ref().map(|settings| &settings["generation"]).filter(|group| !group.is_null());
+    let design = agents["data"].as_array().and_then(|agents| agents.iter().find(|agent| agent["id"] == "design"));
+    let version = design
+        .and_then(|agent| agent["system"].as_str()?.strip_prefix("codenomad-design-content: "))
+        .and_then(|rest| rest.lines().next()?.parse::<u32>().ok());
+    Ok(json!({
+        "generation": match generation {
+            None => "unsupported",
+            Some(group) if group["effective"] == false => "disabled",
+            Some(_) => "available",
+        },
+        "imageModels": generation.and_then(|group| group["models"].as_array()).is_some_and(|models| !models.is_empty()),
+        "designAgent": match (design, version) {
+            (None, _) => "absent",
+            (Some(_), Some(_)) => "present",
+            (Some(_), None) => "user",
+        },
+        "contentVersion": version,
+        "chatModelSeesImages": null,
+    }))
 }
 
 fn preferences(app: &App, id: &str, exact: &str, write: bool, input: Value) -> Result<Value, Failure> {

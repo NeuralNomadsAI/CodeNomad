@@ -96,12 +96,13 @@ impl DeleteError {
     }
 }
 
-/// `DELETE /api/worktree` without force, pinned to an acquired endpoint and shared deadline.
+/// `DELETE /api/worktree`, pinned to an acquired endpoint and shared deadline.
 async fn delete_worktree_at(
     app: &App,
     endpoint: &std::sync::Arc<crate::opencode::Endpoint>,
     project: &str,
     directory: &str,
+    force: bool,
     deadline: tokio::time::Instant,
 ) -> Result<(), DeleteError> {
     if !app.native.current(endpoint) {
@@ -111,7 +112,7 @@ async fn delete_worktree_at(
     if remaining.is_zero() {
         return Err(DeleteError::ConfirmedNoDelete(native_error()));
     }
-    let body = json!({"projectID": project, "directory": directory, "force": false});
+    let body = json!({"projectID": project, "directory": directory, "force": force});
     let url = endpoint.url.join("/api/worktree").map_err(|_| DeleteError::ConfirmedNoDelete(native_error()))?;
     let response = app
         .native
@@ -505,7 +506,7 @@ async fn create_owned(
     let args = if existing { vec!["switch", "--", branch] } else { vec!["switch", "-c", branch] };
     if git(checkout.registered(), &args).await.is_err() {
         let rollback_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        delete_worktree_at(&app, &endpoint, &catalogue.project, service, rollback_deadline)
+        delete_worktree_at(&app, &endpoint, &catalogue.project, service, false, rollback_deadline)
             .await
             .map_err(DeleteError::into_error)?;
         return Err(conflict("Unable to attach the branch"));
@@ -925,7 +926,8 @@ fn within(target: &Tree, candidate: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Removal {
-    force: Option<String>,
+    #[serde(default)]
+    force: bool,
 }
 pub async fn remove(
     State(app): State<Shared>,
@@ -936,15 +938,13 @@ pub async fn remove(
     if slug == "root" {
         return Err(invalid("Invalid worktree slug"));
     }
-    if query.force.as_deref().is_some_and(|v| v != "false") {
-        return Err(invalid("Forced worktree removal is unavailable"));
-    }
-    tokio::spawn(remove_owned(app, id, slug, principal)).await.map_err(|_| native_error())?
+    tokio::spawn(remove_owned(app, id, slug, query.force, principal)).await.map_err(|_| native_error())?
 }
 async fn remove_owned(
     app: Shared,
     id: String,
     slug: String,
+    force: bool,
     principal: crate::auth::Principal,
 ) -> Result<Status, Error> {
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1007,7 +1007,9 @@ async fn remove_owned(
     {
         return Err(conflict("Worktree is open in another workspace"));
     }
-    clean(cat.get(&slug)?).await?;
+    if !force {
+        clean(cat.get(&slug)?).await?;
+    }
     trace("first native blocker inventory");
     no_blockers(&app, cat.get(&slug)?, &cat, true).await?;
     trace("read evacuation sessions");
@@ -1095,10 +1097,15 @@ async fn remove_owned(
         if now.get(&slug).ok() != Some(target) {
             return Err(conflict("Worktree changed before deletion"));
         }
-        tokio::time::timeout_at(final_deadline, clean(target)).await.map_err(|_| native_error())??;
+        if !force {
+            tokio::time::timeout_at(final_deadline, clean(target)).await.map_err(|_| native_error())??;
+        }
+        if !crate::sessions::permission_mode::workspace_current(&app, &w) {
+            return Err(conflict("Workspace changed"));
+        }
         principal.live()?;
         trace("issue native deletion");
-        match delete_worktree_at(&app, &endpoint, &cat.project, &target.service_root, final_deadline).await {
+        match delete_worktree_at(&app, &endpoint, &cat.project, &target.service_root, force, final_deadline).await {
             Ok(()) => {
                 final_endpoint = Some(endpoint);
                 Ok(())

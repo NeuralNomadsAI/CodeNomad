@@ -1,4 +1,4 @@
-// Mode `http`: linked worktrees (create, move a session, evacuation on delete, dirty refusal), owned paths,
+// Mode `http`: linked worktrees (create, move a session, dirty refusal, forced removal with evacuation), owned paths,
 // VCS reads on both servers; `browserWorktrees` is the Solid step.
 import assert from "node:assert/strict"
 import { stat,symlink,writeFile,unlink,rmdir } from "node:fs/promises"
@@ -42,12 +42,11 @@ export async function pair(ts,rs){
     const mirror=await call(`/api/workspaces/${nested.id}/worktrees?fresh=true`,{},200)
     assert(mirror.worktrees.some(t=>path.resolve(t.directory)===path.join(added.directory,"nested")))
     await call(`/api/workspaces/${nested.id}`,{method:"DELETE"},204)
-    if(name==="rust") await call(`${tree}/${added.slug}?force=true`,{method:"DELETE"},400)
     const dirty=path.join(added.directory,"local-only.txt")
     await writeFile(dirty,"A dirty checkout is not disposable.\n")
-    try{await call(`${tree}/${added.slug}`,{method:"DELETE"},409)}
-    finally{await unlink(dirty)}
-    await call(`${tree}/${added.slug}`,{method:"DELETE"},204)
+    await call(`${tree}/${added.slug}?force=false`,{method:"DELETE"},409)
+    assert((await stat(dirty)).isFile())
+    await call(`${tree}/${added.slug}?force=true`,{method:"DELETE"},204)
     const evacuated=await call(`${w.proxyPath}/api/session/${session.id}`,{},200)
     assert.equal((evacuated.data??evacuated).location.directory,inventory.worktrees[0].serviceDirectory)
     await assert.rejects(stat(added.directory),{code:"ENOENT"})
@@ -90,7 +89,9 @@ export async function browserWorktrees(page,capture,timeout){
   await row.locator('button[aria-label="Delete worktree"]').click()
   const dialog=page.getByRole("dialog",{name:"Delete worktree",exact:true})
   await dialog.waitFor()
-  assert.equal(await dialog.getByRole("checkbox",{name:/force/i}).count(),0)
+  const force=dialog.getByRole("checkbox",{name:/force/i})
+  await force.waitFor()
+  assert.equal(await force.isChecked(),false)
   await awaitAction("DELETE",`/worktrees/${tree.slug}`,204,()=>dialog.getByRole("button",{name:/delete/i}).click())
   await dialog.waitFor({state:"hidden"})
   await page.getByText(`Deleted worktree ${branch}`,{exact:true}).waitFor()
