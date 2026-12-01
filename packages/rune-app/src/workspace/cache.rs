@@ -75,7 +75,7 @@ impl Cache {
 
     pub(super) fn has_confirmed_user_message(&self, id: &str) -> bool {
         self.composer.has_confirmed_prompt(
-            &self.messages,
+            crate::composer::confirmed_rows(self.reader.as_ref(), &self.messages),
             self.transcript_display.queue.items(),
             id,
         )

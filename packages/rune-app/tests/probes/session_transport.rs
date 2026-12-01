@@ -132,6 +132,7 @@ pub fn contract() {
             Event::AuthenticationRequired(..) | Event::Failed => panic!("adapter failed"),
             Event::Sync(_)
             | Event::ReaderSync { .. }
+            | Event::ReaderNavigation { .. }
             | Event::GuardedReaderSync { .. }
             | Event::InitialWindowPreview { .. }
             | Event::History(_)

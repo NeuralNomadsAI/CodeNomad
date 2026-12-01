@@ -78,6 +78,9 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
 }
 
 fn turn_page_gesture(s: &mut State, direction: HistoryEdge) {
+    if direction == After {
+        crate::chat::reader::cancel_oldest_resume(s);
+    }
     if s.transcript_display
         .timeline
         .paging
@@ -210,7 +213,12 @@ pub(crate) fn scroll_button_visibility(s: &State) -> (bool, bool) {
     if !measured {
         return (has_items || s.can_older, has_items || s.history_detached);
     }
-    let show_oldest = s.can_older || (has_items && not_at_top);
+    let show_oldest = s.can_older
+        || (has_items
+            && (not_at_top
+                || s.reader
+                    .as_ref()
+                    .is_some_and(crate::chat::reader::Reader::resuming_latest)));
     let show_latest = s.history_detached || (has_items && not_at_bottom);
     (show_oldest, show_latest)
 }
@@ -467,6 +475,15 @@ pub(crate) fn notice_key(s: &State) -> Option<&'static str> {
     }
 }
 
+fn first_disabled(s: &State) -> bool {
+    s.transcript_display
+        .timeline
+        .paging
+        .as_ref()
+        .is_some_and(|(_, edge)| *edge == HistoryEdge::Oldest)
+        || (s.can_older && (s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline))
+}
+
 pub(crate) fn transcript_area(
     s: &State,
     history: El,
@@ -482,8 +499,10 @@ pub(crate) fn transcript_area(
                 "oldest",
                 crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
                 true,
-                s.paging || s.phase.reconnecting() || s.phase == Phase::Failed || s.stream_offline,
-                screen::action_tx(&s.input_scope, crate::chat::reader::oldest),
+                first_disabled(s),
+                screen::action_tx(&s.input_scope, |s, tx| {
+                    crate::chat::reader::oldest(s, tx);
+                }),
             )
         });
         let latest = show_latest.then(|| {
@@ -582,15 +601,13 @@ pub(crate) fn wrap_session_with_rail(s: &State, cx: &rune::Cx<State>, session: E
             let scroll_corner = (!s.no_session_composer_active() && super::uses_scroll_corner(s))
                 .then(|| {
                     let (show_first, show_latest) = scroll_button_visibility(s);
-                    let first_disabled = s.paging
-                        || s.phase.reconnecting()
-                        || s.phase == Phase::Failed
-                        || s.stream_offline;
                     timeline::scroll_corner(
                         crate::strings::t("messageSection.scroll.toFirstAriaLabel"),
                         !show_first,
-                        first_disabled,
-                        screen::action_tx(&s.input_scope, crate::chat::reader::oldest),
+                        first_disabled(s),
+                        screen::action_tx(&s.input_scope, |s, tx| {
+                            crate::chat::reader::oldest(s, tx);
+                        }),
                         crate::strings::t("messageSection.scroll.toLatestAriaLabel"),
                         !show_latest,
                         screen::action_tx(&s.input_scope, crate::latest),

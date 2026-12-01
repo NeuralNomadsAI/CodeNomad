@@ -69,6 +69,10 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    pub(super) fn latest_snapshot_pending(&self) -> bool {
+        self.anchored == Some(demand::Target::JumpLatest)
+    }
+
     pub(super) fn new() -> Self {
         Self {
             active_reader: true,
@@ -183,8 +187,10 @@ impl Reader {
                 self.owed_tools = HashMap::new();
                 self.owed_synthetics = HashMap::new();
                 self.frozen_tools = HashMap::new();
-                self.execution_settlement = 0;
-                self.execution_ended_at = None;
+                if !self.active_reader {
+                    self.execution_settlement = 0;
+                    self.execution_ended_at = None;
+                }
                 self.seen.entries.clear();
                 self.seen.bytes = 0;
                 self.first = None;
@@ -230,7 +236,9 @@ impl Reader {
 
     pub(super) fn clear_window_on_revert(&mut self) {
         self.historical = false;
-        self.anchored = None;
+        if self.anchored != Some(demand::Target::Oldest) {
+            self.anchored = None;
+        }
         self.resident.clear();
         self.first = None;
         self.older = None;
@@ -254,6 +262,7 @@ impl Reader {
             && reading.is_none_or(|reading| !reading.demand.is_closed())
             && self.dirty
             && !self.parked
+            && self.anchored != Some(demand::Target::AwaitAnchor)
             && opened
             && wire.upstream.load(SeqCst)
             && !wire.is_stream_closed()
@@ -279,15 +288,27 @@ impl Reader {
         if self
             .next_sync_at(opened, wire, reading)
             .is_some_and(|quiet| Instant::now() >= quiet)
-            && rx.is_empty()
+            && (rx.is_empty() || reading.is_some() && self.latest_snapshot_pending())
         {
             let stamp = wire.version.load(SeqCst);
             let revision = wire.history_revision.load(SeqCst);
             let execution_revision = wire.execution_revision.load(SeqCst);
-            let anchored_around = matches!(self.anchored, Some(demand::Target::Around(_)));
-            let cold_boundary = (self.initial && self.cold_start && !anchored_around)
-                .then(|| backend.history_fence());
-            let initial_window = self.initial_window.take().filter(|_| !anchored_around);
+            let oldest = self.anchored == Some(demand::Target::Oldest);
+            let explicit_endpoint = oldest || self.latest_snapshot_pending();
+            let preview_tail = reading.is_some() && self.latest_snapshot_pending();
+            let navigation_fence = (oldest || preview_tail).then(|| backend.history_fence());
+            let interruption = wire.interruption_revision.load(SeqCst);
+            let mut shown_tail = false;
+            let mut auth_expired = false;
+            let mut status_cancelled = false;
+            let historical_target = matches!(
+                self.anchored,
+                Some(demand::Target::Around(_) | demand::Target::Oldest)
+            );
+            let cold = !historical_target && !preview_tail;
+            let cold_boundary =
+                (self.initial && self.cold_start && cold).then(|| backend.history_fence());
+            let initial_window = self.initial_window.take().filter(|_| cold);
             let mut reused = false;
             let mut cold_fence = None;
             let snapshot = async {
@@ -295,31 +316,89 @@ impl Reader {
                     && let Some(page) = window.read(backend, wake).await?
                 {
                     reused = true;
-                    return Ok(page);
+                    return Ok((page, Default::default()));
                 }
                 if cold_boundary.is_some() {
                     cold_fence = backend.history_fence().watch_window();
-                    backend.cold_latest().await
+                    backend
+                        .cold_latest()
+                        .await
+                        .map(|page| (page, Default::default()))
+                } else if preview_tail {
+                    let (mut page, errors) = backend
+                        .read_window(serde_json::json!({"kind":"latest"}))
+                        .await?;
+                    if let Some(fence) = navigation_fence.as_ref()
+                        && !page.rows.is_empty()
+                        && wire.history_current(revision)
+                    {
+                        shown_tail = reader_event(
+                            reading,
+                            self.generation,
+                            out,
+                            wake,
+                            Event::ReaderNavigation {
+                                page: page.clone(),
+                                version: stamp,
+                                fence: fence.clone(),
+                                preview: true,
+                            },
+                        )
+                        .await;
+                    }
+                    // The display can survive live deltas; the status read must yield to the
+                    // reducer so permission and execution events are not held behind it.
+                    let Some(status) = read_fenced(
+                        backend,
+                        reading,
+                        self.generation,
+                        wire,
+                        Fence::Live(stamp),
+                        backend.read_running(&mut page),
+                    )
+                    .await
+                    else {
+                        status_cancelled = true;
+                        return Ok((page, errors));
+                    };
+                    match status {
+                        Ok(()) => {}
+                        Err(PageFailure::Read(error)) => return Err(error),
+                        Err(PageFailure::AuthenticationExpired) => {
+                            auth_expired = true;
+                            return Ok((page, errors));
+                        }
+                        Err(PageFailure::StreamClosed) => {
+                            status_cancelled = true;
+                            return Ok((page, errors));
+                        }
+                    }
+                    Ok((page, errors))
                 } else if let Some(target) = &self.anchored {
                     backend.reading_window(target).await
                 } else if self.initial && backend.fresh_mode {
-                    backend.empty().await
+                    backend.empty().await.map(|page| (page, Default::default()))
                 } else {
-                    backend.restore(self.first.as_deref()).await
+                    backend
+                        .restore(self.first.as_deref())
+                        .await
+                        .map(|page| (page, Default::default()))
                 }
             };
-            let Some(snapshot) = read_page(
+            let Some(snapshot) = read_fenced(
                 backend,
                 reading,
                 self.generation,
                 wire,
-                if let Some(boundary) = &cold_boundary {
+                if preview_tail {
+                    Fence::Navigation(revision, interruption)
+                } else if let Some(boundary) = &cold_boundary {
                     Fence::Cold {
                         revision,
                         execution_revision,
                         boundary,
                     }
-                } else if anchored_around || initial_window.is_some() {
+                } else if historical_target || initial_window.is_some() {
                     Fence::History(revision)
                 } else {
                     Fence::Live(stamp)
@@ -330,6 +409,10 @@ impl Reader {
             else {
                 return Ok(Turn::Next);
             };
+            if auth_expired {
+                expire_reading(reading, wire, out).await;
+                return Ok(Turn::AuthenticationExpired);
+            }
             let admitted = |page: &history::Page| {
                 if reused || cold_fence.is_some() {
                     let fence = if reused {
@@ -340,16 +423,17 @@ impl Reader {
                     wire.history_current(revision)
                         && wire.execution_revision.load(SeqCst) == execution_revision
                         && fence.is_some_and(WindowFence::is_current)
-                } else if anchored_around && page.newer.is_some() {
+                } else if historical_target && page.newer.is_some() {
                     wire.history_current(revision)
                 } else {
-                    wire.valid(stamp)
+                    !status_cancelled
+                        && wire.valid(stamp)
                         && rx.is_empty()
                         && cold_fence.as_ref().is_none_or(|fence| fence.is_current())
                 }
             };
             match snapshot {
-                Ok(mut page) if admitted(&page) => {
+                Ok((mut page, errors)) if admitted(&page) => {
                     // Check server HTTP settlement on raw rows before merging SSE terminal state.
                     self.owed_tools
                         .retain(|(id, call), _| !tool_settled(&page.rows, id, call));
@@ -492,7 +576,6 @@ impl Reader {
                     self.known = page.rows.iter().map(|r| r.id.clone()).collect();
                     self.resident = page.rows.clone();
                     if self.historical {
-                        self.execution_settlement = 0;
                         self.owed_tools.retain(|(id, _), _| self.known.contains(id));
                         self.owed_synthetics.clear();
                     } else {
@@ -549,6 +632,7 @@ impl Reader {
                         self.quiet = Instant::now() + Duration::from_millis(100);
                         return Ok(Turn::Next);
                     }
+                    errors.publish(backend);
                     self.busy = page.running;
                     self.terminal = false;
                     let event = if reading.is_some() {
@@ -570,16 +654,24 @@ impl Reader {
                         {
                             return Ok(Turn::Stop);
                         }
-                        match guard {
-                            Some(fence) => Event::GuardedReaderSync {
+                        if let Some(fence) = navigation_fence.filter(|_| explicit_endpoint) {
+                            Event::ReaderNavigation {
                                 page,
                                 version: stamp,
                                 fence,
-                            },
-                            None => Event::ReaderSync {
+                                preview: false,
+                            }
+                        } else if let Some(fence) = guard {
+                            Event::GuardedReaderSync {
                                 page,
                                 version: stamp,
-                            },
+                                fence,
+                            }
+                        } else {
+                            Event::ReaderSync {
+                                page,
+                                version: stamp,
+                            }
                         }
                     } else {
                         Event::Sync(page)
@@ -616,7 +708,7 @@ impl Reader {
                         reader_event(reading, self.generation, out, wake, Event::Done).await;
                     }
                 }
-                Ok(page) => {
+                Ok((page, _)) => {
                     // Streaming can keep the live reconciliation busy. Let a checked prefix
                     // paint once while waiting for an authoritative, quiescent window.
                     if let Some(boundary) = cold_boundary
@@ -631,6 +723,7 @@ impl Reader {
                             out,
                             wake,
                             Event::InitialWindowPreview {
+                                can_older: page.older.is_some(),
                                 rows: page.rows,
                                 boundary,
                             },
@@ -640,7 +733,8 @@ impl Reader {
                             return Ok(Turn::Stop);
                         }
                     }
-                    self.quiet = Instant::now() + Duration::from_millis(200);
+                    self.quiet =
+                        Instant::now() + Duration::from_millis(if shown_tail { 500 } else { 200 });
                 }
                 Err(PageFailure::StreamClosed) => {
                     return Ok(Turn::Next);
@@ -1049,6 +1143,7 @@ enum PageFailure {
 enum Fence<'a> {
     Live(u64),
     History(u64),
+    Navigation(u64, u64),
     Cold {
         revision: u64,
         execution_revision: u64,
@@ -1061,6 +1156,10 @@ impl Fence<'_> {
         match self {
             Self::Live(stamp) => wire.valid(stamp),
             Self::History(revision) => wire.history_current(revision),
+            Self::Navigation(revision, interruption) => {
+                wire.history_current(revision)
+                    && wire.interruption_revision.load(SeqCst) == interruption
+            }
             Self::Cold {
                 revision,
                 execution_revision,
@@ -1074,6 +1173,7 @@ impl Fence<'_> {
     }
 }
 
+#[cfg(test)]
 async fn read_page(
     backend: &Backend,
     reading: Option<&ReadingLane>,

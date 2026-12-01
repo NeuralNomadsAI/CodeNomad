@@ -97,7 +97,7 @@ async fn fixture(
                 {
                     let outline = path.ends_with("/outline");
                     let id = request.body["sessionID"].as_str().unwrap();
-                    if id == "ses-slow" {
+                    if (id == "ses-slow" && !outline) || (id == "ses-next" && outline) {
                         trace.record(if outline {
                             "slow-outline"
                         } else {
@@ -112,13 +112,7 @@ async fn fixture(
                         return;
                     }
                     let prefetched = header.contains("x-codenomad-history-placement: 1");
-                    let stage = if outline && prefetched {
-                        "prefetch-outline"
-                    } else if outline {
-                        "outline"
-                    } else {
-                        "window"
-                    };
+                    let stage = if outline { "outline" } else { "window" };
                     trace.record(stage);
                     tokio::time::sleep(Duration::from_millis(if outline { 95 } else { 70 })).await;
                     let value = if outline {
@@ -156,6 +150,9 @@ async fn fixture(
                         {stamp}Content-Length: {}\r\nConnection: close\r\n\r\n",
                         response.len()
                     );
+                    if id == "ses-b" && !outline {
+                        trace.record("window-response");
+                    }
                     request.send(&response_headers, response.as_bytes()).await;
                     return;
                 }
@@ -170,6 +167,9 @@ async fn fixture(
                             trace.record("next-placement");
                             tokio::time::sleep(Duration::from_millis(300)).await;
                             trace.record("next-placement-done");
+                        } else if id == "ses-live" {
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            trace.record("live-placement-done");
                         } else {
                             trace.record("placement");
                             tokio::time::sleep(Duration::from_millis(35)).await;
@@ -355,10 +355,7 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
         };
         assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
         if !baseline {
-            assert!(trace.count_after("window", start) > 0);
-            assert!(
-                trace.time("prefetch-outline").unwrap() < trace.time("placement-done").unwrap()
-            );
+            assert!(trace.time("window").unwrap() < trace.time("placement-done").unwrap());
             assert!(first - start < Duration::from_millis(200));
             rt.update(crate::shell::command_palette::run_undo);
         }
@@ -394,8 +391,24 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
                 "the shared read must become the authoritative reader page"
             );
             assert!(rt.state.transcript_display.timeline.has_outline());
-            rt.update(crate::shell::command_palette::run_undo);
+            assert!(trace.time("outline").unwrap() >= trace.time("window-response").unwrap());
             let deadline = Instant::now() + Duration::from_secs(2);
+            while rt
+                .state
+                .reader
+                .as_ref()
+                .is_none_or(|reader| !reader.has_visible_window())
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "authoritative transcript did not settle"
+                );
+                rt.update(|s, _| {
+                    crate::chat::events::poll_chat(s, 64);
+                });
+                tokio::time::sleep(Duration::from_millis(4)).await;
+            }
+            rt.update(crate::shell::command_palette::run_undo);
             while trace.count_after("mutation", start) == 0 {
                 assert!(
                     Instant::now() < deadline,
@@ -408,7 +421,6 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
             while crate::workspace::active_session(&rt.state) != Some("ses-slow")
                 || !rt.state.conversation_stream_connected
                 || trace.time("slow-window").is_none()
-                || trace.time("slow-outline").is_none()
             {
                 rt.update(|s, tx| {
                     super::poll(s, tx);
@@ -428,7 +440,7 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
             let deadline = Instant::now() + Duration::from_secs(2);
             while crate::workspace::active_session(&rt.state) != Some("ses-next")
                 || trace.time("cancelled-window").is_none()
-                || trace.time("cancelled-outline").is_none()
+                || trace.time("slow-outline").is_none()
             {
                 rt.update(|s, tx| {
                     super::poll(s, tx);
@@ -437,13 +449,12 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
                 });
                 assert!(
                     Instant::now() < deadline,
-                    "newer switch did not cancel both held HTTP reads"
+                    "newer switch did not cancel the old window and start the new outline"
                 );
                 tokio::time::sleep(Duration::from_millis(4)).await;
             }
             let placement = trace.time("next-placement-done").unwrap();
             assert!(trace.time("cancelled-window").unwrap() < placement);
-            assert!(trace.time("cancelled-outline").unwrap() < placement);
             assert!(
                 rt.state
                     .messages
@@ -484,6 +495,10 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
             assert!(
                 !streaming.is_finished(),
                 "the prefix must paint before streaming stops"
+            );
+            assert!(
+                trace.time("cancelled-outline").unwrap()
+                    < trace.time("live-placement-done").unwrap()
             );
             streaming.abort();
         }

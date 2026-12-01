@@ -515,9 +515,13 @@ fn recovery_transport_wakes_immediately_on_demand_and_retry_after_drop() {
     });
 }
 
-async fn read_request_with_body(stream: &mut BufReader<tokio::net::TcpStream>) -> (String, String) {
+async fn read_request_with_body(
+    stream: &mut BufReader<tokio::net::TcpStream>,
+) -> Option<(String, String)> {
     let mut first = String::new();
-    assert!(stream.read_line(&mut first).await.unwrap() > 0);
+    if stream.read_line(&mut first).await.unwrap() == 0 {
+        return None;
+    }
     let mut content_len = 0usize;
     loop {
         let mut line = String::new();
@@ -538,7 +542,7 @@ async fn read_request_with_body(stream: &mut BufReader<tokio::net::TcpStream>) -
     } else {
         String::new()
     };
-    (first, body)
+    Some((first, body))
 }
 
 async fn write_json(stream: &mut BufReader<tokio::net::TcpStream>, body: &str) {
@@ -561,13 +565,104 @@ async fn accept_window(
     loop {
         let (socket, _) = listener.accept().await.unwrap();
         let mut stream = BufReader::new(socket);
-        let (req, body) = read_request_with_body(&mut stream).await;
+        let Some((req, body)) = read_request_with_body(&mut stream).await else {
+            // A fenced read can drop its connection before sending the request.
+            continue;
+        };
         if req.starts_with("GET /workspaces/workspace/instance/api/session/session/inbox") {
             write_json(&mut stream, r#"{"data":[]}"#).await;
             continue;
         }
         return (stream, req, body);
     }
+}
+
+#[test]
+fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_sync() {
+    async fn send_frame(stream: &mut BufReader<tokio::net::TcpStream>, frame: &serde_json::Value) {
+        stream
+            .get_mut()
+            .write_all(format!("data: {frame}\n\n").as_bytes())
+            .await
+            .unwrap();
+    }
+
+    run(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut backend = Backend::unauthenticated(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            backend.workspace = "workspace".into();
+            backend.session = "session".into();
+            let (out, events) = bounded(32);
+            let (commands, input) = bounded(4);
+            let (request, observer) = demand::open();
+            let (content, snapshots) = bounded(8);
+            request.publish(None);
+            let task = tokio::spawn(crate::transport::run_backend_reading(
+                backend, out, input, Arc::new(|| {}), ReadingLane {
+                    demand: observer, events: content, connection: Default::default(),
+                    on_session_deleted: None, revoked: Default::default(),
+                },
+            ));
+
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut sse = BufReader::new(socket);
+            read_request_with_body(&mut sse).await.unwrap();
+            sse.get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                .await.unwrap();
+            send_frame(&mut sse, &serde_json::json!({
+                "type":"instance.eventStatus","instanceId":"workspace","status":"connected"
+            })).await;
+            while !matches!(events.recv().await.unwrap(), Event::AgentHint(true)) {}
+
+            let generation = request.publish(Some(demand::Target::JumpLatest));
+            let latest = r#"{"status":"window","latest":true,"older":null,"newer":null,"messages":[{"id":"tail","type":"assistant","content":[{"type":"text","text":"AB"}]}]}"#;
+            {
+                let (mut window, route, body) = accept_window(&listener).await;
+                assert!(route.contains("session-history/window") && body.contains("\"kind\":\"latest\""));
+                send_frame(&mut sse, &serde_json::json!({
+                    "type":"instance.event","instanceId":"workspace","event":{
+                        "id":"delta","type":"session.text.delta","data":{
+                            "sessionID":"session","assistantMessageID":"tail","delta":"B"
+                        }
+                    }
+                })).await;
+                tokio::time::sleep(Duration::from_millis(75)).await;
+                write_json(&mut window, latest).await;
+                let (seen_generation, event) = loop {
+                    let (generation, _, event) = snapshots.recv().await.unwrap();
+                    if !matches!(event, Event::Inbox { .. }) {
+                        break (generation, event);
+                    }
+                };
+                let Event::ReaderNavigation { page, fence, preview: true, .. } = event else {
+                    panic!("expected display-only tail, got {event:?}");
+                };
+                assert_eq!(seen_generation, generation);
+                assert!(fence.is_current());
+                assert_eq!(page.rows[0].body, "AB");
+            }
+            // The same demand reconciles once a window can be confirmed without intervening SSE.
+            let (mut window, _, _) = accept_window(&listener).await;
+            write_json(&mut window, r#"{"status":"window","latest":true,"messages":[{"id":"tail","type":"assistant","time":{"completed":3},"content":[{"type":"text","text":"ABC"}]}]}"#).await;
+            let (mut status, _, _) = accept_window(&listener).await;
+            write_json(&mut status, r#"{"id":"session","time":{"busy":2,"idle":4}}"#).await;
+            let page = loop {
+                match snapshots.recv().await.unwrap().2 {
+                    Event::Inbox { .. } | Event::ReaderNavigation { preview: true, .. } => {}
+                    Event::ReaderNavigation { page, fence, preview: false, .. } => {
+                        assert!(fence.is_current());
+                        break page;
+                    }
+                    other => panic!("retry should trigger direct reconciliation: {other:?}"),
+                }
+            };
+            assert_eq!(page.rows[0].body, "ABC");
+            drop(commands);
+            task.abort();
+        }).await.unwrap();
+    });
 }
 
 #[test]
@@ -606,7 +701,7 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
             // 1. Open SSE while suspended.
             let (socket, _) = listener.accept().await.unwrap();
             let mut sse = BufReader::new(socket);
-            let (req, _) = read_request_with_body(&mut sse).await;
+            let (req, _) = read_request_with_body(&mut sse).await.unwrap();
             assert!(req.contains("connectionId=hub-1"), "got {req}");
             sse.get_mut()
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
@@ -676,7 +771,9 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
             while let Ok(Ok((socket, _))) = tokio::time::timeout_at(deadline, listener.accept()).await
             {
                 let mut extra = BufReader::new(socket);
-                let (req, body) = read_request_with_body(&mut extra).await;
+                let Some((req, body)) = read_request_with_body(&mut extra).await else {
+                    continue;
+                };
                 if req.starts_with("GET /workspaces/workspace/instance/api/session/session/inbox") {
                     write_json(&mut extra, r#"{"data":[]}"#).await;
                 } else {

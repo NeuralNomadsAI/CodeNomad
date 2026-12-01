@@ -541,6 +541,12 @@ impl Backend {
     }
 
     pub async fn page(&self, target: Value) -> Result<Page> {
+        let (page, errors) = self.read_window(target).await?;
+        errors.publish(self);
+        Ok(page)
+    }
+
+    pub(crate) async fn read_window(&self, target: Value) -> Result<(Page, WindowMetadata)> {
         // Match the broker's window envelope; other endpoints retain their own limits.
         let value = read_json_limited(
             self.window_response(&target, false).await?,
@@ -549,8 +555,7 @@ impl Backend {
         .await?;
         let metadata = window_metadata(&value);
         let page = history::decode_target(value, &target)?;
-        metadata.publish(self);
-        Ok(page)
+        Ok((page, metadata))
     }
     pub(crate) async fn page_raw_tools(
         &self,
@@ -770,7 +775,7 @@ impl Backend {
         }
     }
 
-    async fn read_running(&self, page: &mut Page) -> Result<()> {
+    pub(crate) async fn read_running(&self, page: &mut Page) -> Result<()> {
         Self::apply_running(page, &self.read_activity_session(false).await?);
         Ok(())
     }
@@ -830,23 +835,28 @@ impl Backend {
     pub(crate) async fn reading_window(
         &self,
         target: &crate::recovery::demand::Target,
-    ) -> Result<Page> {
+    ) -> Result<(Page, WindowMetadata)> {
         use crate::recovery::demand::Target;
         let request = match target {
-            Target::Latest => json!({"kind":"latest"}),
+            Target::Latest | Target::JumpLatest => json!({"kind":"latest"}),
+            Target::Oldest => json!({"kind":"oldest"}),
+            Target::AwaitAnchor => return Err("awaiting an explicit history anchor".into()),
             Target::Around(id) => json!({"kind":"around", "messageID":id}),
         };
-        let mut page = match (target, self.page(request).await) {
+        let (mut page, errors) = match (target, self.read_window(request).await) {
             (Target::Around(_), Err(error)) if error.is::<history::AnchorMissing>() => {
-                self.page(json!({"kind":"latest"})).await?
+                self.read_window(json!({"kind":"latest"})).await?
             }
-            (Target::Around(id), Ok(page)) if !page.rows.iter().any(|row| &row.id == id) => {
+            (Target::Around(id), Ok((page, _))) if !page.rows.iter().any(|row| &row.id == id) => {
                 return Err("resident anchor missing".into());
             }
             (_, result) => result?,
         };
+        if matches!(target, Target::Oldest) && page.older.is_some() {
+            return Err("oldest history has an older cursor".into());
+        }
         self.read_running(&mut page).await?;
-        Ok(page)
+        Ok((page, errors))
     }
 
     pub(crate) async fn confirm_prefetched_window(
@@ -1020,7 +1030,7 @@ impl Backend {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HistoryFence {
     backend: Backend,
     location: u64,
@@ -1046,7 +1056,8 @@ impl std::fmt::Display for ColdPlacementChanged {
 
 impl std::error::Error for ColdPlacementChanged {}
 
-struct WindowMetadata {
+#[derive(Default)]
+pub(crate) struct WindowMetadata {
     latest: bool,
     messages: Vec<WindowMessageMetadata>,
 }
@@ -1059,7 +1070,7 @@ struct WindowMessageMetadata {
 }
 
 impl WindowMetadata {
-    fn publish(self, backend: &Backend) {
+    pub(crate) fn publish(self, backend: &Backend) {
         for WindowMessageMetadata {
             id,
             created,
@@ -1156,6 +1167,12 @@ impl WindowFence {
         } else {
             std::future::pending::<()>().await;
         }
+    }
+}
+
+impl std::fmt::Debug for HistoryFence {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("HistoryFence").finish_non_exhaustive()
     }
 }
 

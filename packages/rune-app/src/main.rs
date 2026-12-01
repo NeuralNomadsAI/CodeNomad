@@ -298,6 +298,11 @@ fn request_older(s: &mut State, tx: &mut Tx) {
     }
 }
 fn latest(s: &mut State, tx: &mut Tx) {
+    if s.stream_offline || s.phase.reconnecting() {
+        timeline::cancel_jump(s);
+        tx.scroll_to_bottom_instant("history");
+        return;
+    }
     if s.reader.is_none() && s.history_detached {
         if s.commands
             .as_ref()
@@ -383,6 +388,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         | rearmed_replay
         | restored
         | transcript_state::Display::poll(s, chat, now, tx);
+    workspace::outlines::poll(s);
     changed |= chat::ToolDiffPreferences::sync_focused_agent_control(s, tx.focused());
     platform::web_form_cap::sync(agent::focused_form_editor_utf16(s));
     changed |= platform::titlebar::poll(s);

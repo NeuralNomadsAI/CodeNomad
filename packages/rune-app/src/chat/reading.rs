@@ -774,6 +774,17 @@ impl Reading {
         self.note_programmatic_scroll();
     }
 
+    pub(super) fn go_to_top(&mut self) {
+        self.following = false;
+        self.top = None;
+        self.passage = None;
+        self.jump = None;
+        self.resize_anchor = None;
+        self.frame_restore = None;
+        self.end_wheel_gesture();
+        self.note_programmatic_scroll();
+    }
+
     pub(super) fn apply_restored(&mut self, bookmark: &Bookmark, revision: u64, width_grew: bool) {
         match bookmark {
             Bookmark::Latest => self.reset_to_latest(revision),
@@ -1563,18 +1574,21 @@ pub(crate) fn viewport(s: &State, history: El, scroll_stack: bool) -> El {
     })
 }
 
-pub(crate) fn note_history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) {
+pub(crate) fn history_paging_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let has_project = s.screen.launcher().is_some_and(|l| l.project.is_some());
     if s.screen.is_launcher()
         || !crate::timeline::conversation_shown(s)
+        || (crate::chat::reader::placement_pending(s)
+            && (crate::launcher::pending_selection(s).is_some() || s.messages.is_empty()))
         || (has_project && s.shell.has_floating())
         || event.mods.cmd
         || event.mods.alt
         || event.mods.ctrl
     {
-        return;
+        return false;
     }
     let history_focused = tx.focused() == Some("history");
+    let endpoint = !event.mods.shift && matches!(event.key, rune::Key::Home | rune::Key::End);
     let paging = match &event.key {
         rune::Key::PageUp | rune::Key::PageDown | rune::Key::Home | rune::Key::End => true,
         rune::Key::Up | rune::Key::Down => history_focused && !event.mods.shift,
@@ -1582,7 +1596,7 @@ pub(crate) fn note_history_paging_key(s: &mut State, event: &rune::KeyEvent, tx:
         _ => false,
     };
     if !paging {
-        return;
+        return false;
     }
     let session_list_pageable = has_project
         && s.shell.visible(0)
@@ -1622,7 +1636,8 @@ pub(crate) fn note_history_paging_key(s: &mut State, event: &rune::KeyEvent, tx:
             || (hovered_bits & HOVER_TIMELINE != 0 && crate::timeline::rail_pageable(s))
             || (hovered_bits & HOVER_COMPOSER != 0 && composer_pageable)
             || (hovered_bits & HOVER_SESSION_STACK != 0 && stack_pageable));
-    let history_pageable = s.transcript_display.reading().scroll_state.get().max > 0.5;
+    let history_pageable = s.transcript_display.reading().scroll_state.get().max > 0.5
+        || (endpoint && (s.can_older || s.history_detached));
     let tree_fallback_is_history =
         history_pageable && !session_list_before_history_pageable && !stack_pageable;
     let targets_history = focused_in_history
@@ -1640,9 +1655,22 @@ pub(crate) fn note_history_paging_key(s: &mut State, event: &rune::KeyEvent, tx:
         if let Some(reader) = &mut s.reader {
             reader.clear_sync_undo();
         }
+        if endpoint {
+            if event.key == rune::Key::End && (s.stream_offline || s.phase.reconnecting()) {
+                return false;
+            }
+            if !tx.key_repeat() {
+                if event.key == rune::Key::Home {
+                    return crate::chat::reader::oldest(s, tx);
+                }
+                crate::latest(s, tx);
+            }
+            return true;
+        }
     } else if reading.on_history_input_pending(clock, false, false) {
         tx.wake_after(std::time::Duration::ZERO);
     }
+    false
 }
 
 fn replay_anchor_present(s: &State, anchor: &Bookmark) -> bool {

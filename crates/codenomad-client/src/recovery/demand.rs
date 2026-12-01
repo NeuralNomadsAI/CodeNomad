@@ -5,6 +5,9 @@ use std::sync::{Arc, Mutex};
 pub enum Target {
     #[default]
     Latest,
+    JumpLatest,
+    AwaitAnchor,
+    Oldest,
     Around(String),
 }
 

@@ -358,7 +358,9 @@ fn downwards_input_revokes_oldest_before_admitting_its_response() {
         commands.try_recv().is_err(),
         "programmatic positioning is local"
     );
-    rt.update(crate::chat::reader::oldest);
+    rt.update(|s, tx| {
+        crate::chat::reader::oldest(s, tx);
+    });
     let Command::Page(Oldest, cancelled) = commands.try_recv().unwrap() else {
         panic!("oldest request");
     };

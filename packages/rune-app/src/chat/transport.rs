@@ -120,9 +120,20 @@ fn launch(
             s.reader = Some(reader);
             Some(lane)
         }
-        Startup::Configured { .. } => {
-            s.reader = None;
-            None
+        Startup::Configured { bootstrap } => {
+            if crate::platform::setting("RUNE_BACKEND").is_some() && !crate::local_stress() {
+                let (mut reader, lane) = super::reader::Reader::open();
+                if !(*bootstrap
+                    && crate::platform::setting("RUNE_EMPTY_SESSION").as_deref() == Some("1"))
+                {
+                    reader.start_configured_history();
+                }
+                s.reader = Some(reader);
+                Some(lane)
+            } else {
+                s.reader = None;
+                None
+            }
         }
     };
     let wake = s.wake.clone();
@@ -135,7 +146,9 @@ fn launch(
             return;
         }
         match startup {
-            Startup::Configured { bootstrap } => run_configured(out, input, wake, bootstrap).await,
+            Startup::Configured { bootstrap } => {
+                run_configured(out, input, wake, bootstrap, reading).await
+            }
             Startup::Bound(backend) => {
                 run_bound(
                     Ok(backend),
@@ -154,7 +167,7 @@ fn launch(
 
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(crate) async fn run_async(out: Sender<Event>, input: Receiver<Command>, wake: rune::Waker) {
-    run_configured(out, input, wake, true).await;
+    run_configured(out, input, wake, true, None).await;
 }
 
 async fn run_configured(
@@ -162,6 +175,7 @@ async fn run_configured(
     input: Receiver<Command>,
     wake: rune::Waker,
     bootstrap: bool,
+    reading: Option<codenomad_client::recovery::ReadingLane>,
 ) {
     if crate::platform::setting("RUNE_BACKEND").is_some() && !crate::local_stress() {
         match crate::platform::configured_target(bootstrap) {
@@ -170,7 +184,8 @@ async fn run_configured(
                 let token = bootstrap
                     .then(|| crate::platform::setting("RUNE_BOOTSTRAP_TOKEN"))
                     .flatten();
-                authenticate_and_run(target, password, token, out, input, wake).await;
+                authenticate_and_run_bound(target, password, token, out, input, wake, reading)
+                    .await;
             }
             Err(error) => run_bound(Err(error), out, input, wake, None, None, None).await,
         }
@@ -182,13 +197,26 @@ async fn run_configured(
     publish(&out, &wake, Event::Failed).await;
 }
 
+#[cfg(test)]
 pub(crate) async fn authenticate_and_run(
+    target: crate::backend::Backend,
+    password: String,
+    token: Option<String>,
+    out: Sender<Event>,
+    input: Receiver<Command>,
+    wake: rune::Waker,
+) {
+    authenticate_and_run_bound(target, password, token, out, input, wake, None).await;
+}
+
+async fn authenticate_and_run_bound(
     mut target: crate::backend::Backend,
     password: String,
     token: Option<String>,
     out: Sender<Event>,
     input: Receiver<Command>,
     wake: rune::Waker,
+    reading: Option<codenomad_client::recovery::ReadingLane>,
 ) {
     let result = target.authenticate(&password, token.as_deref()).await;
     drop((password, token));
@@ -202,7 +230,7 @@ pub(crate) async fn authenticate_and_run(
         Ok(()) => match target.prompt_directory().await {
             Ok(directory) => {
                 target.session_directory = Some(directory);
-                run_bound(Ok(target), out, input, wake, None, None, None).await;
+                run_bound(Ok(target), out, input, wake, reading, None, None).await;
             }
             Err(error) if codenomad_client::http::authentication_expired(&error) => {
                 publish(&out, &wake, Event::authentication_required(target)).await;

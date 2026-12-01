@@ -179,6 +179,12 @@ pub enum Event {
         page: Page,
         version: u64,
     },
+    ReaderNavigation {
+        page: Page,
+        version: u64,
+        fence: crate::backend::HistoryFence,
+        preview: bool,
+    },
     GuardedReaderSync {
         page: Page,
         version: u64,
@@ -186,6 +192,7 @@ pub enum Event {
     },
     InitialWindowPreview {
         rows: Vec<crate::history::Row>,
+        can_older: bool,
         boundary: crate::backend::HistoryFence,
     },
     Older(Page),

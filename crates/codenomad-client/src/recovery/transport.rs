@@ -1081,9 +1081,15 @@ pub(crate) async fn run_with_reading_fenced(
                     }
                     _ => {}
                 }
-                if !reader.active_reader || reading.is_some() && reader.historical {
+                let waiting_for_tail = reading.is_some() && reader.latest_snapshot_pending();
+                if !reader.active_reader
+                    || reading.is_some() && reader.historical
+                    || waiting_for_tail
+                {
                     match kind {
                         "session.step.started" => {
+                            reader.execution_settlement = 0;
+                            reader.execution_ended_at = None;
                             reader.busy = true;
                             publish(
                                 &out,
@@ -1098,7 +1104,15 @@ pub(crate) async fn run_with_reading_fenced(
                         "session.execution.succeeded"
                         | "session.execution.failed"
                         | "session.execution.interrupted" => {
+                            reader.execution_settlement = 3;
+                            reader.execution_ended_at =
+                                native["created"].as_u64().filter(|&at| at > 0);
                             reader.busy = false;
+                            if waiting_for_tail {
+                                reader.unpark();
+                                reader.dirty = true;
+                                reader.quiet = Instant::now();
+                            }
                             publish(
                                 &out,
                                 &wake,
@@ -1109,14 +1123,31 @@ pub(crate) async fn run_with_reading_fenced(
                             )
                             .await;
                         }
+                        "session.tool.success" | "session.tool.failed" if waiting_for_tail => {
+                            if let Some((id, call)) = native["data"]["assistantMessageID"]
+                                .as_str()
+                                .filter(|id| history::valid_id(id))
+                                .zip(
+                                    native["data"]["id"]
+                                        .as_str()
+                                        .filter(|id| !id.is_empty() && id.len() <= 256),
+                                )
+                                && reader.owed_tools.len() < 64
+                            {
+                                reader
+                                    .owed_tools
+                                    .entry((id.into(), call.into()))
+                                    .or_insert(0);
+                            }
+                        }
                         _ => {}
                     }
+                    if !waiting_for_tail {
+                        continue;
+                    }
+                } else if v <= reader.fence || !reader.seen.insert(&native) {
                     continue;
-                }
-                if v <= reader.fence || !reader.seen.insert(&native) {
-                    continue;
-                }
-                if kind == "session.synthetic" {
+                } else if kind == "session.synthetic" {
                     reader.dirty = true;
                     reader.quiet = Instant::now() + Duration::from_millis(100);
                     if !reader.historical
@@ -1151,284 +1182,295 @@ pub(crate) async fn run_with_reading_fenced(
                         }
                     }
                     continue;
-                }
-                if reader.historical {
+                } else if reader.historical {
                     continue;
-                }
-                let id = native["data"]["assistantMessageID"]
-                    .as_str()
-                    .unwrap_or_default();
-                match kind {
-                    "session.step.started" => {
-                        reader.execution_settlement = 0;
-                        if !reader.inbox.is_empty() || reader.has_inbox_flight() {
-                            reader.schedule_inbox_sync(Duration::from_millis(100));
-                        }
-                        let mut reconciled = false;
-                        let turn_start = reader
-                            .resident
-                            .iter()
-                            .rposition(|r| r.role == "user")
-                            .map_or(0, |idx| idx + 1);
-                        for row in &reader.resident[turn_start..] {
-                            if row.id == id {
-                                continue;
+                } else {
+                    let id = native["data"]["assistantMessageID"]
+                        .as_str()
+                        .unwrap_or_default();
+                    match kind {
+                        "session.step.started" => {
+                            reader.execution_settlement = 0;
+                            if !reader.inbox.is_empty() || reader.has_inbox_flight() {
+                                reader.schedule_inbox_sync(Duration::from_millis(100));
                             }
-                            for part in &row.parts {
-                                if let content::Part::Tool(tool) = part
-                                    && matches!(
-                                        tool.status.as_str(),
-                                        "pending" | "streaming" | "running"
-                                    )
-                                    && reader.owed_tools.len() < 64
+                            let mut reconciled = false;
+                            let turn_start = reader
+                                .resident
+                                .iter()
+                                .rposition(|r| r.role == "user")
+                                .map_or(0, |idx| idx + 1);
+                            for row in &reader.resident[turn_start..] {
+                                if row.id == id {
+                                    continue;
+                                }
+                                for part in &row.parts {
+                                    if let content::Part::Tool(tool) = part
+                                        && matches!(
+                                            tool.status.as_str(),
+                                            "pending" | "streaming" | "running"
+                                        )
+                                        && reader.owed_tools.len() < 64
+                                    {
+                                        reader
+                                            .owed_tools
+                                            .entry((row.id.clone(), tool.id.clone()))
+                                            .or_insert(0);
+                                        reconciled = true;
+                                    }
+                                }
+                            }
+                            if reconciled && !reader.dirty {
+                                reader.dirty = true;
+                                reader.quiet = Instant::now() + Duration::from_millis(100);
+                            }
+                            if let Some(prior) = reader.resident.iter().find(|row| row.id == id) {
+                                if !can_restart(prior) {
+                                    if !reader.dirty && reader.repairs < 3 {
+                                        reader.repairs += 1;
+                                        reader.dirty = true;
+                                        reader.quiet = Instant::now() + Duration::from_millis(100);
+                                    }
+                                    continue;
+                                }
+                            }
+                            if !reader.busy {
+                                reader.repairs = 0;
+                                reader.settlement_reads = 0;
+                            }
+                            reader.busy = true;
+                            if reading.is_some() {
+                                publish(
+                                    &out,
+                                    &wake,
+                                    Event::ObservedRunning {
+                                        running: true,
+                                        version: v,
+                                    },
+                                )
+                                .await;
+                            }
+                            if let Some(Event::Message(row)) = crate::wire::decode_native(&native) {
+                                if let Some(created) = native["time"]["created"]
+                                    .as_u64()
+                                    .or_else(|| native["created"].as_u64())
+                                    .filter(|ms| *ms > 0)
                                 {
-                                    reader
-                                        .owed_tools
-                                        .entry((row.id.clone(), tool.id.clone()))
-                                        .or_insert(0);
-                                    reconciled = true;
+                                    backend.record_message_created_if_absent(&row.id, created);
+                                }
+                                if row.role != "user"
+                                    && let Some(meta) =
+                                        Backend::extract_message_meta(&native["data"])
+                                            .or_else(|| Backend::extract_message_meta(&native))
+                                {
+                                    backend.record_message_meta_if_absent(&row.id, meta);
+                                }
+                                if reader.known.insert(row.id.clone()) {
+                                    if reader.resident.len() >= history::MAX_ROWS {
+                                        return Err("resident row budget reached".into());
+                                    }
+                                    reader.resident.push(row.clone().into());
+                                    reader_event(
+                                        reading,
+                                        reader.generation,
+                                        &out,
+                                        &wake,
+                                        Event::Message(row),
+                                    )
+                                    .await;
                                 }
                             }
                         }
-                        if reconciled && !reader.dirty {
-                            reader.dirty = true;
-                            reader.quiet = Instant::now() + Duration::from_millis(100);
-                        }
-                        if let Some(prior) = reader.resident.iter().find(|row| row.id == id) {
-                            if !can_restart(prior) {
-                                if !reader.dirty && reader.repairs < 3 {
-                                    reader.repairs += 1;
-                                    reader.dirty = true;
-                                    reader.quiet = Instant::now() + Duration::from_millis(100);
-                                }
-                                continue;
+                        "session.step.ended" => {
+                            if !reader.inbox.is_empty() || reader.has_inbox_flight() {
+                                reader.schedule_inbox_sync(Duration::from_millis(100));
                             }
-                        }
-                        if !reader.busy {
-                            reader.repairs = 0;
-                            reader.settlement_reads = 0;
-                        }
-                        reader.busy = true;
-                        if reading.is_some() {
-                            publish(
-                                &out,
-                                &wake,
-                                Event::ObservedRunning {
-                                    running: true,
-                                    version: v,
-                                },
-                            )
-                            .await;
-                        }
-                        if let Some(Event::Message(row)) = crate::wire::decode_native(&native) {
-                            if let Some(created) = native["time"]["created"]
-                                .as_u64()
-                                .or_else(|| native["created"].as_u64())
-                                .filter(|ms| *ms > 0)
+                            if let Some(usage) = content::Usage::decode(&native["data"])
+                                && let Some(row) = reader
+                                    .resident
+                                    .iter_mut()
+                                    .find(|row| row.id == id && !row.completed)
                             {
-                                backend.record_message_created_if_absent(&row.id, created);
-                            }
-                            if row.role != "user"
-                                && let Some(meta) = Backend::extract_message_meta(&native["data"])
-                                    .or_else(|| Backend::extract_message_meta(&native))
-                            {
-                                backend.record_message_meta_if_absent(&row.id, meta);
-                            }
-                            if reader.known.insert(row.id.clone()) {
-                                if reader.resident.len() >= history::MAX_ROWS {
-                                    return Err("resident row budget reached".into());
-                                }
-                                reader.resident.push(row.clone().into());
+                                Arc::make_mut(row).usage = Some(usage);
                                 reader_event(
                                     reading,
                                     reader.generation,
                                     &out,
                                     &wake,
-                                    Event::Message(row),
+                                    Event::StepUsage(id.into(), usage),
                                 )
                                 .await;
                             }
                         }
-                    }
-                    "session.step.ended" => {
-                        if !reader.inbox.is_empty() || reader.has_inbox_flight() {
-                            reader.schedule_inbox_sync(Duration::from_millis(100));
-                        }
-                        if let Some(usage) = content::Usage::decode(&native["data"])
-                            && let Some(row) = reader
-                                .resident
-                                .iter_mut()
-                                .find(|row| row.id == id && !row.completed)
-                        {
-                            Arc::make_mut(row).usage = Some(usage);
-                            reader_event(
-                                reading,
-                                reader.generation,
-                                &out,
-                                &wake,
-                                Event::StepUsage(id.into(), usage),
-                            )
-                            .await;
-                        }
-                    }
-                    "session.text.started" | "session.text.delta" | "session.text.ended" => {
-                        let Some(Event::Text(_, event)) = crate::wire::decode_native(&native)
-                        else {
-                            continue;
-                        };
-                        let row = reader.resident.iter_mut().find(|r| r.id == id);
-                        let ordinal = event.ordinal().or_else(|| {
-                            row.as_ref().and_then(|r| {
-                                r.parts
-                                    .iter()
-                                    .filter(|p| matches!(p, Part::Text(_)))
-                                    .count()
-                                    .checked_sub(1)
-                            })
-                        });
-                        let fit = match row {
-                            Some(row) => content::apply_text(Arc::make_mut(row), &event)?,
-                            None => TextFit::Repair,
-                        };
-                        if event.is_end() && fit == TextFit::Applied {
-                            if let Some(ordinal) = ordinal {
-                                reader.owed.remove(&(id.into(), ordinal));
-                            }
-                        }
-                        if matches!(fit, TextFit::Repair | TextFit::Settlement) {
-                            if let Some(ordinal) = ordinal {
-                                if reader.owed.len() >= 4096
-                                    && !reader.owed.contains(&(id.into(), ordinal))
-                                {
-                                    return Err("text repair target limit reached".into());
+                        "session.text.started" | "session.text.delta" | "session.text.ended" => {
+                            let Some(Event::Text(_, event)) = crate::wire::decode_native(&native)
+                            else {
+                                continue;
+                            };
+                            let row = reader.resident.iter_mut().find(|r| r.id == id);
+                            let ordinal = event.ordinal().or_else(|| {
+                                row.as_ref().and_then(|r| {
+                                    r.parts
+                                        .iter()
+                                        .filter(|p| matches!(p, Part::Text(_)))
+                                        .count()
+                                        .checked_sub(1)
+                                })
+                            });
+                            let fit = match row {
+                                Some(row) => content::apply_text(Arc::make_mut(row), &event)?,
+                                None => TextFit::Repair,
+                            };
+                            if event.is_end() && fit == TextFit::Applied {
+                                if let Some(ordinal) = ordinal {
+                                    reader.owed.remove(&(id.into(), ordinal));
                                 }
-                                reader.owed.insert((id.into(), ordinal));
                             }
-                        }
-                        if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
-                            reader.repairs += 1;
-                            reader.dirty = true;
-                            reader.quiet = Instant::now() + Duration::from_millis(100);
-                        }
-                        if matches!(fit, TextFit::Applied | TextFit::Settlement) {
-                            history::check(&reader.resident)?;
-                            reader_event(
-                                reading,
-                                reader.generation,
-                                &out,
-                                &wake,
-                                Event::Text(id.into(), event),
-                            )
-                            .await;
-                        }
-                    }
-                    "session.reasoning.started"
-                    | "session.reasoning.delta"
-                    | "session.reasoning.ended" => {
-                        let Some(Event::Reasoning(id, event)) = crate::wire::decode_native(&native)
-                        else {
-                            continue;
-                        };
-                        match content::apply_reasoning(&mut reader.resident, &id, &event) {
-                            TextFit::Applied => {
+                            if matches!(fit, TextFit::Repair | TextFit::Settlement) {
+                                if let Some(ordinal) = ordinal {
+                                    if reader.owed.len() >= 4096
+                                        && !reader.owed.contains(&(id.into(), ordinal))
+                                    {
+                                        return Err("text repair target limit reached".into());
+                                    }
+                                    reader.owed.insert((id.into(), ordinal));
+                                }
+                            }
+                            if fit == TextFit::Repair && !reader.dirty && reader.repairs < 3 {
+                                reader.repairs += 1;
+                                reader.dirty = true;
+                                reader.quiet = Instant::now() + Duration::from_millis(100);
+                            }
+                            if matches!(fit, TextFit::Applied | TextFit::Settlement) {
                                 history::check(&reader.resident)?;
                                 reader_event(
                                     reading,
                                     reader.generation,
                                     &out,
                                     &wake,
-                                    Event::Reasoning(id, event),
+                                    Event::Text(id.into(), event),
                                 )
                                 .await;
                             }
-                            TextFit::Repair if !reader.dirty && reader.repairs < 3 => {
-                                reader.repairs += 1;
-                                reader.dirty = true;
-                                reader.quiet = Instant::now() + Duration::from_millis(100);
-                            }
-                            _ => {}
                         }
-                    }
-                    kind if kind.starts_with("session.tool.") => {
-                        let row_idx = reader.resident.iter().position(|row| row.id == id);
-                        let (fit, ok) = row_idx.map_or((content::ToolFit::Repair, true), |i| {
-                            content::apply_tool_checked(
-                                &mut reader.resident,
-                                i,
-                                kind,
-                                &native["data"],
-                                native["created"].as_u64(),
-                            )
-                        });
-                        match fit {
-                            content::ToolFit::Applied(tool) => {
-                                if kind == "session.tool.called" {
-                                    reader.execution_settlement = 0;
+                        "session.reasoning.started"
+                        | "session.reasoning.delta"
+                        | "session.reasoning.ended" => {
+                            let Some(Event::Reasoning(id, event)) =
+                                crate::wire::decode_native(&native)
+                            else {
+                                continue;
+                            };
+                            match content::apply_reasoning(&mut reader.resident, &id, &event) {
+                                TextFit::Applied => {
+                                    history::check(&reader.resident)?;
+                                    reader_event(
+                                        reading,
+                                        reader.generation,
+                                        &out,
+                                        &wake,
+                                        Event::Reasoning(id, event),
+                                    )
+                                    .await;
                                 }
-                                if !ok {
+                                TextFit::Repair if !reader.dirty && reader.repairs < 3 => {
+                                    reader.repairs += 1;
+                                    reader.dirty = true;
+                                    reader.quiet = Instant::now() + Duration::from_millis(100);
+                                }
+                                _ => {}
+                            }
+                        }
+                        kind if kind.starts_with("session.tool.") => {
+                            let row_idx = reader.resident.iter().position(|row| row.id == id);
+                            let (fit, ok) = row_idx.map_or((content::ToolFit::Repair, true), |i| {
+                                content::apply_tool_checked(
+                                    &mut reader.resident,
+                                    i,
+                                    kind,
+                                    &native["data"],
+                                    native["created"].as_u64(),
+                                )
+                            });
+                            match fit {
+                                content::ToolFit::Applied(tool) => {
+                                    if kind == "session.tool.called" {
+                                        reader.execution_settlement = 0;
+                                    }
+                                    if !ok {
+                                        if !reader.dirty {
+                                            reader.dirty = true;
+                                            reader.quiet =
+                                                Instant::now() + Duration::from_millis(100);
+                                        }
+                                    } else {
+                                        reader_event(
+                                            reading,
+                                            reader.generation,
+                                            &out,
+                                            &wake,
+                                            Event::Tool(id.into(), tool),
+                                        )
+                                        .await;
+                                    }
+                                }
+                                content::ToolFit::Settled(tool) => {
+                                    if history::valid_id(id) && reader.owed_tools.len() < 64 {
+                                        reader
+                                            .owed_tools
+                                            .entry((id.into(), tool.id.clone()))
+                                            .or_insert(0);
+                                    }
+                                    if ok {
+                                        reader_event(
+                                            reading,
+                                            reader.generation,
+                                            &out,
+                                            &wake,
+                                            Event::Tool(id.into(), tool),
+                                        )
+                                        .await;
+                                    }
                                     if !reader.dirty {
                                         reader.dirty = true;
                                         reader.quiet = Instant::now() + Duration::from_millis(100);
                                     }
-                                } else {
-                                    reader_event(
-                                        reading,
-                                        reader.generation,
-                                        &out,
-                                        &wake,
-                                        Event::Tool(id.into(), tool),
-                                    )
-                                    .await;
                                 }
-                            }
-                            content::ToolFit::Settled(tool) => {
-                                if history::valid_id(id) && reader.owed_tools.len() < 64 {
-                                    reader
-                                        .owed_tools
-                                        .entry((id.into(), tool.id.clone()))
-                                        .or_insert(0);
-                                }
-                                if ok {
-                                    reader_event(
-                                        reading,
-                                        reader.generation,
-                                        &out,
-                                        &wake,
-                                        Event::Tool(id.into(), tool),
-                                    )
-                                    .await;
-                                }
-                                if !reader.dirty {
-                                    reader.dirty = true;
-                                    reader.quiet = Instant::now() + Duration::from_millis(100);
-                                }
-                            }
-                            content::ToolFit::Drop => {}
-                            content::ToolFit::Repair => {
-                                if matches!(kind, "session.tool.success" | "session.tool.failed") {
-                                    let known_call = native["data"]["id"]
-                                        .as_str()
-                                        .filter(|c| !c.is_empty() && c.len() <= 256)
-                                        .filter(|call| {
-                                            reader.resident.iter().any(|row| {
-                                                row.id == id
-                                                    && row.parts.iter().any(|part| {
-                                                        matches!(
-                                                            part,
-                                                            crate::content::Part::Tool(t)
-                                                                if t.id == *call
-                                                        )
-                                                    })
-                                            })
-                                        });
-                                    if let Some(call) = known_call
-                                        && reader.owed_tools.len() < 64
-                                    {
-                                        reader
-                                            .owed_tools
-                                            .entry((id.into(), call.into()))
-                                            .or_insert(0);
-                                        if !reader.dirty {
+                                content::ToolFit::Drop => {}
+                                content::ToolFit::Repair => {
+                                    if matches!(
+                                        kind,
+                                        "session.tool.success" | "session.tool.failed"
+                                    ) {
+                                        let known_call = native["data"]["id"]
+                                            .as_str()
+                                            .filter(|c| !c.is_empty() && c.len() <= 256)
+                                            .filter(|call| {
+                                                reader.resident.iter().any(|row| {
+                                                    row.id == id
+                                                        && row.parts.iter().any(|part| {
+                                                            matches!(
+                                                                part,
+                                                                crate::content::Part::Tool(t)
+                                                                    if t.id == *call
+                                                            )
+                                                        })
+                                                })
+                                            });
+                                        if let Some(call) = known_call
+                                            && reader.owed_tools.len() < 64
+                                        {
+                                            reader
+                                                .owed_tools
+                                                .entry((id.into(), call.into()))
+                                                .or_insert(0);
+                                            if !reader.dirty {
+                                                reader.dirty = true;
+                                                reader.quiet =
+                                                    Instant::now() + Duration::from_millis(100);
+                                            }
+                                        } else if !reader.dirty && reader.repairs < 3 {
+                                            reader.repairs += 1;
                                             reader.dirty = true;
                                             reader.quiet =
                                                 Instant::now() + Duration::from_millis(100);
@@ -1438,43 +1480,40 @@ pub(crate) async fn run_with_reading_fenced(
                                         reader.dirty = true;
                                         reader.quiet = Instant::now() + Duration::from_millis(100);
                                     }
-                                } else if !reader.dirty && reader.repairs < 3 {
-                                    reader.repairs += 1;
-                                    reader.dirty = true;
-                                    reader.quiet = Instant::now() + Duration::from_millis(100);
                                 }
                             }
                         }
-                    }
-                    "session.execution.succeeded"
-                    | "session.execution.failed"
-                    | "session.execution.interrupted" => {
-                        reader.terminal = reader.busy;
-                        reader.execution_settlement = 3;
-                        reader.execution_ended_at = native["created"].as_u64().filter(|&at| at > 0);
-                        if !reader.inbox.is_empty() || reader.has_inbox_flight() {
-                            reader.schedule_inbox_sync(Duration::from_millis(100));
+                        "session.execution.succeeded"
+                        | "session.execution.failed"
+                        | "session.execution.interrupted" => {
+                            reader.terminal = reader.busy;
+                            reader.execution_settlement = 3;
+                            reader.execution_ended_at =
+                                native["created"].as_u64().filter(|&at| at > 0);
+                            if !reader.inbox.is_empty() || reader.has_inbox_flight() {
+                                reader.schedule_inbox_sync(Duration::from_millis(100));
+                            }
+                            if reading.is_some() {
+                                publish(
+                                    &out,
+                                    &wake,
+                                    Event::ObservedRunning {
+                                        running: false,
+                                        version: v,
+                                    },
+                                )
+                                .await;
+                            }
+                            reader.unpark();
+                            reader.dirty = true;
+                            reader.quiet = Instant::now() + Duration::from_millis(100);
                         }
-                        if reading.is_some() {
-                            publish(
-                                &out,
-                                &wake,
-                                Event::ObservedRunning {
-                                    running: false,
-                                    version: v,
-                                },
-                            )
-                            .await;
+                        "session.shell.started" | "session.shell.ended" => {
+                            reader.dirty = true;
+                            reader.quiet = Instant::now() + Duration::from_millis(100);
                         }
-                        reader.unpark();
-                        reader.dirty = true;
-                        reader.quiet = Instant::now() + Duration::from_millis(100);
+                        _ => {}
                     }
-                    "session.shell.started" | "session.shell.ended" => {
-                        reader.dirty = true;
-                        reader.quiet = Instant::now() + Duration::from_millis(100);
-                    }
-                    _ => {}
                 }
             }
             _ => {}

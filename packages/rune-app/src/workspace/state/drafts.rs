@@ -403,7 +403,7 @@ pub(super) fn note_unconfirmed_for(
                     && current.active_session_id.as_deref() == Some(key)
         ) && if index == ui.active {
             s.composer.has_confirmed_prompt(
-                &s.messages,
+                crate::composer::confirmed_rows(s.reader.as_ref(), &s.messages),
                 s.transcript_display.queue.items(),
                 attempt_id,
             )

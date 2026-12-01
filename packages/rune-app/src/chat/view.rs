@@ -48,7 +48,7 @@ fn session_is_empty(s: &State) -> bool {
             false
         }
     };
-    s.phase != Phase::Loading
+    !awaiting_first_window(s)
         && !s.paging
         && !s.history_error
         && !failed
@@ -60,6 +60,17 @@ fn session_is_empty(s: &State) -> bool {
             .visible(&s.messages)
             .is_empty()
         && s.transcript_display.queue.items().is_empty()
+}
+
+fn awaiting_first_window(s: &State) -> bool {
+    s.phase == Phase::Loading
+        || (s.messages.is_empty()
+            && !s.history_error
+            && !s.stream_offline
+            && s.phase != Phase::Failed
+            && s.reader
+                .as_ref()
+                .is_some_and(|reader| !reader.has_visible_window()))
 }
 
 pub(crate) fn no_session_view(s: &State, cx: &mut Cx<State>) -> El {
@@ -268,6 +279,10 @@ pub(crate) fn chat_view(s: &State, cx: &mut Cx<State>) -> El {
                         .label(crate::strings::t("settings.voice.conversation.title"))
                         .drawn_rect_into(&s.tool_diff_preferences.history_bounds)
                         .children(super::receipts::session(s))
+                        .children(
+                            (s.messages.is_empty() && awaiting_first_window(s))
+                                .then(shell::history_loading),
+                        )
                         .children(empty.then(|| branded_empty_state(s, cx, false, "history")))
                         .child(transcript::rows(s, touch)),
                 );

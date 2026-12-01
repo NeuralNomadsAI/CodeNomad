@@ -454,6 +454,9 @@ pub(super) async fn relay(
         if crate::history::valid_id(&b.session)
             && let Some(event) = super::session_attention(native, &b.session)
         {
+            if matches!(event, WorkspaceEvent::SessionRequest { .. }) {
+                state.interruption_revision.fetch_add(1, SeqCst);
+            }
             out.send(Input::Workspace(epoch, event)).await?;
         }
         if moved_into_bound {

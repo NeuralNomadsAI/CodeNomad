@@ -327,11 +327,13 @@ fn a_proposed_anchor_commits_only_with_a_current_admission() {
             vec![(
                 "POST /api/workspaces/workspace/session-history/window HTTP/1.1",
                 Some(json!({"sessionID":"session","target":target})),
-                json!({"status":"window","messages":[{"id":"target","type":"user","text":"Here","time":{"created":1}}],
+                json!({"status":"window","messages":[{"id":"target","type":"assistant","time":{"created":1},
+                    "error":{"message":"from the offered window"}}],
                 "older":null,"newer":null,"latest":true,"resume":target}),
                 false,
             )],
             async |backend, _| {
+                backend.set_pending_execution_error(Some("known execution error".into()));
                 let wire = Arc::new(stream::State::default());
                 wire.alive.store(true, SeqCst);
                 wire.upstream.store(true, SeqCst);
@@ -342,8 +344,13 @@ fn a_proposed_anchor_commits_only_with_a_current_admission() {
                     message: "target".into(),
                     cancelled,
                 };
+                let resident = [crate::history::decode_message(&json!({
+                    "id":"target","type":"assistant"
+                }))
+                .unwrap()
+                .into()];
                 let (read, ()) = futures_lite::future::zip(
-                    offer.offer(&backend, &[], &wire, async |event| {
+                    offer.offer(&backend, &resident, &wire, async |event| {
                         out.send(event).await.is_ok()
                     }),
                     async {
@@ -368,6 +375,12 @@ fn a_proposed_anchor_commits_only_with_a_current_admission() {
                     matches!(read, crate::timeline::JumpOffer::Loaded(..)),
                     !invalidate && !superseded
                 );
+                let expected = if invalidate || superseded {
+                    "known execution error"
+                } else {
+                    "from the offered window"
+                };
+                assert_eq!(backend.recent_session_errors(&["target"]), [expected]);
             },
         );
     }

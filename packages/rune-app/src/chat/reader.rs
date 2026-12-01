@@ -68,6 +68,7 @@ pub(crate) struct Reader {
     generation: u64,
     prefetched: Option<PrefetchedWindow>,
     provisional: Option<codenomad_client::backend::HistoryFence>,
+    tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
     pub(super) pending_placement: bool,
     cold_initial: bool,
     selection_suspended: bool,
@@ -83,6 +84,9 @@ pub(crate) struct Reader {
     installed: bool,
     hidden: bool,
     resume_pending: bool,
+    resume_oldest: bool,
+    resume_latest: bool,
+    awaiting_anchor: bool,
     offline_send: bool,
     pending_scroll: bool,
     gap: bool,
@@ -134,6 +138,7 @@ impl Reader {
                 generation: 0,
                 prefetched: None,
                 provisional: None,
+                tail_fallback: None,
                 pending_placement: false,
                 cold_initial: false,
                 selection_suspended: false,
@@ -149,6 +154,9 @@ impl Reader {
                 installed: false,
                 hidden: false,
                 resume_pending: false,
+                resume_oldest: false,
+                resume_latest: false,
+                awaiting_anchor: false,
                 offline_send: false,
                 pending_scroll: false,
                 gap: false,
@@ -174,6 +182,22 @@ impl Reader {
     }
 
     fn record_settled_inbox(&mut self, event: &Event) {
+        if let Event::ReaderNavigation {
+            page,
+            fence,
+            preview: false,
+            ..
+        } = event
+            && fence.is_current()
+        {
+            self.settled_confirmations.extend(
+                page.rows
+                    .iter()
+                    .filter(|row| row.role == "user")
+                    .map(|row| row.id.clone()),
+            );
+            return;
+        }
         match event {
             Event::InboxDelta(codenomad_client::inbox::InboxDelta::Upsert(item)) => {
                 self.settled_inbox.push(item.id.clone());
@@ -410,7 +434,9 @@ impl Reader {
                     && self.resume_pending
                     && matches!(
                         event,
-                        Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }
+                        Event::ReaderSync { .. }
+                            | Event::GuardedReaderSync { .. }
+                            | Event::ReaderNavigation { preview: false, .. }
                     )
                 {
                     self.deferred_sync = Some(Box::new(DeferredSync {
@@ -494,7 +520,11 @@ impl Reader {
                 Some(reading.manual_scroll_seq()),
             )
         };
-        self.resume(bookmark);
+        if previous.resuming_oldest() {
+            self.resume_at(bookmark, Target::Oldest);
+        } else {
+            self.resume(bookmark);
+        }
         self.resume_manual_seq = manual_seq;
     }
 
@@ -503,9 +533,16 @@ impl Reader {
             Bookmark::Latest => Target::Latest,
             Bookmark::Message { id, .. } => Target::Around(id.clone()),
         };
+        self.resume_at(current, target);
+    }
+
+    fn resume_at(&mut self, current: Bookmark, target: Target) {
         self.hidden = false;
         self.parked = false;
         self.resume_pending = true;
+        self.resume_oldest = matches!(target, Target::Oldest);
+        self.resume_latest = matches!(target, Target::JumpLatest);
+        self.awaiting_anchor = matches!(target, Target::AwaitAnchor);
         self.pending_scroll = false;
         self.last_taken = None;
         self.discard_deferred_sync();
@@ -516,6 +553,48 @@ impl Reader {
         self.bookmark = current;
         self.drain();
         self.generation = self.request.publish(Some(target));
+    }
+
+    pub(crate) fn resuming_latest(&self) -> bool {
+        self.resume_pending && self.resume_latest
+    }
+
+    pub(super) fn resuming_oldest(&self) -> bool {
+        self.resume_pending && self.resume_oldest
+    }
+
+    fn resume_oldest(&mut self, reading: &Reading) {
+        let manual_seq = reading.manual_scroll_seq();
+        self.resume_at(Bookmark::Latest, Target::Oldest);
+        self.resume_manual_seq = Some(manual_seq);
+    }
+
+    fn jump_latest(&mut self, reading: &Reading) {
+        let manual_seq = reading.manual_scroll_seq();
+        self.resume_at(Bookmark::Latest, Target::JumpLatest);
+        self.resume_manual_seq = Some(manual_seq);
+    }
+
+    pub(super) fn start_configured_history(&mut self) {
+        self.resume_at(Bookmark::Latest, Target::JumpLatest);
+    }
+
+    pub(super) fn restart_resume(&mut self) {
+        let manual_seq = self.resume_manual_seq;
+        if self.resuming_oldest() {
+            self.resume_at(self.bookmark.clone(), Target::Oldest);
+        } else if self.resuming_latest() {
+            self.resume_at(self.bookmark.clone(), Target::JumpLatest);
+        } else {
+            self.resume(self.bookmark.clone());
+        }
+        self.resume_manual_seq = manual_seq;
+    }
+
+    pub(crate) fn release_pending_anchor(&mut self) {
+        if self.resume_pending && self.awaiting_anchor {
+            self.restart_resume();
+        }
     }
 
     fn resume_watching(&mut self, current: Bookmark, reading: &Reading) {
@@ -532,6 +611,7 @@ impl Reader {
     pub(crate) fn install(&mut self, gap: bool) {
         self.prefetched = None;
         self.provisional = None;
+        self.tail_fallback = None;
         self.installed = true;
         self.cold_initial = false;
         self.gap = gap;
@@ -598,6 +678,46 @@ impl Reader {
         self.pending_placement || self.provisional.is_some()
     }
 
+    fn has_latest_preview(&self) -> bool {
+        self.resuming_latest() && self.provisional.is_some()
+    }
+
+    pub(super) fn preview_initial(
+        &mut self,
+        fence: codenomad_client::backend::HistoryFence,
+        page: &crate::history::Page,
+    ) -> bool {
+        if self.installed || self.resuming_oldest() || page.rows.is_empty() {
+            return false;
+        }
+        self.pending_placement = false;
+        self.provisional = Some(fence);
+        self.pending_scroll = true;
+        true
+    }
+
+    pub(super) fn preview_latest(
+        &mut self,
+        fence: codenomad_client::backend::HistoryFence,
+        reading: &Reading,
+        displayed: (&mut Vec<crate::history::Row>, &mut bool),
+        preview: crate::history::Page,
+    ) -> bool {
+        if !self.resuming_latest() || self.user_scrolled_while_resuming(reading) {
+            return false;
+        }
+        let previous = (
+            std::mem::replace(displayed.0, preview.rows),
+            std::mem::replace(displayed.1, preview.older.is_some()),
+        );
+        if self.installed && self.provisional.is_none() {
+            self.tail_fallback = Some(previous);
+        }
+        self.provisional = Some(fence);
+        self.pending_scroll = true;
+        true
+    }
+
     pub(super) fn provisional_expired(&self) -> bool {
         self.provisional
             .as_ref()
@@ -606,7 +726,18 @@ impl Reader {
 
     pub(super) fn revoke_prefetch(&mut self) -> bool {
         self.prefetched = None;
+        self.tail_fallback = None;
         self.provisional.take().is_some()
+    }
+
+    pub(super) fn expire_preview(&mut self) -> (Vec<crate::history::Row>, bool) {
+        let prior = self.tail_fallback.take().unwrap_or_default();
+        self.revoke_prefetch();
+        prior
+    }
+
+    pub(super) fn has_confirmed_fallback(&self) -> bool {
+        self.tail_fallback.is_some()
     }
 
     pub(super) fn refresh_stale_initial_window(&mut self) {
@@ -681,9 +812,7 @@ impl Reader {
         self.sync_undo = None;
         if !self.hidden && (self.resume_pending || paging) {
             if self.resume_pending {
-                let manual_seq = self.resume_manual_seq;
-                self.resume(self.bookmark.clone());
-                self.resume_manual_seq = manual_seq;
+                self.restart_resume();
             } else {
                 self.resume_watching(self.bookmark_at(reading, history_bounds), reading);
             }
@@ -852,7 +981,7 @@ impl Reader {
                     && current_width.is_finite()
                     && current_width > self.bookmark_width + 0.5);
             self.bookmark_width = 0.0;
-            self.resume_manual_seq = None;
+            self.resume_manual_seq = self.resume_pending.then(|| reading.manual_scroll_seq());
             *revision += 1;
             reading.apply_restored(&self.bookmark, *revision, width_grew);
             let rescued = reading.rescue_target_if_evicted(messages, history_bounds);
@@ -1063,6 +1192,18 @@ pub(crate) fn reconcile_bookmark(s: &mut State, page: &crate::history::Page) -> 
 
 pub(crate) fn reconcile_bookmark_for_sync(s: &mut State, page: &crate::history::Page) -> Reconcile {
     let rows = &page.rows;
+    if s.reader.as_ref().is_some_and(Reader::resuming_oldest) {
+        let bookmark = crate::chat::anchors::visible_slice(s, rows)
+            .iter()
+            .find(|row| super::transcript::paints_message(s, row))
+            .map(|row| Bookmark::Message {
+                id: row.id.clone(),
+                offset: 0.0,
+            });
+        if let Some(reader) = &mut s.reader {
+            reader.bookmark = bookmark.unwrap_or(Bookmark::Latest);
+        }
+    }
     let history_bounds = s.tool_diff_preferences.history_bounds.get();
     let cached_gap = s.history_detached || s.reader.as_ref().is_some_and(|reader| reader.gap);
     let reading = s.transcript_display.reading();
@@ -1254,6 +1395,12 @@ pub(crate) fn suspend(s: &mut State) {
     crate::settings::transcript_filters::close(s);
     if let Some(reader) = &mut s.reader {
         reader.discard_deferred_sync();
+        if reader.has_confirmed_fallback() {
+            (s.messages, s.can_older) = reader.expire_preview();
+            crate::timeline::structure_changed(s);
+        }
+    }
+    if let Some(reader) = &mut s.reader {
         let reading = s.transcript_display.reading();
         if !reader.defers_scroll()
             || (!reader.hidden && reader.user_scrolled_while_resuming(reading))
@@ -1344,18 +1491,18 @@ pub(crate) fn resume(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn latest(s: &mut State, tx: &mut Tx) {
-    s.transcript_display
-        .reading_mut()
-        .reset_to_latest(s.revision);
     cancel_page(s);
     crate::timeline::cancel_jump(s);
     let covered = crate::files::has_preview(s)
         || crate::git::has_preview(s)
         || crate::workspace::mission_has_reader(s);
+    s.transcript_display
+        .reading_mut()
+        .reset_to_latest(s.revision);
     if let Some(reader) = &mut s.reader
         && (reader.needs_latest() || s.history_error)
     {
-        reader.resume_watching(Bookmark::Latest, s.transcript_display.reading());
+        reader.jump_latest(s.transcript_display.reading());
         s.history_error = false;
         s.paging = false;
         tx.instant();
@@ -1396,9 +1543,7 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
             {
                 reader.width_grew_while_deferred = true;
             }
-            let manual_seq = reader.resume_manual_seq;
-            reader.resume(reader.bookmark.clone());
-            reader.resume_manual_seq = manual_seq;
+            reader.restart_resume();
         } else {
             reader.bookmark = s
                 .transcript_display
@@ -1418,8 +1563,9 @@ pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
 mod pages;
 pub(crate) use pages::install_page;
 pub(crate) use pages::{
-    admit_page, announce_paging, cancel_page, fail_pending_page, install_anchor, older, oldest,
-    request_page, set_timeline_position,
+    admit_page, announce_paging, await_pending_anchor, cancel_oldest_resume, cancel_page,
+    fail_pending_page, install_anchor, older, oldest, request_page, retarget_pending_resume,
+    set_timeline_position,
 };
 
 #[cfg(test)]
