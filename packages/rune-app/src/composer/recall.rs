@@ -83,6 +83,7 @@ struct Entry {
     edit: TextEdit,
     draft: Draft,
     resolved: String,
+    slash: Option<bool>,
     bytes: usize,
     id: i64,
 }
@@ -204,6 +205,7 @@ impl History {
             edit: TextEdit::new(&text),
             draft,
             resolved: text,
+            slash: Some(false),
             bytes,
             id,
         });
@@ -416,7 +418,14 @@ fn record_with_limits(
     let (new_files, new_bytes) = draft.add_unique_inline_usage(&mut with_new);
     let new_inline_files = base_inline_files.saturating_add(new_files);
     let new_inline_total = base_inline_bytes.saturating_add(new_bytes);
-    if bytes > MAX_BYTES
+    // Keep one large compact-paste attempt even when it exceeds the normal history
+    // pool (the entry holds both original attachments and resolved text).
+    let large_paste = bytes <= limits.global_bytes
+        && draft
+            .attachments
+            .iter()
+            .any(|part| matches!(part, Attachment::Pasted { .. }));
+    if bytes > MAX_BYTES && !large_paste
         || new_inline_total > MAX_INLINE_BYTES
         || new_inline_files > workspace::MAX_WINDOW_DEVICE_FILES
     {
@@ -455,6 +464,7 @@ fn record_with_limits(
         edit,
         draft,
         resolved,
+        slash: Some(slash),
         bytes,
         id: recorded_id,
     });
@@ -585,6 +595,29 @@ pub(crate) fn step(s: &mut State, older: bool, forced: bool, tx: &mut Tx) -> boo
     if let Some(entry) = next {
         let (mut edit, draft) = if !s.composer.shell_mode && entry.originates_in(&tab, &session) {
             (entry.edit.clone(), entry.draft.clone())
+        } else if let Some(slash) = entry.slash
+            && entry.resolved.len() > super::long_paste::MAX_INLINE_FALLBACK_BYTES
+            && entry.resolved.len() <= super::long_paste::MAX_BYTES
+        {
+            let mut draft = Draft::default();
+            let resolved = entry.resolved.as_str();
+            // Keep a slash command's name and separator in the editor so dispatch
+            // still recognizes it; the large argument stays literal inside the attachment.
+            let prefix = if slash {
+                resolved
+                    .char_indices()
+                    .find(|&(_, c)| super::tokens::whitespace(c))
+                    .map_or(0, |(idx, c)| idx + c.len_utf8())
+            } else {
+                0
+            };
+            let (head, text) = resolved.split_at(prefix);
+            let attached = draft.attach(Attachment::Pasted {
+                id: 1,
+                text: std::sync::Arc::from(text),
+            });
+            debug_assert!(attached);
+            (TextEdit::new(format!("{head}[pasted #1]")), draft)
         } else {
             let mut edit = TextEdit::default();
             super::literal::paste(&mut edit, &entry.resolved);
@@ -630,6 +663,33 @@ mod tests {
     use super::*;
     use crate::transport::{Command, PromptOutcome};
     use rune::{Env, Key, Runtime};
+
+    #[test]
+    fn a_cross_session_command_recall_keeps_the_name_and_compacts_its_arguments() {
+        let mut s = crate::init();
+        let long = "x".repeat(40 * 1024);
+        s.prompt_history
+            .fixture_push("other-tab", "other-session", format!("/inspect {long}"));
+        s.prompt_history.entries.front_mut().unwrap().slash = Some(true);
+        assert!(step(&mut s, true, true, &mut Tx::default()));
+        assert_eq!(s.draft.text, "/inspect [pasted #1]");
+        let args = s.draft.text.strip_prefix("/inspect ").unwrap();
+        assert_eq!(
+            s.composer.draft.resolve_args(&s.draft, args).as_deref(),
+            Some(long.as_str())
+        );
+    }
+
+    #[test]
+    fn a_slash_like_ordinary_prompt_stays_a_prompt_on_cross_session_recall() {
+        let mut s = crate::init();
+        let long = format!("/btw {}", "x".repeat(40 * 1024));
+        s.prompt_history
+            .fixture_push("other-tab", "other-session", long.clone());
+        assert!(step(&mut s, true, true, &mut Tx::default()));
+        assert_eq!(s.draft.text, "[pasted #1]");
+        assert_eq!(s.composer.draft.resolve_text(&s.draft.text), Some(long));
+    }
 
     #[test]
     fn a_refused_attempt_is_recallable_without_overwriting_new_edits() {

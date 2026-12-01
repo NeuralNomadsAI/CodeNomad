@@ -45,16 +45,16 @@ pub(crate) use state::{
     finish_discarded, finish_saved_command, has_conversation_stream, has_temporary_tabs,
     has_unconfirmed, input_ready, matches_saved_command, new_tab,
     note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
-    open_tab_for_folder, opened, panel_width, pending_prompt_ids, poll, poll_file_drafts,
-    prepare_open, prompt_receipts_full, reconcile_saved_shells, reconcile_temporary_folders,
-    recover_missing_session_draft, remove_cleaned_session, remove_closed_recent, rename_folder,
-    rename_tab, renew_connection, restore_files_mode, restore_stashed, resume,
-    resume_restored_draft_checks, retry, schedule_blank_cleanup, schedule_catalogue,
-    schedule_catalogue_refresh, select, select_index, select_relative, session_cleanup_protected,
-    session_deleted_hook, stash_for_discard, stashed_has_in_memory_state, status, strip,
-    sync_no_session_draft, tab_folder, tab_rename_seed, temporary_tab_info, toggle_file_wrap,
-    unconfirmed_drafts_full, unselect_missing, unselect_session,
-    window_inline_usage_without_history, workspace_recent_folders,
+    open_tab_for_folder, opened, panel_width, pasted_draft_admissible, pending_prompt_ids, poll,
+    poll_file_drafts, prepare_open, prompt_receipts_full, reconcile_saved_shells,
+    reconcile_temporary_folders, recover_missing_session_draft, remove_cleaned_session,
+    remove_closed_recent, rename_folder, rename_tab, renew_connection, restore_files_mode,
+    restore_stashed, resume, resume_restored_draft_checks, retry, schedule_blank_cleanup,
+    schedule_catalogue, schedule_catalogue_refresh, select, select_index, select_relative,
+    session_cleanup_protected, session_deleted_hook, stash_for_discard,
+    stashed_has_in_memory_state, status, strip, sync_no_session_draft, tab_folder, tab_rename_seed,
+    temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
+    unselect_session, window_inline_usage_without_history, workspace_recent_folders,
 };
 pub(crate) use state::{SessionRowStatus, clear_session_badge, session_badge_state};
 pub(crate) use state::{
@@ -317,6 +317,11 @@ pub fn encode(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
 }
 
 fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
+    if snapshot.tabs.iter().any(|tab| {
+        matches!(tab, Tab::Workspace(w) if w.attachment_parts.values().any(SavedParts::pastes_exhaust_snapshot))
+    }) {
+        return Err(Error::Limit);
+    }
     let tabs: Vec<Value> = snapshot
         .tabs
         .iter()

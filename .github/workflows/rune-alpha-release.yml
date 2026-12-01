@@ -488,6 +488,7 @@ jobs:
           </dict>
           </plist>
           EOF
+          plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
           codesign --force --deep --sign - "$APP"
           ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"

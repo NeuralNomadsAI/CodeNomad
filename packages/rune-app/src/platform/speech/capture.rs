@@ -1,6 +1,18 @@
-//! Cross-platform microphone capture (Windows `winmm`, Web `MediaRecorder`, Unix native tools).
+//! Cross-platform microphone capture with platform audio APIs.
 //! Never simulates recording when hardware or permissions are absent.
 use codenomad_client::{Receiver, Wake};
+
+#[cfg(all(target_os = "macos", not(test)))]
+mod macos;
+#[cfg(any(test, unix))]
+mod pcm;
+#[cfg(all(unix, not(target_os = "macos"), not(test)))]
+pub(crate) mod unix;
+
+#[cfg(all(target_os = "macos", not(test)))]
+use macos::{available as platform_microphone_available, start as platform_start_capture};
+#[cfg(all(unix, not(target_os = "macos"), not(test)))]
+use unix::{available as platform_microphone_available, start as platform_start_capture};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedAudio {
@@ -244,225 +256,6 @@ fn platform_start_capture(
         events: rx,
         stop_fn: Some(Box::new(move |finish| {
             state.store(if finish { FINISH } else { CANCEL }, Ordering::Release);
-        })),
-    })
-}
-
-#[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
-fn unix_capture_command(sample_rate: u32) -> Option<(&'static str, &'static [&'static str], u32)> {
-    fn has_binary(name: &str) -> bool {
-        use std::os::unix::fs::PermissionsExt;
-        let Some(path) = std::env::var_os("PATH") else {
-            return false;
-        };
-        std::env::split_paths(&path).any(|dir| {
-            std::fs::metadata(dir.join(name))
-                .is_ok_and(|m| m.is_file() && (m.permissions().mode() & 0o111 != 0))
-        })
-    }
-    let use_8k = sample_rate == API_PCM_RATE;
-    let actual_rate = if use_8k { API_PCM_RATE } else { HEX_PCM_RATE };
-    #[cfg(target_os = "macos")]
-    {
-        if has_binary("rec") {
-            let args: &'static [&'static str] = if use_8k {
-                &[
-                    "-q",
-                    "-t",
-                    "raw",
-                    "-b",
-                    "16",
-                    "-e",
-                    "signed-integer",
-                    "-c",
-                    "1",
-                    "-r",
-                    "8000",
-                    "-",
-                ]
-            } else {
-                &[
-                    "-q",
-                    "-t",
-                    "raw",
-                    "-b",
-                    "16",
-                    "-e",
-                    "signed-integer",
-                    "-c",
-                    "1",
-                    "-r",
-                    "16000",
-                    "-",
-                ]
-            };
-            return Some(("rec", args, actual_rate));
-        }
-        None
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if has_binary("parec") {
-            let args: &'static [&'static str] = if use_8k {
-                &["--format=s16le", "--rate=8000", "--channels=1", "--raw"]
-            } else {
-                &["--format=s16le", "--rate=16000", "--channels=1", "--raw"]
-            };
-            return Some(("parec", args, actual_rate));
-        }
-        if has_binary("pw-record") {
-            let args: &'static [&'static str] = if use_8k {
-                &["--format", "s16", "--rate", "8000", "--channels", "1", "-"]
-            } else {
-                &["--format", "s16", "--rate", "16000", "--channels", "1", "-"]
-            };
-            return Some(("pw-record", args, actual_rate));
-        }
-        if has_binary("arecord") {
-            let args: &'static [&'static str] = if use_8k {
-                &[
-                    "-q", "-f", "S16_LE", "-r", "8000", "-c", "1", "-t", "raw", "-",
-                ]
-            } else {
-                &[
-                    "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw", "-",
-                ]
-            };
-            return Some(("arecord", args, actual_rate));
-        }
-        None
-    }
-}
-
-#[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
-fn platform_microphone_available() -> bool {
-    use std::{
-        sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
-    };
-    const CACHE_TTL: Duration = Duration::from_secs(5);
-    static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    if let Ok(guard) = cache.lock()
-        && let Some((at, available)) = *guard
-        && at.elapsed() < CACHE_TTL
-    {
-        return available;
-    }
-    let available = unix_capture_command(HEX_PCM_RATE).is_some();
-    if let Ok(mut guard) = cache.lock() {
-        *guard = Some((Instant::now(), available));
-    }
-    available
-}
-
-#[cfg(all(unix, not(target_arch = "wasm32"), not(test)))]
-fn platform_start_capture(
-    sample_rate: u32,
-    max_audio_bytes: usize,
-    wake: Wake,
-) -> Result<CaptureHandle, CaptureError> {
-    use std::{
-        io::Read,
-        process::{Command, Stdio},
-        sync::{
-            Arc,
-            atomic::{AtomicU8, Ordering},
-        },
-    };
-
-    let Some((program, args, actual_rate)) = unix_capture_command(sample_rate) else {
-        return Err(CaptureError::Unavailable);
-    };
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| CaptureError::Unavailable)?;
-
-    let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(CaptureError::Failed);
-    };
-    let child = Arc::new(std::sync::Mutex::new(Some(child)));
-    let child_stop = child.clone();
-    let mode = Arc::new(AtomicU8::new(0)); // 0=record, 1=finish, 2=cancel
-    let mode_stop = mode.clone();
-    let (tx, rx) = codenomad_client::bounded(4);
-    let wake_done = wake.clone();
-
-    let _ = tx.try_send(CaptureEvent::Started);
-    wake();
-
-    std::thread::Builder::new()
-        .name("rune-unix-mic".into())
-        .spawn(move || {
-            let max_pcm = max_audio_bytes.clamp(2, super::wav::MAX_WAV_BYTES - 44) & !1;
-            let mut pcm = Vec::with_capacity(max_pcm.min(actual_rate as usize * 2 * 10));
-            let mut buf = [0u8; 4096];
-            let mut read_failed = false;
-            loop {
-                if super::is_shutting_down() {
-                    mode.store(2, Ordering::Release);
-                    break;
-                }
-                match stdout.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        let take = n.min(max_pcm.saturating_sub(pcm.len()));
-                        pcm.extend_from_slice(&buf[..take]);
-                        if pcm.len() >= max_pcm {
-                            break;
-                        }
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => {
-                        read_failed = true;
-                        break;
-                    }
-                }
-            }
-            let mut child_failed = false;
-            if let Some(mut c) = child.lock().unwrap().take() {
-                if mode.load(Ordering::Acquire) == 0 && pcm.len() < max_pcm {
-                    child_failed = c.wait().map(|s| !s.success()).unwrap_or(true);
-                } else {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
-            }
-            if mode.load(Ordering::Acquire) == 2 {
-                return;
-            }
-            let event = if pcm.is_empty() && (read_failed || child_failed) {
-                CaptureEvent::Finished(Err(CaptureError::Failed))
-            } else {
-                match super::wav::encode_mono_s16le_wav_at(&pcm, actual_rate) {
-                    Some(wav) => CaptureEvent::Finished(Ok(RecordedAudio {
-                        bytes: wav,
-                        mime_type: "audio/wav".into(),
-                        filename: "prompt-input.wav".into(),
-                        canonical_wav: actual_rate == super::wav::PCM_RATE,
-                    })),
-                    None => CaptureEvent::Finished(Err(CaptureError::Empty)),
-                }
-            };
-            let _ = tx.try_send(event);
-            wake_done();
-        })
-        .map_err(|_| CaptureError::Failed)?;
-
-    Ok(CaptureHandle {
-        events: rx,
-        stop_fn: Some(Box::new(move |finish| {
-            mode_stop.store(if finish { 1 } else { 2 }, Ordering::Release);
-            if let Some(mut c) = child_stop.lock().unwrap().take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
         })),
     })
 }

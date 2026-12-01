@@ -490,6 +490,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 rune::android_main!(main);
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android")), not(test)))]
+    platform::speech::capture::unix::dispatch_worker();
     #[cfg(target_os = "windows")]
     {
         #[cfg(not(feature = "test-support"))]

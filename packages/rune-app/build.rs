@@ -7,6 +7,16 @@ fn main() {
     if arch.as_deref() == Ok("wasm32") {
         println!("cargo::rustc-link-arg=-zstack-size=2097152");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let plist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("MicrophoneUsage.plist");
+        println!("cargo::rerun-if-changed={}", plist.display());
+        println!("cargo::rustc-link-arg-bin=codenomad-rune=-Wl,-sectcreate,__TEXT,__info_plist");
+        println!("cargo::rustc-link-arg-bin=codenomad-rune=-Xlinker");
+        println!(
+            "cargo::rustc-link-arg-bin=codenomad-rune={}",
+            plist.display()
+        );
+    }
     // A shipped Windows build is a window program (PE subsystem 2): started from its shortcut,
     // Windows opens no console for it. `test-support` builds stay console programs for probes
     // and captures that print. Configured via linker flags here to satisfy `rune-style-policy`

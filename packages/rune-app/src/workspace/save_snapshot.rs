@@ -11,6 +11,7 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
         return Ok((bytes, false));
     }
     let mut valid = snapshot.clone();
+    discard_unfittable_pastes(&mut valid);
     for tab in &mut valid.tabs {
         let Tab::Workspace(saved) = tab else { continue };
         saved.project_name = saved
@@ -93,6 +94,18 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
     }
     fit_text(&mut valid)?;
     fit_parts(&mut valid).map(|bytes| (bytes, true))
+}
+
+fn discard_unfittable_pastes(snapshot: &mut Snapshot) {
+    for tab in &mut snapshot.tabs {
+        if let Tab::Workspace(saved) = tab {
+            for parts in saved.attachment_parts.values_mut() {
+                if parts.pastes_exhaust_snapshot() {
+                    parts.discard_pasted_text();
+                }
+            }
+        }
+    }
 }
 
 fn cap_priority(saved: &Workspace, id: &str) -> u8 {

@@ -458,6 +458,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 draft: Default::default(),
                 bytes: resolved.len(),
                 resolved,
+                slash: None,
                 id: history.oldest,
             });
             changed = true;
