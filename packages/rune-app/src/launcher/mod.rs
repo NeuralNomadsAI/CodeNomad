@@ -33,7 +33,9 @@ pub(crate) mod server_add;
 mod sessions;
 #[cfg(test)]
 pub(crate) use sessions::bind as bind_for_test;
-pub(crate) use sessions::pending_selection;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use sessions::bind_restored as bind_restored_for_test;
+pub(crate) use sessions::{departing_display, pending_selection};
 
 pub(crate) fn selection_pending(s: &State) -> bool {
     s.screen.launcher().is_some_and(|launcher| launcher.pending)
@@ -305,7 +307,15 @@ enum Reply {
     AuthenticationExpired(Backend),
     Opened(crate::workspace::opening::Opening, Sessions, Restored),
     Listed(String, Sessions, Option<String>),
-    Created(Backend, String, String, String, Option<u64>, Option<u64>),
+    Created(
+        Backend,
+        String,
+        String,
+        String,
+        Option<u64>,
+        Option<u64>,
+        sessions::PlacementProof,
+    ),
     CreatedUnbound(Session, String),
     CreatePrecheckFailed,
     CreateRejected,
@@ -320,7 +330,7 @@ enum Reply {
 type Selection = (Backend, String, Option<usize>, Instant, String);
 enum Restored {
     Empty,
-    Bound(Backend, String, String),
+    Bound(Backend, String, String, sessions::PlacementProof),
     Missing(String, bool),
 }
 impl Launcher {
@@ -1569,18 +1579,20 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             let auth_required = l.authentication_required;
             crate::workspace::opened(s, &project);
             match restored {
-                Restored::Bound(backend, title, slug) if !auth_required && !stopped_in_flight => {
+                Restored::Bound(backend, title, slug, proof)
+                    if !auth_required && !stopped_in_flight =>
+                {
                     if stale_connection {
                         choose_destination(s, backend.session, None, tx);
                     } else {
-                        bind(s, backend, title, None, &slug, tx);
+                        sessions::bind_restored(s, backend, title, &slug, proof, tx);
                     }
                 }
-                Restored::Bound(_, _, _) if stopped_in_flight => {
+                Restored::Bound(..) if stopped_in_flight => {
                     crate::git::project_opened(s);
                     crate::workspace::restore_files_mode(s);
                 }
-                Restored::Bound(_, _, _) => {}
+                Restored::Bound(..) => {}
                 Restored::Missing(id, is_deleted) => {
                     retire_session(s, &id, is_deleted);
                     crate::git::project_opened(s);
@@ -1672,7 +1684,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
             }
         }
-        Ok(Reply::Created(b, title, slug, submitted, dismiss, ticket)) => {
+        Ok(Reply::Created(b, title, slug, submitted, dismiss, ticket, proof)) => {
             if !submitted.is_empty() && l.title.text == submitted {
                 l.title = TextEdit::new("");
                 l.show_title = false;
@@ -1709,7 +1721,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 choose_destination(s, session_id, ticket, tx);
             } else {
                 dismiss_origin_panel(s, dismiss, tx);
-                bind_created(s, b, title, &slug, tx);
+                bind_created(s, b, title, &slug, proof, tx);
             }
             if !stopped_in_flight && !auth_required_now && !stale_connection {
                 let mut present = HashSet::new();

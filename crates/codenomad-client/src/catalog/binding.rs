@@ -119,8 +119,9 @@ impl Backend {
         &self,
         project: &Project,
         id: &str,
+        fresh: bool,
     ) -> Result<(Self, Session, String, String)> {
-        self.bind_at_placed(project, id, None, false, false, false, false)
+        self.bind_at_placed(project, id, None, fresh, false, false, false)
             .await
     }
 
@@ -131,17 +132,27 @@ impl Backend {
         expected_directory: &str,
     ) -> Result<(Self, Session, String)> {
         let (backend, session, slug, _) = self
-            .bind_at_placed(
-                project,
-                id,
-                Some(expected_directory),
-                true,
-                true,
-                false,
-                true,
-            )
+            .bind_created_history_selection(project, id, expected_directory)
             .await?;
         Ok((backend, session, slug))
+    }
+
+    pub async fn bind_created_history_selection(
+        &self,
+        project: &Project,
+        id: &str,
+        expected_directory: &str,
+    ) -> Result<(Self, Session, String, String)> {
+        self.bind_at_placed(
+            project,
+            id,
+            Some(expected_directory),
+            true,
+            true,
+            false,
+            true,
+        )
+        .await
     }
 
     pub async fn session_directory(&self, project: &Project, id: &str) -> Result<String> {

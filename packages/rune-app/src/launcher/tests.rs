@@ -771,6 +771,7 @@ fn failed_session_selection_reply_cannot_hide_authentication_required() {
                 String::new(),
                 None,
                 Some(old_ticket),
+                None,
             )))
             .is_ok()
     );
@@ -1339,6 +1340,7 @@ fn reauthentication_stops_unlisted_detached_projects_and_defers_permission_write
                     String::new(),
                     None,
                     Some(ticket),
+                    None,
                 )))
                 .is_ok()
         );
@@ -1519,6 +1521,7 @@ fn reauthentication_stops_unlisted_detached_projects_and_defers_permission_write
                     "New".into(),
                     "root".into(),
                     String::new(),
+                    None,
                     None,
                     None,
                 )))
@@ -1813,7 +1816,7 @@ fn reauthentication_hydrates_unbound_restored_attachment_draft() {
                     rows: vec![],
                     next: None
                 },
-                Restored::Bound(bound_backend.clone(), "Title".into(), "root".into()),
+                Restored::Bound(bound_backend.clone(), "Title".into(), "root".into(), None),
             )))
             .is_ok()
     );

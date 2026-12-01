@@ -245,6 +245,13 @@ pub(crate) fn connected_placed(s: &mut State, backend: &Backend, slug: &str) {
     connect(s, backend, Some(slug));
 }
 
+pub(crate) fn defer_panel_reads(s: &mut State) {
+    let deferred = crate::shell::panel_reads_deferred(s);
+    if let Some(owner) = &mut s.git.owner {
+        owner.panel_reads_deferred = deferred;
+    }
+}
+
 fn connect(s: &mut State, backend: &Backend, placement: Option<&str>) {
     if s.git.owner.as_mut().is_some_and(|owner| match placement {
         Some(slug) => owner.bind_placed(backend, Some(slug)),
@@ -266,6 +273,7 @@ fn connect(s: &mut State, backend: &Backend, placement: Option<&str>) {
                 .map(|project| project.path.clone())
         });
     let mut owner = Ui::new(backend.clone(), root, s.reads.clone(), s.wake.clone());
+    owner.panel_reads_deferred = crate::shell::panel_reads_deferred(s);
     if let Some(slug) = placement {
         owner.bind_placed(backend, Some(slug));
     }

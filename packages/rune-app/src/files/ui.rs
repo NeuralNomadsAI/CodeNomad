@@ -254,11 +254,13 @@ impl Ui {
         }
         self.document.online(online && !self.stopped);
         self.reader.online(online && !self.stopped);
-        if online && !self.online {
+        if self.online == online {
+            return;
+        }
+        if online {
             self.tree.invalidate_all();
             self.pending = None;
-        }
-        if !online && self.online {
+        } else {
             self.actions.revoke();
         }
         self.online = online;

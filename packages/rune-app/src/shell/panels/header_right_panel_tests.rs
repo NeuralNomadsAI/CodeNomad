@@ -1166,6 +1166,7 @@ fn wp2_header_icons_order_matches_legacy_palette_search_globe_filters() {
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_indicator() {
     fn french(s: &State, cx: &mut Cx<State>) -> El {
@@ -1178,12 +1179,25 @@ fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_i
         "limit": { "context": 1_000_000 }
     });
     let mut s = project_state(model);
-    let mut backend_a = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-    backend_a.workspace = "project".into();
-    backend_a.session = "ses_android".into();
-    let mut backend_b = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-    backend_b.workspace = "project".into();
-    backend_b.session = "ses_other".into();
+    let attested = crate::platform::block_on(async {
+        let http = crate::files::test_http::Http::new().await;
+        let backend = http.backend.clone();
+        crate::platform::spawn(async move {
+            http.accept().await.reply(200, json!({"apiContract":1,"serverId":"header-cache","capabilities":["history-prefetch"]})).await;
+        });
+        backend.attest_server().await.unwrap();
+        backend
+    });
+    let backend_a = crate::backend::Backend {
+        workspace: "header-windows".into(),
+        session: "ses_android".into(),
+        session_directory: Some("/repo".into()),
+        ..attested
+    };
+    let backend_b = crate::backend::Backend {
+        session: "ses_other".into(),
+        ..backend_a.clone()
+    };
     crate::workspace::bound(&mut s, &backend_a);
     s.transcript_display
         .bind(&backend_a.base, &backend_a.workspace, &backend_a.session);
@@ -1200,18 +1214,25 @@ fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_i
         .unwrap()
         .into(),
     );
+    let stamp = "a".repeat(64);
+    let fence = backend_a.history_fence();
+    let scope = crate::chat::session_cache::Scope::new(&backend_a, "/repo", &stamp).unwrap();
+    let (mut reader, _lane) = crate::chat::reader::Reader::fixture_open();
+    reader.install(false);
+    reader.snapshot_scope = Some(Box::new((scope, fence.clone())));
+    s.reader = Some(reader);
 
     let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
     settle(&mut rt);
 
     // Switch A -> B: captures A's display snapshot and keeps header connected while B loads.
     rt.update(|state, tx| {
-        crate::launcher::bind_for_test(
+        crate::launcher::bind_restored_for_test(
             state,
             backend_b.clone(),
             "Other session".into(),
-            None,
             "root",
+            None,
             tx,
         );
     });
@@ -1237,12 +1258,12 @@ fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_i
         );
     });
     rt.update(|state, tx| {
-        crate::launcher::bind_for_test(
+        crate::launcher::bind_restored_for_test(
             state,
             backend_a.clone(),
             "Rune android".into(),
-            None,
             "root",
+            Some((fence, stamp)),
             tx,
         );
     });

@@ -1881,6 +1881,29 @@ impl Ui {
     pub(crate) fn restore_enabled(&self) -> bool {
         self.persistence.restore_enabled
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn transcript_cache_store(&self) -> Option<&crate::platform::storage::Store> {
+        self.persistence
+            .store
+            .as_ref()
+            .filter(|_| self.persistence.restore_enabled && !self.persistence.mutating)
+    }
+
+    pub(crate) fn transcript_cache_readable(&self) -> bool {
+        !self.persistence.mutating
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forget_transcript_cache(&mut self) {
+        for cache in self
+            .entries
+            .iter_mut()
+            .filter_map(|entry| entry.cache.as_mut())
+        {
+            cache.forget_transcript_cache();
+        }
+    }
     pub(crate) fn begin_startup_mutation(
         &mut self,
         documents: &crate::files::document::store::Store,

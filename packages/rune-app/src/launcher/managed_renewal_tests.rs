@@ -717,6 +717,7 @@ fn stale_created_reply_after_renewal_preserves_session_without_binding_expired_b
                 String::new(),
                 None,
                 None,
+                None,
             )))
             .await
             .unwrap();

@@ -882,8 +882,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         crate::workspace::outlines::remember(s, index);
     }
     let restoring_cache = s.saved_outlines.is_loading();
+    let first_frame_drawn = !crate::shell::panel_reads_deferred(s);
     let t = owner(s);
     if t.online
+        && first_frame_drawn
         && !t.selection_suspended
         && t.refresh
         && t.scan.is_none()

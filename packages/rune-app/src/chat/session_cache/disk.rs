@@ -1,0 +1,235 @@
+use super::{Cache, Entry, MAX_BYTES_PER_SESSION, MAX_ROWS, MAX_SESSIONS, Scope, weight};
+use crate::{Message, State, platform};
+use codenomad_client::{Receiver, bounded};
+use serde_json::{Value, json};
+
+pub(crate) const FILE: &str = "recent-transcripts-v1.json";
+const FILE_BYTES: usize = 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct Disk {
+    started: bool,
+    dirty: bool,
+    loading: Option<Receiver<Vec<Entry>>>,
+    saving: Option<Receiver<()>>,
+}
+
+impl Disk {
+    pub(super) fn changed(&mut self) {
+        self.dirty = true;
+    }
+
+    pub(super) fn invalidated(&mut self) {
+        // A pre-invalidation disk read can't restore erased rows.
+        self.started = true;
+        self.loading = None;
+        self.changed();
+    }
+}
+
+fn encode(entries: std::collections::VecDeque<Entry>) -> Vec<u8> {
+    let rows: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let scope = &entry.scope;
+            let messages: Vec<_> = entry
+                .snapshot
+                .messages
+                .iter()
+                .map(|row| json!([row.id, row.role, row.body]))
+                .collect();
+            json!([
+                scope.server,
+                scope.root,
+                scope.session,
+                scope.placement,
+                entry.snapshot.can_older,
+                messages,
+                entry.snapshot.avail_tokens
+            ])
+        })
+        .collect();
+    for start in 0..rows.len() {
+        if let Ok(bytes) = serde_json::to_vec(&rows[start..])
+            && bytes.len() <= FILE_BYTES
+        {
+            return bytes;
+        }
+    }
+    b"[]".to_vec()
+}
+
+fn decode(bytes: &[u8]) -> Vec<Entry> {
+    if bytes.len() > FILE_BYTES {
+        return Vec::new();
+    }
+    let Ok(values) = serde_json::from_slice::<Vec<Value>>(bytes) else {
+        return Vec::new();
+    };
+    values
+        .iter()
+        .rev()
+        .take(MAX_SESSIONS)
+        .rev()
+        .filter_map(|value| {
+            let scope = Scope {
+                server: value[0].as_str()?.into(),
+                root: value[1].as_str()?.into(),
+                session: value[2].as_str()?.into(),
+                placement: value[3].as_str()?.into(),
+            };
+            let can_older = value[4].as_bool()?;
+            let rows = value[5].as_array()?;
+            if !scope.valid() || rows.is_empty() || rows.len() > MAX_ROWS {
+                return None;
+            }
+            let mut bytes = 0;
+            let mut messages = Vec::with_capacity(rows.len());
+            for value in rows {
+                let (id, role, body) = (value[0].as_str()?, value[1].as_str()?, value[2].as_str()?);
+                if !super::valid_row_id(id)
+                    || !matches!(role, "user" | "assistant")
+                    || body.is_empty()
+                    || bytes + body.len() > MAX_BYTES_PER_SESSION
+                    || messages
+                        .iter()
+                        .any(|row: &crate::history::Row| row.id == id)
+                {
+                    return None;
+                }
+                let row = Message {
+                    id: id.into(),
+                    role: role.into(),
+                    body: body.into(),
+                    completed: true,
+                    parts: Vec::new(),
+                    usage: None,
+                }
+                .into();
+                bytes += weight(&row);
+                if bytes > MAX_BYTES_PER_SESSION {
+                    return None;
+                }
+                messages.push(row);
+            }
+            Some(Entry {
+                scope,
+                workspace: None,
+                snapshot: super::Snapshot {
+                    messages,
+                    can_older,
+                    avail_tokens: value[6].as_u64(),
+                },
+                bytes,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn poll(s: &mut State) {
+    let Some(store) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.transcript_cache_store())
+    else {
+        return;
+    };
+    let cache = &mut *s.session_snapshots;
+    if !std::mem::replace(&mut cache.disk.started, true) {
+        let (out, incoming) = bounded(1);
+        cache.disk.loading = Some(incoming);
+        let store = store.clone();
+        let wake = s.wake.clone();
+        platform::spawn(async move {
+            let bytes = store
+                .load_startup_cache(FILE, FILE_BYTES)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let decoded = tokio::task::spawn_blocking(move || decode(&bytes))
+                .await
+                .unwrap_or_default();
+            let _ = out.send(decoded).await;
+            wake();
+        });
+    }
+    if let Some(incoming) = &cache.disk.loading {
+        let entries = match incoming.try_recv() {
+            Ok(entries) => entries,
+            Err(codenomad_client::TryRecvError::Closed) => Vec::new(),
+            Err(codenomad_client::TryRecvError::Empty) => return,
+        };
+        cache.disk.loading = None;
+        let live = std::mem::take(&mut cache.entries);
+        for entry in entries {
+            if !live.iter().any(|now| now.scope.same_session(&entry.scope))
+                && !cache
+                    .entries
+                    .iter()
+                    .any(|old| old.scope.same_session(&entry.scope))
+            {
+                cache.insert(entry);
+            }
+        }
+        for entry in live {
+            cache.insert(entry);
+        }
+    }
+    if cache
+        .disk
+        .saving
+        .as_ref()
+        .is_some_and(|rx| rx.try_recv() != Err(codenomad_client::TryRecvError::Empty))
+    {
+        cache.disk.saving = None;
+    }
+    if cache.disk.saving.is_none() && std::mem::take(&mut cache.disk.dirty) {
+        let entries = cache.entries.clone();
+        let write = store.start_save_startup_cache(FILE, FILE_BYTES, move || encode(entries));
+        let (out, incoming) = bounded(1);
+        cache.disk.saving = Some(incoming);
+        let wake = s.wake.clone();
+        platform::spawn(async move {
+            let _ = write.await;
+            let _ = out.send(()).await;
+            wake();
+        });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn disk_keeps_only_bounded_scoped_prose() {
+    let mut cache = Cache::default();
+    let scope = Scope {
+        server: "backend".into(),
+        root: "/checkout".into(),
+        session: "ses-known".into(),
+        placement: "f".repeat(64),
+    };
+    let body = "authoritative settled text";
+    let row = Message {
+        id: "msg-1".into(),
+        role: "user".into(),
+        body: body.into(),
+        completed: true,
+        parts: vec![crate::content::Part::System(
+            crate::content::SystemContext {
+                description: "technical content must never be written".into(),
+            },
+        )],
+        usage: None,
+    }
+    .into();
+    cache.save(scope.clone(), "owned", &[row], false, None);
+    let bytes = encode(cache.entries.clone());
+    assert!(!String::from_utf8_lossy(&bytes).contains("technical content"));
+    let mut restored = Cache::default();
+    restored.insert(decode(&bytes).pop().unwrap());
+    assert_eq!(restored.get(&scope).unwrap().messages[0].body, body);
+    assert!(decode(&vec![0; FILE_BYTES + 1]).is_empty());
+    assert!(decode(br#"[["unknown"]]"#).is_empty());
+    restored.remove_session("owned", "ses-known");
+    assert!(restored.get(&scope).is_none());
+}

@@ -16,6 +16,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
 };
 
+pub(crate) const FIRST_DRAW_ROWS: usize = 12;
+
 struct SyncUndo {
     generation: u64,
     connection: u64,
@@ -68,9 +70,19 @@ pub(crate) struct Reader {
     generation: u64,
     prefetched: Option<PrefetchedWindow>,
     provisional: Option<codenomad_client::backend::HistoryFence>,
+    cached_preview: bool,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
     pub(super) pending_placement: bool,
     cold_initial: bool,
+    first_draw: Option<rune::Live<[f32; 4]>>,
+    pub(crate) departing_display: Option<Box<super::switch_display::Display>>,
+    pub(crate) snapshot_scope: Option<
+        Box<(
+            super::session_cache::Scope,
+            codenomad_client::backend::HistoryFence,
+        )>,
+    >,
+    pub(crate) cached_context_avail: Option<u64>,
     selection_suspended: bool,
     bookmark: Bookmark,
     bookmark_width: f32,
@@ -138,9 +150,14 @@ impl Reader {
                 generation: 0,
                 prefetched: None,
                 provisional: None,
+                cached_preview: false,
                 tail_fallback: None,
                 pending_placement: false,
                 cold_initial: false,
+                first_draw: None,
+                departing_display: None,
+                snapshot_scope: None,
+                cached_context_avail: None,
                 selection_suspended: false,
                 bookmark: Bookmark::Latest,
                 bookmark_width: 0.0,
@@ -409,11 +426,17 @@ impl Reader {
         clock: Option<f64>,
     ) -> Option<Event> {
         self.last_taken = None;
+        let hold_initial_sync =
+            defer_sync && self.provisional.is_some() && self.awaiting_first_draw().is_some();
         if let Some(mut deferred) = self.deferred_sync.take() {
             if !self.hidden
                 && deferred.generation == self.generation
                 && deferred.connection == self.connection.load(SeqCst)
             {
+                if hold_initial_sync {
+                    self.deferred_sync = Some(deferred);
+                    return None;
+                }
                 if !defer_sync || !self.resume_pending {
                     self.last_taken = Some((deferred.generation, deferred.connection));
                     return Some(deferred.event);
@@ -455,8 +478,7 @@ impl Reader {
                 && generation == self.generation
                 && connection == self.connection.load(SeqCst)
             {
-                if defer_sync
-                    && self.resume_pending
+                if (hold_initial_sync || defer_sync && self.resume_pending)
                     && matches!(
                         event,
                         Event::ReaderSync { .. }
@@ -500,6 +522,7 @@ impl Reader {
 
     pub(crate) fn blocks_send_while(&self, stream_offline: bool) -> bool {
         self.pending_placement
+            || (!self.installed && self.provisional.is_some())
             || self.hidden
             || self.gap
             || self.parked
@@ -634,8 +657,11 @@ impl Reader {
     }
 
     pub(crate) fn install(&mut self, gap: bool) {
+        self.departing_display = None;
+        self.cached_context_avail = None;
         self.prefetched = None;
         self.provisional = None;
+        self.cached_preview = false;
         self.tail_fallback = None;
         self.installed = true;
         self.cold_initial = false;
@@ -662,6 +688,14 @@ impl Reader {
     pub(super) fn cold_start(&mut self) {
         self.pending_placement = true;
         self.cold_initial = true;
+    }
+
+    pub(crate) fn prioritize_first_draw(&mut self) {
+        self.first_draw = Some(rune::Live::new([0.0; 4]));
+    }
+
+    pub(crate) fn awaiting_first_draw(&self) -> Option<&rune::Live<[f32; 4]>> {
+        self.first_draw.as_ref().filter(|rect| rect.get()[3] <= 0.0)
     }
 
     pub(crate) fn suspend_initial_for_selection(&mut self) {
@@ -751,6 +785,8 @@ impl Reader {
 
     pub(super) fn revoke_prefetch(&mut self) -> bool {
         self.prefetched = None;
+        self.cached_preview = false;
+        self.cached_context_avail = None;
         self.tail_fallback = None;
         self.provisional.take().is_some()
     }
@@ -770,6 +806,24 @@ impl Reader {
         if !self.hidden && !self.installed {
             self.resume(self.bookmark.clone());
         }
+    }
+
+    pub(crate) fn mark_cached_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        self.cached_preview = self.mark_initial_preview(boundary);
+        self.cached_preview
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forget_cached_preview(&mut self) -> bool {
+        self.snapshot_scope = None;
+        if self.cached_preview {
+            self.revoke_prefetch();
+            return true;
+        }
+        false
     }
 
     pub(super) fn mark_initial_preview(
