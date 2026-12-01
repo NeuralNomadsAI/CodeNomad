@@ -642,6 +642,10 @@ fn git_diff_reader_toolbar_surfaces_notices_and_rtl_match_solid_in_light_and_dar
         let tree = rt.accessibility_json();
         let notice = find_node(&tree, "git-diff-notice").expect("whitespace-only notice");
         assert_eq!(notice["role"], "status");
+        assert!(!has_state(
+            find_node(&tree, "git-diff-wrap").unwrap(),
+            "disabled"
+        ));
 
         // Toggling split & full context updates button checked states.
         click(&mut rt, "git-diff-mode");
@@ -655,6 +659,13 @@ fn git_diff_reader_toolbar_surfaces_notices_and_rtl_match_solid_in_light_and_dar
             find_node(&tree, "git-diff-context").unwrap(),
             "checked"
         ));
+        assert!(has_state(
+            find_node(&tree, "git-diff-wrap").unwrap(),
+            "disabled"
+        ));
+        let wrap = super::diff_preferences(&rt.state).wrap;
+        click(&mut rt, "git-diff-wrap");
+        assert_eq!(super::diff_preferences(&rt.state).wrap, wrap);
 
         // Image diff hides context & wrap buttons while keeping mode and close.
         rt.update(|s, _| {

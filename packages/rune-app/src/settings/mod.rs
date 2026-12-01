@@ -276,15 +276,56 @@ pub(crate) fn take_pending_sidecar_open(
 }
 
 pub(crate) fn ensure_sidecars_loaded(s: &State) -> bool {
-    let Some(launcher) = s.screen.launcher() else {
-        return false;
-    };
+    load_sidecars(s, false)
+}
+
+pub(crate) fn retry_sidecars(s: &State) -> bool {
+    load_sidecars(s, true)
+}
+
+fn load_sidecars(s: &State, force: bool) -> bool {
     let mut prefs = s.settings.shared.borrow_mut();
-    let backend = (!launcher.authentication_required && !prefs.authentication_required())
-        .then_some(launcher.connection.as_ref())
+    let backend = (!prefs.authentication_required())
+        .then(|| sidecar_host(s))
         .flatten()
         .filter(|b| b.client.supports("sidecars"));
-    prefs.sidecars.ensure_loaded(backend, Some(&s.wake), false)
+    prefs.sidecars.ensure_loaded(backend, Some(&s.wake), force)
+}
+
+fn sidecar_host(s: &State) -> Option<&Backend> {
+    let launcher = s.screen.launcher()?;
+    if launcher.saved_server.is_none() && launcher.authentication_required {
+        return None;
+    }
+    crate::launcher::saved_server::host(launcher)
+}
+
+pub(crate) fn can_pick_sidecar(s: &State) -> bool {
+    let prefs = s.settings.shared.borrow();
+    sidecar_host(s)
+        .zip(prefs.sidecars_backend())
+        .is_some_and(|(host, owner)| host.client_id == owner.client_id)
+        && s.settings.sidecar_host_support.sidecars_allowed(&prefs)
+}
+
+pub(crate) fn can_register_sidecar(s: &State) -> bool {
+    can_pick_sidecar(s)
+        && s.settings
+            .sidecar_host_support
+            .is_local(&s.settings.shared.borrow())
+}
+
+pub(crate) fn sidecar_picker_status(s: &State) -> Option<(&'static str, bool)> {
+    let prefs = s.settings.shared.borrow();
+    if prefs.sidecars.parked() {
+        Some(("sidecars.open.errorTitle", true))
+    } else if prefs.sidecars.loading() || !prefs.sidecars.loaded() {
+        Some(("sidecars.picker.loading", false))
+    } else if prefs.sidecars.items().is_empty() {
+        Some(("sidecars.picker.empty", false))
+    } else {
+        None
+    }
 }
 
 pub(crate) fn sidecars_snapshot(s: &State) -> Vec<codenomad_client::sidecars::SideCar> {
@@ -418,6 +459,7 @@ impl ServerOwner {
 #[derive(Default)]
 pub(crate) struct Host {
     shared: Rc<RefCell<Preferences>>,
+    sidecar_host_support: host_support::HostSupport,
     #[cfg(not(target_arch = "wasm32"))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -794,6 +836,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         shared.watch(&s.wake);
     }
     let preferences_changed = bound | shared.poll();
+    let sidecar_demand = shared.sidecars_backend().is_some()
+        && (crate::shell::new_instance_launcher::is_open(s)
+            || crate::workspace::sidecar_tab_active(s));
+    let sidecar_support_changed =
+        s.settings
+            .sidecar_host_support
+            .poll(&shared, &s.wake, sidecar_demand);
     if preferences_changed && let Some(wake) = &shared.window_wake {
         wake();
     }
@@ -900,6 +949,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     s.settings.last_display = display;
     preferences_changed
         | revision_changed
+        | sidecar_support_changed
         | changed
         | startup_changed
         | expired

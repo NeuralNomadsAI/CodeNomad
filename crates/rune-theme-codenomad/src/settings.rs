@@ -768,7 +768,7 @@ pub fn preset_columns(viewport_width: f32) -> usize {
 #[allow(clippy::too_many_arguments)]
 pub fn preset_buttons<S: 'static>(
     label: &str,
-    options: &[&str],
+    options: &[(&str, &str)],
     selected: Option<usize>,
     active_tag: &str,
     disabled_tag: &str,
@@ -789,6 +789,9 @@ pub fn preset_buttons<S: 'static>(
         t.number("font-weight-medium").px(),
     )
     .lh(16.0);
+    let subtitle_size = t.number("font-size-xs").px();
+    let subtitle_font = rune::TextStyle::new(subtitle_size, t.number("font-weight-regular").px())
+        .lh(subtitle_size * t.number("line-height-normal").px());
     col()
         .key("transcript-presets")
         .role("group")
@@ -797,6 +800,7 @@ pub fn preset_buttons<S: 'static>(
         .equal_columns(columns.max(1))
         .separate(Space::Sm)
         .children(options.iter().enumerate().map(|(index, &option)| {
+            let (option, subtitle) = option;
             let active = selected == Some(index);
             let choose = choose.clone();
             let action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| choose(s, index));
@@ -822,6 +826,7 @@ pub fn preset_buttons<S: 'static>(
                         .shrink()
                         .min_w(0.0)
                         .pad(Space::Sm)
+                        .separate(Space::Xs)
                         .items_start()
                         .justify_start()
                         .child(
@@ -829,6 +834,13 @@ pub fn preset_buttons<S: 'static>(
                                 .font(label_font)
                                 .color(t.color("text-primary"))
                                 .wrap()
+                                .a11y_hidden(),
+                        )
+                        .child(
+                            text(subtitle)
+                                .font(subtitle_font)
+                                .color(t.color("text-muted"))
+                                .wrap_anywhere()
                                 .a11y_hidden(),
                         ),
                 );
@@ -840,14 +852,21 @@ pub fn preset_buttons<S: 'static>(
             }
             let button = card.focus_ring(2.0, 2.0, kit.c.border_focus);
             #[cfg(target_arch = "wasm32")]
-            let button = match (active, disabled) {
-                (true, true) => button.description(format!("{active_tag}, {disabled_tag}")),
-                (true, false) => button.description(active_tag),
-                (false, true) => button.description(disabled_tag),
-                (false, false) => button,
-            };
+            let button = button.description(
+                [
+                    Some(subtitle),
+                    active.then_some(active_tag),
+                    disabled.then_some(disabled_tag),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", "),
+            );
             #[cfg(not(target_arch = "wasm32"))]
             let _ = (active_tag, disabled_tag);
+            #[cfg(not(target_arch = "wasm32"))]
+            let button = button.description(subtitle);
             button
         }))
 }

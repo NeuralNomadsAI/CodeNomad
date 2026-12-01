@@ -1,11 +1,11 @@
 mod tabs;
-pub(crate) use tabs::server_browse_slot;
 use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
     new_tab, open_tab_for_folder, remove_closed_recent, rename_folder, rename_tab, select,
     select_index, select_relative, tab_folder, tab_rename_seed, workspace_recent_folders,
 };
+pub(crate) use tabs::{open_sidecar_tab, server_browse_slot, sidecar_tab_active};
 
 mod blank_cleanup;
 mod cleanup;

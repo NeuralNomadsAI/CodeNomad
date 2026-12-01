@@ -25,6 +25,8 @@ Die Aktion zum Wechseln wählt auch einen Tab aus, der auf seinen Server wartet,
 Halten Sie `+` gedrückt oder klicken Sie mit der rechten Maustaste darauf; bei Tastaturfokus dort verwenden Sie **Alt+Down**, **Shift+F10** oder die Menütaste.
 Tab öffnet die Suche, Pfeiltasten und Enter wählen aus, Escape setzt den Fokus zurück auf `+`.
 
+Wählen Sie in Rune **SideCar öffnen** und dann einen laufenden SideCar, um ihn in einem neuen Tab zu öffnen.
+
 ## Projekt-Tab schließen {#close-stop}
 
 1. Verwenden Sie die Schließen-Schaltfläche des Tabs oder **Tab schließen** in der Befehlspalette (`Ctrl/Cmd+W` im Renderer).

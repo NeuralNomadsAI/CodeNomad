@@ -103,9 +103,8 @@ impl Panel {
         }
         let transcript_error = ((self.shown && self.section == Section::Conversation)
             || filters_open)
-            .then(|| prefs.transcript_error())
-            .flatten()
-            .filter(|error| *error == "rune.connect_error");
+            .then(|| prefs.transcript_connection_error())
+            .flatten();
         if transcript_error != self.announced_transcript_error {
             self.announced_transcript_error = transcript_error;
             if let Some(error) = transcript_error {

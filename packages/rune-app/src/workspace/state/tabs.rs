@@ -183,6 +183,12 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
+pub(crate) fn sidecar_tab_active(s: &State) -> bool {
+    s.workspace
+        .as_ref()
+        .is_some_and(|ui| ui.sidecar_activation.is_some())
+}
+
 pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
     let Some(id) = s.workspace.as_ref().and_then(|ui| {
         let (key, opened) = ui.sidecar_activation.as_ref()?;
@@ -194,13 +200,7 @@ pub(super) fn poll_sidecar_activation(s: &mut State, tx: &mut Tx) -> bool {
     }) else {
         return false;
     };
-    if !s.screen.launcher().is_some_and(|l| {
-        l.local_connection()
-            && !l.authentication_required
-            && l.connection
-                .as_ref()
-                .is_some_and(|b| b.client.supports("sidecars"))
-    }) {
+    if !crate::settings::can_pick_sidecar(s) {
         return false;
     }
     crate::settings::ensure_sidecars_loaded(s);
@@ -326,6 +326,15 @@ pub fn can_new(s: &State) -> bool {
             .is_some_and(|ui| ui.entries.len() < super::super::MAX_TABS)
 }
 pub fn new_tab(s: &mut State, tx: &mut Tx) {
+    append_tab(s, Tab::Blank, tx);
+}
+
+pub(crate) fn open_sidecar_tab(s: &mut State, id: &str, tx: &mut Tx) {
+    append_tab(s, Tab::SideCar(id.to_owned()), tx);
+    poll_sidecar_activation(s, tx);
+}
+
+fn append_tab(s: &mut State, tab: Tab, tx: &mut Tx) {
     if !can_new(s) {
         return;
     }
@@ -333,7 +342,7 @@ pub fn new_tab(s: &mut State, tx: &mut Tx) {
     stash(s);
     let created_key = if let Some(ui) = &mut s.workspace {
         let key = format!("tab-{}", ui.next_key);
-        ui.entries.push(entry(key.clone(), Tab::Blank));
+        ui.entries.push(entry(key.clone(), tab));
         ui.next_key += 1;
         ui.active = ui.entries.len() - 1;
         ui.changed();

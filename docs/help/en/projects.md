@@ -25,6 +25,8 @@ The **Open** action also selects a tab waiting for its server and closes the ori
 Long-press or right-click `+`; with keyboard focus there, use **Alt+Down**, **Shift+F10** or the Menu key.
 Tab searches, arrows and Enter select, and Escape returns focus to `+`.
 
+In Rune, choose **Open SideCar**, then choose a running SideCar to open it in a new tab.
+
 ## Close a project tab {#close-stop}
 
 1. Use the tab's close button or **Close Tab** in the command palette (`Ctrl/Cmd+W` in the renderer).

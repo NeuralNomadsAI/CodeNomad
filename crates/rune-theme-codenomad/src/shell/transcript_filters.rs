@@ -274,6 +274,23 @@ pub fn preset_section(picker: El) -> El {
         .child(picker)
 }
 
+pub fn load_error(message: &str, retry: El) -> El {
+    row()
+        .full_width()
+        .pad(Space::Sm)
+        .separate(Space::Sm)
+        .items_center()
+        .child(
+            text(message)
+                .remaining()
+                .shrink()
+                .min_w(0.0)
+                .wrap_anywhere()
+                .role("alert"),
+        )
+        .child(retry)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn popup<S: 'static>(
     anchor: &str,

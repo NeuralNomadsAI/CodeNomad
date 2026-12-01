@@ -692,7 +692,7 @@ pub fn history_row<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + Clone + 'static,
 ) -> El {
-    history_action(name, &COMMIT, content, disabled, press)
+    history_action(name, &COMMIT, 2.0, content, disabled, press)
 }
 
 pub fn history_back<S: 'static>(
@@ -702,6 +702,7 @@ pub fn history_back<S: 'static>(
     history_action(
         name.into(),
         &ARROW_LEFT,
+        0.0,
         text(name).text_role(TextRole::Small),
         false,
         press,
@@ -711,6 +712,7 @@ pub fn history_back<S: 'static>(
 fn history_action<S: 'static>(
     name: String,
     glyph: &'static rune::Icon,
+    icon_top: f32,
     content: El,
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + Clone + 'static,
@@ -735,8 +737,9 @@ fn history_action<S: 'static>(
         .focusable(!disabled)
         .disabled(disabled)
         .child(
-            icon(glyph, t.length(crate::Length::Icon).px())
-                .color(t.color("text-muted"))
+            col()
+                .pt(icon_top)
+                .child(icon(glyph, t.length(crate::Length::Icon).px()).color(t.color("text-muted")))
                 .a11y_hidden(),
         )
         .child(content.remaining().shrink().min_w(0.0).a11y_hidden());

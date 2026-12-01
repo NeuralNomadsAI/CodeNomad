@@ -6,7 +6,7 @@ use crate::{
     tokens,
     workspace_tree::icons::REFRESH_CW,
 };
-use rune::{El, Icon, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, Icon, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use std::rc::Rc;
 
 fn toolbar_icon_button<S: 'static>(
@@ -532,6 +532,24 @@ pub fn sidecar_error(message: &str) -> El {
         .text_role(TextRole::UiSmall)
         .color(t.color("status-error"))
         .wrap()
+}
+
+pub fn sidecar_picker_body(rows: impl IntoIterator<Item = El>, footer: Option<El>) -> El {
+    col()
+        .full_width()
+        .shrink()
+        .min_h(0.0)
+        .pad(Space::Md)
+        .separate(Space::Sm)
+        .child(
+            col()
+                .full_width()
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .children(rows),
+        )
+        .children(footer)
 }
 
 /// Extract the native Win32 parent `HWND` from a Rune window handle.

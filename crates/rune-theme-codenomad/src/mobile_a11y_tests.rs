@@ -163,7 +163,7 @@ fn controls_view(s: &ControlsState, cx: &mut Cx<ControlsState>) -> El {
             )
             .child(chrome::preset_buttons(
                 "Presets",
-                &["Compact", "Detailed"],
+                &[("Compact", "Compact details"), ("Detailed", "All details")],
                 Some(s.preset),
                 "Active",
                 "Disabled",
