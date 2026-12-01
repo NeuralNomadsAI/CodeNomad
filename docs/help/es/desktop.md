@@ -3,8 +3,10 @@
 ## Ventanas, pestañas y servicio compartido {#windows-tabs}
 
 1. Usa **Nueva instancia** para abrir una pestaña vacía en la ventana actual y elige un proyecto.
-2. Usa **Ventana → Nueva ventana** nativo (`Ctrl+Shift+N` o `Cmd+Shift+N`) para una ventana de aplicación separada.
-3. En **Configuración → Avanzado**, activa **Enfocar la ventana existente en el segundo inicio** si otro inicio debe enfocar la ventana usada más recientemente en lugar de abrir una nueva.
+2. Usa **Ventana → Nueva ventana** para abrir una ventana independiente. En Rune para Linux y macOS, el menú está dentro de la ventana y el atajo es `Ctrl+Alt+N` o `Cmd+Option+N`, respectivamente. En Tauri y Electron, usa `Ctrl+Shift+N` o `Cmd+Shift+N`.
+3. En **Configuración → Avanzado**, activa **Enfocar la ventana existente en el segundo inicio** para volver a una ventana abierta en lugar de abrir una nueva.
+
+En un proyecto local, el menú **Archivo** y la **Paleta de comandos** permiten abrir el árbol de trabajo activo en el gestor de archivos, la terminal o un editor compatible. Usa las acciones de cada fila en **Archivos → Espacio de trabajo** para abrir un archivo o una carpeta en el sistema.
 
 Las pestañas de proyectos, conversaciones seleccionadas y disposición pertenecen a una ventana. Las sesiones/mensajes OpenCode pertenecen al servicio nativo compartido de OpenCode: otra ventana puede ver la misma conversación. Cerrar una pestaña de proyecto cierra ese proyecto en CodeNomad, no sus sesiones OpenCode; vuelve a abrirlo para encontrarlas. Otra ventana que muestre la misma conexión de proyecto también cierra su pestaña y muestra una notificación; las pestañas de la misma carpeta abiertas por separado no se ven afectadas. Cerrar una ventana entera, salir o recargar conserva las conexiones de proyecto para restaurarlas; consulta [Proyectos](projects.md). No uses el cierre de ventanas como prueba de que se ha detenido un agente o una Misión programada.
 

@@ -215,6 +215,9 @@ pub fn native_locale(locale: &'static str) {
                 Label::Undo => "window.menu.native.undo",
                 Label::Redo => "window.menu.native.redo",
                 Label::Minimize => "window.controls.minimize",
+                Label::Maximize | Label::Restore if cfg!(target_os = "linux") => {
+                    "window.controls.maximize"
+                }
                 Label::Close => "window.controls.close",
                 _ => return None,
             },

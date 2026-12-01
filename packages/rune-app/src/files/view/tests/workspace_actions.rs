@@ -11,7 +11,11 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
             path: "/private".into(),
             temporary: false,
         };
-        state.screen.launcher_mut().unwrap().project = Some(project.clone());
+        let launcher = state.screen.launcher_mut().unwrap();
+        launcher.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+            crate::platform::ManagedRenewal::Denied
+        }));
+        launcher.project = Some(project.clone());
         state.workspace = Some(crate::workspace::Ui::new());
         crate::workspace::opened(&mut state, &project);
         crate::files::bind(&mut state, &http.backend);
@@ -148,8 +152,7 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
             (rt.find(&long_row).unwrap().1 - scrolled).abs() < 1.0,
             "returning to Workspace restores the scroll offset"
         );
-        #[cfg(windows)]
-        {
+        if crate::platform::workspace_open::AVAILABLE {
             rt.update(|s, tx| {
                 let ui = s.files.as_mut().unwrap();
                 ui.local = true;
@@ -179,6 +182,7 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
                     &format!("workspace-actions:{name}:inline:open-default"),
                 )
                 .unwrap();
+                let label = if cfg!(windows) { label } else { "openDefault" };
                 let label = crate::strings::with_locale("en", || {
                     crate::strings::t(&format!("instanceShell.filesShell.actions.{label}"))
                 });
@@ -217,7 +221,7 @@ fn right_panel_exposes_only_the_actions_for_its_host_and_row_kind() {
 }
 
 #[test]
-fn loopback_desktop_bind_enables_french_folder_and_file_actions_while_remote_hides_them() {
+fn local_desktop_bind_enables_french_folder_and_file_actions_while_remote_hides_them() {
     let mut remote_state = crate::init();
     crate::gallery::shell::fixture(&mut remote_state);
     let remote_backend = crate::backend::Backend {
@@ -259,14 +263,18 @@ fn loopback_desktop_bind_enables_french_folder_and_file_actions_while_remote_hid
             path: "D:/CodeNomad".into(),
             temporary: false,
         };
-        local_state.screen.launcher_mut().unwrap().project = Some(project.clone());
+        let launcher = local_state.screen.launcher_mut().unwrap();
+        launcher.set_fixture_host(crate::platform::LocalHost::fixture(|| {
+            crate::platform::ManagedRenewal::Denied
+        }));
+        launcher.project = Some(project.clone());
         local_state.workspace = Some(crate::workspace::Ui::new());
         crate::workspace::opened(&mut local_state, &project);
         crate::workspace::bound(&mut local_state, &local_backend);
         crate::files::bind(&mut local_state, &local_backend);
         assert!(
             local_state.files.as_ref().unwrap().local,
-            "loopback desktop backend must enable local desktop actions"
+            "the managed desktop backend must enable local desktop actions"
         );
         local_state.git.owner = Some(crate::git::Ui::new(
             local_backend,
@@ -379,7 +387,7 @@ fn loopback_desktop_bind_enables_french_folder_and_file_actions_while_remote_hid
             accessible(&tree, "workspace-actions:.git:pinned:preview").is_none(),
             "root .git directory must never expose file preview action"
         );
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         for (key, expected_fr) in [
             (
                 "workspace-actions:.git:inline:open-folder",

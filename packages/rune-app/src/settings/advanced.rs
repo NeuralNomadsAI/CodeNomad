@@ -1,4 +1,5 @@
 use super::Preferences;
+use crate::platform::Desktop;
 use crate::strings::t;
 use rune::{El, col};
 use rune_theme_codenomad::{Space, layout::Layout, settings as chrome};
@@ -40,10 +41,14 @@ impl Toggle {
     }
 
     pub fn supported(self) -> bool {
+        self.supported_on(Desktop::CURRENT)
+    }
+
+    fn supported_on(self, desktop: Option<Desktop>) -> bool {
         matches!(
             self,
             Self::EmptySessions | Self::UnseenSubagents | Self::Whitespace
-        ) || (cfg!(target_os = "windows") && self == Self::SecondLaunch)
+        ) || (desktop.is_some() && self == Self::SecondLaunch)
     }
 
     fn labels(self) -> (&'static str, &'static str) {
@@ -74,6 +79,17 @@ impl Toggle {
             ),
         }
     }
+}
+
+#[test]
+fn second_launch_is_supported_on_desktop_and_defaults_to_opening_a_window() {
+    for os in ["windows", "macos", "linux"] {
+        assert!(Toggle::SecondLaunch.supported_on(Desktop::for_os(os)));
+    }
+    for os in ["android", "ios", "unknown"] {
+        assert!(!Toggle::SecondLaunch.supported_on(Desktop::for_os(os)));
+    }
+    assert!(!Toggle::SecondLaunch.default_value());
 }
 
 pub(super) fn view<S: 'static>(
@@ -107,18 +123,21 @@ pub(super) fn view<S: 'static>(
                         let (title, help) = choice.labels();
                         let value = prefs.advanced_toggle(choice);
                         let checked = value.unwrap_or_else(|| choice.default_value());
-                        let explanation = if choice.supported() {
-                            t(help)
+                        let explanation = if !choice.supported() {
+                            Some(t("advancedSettings.unavailable"))
+                        } else if choice != Toggle::SecondLaunch
+                            || Desktop::CURRENT == Some(Desktop::Windows)
+                        {
+                            Some(t(help))
                         } else {
-                            t("advancedSettings.unavailable")
+                            None
                         };
-                        let info = chrome::info_tip(
-                            t(title),
-                            explanation,
-                            help_open == Some(choice),
-                            move |s| info(s, choice),
-                        )
-                        .key(format!("advanced-help-{}", choice.key()));
+                        let info = explanation.map(|text| {
+                            chrome::info_tip(t(title), text, help_open == Some(choice), move |s| {
+                                info(s, choice)
+                            })
+                            .key(format!("advanced-help-{}", choice.key()))
+                        });
                         let checkbox = chrome::checkbox_cell(
                             t(title).into(),
                             checked,
@@ -128,9 +147,12 @@ pub(super) fn view<S: 'static>(
                                 || prefs.advanced_pending(choice),
                             move |s| toggle(s, choice, !checked),
                         )
-                        .description(explanation)
                         .key(format!("advanced-switch-{}", choice.key()));
-                        chrome::setting_row_with_info(t(title), Some(info), checkbox)
+                        let checkbox = match explanation {
+                            Some(text) => checkbox.description(text),
+                            None => checkbox,
+                        };
+                        chrome::setting_row_with_info(t(title), info, checkbox)
                     }),
             )),
     )

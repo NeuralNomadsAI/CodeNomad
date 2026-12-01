@@ -1,6 +1,5 @@
-use super::{DefaultMode, Editor, OpenError, Target, WorkspaceTarget, windows_default_mode};
+use super::{DefaultMode, Editor, Target, WorkspaceTarget, windows_default_mode};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use codenomad_client::git::{GitError, Refusal};
 use std::{
     io,
     os::windows::process::CommandExt,
@@ -9,89 +8,6 @@ use std::{
     sync::Weak,
     time::Duration,
 };
-
-fn map_checkout_error(error: &codenomad_client::history::Error) -> OpenError {
-    if let Some(git_error) = error.downcast_ref::<GitError>() {
-        match git_error {
-            GitError::CheckoutUnavailable => OpenError::CheckoutUnavailable,
-            _ => OpenError::Failed,
-        }
-    } else if let Some(refusal) = error.downcast_ref::<Refusal>() {
-        match refusal.status {
-            403 | 404 => OpenError::CheckoutUnavailable,
-            409 => OpenError::WorktreeChanged,
-            _ => OpenError::Failed,
-        }
-    } else {
-        OpenError::ConnectionFailed
-    }
-}
-
-pub async fn open(
-    backend: crate::backend::Backend,
-    slug: String,
-    directory: String,
-    path: String,
-    target: Target,
-    owner: Weak<()>,
-) -> Result<(), OpenError> {
-    let checkout = backend
-        .workspace_checkout(&slug)
-        .await
-        .map_err(|error| map_checkout_error(&error))?;
-    if !codenomad_client::same_server_path(&checkout, &directory) {
-        return Err(OpenError::WorktreeChanged);
-    }
-    tokio::task::spawn_blocking(move || {
-        let selected = resolve(Path::new(&checkout), &path)?;
-        if owner.strong_count() == 0 {
-            return Ok(());
-        }
-        launch(&selected, target)
-    })
-    .await
-    .map_err(|_| OpenError::Failed)?
-    .map_err(|_| OpenError::Failed)
-}
-
-pub async fn open_workspace(
-    backend: crate::backend::Backend,
-    slug: String,
-    expected_root: Option<String>,
-    target: WorkspaceTarget,
-    owner: Weak<()>,
-) -> Result<(), String> {
-    let checkout = backend
-        .workspace_checkout(&slug)
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(expected) = expected_root.as_deref()
-        && !codenomad_client::same_server_path(&checkout, expected)
-    {
-        return Err("Workspace changed".into());
-    }
-    tokio::task::spawn_blocking(move || {
-        let folder = resolve_root(Path::new(&checkout))?;
-        if owner.strong_count() == 0 {
-            return Ok(());
-        }
-        launch_workspace(&folder, target)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())
-}
-
-fn resolve_root(root: &Path) -> io::Result<PathBuf> {
-    if !root.is_absolute() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let canonical = root.canonicalize()?;
-    if !canonical.is_dir() {
-        return Err(io::ErrorKind::NotADirectory.into());
-    }
-    Ok(canonical)
-}
 
 fn editor_candidates(
     editor: Editor,
@@ -116,10 +32,14 @@ fn editor_candidates(
         .collect()
 }
 
-fn launch_workspace(folder: &Path, target: WorkspaceTarget) -> io::Result<()> {
+pub(super) fn launch_workspace(
+    folder: &Path,
+    target: WorkspaceTarget,
+    owner: &Weak<()>,
+) -> io::Result<()> {
     match target {
-        WorkspaceTarget::Folder => launch(folder, Target::Default),
-        WorkspaceTarget::Terminal => launch(folder, Target::Terminal),
+        WorkspaceTarget::Folder => launch(folder, folder, Target::Default, owner),
+        WorkspaceTarget::Terminal => launch(folder, folder, Target::Terminal, owner),
         WorkspaceTarget::Editor(editor) => {
             let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
             let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
@@ -128,6 +48,9 @@ fn launch_workspace(folder: &Path, target: WorkspaceTarget) -> io::Result<()> {
             let path = launch_path(folder);
             let mut last_error = None;
             for executable in candidates {
+                if owner.strong_count() == 0 {
+                    return Ok(());
+                }
                 let result = Command::new(&executable)
                     .arg(&path)
                     .current_dir(&path)
@@ -148,25 +71,6 @@ fn launch_workspace(folder: &Path, target: WorkspaceTarget) -> io::Result<()> {
             }))
         }
     }
-}
-
-fn resolve(root: &Path, path: &str) -> io::Result<PathBuf> {
-    use std::path::Component::Normal;
-    if !root.is_absolute()
-        || path.contains(['\\', ':', '\0'])
-        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
-        || !Path::new(path)
-            .components()
-            .all(|part| matches!(part, Normal(_)))
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let root = root.canonicalize()?;
-    let selected = root.join(path).canonicalize()?;
-    if !root.is_dir() || selected == root || !selected.starts_with(&root) {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(selected)
 }
 
 fn launch_path(path: &Path) -> PathBuf {
@@ -222,7 +126,12 @@ fn encode_powershell(script: &str) -> String {
     )
 }
 
-fn launch(selected: &Path, target: Target) -> io::Result<()> {
+pub(super) fn launch(
+    _root: &Path,
+    selected: &Path,
+    target: Target,
+    owner: &Weak<()>,
+) -> io::Result<()> {
     let folder = selected.is_dir();
     let path = launch_path(selected);
     let cwd = if folder {
@@ -286,6 +195,9 @@ fn launch(selected: &Path, target: Target) -> io::Result<()> {
             {
                 return Ok(());
             }
+            if owner.strong_count() == 0 {
+                return Ok(());
+            }
             confirm_chooser_start(spawn(
                 Command::new(system.join("System32/rundll32.exe"))
                     .arg("shell32.dll,OpenAs_RunDLL")
@@ -300,24 +212,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selects_only_existing_relative_entries() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .canonicalize()
-            .unwrap();
-        assert_eq!(
-            resolve(&root, "Cargo.toml").unwrap(),
-            root.join("Cargo.toml")
-        );
-        for path in [
-            "../Cargo.toml",
-            "/Cargo.toml",
-            "a\\b",
-            "Cargo.toml:stream",
-            "missing",
-            ".",
-        ] {
-            assert!(resolve(&root, path).is_err(), "{path}");
-        }
+    fn default_action_depends_on_the_file_extension() {
         for (path, expected) in [
             ("docs/ÉTÉ.TXT", DefaultMode::Open),
             (r"docs.txt\README", DefaultMode::Choose),
@@ -349,91 +244,6 @@ mod tests {
                 _ => assert!(!started.unwrap()),
             }
         }
-    }
-
-    #[test]
-    fn checkout_refusals_map_to_localized_open_errors_without_raw_server_text() {
-        let not_found: codenomad_client::history::Error =
-            Refusal::new(404, None, Some("Workspace not found".into())).into();
-        let forbidden: codenomad_client::history::Error =
-            Refusal::new(403, None, Some("Access denied".into())).into();
-        let conflict: codenomad_client::history::Error =
-            Refusal::new(409, None, Some("Worktree deletion is in progress".into())).into();
-        let server: codenomad_client::history::Error =
-            Refusal::new(500, None, Some("Internal server error".into())).into();
-        let empty_server: codenomad_client::history::Error = Refusal::new(500, None, None).into();
-        let transport: codenomad_client::history::Error =
-            "reqwest: error sending request for url (http://127.0.0.1:9999)".into();
-
-        assert_eq!(
-            map_checkout_error(&not_found),
-            OpenError::CheckoutUnavailable
-        );
-        assert_eq!(
-            map_checkout_error(&forbidden),
-            OpenError::CheckoutUnavailable
-        );
-        assert_eq!(map_checkout_error(&conflict), OpenError::WorktreeChanged);
-        assert_eq!(map_checkout_error(&server), OpenError::Failed);
-        assert_eq!(map_checkout_error(&empty_server), OpenError::Failed);
-        assert_eq!(map_checkout_error(&transport), OpenError::ConnectionFailed);
-        assert_eq!(
-            map_checkout_error(&GitError::CheckoutUnavailable.into()),
-            OpenError::CheckoutUnavailable
-        );
-        assert_eq!(
-            map_checkout_error(&GitError::InvalidRequest.into()),
-            OpenError::Failed
-        );
-        assert_eq!(
-            map_checkout_error(&GitError::UnexpectedResponse.into()),
-            OpenError::Failed
-        );
-        assert_eq!(
-            map_checkout_error(&GitError::OversizedContent.into()),
-            OpenError::Failed
-        );
-        let (en_unavailable, en_changed, en_failed, en_connection) =
-            crate::strings::with_locale("en", || {
-                (
-                    crate::strings::t("gitPanel.error.checkoutUnavailable"),
-                    crate::strings::t("gitPanel.error.worktreeChanged"),
-                    crate::strings::t("settings.info.actions.failed"),
-                    crate::strings::t("rune.failed"),
-                )
-            });
-        for lang in ["en", "fr"] {
-            crate::strings::with_locale(lang, || {
-                let unavailable = map_checkout_error(&not_found).localized(lang);
-                let changed = map_checkout_error(&conflict).localized(lang);
-                let failed = map_checkout_error(&server).localized(lang);
-                let connection = map_checkout_error(&transport).localized(lang);
-                assert_eq!(
-                    unavailable,
-                    crate::strings::t("gitPanel.error.checkoutUnavailable")
-                );
-                assert_eq!(changed, crate::strings::t("gitPanel.error.worktreeChanged"));
-                assert_eq!(failed, crate::strings::t("settings.info.actions.failed"));
-                assert_eq!(connection, crate::strings::t("rune.failed"));
-                if lang == "fr" {
-                    assert_ne!(unavailable, en_unavailable);
-                    assert_ne!(changed, en_changed);
-                    assert_ne!(failed, en_failed);
-                    assert_ne!(connection, en_connection);
-                }
-            });
-        }
-    }
-
-    #[test]
-    fn resolve_root_accepts_only_existing_absolute_directories() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .canonicalize()
-            .unwrap();
-        assert_eq!(resolve_root(&root).unwrap(), root);
-        assert!(resolve_root(Path::new("relative/dir")).is_err());
-        assert!(resolve_root(&root.join("Cargo.toml")).is_err());
-        assert!(resolve_root(&root.join("nonexistent-dir-xyz")).is_err());
     }
 
     #[test]

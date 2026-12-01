@@ -70,14 +70,18 @@ fn owner_coordinator_slot() -> &'static Mutex<Option<codenomad_host_process::Lau
 }
 
 #[cfg(not(target_os = "android"))]
-fn focus_registered_window() {
+fn focus_registered_window(activation: Option<String>) {
     let window = window_handle_slot()
         .lock()
         .ok()
         .and_then(|guard| guard.clone());
     if let Some(window) = window {
-        window.open();
-        window.focus();
+        if let Some(token) = activation {
+            window.activate(token);
+        } else {
+            window.open();
+            window.focus();
+        }
     }
 }
 
@@ -98,7 +102,7 @@ pub(crate) fn claim_desktop_owner(
     if let Ok(mut slot) = owner_coordinator_slot().lock()
         && slot.is_none()
     {
-        *slot = codenomad_host_process::LaunchCoordinator::start_with_attach_and_renew(
+        *slot = codenomad_host_process::LaunchCoordinator::start_activating(
             scope_id,
             Arc::clone(owner_focus_slot()),
             Arc::clone(owner_attach_slot()),
@@ -554,11 +558,12 @@ fn ensure_takeover_coordinator(s: &mut State) {
     let Some(scope_id) = current_scope_id(true) else {
         return;
     };
-    s.launch.coordinator = codenomad_host_process::LaunchCoordinator::start_with_attach(
+    s.launch.coordinator = codenomad_host_process::LaunchCoordinator::start_activating(
         &scope_id,
         Arc::clone(owner_focus_slot()),
         Arc::clone(owner_attach_slot()),
         focus_registered_window,
+        || None,
     );
 }
 
@@ -705,6 +710,14 @@ mod tests {
 
     #[test]
     fn new_window_skips_handoff_but_retains_owner_scope_for_takeover() {
+        let mut state = crate::init();
+        crate::settings::fixture_config(
+            &mut state,
+            "http://127.0.0.1:9898/",
+            json!({"focusExistingWindowOnSecondLaunch": true}),
+        );
+        assert!(should_focus_existing(&state));
+        let usual_scope = resolve_scope_id(ScopeInputs::default()).unwrap();
         let args = vec!["--new-window".into()];
         assert!(
             resolve_scope_id(ScopeInputs {
@@ -714,13 +727,13 @@ mod tests {
             .is_none(),
             "--new-window must bypass pre-launch focus handoff"
         );
-        assert!(
+        assert_eq!(
             resolve_scope_id(ScopeInputs {
                 args: &args,
                 allow_new_window: true,
                 ..Default::default()
-            })
-            .is_some(),
+            }),
+            Some(usual_scope),
             "--new-window must still register as a takeover owner"
         );
     }

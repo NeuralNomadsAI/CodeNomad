@@ -185,22 +185,17 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
         items.push(Rc::new(preview));
     }
     if ready
-        && ui.local
-        && workspace_open::AVAILABLE
+        && native_actions(s, ui)
         && let Some(slug) = crate::git::files_checkout(s, directory)
     {
-        let default_label = if folder {
-            "openFolder"
-        } else {
-            match workspace_open::windows_default_mode(path) {
-                DefaultMode::Open => "openDefault",
-                DefaultMode::Edit => "editDefault",
-                DefaultMode::Choose => "chooseApplication",
-            }
-        };
         let specs = if folder {
+            let (label, target) = if workspace_open::reveal_folder_instead(path) {
+                ("showInFolder", Target::Reveal)
+            } else {
+                ("openFolder", Target::Default)
+            };
             [
-                ("open-folder", default_label, &FOLDER_OPEN, Target::Default),
+                ("open-folder", label, &FOLDER_OPEN, target),
                 (
                     "open-terminal",
                     "openTerminal",
@@ -209,13 +204,13 @@ pub(super) fn row(s: &State, ui: &Ui, row: &Row, width: f32, touch: bool) -> (El
                 ),
             ]
         } else {
+            let label = match workspace_open::default_mode(path) {
+                DefaultMode::Open => "openDefault",
+                DefaultMode::Edit => "editDefault",
+                DefaultMode::Choose => "chooseApplication",
+            };
             [
-                (
-                    "open-default",
-                    default_label,
-                    &EXTERNAL_LINK,
-                    Target::Default,
-                ),
+                ("open-default", label, &EXTERNAL_LINK, Target::Default),
                 (
                     "show-in-folder",
                     "showInFolder",
@@ -345,15 +340,13 @@ pub(super) fn has_session(s: &State) -> bool {
 }
 
 fn launch(s: &mut State, directory: &str, path: &str, slug: &str, target: Target) {
-    if !workspace_open::AVAILABLE
-        || crate::git::files_checkout(s, directory).as_deref() != Some(slug)
-    {
+    if crate::git::files_checkout(s, directory).as_deref() != Some(slug) {
         return;
     }
     let Some(ui) = s
         .files
-        .as_mut()
-        .filter(|ui| ui.local && owns(ui, directory, path))
+        .as_ref()
+        .filter(|ui| native_actions(s, ui) && owns(ui, directory, path))
     else {
         return;
     };
@@ -384,4 +377,12 @@ fn launch(s: &mut State, directory: &str, path: &str, slug: &str, target: Target
             }
         }
     });
+}
+
+fn native_actions(s: &State, ui: &Ui) -> bool {
+    workspace_open::AVAILABLE
+        && ui.local
+        && (cfg!(windows)
+            || crate::workspace::active_workspace(s)
+                .is_none_or(|(_, saved)| saved.backend_id.is_none()))
 }

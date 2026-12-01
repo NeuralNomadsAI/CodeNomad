@@ -50,7 +50,7 @@ pub enum DefaultMode {
     Choose,
 }
 
-pub const AVAILABLE: bool = cfg!(windows);
+pub const AVAILABLE: bool = super::Desktop::CURRENT.is_some();
 
 /// True on desktop when the app owns the local server or connects to a local loopback server.
 /// Remote URLs and web/mobile builds always return `false`.
@@ -70,7 +70,7 @@ pub fn is_local_desktop(owned_local: bool, base: &str) -> bool {
 fn is_loopback_url(base: &str) -> bool {
     // Reuse codenomad_client's credential-free loopback check while excluding 0.0.0.0.
     // Loopback-forwarded remote servers (e.g. SSH/WSL2) remain gated by `/api/workspaces/owned`
-    // and local canonical path verification in `windows.rs`.
+    // and local canonical path verification.
     codenomad_client::http::is_loopback_http_url(base)
         && reqwest::Url::parse(base)
             .ok()
@@ -152,6 +152,24 @@ pub fn windows_default_mode(path: &str) -> DefaultMode {
     }
 }
 
+pub fn default_mode(path: &str) -> DefaultMode {
+    if cfg!(windows) {
+        windows_default_mode(path)
+    } else {
+        DefaultMode::Open
+    }
+}
+
+pub fn reveal_folder_instead(path: &str) -> bool {
+    super::Desktop::CURRENT == Some(super::Desktop::Mac)
+        && is_application_bundle(std::path::Path::new(path))
+}
+
+fn is_application_bundle(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app") || ext.eq_ignore_ascii_case("workflow"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenError {
     Unavailable,
@@ -193,10 +211,16 @@ impl OpenError {
 
 #[cfg(windows)]
 mod windows;
-#[cfg(windows)]
-pub use windows::{open, open_workspace};
 
-#[cfg(not(windows))]
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+mod unix;
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod desktop;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub use desktop::{open, open_workspace};
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub async fn open(
     _: crate::backend::Backend,
     _: String,
@@ -208,15 +232,15 @@ pub async fn open(
     Err(OpenError::Unavailable)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub async fn open_workspace(
     _: crate::backend::Backend,
     _: String,
     _: Option<String>,
     _: WorkspaceTarget,
     _: std::sync::Weak<()>,
-) -> Result<(), String> {
-    Err("Native workspace actions are unavailable".into())
+) -> Result<(), OpenError> {
+    Err(OpenError::Unavailable)
 }
 
 #[cfg(all(

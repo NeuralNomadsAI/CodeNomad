@@ -3,8 +3,10 @@
 ## Fenêtres, onglets et service partagé {#windows-tabs}
 
 1. Utilisez **Nouvelle instance** pour ouvrir un onglet vide dans la fenêtre actuelle, puis choisissez un projet.
-2. Utilisez le menu natif **Fenêtre → Nouvelle fenêtre** (`Ctrl+Shift+N` ou `Cmd+Shift+N`) pour une fenêtre d’application séparée.
-3. Dans **Paramètres → Avancé**, activez **Focaliser la fenêtre existante au second lancement** si un autre lancement doit focaliser la dernière fenêtre utilisée au lieu d’en ouvrir une nouvelle.
+2. Utilisez **Fenêtre → Nouvelle fenêtre** pour ouvrir une fenêtre séparée. Dans Rune sous Linux et macOS, le menu se trouve dans la fenêtre et le raccourci est respectivement `Ctrl+Alt+N` ou `Cmd+Option+N`. Dans Tauri et Electron, utilisez `Ctrl+Shift+N` ou `Cmd+Shift+N`.
+3. Dans **Paramètres → Avancé**, activez **Focaliser la fenêtre existante au second lancement** pour revenir à une fenêtre ouverte au lieu d’en ouvrir une nouvelle.
+
+Pour un projet local, le menu **Fichier** et la **Palette de commandes** ouvrent l’arbre de travail actif dans le gestionnaire de fichiers, le terminal ou un éditeur compatible. Les actions de ligne de **Fichiers → Espace de travail** ouvrent un fichier ou un dossier sur votre système.
 
 Les onglets de projet, conversations sélectionnées et dispositions appartiennent à une fenêtre. Les sessions/messages OpenCode appartiennent au service natif OpenCode partagé : une autre fenêtre peut voir la même conversation. Fermer un onglet de projet ferme ce projet dans CodeNomad, pas ses sessions OpenCode ; rouvrez-le pour les retrouver. Une autre fenêtre qui affiche la même connexion de projet ferme aussi son onglet et affiche une notification ; les onglets ouverts séparément sur le même dossier ne sont pas concernés. Fermer une fenêtre entière, quitter ou recharger conserve les connexions de projet pour la restauration ; voir [Projets](projects.md). Ne considérez pas la fermeture des fenêtres comme une preuve qu’un agent ou une Mission planifiée s’est arrêté.
 

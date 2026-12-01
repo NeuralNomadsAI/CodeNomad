@@ -1,5 +1,5 @@
-use crate::{State, strings::locale};
-#[cfg(target_os = "windows")]
+use crate::{State, platform::Desktop, strings::locale};
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use crate::{
     platform::workspace_open::{Editor, WorkspaceTarget},
     strings::t,
@@ -7,37 +7,44 @@ use crate::{
 };
 use rune::{AppSpec, Cx, El, Tx, row};
 use rune_theme_codenomad::shell;
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use rune_theme_codenomad::shell::TitlebarMenuEntry;
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use std::rc::Rc;
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod accelerators;
 
 #[derive(Default)]
 pub(crate) struct MenuState {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    native_locale: std::cell::Cell<Option<&'static str>>,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    native_locale_repaint: std::cell::Cell<bool>,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     open: Option<Menu>,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     open_in_submenu: bool,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     composer_focused: bool,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     scope: Option<Rc<()>>,
 }
 
 impl MenuState {
     pub(crate) fn is_open(&self) -> bool {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
             self.open.is_some()
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             false
         }
     }
 
     pub(crate) fn dismiss(&mut self) -> bool {
-        #[cfg(target_os = "windows")]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
             let was_open = self.open.take().is_some();
             self.open_in_submenu = false;
@@ -45,7 +52,7 @@ impl MenuState {
             self.scope = None;
             was_open
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             false
         }
@@ -64,7 +71,7 @@ pub(crate) fn initial_zoom() -> f32 {
 }
 
 pub fn available() -> bool {
-    cfg!(target_os = "windows")
+    Desktop::CURRENT.is_some()
 }
 
 pub(crate) fn toggle_full_screen(tx: &mut Tx) {
@@ -77,7 +84,7 @@ pub(crate) fn toggle_full_screen(tx: &mut Tx) {
     tx.toggle_full_screen();
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn close_from_menu(s: &mut State, tx: &mut Tx) {
     if !rune_theme_codenomad::automation::refuse_native_activation(
         "Automation cannot close the native window from its menu",
@@ -161,15 +168,13 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let locale = locale();
     let rtl = rune_theme_codenomad::catalogue::direction(locale) == "rtl";
-    #[cfg(target_os = "windows")]
-    if !cfg!(test) && shell::live_caption() && sync_locale(s, locale) {
-        // The Win32 frame refreshes the caption geometry at the next platform paint.
-        s.native_locale_repaint.set(true);
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    if !cfg!(test) && !shell::is_headless() && sync_locale(&s.titlebar_menu, locale) {
+        // Native caption geometry follows the updated direction at the next platform paint.
+        s.titlebar_menu.native_locale_repaint.set(true);
         (s.wake)();
     }
     let skip_tab = s.shell.has_floating();
-    #[cfg(not(target_os = "windows"))]
-    let _ = skip_tab;
     shell::titlebar(
         cx,
         crate::platform::desktop_window_title(),
@@ -179,41 +184,34 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 pub(crate) fn overlay(s: &State, layer: &mut Vec<El>) {
-    #[cfg(target_os = "windows")]
-    build_overlay(s, layer);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    if let Some(desktop) = Desktop::CURRENT {
+        build_overlay(s, desktop, layer);
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let _ = (s, layer);
 }
 
 pub fn poll(s: &State) -> bool {
-    #[cfg(target_os = "windows")]
-    return s.native_locale_repaint.replace(false);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    return s.titlebar_menu.native_locale_repaint.replace(false);
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = s;
         false
     }
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn sync_locale(s: &State, locale: &'static str) -> bool {
-    if s.native_locale.replace(Some(locale)) == Some(locale) {
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn sync_locale(menu: &MenuState, locale: &'static str) -> bool {
+    if menu.native_locale.replace(Some(locale)) == Some(locale) {
         return false;
     }
     shell::native_locale(locale);
     true
 }
 
-#[cfg(target_os = "windows")]
-const TOP_MENUS: [(&str, Menu); 5] = [
-    ("window.menu.file", Menu::File),
-    ("window.menu.edit", Menu::Edit),
-    ("window.menu.view", Menu::View),
-    ("window.menu.window", Menu::Window),
-    ("window.menu.help", Menu::Help),
-];
-
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn open_menu(s: &mut State, menu: Menu, tx: &mut Tx) {
     let composer_focused = tx.focus_within("composer");
     crate::shell::Panels::dismiss_outside(s, tx);
@@ -225,13 +223,14 @@ fn open_menu(s: &mut State, menu: Menu, tx: &mut Tx) {
     tx.instant();
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn menus(s: &State, skip_tab: bool) -> El {
     let active = s.titlebar_menu.open;
     row()
         .role("navigation")
         .label(t("window.menu.ariaLabel"))
-        .children(TOP_MENUS.map(|(key, menu)| {
+        .children(Menu::ALL.map(|menu| {
+            let key = menu.key();
             shell::titlebar_menu_button(
                 key,
                 t(key),
@@ -259,7 +258,7 @@ fn menus(s: &State, skip_tab: bool) -> El {
         }))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
     if force {
         s.revision = s.revision.wrapping_add(1);
@@ -276,25 +275,45 @@ fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
     }
 }
 
-#[cfg(target_os = "windows")]
-fn spawn_new_window() {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe)
-            .arg("--new-window")
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn new_window(_: &mut State, _: &mut Tx) {
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot open a separate native window",
+    ) {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    #[cfg(target_os = "linux")]
+    let exe = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+        .unwrap_or(exe);
+    let mut command = std::process::Command::new(exe);
+    command.arg("--new-window");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(windows)]
+    let _ = command.spawn();
+    #[cfg(not(windows))]
+    if let Ok(mut child) = command.spawn() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn hotkey_hint(s: &State, action: &str) -> Option<String> {
     let label = crate::settings::shortcut_label(s, action);
     (!label.is_empty()).then_some(label)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn menu_item(
     id: &'static str,
     label: impl Into<String>,
@@ -323,14 +342,38 @@ fn menu_item(
     }
 }
 
-#[cfg(target_os = "windows")]
-fn build_overlay(s: &State, layer: &mut Vec<El>) {
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn build_overlay(s: &State, desktop: Desktop, layer: &mut Vec<El>) {
     let Some(menu) = s.titlebar_menu.open else {
         return;
     };
     let anchor = menu.key();
     let label = t(anchor);
-    let entries = match menu {
+    shell::titlebar_menu_popover(
+        anchor,
+        label,
+        entries(s, menu, desktop),
+        |s: &mut State, tx| {
+            if s.titlebar_menu.dismiss() {
+                tx.instant();
+            }
+        },
+        move |s: &mut State, forward, tx| {
+            let next = menu.step(forward);
+            s.titlebar_menu.open = Some(next);
+            s.titlebar_menu.open_in_submenu = false;
+            tx.focus("titlebar-menu-popover", true);
+            tx.instant();
+        },
+        layer,
+    );
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<State>> {
+    use accelerators::Action;
+    let hint = |action: Action| action.hint(desktop);
+    match menu {
         Menu::File => {
             let can_open = crate::shell::workspace_open::can_open(s);
             let can_browse = !crate::shell::shortcut_blocked_for_menu(s);
@@ -399,7 +442,11 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.closeWindow"),
                     true,
                     None,
-                    None,
+                    if desktop == Desktop::Mac {
+                        hint(Action::Close)
+                    } else {
+                        None
+                    },
                     close_from_menu,
                 ),
             ]
@@ -423,7 +470,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.undo"),
                     composer_focused && undo_len > 0,
                     None,
-                    Some("Ctrl+Z".into()),
+                    hint(Action::Undo),
                     edit_action("undo"),
                 ),
                 menu_item(
@@ -431,7 +478,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.redo"),
                     composer_focused && redo_len > 0,
                     None,
-                    Some("Ctrl+Y".into()),
+                    hint(Action::Redo),
                     edit_action("redo"),
                 ),
                 TitlebarMenuEntry::Separator,
@@ -440,7 +487,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.cut"),
                     has_selection,
                     None,
-                    Some("Ctrl+X".into()),
+                    hint(Action::Cut),
                     edit_action("cut"),
                 ),
                 menu_item(
@@ -448,7 +495,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.copy"),
                     has_selection,
                     None,
-                    Some("Ctrl+C".into()),
+                    hint(Action::Copy),
                     edit_action("copy"),
                 ),
                 menu_item(
@@ -456,7 +503,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.paste"),
                     composer_focused,
                     None,
-                    Some("Ctrl+V".into()),
+                    hint(Action::Paste),
                     edit_action("paste"),
                 ),
                 TitlebarMenuEntry::Separator,
@@ -465,7 +512,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.selectAll"),
                     has_text,
                     None,
-                    Some("Ctrl+A".into()),
+                    hint(Action::SelectAll),
                     edit_action("select-all"),
                 ),
             ]
@@ -506,7 +553,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.reload"),
                     true,
                     None,
-                    None,
+                    hint(Action::Reload),
                     |s, tx| reload_view(s, false, tx),
                 ),
                 menu_item(
@@ -514,7 +561,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.forceReload"),
                     true,
                     None,
-                    None,
+                    hint(Action::ForceReload),
                     |s, tx| reload_view(s, true, tx),
                 ),
                 menu_item(
@@ -531,7 +578,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.actualSize"),
                     true,
                     None,
-                    Some("Ctrl+0".into()),
+                    hint(Action::ResetZoom),
                     crate::shell::zoom_reset,
                 ),
                 menu_item(
@@ -539,7 +586,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.zoomIn"),
                     s.ui_zoom < shell::MAX_UI_ZOOM - 1e-3,
                     None,
-                    Some("Ctrl++".into()),
+                    hint(Action::ZoomIn),
                     crate::shell::zoom_in,
                 ),
                 menu_item(
@@ -547,7 +594,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.zoomOut"),
                     s.ui_zoom > shell::MIN_UI_ZOOM + 1e-3,
                     None,
-                    Some("Ctrl+-".into()),
+                    hint(Action::ZoomOut),
                     crate::shell::zoom_out,
                 ),
                 TitlebarMenuEntry::Separator,
@@ -556,7 +603,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.fullScreen"),
                     true,
                     None,
-                    Some("F11".into()),
+                    hint(Action::FullScreen),
                     |_, tx| toggle_full_screen(tx),
                 ),
             ]
@@ -569,14 +616,8 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.newWindow"),
                     true,
                     None,
-                    None,
-                    |_, _| {
-                        if !rune_theme_codenomad::automation::refuse_native_activation(
-                            "Automation cannot open a separate native window",
-                        ) {
-                            spawn_new_window();
-                        }
-                    },
+                    hint(Action::NewWindow),
+                    new_window,
                 ),
                 menu_item(
                     "titlebar-menu-new",
@@ -600,18 +641,16 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.minimize"),
                     true,
                     None,
-                    None,
-                    |_, tx| {
-                        if !rune_theme_codenomad::automation::refuse_native_activation(
-                            "Automation cannot minimize the native window",
-                        ) {
-                            tx.minimize();
-                        }
-                    },
+                    hint(Action::Minimize),
+                    minimize,
                 ),
                 menu_item(
                     "titlebar-menu-maximize",
-                    t("window.menu.native.maximize"),
+                    t(if desktop == Desktop::Windows {
+                        "window.menu.native.maximize"
+                    } else {
+                        "window.menu.native.zoom"
+                    }),
                     true,
                     None,
                     None,
@@ -629,34 +668,34 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     t("window.menu.native.closeWindow"),
                     true,
                     None,
-                    None,
+                    hint(Action::Close),
                     close_from_menu,
                 ),
             ]
         }
         Menu::Help => help_entries(),
-    };
-    shell::titlebar_menu_popover(
-        anchor,
-        label,
-        entries,
-        |s: &mut State, tx| {
-            if s.titlebar_menu.dismiss() {
-                tx.instant();
-            }
-        },
-        move |s: &mut State, forward, tx| {
-            let next = menu.step(forward);
-            s.titlebar_menu.open = Some(next);
-            s.titlebar_menu.open_in_submenu = false;
-            tx.focus("titlebar-menu-popover", true);
-            tx.instant();
-        },
-        layer,
-    );
+    }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn minimize(_: &mut State, tx: &mut Tx) {
+    if !rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot minimize the native window",
+    ) {
+        tx.minimize();
+    }
+}
+
+pub(crate) fn handle_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    if let Some(desktop) = Desktop::CURRENT {
+        return accelerators::dispatch(desktop, s, event, tx);
+    }
+    let _ = (s, event, tx);
+    false
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
     vec![
         menu_item(
@@ -695,15 +734,71 @@ fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
     ]
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use crate::{
         platform::updater::{self, CheckResult},
         settings::preferences_requested,
         shell::notifications,
     };
 
+    #[test]
+    fn desktop_menus_construct_localized_items_with_platform_accelerators() {
+        use rune_theme_codenomad::catalogue;
+        let state = crate::init();
+        for (desktop, new_window, reload, redo, fullscreen, maximize) in [
+            (Desktop::Windows, None, None, "Ctrl+Y", "F11", "maximize"),
+            (Desktop::Mac, Some("⌥⌘N"), Some("⌘R"), "⇧⌘Z", "⌃⌘F", "zoom"),
+            (
+                Desktop::Linux,
+                Some("Ctrl+Alt+N"),
+                Some("Ctrl+R"),
+                "Ctrl+Y",
+                "F11",
+                "zoom",
+            ),
+        ] {
+            for language in [
+                "en", "de", "es", "fr", "he", "ja", "ne", "ru", "tr", "zh-Hans",
+            ] {
+                crate::strings::with_locale(language, || {
+                    for menu in Menu::ALL {
+                        assert_ne!(t(menu.key()), menu.key());
+                        assert!(!entries(&state, menu, desktop).is_empty());
+                    }
+                    for (menu, id, key, chord) in [
+                        (
+                            Menu::Window,
+                            "titlebar-menu-new-window",
+                            "newWindow",
+                            new_window,
+                        ),
+                        (Menu::Window, "titlebar-menu-maximize", maximize, None),
+                        (Menu::View, "titlebar-menu-reload", "reload", reload),
+                        (
+                            Menu::View,
+                            "titlebar-menu-fullscreen",
+                            "fullScreen",
+                            Some(fullscreen),
+                        ),
+                        (Menu::Edit, "titlebar-menu-redo", "redo", Some(redo)),
+                    ] {
+                        let label_key = format!("window.menu.native.{key}");
+                        let translated = catalogue::message(language, &label_key).unwrap();
+                        assert!(entries(&state, menu, desktop).iter().any(|entry| matches!(
+                            entry,
+                            TitlebarMenuEntry::Item { id: actual, shortcut, label, .. }
+                                if *actual == id && shortcut.as_deref() == chord && label == translated
+                        )), "{language}: {id}");
+                    }
+                });
+            }
+        }
+    }
+
+    #[cfg(windows)]
     fn select(s: &mut State, tx: &mut Tx, key: &str) {
         for item in help_entries() {
             if let TitlebarMenuEntry::Item { id, on_select, .. } = item
@@ -716,6 +811,7 @@ mod tests {
         panic!("missing Help menu item: {key}");
     }
 
+    #[cfg(windows)]
     #[test]
     fn get_updates_reports_progress_without_opening_preferences_and_about_opens_info() {
         let s = crate::init();
@@ -763,7 +859,7 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     File,
@@ -773,8 +869,10 @@ enum Menu {
     Help,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl Menu {
+    const ALL: [Self; 5] = [Self::File, Self::Edit, Self::View, Self::Window, Self::Help];
+
     const fn key(self) -> &'static str {
         match self {
             Self::File => "window.menu.file",
@@ -796,7 +894,7 @@ impl Menu {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn menus(_: &State, _: bool) -> El {
     row()
 }

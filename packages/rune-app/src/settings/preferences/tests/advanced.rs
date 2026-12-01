@@ -19,7 +19,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         assert!(prefs.poll());
         let req = request(&listener).await;
         assert_eq!(req.first, "PATCH /api/storage/config/ui HTTP/1.1");
-        let expected = if cfg!(target_os = "windows") {
+        let expected = if Toggle::SecondLaunch.supported() {
             json!({"settings":{
                 "autoCleanupBlankSessions": false,
                 "keepUnseenSubagentIdleStatus": false,
@@ -39,7 +39,7 @@ fn advanced_persists_only_supported_options_and_one_server_environment_variable(
         assert_eq!(prefs.advanced_toggle(Toggle::ProviderBalance), Some(false));
         assert_eq!(
             prefs.advanced_toggle(Toggle::SecondLaunch),
-            Some(cfg!(target_os = "windows"))
+            Some(Toggle::SecondLaunch.supported())
         );
 
         prefs.show_environment(true);

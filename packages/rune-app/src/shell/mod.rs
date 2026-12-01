@@ -466,13 +466,7 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if handle_zoom_key(s, event, tx) {
         return true;
     }
-    if event.mods == Mods::default()
-        && event.key == Key::Function(11)
-        && crate::platform::titlebar::available()
-    {
-        if !tx.key_repeat() {
-            crate::platform::titlebar::toggle_full_screen(tx);
-        }
+    if crate::platform::titlebar::handle_key(s, event, tx) {
         return true;
     }
     crate::chat::reading::history_paging_key(s, event, tx)

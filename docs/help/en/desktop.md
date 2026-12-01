@@ -3,8 +3,10 @@
 ## Windows, tabs and the shared service {#windows-tabs}
 
 1. Use **New instance** to open an empty tab in the current window, then choose a project.
-2. Use native **Window → New Window** (`Ctrl+Shift+N` or `Cmd+Shift+N`) for a separate application window.
-3. In **Settings → Advanced**, enable **Focus existing window on second launch** if another launch should focus the most recently used window rather than open a new one.
+2. Use **Window → New Window** for a separate application window. In Rune on Linux and macOS, the menu is in the window and the shortcut is `Ctrl+Alt+N` or `Cmd+Option+N`, respectively. In Tauri and Electron, use `Ctrl+Shift+N` or `Cmd+Shift+N`.
+3. In **Settings → Advanced**, enable **Focus existing window on second launch** to return to an existing window instead of opening a new one.
+
+For a local project, the **File** menu and the Command Palette can open the active checkout in your file manager, terminal, or a supported editor. Use the actions on a row in **Files → Workspace** to open a file or folder in your system.
 
 Project tabs, selected conversations and layout belong to a window. OpenCode sessions/messages belong to the shared native OpenCode service: another window can see the same conversation. Closing a project tab closes that project in CodeNomad, not its OpenCode sessions; reopen it to find them again. Another window displaying the same project connection also closes its tab and shows a notification; separately opened tabs of the same folder are unaffected. Closing a whole window, quitting or reloading preserves project connections for restoration; see [Projects](projects.md). Do not use closing windows as proof that an agent or scheduled Mission has stopped.
 
