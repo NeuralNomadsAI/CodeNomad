@@ -81,18 +81,25 @@ pub fn file_uri(path: &str) -> crate::history::Result<String> {
     ))
 }
 
-pub fn same(left: &str, right: &str) -> bool {
-    match (style(left), style(right)) {
-        (Some(Style::Windows), Some(Style::Windows)) => {
-            let normalize =
-                |path: &str| path.replace('\\', "/").trim_end_matches('/').to_lowercase();
-            normalize(left) == normalize(right)
-        }
-        (Some(Style::Posix), Some(Style::Posix)) => {
-            left.trim_end_matches('/') == right.trim_end_matches('/')
-        }
-        _ => false,
+pub fn comparison_key(path: &str) -> Option<std::borrow::Cow<'_, str>> {
+    Some(key(path, style(path)?))
+}
+
+fn key(path: &str, style: Style) -> std::borrow::Cow<'_, str> {
+    match style {
+        Style::Windows => path
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase()
+            .into(),
+        Style::Posix => path.trim_end_matches('/').into(),
     }
+}
+
+pub fn same(left: &str, right: &str) -> bool {
+    style(left).is_some_and(|style_left| {
+        Some(style_left) == style(right) && key(left, style_left) == key(right, style_left)
+    })
 }
 
 #[cfg(test)]

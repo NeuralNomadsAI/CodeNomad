@@ -65,10 +65,23 @@ pub(super) struct Marks {
     pub through: f64,
     pub tasks: Vec<TaskMark>,
     pub unseen_tail: bool,
+    pub tail_covered_at: Option<f64>,
     pub partial: bool,
 }
 
 impl Marks {
+    pub(super) fn needs_more(&self, seen: &super::TaskSeen, mission: &str) -> bool {
+        self.tail_covered_at.is_some_and(|at| {
+            seen.through(mission)
+                .is_some_and(|through| at > through as f64)
+        }) || self.unseen_tail
+            && self
+                .tasks
+                .iter()
+                .filter(|task| task.status == TaskStatus::Completed)
+                .all(|task| seen.seen(mission, &task.id, task.updated_at))
+    }
+
     pub(super) fn from_detail(snap: &super::detail::Snapshot, through: f64) -> Self {
         Self {
             revision: snap.header.root.revision,
@@ -89,6 +102,7 @@ impl Marks {
                 })
                 .collect(),
             unseen_tail: false,
+            tail_covered_at: None,
             partial: snap.tasks.len() < snap.header.tasks.page.total,
         }
     }
@@ -124,12 +138,13 @@ pub(super) async fn read_marks(
             return Err("Mission task marks changed".into());
         }
         stamp = Some((page.revision, page.through));
-        let finished_tail = page.tasks.last().is_some_and(|task| !task.live());
-        let covered = page.window.end == page.window.total
-            || page
-                .tasks
-                .last()
-                .is_some_and(|task| !task.live() && task.updated_at <= seen_through);
+        let finished_tail = page.tasks.last().filter(|task| !task.live());
+        let at_end = page.window.end == page.window.total;
+        let tail_covered_at = finished_tail
+            .filter(|task| !at_end && task.updated_at <= seen_through)
+            .map(|task| task.updated_at);
+        let covered = at_end || tail_covered_at.is_some();
+        let finished_tail = finished_tail.is_some();
         for task in page.tasks {
             if !identities.insert(task.id.clone()) {
                 return Err("duplicate Mission task mark".into());
@@ -144,6 +159,7 @@ pub(super) async fn read_marks(
                 through: page.through,
                 tasks,
                 unseen_tail: !covered,
+                tail_covered_at,
                 partial: false,
             });
         }

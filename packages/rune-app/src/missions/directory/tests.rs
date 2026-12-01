@@ -82,6 +82,7 @@ fn completed_mission_chevron_follows_its_children_independent_of_selection_and_f
                 .unwrap(),
             ],
             unseen_tail: false,
+            tail_covered_at: None,
             partial: false,
         })
     };
@@ -140,7 +141,7 @@ fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
     use codenomad_client::missions::content_digest;
     use serde_json::json;
 
-    for first_page_unseen in [false, true] {
+    for (first_page_unseen, watermark_evicted) in [(false, false), (true, false), (false, true)] {
         crate::platform::block_on(async {
             let http = Http::new().await;
             let mut state = panel();
@@ -149,7 +150,7 @@ fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
             row.status = Status::Completed;
             row.task_count = Some(51);
             row.revision = 3;
-            row.updated_at = 20.0;
+            row.updated_at = 21.0;
             state.summaries = vec![Summary {
                 status: row.status,
                 task_count: row.task_count,
@@ -158,10 +159,35 @@ fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
                 ..summary("m", "Backlog #27")
             }];
             state.task_seen.seed(10.0);
+            if watermark_evicted {
+                state.mark_children_read("m", 20);
+                state.row_activities.insert(
+                    row.id.clone(),
+                    (
+                        row.revision,
+                        0,
+                        RowObservation {
+                            detail_marks: Some(child_activity::Marks {
+                                revision: 4,
+                                through: 20.0,
+                                partial: true,
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    ),
+                );
+            }
             state.visible = true;
             let server = tokio::spawn(async move {
                 let order = "a".repeat(43);
-                let offsets: &[u64] = if first_page_unseen { &[0] } else { &[0, 50] };
+                let offsets: &[u64] = if watermark_evicted {
+                    &[0, 0, 50]
+                } else if first_page_unseen {
+                    &[0]
+                } else {
+                    &[0, 50]
+                };
                 for &offset in offsets {
                     let request = http.accept().await;
                     let mut selector =
@@ -192,23 +218,156 @@ fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
                 }
             });
             state.sync_row_activities();
+            if watermark_evicted {
+                for index in 0..128 {
+                    state.record_task_seen(Acknowledgement::Through {
+                        mission: format!("mission-{index}"),
+                        at: 20,
+                    });
+                }
+                assert_eq!(state.task_seen.through("m"), Some(10));
+            }
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while state.child_activity(&row) != Some(SessionBadgeKind::Idle) {
+                    let completion = state.row_activity_in.recv().await.unwrap();
+                    assert!(state.row_activity_out.try_send(completion).is_ok());
+                    state.poll();
+                }
+            })
+            .await
+            .unwrap();
             tokio::time::timeout(Duration::from_secs(3), server)
                 .await
                 .unwrap()
                 .unwrap();
-            let completion =
-                tokio::time::timeout(Duration::from_secs(3), state.row_activity_in.recv())
-                    .await
-                    .unwrap()
-                    .unwrap();
-            assert!(state.row_activity_out.try_send(completion).is_ok());
-            state.poll();
             assert_eq!(state.selected, None);
             assert!(!state.is_mission_expanded("m"));
             assert!(state.detail.snapshot.is_none());
             assert_eq!(state.child_activity(&row), Some(SessionBadgeKind::Idle));
         });
     }
+}
+
+#[test]
+fn a_failed_tail_reread_keeps_a_known_unread_task() {
+    let mut state = panel();
+    let row = Summary {
+        status: Status::Completed,
+        updated_at: 21.0,
+        ..summary("known", "Mission")
+    };
+    let id = row.id.clone();
+    let revision = row.revision;
+    state.summaries = vec![row];
+    state.task_seen.seed(10.0);
+    state.mark_children_read("known", 20);
+    state.visible = true;
+    let epoch = state.row_activity_epoch;
+    state.row_activities.insert(
+        id.clone(),
+        (
+            revision,
+            epoch,
+            RowObservation {
+                marks: Some(Arc::new(child_activity::Marks {
+                    through: 21.0,
+                    tasks: vec![TaskMark {
+                        id: "task".into(),
+                        key: "task".into(),
+                        status: TaskStatus::Completed,
+                        updated_at: 21.0,
+                        actor_session_id: None,
+                        replaced_by_task_key: None,
+                    }],
+                    tail_covered_at: Some(20.0),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        ),
+    );
+    for index in 0..128 {
+        state.record_task_seen(Acknowledgement::Through {
+            mission: format!("mission-{index}"),
+            at: 20,
+        });
+    }
+    assert_eq!(state.task_seen.through("known"), Some(10));
+    assert_eq!(
+        state.child_activity(&state.summaries[0]),
+        Some(SessionBadgeKind::Idle)
+    );
+
+    let (cancel, _) = CancelToken::new();
+    state
+        .row_chevron_flights
+        .insert(id.clone(), (epoch, cancel));
+    // The row observer returned without marks when the task-marks read failed.
+    assert!(
+        state
+            .row_activity_out
+            .try_send((id, revision, epoch, Ok(RowObservation::default()),))
+            .is_ok()
+    );
+    state.poll();
+    assert_eq!(
+        state.child_activity(&state.summaries[0]),
+        Some(SessionBadgeKind::Idle)
+    );
+    assert!(state.row_chevron_flights.is_empty());
+
+    // Both read scopes can still prove an unread task at the same revision.
+    use super::super::{detail::Snapshot, task_rows::TaskRows};
+    use serde_json::json;
+    state.selected = Some("known".into());
+    state.detail.snapshot = Some(Snapshot {
+        header: serde_json::from_value(json!({
+            "root": {
+                "version": 1, "id": "known", "projectID": "project", "projectCanonical": "/fixture",
+                "excerpt": "Fixture", "template": "custom", "status": "completed", "coordinatorSessionId": "ses_fixture",
+                "revision": 0, "createdAt": 1, "updatedAt": 21, "historyTruncated": false, "bodies": {}
+            },
+            "collections": {},
+            "tasks": {
+                "page": {"order": "", "offset": 0, "end": 1, "total": 2, "counts": {"completed": 2}, "reports": 0},
+                "pins": [], "reportPins": [], "version": ""
+            }
+        })).unwrap(),
+        tasks: std::rc::Rc::new(TaskRows::new(vec![serde_json::from_value(json!({
+            "id": "another", "key": "another", "title": "Another", "role": "developer",
+            "status": "completed", "blockedBy": [], "order": 0, "createdAt": 1, "updatedAt": 21,
+            "dependents": 0, "reportCount": 0, "outstandingExecution": false
+        })).unwrap()])),
+        reports: HashMap::new(),
+        end: 1,
+        attention_end: 0,
+    });
+    state.record_task_seen(Acknowledgement::Task {
+        mission: "known".into(),
+        task: "task".into(),
+        at: 21,
+    });
+    assert_eq!(
+        state.child_activity(&state.summaries[0]),
+        Some(SessionBadgeKind::Idle)
+    );
+}
+
+#[test]
+fn an_open_panel_keeps_its_baseline_when_its_project_slot_is_lost() {
+    let mut state = panel();
+    state.task_seen.seed(10.0);
+    state.sync_task_seen(&mut super::super::TaskSeen::default(), &mut Vec::new());
+    let row = Summary {
+        updated_at: 20.0,
+        ..summary("m", "Mission")
+    };
+    assert!(state.accept(
+        Kind::Summaries,
+        Read::Refresh,
+        page("project", "first", 0, 1, vec![row]),
+    ));
+    assert!(!state.task_seen.seen("m", "task", 20.0));
 }
 
 #[test]
