@@ -292,7 +292,7 @@ impl Snapshot {
     }
 
     pub fn unmatched_sources(&self) -> Vec<&ConfiguredSource> {
-        let mut seen = Vec::new();
+        let mut unmatched = Vec::new();
         for source in &self.configured_sources {
             if source.managed_by_codenomad {
                 continue;
@@ -305,15 +305,11 @@ impl Snapshot {
                     RuntimeSource::Package { target, .. } => target == &source.target,
                     _ => false,
                 });
-            if !claimed
-                && !seen
-                    .iter()
-                    .any(|s: &&ConfiguredSource| s.target == source.target)
-            {
-                seen.push(source);
+            if !claimed {
+                unmatched.push(source);
             }
         }
-        seen
+        unmatched
     }
 
     pub fn system_attention_entries(
@@ -543,44 +539,33 @@ impl Snapshot {
     }
 
     fn removable_sources(&self, matches: impl Fn(&ConfiguredSource) -> bool) -> Vec<RemovalTarget> {
-        let mut out = Vec::new();
-        for source in &self.configured_sources {
-            if source.managed_by_codenomad {
-                continue;
-            }
-            let Some(scope) = source.scope.control_scope() else {
-                continue;
-            };
-            if !matches(source) {
-                continue;
-            }
-            let Some(target) = self.target_for(scope) else {
-                continue;
-            };
-            if !source
-                .path
-                .as_deref()
-                .is_some_and(|p| crate::same_server_path(&target.path, p))
-            {
-                continue;
-            }
-            let Some(rev) = source
-                .expected_revision
-                .as_deref()
-                .or(target.expected_revision.as_deref())
-                .filter(|r| valid_revision(r))
-            else {
-                continue;
-            };
-            out.push(RemovalTarget {
-                scope,
-                target: source.target.clone(),
-                entry_index: Some(source.entry_index),
-                path: source.path.clone(),
-                expected_revision: rev.to_owned(),
-            });
+        self.configured_sources
+            .iter()
+            .filter(|s| matches(s))
+            .filter_map(|s| self.removal_for_source(s))
+            .collect()
+    }
+
+    pub fn removal_for_source(&self, source: &ConfiguredSource) -> Option<RemovalTarget> {
+        let scope = source.scope.control_scope()?;
+        let target = self.target_for(scope)?;
+        if source.managed_by_codenomad
+            || !crate::same_server_path(&target.path, source.path.as_deref()?)
+        {
+            return None;
         }
-        out
+        let rev = source
+            .expected_revision
+            .as_deref()
+            .or(target.expected_revision.as_deref())
+            .filter(|r| valid_revision(r))?;
+        Some(RemovalTarget {
+            scope,
+            target: source.target.clone(),
+            entry_index: Some(source.entry_index),
+            path: source.path.clone(),
+            expected_revision: rev.to_owned(),
+        })
     }
 }
 

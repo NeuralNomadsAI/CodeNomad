@@ -339,6 +339,99 @@ fn plus_opens_floating_choices_and_catalog_installs_by_id() {
 }
 
 #[test]
+fn disabled_integration_joins_only_its_verified_package_declaration() {
+    use codenomad_client::{
+        plugins::{ConfigScope, ConfiguredRule, ScopeRuleState},
+        settings::integrations::{ConfiguredSourceRef, IntegrationScope, RuntimeState},
+    };
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let mut rt = setup(&http).await;
+        rt.update(|s, _| {
+            let panel = &mut s.status_services.plugins;
+            let snap = panel.snapshot.as_mut().unwrap();
+            snap.runtime
+                .retain(|r| r.id.as_deref() != Some("blender-plugin"));
+            let control = snap
+                .controls
+                .iter_mut()
+                .find(|c| c.id == "blender-plugin")
+                .unwrap();
+            control.runtime = None;
+            control.global = ScopeRuleState::Disabled;
+            control.effective = ScopeRuleState::Disabled;
+            let source = &mut snap.configured_sources[1];
+            source.plugin_id = None;
+            snap.configured_rules.push(ConfiguredRule {
+                selector: control.id.clone(),
+                enabled: false,
+                scope: source.scope,
+                path: source.path.clone(),
+                entry_index: 2,
+            });
+            let association = ConfiguredSourceRef {
+                scope: IntegrationScope::Global,
+                entry_index: 1,
+                expected_revision: source.expected_revision.clone(),
+            };
+            let entry = &mut panel.integrations.as_mut().unwrap().integrations[0];
+            entry.plugin.runtime = None;
+            entry.plugin.runtime_id = None;
+            entry.state = RuntimeState::Inactive;
+            entry.version = None;
+            entry.status = None;
+            entry.configured_sources = vec![association.clone()];
+            entry.configured_rules = vec![ConfiguredSourceRef {
+                entry_index: 2,
+                ..association
+            }];
+        });
+        rt.frame(1.0);
+        let tree = rt.accessibility_json();
+        assert_eq!(
+            node(&tree, "plugin-row-blender-plugin").unwrap()["name"],
+            "Blender integration"
+        );
+        assert!(node(&tree, "plugin-switch-blender-plugin-global").is_some());
+        assert!(node(&tree, "plugin-src-@example/blender").is_none());
+        rt.update(|s, _| {
+            let snap = s.status_services.plugins.snapshot.as_mut().unwrap();
+            let mut inherited = snap.configured_sources[1].clone();
+            inherited.scope = ConfigScope::Other;
+            inherited.path = Some("/ancestor/opencode.json".into());
+            snap.configured_sources.push(inherited);
+        });
+        rt.frame(1.0);
+        assert_eq!(
+            node(&rt.accessibility_json(), "plugin-src-@example/blender").unwrap()["name"],
+            "@example/blender"
+        );
+        open_menu(&mut rt, "plugin-actions-src:@example/blender", 1.0);
+        assert!(
+            node(
+                &rt.accessibility_json(),
+                "plugin-remove-global-@example/blender"
+            )
+            .is_none()
+        );
+        press(&mut rt, Key::Escape, 1.0);
+        open_menu(&mut rt, HOST_TRIGGER, 1.0);
+        click(&mut rt, "plugin-remove-global-@example/blender", 1.0);
+        let removal = &rt
+            .state
+            .status_services
+            .plugins
+            .confirm_remove
+            .as_ref()
+            .unwrap()
+            .removal;
+        assert_eq!(removal.entry_index, Some(1));
+        assert_eq!(removal.path.as_deref(), Some("/home/opencode.json"));
+        assert_eq!(removal.expected_revision, "a".repeat(64));
+    });
+}
+
+#[test]
 fn row_menus_keep_local_actions_and_guard_host_install_across_reconnect() {
     crate::platform::block_on(async {
         let http = Http::new().await;
