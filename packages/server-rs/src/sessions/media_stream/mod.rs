@@ -30,9 +30,13 @@ mod tests;
 mod validate;
 
 pub(crate) use scan::{ExtractedToolMedia, extract_tool_media, may_contain_image_uri, project_item};
-pub(super) use scan::{collect_item_patches, for_each_json_array_item, for_each_json_object_field};
+pub(super) use scan::{
+    collect_item_patches, for_each_json_array_item, for_each_json_object_field, for_each_json_object_field_while,
+    try_each_json_array_item,
+};
 use syntax::JsonSyntax;
-pub(super) use syntax::validate_json_syntax;
+pub(super) use syntax::validate_json_syntax_while;
+pub(super) use validate::json_bounds_within_while;
 pub(crate) use validate::{extract_session_record, json_bounds_within, json_node_count_within, valid_reference_files};
 
 #[derive(Debug)]

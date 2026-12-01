@@ -2,7 +2,7 @@
 use super::{Input, authentication::expire_reading, demand};
 use crate::{
     Receiver, Sender, Wake,
-    backend::Backend,
+    backend::{Backend, ColdPlacementChanged, HistoryFence, PrefetchedWindowPage, WindowFence},
     content::{self, Part, TextProvenance},
     history,
     runtime::Instant,
@@ -50,6 +50,9 @@ pub(super) struct Reader {
     pub(super) quiet: Instant,
     pub(super) generation: u64,
     initial: bool,
+    pub(super) initial_window: Option<InitialWindow>,
+    pub(super) cold_start: bool,
+    cold_preview_sent: bool,
     pub(super) busy: bool,
     pub(super) terminal: bool,
     pub(super) fence: u64,
@@ -98,6 +101,9 @@ impl Reader {
             quiet: Instant::now(),
             generation: 0,
             initial: true,
+            initial_window: None,
+            cold_start: false,
+            cold_preview_sent: false,
             busy: false,
             terminal: false,
             fence: 0,
@@ -170,6 +176,7 @@ impl Reader {
             let want = reading.demand.current();
             let closed = reading.demand.is_closed();
             if want.generation != self.generation || (closed && self.active_reader) {
+                self.initial_window = None;
                 self.generation = want.generation;
                 self.active_reader = !closed && want.target.is_some();
                 self.anchored = if closed { None } else { want.target };
@@ -285,6 +292,7 @@ impl Reader {
         {
             let stamp = wire.version.load(SeqCst);
             let revision = wire.history_revision.load(SeqCst);
+            let execution_revision = wire.execution_revision.load(SeqCst);
             let oldest = self.anchored == Some(demand::Target::Oldest);
             let explicit_endpoint = oldest || self.latest_snapshot_pending();
             let preview_tail = reading.is_some() && self.latest_snapshot_pending();
@@ -297,8 +305,26 @@ impl Reader {
                 self.anchored,
                 Some(demand::Target::Around(_) | demand::Target::Oldest)
             );
+            let cold = !historical_target && !preview_tail;
+            let cold_boundary =
+                (self.initial && self.cold_start && cold).then(|| backend.history_fence());
+            let initial_window = self.initial_window.take().filter(|_| cold);
+            let mut reused = false;
+            let mut cold_fence = None;
             let snapshot = async {
-                if preview_tail {
+                if let Some(window) = &initial_window
+                    && let Some(page) = window.read(backend, wake).await?
+                {
+                    reused = true;
+                    return Ok((page, Default::default()));
+                }
+                if cold_boundary.is_some() {
+                    cold_fence = backend.history_fence().watch_window();
+                    backend
+                        .cold_latest()
+                        .await
+                        .map(|page| (page, Default::default()))
+                } else if preview_tail {
                     let (mut page, errors) = backend
                         .read_window(serde_json::json!({"kind":"latest"}))
                         .await?;
@@ -366,7 +392,13 @@ impl Reader {
                 wire,
                 if preview_tail {
                     Fence::Navigation(revision, interruption)
-                } else if historical_target {
+                } else if let Some(boundary) = &cold_boundary {
+                    Fence::Cold {
+                        revision,
+                        execution_revision,
+                        boundary,
+                    }
+                } else if historical_target || initial_window.is_some() {
                     Fence::History(revision)
                 } else {
                     Fence::Live(stamp)
@@ -382,10 +414,22 @@ impl Reader {
                 return Ok(Turn::AuthenticationExpired);
             }
             let admitted = |page: &history::Page| {
-                if historical_target && page.newer.is_some() {
+                if reused || cold_fence.is_some() {
+                    let fence = if reused {
+                        initial_window.as_ref().map(|window| &window.fence)
+                    } else {
+                        cold_fence.as_ref()
+                    };
+                    wire.history_current(revision)
+                        && wire.execution_revision.load(SeqCst) == execution_revision
+                        && fence.is_some_and(WindowFence::is_current)
+                } else if historical_target && page.newer.is_some() {
                     wire.history_current(revision)
                 } else {
-                    !status_cancelled && wire.valid(stamp) && rx.is_empty()
+                    !status_cancelled
+                        && wire.valid(stamp)
+                        && rx.is_empty()
+                        && cold_fence.as_ref().is_none_or(|fence| fence.is_current())
                 }
             };
             match snapshot {
@@ -592,15 +636,21 @@ impl Reader {
                     self.busy = page.running;
                     self.terminal = false;
                     let event = if reading.is_some() {
-                        if !publish(
-                            out,
-                            wake,
-                            Event::ObservedRunning {
-                                running: self.busy,
-                                version: stamp,
-                            },
-                        )
-                        .await
+                        let guard = initial_window
+                            .as_ref()
+                            .filter(|_| reused)
+                            .map(|window| window.fence.clone())
+                            .or(cold_fence);
+                        if guard.is_none()
+                            && !publish(
+                                out,
+                                wake,
+                                Event::ObservedRunning {
+                                    running: self.busy,
+                                    version: stamp,
+                                },
+                            )
+                            .await
                         {
                             return Ok(Turn::Stop);
                         }
@@ -610,6 +660,12 @@ impl Reader {
                                 version: stamp,
                                 fence,
                                 preview: false,
+                            }
+                        } else if let Some(fence) = guard {
+                            Event::GuardedReaderSync {
+                                page,
+                                version: stamp,
+                                fence,
                             }
                         } else {
                             Event::ReaderSync {
@@ -652,7 +708,31 @@ impl Reader {
                         reader_event(reading, self.generation, out, wake, Event::Done).await;
                     }
                 }
-                Ok(_) => {
+                Ok((page, _)) => {
+                    // Streaming can keep the live reconciliation busy. Let a checked prefix
+                    // paint once while waiting for an authoritative, quiescent window.
+                    if let Some(boundary) = cold_boundary
+                        && !self.cold_preview_sent
+                        && boundary.is_current()
+                        && !page.rows.is_empty()
+                    {
+                        self.cold_preview_sent = true;
+                        if !reader_event(
+                            reading,
+                            self.generation,
+                            out,
+                            wake,
+                            Event::InitialWindowPreview {
+                                can_older: page.older.is_some(),
+                                rows: page.rows,
+                                boundary,
+                            },
+                        )
+                        .await
+                        {
+                            return Ok(Turn::Stop);
+                        }
+                    }
                     self.quiet =
                         Instant::now() + Duration::from_millis(if shown_tail { 500 } else { 200 });
                 }
@@ -664,6 +744,9 @@ impl Reader {
                     return Ok(Turn::AuthenticationExpired);
                 }
                 Err(PageFailure::Read(error)) => {
+                    if error.is::<ColdPlacementChanged>() {
+                        return Err(error);
+                    }
                     if cfg!(target_arch = "wasm32")
                         && *connection_lost
                         && matches!(
@@ -969,6 +1052,56 @@ impl Seen {
         true
     }
 }
+pub struct InitialWindow {
+    pub stamp: String,
+    pub response: Receiver<PrefetchedWindowPage>,
+    pub fence: WindowFence,
+}
+
+impl InitialWindow {
+    async fn read(&self, backend: &Backend, wake: &Wake) -> history::Result<Option<history::Page>> {
+        if !self.fence.was_observed() {
+            // The UI can paint the placement-checked result before SSE opens. Once live
+            // recovery starts, it has no reason to wait on that unobserved request.
+            self.response.close();
+            return Ok(None);
+        }
+        if !self.fence.matches(backend) {
+            self.fence.invalidate();
+        }
+        if !self.fence.boundary().is_current()
+            || self.fence.was_observed() && !self.fence.is_current()
+        {
+            wake();
+            return Ok(None);
+        }
+        let read = async {
+            let Ok(page) = self.response.recv().await else {
+                return Ok(None);
+            };
+            if page.stamp != self.stamp {
+                self.fence.invalidate();
+            }
+            if !self.fence.is_current() {
+                return Ok(None);
+            }
+            backend.confirm_prefetched_window(page, &self.fence).await
+        };
+        let result = futures_lite::future::race(
+            async {
+                self.fence.changed().await;
+                Ok(None)
+            },
+            read,
+        )
+        .await;
+        if !self.fence.is_current() {
+            wake();
+        }
+        result
+    }
+}
+
 pub struct ReadingLane {
     pub demand: demand::Observer,
     pub events: Sender<(u64, u64, Event)>,
@@ -1007,13 +1140,18 @@ enum PageFailure {
 }
 
 #[derive(Clone, Copy)]
-enum Fence {
+enum Fence<'a> {
     Live(u64),
     History(u64),
     Navigation(u64, u64),
+    Cold {
+        revision: u64,
+        execution_revision: u64,
+        boundary: &'a HistoryFence,
+    },
 }
 
-impl Fence {
+impl Fence<'_> {
     fn valid(self, wire: &stream::State) -> bool {
         match self {
             Self::Live(stamp) => wire.valid(stamp),
@@ -1021,6 +1159,15 @@ impl Fence {
             Self::Navigation(revision, interruption) => {
                 wire.history_current(revision)
                     && wire.interruption_revision.load(SeqCst) == interruption
+            }
+            Self::Cold {
+                revision,
+                execution_revision,
+                boundary,
+            } => {
+                wire.history_current(revision)
+                    && wire.execution_revision.load(SeqCst) == execution_revision
+                    && boundary.is_current()
             }
         }
     }
@@ -1032,7 +1179,7 @@ async fn read_page(
     reading: Option<&ReadingLane>,
     generation: u64,
     wire: &stream::State,
-    fence: Fence,
+    fence: Fence<'_>,
     page: impl std::future::Future<Output = history::Result<history::Page>>,
 ) -> Option<Result<history::Page, PageFailure>> {
     read_fenced(backend, reading, generation, wire, fence, page).await
@@ -1043,7 +1190,7 @@ async fn read_fenced<T>(
     reading: Option<&ReadingLane>,
     generation: u64,
     wire: &stream::State,
-    fence: Fence,
+    fence: Fence<'_>,
     read: impl std::future::Future<Output = history::Result<T>>,
 ) -> Option<Result<T, PageFailure>> {
     if wire.is_placement_changed()

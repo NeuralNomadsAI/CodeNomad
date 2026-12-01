@@ -70,6 +70,8 @@ pub(crate) struct Reader {
     provisional: Option<codenomad_client::backend::HistoryFence>,
     tail_fallback: Option<(Vec<crate::history::Row>, bool)>,
     pub(super) pending_placement: bool,
+    cold_initial: bool,
+    selection_suspended: bool,
     bookmark: Bookmark,
     bookmark_width: f32,
     width_grew_while_deferred: bool,
@@ -97,8 +99,8 @@ pub(crate) struct Reader {
 
 struct PrefetchedWindow {
     stamp: String,
-    response: Receiver<crate::history::Result<(String, crate::history::Page)>>,
-    fence: codenomad_client::backend::HistoryFence,
+    response: Receiver<(String, crate::history::Page)>,
+    fence: codenomad_client::backend::WindowFence,
 }
 
 impl Reader {
@@ -138,6 +140,8 @@ impl Reader {
                 provisional: None,
                 tail_fallback: None,
                 pending_placement: false,
+                cold_initial: false,
+                selection_suspended: false,
                 bookmark: Bookmark::Latest,
                 bookmark_width: 0.0,
                 width_grew_while_deferred: false,
@@ -224,6 +228,13 @@ impl Reader {
                 }
             }
             Event::Sync(page) | Event::ReaderSync { page, .. } => {
+                for m in &page.rows {
+                    if m.role == "user" {
+                        self.settled_confirmations.push(m.id.clone());
+                    }
+                }
+            }
+            Event::GuardedReaderSync { page, fence, .. } if fence.is_current() => {
                 for m in &page.rows {
                     if m.role == "user" {
                         self.settled_confirmations.push(m.id.clone());
@@ -423,7 +434,9 @@ impl Reader {
                     && self.resume_pending
                     && matches!(
                         event,
-                        Event::ReaderSync { .. } | Event::ReaderNavigation { preview: false, .. }
+                        Event::ReaderSync { .. }
+                            | Event::GuardedReaderSync { .. }
+                            | Event::ReaderNavigation { preview: false, .. }
                     )
                 {
                     self.deferred_sync = Some(Box::new(DeferredSync {
@@ -600,6 +613,7 @@ impl Reader {
         self.provisional = None;
         self.tail_fallback = None;
         self.installed = true;
+        self.cold_initial = false;
         self.gap = gap;
         self.parked = false;
         self.pending_scroll |= self.resume_pending;
@@ -610,8 +624,8 @@ impl Reader {
     pub(crate) fn prefetch(
         &mut self,
         stamp: String,
-        window: Receiver<crate::history::Result<(String, crate::history::Page)>>,
-        fence: codenomad_client::backend::HistoryFence,
+        window: Receiver<(String, crate::history::Page)>,
+        fence: codenomad_client::backend::WindowFence,
     ) {
         self.prefetched = Some(PrefetchedWindow {
             stamp,
@@ -620,19 +634,38 @@ impl Reader {
         });
     }
 
+    pub(super) fn cold_start(&mut self) {
+        self.pending_placement = true;
+        self.cold_initial = true;
+    }
+
+    pub(crate) fn suspend_initial_for_selection(&mut self) {
+        if !self.cold_initial || self.hidden {
+            return;
+        }
+        self.stop_content();
+        self.selection_suspended = true;
+    }
+
+    pub(super) fn resume_after_selection(&mut self) {
+        if std::mem::take(&mut self.selection_suspended) {
+            self.resume(self.bookmark.clone());
+        }
+    }
+
     pub(super) fn take_prefetched(&mut self) -> Option<crate::history::Page> {
         if self.generation != 0 || self.connection.load(SeqCst) != 0 || self.installed {
             self.prefetched = None;
         }
         let pending = self.prefetched.as_ref()?;
-        if !pending.fence.is_current() {
+        if !pending.fence.boundary().is_current() {
             self.prefetched = None;
             return None;
         }
         let result = match pending.response.try_recv() {
             Err(codenomad_client::TryRecvError::Empty) => return None,
-            Ok(Ok((stamp, page))) if stamp == pending.stamp && !page.rows.is_empty() => {
-                self.provisional = Some(pending.fence.clone());
+            Ok((stamp, page)) if stamp == pending.stamp && !page.rows.is_empty() => {
+                self.provisional = Some(pending.fence.boundary());
                 Some(page)
             }
             _ => None,
@@ -705,6 +738,25 @@ impl Reader {
 
     pub(super) fn has_confirmed_fallback(&self) -> bool {
         self.tail_fallback.is_some()
+    }
+
+    pub(super) fn refresh_stale_initial_window(&mut self) {
+        self.prefetched = None;
+        if !self.hidden && !self.installed {
+            self.resume(self.bookmark.clone());
+        }
+    }
+
+    pub(super) fn mark_initial_preview(
+        &mut self,
+        boundary: codenomad_client::backend::HistoryFence,
+    ) -> bool {
+        if self.hidden || self.installed || !boundary.is_current() {
+            return false;
+        }
+        self.prefetched = None;
+        self.provisional = Some(boundary);
+        true
     }
 
     pub(crate) fn stream_reconnected(&mut self) {

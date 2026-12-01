@@ -133,6 +133,8 @@ pub fn contract() {
             Event::Sync(_)
             | Event::ReaderSync { .. }
             | Event::ReaderNavigation { .. }
+            | Event::GuardedReaderSync { .. }
+            | Event::InitialWindowPreview { .. }
             | Event::History(_)
             | Event::Older(_)
             | Event::PageOffered { .. }

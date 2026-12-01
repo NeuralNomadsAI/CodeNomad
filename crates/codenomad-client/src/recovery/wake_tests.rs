@@ -515,9 +515,13 @@ fn recovery_transport_wakes_immediately_on_demand_and_retry_after_drop() {
     });
 }
 
-async fn read_request_with_body(stream: &mut BufReader<tokio::net::TcpStream>) -> (String, String) {
+async fn read_request_with_body(
+    stream: &mut BufReader<tokio::net::TcpStream>,
+) -> Option<(String, String)> {
     let mut first = String::new();
-    assert!(stream.read_line(&mut first).await.unwrap() > 0);
+    if stream.read_line(&mut first).await.unwrap() == 0 {
+        return None;
+    }
     let mut content_len = 0usize;
     loop {
         let mut line = String::new();
@@ -538,7 +542,7 @@ async fn read_request_with_body(stream: &mut BufReader<tokio::net::TcpStream>) -
     } else {
         String::new()
     };
-    (first, body)
+    Some((first, body))
 }
 
 async fn write_json(stream: &mut BufReader<tokio::net::TcpStream>, body: &str) {
@@ -561,7 +565,10 @@ async fn accept_window(
     loop {
         let (socket, _) = listener.accept().await.unwrap();
         let mut stream = BufReader::new(socket);
-        let (req, body) = read_request_with_body(&mut stream).await;
+        let Some((req, body)) = read_request_with_body(&mut stream).await else {
+            // A fenced read can drop its connection before sending the request.
+            continue;
+        };
         if req.starts_with("GET /workspaces/workspace/instance/api/session/session/inbox") {
             write_json(&mut stream, r#"{"data":[]}"#).await;
             continue;
@@ -600,7 +607,7 @@ fn latest_publishes_a_display_snapshot_while_live_sse_prevents_authoritative_syn
 
             let (socket, _) = listener.accept().await.unwrap();
             let mut sse = BufReader::new(socket);
-            let _ = read_request_with_body(&mut sse).await;
+            read_request_with_body(&mut sse).await.unwrap();
             sse.get_mut()
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
                 .await.unwrap();
@@ -694,7 +701,7 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
             // 1. Open SSE while suspended.
             let (socket, _) = listener.accept().await.unwrap();
             let mut sse = BufReader::new(socket);
-            let (req, _) = read_request_with_body(&mut sse).await;
+            let (req, _) = read_request_with_body(&mut sse).await.unwrap();
             assert!(req.contains("connectionId=hub-1"), "got {req}");
             sse.get_mut()
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
@@ -764,7 +771,9 @@ fn resuming_historical_around_admits_once_across_concurrent_permission_and_fence
             while let Ok(Ok((socket, _))) = tokio::time::timeout_at(deadline, listener.accept()).await
             {
                 let mut extra = BufReader::new(socket);
-                let (req, body) = read_request_with_body(&mut extra).await;
+                let Some((req, body)) = read_request_with_body(&mut extra).await else {
+                    continue;
+                };
                 if req.starts_with("GET /workspaces/workspace/instance/api/session/session/inbox") {
                     write_json(&mut extra, r#"{"data":[]}"#).await;
                 } else {

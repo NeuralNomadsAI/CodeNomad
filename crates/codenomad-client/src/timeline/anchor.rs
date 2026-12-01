@@ -1,5 +1,5 @@
 use crate::{
-    backend::{Backend, WindowErrors},
+    backend::{Backend, WindowMetadata},
     history::{Page, Result, Row, valid_id},
 };
 use serde_json::json;
@@ -23,12 +23,12 @@ impl Backend {
         &self,
         message: &str,
         resident: &[Row],
-    ) -> Result<(AnchorWindow, WindowErrors)> {
+    ) -> Result<(AnchorWindow, WindowMetadata)> {
         if !valid_id(message) || !valid_id(&self.workspace) || !valid_id(&self.session) {
             return Err("invalid history anchor scope".into());
         }
         if resident.iter().any(|row| row.id == message) {
-            return Ok((AnchorWindow::Resident, WindowErrors::default()));
+            return Ok((AnchorWindow::Resident, WindowMetadata::default()));
         }
         let (page, errors) = self
             .read_window(json!({"kind":"around","messageID":message}))

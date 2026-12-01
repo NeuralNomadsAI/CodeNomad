@@ -3,11 +3,8 @@ use crate::{
     State, screen,
     strings::{locale, t},
 };
-use rune::{El, col, text};
-use rune_theme_codenomad::{
-    Space, TextRole, catalogue,
-    layout::{self, Layout},
-};
+use rune::El;
+use rune_theme_codenomad::{catalogue, question_receipt as receipt};
 
 const MAX_ITEMS: usize = 32;
 
@@ -30,11 +27,14 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool) -> Option<El> {
         .take(MAX_ITEMS)
         .enumerate()
     {
-        let prompt = string(question, &["question", "header"]);
+        let header = string(question, &["header"]);
+        let prompt = question["question"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(header);
         if prompt.trim().is_empty() {
             continue;
         }
-        let header = string(question, &["header"]);
         let options: Vec<_> = question["options"]
             .as_array()
             .into_iter()
@@ -56,17 +56,6 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool) -> Option<El> {
             .copied()
             .filter(|(label, _)| !is_selected(label))
             .collect();
-        let mut item = col()
-            .full_width()
-            .separate(Space::Sm)
-            .inset_surface()
-            .pad(Space::Sm)
-            .children(
-                (!header.trim().is_empty() && header != prompt)
-                    .then(|| line(header).text_role(TextRole::Label)),
-            )
-            .child(line(prompt))
-            .child(text(t("question-receipt.answer")).text_role(TextRole::Label));
         let answers: Vec<_> = selected
             .into_iter()
             .flatten()
@@ -80,31 +69,29 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool) -> Option<El> {
                     .next()
                     .filter(|_| matches.next().is_none())
                     .map_or("", |v| v.1);
-                col()
-                    .full_width()
-                    .role("listitem")
-                    .child(window(
+                receipt::option(
+                    window(
                         s,
                         format!("{key}-question-{i}-answer-{answer}"),
                         &[label],
                         TOOL_LIMIT,
-                        |shown, _| answer_line(shown),
-                    ))
-                    .children((!description.trim().is_empty()).then(|| line(description)))
+                        |shown, _| receipt::option_label(shown, true),
+                    ),
+                    description_text(description),
+                )
             })
             .collect();
-        item = if answers.is_empty() {
-            item.child(text(t(if selected.is_some() {
+        let answer = if answers.is_empty() {
+            receipt::missing_answer(t(if selected.is_some() {
                 "interruption.noAnswer"
             } else {
                 "question-receipt.unavailable"
-            })))
+            }))
         } else {
-            item.child(col().role("list").children(answers))
+            receipt::selected_answers(answers)
         };
-        if !remaining.is_empty() {
+        let folded_choices = (!remaining.is_empty()).then(|| {
             let choices = format!("{key}-question-{i}-choices");
-            let open = s.transcript_display.toggled(&choices);
             let label = catalogue::format(
                 locale(),
                 if selected.is_some() {
@@ -114,50 +101,46 @@ pub(super) fn view(s: &State, key: &str, tool: &Tool) -> Option<El> {
                 },
                 &[("count", &remaining.len().to_string())],
             );
-            item = item.child(
-                layout::button(
-                    &label,
-                    false,
-                    screen::action(&s.input_scope, {
-                        let choices = choices.clone();
-                        move |s| Display::toggle(s, &choices)
-                    }),
-                )
-                .key(choices)
-                .expanded(open),
-            );
-            if open {
-                item = item.child(
-                    col().role("list").children(
-                        remaining
-                            .into_iter()
-                            .map(|(label, description)| choice(label, description)),
-                    ),
-                );
-            }
-        }
-        items.push(item);
+            let options = s.transcript_display.toggled(&choices).then(|| {
+                remaining
+                    .into_iter()
+                    .map(|(label, description)| {
+                        receipt::option(
+                            receipt::option_label(short(label), false),
+                            description_text(description),
+                        )
+                    })
+                    .collect()
+            });
+            receipt::choices(
+                choices.clone(),
+                &label,
+                options,
+                screen::action(&s.input_scope, move |s| Display::toggle(s, &choices)),
+            )
+        });
+        items.push(receipt::item(
+            (!header.trim().is_empty() && header != prompt).then(|| short(header)),
+            short(prompt),
+            t("question-receipt.answer"),
+            answer,
+            folded_choices,
+            !items.is_empty(),
+        ));
     }
-    (!items.is_empty()).then(|| col().full_width().separate(Space::Sm).children(items))
+    (!items.is_empty()).then(|| receipt::receipt(items))
 }
 
-fn choice(label: &str, description: &str) -> El {
-    col()
-        .full_width()
-        .role("listitem")
-        .child(line(label))
-        .children((!description.trim().is_empty()).then(|| line(description)))
+fn description_text(value: &str) -> Option<&str> {
+    (!value.trim().is_empty()).then(|| short(value))
 }
 
-fn line(value: &str) -> El {
-    answer_line(&value.chars().take(4096).collect::<String>())
-}
-
-fn answer_line(value: &str) -> El {
-    text(value)
-        .wrap_anywhere()
-        .selectable(true)
-        .content_direction()
+fn short(value: &str) -> &str {
+    let end = value
+        .char_indices()
+        .nth(4096)
+        .map_or(value.len(), |(i, _)| i);
+    &value[..end]
 }
 
 #[cfg(test)]
@@ -171,8 +154,11 @@ fn question_receipt_uses_native_answers_and_reveals_other_choices() {
           "type":"tool","name":"question","id":"ask","state":{
             "status":"completed","input":{"questions":[
               {"question":"Choose the route","options":[{"label":"Route A","description":"Primary route"},{"label":"Route B"}]},
-              {"question":"Fallback?","options":[]}
-            ]},"metadata":{"answers":[["Route A"]]}}}]
+              {"question":"Pick extras","multiple":true,"options":[{"label":"Map"},{"label":"Compass"},{"label":"Torch"}]},
+              {"question":"Confirm?","options":[{"label":"Yes"}]},
+              {"question":"Fallback?","options":[{"label":"Return home"}]},
+              {"question":"Optional?","options":[]}
+            ]},"metadata":{"answers":[["Route A"],["Map","Personal compass"],["Yes"],null,[]]}}}]
     })).unwrap();
     let mut state = init();
     state.phase = Phase::Ready;
@@ -195,8 +181,18 @@ fn question_receipt_uses_native_answers_and_reveals_other_choices() {
         rt.accessibility_json().to_string()
     };
     assert!(tree.contains("Primary route") && tree.contains("Answer unavailable"));
+    assert!(tree.contains("Personal compass") && tree.contains("\"Map\""));
+    assert!(tree.contains("No answer") && tree.contains("Choices offered (1)"));
+    assert!(tree.contains("\"Yes\""));
     assert!(!tree.contains("Route B"));
-    assert!(click("tool-answer:3:ask-question-0-choices").contains("Route B"));
+    let first = click("tool-answer:3:ask-question-0-choices");
+    assert!(first.contains("Route B") && !first.contains("Torch"));
+    let second = click("tool-answer:3:ask-question-1-choices");
+    assert!(second.contains("Route B") && second.contains("Torch"));
+    let first_closed = click("tool-answer:3:ask-question-0-choices");
+    assert!(!first_closed.contains("Route B") && first_closed.contains("Torch"));
+    assert!(rt.find("tool-answer:3:ask-question-2-choices").is_none());
+    assert!(rt.find("tool-answer:3:ask-question-4-choices").is_none());
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use super::{Backend, Project, Session, bounded};
-use crate::{Phase, State, files::test_http::Http, transport::Event};
+use crate::{Phase, State, files::test_http::Http};
 use rune::{Env, Runtime};
 use serde_json::json;
 use std::{
@@ -39,16 +39,26 @@ fn session(id: &str) -> serde_json::Value {
         "title":id,"model":{"providerID":"fixture","id":"fixture"},"time":{"created":1}})
 }
 
-async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
+async fn fixture(
+    trace: Traces,
+    sse_gate: Option<codenomad_client::Receiver<()>>,
+) -> (
+    Backend,
+    codenomad_client::Receiver<()>,
+    codenomad_client::Sender<serde_json::Value>,
+) {
     let http = Http::new().await;
     let backend = http.backend.clone();
     let (hold, live) = bounded(1);
+    let (events, incoming) = bounded::<serde_json::Value>(8);
     crate::platform::spawn(async move {
         while let Some(mut request) =
             codenomad_client::runtime::until_closed(&hold, http.accept()).await
         {
             let hold = hold.clone();
             let trace = trace.clone();
+            let incoming = incoming.clone();
+            let sse_gate = sse_gate.clone();
             crate::platform::spawn(async move {
                 let line = request.header.lines().next().unwrap();
                 let path = line
@@ -60,22 +70,51 @@ async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
                     .unwrap();
                 let header = request.header.to_ascii_lowercase();
                 if path == "/api/events" {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    if let Some(gate) = sse_gate {
+                        if codenomad_client::runtime::until_closed(&hold, gate.recv())
+                            .await
+                            .is_none()
+                        {
+                            return;
+                        }
+                    } else {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
                     trace.record("sse-open");
                     request.send_open("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
                         b"data: {\"type\":\"instance.eventStatus\",\"instanceId\":\"owned\",\"status\":\"connected\"}\n\n").await;
-                    hold.closed().await;
+                    while let Some(Ok(frame)) =
+                        codenomad_client::runtime::until_closed(&hold, incoming.recv()).await
+                    {
+                        request
+                            .send_open("", format!("data: {frame}\n\n").as_bytes())
+                            .await;
+                    }
                     return;
                 }
                 if path.ends_with("/session-history/window")
                     || path.ends_with("/session-history/outline")
                 {
                     let outline = path.ends_with("/outline");
+                    let id = request.body["sessionID"].as_str().unwrap();
+                    if (id == "ses-slow" && !outline) || (id == "ses-next" && outline) {
+                        trace.record(if outline {
+                            "slow-outline"
+                        } else {
+                            "slow-window"
+                        });
+                        request.disconnected().await;
+                        trace.record(if outline {
+                            "cancelled-outline"
+                        } else {
+                            "cancelled-window"
+                        });
+                        return;
+                    }
                     let prefetched = header.contains("x-codenomad-history-placement: 1");
                     let stage = if outline { "outline" } else { "window" };
                     trace.record(stage);
                     tokio::time::sleep(Duration::from_millis(if outline { 95 } else { 70 })).await;
-                    let id = request.body["sessionID"].as_str().unwrap();
                     let value = if outline {
                         json!({"status":"outline","entries":[{"id":"cold-row","type":"user","seq":1,
                             "tools":0,"reasoning":0}],"cursor":null,"total":1,"checkpoints":[
@@ -83,7 +122,11 @@ async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
                         ]})
                     } else {
                         json!({"status":"window","messages":[{"id":"cold-row","type":"user",
-                            "text": if id == "ses-b" { "First cold transcript" } else { "Other transcript" }}],
+                            "text": match id {
+                                "ses-b" => "First cold transcript",
+                                "ses-live" => "Streaming transcript prefix",
+                                _ => "Other transcript",
+                            }}],
                             "older":null,"newer":null,"latest":true})
                     };
                     let row = session(id);
@@ -107,6 +150,9 @@ async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
                         {stamp}Content-Length: {}\r\nConnection: close\r\n\r\n",
                         response.len()
                     );
+                    if id == "ses-b" && !outline {
+                        trace.record("window-response");
+                    }
                     request.send(&response_headers, response.as_bytes()).await;
                     return;
                 }
@@ -117,14 +163,18 @@ async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
                     && id.starts_with("ses-")
                 {
                     if header.contains("x-codenomad-session-placement: 1") {
-                        trace.record("placement");
-                        tokio::time::sleep(Duration::from_millis(if id == "ses-slow" {
-                            300
+                        if id == "ses-next" {
+                            trace.record("next-placement");
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            trace.record("next-placement-done");
+                        } else if id == "ses-live" {
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            trace.record("live-placement-done");
                         } else {
-                            35
-                        }))
-                        .await;
-                        trace.record("placement-done");
+                            trace.record("placement");
+                            tokio::time::sleep(Duration::from_millis(35)).await;
+                            trace.record("placement-done");
+                        }
                     }
                     json!({"data": session(id)})
                 } else if path.ends_with("/api/model") {
@@ -153,53 +203,94 @@ async fn fixture(trace: Traces) -> (Backend, codenomad_client::Receiver<()>) {
             });
         }
     });
-    (backend, live)
+    (backend, live, events)
+}
+
+fn fixture_state(backend: &Backend, observe: bool) -> (State, Backend) {
+    let project = Project {
+        id: "owned".into(),
+        path: "/private".into(),
+        temporary: false,
+    };
+    let mut state = crate::init();
+    crate::gallery::shell::fixture(&mut state);
+    let mut ui = crate::workspace::Ui::new();
+    ui.fixture_ready();
+    state.workspace = Some(ui);
+    crate::workspace::opened(&mut state, &project);
+    let launcher = state.screen.launcher_mut().unwrap();
+    launcher.connection = Some(backend.clone());
+    launcher.project = Some(project.clone());
+    launcher.sessions = ["ses-a", "ses-b", "ses-slow", "ses-next", "ses-live"]
+        .into_iter()
+        .map(|id| Session {
+            id: id.into(),
+            title: id.into(),
+        })
+        .collect();
+    if observe {
+        super::connection::watch_catalogue(launcher);
+    }
+    let initial = Backend {
+        workspace: project.id.clone(),
+        session: "ses-a".into(),
+        session_directory: Some(project.path.clone()),
+        ..backend.clone()
+    };
+    crate::workspace::bound_with_adopt(&mut state, &initial, false);
+    state
+        .transcript_display
+        .bind(&initial.base, &initial.workspace, &initial.session);
+    crate::files::bind(&mut state, &initial);
+    state.phase = Phase::Ready;
+    state.show_chat();
+    (state, initial)
 }
 
 #[test]
-fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
+fn cold_switch_can_paint_while_the_stream_is_still_opening() {
     crate::platform::block_on(async {
         let trace = Traces::default();
-        let (backend, _server) = fixture(trace.clone()).await;
+        let (_hold, gate) = bounded(1);
+        let (backend, _server, _frames) = fixture(trace.clone(), Some(gate)).await;
         backend.attest_server().await.unwrap();
-        let project = Project {
-            id: "owned".into(),
-            path: "/private".into(),
-            temporary: false,
-        };
-        let mut state = crate::init();
-        crate::gallery::shell::fixture(&mut state);
-        let mut ui = crate::workspace::Ui::new();
-        ui.fixture_ready();
-        state.workspace = Some(ui);
-        crate::workspace::opened(&mut state, &project);
-        let launcher = state.screen.launcher_mut().unwrap();
-        launcher.connection = Some(backend.clone());
-        launcher.project = Some(project.clone());
-        launcher.sessions = ["ses-a", "ses-b", "ses-slow"]
-            .into_iter()
-            .map(|id| Session {
-                id: id.into(),
-                title: id.into(),
-            })
-            .collect();
-        let initial = Backend {
-            workspace: project.id.clone(),
-            session: "ses-a".into(),
-            session_directory: Some(project.path.clone()),
-            ..backend.clone()
-        };
-        crate::workspace::bound_with_adopt(&mut state, &initial, false);
-        state
-            .transcript_display
-            .bind(&initial.base, &initial.workspace, &initial.session);
-        crate::files::bind(&mut state, &initial);
-        state.phase = Phase::Ready;
-        state.show_chat();
-        let (out, rx) = bounded(8);
-        state.incoming = Some(rx);
-        out.try_send(Event::Connected(initial)).unwrap();
-        out.try_send(Event::AgentHint(true)).unwrap();
+        let (state, _) = fixture_state(&backend, false);
+        let mut rt = Runtime::new(state, crate::view, (1400.0, 900.0), Env::new(false, 1.0));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let start = Instant::now();
+        rt.update(|s, tx| super::choose(s, "ses-b".into(), tx));
+        while !rt
+            .state
+            .messages
+            .iter()
+            .any(|row| row.body.contains("First cold transcript"))
+        {
+            rt.update(|s, tx| {
+                super::poll(s, tx);
+                crate::chat::events::poll_chat(s, 64);
+            });
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "placement-checked HTTP window never painted"
+            );
+            tokio::time::sleep(Duration::from_millis(4)).await;
+        }
+        assert!(trace.time("sse-open").is_none());
+        assert_eq!(trace.count_after("window", start), 1);
+        assert!(rt.state.reader.as_ref().unwrap().provisional());
+    });
+}
+
+#[test]
+fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
+    crate::platform::block_on(async {
+        let trace = Traces::default();
+        let (backend, _server, frames) = fixture(trace.clone(), None).await;
+        backend.attest_server().await.unwrap();
+        let (mut state, initial) = fixture_state(&backend, true);
+        crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
 
         let view = |s: &State, cx: &mut rune::Cx<State>| crate::view(s, cx);
         let mut rt = Runtime::new(state, view, (1400.0, 900.0), Env::new(false, 1.0));
@@ -208,6 +299,7 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
         }
         let settle = Instant::now() + Duration::from_secs(3);
         while rt.state.agent.as_ref().is_none_or(|a| !a.idle())
+            || rt.state.phase != Phase::Ready
             || trace.time("model").is_none()
             || !rt.state.composer.picker.commands_settled()
         {
@@ -216,10 +308,7 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
                 "initial workspace catalogue did not settle"
             );
             crate::chat::events::poll_chat(&mut rt.state, 64);
-            rt.state
-                .composer
-                .picker
-                .poll(&rt.state.reads, &rt.state.wake);
+            rt.update_if(|s, tx| s.composer.picker.poll(&s.reads, &s.wake, tx));
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         let start = Instant::now();
@@ -267,7 +356,6 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
         assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
         if !baseline {
             assert!(trace.time("window").unwrap() < trace.time("placement-done").unwrap());
-            assert!(trace.time("sse-open").is_none_or(|opened| first < opened));
             assert!(first - start < Duration::from_millis(200));
             rt.update(crate::shell::command_palette::run_undo);
         }
@@ -293,8 +381,17 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
                 "switch repeated workspace catalogue reads"
             );
             assert_eq!(trace.count_after("mutation", start), 0);
+            assert_eq!(
+                trace.count_after("window", start),
+                1,
+                "cold prefetch and active reader must share the same latest page"
+            );
+            assert!(
+                !rt.state.reader.as_ref().unwrap().provisional(),
+                "the shared read must become the authoritative reader page"
+            );
             assert!(rt.state.transcript_display.timeline.has_outline());
-            assert!(trace.time("outline").unwrap() >= trace.time("placement-done").unwrap());
+            assert!(trace.time("outline").unwrap() >= trace.time("window-response").unwrap());
             let deadline = Instant::now() + Duration::from_secs(2);
             while rt
                 .state
@@ -320,32 +417,90 @@ fn cold_switch_paints_before_sse_and_keeps_the_checkout_catalogue() {
                 tokio::time::sleep(Duration::from_millis(4)).await;
             }
             rt.update(|s, tx| super::choose(s, "ses-slow".into(), tx));
-            rt.update(|s, tx| {
-                assert_eq!(
-                    super::pending_selection(s).map(|(id, _)| id),
-                    Some("ses-slow")
-                );
-                super::choose(s, "ses-a".into(), tx);
-            });
-            // Returning to A may use its warm cache, but must supersede the slow cold selection.
-            assert_ne!(
-                super::pending_selection(&rt.state).map(|(id, _)| id),
-                Some("ses-slow")
-            );
             let deadline = Instant::now() + Duration::from_secs(2);
-            while crate::workspace::active_session(&rt.state) != Some("ses-a") {
+            while crate::workspace::active_session(&rt.state) != Some("ses-slow")
+                || !rt.state.conversation_stream_connected
+                || trace.time("slow-window").is_none()
+            {
                 rt.update(|s, tx| {
                     super::poll(s, tx);
+                    crate::chat::events::poll_chat(s, 64);
+                    crate::timeline::poll(s, tx);
                 });
-                assert!(Instant::now() < deadline, "newer switch was not admitted");
+                assert!(
+                    Instant::now() < deadline,
+                    "slow session reads never started"
+                );
                 tokio::time::sleep(Duration::from_millis(4)).await;
             }
+            assert_eq!(trace.count_after("slow-window", start), 1);
+            rt.update(|s, tx| {
+                super::choose(s, "ses-next".into(), tx);
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while crate::workspace::active_session(&rt.state) != Some("ses-next")
+                || trace.time("cancelled-window").is_none()
+                || trace.time("slow-outline").is_none()
+            {
+                rt.update(|s, tx| {
+                    super::poll(s, tx);
+                    crate::chat::events::poll_chat(s, 64);
+                    crate::timeline::poll(s, tx);
+                });
+                assert!(
+                    Instant::now() < deadline,
+                    "newer switch did not cancel the old window and start the new outline"
+                );
+                tokio::time::sleep(Duration::from_millis(4)).await;
+            }
+            let placement = trace.time("next-placement-done").unwrap();
+            assert!(trace.time("cancelled-window").unwrap() < placement);
             assert!(
                 rt.state
                     .messages
                     .iter()
                     .all(|row| !row.body.contains("First cold transcript"))
             );
+
+            let streaming = tokio::spawn(async move {
+                for n in 0..200 {
+                    if frames.send(json!({"type":"instance.event","instanceId":"owned","event":{
+                        "type":"session.text.delta","data":{"sessionID":"ses-live",
+                        "assistantMessageID":"assistant-live","ordinal":0,"delta":format!("{n}")}
+                    }})).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(12)).await;
+                }
+            });
+            rt.update(|s, tx| super::choose(s, "ses-live".into(), tx));
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !rt
+                .state
+                .messages
+                .iter()
+                .any(|row| row.body.contains("Streaming transcript prefix"))
+            {
+                rt.update(|s, tx| {
+                    super::poll(s, tx);
+                    crate::chat::events::poll_chat(s, 64);
+                    crate::timeline::poll(s, tx);
+                });
+                assert!(
+                    Instant::now() < deadline,
+                    "continuous streaming starved the first usable history prefix"
+                );
+                tokio::time::sleep(Duration::from_millis(4)).await;
+            }
+            assert!(
+                !streaming.is_finished(),
+                "the prefix must paint before streaming stops"
+            );
+            assert!(
+                trace.time("cancelled-outline").unwrap()
+                    < trace.time("live-placement-done").unwrap()
+            );
+            streaming.abort();
         }
     });
 }

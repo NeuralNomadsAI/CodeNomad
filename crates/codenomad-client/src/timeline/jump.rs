@@ -99,7 +99,7 @@ impl Jump {
         send: impl AsyncFnOnce(Event) -> bool,
     ) -> JumpOffer {
         enum Fetch {
-            Loaded(crate::history::Page, crate::backend::WindowErrors),
+            Loaded(crate::history::Page, crate::backend::WindowMetadata),
             Failed,
             AuthenticationExpired,
         }

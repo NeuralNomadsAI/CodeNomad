@@ -43,6 +43,174 @@ fn page(project: &str, order: &str, offset: u64, total: u64, rows: Vec<Summary>)
 }
 
 #[test]
+fn an_overlapping_event_preserves_the_first_row_display_and_owes_revalidation() {
+    let mut state = panel();
+    state.visible = true;
+    state.summaries = vec![summary("m", "Mission")];
+    let epoch = state.row_activity_epoch;
+    let (cancel, _) = CancelToken::new();
+    state
+        .row_activity_flights
+        .insert("m".into(), (epoch, cancel));
+    state.activity_changed(0.1, Some("ses_fixture"));
+    let observation = RowObservation {
+        display: RowActivity {
+            has_working: true,
+            ..RowActivity::default()
+        },
+        family_sessions: Some(HashSet::from(["ses_fixture".into()])),
+    };
+    assert!(
+        state
+            .row_activity_out
+            .try_send(("m".into(), 0, epoch, Ok(observation)))
+            .is_ok()
+    );
+    state.poll();
+    assert!(state.row_activity(&state.summaries[0]).unwrap().has_working);
+    assert!(state.row_activity_due.is_some());
+    assert!(state.row_activity_flights.is_empty());
+}
+
+#[test]
+fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
+    use crate::files::test_http::Http;
+    use codenomad_client::missions::content_digest;
+    use serde_json::{Value, json};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    crate::platform::block_on(async {
+        let http = Http::new().await;
+        let backend = http.backend.clone();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        let server = tokio::spawn(async move {
+            let order = "a".repeat(43);
+            let page = |rows: Vec<Value>| {
+                let rows: Vec<_> = rows.into_iter().map(|value| value.to_string()).collect();
+                let pieces: Vec<_> = rows.iter().enumerate().map(|(index, text)| {
+                    json!({"index":index,"offset":0,"characters":text.encode_utf16().count(),"text":text})
+                }).collect();
+                json!({"total": rows.len(), "digest": content_digest(&format!("[{}]", rows.join(","))), "pieces":pieces})
+            };
+            loop {
+                let request = http.accept().await;
+                let Some(source) = request.body["source"].as_str() else {
+                    assert!(
+                        request
+                            .header
+                            .starts_with("GET /api/workspaces/owned/missions/calendars ")
+                    );
+                    request.reply(404, json!({})).await;
+                    continue;
+                };
+                let mut response = json!({
+                    "available":true,"version":1,"projectID":"project","source":source,
+                    "discardedEvents":0,"controlUnavailable":false,
+                    "notificationUnavailable":false,"cleanupUnavailable":false
+                });
+                let key = match source {
+                    "summaries" => {
+                        response["finishHighWater"] = json!(0);
+                        response["window"] = json!({"order":order,"offset":0,"end":6,"total":6});
+                        response["page"] = page((0..6).map(|i| json!({
+                            "id":format!("m-{i}"),"title":format!("Mission {i}"),"objective":"Demo",
+                            "status":"active","runState":"running","coordinatorSessionId":format!("ses_{i}"),
+                            "actorCount":1,"updatedAt":1,"revision":3
+                        })).collect());
+                        source.to_owned()
+                    }
+                    "cleanups" => {
+                        response["window"] = json!({"order":order,"offset":0,"end":0,"total":0});
+                        response["page"] = page(vec![]);
+                        source.to_owned()
+                    }
+                    "activity" => {
+                        let mission = request.body["missionID"].as_str().unwrap();
+                        let i = mission.strip_prefix("m-").unwrap();
+                        let session = format!("ses_{i}");
+                        response["missionID"] = json!(mission);
+                        response["revision"] = json!(3);
+                        response["phase"] = json!("observed");
+                        response["observedAt"] = json!(1);
+                        response["page"] = page(vec![json!({
+                            "context":{
+                                "id":mission,"projectID":"project","revision":3,
+                                "status":"active","runState":"running","coordinatorSessionId":session,
+                                "actors":[{"sessionId":session,"title":"Coordinator",
+                                    "location":{"directory":"/fixture"},"reportOwed":true,"callOpen":false}],
+                                "actorPage":{"order":order,"offset":0,"end":1,"total":1},
+                                "discardedEvents":0,"controlUnavailable":false,
+                                "notificationUnavailable":false,"cleanupUnavailable":false
+                            },
+                            "coverage":"observed","requests":{"state":"observed","items":[]},
+                            "activity":{"actors":[{"sessionId":session,"state":"running"}],
+                                "family":{"state":"observed","members":[]}}
+                        })]);
+                        mission.to_owned()
+                    }
+                    _ => panic!("unexpected Mission selector: {}", request.body),
+                };
+                requests.lock().unwrap().push(key);
+                request.reply(200, response).await;
+            }
+        });
+        let mut state = Panel::new(
+            backend,
+            Some("project".into()),
+            Reads::default(),
+            Arc::new(|| {}),
+        );
+        state.supported = Some(true);
+        state.show(true);
+        let mut tx = rune::Tx::default();
+        let started = tokio::time::Instant::now();
+        loop {
+            state.poll();
+            state.refresh_when_due(started.elapsed().as_secs_f64(), &mut tx);
+            if state.row_activities.len() == 6 {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "opening requests: {:?}",
+                seen.lock().unwrap()
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            state
+                .summaries
+                .iter()
+                .all(|row| state.row_activity(row).unwrap().has_working)
+        );
+        // The same eight reads (two directory pages, six exact observations) used to be
+        // followed by another six observations after unrelated workspace activity.
+        let settled = state.now;
+        state.activity_changed(settled + 0.1, Some("ses_unrelated"));
+        state.refresh_when_due(settled + 6.0, &mut tx);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(seen.lock().unwrap().len(), 8);
+
+        for offset in [6.0, 6.1, 6.2] {
+            state.activity_changed(settled + offset, Some("ses_2"));
+        }
+        state.refresh_when_due(settled + 8.0, &mut tx);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !state.row_activity_flights.is_empty() {
+            state.poll();
+            assert!(tokio::time::Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(&seen.lock().unwrap()[8..], ["m-2"]);
+        server.abort();
+    });
+}
+
+#[test]
 fn keeps_selection_until_complete_coverage_and_pins_it_in_search() {
     let mut panel = panel();
     let kind = Kind::Summaries;
@@ -690,7 +858,8 @@ fn passive_row_activity_probe_marks_interrupted_before_selection_and_survives_se
         let mut interrupted = summary("m-int", "Backlog #10");
         interrupted.status = Status::Active;
         interrupted.run_state = Some(RunState::Running);
-        interrupted.revision = 5;
+        // The journal can advance between the summary and the exact activity read.
+        interrupted.revision = 4;
         interrupted.task_count = Some(4);
         assert!(state.accept(
             Kind::Summaries,

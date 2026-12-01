@@ -13,7 +13,8 @@ fn start_check(info: &mut Info, expected_feed: &str) -> Sender<CheckResult> {
         Some(|feed: Option<String>| {
             assert_eq!(feed.as_deref(), Some(expected_feed));
             reply
-        })
+        }),
+        None,
     ));
     assert_eq!(info.updater_status, Some(DesktopUpdateStatus::Checking));
     out
@@ -22,7 +23,7 @@ fn start_check(info: &mut Info, expected_feed: &str) -> Sender<CheckResult> {
 fn finish_check(info: &mut Info, out: Sender<CheckResult>, result: CheckResult) {
     out.try_send(result).unwrap();
     let wake: Waker = Arc::new(|| {});
-    assert!(info.poll_desktop_updater(&wake, None::<fn(_) -> _>));
+    assert!(info.poll_desktop_updater(&wake, None::<fn(_) -> _>, None));
 }
 
 fn release(info: &Info) -> (Option<&str>, Option<String>, bool) {
@@ -115,7 +116,7 @@ fn each_feed_keeps_only_its_own_last_successful_result() {
         let out = start_check(&mut info, saved);
         assert_eq!(release(&info).0, Some(version));
         finish_check(&mut info, out, CheckResult::Failed("network".into()));
-        assert_eq!(release(&info), (Some(version), None, false));
+        assert_eq!(release(&info), (Some(version), Some(url.into()), false));
 
         info.updater_trigger = true;
         let out = start_check(&mut info, saved);
@@ -146,7 +147,7 @@ fn explicitly_unknown_feed_is_not_treated_as_the_default_feed() {
         .unwrap();
     let wake: Waker = Arc::new(|| {});
     assert!(info.poll(&prefs, &wake));
-    assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("unknown feed"))));
+    assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("unknown feed")), None));
     assert_eq!(release(&info), (None, None, false));
 }
 
@@ -215,10 +216,10 @@ fn failed_metadata_refresh_does_not_recheck_the_cached_feed() {
     let (out, reply) = bounded(1);
     info.flight = Some((cancel, reply));
     let wake: Waker = Arc::new(|| {});
-    assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read is pending"))));
+    assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read is pending")), None));
     out.try_send(None).unwrap();
     assert!(info.poll(&prefs, &wake));
-    assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read failed"))));
+    assert!(!info.poll_desktop_updater(&wake, Some(|_| panic!("metadata read failed")), None));
     assert_eq!(release(&info).0, Some(t("releases.desktop.current")));
     assert!(info.updater_trigger);
 }
@@ -249,5 +250,28 @@ fn fresh_metadata_offer_is_visible_when_the_native_recheck_cannot_succeed() {
         let out = start_check(&mut info, "alpha");
         finish_check(&mut info, out, result);
         assert_eq!(release(&info), (Some("2.0.0"), Some(url.into()), false));
+    }
+}
+
+#[test]
+fn busy_or_failed_recheck_keeps_the_verified_installer_in_info() {
+    let mut info = Info {
+        value: Some(json!({"updateFeed": "alpha"})),
+        ..Info::default()
+    };
+    let offer = platform::updater::fixture_offer(ALPHA, UpdateFeed::Alpha);
+    let check = start_check(&mut info, "alpha");
+    finish_check(&mut info, check, CheckResult::Available(offer.clone()));
+    for transient in [CheckResult::Busy, CheckResult::Failed("offline".into())] {
+        info.updater_trigger = true;
+        let check = start_check(&mut info, "alpha");
+        let busy = transient == CheckResult::Busy;
+        finish_check(&mut info, check, transient);
+        assert!(
+            matches!(&info.updater_release, Some(DesktopRelease::Available(retained)) if retained == &offer)
+        );
+        if busy {
+            assert_eq!(info.updater_status, None);
+        }
     }
 }

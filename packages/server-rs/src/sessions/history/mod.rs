@@ -19,6 +19,7 @@ use placement::Recheck;
 pub(super) use placement::{Placement, prepare};
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 pub fn pending_valid(value: &Value) -> bool {
     crate::sessions::contracts::valid(crate::sessions::contracts::get("pending", true), value)
 }
@@ -68,6 +69,39 @@ async fn rpc_with_limit(
         .map_err(|_| ())?;
     let status = response.status();
     Ok((status, crate::opencode::read_bytes(response, limit).await?))
+}
+
+async fn project<T: Send + 'static>(
+    work: impl FnOnce(CancellationToken) -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    // Drop aborts a queued task and signals a running projection; the worker owns its buffers.
+    let cancelled = CancellationToken::new();
+    let _stop = cancelled.clone().drop_guard();
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn_blocking(move || work(cancelled));
+    tasks.join_next().await.expect("one history projection")
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn history_disconnect_releases_a_running_projection_reservation() {
+    let memory = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let reservation = memory.clone().acquire_owned().await.unwrap();
+    let (active, started) = tokio::sync::oneshot::channel();
+    let worker = tokio::spawn(project(move |cancel| {
+        let _reservation = reservation;
+        active.send(()).unwrap();
+        while !cancel.is_cancelled() {
+            std::thread::park_timeout(Duration::from_millis(1));
+        }
+    }));
+    started.await.unwrap();
+    worker.abort();
+    let _ = worker.await;
+    let _next = tokio::time::timeout(Duration::from_secs(2), memory.acquire())
+        .await
+        .expect("cancellation must reach a running projection and release its reservation")
+        .unwrap();
 }
 
 pub async fn handle(
@@ -140,7 +174,7 @@ pub async fn handle(
             Ok(workspace) => workspace,
             Err(_) => return blocked("unavailable"),
         };
-        let mut slot = {
+        let slot = {
             let workspace_closed = async {
                 loop {
                     let notified = app.workspace_closed.notified();
@@ -216,24 +250,21 @@ pub async fn handle(
             };
             if action == "outline" && status == Status::BAD_REQUEST {
                 let fallback = if body.len() > 32 * 1024 {
-                    let Ok((found, returned_body, returned_slot, returned_mem)) =
-                        tokio::task::spawn_blocking(move || {
-                            let found = parse_envelope(&body).is_some_and(|envelope| {
-                                raw_str_eq(envelope.tag, "RpcError")
-                                    && raw_str_eq(envelope.kind, "rpc.method_not_found")
-                            });
-                            (found, body, slot, mem)
-                        })
-                        .await
+                    let Ok((found, returned_body, returned_mem)) = project(move |cancel| {
+                        let found = parse_envelope(&body, || !cancel.is_cancelled()).is_some_and(|envelope| {
+                            raw_str_eq(envelope.tag, "RpcError") && raw_str_eq(envelope.kind, "rpc.method_not_found")
+                        });
+                        (found, body, mem)
+                    })
+                    .await
                     else {
                         return blocked("unavailable");
                     };
                     body = returned_body;
-                    slot = returned_slot;
                     mem = returned_mem;
                     found
                 } else {
-                    parse_envelope(&body).is_some_and(|envelope| {
+                    parse_envelope(&body, || true).is_some_and(|envelope| {
                         raw_str_eq(envelope.tag, "RpcError") && raw_str_eq(envelope.kind, "rpc.method_not_found")
                     })
                 };
@@ -265,12 +296,11 @@ pub async fn handle(
                 }
             }
             let body_len = body.len();
-            // Validate and project BEFORE final session/revert revalidation, moving both `slot`
-            // and `mem` into `spawn_blocking` so client cancellation never releases pool permits
-            // while a detached worker still holds `body`.
-            let (projected, slot, mut mem) = if body_len > 32 * 1024 {
+            // Disconnect drops the navigation slot with this request. A running projection
+            // retains its memory reservation until it drops its buffers.
+            let (projected, mut mem) = if body_len > 32 * 1024 {
                 let (action_owned, id_owned, session_owned) = (action.clone(), id.clone(), session.to_owned());
-                match tokio::task::spawn_blocking(move || {
+                match project(move |cancel| {
                     let result = process_history_payload(
                         status,
                         body,
@@ -279,8 +309,9 @@ pub async fn handle(
                         &session_owned,
                         reference,
                         defer,
+                        || !cancel.is_cancelled(),
                     );
-                    (result, slot, mem)
+                    (result, mem)
                 })
                 .await
                 {
@@ -288,7 +319,7 @@ pub async fn handle(
                     Err(_) => return blocked("unavailable"),
                 }
             } else {
-                (process_history_payload(status, body, &action, &id, session, reference, defer), slot, mem)
+                (process_history_payload(status, body, &action, &id, session, reference, defer, || true), mem)
             };
             if defer || body_len > 32 * 1024 {
                 let keep_bytes = projected.as_ref().map_or(0, |(p, _)| p.len().saturating_add(4096));

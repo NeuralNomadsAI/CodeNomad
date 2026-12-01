@@ -260,7 +260,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "codenomad-rs build failed" }
-          cargo build --locked --profile dist -p codenomad-rune-app
+          # A manually selected ref may not carry the Windows profile.
+          $clientProfile = @()
+          if (Test-Path -LiteralPath 'scripts/rune/windows-dist.toml' -PathType Leaf) {
+            $clientProfile = @('--config', 'scripts/rune/windows-dist.toml')
+          }
+          cargo @clientProfile build --locked --profile dist -p codenomad-rune-app
           if ($LASTEXITCODE -ne 0) { throw "codenomad-rune build failed" }
 
       - name: Package Windows installer (codenomad-rune-setup.exe)

@@ -31,6 +31,7 @@ pub mod missions;
 pub mod palettes;
 pub mod panel_script;
 pub mod provider_usage;
+pub mod question_receipt;
 pub mod settings;
 pub mod shell;
 pub mod shell_output;

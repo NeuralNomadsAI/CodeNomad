@@ -10,7 +10,7 @@ mod general;
 mod host_support;
 mod info;
 #[allow(dead_code)]
-mod integrations;
+pub(crate) mod integrations;
 mod memory;
 mod missions;
 pub(crate) mod notification_routing;
@@ -230,6 +230,17 @@ pub(crate) use shortcuts::{
 pub(crate) use window::gallery;
 #[cfg(target_os = "windows")]
 pub(crate) use window::open_info;
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
+    s.settings.window.as_ref()?;
+    Some(
+        if s.settings.shared.borrow().open_section == Some(responsive::Section::Info) {
+            "info"
+        } else {
+            "other"
+        },
+    )
+}
 #[allow(unused_imports)]
 // Consumed by shell/workspace status strip in the companion shell branch.
 pub(crate) use window::open_remote;
