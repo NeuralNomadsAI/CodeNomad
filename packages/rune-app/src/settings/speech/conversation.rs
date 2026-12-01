@@ -343,7 +343,9 @@ impl VoiceConversation {
         let config = normalize_voice_conversation_config(prefs.saved(Owner::Server));
 
         let speech_saved = normalize_speech_settings(prefs.saved(Owner::Server));
-        let status = if unavailable {
+        let status = if cfg!(target_os = "android") {
+            t("settings.voice.android.unavailable")
+        } else if unavailable {
             t("settings.voice.conversation.loadError")
         } else if !self.engine_loaded || speech.cap_state() == CapState::Loading {
             t("settings.speech.status.loading")

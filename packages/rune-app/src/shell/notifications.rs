@@ -209,6 +209,11 @@ pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delive
 
 impl Host {
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn clear_apk_notice(&mut self) -> bool {
+        self.in_app.clear_apk_notice()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn attach_window(&mut self, window: rune::WindowHandle) {
         #[cfg(any(
             target_os = "macos",

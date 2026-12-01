@@ -39,6 +39,11 @@ export const RUNE_TARGETS = {
   },
 }
 
+const ANDROID_TARGET = "android-arm64"
+const ANDROID_APK = {
+  assetName: (version) => `CodeNomad-Rune-android-arm64-${version}.apk`,
+}
+
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex")
@@ -344,7 +349,10 @@ export function stageRuneUpdater({
   repository,
   tag,
 }) {
-  if (!Object.hasOwn(RUNE_TARGETS, target)) throw new Error(`Unsupported Rune updater target: ${target}`)
+  const platform = target === ANDROID_TARGET
+    ? ANDROID_APK
+    : Object.hasOwn(RUNE_TARGETS, target) && RUNE_TARGETS[target]
+  if (!platform) throw new Error(`Unsupported Rune updater target: ${target}`)
   if (!SEMVER_RE.test(version)) throw new Error(`Invalid updater version: ${version}`)
   if (!REPO_RE.test(repository ?? "") || !tag) {
     throw new Error("Staging requires valid repository (owner/repo) and release tag")
@@ -357,7 +365,7 @@ export function stageRuneUpdater({
   verifyVersion(bytes, signature, key, version)
 
   mkdirSync(outputDir, { recursive: true })
-  const asset = RUNE_TARGETS[target].assetName(version)
+  const asset = platform.assetName(version)
   copyFileSync(artifactPath, join(outputDir, asset))
   const digest = sha256(bytes)
   const url = releaseAssetUrl(repository, tag, asset)
@@ -422,7 +430,11 @@ export function mergeRuneUpdater({ fragmentsDir, payloadsDir, assets, repository
   const assetList = Array.isArray(assets) ? assets : Array.isArray(assets?.assets) ? assets.assets : null
   if (!assetList) throw new Error("Assets JSON must be an array or a GitHub release object containing assets[]")
 
-  const targets = Object.keys(RUNE_TARGETS).sort()
+  const targetsByName = { ...RUNE_TARGETS }
+  if (assetList.some((asset) => asset?.name === ANDROID_APK.assetName(version))) {
+    targetsByName[ANDROID_TARGET] = ANDROID_APK
+  }
+  const targets = Object.keys(targetsByName).sort()
   const expectedFragments = targets.map((target) => `${target}.json`)
   const fragments = readdirSync(fragmentsDir).filter((file) => file.endsWith(".json")).sort()
   if (fragments.length !== expectedFragments.length || !fragments.every((file, i) => file === expectedFragments[i])) {
@@ -435,7 +447,7 @@ export function mergeRuneUpdater({ fragmentsDir, payloadsDir, assets, repository
     const fragment = readFileSync(fragmentPath)
     verifyVersion(fragment, readFileSync(`${fragmentPath}.sig`, "utf8"), key, version)
     const entry = JSON.parse(fragment)
-    const expectedName = RUNE_TARGETS[target].assetName(version)
+    const expectedName = targetsByName[target].assetName(version)
     const expectedUrl = releaseAssetUrl(repository, tag, expectedName)
     if (entry.platform !== target || entry.version !== version || entry.signed !== true ||
         entry.publicKeyHash !== keyHash || entry.asset !== expectedName || entry.url !== expectedUrl) {

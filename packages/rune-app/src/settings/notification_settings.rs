@@ -85,7 +85,8 @@ pub(super) fn view<S: 'static>(
                 let system = destination == Destination::System;
                 chrome::checkbox_cell(
                     format!("{category_label} · {}", label(destination)),
-                    prefs.notification_route(category, destination),
+                    !(system && cfg!(target_os = "android"))
+                        && prefs.notification_route(category, destination),
                     !prefs.notification_ready() || system && !supported,
                     move |s: &mut S| {
                         let mut prefs = shared.borrow_mut();
@@ -139,7 +140,7 @@ pub(super) fn view<S: 'static>(
                     title,
                     chrome::checkbox_cell(
                         title.into(),
-                        focused,
+                        focused && !cfg!(target_os = "android"),
                         !supported || !prefs.notification_ready(),
                         move |_: &mut S| {
                             let mut prefs = owner.borrow_mut();
@@ -151,10 +152,14 @@ pub(super) fn view<S: 'static>(
                 ))
                 .children(match permission {
                     Permission::Unsupported => Some(
-                        text(t("settings.notifications.unsupportedNote"))
-                            .text_role(TextRole::Small)
-                            .role("status")
-                            .wrap(),
+                        text(t(if cfg!(target_os = "android") {
+                            "settings.notifications.android.unavailable"
+                        } else {
+                            "settings.notifications.unsupportedNote"
+                        }))
+                        .text_role(TextRole::Small)
+                        .role("status")
+                        .wrap(),
                     ),
                     Permission::Denied => Some(chrome::palette::save_error(t(
                         "settings.notifications.messages.permissionRequestDenied",

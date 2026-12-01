@@ -28,11 +28,12 @@ pub use archive::{
     validate_linux_appimage_target,
 };
 pub use github::{
-    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DiscoveredRelease, fetch_release_candidate,
+    DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DiscoveredRelease,
+    fetch_android_release_candidate, fetch_release_candidate,
 };
 pub use manifest::{
-    GithubRelease, PreviewOrdering, RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX, ReleaseCandidate,
-    UpdateFeed, compare_versions, is_alpha_label, is_rune_target, parse_manifest,
+    ANDROID_TARGET, GithubRelease, PreviewOrdering, RUNE_MANIFEST_FILENAME, RUNE_TARGET_SUFFIX,
+    ReleaseCandidate, UpdateFeed, compare_versions, is_alpha_label, is_rune_target, parse_manifest,
     select_release_candidate, validate_update_url,
 };
 pub use minisign::{
@@ -360,7 +361,7 @@ impl fmt::Display for UpdateError {
 impl std::error::Error for UpdateError {}
 
 /// Maps the current compilation target to the Rune-specific `latest-rune.json` platform key.
-/// Keys carry the `-rune` suffix so Rune never selects a Tauri NSIS/AppImage target entry.
+/// Desktop keys carry the `-rune` suffix to distinguish them from Tauri payloads.
 pub fn current_target() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => Some("windows-x86_64-rune"),
@@ -368,6 +369,7 @@ pub fn current_target() -> Option<&'static str> {
         ("macos", "x86_64") => Some("darwin-x86_64-rune"),
         ("linux", "x86_64") => Some("linux-x86_64-rune"),
         ("linux", "aarch64") => Some("linux-aarch64-rune"),
+        ("android", "aarch64") => Some(ANDROID_TARGET),
         _ => None,
     }
 }
@@ -396,8 +398,9 @@ pub(crate) fn resolve_expected_version(
 pub async fn check_for_update(config: &UpdaterConfig) -> Result<UpdateCheckOutcome, UpdateError> {
     let expected_version = resolve_expected_version(config)?;
     let pubkey = parse_public_key(&config.public_key)?;
+    let require_signed_manifest = config.require_signed_manifest || config.target == ANDROID_TARGET;
     let body = stage::fetch_manifest(config).await?;
-    if config.require_signed_manifest {
+    if require_signed_manifest {
         let version = expected_version.ok_or_else(|| UpdateError::InvalidManifest {
             reason: "signed Rune manifest requires a pinned release version".into(),
         })?;
@@ -415,7 +418,7 @@ pub async fn check_for_update(config: &UpdaterConfig) -> Result<UpdateCheckOutco
         }
     }
     let info = parse_manifest(&body, &config.target, config.allow_loopback_http())?;
-    if config.require_signed_manifest && info.sha256.is_none() {
+    if require_signed_manifest && info.sha256.is_none() {
         return Err(UpdateError::InvalidManifest {
             reason: "signed Rune manifest must contain a payload SHA-256".into(),
         });

@@ -111,10 +111,15 @@ pub(crate) fn update_backend(s: &State) -> Option<Backend> {
 }
 
 pub(crate) fn update_offer(s: &State) -> Option<UpdateOffer> {
-    let offer = server_update_offer(s);
-    #[cfg(not(target_arch = "wasm32"))]
-    let offer = offer.or_else(|| s.desktop_updates.offer());
-    offer
+    #[cfg(target_os = "android")]
+    return s.desktop_updates.offer();
+    #[cfg(not(target_os = "android"))]
+    {
+        let offer = server_update_offer(s);
+        #[cfg(not(target_arch = "wasm32"))]
+        let offer = offer.or_else(|| s.desktop_updates.offer());
+        offer
+    }
 }
 
 pub(crate) fn server_update_offer(s: &State) -> Option<UpdateOffer> {

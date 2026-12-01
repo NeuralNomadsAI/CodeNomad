@@ -1,4 +1,4 @@
-//! Desktop auto-updater adapter and async install controller for CodeNomad Rune.
+//! Native update checks and desktop install controller for CodeNomad Rune.
 //!
 //! All manifest parsing, SemVer downgrade checks, minisign Ed25519 verification,
 //! atomic staging, and silent installer handoff live in `codenomad-desktop-updater`.
@@ -206,7 +206,7 @@ pub(crate) async fn reported_feed(backend: &Backend) -> Result<Option<UpdateFeed
         .and_then(UpdateFeed::parse))
 }
 
-async fn install_feed_matches(
+pub(crate) async fn offer_feed_matches(
     offer: UpdateFeed,
     backend: Option<&Backend>,
 ) -> Result<bool, String> {
@@ -237,8 +237,15 @@ pub struct InstallableUpdate {
 pub struct VerifiedOffer {
     pub version: String,
     pub release_url: String,
+    pub apk_url: Option<String>,
     pub feed: UpdateFeed,
     pub installable: Option<InstallableUpdate>,
+}
+
+impl VerifiedOffer {
+    pub fn download_url(&self) -> &str {
+        self.apk_url.as_deref().unwrap_or(&self.release_url)
+    }
 }
 
 /// Asynchronous check result sent back to the UI thread.
@@ -419,56 +426,71 @@ async fn run_check(
     current_version: &str,
     feed: UpdateFeed,
 ) -> CheckResult {
+    #[cfg(not(target_os = "android"))]
     let Ok(_lease) = acquire_update_lease() else {
         return CheckResult::Busy;
     };
-    let discovered = match fetch_release_candidate(api_base, repo, current_version, feed).await {
+    let result = if cfg!(target_os = "android") {
+        codenomad_desktop_updater::fetch_android_release_candidate(
+            api_base,
+            repo,
+            current_version,
+            feed,
+        )
+        .await
+    } else {
+        fetch_release_candidate(api_base, repo, current_version, feed).await
+    };
+    let discovered = match result {
         Ok(Some(release)) => release,
         Ok(None) => return CheckResult::UpToDate,
         Err(err) => return CheckResult::Failed(err.to_string()),
     };
-
-    let Some(pubkey) = embedded_public_key().filter(|key| parse_public_key(key).is_ok()) else {
-        return CheckResult::Available(VerifiedOffer {
-            version: discovered.candidate.version,
-            release_url: discovered.release_url,
-            feed,
-            installable: None,
-        });
+    let mut offer = VerifiedOffer {
+        version: discovered.candidate.version.clone(),
+        release_url: discovered.release_url,
+        apk_url: None,
+        feed,
+        installable: None,
     };
 
-    let Ok(cfg) = UpdaterConfig::new(current_version, &discovered.manifest_url, pubkey) else {
-        return CheckResult::Available(VerifiedOffer {
-            version: discovered.candidate.version,
-            release_url: discovered.release_url,
-            feed,
-            installable: None,
-        });
+    let config = embedded_public_key()
+        .filter(|key| parse_public_key(key).is_ok())
+        .and_then(|key| UpdaterConfig::new(current_version, &discovered.manifest_url, key).ok());
+    let Some(cfg) = config else {
+        return if cfg!(target_os = "android") {
+            CheckResult::Failed("Android update verification unavailable".into())
+        } else {
+            CheckResult::Available(offer)
+        };
     };
     let cfg = cfg.with_release_candidate(&discovered.candidate);
 
     match check_for_update(&cfg).await {
         Ok(UpdateCheckOutcome::Available(info)) => {
-            let installable = supported_for_current_install().then_some(InstallableUpdate {
+            if cfg!(target_os = "android") {
+                match discovered.candidate.android_apk_url(repo) {
+                    Ok(url) if url.as_str() == info.url => offer.apk_url = Some(info.url),
+                    _ => {
+                        return CheckResult::Failed(
+                            "Android APK does not match the selected release".into(),
+                        );
+                    }
+                }
+                return CheckResult::Available(offer);
+            }
+            offer.installable = supported_for_current_install().then_some(InstallableUpdate {
                 manifest_url: discovered.manifest_url,
                 expected_version: discovered.candidate.version,
                 preview_ordering: discovered.candidate.preview_ordering,
-                info: info.clone(),
+                info,
             });
-            CheckResult::Available(VerifiedOffer {
-                version: info.version,
-                release_url: discovered.release_url,
-                feed,
-                installable,
-            })
+            CheckResult::Available(offer)
         }
         Ok(UpdateCheckOutcome::UpToDate { .. }) => CheckResult::UpToDate,
-        Err(UpdateError::TargetUnavailable { .. }) => CheckResult::Available(VerifiedOffer {
-            version: discovered.candidate.version,
-            release_url: discovered.release_url,
-            feed,
-            installable: None,
-        }),
+        Err(UpdateError::TargetUnavailable { .. }) if !cfg!(target_os = "android") => {
+            CheckResult::Available(offer)
+        }
         Err(err) => CheckResult::Failed(err.to_string()),
     }
 }
@@ -500,7 +522,7 @@ pub fn install_and_restart_async(
             return;
         };
         drop(serial);
-        match install_feed_matches(offer.feed, backend.as_ref()).await {
+        match offer_feed_matches(offer.feed, backend.as_ref()).await {
             Ok(true) => {}
             Ok(false) => {
                 let _ = tx.try_send(InstallProgress::OfferChanged);
@@ -638,6 +660,7 @@ pub(crate) fn fixture_offer(version: &str, feed: UpdateFeed) -> VerifiedOffer {
     VerifiedOffer {
         version: version.into(),
         release_url: release_url.clone(),
+        apk_url: None,
         feed,
         installable: Some(InstallableUpdate {
             manifest_url: format!("{release_url}/latest-rune.json"),
@@ -732,7 +755,7 @@ mod tests {
                 client.write_all(response.as_bytes()).await.unwrap();
             });
             assert!(
-                !install_feed_matches(UpdateFeed::Alpha, Some(&backend))
+                !offer_feed_matches(UpdateFeed::Alpha, Some(&backend))
                     .await
                     .unwrap()
             );
@@ -740,6 +763,7 @@ mod tests {
         });
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn adapter_builds_fail_closed_config_for_current_desktop_target() {
         let cfg = default_config(

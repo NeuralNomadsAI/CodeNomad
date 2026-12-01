@@ -776,10 +776,13 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write
+    outputs:
+      signed: ${{ steps.android-signing.outputs.signed }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       TAG: ${{ needs.gate.outputs.tag }}
       CARGO_INCREMENTAL: "0"
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -848,6 +851,7 @@ jobs:
           cp "$APK" "target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
 
       - name: Sign Android APK with stable keystore when configured
+        id: android-signing
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -858,7 +862,8 @@ jobs:
           set -euo pipefail
           APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
           if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
-            echo "::notice::ANDROID_KEYSTORE_BASE64 is unset; APK remains signed with an ephemeral debug keystore (upgrades require reinstall until a stable alpha keystore secret is configured)."
+            echo "::notice::ANDROID_KEYSTORE_BASE64 is unset; the debug APK is available for manual installation."
+            mv "$APK" "${APK%.apk}-debug.apk"
             exit 0
           fi
           if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
@@ -879,14 +884,46 @@ jobs:
             --out "$APK" \
             "$ALIGNED"
           "${ANDROID_BUILD_TOOLS}/apksigner" verify "$APK"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Stage signed Android updater fragment
+        if: ${{ steps.android-signing.outputs.signed == 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/rune-updater
+          APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          node scripts/rune/updater-artifacts.mjs sign "$APK" --version "$VERSION" --out "${APK}.sig"
+          node scripts/rune/updater-artifacts.mjs stage android-arm64 \
+            --artifact "$APK" --signature "${APK}.sig" --version "$VERSION" --output target/rune-updater
+          node scripts/rune/updater-artifacts.mjs sign target/rune-updater/android-arm64.json --version "$VERSION"
+
+      - name: Upload Android updater fragment
+        if: ${{ steps.android-signing.outputs.signed == 'true' && env.TAURI_UPDATER_PUBKEY != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: updater-rune-${{ github.run_id }}-android-arm64
+          path: |
+            target/rune-updater/android-arm64.json
+            target/rune-updater/android-arm64.json.sig
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Android APK
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_SIGNED: ${{ steps.android-signing.outputs.signed }}
         run: |
           set -euo pipefail
           OUT="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          if [[ "$ANDROID_SIGNED" != true ]]; then
+            OUT="${OUT%.apk}-debug.apk"
+          fi
           "${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 4 "$OUT"
           gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
 
@@ -929,17 +966,50 @@ jobs:
           path: updater-rune-receipts
           merge-multiple: true
 
-      - name: Verify the five fragments and uploaded payloads
-        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+      - name: Reconcile Android assets on the draft
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_RESULT: ${{ needs.build-rune-android.result }}
+          ANDROID_SIGNED: ${{ needs.build-rune-android.outputs.signed }}
         run: |
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > release-assets.json
           jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' release-assets.json >/dev/null
+          APK_BASE="CodeNomad-Rune-android-arm64-${VERSION}"
+          KEEP=""
+          if [[ "$ANDROID_RESULT" == success ]]; then
+            KEEP="${APK_BASE}-debug.apk"
+            if [[ "$ANDROID_SIGNED" == true ]]; then
+              KEEP="${APK_BASE}.apk"
+            fi
+            jq -e --arg name "$KEEP" 'any(.assets[]; .name == $name and .state == "uploaded")' release-assets.json >/dev/null
+          fi
+          for name in "${APK_BASE}.apk" "${APK_BASE}-debug.apk"; do
+            if [[ "$name" == "$KEEP" ]]; then continue; fi
+            APK_ID=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' release-assets.json)
+            if [[ -z "$APK_ID" ]]; then continue; fi
+            [[ "$APK_ID" =~ ^[0-9]+$ ]]
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${APK_ID}"
+          done
+
+      - name: Verify updater fragments and uploaded payloads
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_SIGNED: ${{ needs.build-rune-android.outputs.signed }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > release-assets.json
+          jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' release-assets.json >/dev/null
+          APK_NAME="CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          if [[ "$ANDROID_SIGNED" != true ]]; then
+            rm -f updater-rune-receipts/android-arm64.json{,.sig}
+          fi
           mkdir updater-rune-payloads
-          jq -r '.assets[] | select(.name | test("^CodeNomad-Rune-(linux|macos|windows)-[A-Za-z0-9._+-]+$")) | [.id, .name] | @tsv' \
+          jq -r --arg apk "$APK_NAME" \
+            '.assets[] | select(.name == $apk or (.name | test("^CodeNomad-Rune-(linux|macos|windows)-[A-Za-z0-9._+-]+$"))) | [.id, .name] | @tsv' \
             release-assets.json > updater-rune-assets.tsv
           while IFS=$'\t' read -r id name; do
             [[ "$id" =~ ^[0-9]+$ ]]

@@ -21,11 +21,28 @@ use tokio::{
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, UpdateCheckOutcome, UpdateError, UpdateFeed,
     UpdaterConfig, check_for_update, cleanup_staged, download_and_verify, extract_macos_app_bundle,
-    fetch_release_candidate, github::fetch_release_candidate_with_policy, is_alpha_label,
-    macos_app_bundle_from_exe, minisign::Blake2b512, replace_file_atomically,
-    select_release_candidate, sha256_hex_lowercase, swap_directory_atomically,
-    validate_linux_appimage_target,
+    fetch_release_candidate, github, is_alpha_label, macos_app_bundle_from_exe,
+    minisign::Blake2b512, replace_file_atomically, select_release_candidate, sha256_hex_lowercase,
+    swap_directory_atomically, validate_linux_appimage_target,
 };
+
+async fn fetch_release_candidate_with_policy(
+    api_base: &str,
+    repository: &str,
+    current: &str,
+    feed: UpdateFeed,
+    allow_loopback_http: bool,
+) -> Result<Option<super::DiscoveredRelease>, UpdateError> {
+    github::fetch_release_candidate_with_policy(
+        api_base,
+        repository,
+        current,
+        feed,
+        allow_loopback_http,
+        false,
+    )
+    .await
+}
 
 fn run_async<F: std::future::Future<Output = ()>>(future: F) {
     tokio::runtime::Builder::new_current_thread()
@@ -540,6 +557,115 @@ fn stable_discovery_checks_older_pages_before_offering_an_update() {
         assert_eq!(found.candidate.version, "0.21.0");
         assert!(found.candidate.requires_signed_manifest());
         assert!(found.candidate.preview_ordering.is_none());
+    });
+}
+
+#[test]
+fn android_discovers_the_signed_apk_and_requires_a_signed_alpha_manifest() {
+    run_async(async {
+        const REPO: &str = "NeuralNomadsAI/CodeNomad";
+        const CURRENT: &str = "1.1.0-alpha.1";
+        const VERSION: &str = "1.2.0-alpha.1";
+        const MANIFEST: &str =
+            "/repos/NeuralNomadsAI/CodeNomad/releases/download/v1.2.0-alpha.1/latest-rune.json";
+        let tag = format!("v{VERSION}");
+        let apk = super::manifest::android_apk_name(VERSION);
+        let url = format!("https://github.com/{REPO}/releases/download/{tag}/{apk}");
+        let release = |tag: &str, day: &str, assets: &[&str]| {
+            serde_json::json!({
+                "tag_name": tag,
+                "draft": false,
+                "prerelease": true,
+                "published_at": format!("2026-11-{day}T00:00:00Z"),
+                "assets": assets.iter().map(|name| serde_json::json!({"name": name})).collect::<Vec<_>>(),
+            })
+        };
+        let debug_releases = serde_json::Value::Array(vec![
+            release(
+                "v1.3.0-alpha.1",
+                "23",
+                &[
+                    RUNE_MANIFEST_FILENAME,
+                    "latest-rune.json.sig",
+                    "CodeNomad-Rune-android-arm64-1.3.0-alpha.1-debug.apk"
+                ]
+            );
+            100
+        ]);
+        let releases = serde_json::json!([
+            release(
+                &tag,
+                "22",
+                &[RUNE_MANIFEST_FILENAME, "latest-rune.json.sig", &apk]
+            ),
+            release("v1.1.0-alpha.1", "21", &[RUNE_MANIFEST_FILENAME])
+        ]);
+        let key = MiniKeypair::generate(*b"android!");
+        let comment = format!("version:{VERSION}");
+        let payload = b"Rune ARM64 APK";
+        let manifest = serde_json::to_vec(&serde_json::json!({
+            "version": VERSION,
+            "platforms": { "android-arm64": {
+                "url": url,
+                "signature": key.sign(payload, &comment),
+                "sha256": sha256_hex_lowercase(payload),
+            }},
+        }))
+        .unwrap();
+        let detached = key.sign(&manifest, &comment);
+        for signed in [true, false] {
+            let mut routes = BTreeMap::from([
+                (
+                    format!("/repos/{REPO}/releases?per_page=100&page=1"),
+                    ("200 OK", debug_releases.to_string().into_bytes()),
+                ),
+                (
+                    format!("/repos/{REPO}/releases?per_page=100&page=2"),
+                    ("200 OK", releases.to_string().into_bytes()),
+                ),
+                (MANIFEST.into(), ("200 OK", manifest.clone())),
+            ]);
+            if signed {
+                routes.insert(
+                    format!("{MANIFEST}.sig"),
+                    ("200 OK", detached.as_bytes().to_vec()),
+                );
+            }
+            let base = start_mock_server(routes).await;
+            let found = github::fetch_release_candidate_with_policy(
+                &base,
+                REPO,
+                CURRENT,
+                UpdateFeed::Alpha,
+                true,
+                true,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(found.candidate.version, VERSION);
+            assert!(found.candidate.preview_ordering.is_some());
+            let cfg = UpdaterConfig::for_target(
+                CURRENT,
+                &found.manifest_url,
+                &key.public_key_encoded,
+                super::ANDROID_TARGET,
+            )
+            .with_release_candidate(&found.candidate)
+            .with_loopback_http_for_tests();
+            if signed {
+                let UpdateCheckOutcome::Available(info) = check_for_update(&cfg).await.unwrap()
+                else {
+                    panic!("expected an available APK");
+                };
+                assert_eq!(
+                    info.url,
+                    found.candidate.android_apk_url(REPO).unwrap().as_str()
+                );
+            } else {
+                assert!(check_for_update(&cfg).await.is_err());
+            }
+        }
     });
 }
 

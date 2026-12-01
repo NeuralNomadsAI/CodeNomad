@@ -6,8 +6,12 @@ use crate::{
 };
 use codenomad_client::{Receiver, bounded};
 use rune::Tx;
+use std::time::{Duration, Instant};
 
 type Checked = (UpdateFeed, bool, CheckResult);
+type FeedMatch = Result<bool, String>;
+const APK_REFRESH: Duration = Duration::from_secs(10 * 60);
+const APK_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub(crate) struct DesktopUpdates {
@@ -18,6 +22,8 @@ pub(crate) struct DesktopUpdates {
     feed: Option<UpdateFeed>,
     offer_feed_confirmed: bool,
     offer: Option<VerifiedOffer>,
+    apk_refresh: Option<Instant>,
+    apk_open: Option<(VerifiedOffer, Receiver<FeedMatch>)>,
     install: Option<Receiver<InstallProgress>>,
     restarting: Option<String>,
     #[cfg(test)]
@@ -32,6 +38,8 @@ impl DesktopUpdates {
             self.offer = None;
             self.offer_feed_confirmed = false;
             self.check = None;
+            self.apk_refresh = None;
+            self.apk_open = None;
         }
     }
 
@@ -71,17 +79,37 @@ impl DesktopUpdates {
     }
 
     pub(super) fn observe_feed(&mut self, saved: Option<&str>, available: bool) -> bool {
+        let feed = updater::resolve_feed(saved);
+        if cfg!(target_os = "android") && available && self.feed.is_some_and(|last| last != feed) {
+            self.feed = None;
+            self.offer = None;
+            self.offer_feed_confirmed = false;
+            self.check = None;
+            self.apk_refresh = None;
+            self.apk_open = None;
+            return true;
+        }
         let Some(offer) = &self.offer else {
             return false;
         };
-        let confirmed = available && updater::resolve_feed(saved) == offer.feed;
+        let confirmed = available && feed == offer.feed;
         std::mem::replace(&mut self.offer_feed_confirmed, confirmed) != confirmed
     }
 
+    fn apk_offer(&self, version: &str) -> Option<&VerifiedOffer> {
+        self.offer.as_ref().filter(|offer| {
+            self.offer_feed_confirmed && offer.version == version && offer.apk_url.is_some()
+        })
+    }
+
     pub(crate) fn offer(&self) -> Option<UpdateOffer> {
-        self.offer.as_ref().map(|offer| UpdateOffer {
+        let offer = self.offer.as_ref()?;
+        if cfg!(target_os = "android") {
+            self.apk_offer(&offer.version)?;
+        }
+        Some(UpdateOffer {
             version: offer.version.clone(),
-            url: offer.release_url.clone(),
+            url: offer.download_url().to_owned(),
         })
     }
 }
@@ -129,6 +157,80 @@ pub(crate) fn trigger_check(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn check_announced(s: &mut State, url: String, tx: &mut Tx) {
     request_check(s, Some(url), tx);
+}
+
+pub(crate) fn open_apk(s: &mut State, version: &str, tx: &mut Tx) {
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot open an external application",
+    ) || s.desktop_updates.apk_open.is_some()
+    {
+        return;
+    }
+    let backend = update_backend(s);
+    if s.desktop_updates.source.as_deref() != backend.as_ref().map(|b| b.client_id.as_str()) {
+        trigger_check(s, tx);
+        return;
+    }
+    let Some(offer) = s.desktop_updates.apk_offer(version).cloned() else {
+        trigger_check(s, tx);
+        return;
+    };
+    let Some(backend) = backend else {
+        launch_apk(s, offer.download_url(), tx);
+        return;
+    };
+    let (out, reply) = bounded(1);
+    let wake = s.wake.clone();
+    let feed = offer.feed;
+    s.desktop_updates.apk_open = Some((offer, reply));
+    crate::platform::spawn(async move {
+        if out
+            .try_send(updater::offer_feed_matches(feed, Some(&backend)).await)
+            .is_ok()
+        {
+            wake();
+        }
+    });
+}
+
+fn launch_apk(s: &mut State, url: &str, tx: &mut Tx) {
+    let failed =
+        |s: &mut State| desktop_notice(s, DesktopNotice::Failed(updater::release_fallback_url()));
+    if tx
+        .open_url_then(url, move |s: &mut State, result, tx| {
+            if result.is_err() {
+                failed(s);
+                tx.instant();
+            }
+        })
+        .is_err()
+    {
+        failed(s);
+    }
+}
+
+fn poll_apk_open(s: &mut State, tx: &mut Tx) -> bool {
+    let Some((offer, reply)) = s.desktop_updates.apk_open.as_ref() else {
+        return false;
+    };
+    let reported = match reply.try_recv() {
+        Ok(reported) => reported,
+        Err(_) if reply.is_closed() => Err("feed check closed".into()),
+        Err(_) => return false,
+    };
+    let offer = offer.clone();
+    s.desktop_updates.apk_open = None;
+    match reported {
+        Ok(true) if s.desktop_updates.apk_offer(&offer.version) == Some(&offer) => {
+            launch_apk(s, offer.download_url(), tx);
+        }
+        Ok(_) => {
+            s.desktop_updates.offer_feed_confirmed = false;
+            trigger_check(s, tx);
+        }
+        Err(_) => desktop_notice(s, DesktopNotice::Failed(updater::release_fallback_url())),
+    }
+    true
 }
 
 fn request_check(s: &mut State, announced_url: Option<String>, tx: &mut Tx) {
@@ -180,8 +282,28 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .set_source(source.as_ref().map(|b| b.client_id.as_str()));
     let mut notice = None;
     let mut fallback = None;
+    let previous_apk = if cfg!(target_os = "android") {
+        s.desktop_updates
+            .offer
+            .as_ref()
+            .and_then(|offer| s.desktop_updates.apk_offer(&offer.version).cloned())
+    } else {
+        None
+    };
     let result = s.desktop_updates.finish();
     let changed = result.is_some();
+    if cfg!(target_os = "android")
+        && let Some((_, confirmed, result)) = &result
+    {
+        let delay =
+            if *confirmed && matches!(result, CheckResult::Available(_) | CheckResult::UpToDate) {
+                APK_REFRESH
+            } else {
+                APK_RETRY
+            };
+        s.desktop_updates.apk_refresh = Some(Instant::now() + delay);
+        tx.wake_after(delay);
+    }
     if let Some((_, _, result)) = &result
         && std::mem::take(&mut s.desktop_updates.manual)
     {
@@ -204,6 +326,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         {
             fallback = announced;
         }
+    }
+    if cfg!(target_os = "android")
+        && notice.is_none()
+        && let Some((_, true, CheckResult::Available(offer))) = &result
+        && previous_apk.as_ref() != Some(offer)
+    {
+        notice = Some(DesktopNotice::Available {
+            offer,
+            keep_visible: false,
+        });
     }
     let updates = &mut s.desktop_updates;
     let mut recheck = false;
@@ -255,6 +387,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if updates.check.is_none() && updates.manual {
         begin_check(s);
     }
+    #[cfg(all(target_os = "android", not(test)))]
+    if updates.check.is_none()
+        && updates.apk_refresh.is_none_or(|due| Instant::now() >= due)
+        && !rune_theme_codenomad::shell::is_headless()
+    {
+        begin_check(s);
+    }
+    let opened = poll_apk_open(s, tx);
+    let cleared = cfg!(target_os = "android")
+        && !s
+            .desktop_updates
+            .offer
+            .as_ref()
+            .is_some_and(|offer| s.desktop_updates.apk_offer(&offer.version).is_some())
+        && s.notifications.clear_apk_notice();
     if let Some(notice) = notice {
         desktop_notice(s, notice);
         if let Some(url) = fallback {
@@ -262,7 +409,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    changed
+    changed || opened || cleared
 }
 
 #[cfg(all(test, target_os = "windows"))]
@@ -291,6 +438,33 @@ mod tests {
                 }
             })),
         );
+    }
+
+    #[test]
+    fn a_download_checks_the_saved_feed_before_opening_a_retained_apk() {
+        let mut rt = rune::Runtime::new(
+            crate::init(),
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let mut offer = updater::fixture_offer("2.0.0-alpha.1", UpdateFeed::Alpha);
+        offer.installable = None;
+        offer.apk_url = Some(format!("{}/app.apk", offer.release_url));
+        let (send, reply) = bounded(1);
+        send.try_send(Ok(false)).unwrap();
+        let (_check, fixture) = bounded(1);
+        rt.update(|s, tx| {
+            s.desktop_updates.offer = Some(offer.clone());
+            s.desktop_updates.offer_feed_confirmed = true;
+            s.desktop_updates.apk_open = Some((offer.clone(), reply));
+            s.desktop_updates.fixture = Some(fixture);
+            assert!(poll_apk_open(s, tx));
+            assert!(s.desktop_updates.apk_offer(&offer.version).is_none());
+            assert!(s.desktop_updates.check.is_some());
+        });
+        assert!(rt.take_url_requests().is_empty());
     }
 
     #[test]

@@ -8,8 +8,8 @@ use url::Url;
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
     manifest::{
-        RUNE_STABLE_TAG_PREFIX, latest_rune_release, parse_repository, select_release_candidate,
-        validate_update_url,
+        RUNE_STABLE_TAG_PREFIX, android_apk_name, latest_rune_release, parse_repository,
+        select_release_candidate, validate_update_url,
     },
     stage::build_http_client,
 };
@@ -40,8 +40,33 @@ pub async fn fetch_release_candidate(
     current_version: &str,
     feed: UpdateFeed,
 ) -> Result<Option<DiscoveredRelease>, UpdateError> {
-    fetch_release_candidate_with_policy(api_base_url, repository, current_version, feed, false)
-        .await
+    fetch_release_candidate_with_policy(
+        api_base_url,
+        repository,
+        current_version,
+        feed,
+        false,
+        false,
+    )
+    .await
+}
+
+/// Discovers only Rune releases that publish an Android upgrade APK.
+pub async fn fetch_android_release_candidate(
+    api_base_url: &str,
+    repository: &str,
+    current_version: &str,
+    feed: UpdateFeed,
+) -> Result<Option<DiscoveredRelease>, UpdateError> {
+    fetch_release_candidate_with_policy(
+        api_base_url,
+        repository,
+        current_version,
+        feed,
+        false,
+        true,
+    )
+    .await
 }
 
 pub(crate) async fn fetch_release_candidate_with_policy(
@@ -50,6 +75,7 @@ pub(crate) async fn fetch_release_candidate_with_policy(
     current_version: &str,
     feed: UpdateFeed,
     allow_loopback_http: bool,
+    android_only: bool,
 ) -> Result<Option<DiscoveredRelease>, UpdateError> {
     let (owner, repo) = parse_repository(repository)?;
     let api_base = validate_update_url(api_base_url, allow_loopback_http)?;
@@ -65,11 +91,15 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             let mut page = 1;
             loop {
                 let query = format!("per_page=100&page={page}");
-                let releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
+                let mut releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
+                let last_page = releases.len() < 100;
+                if android_only {
+                    releases.retain(has_android_apk);
+                }
                 if let Some(stable) = latest_rune_release(&releases, feed) {
                     candidates.push(stable.clone());
                 }
-                if releases.len() < 100 {
+                if last_page {
                     break;
                 }
                 page += 1;
@@ -77,17 +107,42 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             (candidates, None)
         }
         UpdateFeed::Preview | UpdateFeed::Alpha => {
-            let list = fetch_releases(&client, &api_base, owner, repo, "per_page=30").await?;
-            let listed_installed = list
-                .iter()
-                .find(|release| {
-                    release.is_installed(current_version)
-                        && release
-                            .asset_names
-                            .iter()
-                            .any(|name| name == RUNE_MANIFEST_FILENAME)
-                })
-                .cloned();
+            let mut list = Vec::new();
+            let mut listed_installed = None;
+            let mut page = 1;
+            loop {
+                let query = if android_only {
+                    format!("per_page=100&page={page}")
+                } else {
+                    "per_page=30".into()
+                };
+                let mut releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
+                if listed_installed.is_none() {
+                    listed_installed = releases
+                        .iter()
+                        .find(|release| {
+                            release.is_installed(current_version)
+                                && release
+                                    .asset_names
+                                    .iter()
+                                    .any(|name| name == RUNE_MANIFEST_FILENAME)
+                        })
+                        .cloned();
+                }
+                if !android_only {
+                    list = releases;
+                    break;
+                }
+                let last_page = releases.len() < 100;
+                releases.retain(has_android_apk);
+                if let Some(release) = latest_rune_release(&releases, feed) {
+                    list.push(release.clone());
+                }
+                if last_page {
+                    break;
+                }
+                page += 1;
+            }
             let installed = if listed_installed.is_some() {
                 listed_installed
             } else if select_release_candidate(&list, None, current_version, feed).is_some() {
@@ -164,6 +219,17 @@ pub(crate) async fn fetch_release_candidate_with_policy(
         manifest_url,
         release_url,
     }))
+}
+
+fn has_android_apk(release: &GithubRelease) -> bool {
+    release.version().is_some_and(|version| {
+        let name = android_apk_name(version);
+        release.asset_names.contains(&name)
+            && release
+                .asset_names
+                .iter()
+                .any(|name| name == "latest-rune.json.sig")
+    })
 }
 
 async fn fetch_releases(

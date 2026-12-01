@@ -5,15 +5,15 @@ use codenomad_client::{Receiver, Wake};
 #[cfg(all(target_os = "macos", not(test)))]
 #[allow(unsafe_code)]
 mod macos;
-#[cfg(any(test, unix))]
+#[cfg(any(test, all(unix, not(target_os = "android"))))]
 mod pcm;
-#[cfg(all(unix, not(target_os = "macos"), not(test)))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android")), not(test)))]
 #[allow(unsafe_code)]
 pub(crate) mod unix;
 
 #[cfg(all(target_os = "macos", not(test)))]
 use macos::{available as platform_microphone_available, start as platform_start_capture};
-#[cfg(all(unix, not(target_os = "macos"), not(test)))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android")), not(test)))]
 use unix::{available as platform_microphone_available, start as platform_start_capture};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,6 +260,16 @@ fn platform_start_capture(
             state.store(if finish { FINISH } else { CANCEL }, Ordering::Release);
         })),
     })
+}
+
+#[cfg(all(target_os = "android", not(test)))]
+fn platform_microphone_available() -> bool {
+    false
+}
+
+#[cfg(all(target_os = "android", not(test)))]
+fn platform_start_capture(_: u32, _: usize, _: Wake) -> Result<CaptureHandle, CaptureError> {
+    Err(CaptureError::Unavailable)
 }
 
 #[cfg(target_arch = "wasm32")]

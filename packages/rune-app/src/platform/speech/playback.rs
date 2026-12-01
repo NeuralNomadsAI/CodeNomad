@@ -156,7 +156,7 @@ fn platform_play_audio(
     })
 }
 
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(all(unix, not(target_os = "android")))]
 fn unix_player_command(
     mime_type: &str,
 ) -> Option<(&'static str, &'static [&'static str], &'static str)> {
@@ -208,7 +208,7 @@ fn unix_player_command(
     }
 }
 
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(all(unix, not(target_os = "android")))]
 fn platform_playback_available() -> bool {
     use std::{
         sync::{Mutex, OnceLock},
@@ -230,7 +230,7 @@ fn platform_playback_available() -> bool {
     available
 }
 
-#[cfg(all(unix, not(target_arch = "wasm32")))]
+#[cfg(all(unix, not(target_os = "android")))]
 fn platform_play_audio(
     bytes: Vec<u8>,
     mime_type: String,
@@ -351,6 +351,16 @@ fn platform_play_audio(
             cancelled.store(true, Ordering::Release);
         })),
     })
+}
+
+#[cfg(all(target_os = "android", not(test)))]
+fn platform_playback_available() -> bool {
+    false
+}
+
+#[cfg(target_os = "android")]
+fn platform_play_audio(_: Vec<u8>, _: String, _: Wake) -> Result<PlaybackHandle, ()> {
+    Err(())
 }
 
 #[cfg(target_arch = "wasm32")]

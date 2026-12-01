@@ -112,6 +112,7 @@ fn each_feed_keeps_only_its_own_last_successful_result() {
             CheckResult::Available(VerifiedOffer {
                 version: version.into(),
                 release_url: url.into(),
+                apk_url: None,
                 feed,
                 installable: None,
             }),
