@@ -509,7 +509,7 @@ pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool,
         }
     }
     for w in ui.closed.iter().rev() {
-        if matches_scope(w) {
+        if matches_scope(w) && !w.view.hidden_from_recents {
             rows.push((w.folder.clone(), w.project_name.clone(), w.temporary, None));
         }
     }
@@ -529,13 +529,26 @@ pub fn remove_closed_recent(s: &mut State, folder: &str) -> bool {
     let Some(ui) = &mut s.workspace else {
         return false;
     };
-    let before = ui.closed.len();
-    ui.closed.retain(|w| {
-        !(super::same_folder(&w.folder, folder)
-            && w.backend_id == backend_id
-            && (backend_id.is_none() || w.server_id == server_id))
-    });
-    let changed = ui.closed.len() != before;
+    normalize_closed_parallel_vecs(ui);
+    let mut changed = false;
+    for index in (0..ui.closed.len()).rev() {
+        let w = &mut ui.closed[index];
+        if !super::same_folder(&w.folder, folder)
+            || w.backend_id != backend_id
+            || (backend_id.is_some() && w.server_id != server_id)
+        {
+            continue;
+        }
+        if !w.view.has_pending_inputs() {
+            ui.closed.remove(index);
+            ui.closed_restored.remove(index);
+            ui.closed_derived_from.remove(index);
+            ui.closed_unconfirmed_attempts.remove(index);
+            changed = true;
+        } else {
+            changed |= !std::mem::replace(&mut w.view.hidden_from_recents, true);
+        }
+    }
     if changed {
         ui.changed();
     }
@@ -777,7 +790,7 @@ fn detach_entry(
     capture(s);
 }
 
-fn normalize_closed_parallel_vecs(ui: &mut Ui) {
+pub(super) fn normalize_closed_parallel_vecs(ui: &mut Ui) {
     while ui.closed_restored.len() < ui.closed.len() {
         let idx = ui.closed_restored.len();
         let w = &ui.closed[idx];
@@ -991,16 +1004,27 @@ pub(super) fn archive_or_purge_closed_workspace(
             .into_iter()
             .filter(|(id, _)| !removed.pending_drafts.contains(id))
             .collect();
+        saved.view.archived_for_prompt_receipts |= saved.view.has_pending_inputs();
         ui.closed.push(saved);
         ui.closed_restored.push(restored_keys);
         ui.closed_derived_from.push(derived_from);
         ui.closed_unconfirmed_attempts
             .push(closed_unconfirmed_attempts);
-        let evicted = if ui.closed.len() > 16 {
-            let old = ui.closed.remove(0);
-            ui.closed_restored.remove(0);
-            ui.closed_derived_from.remove(0);
-            ui.closed_unconfirmed_attempts.remove(0);
+        let evicted = if ui
+            .closed
+            .iter()
+            .filter(|saved| !saved.view.has_pending_inputs())
+            .count()
+            > super::super::MAX_RECENT_ARCHIVES
+            && let Some(index) = ui
+                .closed
+                .iter()
+                .position(|saved| !saved.view.has_pending_inputs())
+        {
+            let old = ui.closed.remove(index);
+            ui.closed_restored.remove(index);
+            ui.closed_derived_from.remove(index);
+            ui.closed_unconfirmed_attempts.remove(index);
             let old_scope = super::ProjectScope::from_workspace(&old);
             let old_keys: std::collections::BTreeSet<String> = old
                 .drafts

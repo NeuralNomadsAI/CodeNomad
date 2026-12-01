@@ -283,9 +283,9 @@ async fn place_cascades_same_location_family_in_one_move() {
         "cascade-single-move",
         |main, _feature, _other| {
             vec![
-                session_row("ses_root", None, main),
-                session_row("ses_child", Some("ses_root"), main),
-                session_row("ses_grand", Some("ses_child"), main),
+                session_row("ses_cascade_root", None, main),
+                session_row("ses_cascade_child", Some("ses_cascade_root"), main),
+                session_row("ses_cascade_grand", Some("ses_cascade_child"), main),
             ]
         },
         None,
@@ -304,21 +304,21 @@ async fn place_cascades_same_location_family_in_one_move() {
     let principal = crate::auth::Principal(tokio_util::sync::CancellationToken::new());
     let Json(result) = place(
         State(app.clone()),
-        Route((ws_id.to_string(), "ses_child".into())),
+        Route((ws_id.to_string(), "ses_cascade_child".into())),
         Extension(principal),
         Json(Move { worktree_slug: feature_slug.clone() }),
     )
     .await
     .unwrap();
 
-    assert_eq!(result["rootSessionId"], "ses_root");
-    assert_eq!(result["sessionIds"], json!(["ses_root", "ses_child", "ses_grand"]));
+    assert_eq!(result["rootSessionId"], "ses_cascade_root");
+    assert_eq!(result["sessionIds"], json!(["ses_cascade_root", "ses_cascade_child", "ses_cascade_grand"]));
     assert_eq!(result["worktreeSlug"], feature_slug);
-    assert_eq!(*harness.move_calls.lock().unwrap(), vec!["ses_root"]);
+    assert_eq!(*harness.move_calls.lock().unwrap(), vec!["ses_cascade_root"]);
     let feature = harness.feature.to_string_lossy().into_owned();
-    assert_eq!(harness.dir_of("ses_root"), feature);
-    assert_eq!(harness.dir_of("ses_child"), feature);
-    assert_eq!(harness.dir_of("ses_grand"), feature);
+    assert_eq!(harness.dir_of("ses_cascade_root"), feature);
+    assert_eq!(harness.dir_of("ses_cascade_child"), feature);
+    assert_eq!(harness.dir_of("ses_cascade_grand"), feature);
 
     http.abort();
     let _ = std::fs::remove_dir_all(&dir);

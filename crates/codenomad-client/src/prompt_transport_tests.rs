@@ -43,6 +43,65 @@ async fn read_request_headers(
 }
 
 #[test]
+fn ba106_native_prompt_connection_refused_before_upload_is_rejected() {
+    run(async {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        drop(socket);
+        let backend = backend_with_client(Http::new().unwrap(), addr);
+        let id = "msg_00000000000000000000000000000107";
+        let error = backend
+            .send_encoded_prompt(
+                Some(id),
+                format!(r#"{{"id":"{id}","text":"hello"}}"#).into_bytes(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<PromptError>(),
+            Some(&PromptError::Rejected)
+        );
+    });
+}
+
+#[test]
+fn ba106_native_prompt_connection_closes_after_upload_is_unconfirmed() {
+    run(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend = backend_with_client(Http::new().unwrap(), listener.local_addr().unwrap());
+            let id = "msg_00000000000000000000000000000108";
+            let body = format!(r#"{{"id":"{id}","text":"hello"}}"#).into_bytes();
+            let length = body.len();
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut request = BufReader::new(socket);
+                let (line, _) = read_request_headers(&mut request).await;
+                assert!(line.starts_with("POST "));
+                let mut received = vec![0; length];
+                request.read_exact(&mut received).await.unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&received).unwrap()["id"],
+                    id
+                );
+                drop(request);
+            });
+            let error = backend
+                .send_encoded_prompt(Some(id), body)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<PromptError>(),
+                Some(&PromptError::Unconfirmed)
+            );
+            server.await.unwrap();
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
 fn slow_prompt_upload_outlives_idle_timeout_while_progress_continues() {
     run(async {
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -123,7 +182,7 @@ fn slow_prompt_upload_outlives_idle_timeout_while_progress_continues() {
                     .await
                     .expect("progressive upload longer than idle_timeout must succeed");
             assert!(response.status().is_success());
-            let ack = crate::prompt_receipt::read_with_idle_timeout(response, Some(idle_timeout))
+            let ack = crate::prompt_receipt::read_with_idle_timeout(response, idle_timeout)
                 .await
                 .unwrap();
             assert_eq!(ack["id"].as_str(), Some(id));

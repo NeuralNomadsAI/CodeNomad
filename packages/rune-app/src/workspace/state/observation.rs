@@ -34,6 +34,10 @@ pub(super) fn poll_cached(
             cache.apply(s);
             let awaiting_prompt = s.composer.pending();
             let prev_unconfirmed = s.composer.unconfirmed_id().map(str::to_owned);
+            let prev_command = s
+                .composer
+                .settled_command()
+                .map(|(id, accepted)| (id.to_owned(), accepted));
             let (hidden_changed, session_deleted) =
                 crate::chat::events::poll_hidden_chat(s, 8, other_healthy_stream);
             changed |= hidden_changed;
@@ -87,7 +91,13 @@ pub(super) fn poll_cached(
                     next_unconfirmed,
                 ));
             }
-            if awaiting_prompt && !s.composer.pending() || unconfirmed_cleared {
+            if awaiting_prompt && !s.composer.pending()
+                || unconfirmed_cleared
+                || prev_command
+                    .as_ref()
+                    .map(|(id, accepted)| (id.as_str(), *accepted))
+                    != s.composer.settled_command()
+            {
                 capture_here(item, s);
             }
             if let Some(now) = now {

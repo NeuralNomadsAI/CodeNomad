@@ -234,8 +234,7 @@ fn send_click_shares_a_frame_with_connection_loss() {
 }
 
 #[test]
-fn stream_disconnected_keeps_device_attachments_tracks_observed_running_and_settles_auth_without_post()
- {
+fn stream_disconnected_keeps_device_attachments_and_holds_prompt_without_auth_receipt() {
     let mut rt = runtime();
     let (commands_out, commands) = bounded(2);
     let (out, incoming) = bounded(16);
@@ -289,21 +288,25 @@ fn stream_disconnected_keeps_device_attachments_tracks_observed_running_and_sett
     ));
 
     // Queue a prompt during StreamDisconnected, then expire authentication before any receipt arrives.
-    rt.state.draft = rune::edit::TextEdit::new("Never posted");
+    rt.state.draft = rune::edit::TextEdit::new("No receipt");
     rt.update(|s, tx| crate::composer::send(s, tx, false));
     assert!(rt.state.composer.pending());
-    assert!(commands.try_recv().is_ok());
+    let Command::Prompt(prompt) = commands.try_recv().unwrap() else {
+        panic!("expected prompt");
+    };
 
     let backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
     out.try_send(Event::authentication_required(backend))
         .unwrap();
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.composer.pending());
-    assert!(
-        rt.state.composer.unconfirmed_id().is_none(),
-        "an unsubmitted prompt on auth expiry must be rejected, not held as unconfirmed"
+    assert_eq!(
+        rt.state.composer.unconfirmed_id(),
+        prompt.id.as_deref(),
+        "stream authentication expiry does not settle the prompt"
     );
-    assert_eq!(rt.state.draft.text, "Never posted");
+    assert!(!rt.state.composer.send_error);
+    assert_eq!(rt.state.draft.text, "No receipt");
 }
 
 #[test]

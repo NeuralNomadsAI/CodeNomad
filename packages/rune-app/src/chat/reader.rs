@@ -271,6 +271,31 @@ impl Reader {
         std::mem::take(&mut self.settled_confirmations)
     }
 
+    pub(crate) fn retire_for_prompt_receipt(&mut self) {
+        self.request.publish(None);
+        self.sync_undo = None;
+        self.prefetched = None;
+    }
+
+    pub(crate) fn take_departed_prompt_evidence(&mut self, id: &str, role: &str) -> bool {
+        let matches = |event: &Event| super::events::confirms_prompt(event, id, role);
+        let mut confirmed = self
+            .deferred_sync
+            .take()
+            .is_some_and(|sync| matches(&sync.event));
+        if role == "user" {
+            confirmed |= self
+                .settled_inbox
+                .iter()
+                .chain(&self.settled_confirmations)
+                .any(|seen| seen == id);
+        }
+        while let Ok((_, _, event)) = self.events.try_recv() {
+            confirmed |= matches(&event);
+        }
+        confirmed
+    }
+
     pub(crate) fn stop_content(&mut self) {
         self.prefetched = None;
         self.hidden = true;

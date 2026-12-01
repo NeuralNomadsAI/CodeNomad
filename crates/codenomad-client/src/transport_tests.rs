@@ -603,28 +603,11 @@ data: {\"type\":\"instance.event\",\"instanceId\":\"project-1\",\"event\":{\"typ
 }
 
 #[test]
-fn prompt_connection_refused_and_oversized_body_are_rejected_not_unconfirmed() {
+fn oversized_prompt_is_refused_before_dispatch() {
     run(async {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
-        let mut backend = Backend::connect(&format!("http://{addr}"), "")
-            .await
-            .unwrap();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
         backend.workspace = "workspace".into();
         backend.session = "session".into();
-        let err = backend
-            .prompt(&crate::prompt::Prompt {
-                id: Some("msg_00000000000000000000000000000002".into()),
-                text: "never connected".into(),
-                ..Default::default()
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(
-            err.downcast_ref::<crate::prompt::PromptError>(),
-            Some(&crate::prompt::PromptError::Rejected)
-        );
         let oversized = backend
             .prompt(&crate::prompt::Prompt {
                 id: Some("msg_00000000000000000000000000000003".into()),
@@ -2101,6 +2084,12 @@ fn unmarked_native_4xx_501_503_are_unconfirmed_while_marked_pre_dispatch_are_rej
                     false,
                     r#"{"error":"Conversation permissions unavailable"}"#,
                     PromptError::Unconfirmed,
+                ),
+                (
+                    "502 Bad Gateway",
+                    true,
+                    r#"{"error":"Workspace instance proxy failed"}"#,
+                    PromptError::Rejected,
                 ),
             ];
             let server_cases: Vec<_> = cases.iter().map(|(s, m, b, _)| (*s, *m, *b)).collect();

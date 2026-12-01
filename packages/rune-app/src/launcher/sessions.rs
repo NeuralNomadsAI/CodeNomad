@@ -956,7 +956,6 @@ pub fn close_session(s: &mut State, tx: &mut Tx) -> bool {
         let Some(id) = active else {
             return false;
         };
-        crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
         crate::workspace::unselect_session(s, &id);
     } else if !s.draft.text.is_empty()
         || !s.composer.draft.attachments.is_empty()
@@ -1109,9 +1108,6 @@ fn bind_at(
         let avail = crate::shell::context_avail_tokens(s).or(s.cached_context_avail);
         s.session_snapshots
             .save(&out_base, &out_ws, &out_ses, &rows, s.can_older, avail);
-    }
-    if !same_session {
-        crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
     }
     let should_adopt = adopt_recovered
         || s.screen
@@ -1476,7 +1472,10 @@ mod ba53_tests {
         rt.state.incoming = Some(old_ev_rx);
         rt.state.draft = TextEdit::new("in-flight prompt");
         rt.update(|s, tx| crate::composer::send(s, tx, false));
-        assert!(cmd_rx.try_recv().is_ok());
+        let crate::transport::Command::Prompt(first) = cmd_rx.try_recv().unwrap() else {
+            panic!("expected prompt")
+        };
+        let first = first.id.unwrap();
         assert!(rt.state.composer.blocks_navigation());
         assert!(can_change_session(&rt.state));
 
@@ -1497,17 +1496,15 @@ mod ba53_tests {
         assert!(!rt.state.composer.blocks_navigation());
         assert!(rt.state.agent.is_none());
 
-        // Stale async event pushed onto the departed session's channel must fail/be ignored
-        // and never corrupt Session B.
-        assert!(
-            old_ev_tx
-                .try_send(crate::transport::Event::PromptAcknowledged {
-                    attempted: "stale-msg".into(),
-                    outcome: crate::transport::PromptOutcome::Rejected,
-                })
-                .is_err(),
-            "departed session event channel must be closed on switch"
-        );
+        old_ev_tx
+            .try_send(crate::transport::Event::PromptAcknowledged {
+                attempted: "unrelated".into(),
+                outcome: crate::transport::PromptOutcome::Rejected,
+            })
+            .unwrap();
+        rt.update(|s, tx| {
+            crate::workspace::poll(s, 0.0, tx);
+        });
         assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
         assert!(!rt.state.composer.send_error);
 
@@ -1520,5 +1517,38 @@ mod ba53_tests {
             rt.state.composer.unconfirmed_id().is_some(),
             "departed in-flight send must retain its unconfirmed anti-replay lock on return"
         );
+
+        old_ev_tx
+            .try_send(crate::transport::Event::PromptAcknowledged {
+                attempted: first,
+                outcome: crate::transport::PromptOutcome::Rejected,
+            })
+            .unwrap();
+        rt.update(|s, tx| {
+            crate::workspace::poll(s, 0.0, tx);
+        });
+        assert!(rt.state.composer.unconfirmed_id().is_none());
+        assert_eq!(rt.state.draft.text, "in-flight prompt");
+        let (cmd_tx, cmd_rx) = bounded(1);
+        let (ev_tx, ev_rx) = bounded(1);
+        rt.state.phase = Phase::Ready;
+        rt.state.commands = Some(cmd_tx);
+        rt.state.incoming = Some(ev_rx);
+        rt.state.draft = TextEdit::new("refused before rebind");
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        let crate::transport::Command::Prompt(prompt) = cmd_rx.try_recv().unwrap() else {
+            panic!("expected prompt")
+        };
+        ev_tx
+            .try_send(crate::transport::Event::PromptAcknowledged {
+                attempted: prompt.id.unwrap(),
+                outcome: crate::transport::PromptOutcome::Rejected,
+            })
+            .unwrap();
+        rt.update(|s, tx| bind(s, b_b.clone(), "Session B".into(), None, "root", tx));
+        assert!(!rt.state.composer.send_error);
+        rt.update(|s, tx| bind(s, b_a, "Session A".into(), None, "root", tx));
+        assert_eq!(rt.state.draft.text, "refused before rebind");
+        assert!(rt.state.composer.unconfirmed_id().is_none());
     }
 }

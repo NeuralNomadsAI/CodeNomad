@@ -82,8 +82,23 @@ impl Cache {
     }
 
     pub(super) fn clear_unconfirmed_matching(&mut self, attempt_id: &str) -> bool {
+        self.composer.mark_prompt_received(attempt_id);
         self.composer
             .confirm_unconfirmed_matching(&mut self.draft, attempt_id)
+    }
+
+    pub(super) fn clear_confirmed_command_draft(&mut self, attempt_id: &str) -> bool {
+        self.composer.mark_shell_received(attempt_id);
+        self.composer
+            .clear_confirmed_command_draft(&mut self.draft, attempt_id)
+    }
+
+    pub(super) fn reject_restored_command(&mut self, id: &str) {
+        self.composer.reject_restored_command(&self.draft, id);
+    }
+
+    pub(super) fn reject_unconfirmed(&mut self, attempt_id: &str) {
+        self.composer.reject_unconfirmed(attempt_id);
     }
 
     pub(super) fn add_unique_inline_usage(

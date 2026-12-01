@@ -165,6 +165,13 @@ fn canonical_round_trip_keeps_occurrences_and_text_separate() {
         selected_mission: None,
         ..ViewState::default()
     };
+    first.view.pending_prompts.insert(
+        "ses_same".into(),
+        SavedPrompt {
+            id: "msg_accepted".into(),
+            draft_fingerprint: Some("0123456789abcdef".into()),
+        },
+    );
     first.drafts.insert("ses_same".into(), "first\n🦀".into());
     let mut second = first.clone();
     second.occurrence = 1;
@@ -226,6 +233,11 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
             selected_mission: None,
             mission_task_seen: Default::default(),
             seen_interruptions: BTreeMap::new(),
+            pending_prompts: BTreeMap::new(),
+            pending_commands: BTreeMap::new(),
+            shell_drafts: BTreeSet::new(),
+            archived_for_prompt_receipts: false,
+            hidden_from_recents: false,
         }
     );
 

@@ -18,6 +18,7 @@ mod notification;
 mod observation;
 mod panel_state;
 mod polling;
+pub(super) use polling::settle_prompt_receipts_for_finish;
 mod strip;
 mod temporary;
 pub(crate) use temporary::{
@@ -36,7 +37,9 @@ pub(crate) use blank_cleanup::{
 pub(crate) use drafts::{
     MAX_WINDOW_DEVICE_FILES, adopt_recovered_draft, attachment_draft_admissible, bound,
     bound_with_adopt, capture, check_restored_draft_sessions, confirm_unconfirmed, draft_changed,
-    has_unconfirmed, note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
+    finish_saved_command, has_unconfirmed, matches_saved_command,
+    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
+    pending_prompt_ids, prompt_receipts_full, reconcile_saved_shells,
     recover_missing_session_draft, resume_restored_draft_checks, session_deleted_hook,
     sync_no_session_draft, unconfirmed_drafts_full, window_inline_usage_without_history,
 };
@@ -262,6 +265,7 @@ pub struct Ui {
     // erasing independent closed drafts that happen to have identical text.
     closed_unconfirmed_attempts: Vec<std::collections::BTreeMap<String, String>>,
     closed_pending_deleted: Vec<(ProjectScope, String)>,
+    outgoing_prompts: Vec<drafts::OutgoingPrompt>,
     deleted_sessions: (
         codenomad_client::Sender<(ProjectScope, String)>,
         codenomad_client::Receiver<(ProjectScope, String)>,
@@ -525,6 +529,7 @@ impl Ui {
             closed_derived_from: Vec::new(),
             closed_unconfirmed_attempts: Vec::new(),
             closed_pending_deleted: Vec::new(),
+            outgoing_prompts: Vec::new(),
             deleted_sessions: codenomad_client::bounded(256),
             restored_draft_presence_epoch: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
                 0,
@@ -654,6 +659,9 @@ impl Ui {
                     }
                 } else {
                     for (idx, bundle) in pending_tabs.into_iter().zip(bundles) {
+                        if self.closed[bundle.closed_idx].persist_closed_drafts() {
+                            continue;
+                        }
                         let Tab::Workspace(snap_w) = &mut tabs[idx] else {
                             continue;
                         };
@@ -683,6 +691,56 @@ impl Ui {
                     }
                 }
                 resynced_projected.push((scope.clone(), id.clone(), placed));
+            }
+        }
+        // The live projection is useful before binding, but the archive already
+        // carries the draft and receipt on disk. Save only that owning copy.
+        let archived_projection_keys: std::collections::BTreeSet<_> = self
+            .closed
+            .iter()
+            .filter(|archive| archive.persist_closed_drafts())
+            .flat_map(|archive| {
+                archive
+                    .drafts
+                    .keys()
+                    .chain(archive.attachment_drafts.iter())
+                    .chain(archive.attachment_parts.keys())
+            })
+            .collect();
+        for id in archived_projection_keys {
+            for (index, entry) in refs.iter().enumerate() {
+                let Tab::Workspace(w) = &entry.saved else {
+                    continue;
+                };
+                if !entry.pending_drafts.contains(id) {
+                    continue;
+                }
+                let scope = ProjectScope::from_workspace(w);
+                if resynced_projected
+                    .iter()
+                    .any(|(s, key, _)| scope.same_scope(s) && key == id)
+                {
+                    continue;
+                }
+                // This mirrors the live projection's source selection by slot, not by text.
+                let slot = refs[..index]
+                    .iter()
+                    .filter(|entry| {
+                        entry.pending_drafts.contains(id)
+                            && matches!(&entry.saved, Tab::Workspace(saved) if scope.matches(saved))
+                    })
+                    .count();
+                let authorities = drafts::collect_open_clear_authorities(self, &scope, id);
+                let (bundles, _) =
+                    drafts::collect_closed_bundles_for_recovery(self, &scope, id, &authorities);
+                if let Some(bundle) = bundles.get(slot)
+                    && self.closed[bundle.closed_idx].persist_closed_drafts()
+                    && let Tab::Workspace(saved) = &mut tabs[index]
+                {
+                    saved.drafts.remove(id);
+                    saved.attachment_drafts.remove(id);
+                    saved.attachment_parts.remove(id);
+                }
             }
         }
         let restored_of = |idx: usize| -> &std::collections::BTreeMap<String, drafts::DraftCopy> {
@@ -1620,6 +1678,16 @@ impl Ui {
                 }
             }
         }
+        snap.tabs.extend(
+            self.closed
+                .iter()
+                .filter(|saved| saved.persist_closed_drafts())
+                .map(|saved| {
+                    let mut saved = saved.clone();
+                    saved.view.archived_for_prompt_receipts = true;
+                    Tab::Workspace(saved)
+                }),
+        );
         snap
     }
     fn hydrate(&mut self, saved: Snapshot) {
@@ -1627,12 +1695,78 @@ impl Ui {
             self.persistence.read_error = true;
             return;
         }
-        self.entries = saved
-            .tabs
+        let (open, archived): (Vec<_>, Vec<_>) = saved.tabs.into_iter().partition(
+            |tab| !matches!(tab, Tab::Workspace(w) if w.view.archived_for_prompt_receipts),
+        );
+        self.closed = archived
+            .into_iter()
+            .filter_map(|tab| {
+                let Tab::Workspace(workspace) = tab else {
+                    return None;
+                };
+                Some(workspace)
+            })
+            .collect();
+        tabs::normalize_closed_parallel_vecs(self);
+        for index in 0..self.closed.len() {
+            // A reloaded archive is a distinct source; its text cannot prove it was
+            // copied from another occurrence.
+            self.closed_restored[index].clear();
+            let saved = self.closed[index].clone();
+            for (session, prompt) in &saved.view.pending_prompts {
+                let owns = prompt.draft_fingerprint.as_ref().is_some_and(|digest| {
+                    *digest == drafts::saved_draft_fingerprint(&saved, session)
+                });
+                let restored = if owns {
+                    self.closed_unconfirmed_attempts[index]
+                        .insert(session.clone(), prompt.id.clone());
+                    let (draft, _) = saved
+                        .attachment_parts
+                        .get(session)
+                        .map_or_else(Default::default, |parts| parts.restore());
+                    crate::composer::UnconfirmedPrompt::with_restored_draft(
+                        prompt.id.clone(),
+                        rune::edit::TextEdit::new(
+                            saved.drafts.get(session).map_or("", String::as_str),
+                        ),
+                        draft,
+                    )
+                } else {
+                    crate::composer::UnconfirmedPrompt::locked(prompt.id.clone())
+                };
+                self.remember_closed_unconfirmed(&saved, session.clone(), restored);
+            }
+        }
+        self.entries = open
             .into_iter()
             .enumerate()
             .map(|(i, tab)| entry(format!("tab-{i}"), tab))
             .collect();
+        for item in &mut self.entries {
+            let Tab::Workspace(saved) = &item.saved else {
+                continue;
+            };
+            for archive in self
+                .closed
+                .iter()
+                .filter(|archive| same_project(archive, saved))
+            {
+                for id in archive
+                    .drafts
+                    .keys()
+                    .chain(archive.attachment_drafts.iter())
+                    .chain(archive.attachment_parts.keys())
+                {
+                    if !saved.drafts.contains_key(id)
+                        && !saved.attachment_drafts.contains(id)
+                        && !item.cleared.contains(id)
+                        && !saved.view.pending_prompts.contains_key(id)
+                    {
+                        item.pending_drafts.insert(id.clone());
+                    }
+                }
+            }
+        }
         if self.entries.is_empty() {
             self.entries.push(entry("tab-0".into(), Tab::Blank));
         }
@@ -1899,6 +2033,7 @@ pub fn unselect_session(s: &mut State, id: &str) -> bool {
         return false;
     }
     let stream_deleted = crate::chat::events::drain_outgoing_incoming_deleted(s);
+    drafts::settle_outgoing_prompt(s);
     capture(s);
     drafts::drain_window_deleted_sessions(s);
     let was_pending_deleted = {

@@ -6,6 +6,25 @@ use super::{
     resume,
 };
 
+pub(in crate::workspace) fn settle_prompt_receipts_for_finish(s: &mut State) {
+    let Some(ui) = s.workspace.as_ref() else {
+        return;
+    };
+    let active = ui.active;
+    let tabs = ui.entries.len();
+    crate::chat::events::drain_outgoing_incoming_deleted(s);
+    crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
+    for index in 0..tabs {
+        if index != active {
+            super::observation::drain_inactive_for_close(s, index);
+        }
+    }
+    if let Some(mut ui) = s.workspace.take() {
+        super::drafts::poll_outgoing_prompts(s, &mut ui);
+        s.workspace = Some(ui);
+    }
+}
+
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let Some(mut ui) = s.workspace.take() else {
         return false;
@@ -56,6 +75,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     platform::pairing::set_defer_checks(s, true);
     let (cached_changed, deleted_by_tab) = poll_cached(s, &mut ui, Some(now), tx);
     changed |= cached_changed;
+    changed |= super::drafts::poll_outgoing_prompts(s, &mut ui);
     changed |= blank_cleanup::poll(s, &mut ui, tx);
     changed |= idle_markers::poll(s, &mut ui, now, tx);
     changed |= crate::timeline::sync_outline_mutation(s);

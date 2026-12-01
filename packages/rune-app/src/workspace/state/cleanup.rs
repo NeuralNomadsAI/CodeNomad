@@ -169,7 +169,9 @@ fn entry_protects_session(ui: &super::Ui, entry: &super::Entry, session_id: &str
         if saved.active_session_id.as_deref() == Some(session_id) {
             return true;
         }
-        if ui.has_closed_unconfirmed_for(saved, session_id) {
+        if ui.has_closed_unconfirmed_for(saved, session_id)
+            || saved.view.pending_prompts.contains_key(session_id)
+        {
             return true;
         }
         if saved

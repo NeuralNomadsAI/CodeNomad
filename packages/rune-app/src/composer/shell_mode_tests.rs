@@ -903,7 +903,7 @@ fn in_flight_shell_holds_unconfirmed_when_auth_expires_before_receipt() {
         panic!("expected Command::Shell");
     };
     assert_eq!(command, "echo auth-expiry-race");
-    assert!(rt.state.composer.pending_shell());
+    assert!(rt.state.composer.pending());
 
     // Transport exits on a concurrent 401 (e.g. SSE or history) before ShellSettled arrives.
     event_tx

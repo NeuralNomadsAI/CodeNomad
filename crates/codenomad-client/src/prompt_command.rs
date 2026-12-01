@@ -13,27 +13,53 @@ impl Backend {
         {
             return Err(PromptError::Rejected);
         }
-        let mut request = self
-            .client
-            .post(format!(
-                "{}workspaces/{}/instance/api/session/{}/command",
-                self.base, self.workspace, self.session
-            ))
-            .json(&json!({"name":name,"text":text,"delivery":"steer"}));
-        if let Some(directory) = &self.session_directory {
-            request = request.query(&[("directory", directory.as_str())]).header(
-                "x-codenomad-session-directory",
-                crate::backend::percent_encode_header(directory),
-            );
+        let body = json!({"name":name,"text":text,"delivery":"steer"});
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut request = self
+                .client
+                .post(format!(
+                    "{}workspaces/{}/instance/api/session/{}/command",
+                    self.base, self.workspace, self.session
+                ))
+                .json(&body);
+            if let Some(directory) = &self.session_directory {
+                request = request.query(&[("directory", directory.as_str())]).header(
+                    "x-codenomad-session-directory",
+                    crate::backend::percent_encode_header(directory),
+                );
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|error| crate::backend::send_transport_error(&error))?;
+            if response.status().is_success() {
+                Ok(())
+            } else {
+                Err(crate::backend::classify_http_error(
+                    response.status().as_u16(),
+                    crate::backend::before_dispatch(&response),
+                ))
+            }
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| crate::backend::send_transport_error(&error))?;
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(crate::backend::classify_http_error(response).await)
+        #[cfg(target_arch = "wasm32")]
+        {
+            let body = serde_json::to_vec(&body).map_err(|_| PromptError::Rejected)?;
+            let receipt = crate::prompt_browser::post(
+                self,
+                "command",
+                &body,
+                Some(crate::http::REQUEST_TIMEOUT),
+            )
+            .await?;
+            if receipt.response.ok() {
+                Ok(())
+            } else {
+                Err(crate::backend::classify_http_error(
+                    receipt.response.status(),
+                    receipt.before_dispatch(),
+                ))
+            }
         }
     }
 }

@@ -951,6 +951,7 @@ impl Persistence {
     }
 }
 pub(crate) fn finish(s: &mut crate::State, _: &mut rune::Tx) {
+    super::state::settle_prompt_receipts_for_finish(s);
     super::capture_files_mode(s);
     super::capture(s);
     #[cfg(not(target_arch = "wasm32"))]

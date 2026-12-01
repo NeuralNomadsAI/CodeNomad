@@ -85,6 +85,10 @@ impl CommandReceipts {
         })
     }
 
+    pub(super) fn has_attempt(&self, id: &str) -> bool {
+        self.held.contains_key(id) || self.in_flight.contains(id)
+    }
+
     pub(super) fn settle(
         &mut self,
         id: &str,
@@ -156,10 +160,22 @@ impl CommandReceipts {
     }
 }
 
+pub(super) fn slash_fingerprint(name: &str, args: &str) -> String {
+    let mut bytes = Vec::with_capacity(name.len() + args.len() + 1);
+    bytes.extend_from_slice(name.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(args.as_bytes());
+    codenomad_client::speech::sha256_bytes_hex(&bytes)
+}
+
+pub(super) fn shell_fingerprint(command: &str) -> String {
+    let mut bytes = Vec::with_capacity(command.len() + 1);
+    bytes.push(0);
+    bytes.extend_from_slice(command.as_bytes());
+    codenomad_client::speech::sha256_bytes_hex(&bytes)
+}
+
 fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
-    if s.command_receipts.held.is_empty() {
-        return false;
-    }
     let Some(target) = super::recall::command_target(s) else {
         return false;
     };
@@ -167,6 +183,9 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
         let Some(command) = s.composer.draft.resolve_shell(&s.draft) else {
             return false;
         };
+        if crate::workspace::matches_saved_command(s, &shell_fingerprint(&command)) {
+            return true;
+        }
         return s.command_receipts.held.values().any(|held| {
             (!unconfirmed_only || held.unconfirmed)
                 && held.attempt.target == target
@@ -179,6 +198,10 @@ fn matches_held(s: &State, unconfirmed_only: bool) -> bool {
     let Some(args) = s.composer.draft.resolve_args(&s.draft, args) else {
         return false;
     };
+    if crate::workspace::matches_saved_command(s, &slash_fingerprint(name, &args)) {
+        return true;
+    }
+
     s.command_receipts.held.values().any(|held| {
         (!unconfirmed_only || held.unconfirmed)
             && held.attempt.target == target

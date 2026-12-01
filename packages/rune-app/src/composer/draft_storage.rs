@@ -35,6 +35,12 @@ enum Part {
 }
 
 impl SavedParts {
+    pub(crate) fn clear_shell_text(&mut self) -> bool {
+        self.parts
+            .retain(|part| !matches!(part, Part::Pasted { .. }));
+        self.literal_spans.clear();
+        self.complete && self.parts.is_empty()
+    }
     pub(crate) fn missing() -> Self {
         Self {
             complete: false,

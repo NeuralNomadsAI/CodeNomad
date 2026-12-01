@@ -42,17 +42,19 @@ pub(crate) use state::{
     check_restored_draft_sessions, clear_temporary_mark, close, close_after_keep, close_ordinary,
     confirm_unconfirmed, connected, conversation_stream_clients, detach_dead_temporary,
     detach_stopped_temporary, draft_changed, file_draft_status, file_wrap, files_tab,
-    finish_discarded, has_conversation_stream, has_temporary_tabs, has_unconfirmed, input_ready,
-    new_tab, note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
-    open_tab_for_folder, opened, panel_width, poll, poll_file_drafts, prepare_open,
-    reconcile_temporary_folders, recover_missing_session_draft, remove_cleaned_session,
-    remove_closed_recent, rename_folder, rename_tab, renew_connection, restore_files_mode,
-    restore_stashed, resume, resume_restored_draft_checks, retry, schedule_blank_cleanup,
-    schedule_catalogue, schedule_catalogue_refresh, select, select_index, select_relative,
-    session_cleanup_protected, session_deleted_hook, stash_for_discard,
-    stashed_has_in_memory_state, status, strip, sync_no_session_draft, tab_folder, tab_rename_seed,
-    temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
-    unselect_session, window_inline_usage_without_history, workspace_recent_folders,
+    finish_discarded, finish_saved_command, has_conversation_stream, has_temporary_tabs,
+    has_unconfirmed, input_ready, matches_saved_command, new_tab,
+    note_restored_draft_sessions_present, note_session_deleted, note_unconfirmed,
+    open_tab_for_folder, opened, panel_width, pending_prompt_ids, poll, poll_file_drafts,
+    prepare_open, prompt_receipts_full, reconcile_saved_shells, reconcile_temporary_folders,
+    recover_missing_session_draft, remove_cleaned_session, remove_closed_recent, rename_folder,
+    rename_tab, renew_connection, restore_files_mode, restore_stashed, resume,
+    resume_restored_draft_checks, retry, schedule_blank_cleanup, schedule_catalogue,
+    schedule_catalogue_refresh, select, select_index, select_relative, session_cleanup_protected,
+    session_deleted_hook, stash_for_discard, stashed_has_in_memory_state, status, strip,
+    sync_no_session_draft, tab_folder, tab_rename_seed, temporary_tab_info, toggle_file_wrap,
+    unconfirmed_drafts_full, unselect_missing, unselect_session,
+    window_inline_usage_without_history, workspace_recent_folders,
 };
 pub(crate) use state::{SessionRowStatus, clear_session_badge, session_badge_state};
 pub(crate) use state::{
@@ -73,6 +75,8 @@ const MAX_SAFE: u64 = 9_007_199_254_740_991;
 const MAX_TABS: usize = 32;
 pub(crate) const MAX_TABS_LIMIT: usize = MAX_TABS;
 pub(crate) const MAX_DRAFTS: usize = 24;
+const MAX_RECENT_ARCHIVES: usize = 16;
+const MAX_SAVED_ARCHIVES: usize = MAX_DRAFTS + MAX_RECENT_ARCHIVES;
 const MAX_DRAFT: usize = 32 * 1024;
 const MAX_STRINGS: usize = 96 * 1024;
 pub(super) const MAX_PROJECT_NAME: usize = 4096;
@@ -139,6 +143,25 @@ pub(crate) struct ViewState {
     selected_mission: Option<String>,
     mission_task_seen: crate::missions::TaskSeen,
     pub(crate) seen_interruptions: BTreeMap<String, u64>,
+    pending_prompts: BTreeMap<String, SavedPrompt>,
+    pending_commands: BTreeMap<String, SavedCommand>,
+    shell_drafts: BTreeSet<String>,
+    archived_for_prompt_receipts: bool,
+    hidden_from_recents: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SavedPrompt {
+    id: String,
+    draft_fingerprint: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedCommand {
+    pub(crate) session: String,
+    pub(crate) fingerprint: String,
+    draft_fingerprint: Option<String>,
+    shell: bool,
 }
 
 impl Default for ViewState {
@@ -149,6 +172,11 @@ impl Default for ViewState {
             selected_mission: None,
             mission_task_seen: Default::default(),
             seen_interruptions: BTreeMap::new(),
+            pending_prompts: BTreeMap::new(),
+            pending_commands: BTreeMap::new(),
+            shell_drafts: BTreeSet::new(),
+            archived_for_prompt_receipts: false,
+            hidden_from_recents: false,
         }
     }
 }
@@ -158,6 +186,23 @@ impl ViewState {
         self.right_panel != RightPanelTab::Files
             || self.files_mode != Some("workspace")
             || self.selected_mission.is_some()
+    }
+}
+
+impl Workspace {
+    fn persist_closed_drafts(&self) -> bool {
+        self.view.has_pending_inputs()
+            || self.view.archived_for_prompt_receipts && self.has_saved_draft()
+    }
+
+    fn has_saved_draft(&self) -> bool {
+        self.drafts.values().any(|text| !text.is_empty()) || !self.attachment_drafts.is_empty()
+    }
+}
+
+impl ViewState {
+    fn has_pending_inputs(&self) -> bool {
+        !self.pending_prompts.is_empty() || !self.pending_commands.is_empty()
     }
 }
 
@@ -239,7 +284,7 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot, Error> {
         let raw_tabs = required(session, "tabs")?
             .as_array()
             .ok_or(Error::Malformed)?;
-        if raw_tabs.len() > MAX_TABS {
+        if raw_tabs.len() > MAX_TABS + MAX_SAVED_ARCHIVES {
             return Err(Error::Limit);
         }
         let tabs = raw_tabs.iter().map(tab).collect::<Result<Vec<_>, _>>()?;
@@ -315,6 +360,52 @@ fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
                 if !workspace.view.seen_interruptions.is_empty() {
                     value["seenInterruptions"] = json!(workspace.view.seen_interruptions);
                 }
+                if !workspace.view.pending_prompts.is_empty() {
+                    value["pendingPrompts"] = Value::Object(
+                        workspace
+                            .view
+                            .pending_prompts
+                            .iter()
+                            .map(|(session, prompt)| {
+                                let mut value = json!({"id": prompt.id});
+                                if let Some(fingerprint) = &prompt.draft_fingerprint {
+                                    value["draftFingerprint"] = json!(fingerprint);
+                                }
+                                (session.clone(), value)
+                            })
+                            .collect(),
+                    );
+                }
+                if workspace.view.archived_for_prompt_receipts {
+                    value["archivedForPromptReceipts"] = Value::Bool(true);
+                }
+                if !workspace.view.pending_commands.is_empty() {
+                    value["pendingCommands"] = Value::Object(
+                        workspace
+                            .view
+                            .pending_commands
+                            .iter()
+                            .map(|(id, command)| {
+                                let mut value = json!({
+                                    "session": command.session, "fingerprint": command.fingerprint,
+                                });
+                                if let Some(fingerprint) = &command.draft_fingerprint {
+                                    value["draftFingerprint"] = json!(fingerprint);
+                                }
+                                if command.shell {
+                                    value["shell"] = json!(true);
+                                }
+                                (id.clone(), value)
+                            })
+                            .collect(),
+                    );
+                }
+                if !workspace.view.shell_drafts.is_empty() {
+                    value["shellDrafts"] = json!(workspace.view.shell_drafts);
+                }
+                if workspace.view.hidden_from_recents {
+                    value["hiddenFromRecents"] = Value::Bool(true);
+                }
                 if workspace.view.has_panel_view_state() {
                     value["viewState"] = json!({
                         "version": 1,
@@ -371,6 +462,11 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                     "unseenIdleSince",
                     "generationRecovery",
                     "seenInterruptions",
+                    "pendingPrompts",
+                    "pendingCommands",
+                    "shellDrafts",
+                    "archivedForPromptReceipts",
+                    "hiddenFromRecents",
                     "expandedSessionIds",
                     "outlineIndexes",
                     "sessionCatalog",
@@ -466,6 +562,74 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                 view: {
                     let mut view = view_state(value.get("viewState"))?;
                     view.seen_interruptions = seen_interruptions;
+                    if let Some(archived) = value.get("archivedForPromptReceipts") {
+                        view.archived_for_prompt_receipts =
+                            archived.as_bool().ok_or(Error::Malformed)?;
+                    }
+                    if let Some(hidden) = value.get("hiddenFromRecents") {
+                        view.hidden_from_recents = hidden.as_bool().ok_or(Error::Malformed)?;
+                    }
+                    if let Some(prompts) = value.get("pendingPrompts") {
+                        view.pending_prompts = object(prompts)?
+                            .iter()
+                            .map(|(session, raw)| {
+                                let prompt = object(raw)?;
+                                fields(prompt, &["id", "draftFingerprint"])?;
+                                let id = required(prompt, "id")?
+                                    .as_str()
+                                    .ok_or(Error::Malformed)?
+                                    .to_owned();
+                                let draft_fingerprint =
+                                    optional_string(prompt, "draftFingerprint")?;
+                                Ok((
+                                    session.clone(),
+                                    SavedPrompt {
+                                        id,
+                                        draft_fingerprint,
+                                    },
+                                ))
+                            })
+                            .collect::<Result<_, Error>>()?;
+                    }
+                    if let Some(commands) = value.get("pendingCommands") {
+                        view.pending_commands = object(commands)?
+                            .iter()
+                            .map(|(id, value)| {
+                                let value = object(value)?;
+                                fields(
+                                    value,
+                                    &["session", "fingerprint", "draftFingerprint", "shell"],
+                                )?;
+                                let session =
+                                    optional_string(value, "session")?.ok_or(Error::Malformed)?;
+                                let fingerprint = optional_string(value, "fingerprint")?
+                                    .ok_or(Error::Malformed)?;
+                                let draft_fingerprint = optional_string(value, "draftFingerprint")?;
+                                let shell = value
+                                    .get("shell")
+                                    .map(|v| v.as_bool().ok_or(Error::Malformed))
+                                    .transpose()?
+                                    .unwrap_or(false);
+                                Ok((
+                                    id.clone(),
+                                    SavedCommand {
+                                        session,
+                                        fingerprint,
+                                        draft_fingerprint,
+                                        shell,
+                                    },
+                                ))
+                            })
+                            .collect::<Result<_, Error>>()?;
+                    }
+                    if let Some(shell_drafts) = value.get("shellDrafts") {
+                        view.shell_drafts = shell_drafts
+                            .as_array()
+                            .ok_or(Error::Malformed)?
+                            .iter()
+                            .map(|value| value.as_str().map(str::to_owned).ok_or(Error::Malformed))
+                            .collect::<Result<_, Error>>()?;
+                    }
                     view
                 },
             }))
@@ -524,6 +688,11 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
         selected_mission,
         mission_task_seen: Default::default(),
         seen_interruptions: BTreeMap::new(),
+        pending_prompts: BTreeMap::new(),
+        pending_commands: BTreeMap::new(),
+        shell_drafts: BTreeSet::new(),
+        archived_for_prompt_receipts: false,
+        hidden_from_recents: false,
     })
 }
 
@@ -578,7 +747,7 @@ fn validate(snapshot: &Snapshot) -> Result<(), Error> {
 fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
     if snapshot.revision > MAX_SAFE
         || snapshot.saved_at > MAX_SAFE
-        || snapshot.tabs.len() > MAX_TABS
+        || snapshot.tabs.len() > MAX_TABS + MAX_SAVED_ARCHIVES
     {
         return Err(Error::Limit);
     }
@@ -592,12 +761,26 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
     {
         return Err(Error::Limit);
     }
+    let open_tabs = snapshot
+        .tabs
+        .iter()
+        .take_while(|tab| !matches!(tab, Tab::Workspace(w) if w.view.archived_for_prompt_receipts))
+        .count();
+    if open_tabs > MAX_TABS
+        || snapshot.tabs.len() - open_tabs > MAX_SAVED_ARCHIVES
+        || snapshot.tabs[open_tabs..]
+            .iter()
+            .any(|tab| !matches!(tab, Tab::Workspace(w) if w.view.archived_for_prompt_receipts))
+    {
+        return Err(Error::Limit);
+    }
     match snapshot.active {
-        None if snapshot.tabs.is_empty() => {}
-        Some(index) if index < snapshot.tabs.len() => {}
+        None if open_tabs == 0 => {}
+        Some(index) if index < open_tabs => {}
         _ => return Err(Error::Malformed),
     }
     let mut remaining = usize::MAX;
+    let mut pending_prompts = 0;
     for tab in &snapshot.tabs {
         let Tab::Workspace(workspace) = tab else {
             continue;
@@ -606,6 +789,7 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
             || workspace.drafts.len() > MAX_DRAFTS
             || workspace.attachment_drafts.len() > MAX_DRAFTS
             || workspace.view.seen_interruptions.len() > MAX_SEEN_INTERRUPTIONS
+            || workspace.view.pending_prompts.len() > MAX_DRAFTS
         {
             return Err(Error::Limit);
         }
@@ -662,6 +846,52 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
                 return Err(Error::Limit);
             }
         }
+        for (session, prompt) in &workspace.view.pending_prompts {
+            pending_prompts += 1;
+            take(session, 514, false, &mut remaining)?;
+            take(&prompt.id, 256, false, &mut remaining)?;
+            if let Some(fingerprint) = &prompt.draft_fingerprint {
+                take(fingerprint, 16, false, &mut remaining)?;
+                if fingerprint.len() != 16 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(Error::Malformed);
+                }
+            }
+            if !codenomad_client::history::valid_id(session)
+                || !safe_key(session)
+                || session.starts_with("__")
+                || !codenomad_client::history::valid_id(&prompt.id)
+            {
+                return Err(Error::Malformed);
+            }
+        }
+        for (id, command) in &workspace.view.pending_commands {
+            pending_prompts += 1;
+            take(id, 256, false, &mut remaining)?;
+            take(&command.session, 256, false, &mut remaining)?;
+            take(&command.fingerprint, 64, false, &mut remaining)?;
+            if let Some(fingerprint) = &command.draft_fingerprint {
+                take(fingerprint, 16, false, &mut remaining)?;
+                if fingerprint.len() != 16 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(Error::Malformed);
+                }
+            }
+            if !codenomad_client::history::valid_id(id)
+                || !codenomad_client::history::valid_id(&command.session)
+                || command.fingerprint.len() != 64
+                || !command.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Error::Malformed);
+            }
+        }
+        if workspace.view.shell_drafts.len() > MAX_DRAFTS {
+            return Err(Error::Limit);
+        }
+        for id in &workspace.view.shell_drafts {
+            take(id, 256, false, &mut remaining)?;
+            if !draft_id(id) {
+                return Err(Error::Malformed);
+            }
+        }
         if workspace
             .attachment_parts
             .iter()
@@ -669,6 +899,9 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
         {
             return Err(Error::Malformed);
         }
+    }
+    if pending_prompts > MAX_DRAFTS {
+        return Err(Error::Limit);
     }
     Ok(usize::MAX - remaining)
 }
