@@ -251,6 +251,7 @@ pub(crate) fn connection_event(
         Event::Workspace(WorkspaceEvent::IntegrationsChanged {
             workspace_id,
             session_id,
+            ..
         }) => {
             if s.screen
                 .launcher()

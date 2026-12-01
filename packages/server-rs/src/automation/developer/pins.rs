@@ -255,6 +255,24 @@ mod tests {
     }
 
     #[test]
+    fn the_restarted_runs_inspection_immediately_authorizes_the_same_session() {
+        let session = "ses_relaunch";
+        let old = Pins::default();
+        let old_receipt = publish(&old, session, RUN);
+        old.restart(session, old_receipt.as_str().unwrap(), RUN, 0).unwrap().finish(true);
+
+        let successor = Pins::default();
+        let ticket = successor.begin_reconnect(session, None, "relaunch-id").unwrap();
+        let access = successor.access("successor", false).unwrap();
+        let receipt = successor.publish(session, ticket, access, pin("successor")).unwrap();
+        let issued = successor.get(session, &json!(receipt)).unwrap();
+        assert_eq!(issued.target.run_id, "successor");
+        assert_eq!(issued.document.as_deref(), Some("epoch"));
+        assert!(successor.get("other", &json!(receipt)).is_none());
+        assert!(successor.get(session, &old_receipt).is_none());
+    }
+
+    #[test]
     fn restart_forgets_issuing_session_pins_on_refusal_and_retires_run_when_unconfirmed() {
         let pins = Pins::default();
         let mine = publish(&pins, "mine", RUN);

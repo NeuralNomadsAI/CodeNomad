@@ -68,6 +68,9 @@ struct State {
     screen: Screen,
     settings: Box<settings::Host>,
     notifications: Box<shell::notifications::Host>,
+    version_refresh: Box<launcher::meta::Refresh>,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_updates: Box<launcher::desktop_updates::DesktopUpdates>,
     wake_lock: platform::wake_lock::Controller,
     #[cfg(not(target_arch = "wasm32"))]
     launch: Box<platform::launch::Host>,
@@ -168,6 +171,9 @@ fn init() -> State {
         screen: Screen::Chat { launcher: None },
         settings: Default::default(),
         notifications: Default::default(),
+        version_refresh: Default::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        desktop_updates: Default::default(),
         wake_lock: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]
         launch: Default::default(),
@@ -385,8 +391,12 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= platform::pairing::poll(s, tx);
     }
     changed |= launcher::poll(s, tx);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        changed |= launcher::desktop_updates::poll(s, tx);
+    }
     changed |= workspace::sync_no_session_draft(s);
-    changed |= s.composer.picker.poll(&s.reads, &s.wake);
+    changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);
@@ -514,19 +524,33 @@ fn main() {
         return;
     }
     platform::automation::init_startup_handoff();
+    #[cfg(not(target_os = "android"))]
+    if let Err(error) = platform::data_profiles::active() {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     if !platform::launch::enter() {
         return;
+    }
+    #[cfg(not(target_os = "android"))]
+    if !rune_theme_codenomad::shell::is_headless() {
+        platform::data_profiles::presence::start();
     }
     rune_theme_codenomad::automation::register_fast_exit(on_fast_exit);
     run_app();
     platform::updater::finish_pending_install();
+    #[cfg(not(target_os = "android"))]
+    platform::data_profiles::presence::finish();
     platform::automation::finish_pending_relaunch();
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn on_fast_exit() {
     platform::window_placement::save();
+    platform::data_profiles::finish_relaunch();
     platform::finish();
     platform::updater::finish_pending_install();
+    #[cfg(not(target_os = "android"))]
+    platform::data_profiles::presence::finish();
     platform::automation::finish_pending_relaunch();
 }
 #[cfg(target_arch = "wasm32")]
@@ -571,6 +595,8 @@ fn run_app() {
             workspace::finish(s, tx);
         },
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    platform::data_profiles::finish_relaunch();
     platform::finish();
 }
 

@@ -1,6 +1,7 @@
 //! The UI on the local listener (`setupStaticUi`, `setupDevProxy`): the built bundle (`--ui-dir`,
 //! else `public/` beside the executable) with the single-page fallback, or a development server.
 use std::{
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
     time::UNIX_EPOCH,
@@ -13,6 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
+use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 pub enum Source {
     Dev(reqwest::Url),
@@ -58,7 +60,8 @@ impl Source {
         if !dir.join("index.html").is_file() {
             return None;
         }
-        match (dir.join("boot.js").is_file(), dir.join("app_bg.wasm").is_file()) {
+        let wasm = dir.join("app_bg.wasm").is_file() || dir.join("app_bg.wasm.br").is_file();
+        match (dir.join("boot.js").is_file(), wasm) {
             (true, true) => Some(RemoteBundle::Rune(dir.clone())),
             (false, false) => Some(RemoteBundle::Solid(dir.clone())),
             _ => None,
@@ -226,34 +229,36 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
         .unwrap_or_default()
         .to_ascii_lowercase();
     let (codings, identity) = accepted(request_headers);
-    for coding in codings.into_iter().flatten().map(Some).chain([None]) {
-        let candidate = match coding {
-            Some((_, suffix)) => {
-                let mut name = file.as_os_str().to_owned();
-                name.push(suffix);
-                PathBuf::from(name)
-            }
-            None => file.clone(),
-        };
-        let Ok(real) = dunce::canonicalize(candidate) else { continue };
+    let app_wasm = file == root.join("app_bg.wasm");
+    let sources = codings.into_iter().flatten().map(|coding| (Some(coding), false)).chain([(None, false)]);
+    for (coding, decode) in sources.chain(app_wasm.then_some((None, true))) {
+        let mut candidate = file.as_os_str().to_owned();
+        candidate.push(if decode { ".br" } else { coding.map_or("", |(_, suffix)| suffix) });
+        let Ok(real) = dunce::canonicalize(PathBuf::from(candidate)) else { continue };
         if !real.starts_with(&root) {
             continue;
         }
         if !tokio::fs::metadata(&real).await.is_ok_and(|meta| meta.is_file()) {
             continue;
         }
-        if coding.is_none() && !identity {
-            return Some((Status::NOT_ACCEPTABLE, [(header::VARY, "Origin, Accept-Encoding")]).into_response());
-        }
         let Ok(opened) = tokio::fs::File::open(&real).await else { continue };
         let Ok(meta) = opened.metadata().await else { continue };
         if !meta.is_file() {
             continue;
         }
+        let length = if decode {
+            let Some(length) = packed_wasm_length(&root, meta.len()).await else { continue };
+            length
+        } else {
+            meta.len()
+        };
+        if coding.is_none() && !identity {
+            return Some((Status::NOT_ACCEPTABLE, [(header::VARY, "Origin, Accept-Encoding")]).into_response());
+        }
         let modified = meta.modified().ok()?;
         let millis = modified.duration_since(UNIX_EPOCH).ok()?.as_millis();
         let tag_coding = coding.map_or("", |(_, suffix)| suffix);
-        let etag = format!("W/\"{:x}-{millis:x}{tag_coding}\"", meta.len());
+        let etag = format!("W/\"{length:x}-{millis:x}{tag_coding}\"");
         let date = chrono::DateTime::<chrono::Utc>::from(modified);
         let no_cache = request_headers
             .get_all(header::CACHE_CONTROL)
@@ -284,10 +289,21 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
         } else {
             let body = if *method == Method::HEAD {
                 Body::empty()
+            } else if decode {
+                let Some(body) = packed_wasm_body(opened).await else {
+                    return Some(
+                        (
+                            Status::SERVICE_UNAVAILABLE,
+                            [(header::RETRY_AFTER, "1"), (header::VARY, "Origin, Accept-Encoding")],
+                        )
+                            .into_response(),
+                    );
+                };
+                body
             } else {
                 Body::from_stream(tokio_util::io::ReaderStream::new(opened))
             };
-            ([(header::CONTENT_LENGTH, meta.len().to_string())], body).into_response()
+            ([(header::CONTENT_LENGTH, length.to_string())], body).into_response()
         };
         let headers = response.headers_mut();
         if let Some((encoding, _)) = coding {
@@ -314,6 +330,63 @@ async fn asset(dir: &Path, method: &Method, path: &str, request_headers: &Header
         return Some(response);
     }
     None
+}
+
+async fn packed_wasm_body(opened: tokio::fs::File) -> Option<Body> {
+    // Keep decode work off the server's event loop and cap the number of active Brotli windows.
+    static DECODERS: Semaphore = Semaphore::const_new(4);
+    const CHUNK_BYTES: usize = 64 * 1024;
+    let permit = DECODERS.try_acquire().ok()?;
+    let mut decoder = Box::new(brotli_decompressor::Decompressor::new(opened.into_std().await, CHUNK_BYTES));
+    decoder.set_parameter(brotli_decompressor::BrotliDecoderParameter::BROTLI_DECODER_PARAM_LARGE_WINDOW, 0);
+    let chunks = futures_util::stream::try_unfold((decoder, permit), |(mut decoder, permit)| async move {
+        tokio::task::spawn_blocking(move || {
+            let mut chunk = vec![0; CHUNK_BYTES];
+            let count = decoder.read(&mut chunk)?;
+            chunk.truncate(count);
+            Ok::<_, io::Error>((count != 0).then_some((bytes::Bytes::from(chunk), (decoder, permit))))
+        })
+        .await
+        .map_err(io::Error::other)?
+    });
+    Some(Body::from_stream(chunks))
+}
+
+/// Read the identity length for a release that stores only the precompressed module.
+async fn packed_wasm_length(root: &Path, compressed_length: u64) -> Option<u64> {
+    let path = dunce::canonicalize(root.join("bundle-manifest.json")).ok()?;
+    if !path.starts_with(root) || !tokio::fs::metadata(&path).await.is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let file = tokio::fs::File::open(path).await.ok()?;
+    if !file.metadata().await.ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(64 * 1024 + 1).read_to_end(&mut bytes).await.ok()?;
+    if bytes.len() > 64 * 1024 {
+        return None;
+    }
+    let manifest: Value = serde_json::from_slice(&bytes).ok()?;
+    if manifest["wasmStorage"] != "brotli" {
+        return None;
+    }
+    let wasm = manifest["files"].as_array()?.iter().find(|row| row["file"] == "app_bg.wasm")?;
+    let raw = wasm["raw"].as_u64()?;
+    (raw > compressed_length && wasm["brotli"].as_u64()? == compressed_length).then_some(raw)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn dropping_a_wasm_body_releases_decode_capacity() {
+    let open = || tokio::fs::File::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"));
+    let mut bodies = Vec::new();
+    for _ in 0..4 {
+        bodies.push(packed_wasm_body(open().await.unwrap()).await.unwrap());
+    }
+    assert!(packed_wasm_body(open().await.unwrap()).await.is_none());
+    drop(bodies.pop());
+    assert!(packed_wasm_body(open().await.unwrap()).await.is_some());
 }
 
 type Coding = (&'static str, &'static str);

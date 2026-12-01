@@ -48,6 +48,8 @@ struct MockState {
     calls: Vec<String>,
     quota_calls: Vec<String>,
     quota_responses: HashMap<String, (u16, Value)>,
+    quota_delay: Duration,
+    credential_hold: Option<(usize, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     plugin_response: Option<(Status, Value)>,
 }
 
@@ -171,6 +173,24 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
         }
         return status.into_response();
     }
+    if method == Method::GET && path == "/api/credential" {
+        let (body, hold) = {
+            let mut s = state.lock().unwrap();
+            s.calls.push("GET /api/credential".into());
+            if s.fail_native {
+                return (Status::INTERNAL_SERVER_ERROR, Json(json!({"error":"secret-upstream-detail"})))
+                    .into_response();
+            }
+            let count = s.calls.iter().filter(|call| *call == "GET /api/credential").count();
+            let hold = s.credential_hold.as_ref().filter(|(at, _, _)| *at == count).cloned();
+            (json!({"data":s.entries}), hold)
+        };
+        if let Some((_, captured, release)) = hold {
+            captured.notify_one();
+            release.notified().await;
+        }
+        return Json(body).into_response();
+    }
     let mut s = state.lock().unwrap();
     s.calls.push(format!("{method} {path}"));
     if s.fail_native && path != "/api/location" && path != "/api/worktree" {
@@ -226,7 +246,6 @@ async fn fake_native(State(state): State<Arc<Mutex<MockState>>>, req: Request) -
             }))
             .into_response()
         }
-        (Method::GET, "/api/credential") => Json(json!({"data": s.entries})).into_response(),
         _ => Status::NOT_FOUND.into_response(),
     }
 }
@@ -235,9 +254,15 @@ async fn fake_quota_upstream(State(state): State<Arc<Mutex<MockState>>>, req: Re
     let auth = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let account = req.headers().get("chatgpt-account-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let key = if !account.is_empty() { account } else { auth.strip_prefix("Bearer ").unwrap_or(&auth).to_owned() };
-    let mut s = state.lock().unwrap();
-    s.quota_calls.push(key.clone());
-    match s.quota_responses.get(&key).cloned() {
+    let (delay, result) = {
+        let mut s = state.lock().unwrap();
+        s.quota_calls.push(key.clone());
+        (s.quota_delay, s.quota_responses.get(&key).cloned())
+    };
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
+    match result {
         Some((status, body)) => (Status::from_u16(status).unwrap(), Json(body)).into_response(),
         None => (Status::SERVICE_UNAVAILABLE, Json(json!({"error": "unavailable"}))).into_response(),
     }
@@ -285,6 +310,8 @@ async fn setup_harness_with_timeout(
         calls: Vec::new(),
         quota_calls: Vec::new(),
         quota_responses: HashMap::new(),
+        quota_delay: Duration::ZERO,
+        credential_hold: None,
         plugin_response: None,
     }));
     let native_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -389,6 +416,87 @@ async fn send_route(
     task.abort();
     let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, cc, json)
+}
+
+#[tokio::test]
+async fn codex_usage_shares_one_provider_read_between_owned_sessions_with_the_same_credential() {
+    let _git = crate::git::test_git_serial().await;
+    let account_a = codex_entry("one", true, "default");
+    let h = setup_harness("openai", "openai", vec![account_a.clone()]).await;
+    {
+        let mut s = h.state.lock().unwrap();
+        s.quota_delay = Duration::from_millis(730);
+        s.quota_responses.insert("acct-one".into(), (200, codex_usage_payload(12.0, 3_600_000)));
+        s.quota_responses.insert("acct-two".into(), (200, codex_usage_payload(81.0, 3_600_000)));
+    }
+    let read = |session| {
+        let uri = format!("/api/usage/openai?instanceId={}&sessionId={session}&modelId=model-1", h.workspace_id);
+        let app = h.app.clone();
+        let principal = h.principal.clone();
+        async move { send_route(app, principal, Method::GET, &uri, None).await }
+    };
+    let start = std::time::Instant::now();
+    let (first, second) = tokio::join!(read("ses_one"), read("ses_two"));
+    let concurrent = start.elapsed();
+    let start = std::time::Instant::now();
+    let third = read("ses_three").await;
+    eprintln!("Codex concurrent cold pair: {concurrent:?}; next owned conversation: {:?}", start.elapsed());
+    for (status, cache, body) in [first, second, third] {
+        assert_eq!(status, Status::OK);
+        assert_eq!(cache, "no-store");
+        assert_eq!(body["windows"]["5h"]["usedPercent"], 12.0);
+    }
+    assert_eq!(h.state.lock().unwrap().quota_calls, ["acct-one"]);
+
+    {
+        let mut s = h.state.lock().unwrap();
+        s.quota_delay = Duration::ZERO;
+        s.order = vec!["two".into()];
+        s.entries = vec![codex_entry("two", true, "default")];
+    }
+    let (status, _, body) = read("ses_one").await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["windows"]["5h"]["usedPercent"], 81.0);
+    assert_eq!(h.state.lock().unwrap().quota_calls, ["acct-one", "acct-two"]);
+
+    {
+        let mut s = h.state.lock().unwrap();
+        s.order = vec!["one".into()];
+        s.entries = vec![account_a];
+        s.quota_responses.insert("acct-one".into(), (200, codex_usage_payload(25.0, 3_600_000)));
+    }
+    let (status, _, body) = read("ses_one").await;
+    assert_eq!(status, Status::OK);
+    assert_eq!(body["windows"]["5h"]["usedPercent"], 25.0);
+    assert_eq!(h.state.lock().unwrap().quota_calls, ["acct-one", "acct-two", "acct-one"]);
+}
+
+#[tokio::test]
+async fn codex_cold_read_cannot_publish_across_an_observed_revocation() {
+    let _git = crate::git::test_git_serial().await;
+    let h = setup_harness("openai", "openai", vec![codex_entry("one", true, "default")]).await;
+    let captured = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut s = h.state.lock().unwrap();
+        s.credential_hold = Some((2, captured.clone(), release.clone()));
+        s.quota_responses.insert("acct-one".into(), (200, codex_usage_payload(12.0, 3_600_000)));
+    }
+    let read = |session| {
+        let uri = format!("/api/usage/openai?instanceId={}&sessionId={session}", h.workspace_id);
+        let app = h.app.clone();
+        let principal = h.principal.clone();
+        async move { send_route(app, principal, Method::GET, &uri, None).await }
+    };
+    let first = tokio::spawn(read("ses_one"));
+    tokio::time::timeout(Duration::from_secs(5), captured.notified()).await.unwrap();
+    h.state.lock().unwrap().integration = "other".into();
+    let (_, _, revoked) = read("ses_two").await;
+    assert_eq!(revoked["ok"], false);
+    release.notify_one();
+    let (_, _, obsolete) = first.await.unwrap();
+    assert_eq!(obsolete["ok"], false);
+    assert_eq!(obsolete["windows"], json!({}));
 }
 
 #[tokio::test]

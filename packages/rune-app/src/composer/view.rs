@@ -2,7 +2,11 @@ pub(super) use super::selectors::agent_menu_eligible;
 pub(crate) use super::selectors::{
     open_agent_selector, open_model_selector, open_thinking_selector,
 };
-use super::{can_send, picker::Item, send};
+use super::{
+    can_send,
+    picker::{Item, item_key},
+    send,
+};
 use crate::{Phase, State, platform, screen, strings::t};
 use codenomad_client::files::EntryKind;
 use rune::{El, Key, KeyEvent, Tx, col};
@@ -415,11 +419,14 @@ pub fn view(
                     value: &model_value,
                     show_prefix,
                     open: agent.picker,
-                    disabled: agent.busy,
+                    disabled: !super::model_picker::can_open(s),
                     weight: 1.35,
                     compact,
                 },
                 screen::action_tx(&scope, |s, tx| {
+                    if !super::model_picker::can_open(s) {
+                        return;
+                    }
                     s.composer.agent_picker = None;
                     s.composer.thinking_picker = None;
                     if let Some(agent) = s.agent.as_mut() {
@@ -970,9 +977,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                         return;
                     }
                     s.composer.thinking_picker = None;
-                    if matches!(s.phase, Phase::Ready | Phase::Streaming)
-                        && s.agent.as_ref().is_some_and(|a| !a.model_locked())
-                    {
+                    if thinking_can_open(s) {
                         persist_and_apply_thinking(s, chosen_variant.clone(), chosen_ref.clone());
                     }
                     tx.focus("composer-thinking-selector", false);
@@ -1038,19 +1043,18 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
         }
         let selected = index == picker.selected;
         let click_scope = scope.clone();
-        let hover_scope = scope.clone();
+        let move_scope = scope.clone();
         let on_press = move |s: &mut State, tx: &mut Tx| {
             if s.current_scope(&click_scope) && generation == s.composer.picker.generation {
                 choose(s, tx, index, false, false);
             }
         };
-        let on_hover = move |s: &mut State, inside: bool, tx: &mut Tx| {
-            if inside && s.current_scope(&hover_scope) {
-                s.composer.picker.activate(index, generation);
+        let on_pointer_move = move |s: &mut State, _, tx: &mut Tx| {
+            if !s.current_scope(&move_scope) || !s.composer.picker.activate(index, generation) {
                 tx.live_only();
             }
         };
-        let row_key = format!("prompt-picker-item-{index}");
+        let row_key = item_key(index);
         let row_el = match item {
             Item::Command(cmd) => {
                 let primary = format!("/{}", cmd.name);
@@ -1064,7 +1068,6 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     &primary,
                     selected,
                     on_press,
-                    on_hover,
                 )
             }
             Item::File(file) => {
@@ -1084,7 +1087,6 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     &file.path,
                     selected,
                     on_press,
-                    on_hover,
                 )
             }
             Item::Agent(agent) => {
@@ -1100,7 +1102,6 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     &agent.name,
                     selected,
                     on_press,
-                    on_hover,
                 )
             }
             Item::Skill(skill) => {
@@ -1115,11 +1116,10 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
                     &skill.name,
                     selected,
                     on_press,
-                    on_hover,
                 )
             }
         };
-        list = list.child(row_el);
+        list = list.child(row_el.on_pointer_move_local(on_pointer_move));
     }
 
     if picker.entries.is_empty() {
@@ -1146,7 +1146,7 @@ pub fn overlays(s: &State, layer: &mut Vec<El>) {
         panel_width,
         title,
         loading_note,
-        list,
+        prompt_picker::scroll_list(list, picker.on_manual_scroll()),
         layer,
     );
 }

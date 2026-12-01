@@ -5,7 +5,7 @@
 use super::picker::Item;
 use crate::{Phase, State, strings::t, transport::Command};
 use codenomad_client::{
-    agent_api::Model,
+    agent_api::{Model, Snapshot},
     files::EntryKind,
     prompt_catalogue::{Named, ProjectMatch},
 };
@@ -74,8 +74,9 @@ fn chat_runtime(size: (f32, f32)) -> (Runtime<State>, codenomad_client::Receiver
 fn sample_agent_ui() -> (
     crate::agent::Ui,
     codenomad_client::Receiver<crate::agent::Job>,
+    impl Fn(Snapshot, u64),
 ) {
-    let (handle, jobs_rx, _results_tx) = crate::agent::Handle::test_with_jobs();
+    let (handle, jobs_rx, confirm) = crate::agent::Handle::test_with_jobs();
     let mut ui = crate::agent::Ui::new(handle);
     ui.fixture_ready();
     ui.current_agent = Some("build".into());
@@ -135,13 +136,13 @@ fn sample_agent_ui() -> (
         },
     ];
     ui.current = Some(json!({"providerID": "claude-agent", "id": "opus", "variant": "high"}));
-    (ui, jobs_rx)
+    (ui, jobs_rx, confirm)
 }
 
 #[test]
 fn ba21_model_picker_favorites_provider_headers_two_level_rows_and_manage_providers() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
-    let (ui, _jobs_rx) = sample_agent_ui();
+    let (ui, _jobs_rx, _confirm) = sample_agent_ui();
     rt.update(|s, _| s.agent = Some(ui));
     rt.frame(0.02);
 
@@ -271,7 +272,7 @@ fn ba21_model_picker_favorites_provider_headers_two_level_rows_and_manage_provid
 #[test]
 fn m5_agent_switch_applies_agent_model_selections_and_model_pick_persists_recents() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
-    let (ui, jobs_rx) = sample_agent_ui();
+    let (ui, jobs_rx, confirm) = sample_agent_ui();
     rt.update(|s, _| {
         s.agent = Some(ui);
         super::recall::fixture_agent_model_selection(s, "plan", "openai", "gpt-5");
@@ -346,6 +347,33 @@ fn m5_agent_switch_applies_agent_model_selections_and_model_pick_persists_recent
     rt.frame(0.02);
     let gpt_key = format!("model-{}", json!({"providerID": "openai", "id": "gpt-5"}));
     click(&mut rt, &gpt_key);
+    assert!(crate::settings::recent_models(&rt.state).is_empty());
+    assert!(super::recall::agent_model_selection(&rt.state, "build").is_none());
+    let (model, generation, receipt) = std::iter::from_fn(|| jobs_rx.try_recv().ok())
+        .find_map(|job| match job {
+            crate::agent::Job::PickModel(model, generation, receipt) => {
+                Some((model, generation, receipt))
+            }
+            _ => None,
+        })
+        .expect("model selection");
+    receipt.try_send(true).unwrap();
+    confirm(
+        Snapshot {
+            current: Some(model),
+            agent: Some("build".into()),
+            session_known: true,
+            models: None,
+            directory: None,
+            running: false,
+            root_directory: None,
+            usage: None,
+            permissions: None,
+            forms: None,
+        },
+        generation,
+    );
+    rt.frame(0.02);
     assert_eq!(
         crate::settings::recent_models(&rt.state).first().cloned(),
         Some(("openai".to_owned(), "gpt-5".to_owned())),
@@ -523,7 +551,7 @@ fn ba65_mention_picker_is_full_width_with_sections_and_trailing_slash_folders() 
 #[test]
 fn ba66_shell_mode_keeps_agent_and_thinking_selectors_enabled() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
-    let (ui, _jobs_rx) = sample_agent_ui();
+    let (ui, _jobs_rx, _confirm) = sample_agent_ui();
     rt.update(|s, _| {
         s.agent = Some(ui);
         s.composer.shell_mode = true;
@@ -599,7 +627,7 @@ fn ba67_more_actions_menu_exposes_checkbox_voice_modes_and_solid_icons() {
 #[test]
 fn ba73_thinking_menu_renders_40px_rows_and_blue_checkmark_on_current_value() {
     let (mut rt, _rx) = chat_runtime((1080.0, 720.0));
-    let (ui, jobs_rx) = sample_agent_ui();
+    let (ui, jobs_rx, _confirm) = sample_agent_ui();
     rt.update(|s, _| s.agent = Some(ui));
     rt.frame(0.02);
 

@@ -169,7 +169,15 @@ pub(super) fn parse_bounded_image_uri(raw: &str, max_utf16: usize) -> Option<Str
 /// `BTreeMap` or `String` allocations. Only short keys (`<= 64` bytes, matching the target
 /// field names) are decoded and forwarded to `visit`. Duplicate keys naturally follow last-wins
 /// order matching JS `JSON.parse`.
-pub(crate) fn for_each_json_object_field<'a>(raw: &'a str, mut visit: impl FnMut(&str, &'a str)) -> Option<()> {
+pub(crate) fn for_each_json_object_field<'a>(raw: &'a str, visit: impl FnMut(&str, &'a str)) -> Option<()> {
+    for_each_json_object_field_while(raw, || true, visit)
+}
+
+pub(crate) fn for_each_json_object_field_while<'a>(
+    raw: &'a str,
+    current: impl Fn() -> bool + Copy,
+    mut visit: impl FnMut(&str, &'a str),
+) -> Option<()> {
     let bytes = raw.as_bytes();
     let mut i = 0;
     while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -190,11 +198,11 @@ pub(crate) fn for_each_json_object_field<'a>(raw: &'a str, mut visit: impl FnMut
         return (i == bytes.len()).then_some(());
     }
     loop {
-        if bytes.get(i) != Some(&b'"') {
+        if !current() || bytes.get(i) != Some(&b'"') {
             return None;
         }
         let key_start = i;
-        let key_end = skip_json_value(bytes, key_start)?;
+        let key_end = skip_json_value(bytes, key_start, current)?;
         let key_tok = &raw[key_start..key_end];
         i = key_end;
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -208,7 +216,7 @@ pub(crate) fn for_each_json_object_field<'a>(raw: &'a str, mut visit: impl FnMut
             i += 1;
         }
         let val_start = i;
-        let val_end = skip_json_value(bytes, val_start)?;
+        let val_end = skip_json_value(bytes, val_start, current)?;
         let val_tok = &raw[val_start..val_end];
         if key_tok.len() <= 16 && !key_tok.as_bytes().contains(&b'\\') {
             visit(&key_tok[1..key_tok.len() - 1], val_tok);
@@ -246,13 +254,16 @@ pub(crate) fn for_each_json_object_field<'a>(raw: &'a str, mut visit: impl FnMut
 
 /// Advances past one complete JSON value starting at `start` (string, object, array, number,
 /// boolean, or null) and returns its exclusive end byte offset.
-fn skip_json_value(bytes: &[u8], start: usize) -> Option<usize> {
+fn skip_json_value(bytes: &[u8], start: usize, current: impl Fn() -> bool) -> Option<usize> {
     let first = *bytes.get(start)?;
     match first {
         b'"' => {
             let mut i = start + 1;
             let mut escaped = false;
             while i < bytes.len() {
+                if i % (64 * 1024) == 0 && !current() {
+                    return None;
+                }
                 let b = bytes[i];
                 if escaped {
                     escaped = false;
@@ -271,6 +282,9 @@ fn skip_json_value(bytes: &[u8], start: usize) -> Option<usize> {
             let mut in_string = false;
             let mut escaped = false;
             while i < bytes.len() {
+                if i % (64 * 1024) == 0 && !current() {
+                    return None;
+                }
                 let b = bytes[i];
                 if in_string {
                     if escaped {
@@ -300,6 +314,9 @@ fn skip_json_value(bytes: &[u8], start: usize) -> Option<usize> {
         _ => {
             let mut i = start;
             while i < bytes.len() && !matches!(bytes[i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+                if i % (64 * 1024) == 0 && !current() {
+                    return None;
+                }
                 i += 1;
             }
             (i > start).then_some(i)
@@ -315,6 +332,23 @@ pub(crate) fn for_each_json_array_item<'a>(
     raw: &'a str,
     limit: usize,
     mut visit: impl FnMut(usize, &'a str),
+) -> Option<()> {
+    try_each_json_array_item(
+        raw,
+        limit,
+        || true,
+        |index, item| {
+            visit(index, item);
+            true
+        },
+    )
+}
+
+pub(crate) fn try_each_json_array_item<'a>(
+    raw: &'a str,
+    limit: usize,
+    current: impl Fn() -> bool,
+    mut visit: impl FnMut(usize, &'a str) -> bool,
 ) -> Option<()> {
     let bytes = raw.as_bytes();
     let mut i = 0;
@@ -333,6 +367,9 @@ pub(crate) fn for_each_json_array_item<'a>(
     }
     let mut count = 0usize;
     loop {
+        if !current() {
+            return None;
+        }
         if count >= limit {
             return Some(());
         }
@@ -341,6 +378,9 @@ pub(crate) fn for_each_json_array_item<'a>(
         let mut in_string = false;
         let mut escaped = false;
         while i < bytes.len() {
+            if i % (64 * 1024) == 0 && !current() {
+                return None;
+            }
             let b = bytes[i];
             if in_string {
                 if escaped {
@@ -368,7 +408,9 @@ pub(crate) fn for_each_json_array_item<'a>(
         if slice.is_empty() {
             return None;
         }
-        visit(count, slice);
+        if !visit(count, slice) {
+            return None;
+        }
         count += 1;
         if bytes[i] == b']' {
             return Some(());

@@ -72,10 +72,14 @@ impl Panel {
     }
 
     pub(crate) fn invalidate(&mut self) {
-        self.read = None;
+        self.suspend();
         self.usage = None;
         self.failed = false;
         self.due = None;
+    }
+
+    pub(crate) fn suspend(&mut self) {
+        self.read = None;
         self.scheduled_wake = None;
         self.trailing = false;
         self.console_info_open = false;
@@ -209,11 +213,17 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let active = s.status_usage.expanded
         && s.status_usage.backend.is_some()
         && !s.screen.is_launcher()
-        && s.shell.visible(1)
-        && crate::workspace::right_panel_tab(s) == crate::workspace::RightPanelTab::Status;
-    let model = (active && s.status_usage.authority.1)
-        .then(|| {
-            let agent = s.agent.as_mut()?;
+        && super::right_panel_visible(s)
+        && !crate::preview::is_active_sidecar(s)
+        && super::right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status
+        && !super::right_panel_customize::current()
+            .is_section_hidden(super::right_panel_customize::SECTION_PROVIDER_USAGE);
+    if !active {
+        s.status_usage.suspend();
+        return changed;
+    }
+    let selection_changed = if s.status_usage.authority.1 {
+        let model = s.agent.as_mut().and_then(|agent| {
             agent.refresh_usage_model(generation);
             let (directory, model) = agent.usage_model(generation)?;
             let provider = model["providerID"].as_str()?.trim();
@@ -222,9 +232,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 provider,
                 model["id"].as_str().unwrap_or_default().trim(),
             ))
-        })
-        .flatten();
-    changed | s.status_usage.select(model) | s.status_usage.poll(now, tx, &s.wake)
+        });
+        s.status_usage.select(model)
+    } else {
+        false
+    };
+    changed | selection_changed | s.status_usage.poll(now, tx, &s.wake)
 }
 
 pub(super) fn section(s: &State) -> Option<El> {
@@ -365,6 +378,58 @@ mod tests {
         assert!(panel.select(None));
         assert!(cancelled.is_closed() && send.is_closed());
         assert!(!panel.select(None));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn hidden_status_keeps_quota_and_reopens_without_a_read_before_expiry() {
+        use crate::files::test_http::Http;
+        use serde_json::json;
+
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.status_usage.select(Some(("/repo", "openai", "first")));
+            s.status_usage.usage = Some(serde_json::from_value(json!({
+                "requestedProviderId":"openai", "providerName":"Codex",
+                "supported":true, "configured":true, "ok":true, "windows":{"5h":{"usedPercent":64}}
+            })).unwrap());
+            s.status_usage.due = Some(60.0);
+            s.status_usage.backend = Some(http.backend.clone());
+            let mut tx = Tx::default();
+            poll(&mut s, 2.0, &mut tx);
+            assert_eq!(
+                s.status_usage.usage.as_ref().unwrap().windows["5h"].used_percent,
+                Some(64.0)
+            );
+
+            let mut workspace = crate::workspace::Ui::new();
+            workspace.mark_ready();
+            let original = workspace.active_key().to_owned();
+            s.workspace = Some(workspace);
+            crate::workspace::new_tab(&mut s, &mut tx);
+            assert!(s.status_usage.usage.is_none());
+            crate::workspace::select(&mut s, &original, &mut tx);
+            assert_eq!(
+                s.status_usage.usage.as_ref().unwrap().windows["5h"].used_percent,
+                Some(64.0)
+            );
+
+            let panel = &mut s.status_usage;
+            panel.watch = Some(Watch::default());
+            panel.authority = (1, true, 0);
+            panel.poll(3.0, &mut tx, &s.wake);
+            http.quiet().await;
+            panel.poll(70.0, &mut tx, &s.wake);
+            let refresh = http.accept().await;
+            assert!(refresh.header.starts_with("GET /api/usage/openai?"));
+            panel.suspend();
+            refresh.disconnected().await;
+            assert_eq!(
+                panel.usage.as_ref().unwrap().windows["5h"].used_percent,
+                Some(64.0)
+            );
+        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]

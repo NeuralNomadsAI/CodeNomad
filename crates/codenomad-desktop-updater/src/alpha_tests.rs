@@ -283,7 +283,7 @@ fn github_api_discovery_supports_alpha_preview_stable_and_end_to_end_verify() {
     run_async(async {
         let key = MiniKeypair::generate(*b"ALPHAKEY");
         let payload = b"fake-signed-rune-alpha-installer";
-        let version = "0.22.0-alpha-20261129-08f1a3ea";
+        let version = "1.2.0-alpha-20261130-b8fd2aa1";
         let tag = format!("v{version}");
         let sig = key.sign(
             payload,
@@ -307,7 +307,7 @@ fn github_api_discovery_supports_alpha_preview_stable_and_end_to_end_verify() {
                 "tag_name": tag,
                 "draft": false,
                 "prerelease": true,
-                "published_at": "2026-11-29T02:00:00Z",
+                "published_at": "2026-11-30T02:00:00Z",
                 "assets": [{"name": RUNE_MANIFEST_FILENAME}]
             },
             {
@@ -464,18 +464,27 @@ fn github_api_discovery_supports_alpha_preview_stable_and_end_to_end_verify() {
         .expect("stable fetch")
         .expect("stable candidate");
         assert_eq!(stable.candidate.version, "0.21.0");
-        assert!(
-            fetch_release_candidate_with_policy(
-                &base_url,
-                "NeuralNomadsAI/CodeNomad",
-                "0.21.0",
-                UpdateFeed::Stable,
-                true,
-            )
-            .await
-            .expect("stable up-to-date")
-            .is_none()
-        );
+        for (feed, latest) in [
+            (UpdateFeed::Stable, "0.21.0"),
+            (UpdateFeed::Preview, "0.22.0-dev-20261128-aaaaaaaa"),
+            (UpdateFeed::Alpha, version),
+        ] {
+            for current in [latest, "2.0.0"] {
+                assert!(
+                    fetch_release_candidate_with_policy(
+                        &base_url,
+                        "NeuralNomadsAI/CodeNomad",
+                        current,
+                        feed,
+                        true,
+                    )
+                    .await
+                    .expect("successful check")
+                    .is_none(),
+                    "{feed:?} should not offer an update for {current}"
+                );
+            }
+        }
 
         server.abort();
     });
@@ -534,6 +543,130 @@ fn stable_discovery_falls_back_to_list_when_latest_lacks_rune_manifest() {
         .expect("stable fallback")
         .expect("v0.21.0 expected");
         assert_eq!(found.candidate.version, "0.21.0");
+    });
+}
+
+#[test]
+fn stable_checks_the_designated_rune_release_without_requiring_the_list() {
+    run_async(async {
+        const LATEST: &str = "/repos/NeuralNomadsAI/CodeNomad/releases/latest";
+        let valid = serde_json::json!({
+            "tag_name": "v1.2.0",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-11-30T14:00:00Z",
+            "assets": [{"name": RUNE_MANIFEST_FILENAME}],
+        });
+        let latest_only = start_mock_server(BTreeMap::from([(
+            LATEST.into(),
+            ("200 OK", serde_json::to_vec(&valid).unwrap()),
+        )]))
+        .await;
+        let invalid = start_mock_server(BTreeMap::from([
+            (LATEST.into(), ("200 OK", b"{}".to_vec())),
+            (
+                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30".into(),
+                ("200 OK", b"[]".to_vec()),
+            ),
+        ]))
+        .await;
+        let check = |base| {
+            fetch_release_candidate_with_policy(
+                base,
+                "NeuralNomadsAI/CodeNomad",
+                "1.2.0",
+                UpdateFeed::Stable,
+                true,
+            )
+        };
+        assert_eq!(check(&latest_only).await.unwrap(), None);
+        assert!(matches!(
+            check(&invalid).await,
+            Err(UpdateError::InvalidManifest { .. })
+        ));
+    });
+}
+
+#[test]
+fn unavailable_release_list_is_an_error_on_every_feed() {
+    run_async(async {
+        const LIST: &str = "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30";
+        let missing = start_mock_server(BTreeMap::new()).await;
+        let malformed =
+            start_mock_server(BTreeMap::from([(LIST.into(), ("200 OK", b"{}".to_vec()))])).await;
+        let invalid_entry = start_mock_server(BTreeMap::from([(
+            LIST.into(),
+            ("200 OK", b"[{}]".to_vec()),
+        )]))
+        .await;
+        let empty =
+            start_mock_server(BTreeMap::from([(LIST.into(), ("200 OK", b"[]".to_vec()))])).await;
+
+        for feed in [UpdateFeed::Stable, UpdateFeed::Preview, UpdateFeed::Alpha] {
+            let check = |base| {
+                fetch_release_candidate_with_policy(
+                    base,
+                    "NeuralNomadsAI/CodeNomad",
+                    "1.2.0",
+                    feed,
+                    true,
+                )
+            };
+            assert!(matches!(
+                check(&missing).await,
+                Err(UpdateError::Http { .. })
+            ));
+            assert!(matches!(
+                check(&malformed).await,
+                Err(UpdateError::InvalidManifest { .. })
+            ));
+            assert!(matches!(
+                check(&invalid_entry).await,
+                Err(UpdateError::InvalidManifest { .. })
+            ));
+            assert_eq!(check(&empty).await.unwrap(), None);
+        }
+    });
+}
+
+#[test]
+fn publication_order_only_falls_back_to_semver_if_the_installed_tag_is_absent() {
+    run_async(async {
+        let latest = serde_json::json!([{
+            "tag_name": "v1.2.0-dev-20261130-aaaaaaaa",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-11-30T14:00:00Z",
+            "assets": [{"name": RUNE_MANIFEST_FILENAME}],
+        }]);
+        let routes = BTreeMap::from([(
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30".into(),
+            ("200 OK", serde_json::to_vec(&latest).unwrap()),
+        )]);
+        let absent = start_mock_server(routes.clone()).await;
+        let mut failing_routes = routes;
+        failing_routes.insert(
+            "/repos/NeuralNomadsAI/CodeNomad/releases/tags/v1.2.0-dev-20261130-bbbbbbbb".into(),
+            ("503 Service Unavailable", b"{}".to_vec()),
+        );
+        let unavailable = start_mock_server(failing_routes).await;
+
+        for feed in [UpdateFeed::Preview, UpdateFeed::Alpha] {
+            let check = |base| {
+                fetch_release_candidate_with_policy(
+                    base,
+                    "NeuralNomadsAI/CodeNomad",
+                    "1.2.0-dev-20261130-bbbbbbbb",
+                    feed,
+                    true,
+                )
+            };
+            assert_eq!(check(&absent).await.unwrap(), None);
+            assert!(matches!(
+                check(&unavailable).await,
+                Err(UpdateError::Http { .. })
+            ));
+        }
     });
 }
 

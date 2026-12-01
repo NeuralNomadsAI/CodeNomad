@@ -461,6 +461,12 @@ pub(super) async fn relay(
             return Ok(());
         }
         let version = state.version.fetch_add(1, SeqCst) + 1;
+        if native["type"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("session.execution."))
+        {
+            state.execution_revision.fetch_add(1, SeqCst);
+        }
         if matches!(
             native["type"].as_str(),
             Some("session.moved" | "session.deleted" | "session.revert.committed")

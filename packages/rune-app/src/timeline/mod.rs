@@ -107,7 +107,6 @@ impl Default for OutlineLane {
 
 pub(crate) struct RebindState {
     width: f32,
-    outline_lane: OutlineLane,
 }
 
 #[derive(Default)]
@@ -117,6 +116,7 @@ pub(crate) struct Timeline {
     mutation: Option<(Rc<Cell<u64>>, u64)>,
     cold_only: bool,
     scan: Option<Scan>,
+    selection_suspended: bool,
     prefetched: Option<codenomad_client::timeline::PrefetchedOutline>,
     outline_lane: OutlineLane,
     revision: Arc<OutlineRevision>,
@@ -344,7 +344,13 @@ fn drop_uncacheable_outline(t: &mut Timeline) -> bool {
 }
 
 pub(crate) fn suspend(s: &mut State) {
-    search::close(s);
+    suspend_view(s, false);
+}
+
+fn suspend_view(s: &mut State, keep_outline: bool) {
+    if !keep_outline {
+        search::close(s);
+    }
     cancel_jump(s);
     navigation::clear_browse(s);
     let t = owner(s);
@@ -355,7 +361,9 @@ pub(crate) fn suspend(s: &mut State) {
     t.previews.hide();
     cancel_scan(t);
     t.refresh = true;
-    drop_uncacheable_outline(t);
+    if !keep_outline {
+        drop_uncacheable_outline(t);
+    }
 }
 
 pub(crate) fn observe(s: &mut State, event: &Event) {
@@ -428,6 +436,13 @@ pub(crate) fn observe(s: &mut State, event: &Event) {
             t.refresh |= !t.online;
             t.online = true;
         }
+        Event::GuardedReaderSync { page, fence, .. } if fence.is_current() => {
+            t.refresh |= !t.online;
+            t.online = true;
+            t.changed = true;
+            t.refresh |= t.running && !page.running;
+            t.running = page.running;
+        }
         Event::ReaderSync { .. } | Event::Sync(_) => {
             t.refresh |= !t.online;
             t.online = true;
@@ -450,9 +465,63 @@ fn project_root(s: &State) -> Option<&str> {
 
 pub(crate) fn conversation_shown(s: &State) -> bool {
     !s.screen.is_launcher()
+        && !crate::preview::has_active_preview(s)
         && !crate::files::has_preview(s)
         && !crate::git::has_preview(s)
         && !crate::workspace::mission_has_reader(s)
+}
+
+#[cfg(test)]
+#[test]
+fn web_preview_yields_the_timeline_column_until_closed() {
+    let mut state = crate::init();
+    state.phase = crate::Phase::Ready;
+    let timeline = owner(&mut state);
+    timeline.width = 1200.0;
+    timeline.live = true;
+    timeline.outline = Some(Arc::new(Outline {
+        entries: vec![codenomad_client::timeline::Entry {
+            id: "older-message".into(),
+            seq: 1,
+            kind: codenomad_client::timeline::Kind::User,
+            tools: 0,
+            reasoning: 0,
+            text: Some(1),
+            tool_name: None,
+            layout: None,
+            omitted: None,
+        }],
+        total: 1,
+        cacheable: false,
+        saved: None,
+    }));
+    timeline.index_changed = true;
+    assert!(reproject(&mut state));
+    let mut rt = rune::Runtime::new(
+        state,
+        crate::shell::render::view,
+        (1200.0, 800.0),
+        rune::Env::new(true, 1.0),
+    );
+
+    rt.frame(0.0);
+    assert!(rt.find("timeline-rail-column").is_some());
+    rt.update(crate::preview::toggle_active_session);
+    rt.update(|s, tx| {
+        poll(s, tx);
+    });
+    rt.frame(0.01);
+    assert!(rt.find("web-preview-viewport").is_some());
+    assert!(rt.find("timeline-rail-column").is_none());
+    assert!(rt.find("session-composer").is_some());
+    assert!(rt.state.transcript_display.timeline.has_outline());
+
+    let (x, y) = rt.find("web-preview-close").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.find("web-preview-viewport").is_none());
+    assert!(rt.find("timeline-rail-column").is_some());
 }
 
 pub(crate) fn rail_pageable(s: &State) -> bool {
@@ -494,10 +563,7 @@ pub(super) fn apply_width(s: &mut State, width: f32, tx: &mut rune::Tx) -> bool 
 
 pub(crate) fn rebind_state(s: &State) -> RebindState {
     let t = &s.transcript_display.timeline;
-    RebindState {
-        width: t.width,
-        outline_lane: t.outline_lane.clone(),
-    }
+    RebindState { width: t.width }
 }
 
 pub(crate) fn restore_rebind_state(s: &mut State, saved: RebindState) {
@@ -505,7 +571,6 @@ pub(crate) fn restore_rebind_state(s: &mut State, saved: RebindState) {
     if saved.width.is_finite() && saved.width > 0.0 {
         t.width = saved.width;
     }
-    t.outline_lane = saved.outline_lane;
 }
 
 pub(super) fn bump_width_probe(s: &mut State) {
@@ -525,6 +590,17 @@ pub(crate) fn demanded(s: &State) -> bool {
     conversation_shown(s)
         && crate::settings::show_timeline(s)
         && rune_theme_codenomad::timeline::fits(t.width)
+}
+
+pub(crate) fn suspend_for_selection(s: &mut State) {
+    let timeline = owner(s);
+    timeline.selection_suspended = true;
+    cancel_scan(timeline);
+}
+
+pub(crate) fn resume_after_selection(s: &mut State) {
+    let timeline = owner(s);
+    timeline.refresh |= std::mem::take(&mut timeline.selection_suspended);
 }
 
 pub(crate) fn prefetch_wanted(s: &State) -> bool {
@@ -734,12 +810,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             navigation::clear_browse(s);
         }
         if !on_conversation {
+            let web_preview = crate::preview::is_showing_for_active_session(s);
             if std::mem::take(&mut owner(s).live)
                 || was_visible
-                || search::is_open(s)
+                || (!web_preview && search::is_open(s))
                 || navigation::has_pending_or_locked(s)
             {
-                suspend(s);
+                // A session preview covers the transcript without leaving the current view.
+                suspend_view(s, web_preview);
                 changed = true;
             }
             return changed | navigation::apply_alignment(s, tx);
@@ -815,6 +893,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     }
     let t = owner(s);
     if t.online
+        && !t.selection_suspended
         && t.refresh
         && t.scan.is_none()
         && let Some(backend) = t.backend.clone()

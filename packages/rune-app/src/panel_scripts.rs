@@ -248,6 +248,8 @@ pub(crate) enum Catalogue {
     Failed,
 }
 
+// Written by hand: the style policy reviews every attribute macro, `#[default]` included.
+#[allow(clippy::derivable_impls)]
 impl Default for Catalogue {
     fn default() -> Self {
         Self::Unread
@@ -263,7 +265,7 @@ pub(crate) struct Host {
     listed: bool,
     listing: Option<Receiver<Listing>>,
     cataloguing: Option<Receiver<Listing>>,
-    changing: Option<Receiver<()>>,
+    changing: Option<(After, Receiver<bool>)>,
     loading: HashMap<String, (String, Receiver<Modules>)>,
     failed_loads: HashMap<String, String>,
     panels: HashMap<String, Running>,
@@ -271,6 +273,36 @@ pub(crate) struct Host {
     /// The package whose panel covers the right panel's own tabs.
     pub(crate) active: Option<String>,
     pub(crate) section_open: bool,
+    /// What the Extensions section's search field holds.
+    pub(crate) query: rune::edit::TextEdit,
+    /// The catalogue package whose permissions are being read before installing.
+    pub(crate) reviewed: Option<Package>,
+    /// The digest installed under the reviewed package's id when its review opened.
+    replaces: Option<String>,
+    /// Whether the review shows the package's repository and digest.
+    pub(crate) details_open: bool,
+    pub(crate) trusted: bool,
+    /// The installed package, by id and digest, whose removal awaits confirmation.
+    pub(crate) removal: Option<(String, String)>,
+    /// The last change was refused or did not reach the backend.
+    pub(crate) failed: bool,
+}
+
+/// What closes once a change has succeeded.
+enum After {
+    Nothing,
+    CloseReview,
+    CloseRemoval,
+}
+
+/// What a one-shot answer holds: `None` while it is awaited, `Some(None)` when its sender went
+/// away without answering.
+fn settled<T>(receive: &Receiver<T>) -> Option<Option<T>> {
+    match receive.try_recv() {
+        Ok(answer) => Some(Some(answer)),
+        Err(codenomad_client::TryRecvError::Closed) => Some(None),
+        Err(codenomad_client::TryRecvError::Empty) => None,
+    }
 }
 
 fn scope(backend: &Backend) -> (&str, &str) {
@@ -289,8 +321,10 @@ impl Host {
         &self.packages
     }
 
+    /// A change is under way, or the installed packages are being read: until they are known
+    /// again, nothing else may change.
     pub(crate) fn busy(&self) -> bool {
-        self.changing.is_some()
+        self.changing.is_some() || self.listing.is_some()
     }
 
     /// Updates the backend handle without starting network reads yet.
@@ -309,6 +343,12 @@ impl Host {
             backend: backend.cloned(),
             ..Host::default()
         };
+    }
+
+    /// Reads the installed packages again at the next `poll`: the store is the profile's, and
+    /// another project's tab may have changed it while this one was away.
+    pub(crate) fn revalidate(&mut self) {
+        self.listed = false;
     }
 
     /// Follows the conversation's backend: another backend or workspace starts afresh, the
@@ -336,15 +376,18 @@ impl Host {
         self.listing = Some(receive);
     }
 
-    /// Reads the online catalogue once the Extensions section is first opened.
+    /// Shows or hides the Extensions section; its first opening reads the online catalogue.
     pub(crate) fn open_section(&mut self, wake: &codenomad_client::Wake) {
         self.section_open = !self.section_open;
+        if self.section_open && matches!(self.catalogue, Catalogue::Unread | Catalogue::Failed) {
+            self.read_catalogue(wake);
+        }
+    }
+
+    fn read_catalogue(&mut self, wake: &codenomad_client::Wake) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if !self.section_open || !matches!(self.catalogue, Catalogue::Unread | Catalogue::Failed) {
-            return;
-        }
         let ((send, receive), wake) = (bounded(1), wake.clone());
         platform::spawn(async move {
             let _ = send
@@ -355,64 +398,121 @@ impl Host {
         (self.catalogue, self.cataloguing) = (Catalogue::Reading, Some(receive));
     }
 
-    /// Installs the catalogue's package and enables it, or flips an installed one.
-    pub(crate) fn toggle(&mut self, package: &Package, wake: &codenomad_client::Wake) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        if self.changing.is_some() {
+    /// Reads the installed packages and the catalogue again.
+    pub(crate) fn refresh(&mut self, wake: &codenomad_client::Wake) {
+        if self.reading() || self.changing.is_some() {
             return;
         }
-        let installed = self
-            .packages
-            .iter()
-            .find(|row| row.id == package.id)
-            .cloned();
-        let ((send, receive), wake, wanted) = (bounded(1), wake.clone(), package.clone());
-        platform::spawn(async move {
-            let done = match installed {
-                Some(row) => {
-                    backend
-                        .change_panel_script(&row.id, &row.digest, Some(!row.enabled))
-                        .await
-                }
-                None => match backend
-                    .install_panel_script(&wanted.id, &wanted.digest)
-                    .await
-                {
-                    Ok(()) => {
-                        backend
-                            .change_panel_script(&wanted.id, &wanted.digest, Some(true))
-                            .await
-                    }
-                    failed => failed,
-                },
-            };
-            let _ = done;
-            let _ = send.send(()).await;
-            wake();
-        });
-        self.changing = Some(receive);
+        self.failed = false;
+        self.list(wake);
+        self.read_catalogue(wake);
     }
 
-    /// Installs the catalogue's version of an installed package in its place; it stays enabled
-    /// or disabled as it was.
-    pub(crate) fn replace(&mut self, package: &Package, wake: &codenomad_client::Wake) {
+    /// Whether the catalogue or the installed packages are being read.
+    pub(crate) fn reading(&self) -> bool {
+        self.cataloguing.is_some() || self.listing.is_some()
+    }
+
+    /// The catalogue's packages, empty until it is read.
+    pub(crate) fn offered(&self) -> &[Package] {
+        match &self.catalogue {
+            Catalogue::Listed(packages) => packages,
+            _ => &[],
+        }
+    }
+
+    /// One change at a time: its outcome is settled in `poll`.
+    fn change<F>(
+        &mut self,
+        wake: &codenomad_client::Wake,
+        after: After,
+        run: impl FnOnce(Backend) -> F,
+    ) where
+        F: std::future::Future<Output = bool> + Send + 'static,
+    {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if self.changing.is_some() {
+        if self.busy() {
             return;
         }
-        let ((send, receive), wake, wanted) = (bounded(1), wake.clone(), package.clone());
+        self.failed = false;
+        let ((send, receive), wake, work) = (bounded(1), wake.clone(), run(backend));
         platform::spawn(async move {
-            let _ = backend
-                .install_panel_script(&wanted.id, &wanted.digest)
-                .await;
-            let _ = send.send(()).await;
+            let _ = send.send(work.await).await;
             wake();
         });
-        self.changing = Some(receive);
+        self.changing = Some((after, receive));
+    }
+
+    /// Shows or hides an installed package's tab: an enabled package runs its panel.
+    pub(crate) fn set_enabled(
+        &mut self,
+        package: &Package,
+        enabled: bool,
+        wake: &codenomad_client::Wake,
+    ) {
+        let (id, digest) = (package.id.clone(), package.digest.clone());
+        self.change(wake, After::Nothing, |backend| async move {
+            backend
+                .change_panel_script(&id, &digest, Some(enabled))
+                .await
+                .is_ok()
+        });
+    }
+
+    /// Opens the catalogue package's review, where its permissions are read before installing.
+    pub(crate) fn review(&mut self, package: Package) {
+        self.close_review();
+        self.replaces = self
+            .packages
+            .iter()
+            .find(|installed| installed.id == package.id)
+            .map(|installed| installed.digest.clone());
+        (self.reviewed, self.removal) = (Some(package), None);
+    }
+
+    pub(crate) fn close_review(&mut self) {
+        (self.reviewed, self.replaces) = (None, None);
+        (self.trusted, self.details_open) = (false, false);
+    }
+
+    /// Forgets what was being decided: a review or a removal does not survive its section
+    /// being closed.
+    fn forget_pending(&mut self) {
+        self.close_review();
+        self.removal = None;
+    }
+
+    /// Installs the reviewed package once its author is trusted. It starts disabled.
+    pub(crate) fn install(&mut self, wake: &codenomad_client::Wake) {
+        let Some(package) = self.reviewed.clone().filter(|_| self.trusted) else {
+            return;
+        };
+        let replaces = self.replaces.clone();
+        self.change(wake, After::CloseReview, |backend| async move {
+            backend
+                .install_panel_script(&package, replaces.as_deref())
+                .await
+                .is_ok()
+        });
+    }
+
+    /// Asks before removing: `remove` acts on the package named here.
+    pub(crate) fn ask_removal(&mut self, package: &Package) {
+        self.removal = Some((package.id.clone(), package.digest.clone()));
+    }
+
+    pub(crate) fn remove(&mut self, wake: &codenomad_client::Wake) {
+        let Some((id, digest)) = self.removal.clone() else {
+            return;
+        };
+        self.change(wake, After::CloseRemoval, |backend| async move {
+            backend
+                .change_panel_script(&id, &digest, None)
+                .await
+                .is_ok()
+        });
     }
     fn start(
         &mut self,
@@ -471,7 +571,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 .launcher()
                 .is_some_and(|launcher| !launcher.authentication_required));
     let mut changed = false;
+    let customizing = s.status_services.customize.popover_open;
     let host = &mut *s.panel_scripts;
+    if !(customizing && host.section_open) {
+        host.forget_pending();
+    }
     if ready_to_list && host.backend.is_some() && !host.listed && host.listing.is_none() {
         host.list(&wake);
     }
@@ -484,9 +588,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if followed {
         *host.session.borrow_mut() = session.clone();
     }
-    if let Some(Ok(listed)) = host.listing.as_ref().map(|receive| receive.try_recv()) {
+    if let Some(listed) = host.listing.as_ref().and_then(settled) {
         host.listing = None;
-        if let Ok(packages) = listed {
+        // Unread: the rows shown may be out of date, and the section says so.
+        host.failed |= !matches!(listed, Some(Ok(_)));
+        if let Some(Ok(packages)) = listed {
             host.failed_loads.clear();
             host.panels.retain(|id, running| {
                 packages.iter().any(|package| {
@@ -505,17 +611,30 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    if let Some(Ok(listed)) = host.cataloguing.as_ref().map(|receive| receive.try_recv()) {
-        (host.cataloguing, host.catalogue) =
-            (None, listed.map_or(Catalogue::Failed, Catalogue::Listed));
+    if let Some(listed) = host.cataloguing.as_ref().and_then(settled) {
+        host.cataloguing = None;
+        host.catalogue = match listed {
+            Some(Ok(packages)) => Catalogue::Listed(packages),
+            _ => Catalogue::Failed,
+        };
         changed = true;
     }
-    if host
+    if let Some(done) = host
         .changing
         .as_ref()
-        .is_some_and(|receive| receive.try_recv().is_ok())
+        .and_then(|(_, receive)| settled(receive))
     {
-        host.changing = None;
+        let done = done == Some(true);
+        let after = host.changing.take().map(|(after, _)| after);
+        host.failed = !done;
+        match after {
+            Some(After::CloseReview) if done => {
+                host.close_review();
+                host.query = rune::edit::TextEdit::default();
+            }
+            Some(After::CloseRemoval) if done => host.removal = None,
+            _ => {}
+        }
         host.list(&wake);
         changed = true;
     }
@@ -553,7 +672,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         .loading
         .iter()
         .filter_map(|(id, (digest, receive))| {
-            Some((id.clone(), digest.clone(), receive.try_recv().ok()?))
+            Some((
+                id.clone(),
+                digest.clone(),
+                settled(receive)?.unwrap_or(Err(())),
+            ))
         })
         .collect();
     for (id, digest, modules) in arrived {

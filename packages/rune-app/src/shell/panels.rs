@@ -9,6 +9,7 @@ use rune_theme_codenomad::{
         self, CENTER_MIN, PANEL_DEFAULT, PANEL_MIN,
         icons::{LEFT, RIGHT},
     },
+    status_panel,
 };
 const KEYS: [&str; 2] = ["sessions-panel-toggle", "right-panel-toggle"];
 const LABELS: [&str; 2] = ["window.menu.leftPanel", "window.menu.rightPanel"];
@@ -36,6 +37,7 @@ pub struct Panels {
     pub(crate) new_instance_launcher: Box<super::new_instance_launcher::LauncherMenu>,
     pub(crate) worktree_dialogs: Box<super::worktree_dialogs::Host>,
     pub(crate) tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState,
+    pub(super) status_hints: status_panel::Hints,
     #[cfg(target_arch = "wasm32")]
     orientation_watch: Option<super::web_orientation::Watch>,
     #[cfg(target_arch = "wasm32")]
@@ -69,6 +71,7 @@ impl Default for Panels {
             new_instance_launcher: Box::default(),
             worktree_dialogs: Box::default(),
             tab_strip: rune_theme_codenomad::tabs::scroll::TabStripState::default(),
+            status_hints: status_panel::Hints::default(),
             #[cfg(target_arch = "wasm32")]
             orientation_watch: None,
             #[cfg(target_arch = "wasm32")]
@@ -275,6 +278,7 @@ impl Panels {
             self.right_width_initialized = true;
         }
         let prev_floating = self.floating;
+        let sessions_were_visible = self.visible(0);
         self.width = width;
         self.touch = touch;
         let portrait = self.resolve_portrait(width, height, touch, screen_portrait);
@@ -304,6 +308,19 @@ impl Panels {
             self.screen_portrait = None;
         }
         self.dock_floating();
+        if sessions_were_visible
+            && !self.visible(0)
+            && [
+                REGIONS[0],
+                "session-archive-filter-content",
+                "session-sort-filter-content",
+                "session-worktree-filter-content",
+            ]
+            .iter()
+            .any(|key| tx.focus_within(key))
+        {
+            tx.focus_when_shown(KEYS[0], tx.focus_visible());
+        }
         if self.resizing.is_some_and(|i| !self.visible(i)) {
             self.resizing = None;
         }
@@ -498,19 +515,28 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             e
         }
     };
-    let panel = |i: usize, width, floating| {
+    let mut panel_overlays = Vec::new();
+    let mut panel = |i: usize, width, is_floating| {
         let content = if i == 0 {
-            sidebar::view(s, width, touch, rtl, floating)
+            sidebar::view(s, width, touch, rtl, is_floating, &mut panel_overlays)
+        } else if floating != Some(0)
+            && right_panel::effective_active_tab(s) == crate::workspace::RightPanelTab::Status
+        {
+            let (content, overlays) = status_panel::collect_overlays(&s.shell.status_hints, || {
+                right_panel::view(s, width, touch, is_floating)
+            });
+            panel_overlays.extend(overlays);
+            content
         } else {
-            right_panel::view(s, width, touch, floating)
+            right_panel::view(s, width, touch, is_floating)
         };
-        let pane = shell::panel(width, floating)
+        let pane = shell::panel(width, is_floating)
             .key(REGIONS[i])
             .role("region")
             .label(t(LABELS[i]))
             .focus_return(KEYS[i])
             .child(content);
-        if floating {
+        if is_floating {
             pane
         } else {
             let scope = s.input_scope.clone();
@@ -602,7 +628,10 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
             .child(rune_theme_codenomad::layout::panel_divider())
             .child(panel(1, width, false));
     }
-    let mut root = shell::frame().key("session-shell").on_key(panel_keys);
+    let mut root = shell::frame()
+        .key("session-shell")
+        .on_key_preview(super::dismiss_status_hint)
+        .on_key(panel_keys);
     if project {
         for i in 0..2 {
             root = root.child(shell::toggle(
@@ -625,6 +654,7 @@ pub fn view(s: &State, touch: bool, project: bool, body: El) -> El {
         };
         root = root.child(panel(index, width, true));
     }
+    header_overlays.extend(panel_overlays);
     rune_theme_codenomad::layout::with_overlays(root, header_overlays)
 }
 

@@ -665,6 +665,7 @@ fn task_links_row<S: 'static>(
                             task_key: tkey.clone(),
                         });
                         p.detail.cancel_lookup();
+                        p.acknowledge_task(&mid, tid, &tkey);
                         p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                         tx.focus("mission-reader-close", tx.focus_visible());
                     } else {
@@ -846,6 +847,7 @@ fn task_body<S: 'static>(
                                 task_key: tkey.clone(),
                             });
                             p.detail.cancel_lookup();
+                            p.acknowledge_task(&mid, tid, &tkey);
                             p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                             tx.focus("mission-reader-close", tx.focus_visible());
                         } else {
@@ -881,6 +883,7 @@ fn task_body<S: 'static>(
                             task_key: tkey.clone(),
                         });
                         p.detail.cancel_lookup();
+                        p.acknowledge_task(&mid, &tid, &tkey);
                         p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                         tx.focus("mission-reader-close", tx.focus_visible());
                         p.wake();
@@ -920,6 +923,7 @@ fn task_body<S: 'static>(
                                 task_key: tkey.clone(),
                             });
                             p.detail.cancel_lookup();
+                            p.acknowledge_task(&mid, tid, &tkey);
                             p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                             tx.focus("mission-reader-close", tx.focus_visible());
                         } else {
@@ -1169,6 +1173,7 @@ fn task_body<S: 'static>(
                                     task_key: tkey.clone(),
                                 });
                                 p.detail.cancel_lookup();
+                                p.acknowledge_task(&mid, tid, &tkey);
                                 p.reader.open_task(mid.clone(), tid.clone(), tkey.clone());
                                 tx.focus("mission-reader-close", tx.focus_visible());
                             } else {

@@ -11,6 +11,7 @@ struct BaseModel {
     name: String,
     reference: serde_json::Value,
     has_variant: bool,
+    unavailable: bool,
 }
 
 pub(super) fn ref_pair(reference: &serde_json::Value) -> Option<(&str, &str)> {
@@ -69,8 +70,35 @@ fn base_models(agent: &crate::agent::Ui) -> Vec<BaseModel> {
                 name,
                 reference: model.reference.clone(),
                 has_variant,
+                unavailable: false,
             });
         }
+    }
+    if let Some((reference, (provider_id, model_id))) = agent
+        .current
+        .as_ref()
+        .and_then(|r| ref_pair(r).map(|p| (r, p)))
+        && !out
+            .iter()
+            .any(|m| m.provider_id == provider_id && m.model_id == model_id)
+    {
+        out.push(BaseModel {
+            provider_id: provider_id.to_owned(),
+            model_id: model_id.to_owned(),
+            provider_label: agent
+                .provider_names
+                .get(provider_id)
+                .cloned()
+                .unwrap_or_else(|| provider_id.to_owned()),
+            name: rune_theme_codenomad::catalogue::format(
+                crate::strings::locale(),
+                "modelSelector.unavailableModel",
+                &[("model", model_id)],
+            ),
+            reference: reference.clone(),
+            has_variant: false,
+            unavailable: true,
+        });
     }
     out.sort_by(|a, b| {
         a.provider_label
@@ -188,17 +216,17 @@ fn close_picker(s: &mut State, focus_trigger: bool, focus_visible: bool, tx: &mu
     tx.instant();
 }
 
+fn model_visible(s: &State, model: &BaseModel) -> bool {
+    crate::settings::is_model_visible(s, &model.provider_id, &model.model_id)
+}
+
 fn visible_groups(
     all: Vec<BaseModel>,
     query: &str,
     favorites: &[(String, String)],
-    favorites_only: bool,
+    filter_favorites: bool,
     current_pair: Option<(&str, &str)>,
 ) -> Vec<(String, Vec<BaseModel>)> {
-    let has_favorites = all
-        .iter()
-        .any(|m| is_favorite(favorites, &m.provider_id, &m.model_id));
-    let filter_favorites = favorites_only && has_favorites;
     let mut groups: Vec<(String, Vec<BaseModel>)> = Vec::new();
     for model in all.into_iter().filter(|m| {
         let in_mode = !filter_favorites
@@ -217,51 +245,54 @@ fn visible_groups(
 }
 
 fn flat_choices(groups: &[(String, Vec<BaseModel>)]) -> Vec<BaseModel> {
-    let mut flat = Vec::with_capacity(groups.iter().map(|(_, items)| items.len()).sum::<usize>());
-    for (_, items) in groups {
-        flat.extend(items.iter().cloned());
-    }
-    flat
+    groups
+        .iter()
+        .flat_map(|(_, items)| items)
+        .filter(|item| !item.unavailable)
+        .cloned()
+        .collect()
+}
+
+pub(super) fn can_open(s: &State) -> bool {
+    matches!(s.phase, Phase::Ready | Phase::Streaming)
+        && s.agent
+            .as_ref()
+            .is_some_and(|agent| agent.online && (!agent.busy || agent.model_pick_pending()))
+}
+
+fn can_choose(s: &State) -> bool {
+    can_open(s) && s.agent.as_ref().is_some_and(|agent| !agent.model_locked())
 }
 
 fn choose_base(s: &mut State, choice: &BaseModel, focus_visible: bool, tx: &mut Tx) {
-    let disabled =
-        s.phase != Phase::Ready || s.agent.as_ref().is_none_or(|agent| agent.model_locked());
-    if disabled {
+    if choice.unavailable || !can_choose(s) || !model_visible(s, choice) {
         return;
     }
-    let effective_agent = s
+    let Some(agent) = s.agent.as_ref() else {
+        return;
+    };
+    let reference = resolve_model_choice(
+        s,
+        agent,
+        &choice.provider_id,
+        &choice.model_id,
+        &choice.reference,
+    );
+    let agent_id = super::selectors::effective_agent_id(agent).map(str::to_owned);
+    if let Some(result) = s
         .agent
-        .as_ref()
-        .and_then(super::selectors::effective_agent_id)
-        .map(str::to_owned);
-    let reference = s.agent.as_ref().map(|agent| {
-        resolve_model_choice(
+        .as_mut()
+        .and_then(|agent| agent.pick_model(reference))
+    {
+        super::recall::remember_model_pick(
             s,
-            agent,
             &choice.provider_id,
             &choice.model_id,
-            &choice.reference,
-        )
-    });
-    if let (Some(reference), Some(agent)) = (reference, s.agent.as_mut()) {
-        agent.choose_model(reference);
-        agent.picker = false;
+            agent_id,
+            result,
+        );
+        close_picker(s, true, focus_visible, tx);
     }
-    if !choice.provider_id.is_empty() && !choice.model_id.is_empty() {
-        crate::settings::add_recent_model(s, &choice.provider_id, &choice.model_id);
-        if let Some(agent_id) = effective_agent {
-            super::recall::set_agent_model_selection(
-                s,
-                &agent_id,
-                &choice.provider_id,
-                &choice.model_id,
-            );
-        }
-    }
-    s.composer.model_picker_active = None;
-    tx.focus("composer-model-selector", focus_visible);
-    tx.instant();
 }
 
 pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
@@ -269,16 +300,23 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
         return;
     };
     let scope = s.input_scope.clone();
-    let disabled = agent.model_locked() || s.phase != Phase::Ready;
+    let disabled = !can_choose(s);
     let current_pair = agent.current.as_ref().and_then(ref_pair);
-    let all = base_models(agent);
+    let mut all = base_models(agent);
+    all.retain(|model| model.unavailable || model_visible(s, model));
     let query = agent.search.text.trim().to_lowercase();
     let favorites = crate::settings::model_favorites(s);
     let favorites_only = crate::settings::model_favorites_only(s);
     let has_favorites = all
         .iter()
-        .any(|m| is_favorite(&favorites, &m.provider_id, &m.model_id));
-    let groups = visible_groups(all, &query, &favorites, favorites_only, current_pair);
+        .any(|m| !m.unavailable && is_favorite(&favorites, &m.provider_id, &m.model_id));
+    let groups = visible_groups(
+        all,
+        &query,
+        &favorites,
+        favorites_only && has_favorites,
+        current_pair,
+    );
     let flat = flat_choices(&groups);
     let highlighted = (!flat.is_empty()).then(|| {
         s.composer
@@ -320,10 +358,13 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             let selected = current_pair
                 == Some((item.provider_id.as_str(), item.model_id.as_str()))
                 || (current_pair.is_none() && Some(&item.reference) == agent.current.as_ref());
-            let is_highlighted = highlighted == Some(flat_index);
+            let is_highlighted = !item.unavailable && highlighted == Some(flat_index);
             let subtitle = model_subtitle(item);
             let favorite = is_favorite(&favorites, &item.provider_id, &item.model_id);
-            let trailing = (!item.provider_id.is_empty() && !item.model_id.is_empty()).then(|| {
+            let trailing = (!item.unavailable
+                && !item.provider_id.is_empty()
+                && !item.model_id.is_empty())
+            .then(|| {
                 let fav_scope = scope.clone();
                 let fav_provider = item.provider_id.clone();
                 let fav_model = item.model_id.clone();
@@ -355,7 +396,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                 subtitle.as_deref(),
                 selected,
                 is_highlighted,
-                disabled,
+                disabled || item.unavailable,
                 trailing,
                 move |s: &mut State, tx| {
                     if !s.current_scope(&press_scope) {
@@ -370,11 +411,13 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
                     }
                 },
             ));
-            flat_index += 1;
+            if !item.unavailable {
+                flat_index += 1;
+            }
         }
     }
 
-    if flat.is_empty() {
+    if groups.is_empty() {
         list = list.child(model_picker::model_picker_empty(t("unifiedPicker.empty")));
     }
 
@@ -408,7 +451,7 @@ pub(super) fn overlay(s: &State, layer: &mut Vec<El>) {
             close_picker(s, false, false, tx);
             return false;
         }
-        if event.mods != rune::Mods::default() {
+        if event.key != Key::Enter && event.mods != rune::Mods::default() {
             return false;
         }
         match event.key {

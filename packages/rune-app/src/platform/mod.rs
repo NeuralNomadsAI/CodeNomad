@@ -502,8 +502,12 @@ pub fn preferences_window<S: 'static>(
     close: fn(&mut S, &mut rune::Tx),
     focus: fn(&mut S, bool, &mut rune::Tx),
 ) -> rune::WindowHandle {
-    let spec = rune::WindowSpec::new("preferences", spec)
+    let spec = automation::secondary(automation::SETTINGS_WINDOW_ID, spec)
         .state(state)
+        .on_close_request(|_, _| {
+            automation::close_secondary(automation::SETTINGS_WINDOW_ID);
+            rune_theme_codenomad::shell::CloseResponse::Close
+        })
         .on_close(close)
         .on_focus(focus);
     preferences_placement::open(spec, owner)

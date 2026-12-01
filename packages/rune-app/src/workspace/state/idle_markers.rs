@@ -50,6 +50,13 @@ pub(super) struct Tracker {
 }
 
 impl Tracker {
+    pub(super) fn mission_working_sessions(&self) -> impl Iterator<Item = &str> {
+        self.sessions
+            .iter()
+            .filter(|(_, marker)| marker.working)
+            .map(|(id, _)| id.as_str())
+    }
+
     pub(super) fn hydrate_seen_interrupted(
         &mut self,
         saved: &std::collections::BTreeMap<String, u64>,
@@ -511,7 +518,7 @@ fn apply_hints(
     now: f64,
     keep_unseen: bool,
 ) -> bool {
-    let mut archive_changed = false;
+    let mut catalogue_changed = false;
     let mut seen_changed = false;
     let active = ui.active;
     for (index, entry) in ui.entries.iter_mut().enumerate() {
@@ -591,22 +598,41 @@ fn apply_hints(
                     }
                     s.session_snapshots.remove_session(&ws_id, &hint.session);
                     s.saved_form_drafts.remove_session(&ws_id, &hint.session);
-                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
-                        conn.client.remove_session_node(&ws_id, &hint.session);
+                    if let Some(l) = s.screen.launcher_mut() {
+                        if l.project.as_ref().is_some_and(|p| p.id == ws_id) {
+                            l.search_results.forget_session(&hint.session);
+                            l.sessions.retain(|row| row.id != hint.session);
+                            l.linked.rows.retain(|row| row.id != hint.session);
+                            l.listed_sessions.remove(&hint.session);
+                            catalogue_changed = true;
+                        }
+                        if let Some(conn) = &l.connection {
+                            conn.client
+                                .remove_session_archived_flag(&ws_id, &hint.session);
+                            conn.client.remove_session_node(&ws_id, &hint.session);
+                        }
                     }
                 }
-                SessionActivityKind::Archived => {
-                    if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
-                        conn.client
-                            .set_session_archived_flag(&ws_id, &hint.session, true);
-                        archive_changed = true;
+                SessionActivityKind::Moved => {
+                    if let Some(l) = s.screen.launcher_mut()
+                        && l.project.as_ref().is_some_and(|p| p.id == ws_id)
+                    {
+                        l.search_results.invalidate_catalogue();
+                        catalogue_changed = true;
                     }
                 }
-                SessionActivityKind::Unarchived => {
+                SessionActivityKind::Archived | SessionActivityKind::Unarchived => {
+                    let archived = matches!(hint.kind, SessionActivityKind::Archived);
                     if let Some(conn) = s.screen.launcher().and_then(|l| l.connection.as_ref()) {
                         conn.client
-                            .set_session_archived_flag(&ws_id, &hint.session, false);
-                        archive_changed = true;
+                            .set_session_archived_flag(&ws_id, &hint.session, archived);
+                        catalogue_changed = true;
+                    }
+                    if s.screen
+                        .launcher()
+                        .is_some_and(|l| l.project.as_ref().is_some_and(|p| p.id == ws_id))
+                    {
+                        crate::shell::session_actions::archive_changed(s, &hint.session, archived);
                     }
                 }
                 SessionActivityKind::ResetWorkspace => {
@@ -618,7 +644,7 @@ fn apply_hints(
     if seen_changed {
         ui.changed();
     }
-    archive_changed
+    catalogue_changed
 }
 
 fn native_interrupted_boundary(s: &State, entry: &Entry, session_id: &str) -> Option<u64> {

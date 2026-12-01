@@ -79,6 +79,19 @@ pub(super) struct Storage {
     loaded: Vec<Project>,
     agent_models: HashMap<Project, AgentModelMap>,
     pending_receipts: VecDeque<(String, Backend, Project, String)>,
+    model_picks: Vec<ModelPick>,
+}
+
+struct ModelPick {
+    project: Project,
+    session: String,
+    input_scope: std::rc::Rc<()>,
+    backend: Option<Backend>,
+    settings_owner: Option<crate::settings::ServerOwner>,
+    provider_id: String,
+    model_id: String,
+    agent_id: Option<String>,
+    result: Option<Receiver<bool>>,
 }
 
 impl Storage {
@@ -209,43 +222,169 @@ pub(crate) fn agent_model_selection(s: &State, agent_id: &str) -> Option<(String
         .cloned()
 }
 
-pub(crate) fn set_agent_model_selection(
-    s: &mut State,
-    agent_id: &str,
-    provider_id: &str,
-    model_id: &str,
-) {
+fn set_agent_model_selection(s: &mut State, pick: &ModelPick, agent_id: String) {
+    let (provider_id, model_id) = (&pick.provider_id, &pick.model_id);
     if agent_id.is_empty() || provider_id.is_empty() || model_id.is_empty() {
         return;
     }
-    let Some((project, _, _)) = scope(s) else {
-        return;
-    };
-    let next = (provider_id.to_owned(), model_id.to_owned());
+    let next = (provider_id.clone(), model_id.clone());
     let entry = s
         .prompt_history
         .persistence
         .agent_models
-        .entry(project.clone())
+        .entry(pick.project.clone())
         .or_default();
-    if entry.get(agent_id) == Some(&next) {
+    if entry.get(&agent_id) == Some(&next) {
         return;
     }
-    entry.insert(agent_id.to_owned(), next);
-    let Some(backend) = s.composer.picker.backend().cloned() else {
-        return;
-    };
-    if backend.session_directory.is_some() {
+    entry.insert(agent_id.clone(), next);
+    if let Some(backend) = pick.backend.as_ref().filter(|backend| {
+        backend.session_directory.is_some()
+            && crate::settings::ServerOwner::backend_verified(backend)
+    }) {
         s.prompt_history.persistence.enqueue(
             Job::SetAgentModel(
-                backend,
-                project,
-                agent_id.to_owned(),
-                provider_id.to_owned(),
-                model_id.to_owned(),
+                backend.clone(),
+                pick.project.clone(),
+                agent_id,
+                provider_id.clone(),
+                model_id.clone(),
             ),
             s.wake.clone(),
         );
+    }
+}
+
+pub(crate) fn remember_model_pick(
+    s: &mut State,
+    provider_id: &str,
+    model_id: &str,
+    agent_id: Option<String>,
+    result: Receiver<bool>,
+) {
+    if let Some((project, _, session)) = scope(s) {
+        let backend = s.composer.picker.backend().cloned();
+        let settings_owner = crate::settings::bound_backend(s)
+            .as_ref()
+            .map(crate::settings::ServerOwner::from_backend);
+        s.prompt_history.persistence.model_picks.push(ModelPick {
+            project,
+            session,
+            input_scope: s.input_scope.clone(),
+            backend,
+            settings_owner,
+            provider_id: provider_id.into(),
+            model_id: model_id.into(),
+            agent_id,
+            result: Some(result),
+        });
+    }
+}
+
+pub(crate) fn remember_confirmed_model_picks(s: &mut State) -> bool {
+    let active = scope(s);
+    let picks = &mut s.prompt_history.persistence.model_picks;
+    picks.retain(|pick| {
+        pick.result
+            .as_ref()
+            .is_none_or(|result| !result.is_closed() || !result.is_empty())
+    });
+    let waiting = active.as_ref().is_some_and(|(project, _, session)| {
+        picks.iter().any(|pick| {
+            &pick.project == project
+                && &pick.session == session
+                && pick.result.as_ref().is_some_and(Receiver::is_empty)
+        })
+    });
+    let mut changed = s
+        .agent
+        .as_mut()
+        .is_some_and(|agent| agent.observe_departed_model_pick(waiting));
+    if picks.is_empty() {
+        return changed;
+    }
+    let settings = crate::settings::bound_backend(s);
+    let launcher = s.screen.launcher().and_then(|l| l.connection.clone());
+    let awaiting_refresh = s
+        .agent
+        .as_ref()
+        .is_some_and(crate::agent::Ui::model_pick_pending);
+    while let Some(index) = s
+        .prompt_history
+        .persistence
+        .model_picks
+        .iter()
+        .position(|pick| {
+            if awaiting_refresh
+                && active.as_ref().is_some_and(|(project, _, session)| {
+                    &pick.project == project && &pick.session == session
+                })
+            {
+                return false;
+            }
+            if let Some(result) = &pick.result {
+                !result.is_empty()
+            } else {
+                settings_match(pick, settings.as_ref(), launcher.as_ref())
+            }
+        })
+    {
+        let mut pick = s.prompt_history.persistence.model_picks.remove(index);
+        if pick
+            .result
+            .take()
+            .is_some_and(|result| result.try_recv() != Ok(true))
+        {
+            continue;
+        }
+        if !s.current_scope(&pick.input_scope)
+            && active.as_ref().is_some_and(|(project, _, session)| {
+                &pick.project == project && &pick.session == session
+            })
+            && let Some(agent) = s.agent.as_mut()
+        {
+            agent.observe_departed_model_pick(true);
+            changed |= agent.observe_departed_model_pick(false);
+        }
+        if let Some(agent_id) = pick.agent_id.take() {
+            set_agent_model_selection(s, &pick, agent_id);
+        }
+        if settings_match(&pick, settings.as_ref(), launcher.as_ref()) {
+            crate::settings::add_recent_model(s, &pick.provider_id, &pick.model_id);
+            changed = true;
+        } else if pick.settings_owner.is_some() {
+            // The state document follows the selected server; never send this choice to another one.
+            if s.prompt_history.persistence.model_picks.len() >= 64 {
+                if let Some(old) = s
+                    .prompt_history
+                    .persistence
+                    .model_picks
+                    .iter()
+                    .position(|p| p.result.is_none())
+                {
+                    s.prompt_history.persistence.model_picks.remove(old);
+                } else {
+                    continue;
+                }
+            }
+            s.prompt_history.persistence.model_picks.push(pick);
+        }
+    }
+    changed
+}
+
+fn settings_match(
+    pick: &ModelPick,
+    settings: Option<&Backend>,
+    launcher: Option<&Backend>,
+) -> bool {
+    match (pick.settings_owner.as_ref(), settings) {
+        (Some(owner), Some(backend)) => {
+            owner.verified_for_write(backend)
+                && launcher.is_none_or(|connection| owner.same_backend_server(connection))
+        }
+        (None, None) => true,
+        _ => false,
     }
 }
 
@@ -270,6 +409,7 @@ pub(crate) fn fixture_agent_model_selection(
 }
 
 pub(crate) fn poll(s: &mut State) -> bool {
+    let mut changed = remember_confirmed_model_picks(s);
     if (s.draft.focused
         || s.composer.agent_picker.is_some()
         || s.agent.as_ref().is_some_and(|a| a.picker))
@@ -281,7 +421,6 @@ pub(crate) fn poll(s: &mut State) -> bool {
         connect(s);
     }
     let history = &mut s.prompt_history;
-    let mut changed = false;
     while let Some((project, payload)) = history
         .persistence
         .pipe

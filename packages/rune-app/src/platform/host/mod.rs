@@ -8,8 +8,9 @@ use codenomad_client::backend::Backend;
 use codenomad_host_process::OwnedProcess;
 pub use config::LaunchConfig;
 pub(crate) use config::{discover_sibling_server, profile_name, standalone_state_directory};
+pub(crate) use lease::desktop_scope_in_use;
 #[cfg(not(target_os = "android"))]
-pub(crate) use lease::{AttachHold, has_attached_windows, hold_attached};
+pub(crate) use lease::{AttachHold, has_attached_windows, hold_attached, presence_in_use};
 #[cfg(not(target_os = "android"))]
 pub(crate) use protocol::loopback_url;
 use std::{

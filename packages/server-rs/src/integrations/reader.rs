@@ -149,10 +149,22 @@ pub(crate) async fn read(
     workspace_id: &str,
     location: &ControlLocation,
     principal: Option<&CancellationToken>,
+    reuse_catalog: bool,
 ) -> Result<IntegrationsResponse, Fail> {
-    read_with_timeout(app, workspace_id, location, principal, INTEGRATION_STATUS_TIMEOUT).await
+    read_inner(
+        app,
+        workspace_id,
+        location,
+        principal,
+        INTEGRATION_STATUS_TIMEOUT,
+        reuse_catalog,
+        #[cfg(test)]
+        None,
+    )
+    .await
 }
 
+#[cfg(test)]
 pub(crate) async fn read_with_timeout(
     app: &App,
     workspace_id: &str,
@@ -160,16 +172,7 @@ pub(crate) async fn read_with_timeout(
     principal: Option<&CancellationToken>,
     timeout: Duration,
 ) -> Result<IntegrationsResponse, Fail> {
-    read_inner(
-        app,
-        workspace_id,
-        location,
-        principal,
-        timeout,
-        #[cfg(test)]
-        None,
-    )
-    .await
+    read_inner(app, workspace_id, location, principal, timeout, false, None).await
 }
 
 #[cfg(test)]
@@ -181,7 +184,7 @@ pub(crate) async fn read_with_timeout_and_headers_hook(
     timeout: Duration,
     on_status_headers: Arc<tokio::sync::Notify>,
 ) -> Result<IntegrationsResponse, Fail> {
-    read_inner(app, workspace_id, location, principal, timeout, Some(on_status_headers)).await
+    read_inner(app, workspace_id, location, principal, timeout, false, Some(on_status_headers)).await
 }
 
 async fn read_inner(
@@ -190,11 +193,17 @@ async fn read_inner(
     location: &ControlLocation,
     principal: Option<&CancellationToken>,
     timeout: Duration,
+    reuse_catalog: bool,
     #[cfg(test)] on_status_headers: Option<Arc<tokio::sync::Notify>>,
 ) -> Result<IntegrationsResponse, Fail> {
     let ((snapshot, workspace, endpoint, pin), catalog) =
         tokio::try_join!(engine::read_bound(app, workspace_id, location, principal, None), async {
-            Ok::<_, Fail>(app.integration_catalog.read_view(true).await)
+            let catalog = if reuse_catalog {
+                app.integration_catalog.display_view().await
+            } else {
+                app.integration_catalog.read_view(true).await
+            };
+            Ok::<_, Fail>(catalog)
         },)?;
 
     let owned = snapshot.location.clone();

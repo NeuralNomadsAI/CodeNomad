@@ -6,7 +6,9 @@ use std::collections::VecDeque;
 mod persistence;
 #[cfg(test)]
 pub(crate) use persistence::fixture_agent_model_selection;
-pub(crate) use persistence::{agent_model_selection, poll, set_agent_model_selection};
+pub(crate) use persistence::{
+    agent_model_selection, poll, remember_confirmed_model_picks, remember_model_pick,
+};
 
 use codenomad_client::prompt_history::MAX_ENTRIES;
 const MAX_WINDOW_ENTRIES: usize = 3200;

@@ -264,7 +264,7 @@ fn remove_deleted_session(ui: &mut Ui, _owner_index: usize, s: &mut State, sessi
                 l.sessions.retain(|row| row.id != session_id);
                 l.linked.rows.retain(|row| row.id != session_id);
                 l.listed_sessions.remove(session_id);
-                l.search_results.rows.retain(|row| row.id != session_id);
+                l.search_results.forget_session(session_id);
                 l.visits.forget(&[session_id.to_owned()]);
             }
         } else {

@@ -12,10 +12,14 @@ mod background;
 pub(crate) use attention::{Attention, collect};
 mod in_app;
 mod messages;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use in_app::test_update_bubbles;
 pub(crate) use in_app::{
     direct_entry as direct_history_entry, entry as history_entry, layers as app_layers,
     measure as measure_notices, open_history, tick as poll_app_notices,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use messages::{DesktopNotice, desktop_notice};
 pub(crate) use messages::{emit, emit_from, emit_outcome};
 pub(crate) fn history_open(s: &State) -> bool {
     s.notifications.in_app.is_open()
@@ -69,7 +73,7 @@ pub(crate) struct Host {
     background_attention: background::Background,
     messages: VecDeque<messages::Message>,
     in_app: in_app::Inbox,
-    system_messages: VecDeque<Presented>,
+    system_messages: VecDeque<(u64, Presented, Option<in_app::RecordAction>)>,
     activation: Option<(Click, bool)>,
     click_check: Option<(Click, codenomad_client::Receiver<bool>)>,
     click_wait: Option<Click>,
@@ -159,13 +163,10 @@ pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delive
     if !rune_theme_codenomad::shell::live_caption() || cfg!(any(test, feature = "test-support")) {
         return None;
     }
-    let profile = crate::platform::setting("CODENOMAD_PROFILE");
-    let profile = profile
-        .as_deref()
-        .map(crate::host::profile_name)
-        .transpose()
-        .ok()?;
-    crate::platform::notifications::Delivery::for_rune_profile(profile.as_deref()).ok()
+    let profile = crate::platform::data_profiles::active().ok()?;
+    let key = (profile.key != codenomad_desktop_webview::DEFAULT_PROFILE_KEY)
+        .then_some(profile.key.as_str());
+    crate::platform::notifications::Delivery::for_rune_profile(key).ok()
 }
 
 impl Host {
@@ -291,6 +292,13 @@ impl Host {
             && let Some(action) = action.take()
         {
             action();
+        } else if let Some((_, Presented::Recorded(action), _)) = self
+            .system_messages
+            .iter_mut()
+            .find(|(entry, _, _)| *entry == id)
+            && let Some(action) = action.take()
+        {
+            action();
         }
     }
 }
@@ -388,11 +396,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             deliver(s, notice);
         }
     }
-    let app_changed = s.notifications.in_app.take_change();
+    let mut app_changed = s.notifications.in_app.take_change();
     if s.notifications.routes.is_empty()
         && s.notifications.activation.is_none()
         && s.notifications.click_check.is_none()
         && s.notifications.click_wait.is_none()
+        && s.notifications.clicks.is_empty()
     {
         return app_changed;
     }
@@ -401,6 +410,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     s.notifications.routes = routes;
     let mut target = s.notifications.activation.take();
     while let Ok((id, ticket)) = s.notifications.clicks.try_recv() {
+        if let Some(index) = s
+            .notifications
+            .system_messages
+            .iter()
+            .position(|(entry, _, _)| *entry == id)
+        {
+            if let Some((_, _, Some(action))) = s.notifications.system_messages.remove(index) {
+                s.notifications.focus();
+                in_app::invoke_update(s, None, &action, tx);
+                app_changed = true;
+            }
+            continue;
+        }
         let Some(index) = s
             .notifications
             .routes

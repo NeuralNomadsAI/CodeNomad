@@ -15,6 +15,35 @@ use tokio::{
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+#[test]
+fn a_cold_window_loses_freshness_only_for_its_watched_session() {
+    let hub = Hub::default();
+    let first = hub.watch_window("project", "ses_cold");
+    let other = hub.watch_window("other-project", "ses_cold");
+    let neighbor = hub.watch_window("project", "ses_neighbor");
+    let frame = |kind| {
+        json!({"type":"instance.event","instanceId":"project","event":{
+            "type":kind,"data":{"sessionID":"ses_cold"}
+        }})
+        .to_string()
+    };
+    hub.note_window_change(&frame("session.renamed"));
+    hub.note_window_change(&frame("session.usage.updated"));
+    hub.note_window_change(&frame("session.permissions"));
+    hub.note_window_change(&frame("session.model.selected"));
+    assert!(!first.is_closed());
+    hub.note_window_change(&frame("session.text.delta"));
+    assert!(first.is_closed());
+    assert!(!other.is_closed());
+    assert!(!neighbor.is_closed());
+    hub.note_history_change("project", "ses_neighbor");
+    assert!(
+        neighbor.is_closed(),
+        "a pruning or revert revision must abort the held HTTP read"
+    );
+    assert!(!other.is_closed());
+}
+
 fn block_bounded<F: std::future::Future<Output = ()>>(name: &str, future: F) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

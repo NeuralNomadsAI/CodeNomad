@@ -6,15 +6,48 @@
 // a CDP port): their forwarding is asserted on the Rust side only.
 import assert from "node:assert/strict"
 import { mkdir } from "node:fs/promises"
+import { createServer, request } from "node:http"
 import path from "node:path"
 import { fromDist } from "./fixtures.mjs"
 import { bridgeClient } from "./memory.mjs"
 
 export const comparable = value => value.compared
 
+const relays = new WeakMap()
+export async function nativeRelay(fixture) {
+  const endpoint = new URL(fixture.connection.endpoint.url)
+  assert.equal(endpoint.hostname, "127.0.0.1")
+  const auth = `Basic ${Buffer.from(`opencode:${fixture.connection.endpoint.auth.password}`).toString("base64")}`
+  let unavailable
+  const server = createServer((incoming, response) => {
+    if (incoming.headers.authorization !== auth || !incoming.url.startsWith("/") || incoming.url.startsWith("//"))
+      return response.writeHead(403).end()
+    if (incoming.method === "GET" && incoming.url === unavailable) {
+      unavailable = undefined
+      return response.writeHead(503).end()
+    }
+    const { host, ...headers } = incoming.headers
+    const upstream = request({ hostname: endpoint.hostname, port: endpoint.port, path: incoming.url, method: incoming.method, headers }, reply => {
+      response.writeHead(reply.statusCode, reply.headers)
+      reply.pipe(response)
+    })
+    upstream.on("error", () => response.destroy())
+    response.on("close", () => upstream.destroy())
+    incoming.pipe(upstream)
+  })
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
+  const relay = {
+    url: `http://127.0.0.1:${server.address().port}`,
+    refuseOnce: session => { unavailable = `/api/session/${session}` },
+    close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections() }),
+  }
+  relays.set(fixture, relay)
+  return relay
+}
+
 /** Rust only: the window commands the bridge forwards to the host (`developer.execute`), the run and
  * window an inspection pins, refusals by stage, restart and the server's own diagnostics. */
-async function window(native, post, sessions, ready, answer) {
+async function window(native, post, sessions, ready, answer, relay) {
   const ok = result => ({ ok: true, result })
   const { runId, nativeIdentity, windowId, windowInstance } = ready
   const exact = { runId, windowId, windowInstance }
@@ -154,10 +187,31 @@ async function window(native, post, sessions, ready, answer) {
   assert.equal((await reconnect(sessions.foreign)).body.windowState, "pending", "handoff proof does not authorize renderer access")
   assert.equal((await reconnect(sessions.subfolder, { purpose: "confirm" })).body.windowState, "pending")
   assert.equal((await reconnect(sessions.root)).body.windowState, "superseded")
+  relay.refuseOnce(sessions.subfolder)
+  const pending = await reconnect()
+  assert.equal(pending.body.windowState, "pending", "the window can be ready before OpenCode is")
+  assert.equal(pending.body.result, undefined)
   const restored = await reconnect()
   assert.equal(restored.body.windowState, "inspected")
   assert.equal(restored.body.developerTarget.windowInstance, successor.windowInstance)
   assert.match(restored.body.result.pin, /^[\da-f-]{36}$/)
+  assert(!restored.body.result.diagnostics.some(log => log.text.includes("Workspace instance proxy failed")),
+    "a transient ownership probe must not create a proxy failure diagnostic")
+  const waited = { found: true, waitedMs: 0 }
+  answer({
+    "developer.status": () => ok({ status: successor }),
+    "developer.execute": ({ command, document, windowInstance }) => {
+      assert.deepEqual(command, { action: "wait", text: "Fixture", gone: false, timeout: 0 })
+      assert.equal(document, inspection.document)
+      assert.equal(windowInstance, successor.windowInstance)
+      return ok(waited)
+    },
+  })
+  const followUp = await post({
+    mode: "developer-execute", sessionID: sessions.subfolder,
+    pin: restored.body.result.pin, command: { action: "wait", text: "Fixture", timeout: 0 },
+  })
+  assert.deepEqual([followUp.status, followUp.body.result], [200, waited])
 }
 
 export async function run({ call, fixture, root, pid, native, folder, data }) {
@@ -237,7 +291,7 @@ export async function run({ call, fixture, root, pid, native, folder, data }) {
       ["bad modifier", { action: "press", key: "Hyper+K" }], ["bad scroll", { action: "scroll", direction: "up", amount: 0 }],
       ["bad wait", { action: "wait", text: "x", timeout: 20000 }], ["long query", { action: "inspect", query: "q".repeat(201) }]])
       await step(`developer-execute ${name}`, () => bridge("developer-execute", sessions.root, command))
-    if (data) await window(native, post, sessions, ready, answer)
+    if (data) await window(native, post, sessions, ready, answer, relays.get(fixture))
 
     const preview = "fixture:preview:1"
     const runBrowser = command => post({ mode: "browser-execute", sessionID: sessions.root, command, target: preview })

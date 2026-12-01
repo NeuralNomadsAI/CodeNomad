@@ -257,7 +257,7 @@ pub fn view(s: &State) -> El {
 
     let version_footer = l.version_meta.as_ref().and_then(|meta| {
         let label = recent::format_version_pill(meta);
-        let release = meta.update.as_ref().map(|offer| {
+        let release = crate::launcher::update_offer(s).map(|offer| {
             let url = offer.url.clone();
             let tooltip = rune_theme_codenomad::catalogue::format(
                 locale(),
@@ -266,9 +266,9 @@ pub fn view(s: &State) -> El {
             );
             #[cfg(not(target_arch = "wasm32"))]
             let action_label = if crate::platform::updater::in_place_ready()
-                && l.desktop_update_offer
-                    .as_ref()
-                    .is_some_and(|checked| checked.installable.is_some())
+                && s.desktop_updates
+                    .installable_offer(&offer.version)
+                    .is_some()
             {
                 t("releases.desktop.install")
             } else {
@@ -278,7 +278,8 @@ pub fn view(s: &State) -> El {
             let action_label = t("releases.devUpdateAvailable.action");
             let on_open = screen::action_tx(&scope, move |s: &mut State, tx| {
                 #[cfg(not(target_arch = "wasm32"))]
-                if crate::launcher::start_desktop_update_install(s) {
+                if crate::launcher::start_desktop_update_install_for_version(s, &offer.version, tx)
+                {
                     return;
                 }
                 let _ = s;

@@ -386,6 +386,61 @@ async fn desktop_launch_contract() {
     drop(events);
 }
 
+#[tokio::test]
+async fn packed_rune_wasm_serves_brotli_and_identity_from_the_same_file() {
+    let root = scratch("packed-wasm");
+    let ui = root.join("public");
+    fs::create_dir_all(&ui).unwrap();
+    fs::write(ui.join("index.html"), "<!doctype html><title>Rune</title>").unwrap();
+    fs::write(ui.join("boot.js"), "").unwrap();
+    let raw = b"\0asm\x01\0\0\0".repeat(16385);
+    let mut encoder = async_compression::tokio::write::BrotliEncoder::new(Vec::new());
+    encoder.write_all(&raw).await.unwrap();
+    encoder.shutdown().await.unwrap();
+    let compressed = encoder.into_inner();
+    fs::write(ui.join("app_bg.wasm.br"), &compressed).unwrap();
+    let manifest = serde_json::json!({
+        "wasmStorage": "brotli",
+        "files": [{"file": "app_bg.wasm", "raw": raw.len(), "brotli": compressed.len()}]
+    });
+    fs::write(ui.join("bundle-manifest.json"), manifest.to_string()).unwrap();
+
+    let args = [&PROD[..], &["--ui-dir", ui.to_str().unwrap(), "--http-port", "0"]].concat();
+    let mut server = Server::start(root, Path::new(env!("CARGO_BIN_EXE_codenomad-rs")), &args);
+    let (_, url, _) = server.ready().await;
+    let client = reqwest::Client::builder().no_proxy().no_brotli().no_gzip().no_deflate().build().unwrap();
+    let url = format!("{url}/app_bg.wasm");
+    let mut tags = Vec::new();
+    for (encoding, content_encoding, expected) in [(None, None, &raw), (Some("br"), Some("br"), &compressed)] {
+        let request = |method| {
+            let request = client.request(method, &url);
+            match encoding {
+                Some(encoding) => request.header("accept-encoding", encoding),
+                None => request,
+            }
+        };
+        let response = request(reqwest::Method::GET).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "application/wasm");
+        assert_eq!(response.headers()["vary"], "Origin, Accept-Encoding");
+        assert_eq!(response.headers().get("content-encoding").and_then(|v| v.to_str().ok()), content_encoding);
+        let tag = response.headers()["etag"].clone();
+        assert_eq!(response.bytes().await.unwrap().as_ref(), expected);
+        let head = request(reqwest::Method::HEAD).send().await.unwrap();
+        assert_eq!(head.status(), 200);
+        assert_eq!(head.headers()["content-length"], expected.len().to_string());
+        assert_eq!(head.headers()["etag"], tag);
+        assert!(head.bytes().await.unwrap().is_empty());
+        let cached = request(reqwest::Method::GET).header("if-none-match", &tag).send().await.unwrap();
+        assert_eq!(cached.status(), 304);
+        tags.push(tag);
+    }
+    assert_ne!(tags[0], tags[1]);
+    let refused = client.get(&url).header("accept-encoding", "gzip, identity;q=0").send().await.unwrap();
+    assert_eq!(refused.status(), 406);
+    server.stop(b"").await;
+}
+
 /// Tauri's development launch: loopback HTTP on any port, the UI from the Vite server.
 #[tokio::test]
 async fn desktop_dev_launch_proxies_the_ui() {

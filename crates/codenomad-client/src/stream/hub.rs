@@ -518,6 +518,9 @@ impl SharedStream {
             if matches!(inner.phase, Phase::Closing | Phase::Closed { .. }) {
                 return;
             }
+            if notify_quota {
+                hub.note_window_change(&frame.1);
+            }
             match &class {
                 FrameClass::ReplayStatus { id, connected } => {
                     if inner.replays.len() < MAX_REPLAY_STATUSES || inner.replays.contains_key(id) {
@@ -607,6 +610,7 @@ impl SharedStream {
             let mut streams = hub.streams.lock().unwrap();
             let mut inner = self.inner.lock().unwrap();
             if inner.subscribers.is_empty() {
+                hub.window_watches.lock().unwrap().clear();
                 if let Some(entry) = streams.get_mut(&self.base)
                     && std::ptr::eq(Arc::as_ptr(&entry.stream), self)
                 {
@@ -657,6 +661,7 @@ impl SharedStream {
                 return;
             }
             inner.phase = Phase::Closing;
+            hub.window_watches.lock().unwrap().clear();
             inner.replays.clear();
             inner.replays_overflowed = false;
             #[cfg(not(target_arch = "wasm32"))]
@@ -890,14 +895,84 @@ pub(crate) struct Hub {
     next_id: AtomicU64,
     next_connection: AtomicU64,
     location_revisions: Mutex<LocationRevisions>,
+    window_watches: Mutex<Vec<(String, String, crate::Sender<()>)>>,
 }
 
 impl Hub {
+    pub(crate) fn watch_window(&self, workspace: &str, session: &str) -> crate::Receiver<()> {
+        let (send, receive) = crate::bounded(1);
+        let mut watches = self.window_watches.lock().unwrap();
+        watches.retain(|(_, _, watch)| !watch.is_closed());
+        watches.push((workspace.to_owned(), session.to_owned(), send));
+        receive
+    }
+
+    pub(crate) fn watch_live_window(&self, backend: &Backend) -> Option<crate::Receiver<()>> {
+        let streams = self.streams.lock().unwrap();
+        let entry = streams.get(&backend.base).filter(|entry| entry.active)?;
+        let inner = entry.stream.inner.lock().unwrap();
+        if inner.phase != Phase::Open
+            || !inner.replays.contains_key(&backend.workspace)
+            || !self.workspace_upstream_healthy(&backend.workspace)
+        {
+            return None;
+        }
+        Some(self.watch_window(&backend.workspace, &backend.session))
+    }
+
+    fn note_window_change(&self, data: &str) {
+        let mut watches = self.window_watches.lock().unwrap();
+        watches.retain(|(_, _, watch)| !watch.is_closed());
+        if watches.is_empty() {
+            return;
+        }
+        if !data.contains("\"session.")
+            && !data.contains("\"server.connected\"")
+            && !data.contains("\"message.")
+            && !data.contains("\\u")
+        {
+            return;
+        }
+        if !watches.iter().any(|(_, session, _)| data.contains(session))
+            && !data.contains("\"server.connected\"")
+            && !data.contains("\\u")
+        {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+            return;
+        };
+        let native = &value["event"];
+        if value["type"] != "instance.event"
+            || matches!(
+                native["type"].as_str(),
+                Some(
+                    "session.renamed"
+                        | "session.archived"
+                        | "session.unarchived"
+                        | "session.usage.updated"
+                        | "session.permissions"
+                        | "session.model.selected"
+                )
+            )
+        {
+            return;
+        }
+        watches.retain(|(workspace, session, watch)| {
+            !watch.is_closed()
+                && !(value["instanceId"] == workspace.as_str()
+                    && (native["type"] == "server.connected"
+                        || native["data"]["sessionID"] == session.as_str()))
+        });
+    }
+
     fn note_history_gap(&self) {
         let mut rev = self.location_revisions.lock().unwrap();
         // A skipped frame can carry a session move as well as a history change.
         rev.overflow = rev.overflow.wrapping_add(1);
         rev.placement_gap = rev.placement_gap.wrapping_add(1);
+        drop(rev);
+        self.window_watches.lock().unwrap().clear();
     }
 
     fn note_history_change(&self, workspace: &str, session: &str) {
@@ -910,6 +985,15 @@ impl Hub {
         } else {
             rev.history_overflow = rev.history_overflow.wrapping_add(1);
         }
+        drop(rev);
+        self.revoke_windows(workspace, Some(session));
+    }
+
+    fn revoke_windows(&self, workspace: &str, session: Option<&str>) {
+        self.window_watches
+            .lock()
+            .unwrap()
+            .retain(|(ws, id, _)| ws != workspace || session.is_some_and(|session| id != session));
     }
 
     pub(crate) fn history_revision(&self, workspace: &str, session: &str) -> u64 {
@@ -958,6 +1042,8 @@ impl Hub {
         let mut rev = self.location_revisions.lock().unwrap();
         Self::bump_workspace_revision(&mut rev, workspace);
         Self::bump_workspace_placement(&mut rev, workspace);
+        drop(rev);
+        self.revoke_windows(workspace, None);
     }
 
     pub(crate) fn note_workspace_stopped(&self, workspace: &str) {
@@ -966,6 +1052,8 @@ impl Hub {
         Self::bump_workspace_placement(&mut rev, workspace);
         rev.upstream_unhealthy.remove(workspace);
         rev.upstream_verified_healthy.remove(workspace);
+        drop(rev);
+        self.revoke_windows(workspace, None);
     }
 
     pub(crate) fn note_workspace_upstream_status(&self, workspace: &str, connected: bool) {
@@ -989,6 +1077,8 @@ impl Hub {
             } else if !rev.upstream_unhealthy.contains(workspace) {
                 rev.overflow_unhealthy = true;
             }
+            drop(rev);
+            self.revoke_windows(workspace, None);
         }
     }
 
@@ -1038,6 +1128,8 @@ impl Hub {
             rev.overflow = rev.overflow.wrapping_add(1);
             rev.placement_gap = rev.placement_gap.wrapping_add(1);
         }
+        drop(rev);
+        self.revoke_windows(workspace, Some(session));
     }
 
     pub(crate) fn location_revision(&self, workspace: &str, session: Option<&str>) -> u64 {
@@ -1200,6 +1292,7 @@ impl Subscription {
                 .cloned();
             inner.subscribers.retain(|s| s.id != self.sub.id);
             let last = if inner.subscribers.is_empty() {
+                self.hub.window_watches.lock().unwrap().clear();
                 if let Some(entry) = streams.get_mut(&self.shared.base)
                     && Arc::ptr_eq(&entry.stream, &self.shared)
                 {

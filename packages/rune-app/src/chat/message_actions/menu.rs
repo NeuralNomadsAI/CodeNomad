@@ -1,14 +1,17 @@
 use super::{Actions, Intent, PruneConfirmation, available, empty_draft, start};
+use crate::chat::queue;
 use crate::{
     Message, State,
     content::Part,
     screen,
     strings::{locale, t},
 };
+use codenomad_client::{inbox::QueuedPrompt, prompt::Delivery};
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
     action_menu::{self, Item, Menu},
-    catalogue, document_reader, git_panel, layout, transcript,
+    catalogue, document_reader, git_panel, layout,
+    transcript::{self, QueuedActionIcon},
 };
 use std::rc::Rc;
 
@@ -53,13 +56,29 @@ fn copy(s: &State, id: &str) -> impl Fn(&mut State, &mut Tx) + 'static {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum ActionKind {
     Copy,
     Speak { loading: bool, playing: bool },
     Fork,
     Revert,
     Prune,
+    Queued(QueuedActionIcon),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Target {
+    Message(String),
+    Queued(String),
+}
+
+impl Target {
+    fn key(&self) -> String {
+        match self {
+            Self::Message(id) => format!("message-actions-{id}"),
+            Self::Queued(id) => format!("queued-actions-{id}"),
+        }
+    }
 }
 
 struct ActionEntry {
@@ -331,13 +350,72 @@ fn inline_button(entry: ActionEntry) -> El {
             entry.disabled,
             move |s, tx| press(s, tx),
         ),
+        ActionKind::Queued(icon) => {
+            icon.button(entry.label, entry.disabled, move |s, tx| press(s, tx))
+        }
     };
     button.key(entry.inline_key)
 }
 
-fn controls_with_id(s: &State, message: &Message, scope_id: &str) -> Option<Rc<Menu<State>>> {
-    let actions = entries_with_id(s, message, scope_id);
-    if actions.is_empty() || actions.len() == 1 && actions[0].kind == ActionKind::Copy {
+fn queued_entries(s: &State, item: &QueuedPrompt) -> Vec<ActionEntry> {
+    let (glyph, label, delivery) = match item.delivery {
+        Delivery::Queue => (
+            QueuedActionIcon::Steer,
+            "promptQueue.actions.steer",
+            Delivery::Steer,
+        ),
+        Delivery::Steer => (
+            QueuedActionIcon::Requeue,
+            "promptQueue.actions.queue",
+            Delivery::Queue,
+        ),
+    };
+    let unavailable = !queue::available(s);
+    [
+        (
+            "delivery",
+            glyph,
+            label,
+            queue::Action::Delivery(delivery),
+            unavailable,
+        ),
+        (
+            "edit",
+            QueuedActionIcon::Edit,
+            "promptQueue.actions.edit",
+            queue::Action::Edit,
+            unavailable || !item.editable || !queue::can_edit(s),
+        ),
+        (
+            "remove",
+            QueuedActionIcon::Remove,
+            "promptQueue.actions.remove",
+            queue::Action::Remove,
+            unavailable,
+        ),
+    ]
+    .into_iter()
+    .map(|(key, glyph, label, action, disabled)| {
+        let id = item.id.clone();
+        ActionEntry {
+            kind: ActionKind::Queued(glyph),
+            menu_key: key,
+            inline_key: format!("queued-{key}-{id}"),
+            label: t(label),
+            description: None,
+            disabled,
+            press: Rc::new(screen::action_tx(&s.input_scope, move |s, _| {
+                queue::invoke(s, &id, action)
+            })),
+        }
+    })
+    .collect()
+}
+
+fn controls(s: &State, target: Target, actions: Vec<ActionEntry>) -> Option<Rc<Menu<State>>> {
+    if actions.is_empty()
+        || matches!(actions.as_slice(), [entry] if matches!(entry.kind, ActionKind::Copy))
+    {
         return None;
     }
     let items: Vec<Rc<Item<State>>> = actions
@@ -347,20 +425,25 @@ fn controls_with_id(s: &State, message: &Message, scope_id: &str) -> Option<Rc<M
             let mut item = Item::new(entry.menu_key, entry.label, move |s, tx| press(s, tx));
             item.disabled = entry.disabled;
             item.description = entry.description.map(Into::into);
+            if let ActionKind::Queued(icon) = entry.kind {
+                item.icon = Some(Rc::new(move || icon.menu_icon()));
+            }
             Rc::new(item)
         })
         .collect();
-    let open_id = scope_id.to_owned();
-    let mut menu = Menu::new(
-        &format!("message-actions-{scope_id}"),
-        t("messageItem.actions.more"),
-        items,
-    );
+    let mut menu = Menu::new(&target.key(), t("messageItem.actions.more"), items);
     let scope = s.input_scope.clone();
-    menu.on_open_change = Some(Rc::new(move |s, open, _| {
+    menu.on_open_change = Some(Rc::new(move |s, open, tx| {
         if s.current_scope(&scope) {
-            let next = open.then(|| open_id.clone());
+            let next = open.then(|| target.clone());
             if s.transcript_display.messages.open_menu != next {
+                if !open
+                    && let Target::Queued(id) = &target
+                    && !queue_is_narrow(s)
+                    && queue::available(s)
+                {
+                    tx.return_focus(format!("queued-delivery-{id}"), tx.focus_visible());
+                }
                 s.transcript_display.messages.open_menu = next;
                 s.revision += 1;
             }
@@ -376,12 +459,64 @@ fn parts(s: &State, menu: Rc<Menu<State>>) -> (El, Option<El>) {
         at,
         menu,
         trigger,
-        s.tool_diff_preferences.history_bounds.get()[2],
+        s.tool_diff_preferences.history_width(),
     )
 }
 
 fn is_narrow(s: &State) -> bool {
     !transcript::inline_actions_fit(s.tool_diff_preferences.history_bounds.get()[2])
+}
+
+fn queue_is_narrow(s: &State) -> bool {
+    !transcript::queued_inline_actions_fit(s.tool_diff_preferences.history_width())
+}
+
+fn open_entries(s: &State, target: &Target) -> Option<Vec<ActionEntry>> {
+    match target {
+        Target::Message(id) if is_narrow(s) => {
+            let row = lookup(s, id.split_once("-seg-").map_or(id, |(root, _)| root))?;
+            Some(entries_with_id(s, row, id))
+        }
+        Target::Queued(id) => Some(queued_entries(s, queue::pending_row(s, id)?)),
+        _ => None,
+    }
+}
+
+pub(in crate::chat) fn queued_actions_open(s: &State, id: &str) -> bool {
+    matches!(&s.transcript_display.messages.open_menu, Some(Target::Queued(open)) if open == id)
+}
+
+pub(in crate::chat) fn queued_actions(s: &State, item: &QueuedPrompt) -> Vec<El> {
+    let entries = queued_entries(s, item);
+    if queue_is_narrow(s) || queued_actions_open(s, &item.id) {
+        if let Some(menu) = controls(s, Target::Queued(item.id.clone()), entries) {
+            return vec![parts(s, menu).0];
+        }
+        return Vec::new();
+    }
+    entries.into_iter().map(inline_button).collect()
+}
+
+pub(in crate::chat) fn resize_queue_focus(s: &State, from: f32, to: f32, tx: &mut Tx) {
+    let was_inline = transcript::queued_inline_actions_fit(from);
+    let is_inline = transcript::queued_inline_actions_fit(to);
+    if was_inline == is_inline {
+        return;
+    }
+    let Some(id) = tx.focused().and_then(queue::focused_action_owner) else {
+        return;
+    };
+    if queue::pending_row(s, id).is_none() || queued_actions_open(s, id) {
+        return;
+    }
+    let target = if !is_inline {
+        format!("queued-actions-{id}:trigger")
+    } else if queue::available(s) {
+        format!("queued-delivery-{id}")
+    } else {
+        return;
+    };
+    tx.return_focus(target, tx.focus_visible());
 }
 
 pub(in crate::chat) fn actions(s: &State, message: &Message) -> Vec<El> {
@@ -390,7 +525,11 @@ pub(in crate::chat) fn actions(s: &State, message: &Message) -> Vec<El> {
 
 pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &str) -> Vec<El> {
     if is_narrow(s) {
-        if let Some(menu) = controls_with_id(s, message, scope_id) {
+        if let Some(menu) = controls(
+            s,
+            Target::Message(scope_id.to_owned()),
+            entries_with_id(s, message, scope_id),
+        ) {
             return vec![parts(s, menu).0];
         }
         return entries_with_id(s, message, scope_id)
@@ -406,10 +545,9 @@ pub(in crate::chat) fn actions_with_id(s: &State, message: &Message, scope_id: &
 
 pub(in crate::chat) fn overlays(s: &State, layers: &mut Vec<El>) {
     let owner = &s.transcript_display.messages;
-    if is_narrow(s)
-        && let Some(open_id) = owner.open_menu.as_deref()
-        && let Some(row) = lookup(s, open_id.split_once("-seg-").map_or(open_id, |(id, _)| id))
-        && let Some(menu) = controls_with_id(s, row, open_id)
+    if let Some(target) = &owner.open_menu
+        && let Some(entries) = open_entries(s, target)
+        && let Some(menu) = controls(s, target.clone(), entries)
         && let Some(popup) = parts(s, menu).1
     {
         layers.push(popup);
@@ -475,10 +613,16 @@ pub(in crate::chat) fn restore(s: &State) -> impl Iterator<Item = El> {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    if let Some(id) = s.transcript_display.messages.open_menu.clone()
-        && (!is_narrow(s) || lookup(s, &id).is_none())
+    if let Some(target) = s.transcript_display.messages.open_menu.clone()
+        && match &target {
+            Target::Message(id) => {
+                !is_narrow(s)
+                    || lookup(s, id.split_once("-seg-").map_or(id, |(root, _)| root)).is_none()
+            }
+            Target::Queued(id) => queue::pending_row(s, id).is_none(),
+        }
     {
-        action_menu::clear(s, at, &format!("message-actions-{id}"), tx);
+        action_menu::clear(s, at, &target.key(), tx);
         s.transcript_display.messages.open_menu = None;
     }
     action_menu::poll(s, at, tx)

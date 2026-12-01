@@ -2,8 +2,8 @@ use crate::{
     Phase, State,
     backend::Backend,
     catalog::Project,
-    components::{button, button_tx},
-    launcher,
+    components::button_tx,
+    launcher::{self, search::Search},
     screen::{self, Editor},
     shell::{
         notifications::{self, Category},
@@ -611,9 +611,9 @@ fn worktree_filter_options(s: &State) -> Vec<WorktreeOption> {
         return Vec::new();
     };
     let root_label = t("sessionList.worktree.workspace");
-    let mut used_labels = HashSet::new();
+    let mut used_labels = HashSet::from([t("sessionList.worktreeFilter.all").to_owned()]);
     let mut out = Vec::with_capacity(inventory.trees.len());
-    for tree in &inventory.trees {
+    for tree in inventory.trees.iter().filter(|tree| !tree.missing) {
         let value = tree
             .service_directory
             .clone()
@@ -688,6 +688,8 @@ fn collect_filter_candidates(
     favorites_only: bool,
     filter: &str,
     remote_search: bool,
+    local_id_only: bool,
+    remote_ids: &HashSet<&str>,
     untitled: &str,
     selected_id: Option<&str>,
     id: String,
@@ -713,23 +715,27 @@ fn collect_filter_candidates(
             .zip(project)
             .map_or(0, |(b, p)| b.cached_session_updated(p, &id)),
     );
-    let archive_ok = match archive_filter {
-        ArchiveFilter::Active => !archived,
-        ArchiveFilter::Archived => archived,
-        ArchiveFilter::All => true,
-    };
+    let archive_ok = archive_filter
+        .constraint()
+        .is_none_or(|want| want == archived);
     let worktree_ok = active_worktree.is_none_or(|wt| worktree_matches_dir(wt, &directory));
     let favorite = session_actions::is_favorite(s, &id);
     let favorite_ok = !favorites_only || favorite;
-    let query_ok = remote_search || filter.is_empty() || {
+    let query_ok = filter.is_empty() || {
         let display = if title.trim().is_empty() {
             untitled
         } else {
             title.trim()
         };
-        display.to_lowercase().contains(filter) || id.to_lowercase().contains(filter)
+        (!local_id_only && display.to_lowercase().contains(filter))
+            || id.to_lowercase().contains(filter)
     };
-    if archive_ok && worktree_ok && favorite_ok && query_ok {
+    if archive_ok
+        && worktree_ok
+        && favorite_ok
+        && query_ok
+        && (remote_search || !remote_ids.contains(id.as_str()))
+    {
         let needs_input = selected_id == Some(id.as_str())
             && s.agent
                 .as_ref()
@@ -758,7 +764,7 @@ fn collect_filter_candidates(
             index,
         });
     }
-    if depth >= MAX_TREE_DEPTH {
+    if remote_search || depth >= MAX_TREE_DEPTH {
         return;
     }
     if let (Some(b), Some(p)) = (backend, project) {
@@ -773,6 +779,8 @@ fn collect_filter_candidates(
                 favorites_only,
                 filter,
                 remote_search,
+                local_id_only,
+                remote_ids,
                 untitled,
                 selected_id,
                 child.id,
@@ -787,18 +795,7 @@ fn collect_filter_candidates(
     }
 }
 
-fn session_rows(
-    l: &launcher::Launcher,
-    remote_search: bool,
-) -> (&[crate::catalog::Session], &[crate::catalog::Session]) {
-    if remote_search {
-        (&l.search_results.rows, &[])
-    } else {
-        (&l.sessions, l.linked.rows.as_slice())
-    }
-}
-
-fn visible_rows(s: &State, l: &launcher::Launcher) -> (bool, Vec<VisibleRow>, usize) {
+fn visible_rows(s: &State, l: &launcher::Launcher) -> (Vec<VisibleRow>, usize) {
     let worktree_options = if l.show_search {
         worktree_filter_options(s)
     } else {
@@ -811,16 +808,16 @@ fn visible_rows_with_options(
     s: &State,
     l: &launcher::Launcher,
     worktree_options: &[WorktreeOption],
-) -> (bool, Vec<VisibleRow>, usize) {
+) -> (Vec<VisibleRow>, usize) {
     let backend = l.connection.as_ref();
     let project = l.project.as_ref();
     let selected_id = selected_session(s);
+    let catalogue = || l.sessions.iter().chain(&l.linked.rows);
     if !l.show_search {
-        let (first, linked) = session_rows(l, false);
         let mut seen_roots = HashSet::new();
         let mut favorites = Vec::new();
         let mut others = Vec::new();
-        for row in first.iter().chain(linked) {
+        for row in catalogue() {
             if !seen_roots.insert(row.id.as_str()) {
                 continue;
             }
@@ -849,13 +846,11 @@ fn visible_rows_with_options(
                 flatten_projected_node(s, projected, &mut emitted, &mut rows);
             }
         }
-        return (false, rows, 0);
+        return (rows, 0);
     }
 
     let filter = l.search.text.trim().to_lowercase();
     let searching = !filter.is_empty();
-    let remote_search = cfg!(target_arch = "wasm32") && searching;
-    let (first, linked) = session_rows(l, remote_search);
     let untitled = t("sessionList.session.untitled");
     let raw_wt_filter = session_actions::worktree_filter(s);
     let active_worktree = (!raw_wt_filter.is_empty()).then(|| {
@@ -871,9 +866,18 @@ fn visible_rows_with_options(
     let include_sub = session_actions::include_subsessions(s);
     let favorites_only = session_actions::favorites_only(s);
 
-    let mut visited = HashSet::new();
-    let mut matches = Vec::with_capacity(first.len() + linked.len());
-    for row in first.iter().chain(linked) {
+    let remote_rows = Search::current_rows(s, l);
+    let remote_complete = Search::exhaustive(s, l);
+    let remote_ids: HashSet<_> = remote_rows
+        .into_iter()
+        .flatten()
+        .map(|row| row.id.as_str())
+        .collect();
+    let mut remote_visited = HashSet::new();
+    let mut local_visited = HashSet::new();
+    let mut matches = Vec::new();
+    let remote = remote_rows.into_iter().flatten().map(|row| (row, true));
+    for (row, remote) in remote.chain(catalogue().map(|row| (row, false))) {
         collect_filter_candidates(
             s,
             backend,
@@ -883,18 +887,26 @@ fn visible_rows_with_options(
             archive_filter,
             favorites_only,
             &filter,
-            remote_search,
+            remote,
+            !remote && remote_complete,
+            &remote_ids,
             untitled,
             selected_id,
             row.id.clone(),
             row.title.clone(),
-            false,
+            remote && l.search_results.is_child(&row.id),
             0,
             0,
-            &mut visited,
+            if remote {
+                &mut remote_visited
+            } else {
+                &mut local_visited
+            },
             &mut matches,
         );
     }
+    let mut emitted = HashSet::new();
+    matches.retain(|candidate| emitted.insert(candidate.id.clone()));
 
     match sort_by {
         SessionSort::Activity => {
@@ -948,7 +960,7 @@ fn visible_rows_with_options(
             descendants: Vec::new(),
         })
         .collect();
-    (remote_search, rows, hidden_match_count)
+    (rows, hidden_match_count)
 }
 
 fn selected_session(s: &State) -> Option<&str> {
@@ -961,10 +973,28 @@ pub(super) fn visible_session_ids(s: &State) -> Vec<String> {
     let Some(l) = s.screen.launcher() else {
         return Vec::new();
     };
-    visible_rows(s, l).1.into_iter().map(|row| row.id).collect()
+    visible_rows(s, l).0.into_iter().map(|row| row.id).collect()
 }
 
-pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El {
+pub(super) fn visible_session_titles(s: &State) -> std::collections::HashMap<String, String> {
+    let Some(l) = s.screen.launcher() else {
+        return Default::default();
+    };
+    visible_rows(s, l)
+        .0
+        .into_iter()
+        .map(|row| (row.id, row.title))
+        .collect()
+}
+
+pub fn view(
+    s: &State,
+    width: f32,
+    touch: bool,
+    rtl: bool,
+    floating: bool,
+    filter_overlays: &mut Vec<El>,
+) -> El {
     let Some(l) = s.screen.launcher() else {
         return col();
     };
@@ -1048,12 +1078,9 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                 screen::action(scope, |s| {
                     if let Some(l) = s.screen.launcher_mut() {
                         l.show_search = !l.show_search;
-                        if !l.show_search {
-                            l.search = rune::edit::TextEdit::new("");
-                        }
                     }
                     if s.screen.launcher().is_none_or(|l| !l.show_search) {
-                        session_actions::reset_filter_bar(s);
+                        session_actions::close_filter_bar(s);
                     }
                 }),
             )
@@ -1092,12 +1119,10 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
     } else {
         None
     };
-    let (remote_search, rows, hidden_match_count) =
-        visible_rows_with_options(s, l, &worktree_options);
+    let (rows, hidden_match_count) = visible_rows_with_options(s, l, &worktree_options);
     let rows = Rc::new(rows);
     let count = rows.len();
     let render_locale = locale();
-    let mut filter_overlays = Vec::new();
     let search = l.show_search.then(|| {
         let name = t("sessionList.filter.ariaLabel");
         let mut all_selectable_ids = Vec::new();
@@ -1184,7 +1209,7 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                 };
                 session_actions::set_sort_by(s, next, tx);
             },
-            &mut filter_overlays,
+            filter_overlays,
         );
         let all_worktrees_label = t("sessionList.worktreeFilter.all").to_owned();
         let mut worktree_labels = Vec::with_capacity(1 + worktree_options.len());
@@ -1219,7 +1244,7 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                     .unwrap_or_default();
                 session_actions::set_worktree_filter(s, next, tx);
             },
-            &mut filter_overlays,
+            filter_overlays,
         );
         let active_label = t("sessionList.archiveFilter.active").to_owned();
         let archived_label = t("sessionList.archiveFilter.archived").to_owned();
@@ -1258,7 +1283,7 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                 };
                 session_actions::set_archive_filter(s, next, tx);
             },
-            &mut filter_overlays,
+            filter_overlays,
         );
         let main_checkbox = theme::filter_checkbox(
             "session-filter-main",
@@ -1324,9 +1349,10 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                 },
                 &[("count", &count_text)],
             );
-            let delete_disabled = selected_visible_ids
-                .iter()
-                .all(|id| session_actions::delete_disabled(s, id));
+            let delete_disabled = !Search::confirmed(s, l)
+                || selected_visible_ids
+                    .iter()
+                    .all(|id| session_actions::delete_disabled(s, id));
             let bulk_ids = selected_visible_ids;
             theme::bulk_selection_bar(
                 &delete_label,
@@ -1846,13 +1872,17 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
                 || !active_include_main
                 || active_include_sub
                 || active_favorites_only));
-    if remote_search && l.search_results.pending() {
+    let search_failed = Search::failed(s, l);
+    let search_pending = Search::pending(s, l);
+    let can_continue_search = Search::can_advance(s, l);
+    if search_pending {
         items = items
             .child(git_panel::note(t("rune.loading"), "status").key("sessions-search-loading"));
-    } else if remote_search && l.search_results.failed || !searching && l.linked.failed {
+    } else if search_failed || !searching && l.linked.failed {
         items =
             items.child(git_panel::note(t("rune.list_error"), "alert").key("sessions-list-error"));
-    } else if active_favorites_only
+    } else if !can_continue_search
+        && active_favorites_only
         && count == 0
         && !(l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
     {
@@ -1860,7 +1890,8 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
             git_panel::note(t("sessionList.favorite.empty"), "status")
                 .key("sessions-favorites-empty"),
         );
-    } else if filter_empty_state
+    } else if !can_continue_search
+        && filter_empty_state
         && count == 0
         && !(l.pending || l.linked.pending() || session_actions::is_auto_paging(s))
     {
@@ -1875,15 +1906,10 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
         items = items.child(
             git_panel::note(t("sessionList.loading.initial"), "status").key("sessions-loading"),
         );
-    } else if !filter_empty_state && count == 0 && l.error.is_none() {
+    } else if !can_continue_search && !filter_empty_state && count == 0 && l.error.is_none() {
         items =
             items.child(git_panel::note(t("rune.empty_sessions"), "status").key("sessions-empty"));
-    } else if !searching
-        && !remote_search
-        && count > 0
-        && l.error.is_none()
-        && session_actions::is_auto_paging(s)
-    {
+    } else if !searching && count > 0 && l.error.is_none() && session_actions::is_auto_paging(s) {
         items = items.child(
             git_panel::note(t("sessionList.loading.more"), "status").key("sessions-more-loading"),
         );
@@ -1891,19 +1917,36 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
     if let Some(error) = l.error {
         items = items.child(git_panel::note(t(error), "alert").key("sessions-error"));
     }
-    let show_retry = l.error.is_some()
-        || l.creation_uncertain
-        || (!searching && l.linked.failed)
-        || (remote_search && l.search_results.failed);
-    if show_retry {
+    let catalogue_retry =
+        !l.show_search && (l.error.is_some() || l.creation_uncertain || l.linked.failed);
+    let show_retry = catalogue_retry || search_failed;
+    if show_retry || can_continue_search {
         let footer = layout::action_row()
             .pad(Space::Sm)
             .key("sessions-footer")
-            .child(button(
+            .child(button_tx(
                 "refresh-sessions",
-                t("sessionList.loadError.retry"),
-                !workspace::input_ready(s),
-                screen::action(scope, |s| launcher::list(s, false)),
+                t(if show_retry {
+                    "sessionList.loadError.retry"
+                } else {
+                    "missionsPanel.pages.more"
+                }),
+                !workspace::input_ready(s) || search_pending,
+                screen::action_tx(scope, move |s, tx| {
+                    if let Some(l) = s.screen.launcher_mut()
+                        && (!catalogue_retry && (search_failed || can_continue_search))
+                    {
+                        if can_continue_search {
+                            l.search_results.advance();
+                        } else {
+                            l.search_results.invalidate();
+                        }
+                        (s.wake)();
+                        tx.instant();
+                    } else {
+                        launcher::list(s, false);
+                    }
+                }),
             ));
         items = items.child(footer);
     }
@@ -1983,29 +2026,23 @@ pub fn view(s: &State, width: f32, touch: bool, rtl: bool, floating: bool) -> El
             surface
         });
     let list_scroll = s.tool_diff_preferences.session_list_scroll.clone();
-    let pane = pane
-        .child(crate::chat::reading::track_other_scroller_hover(
-            layout::thin_scroll_bar(
-                col()
-                    .full_width()
-                    .remaining()
-                    .key("session-list")
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .on_scroll_offset(move |at| {
-                        list_scroll.set((at.offset[1], at.max[1]));
-                    })
-                    .child(items),
-            ),
-            crate::chat::reading::HOVER_SESSION_LIST,
-        ))
-        .children(open_menu_overlay);
-    if filter_overlays.is_empty() {
-        pane
-    } else {
-        git_panel::with_overlays(pane, filter_overlays)
-    }
+    pane.child(crate::chat::reading::track_other_scroller_hover(
+        layout::thin_scroll_bar(
+            col()
+                .full_width()
+                .remaining()
+                .key("session-list")
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .on_scroll_offset(move |at| {
+                    list_scroll.set((at.offset[1], at.max[1]));
+                })
+                .child(items),
+        ),
+        crate::chat::reading::HOVER_SESSION_LIST,
+    ))
+    .children(open_menu_overlay)
 }
 
 #[cfg(test)]
@@ -4965,7 +5002,7 @@ mod visual_parity_tests {
         assert!(rt.find("session-archived-ses_live").is_none());
         assert!(rt.find("session-archived-ses_arch_1").is_some());
 
-        // 6. Close filter bar -> resets archive filter to Active and hides inactive archived rows.
+        // Normal browsing hides inactive archived rows. Reopening retains the filter.
         click(&mut rt, "session-search-toggle");
         settle(&mut rt);
         assert_eq!(
@@ -4973,34 +5010,61 @@ mod visual_parity_tests {
             vec!["ses_live", "ses_active_arch"]
         );
         assert!(rt.find("session-archive-filter-trigger").is_none());
+        click(&mut rt, "session-search-toggle");
+        assert_eq!(
+            super::visible_session_ids(&rt.state),
+            vec!["ses_live", "ses_active_arch", "ses_arch_1", "ses_arch_2"]
+        );
     }
 
     #[test]
-    fn ba30_interrupted_session_displays_clearable_orange_badge_until_cleared() {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn interrupted_badge_recovers_from_session_list_and_honors_saved_clear() {
+        use crate::files::test_http::{Http, wait};
+        use serde_json::json;
+
         fn french(s: &State, cx: &mut Cx<State>) -> El {
             strings::with_locale("fr", || crate::view(s, cx))
         }
 
         let mut s = ready_project_state();
         let project = s.screen.launcher().unwrap().project.clone().unwrap();
-        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
-        backend
-            .client
-            .set_session_interrupted_boundary(&project.id, "ses_aborted", Some(900));
-        {
+        let load_page = |s: &mut State, idle| {
+            let (backend, page) = crate::platform::block_on(async {
+                let http = Http::new().await;
+                let backend = http.backend.clone();
+                let target = project.clone();
+                let read = tokio::spawn(async move { backend.sessions(&target, None).await });
+                let request = http.accept().await;
+                assert!(request.header.starts_with(&format!(
+                    "GET /workspaces/{}/instance/api/session?",
+                    project.id
+                )));
+                let row = |id, title, outcome, idle| {
+                    json!({
+                        "id": id, "title": title, "outcome": outcome,
+                        "location": {"directory": project.path},
+                        "time": {"created": 1, "idle": idle, "updated": 1500}
+                    })
+                };
+                request
+                    .reply(
+                        200,
+                        json!({"data": [
+                            row("ses_ok", "Session normale", "succeeded", 300),
+                            row("ses_aborted", "Intégration API", "interrupted", idle),
+                            row("ses_unseen", "Tidy global", "interrupted", 600),
+                        ]}),
+                    )
+                    .await;
+                let page = wait(read).await.expect("session list task");
+                (http.backend, page.expect("native session list"))
+            });
             let l = s.screen.launcher_mut().unwrap();
-            l.connection = Some(backend.clone());
-            l.sessions = vec![
-                Session {
-                    id: "ses_ok".into(),
-                    title: "Session normale".into(),
-                },
-                Session {
-                    id: "ses_aborted".into(),
-                    title: "Intégration API OpenCode V2".into(),
-                },
-            ];
-        }
+            l.connection = Some(backend);
+            l.sessions = page.rows;
+        };
+        load_page(&mut s, 900);
 
         let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
         settle(&mut rt);
@@ -5031,25 +5095,26 @@ mod visual_parity_tests {
             rt.find("session-status-ses_aborted").is_none(),
             "BA30 clicking clearable INTERROMPU badge must dismiss it for the current idle boundary"
         );
-        // Simulate a restart: rehydrate a fresh workspace Ui from the persisted snapshot.
-        let persisted_snapshot = rt.state.workspace.as_mut().unwrap().snapshot();
-        let encoded = crate::workspace::encode(&persisted_snapshot).expect("encode snapshot");
+        let snapshot = rt.state.workspace.as_mut().unwrap().snapshot();
+        let encoded = crate::workspace::encode(&snapshot).expect("encode snapshot");
         let decoded = crate::workspace::decode(&encoded).expect("decode snapshot");
-        rt.update(|s, _| {
-            let mut fresh = crate::workspace::Ui::new();
-            fresh.fixture_hydrate(decoded);
-            s.workspace = Some(fresh);
-        });
+        drop(rt);
+        let mut s = ready_project_state();
+        let mut restored = crate::workspace::Ui::new();
+        restored.fixture_hydrate(decoded);
+        s.workspace = Some(restored);
+        load_page(&mut s, 900);
+        let mut rt = Runtime::new(s, french, (1280.0, 800.0), Env::new(true, 1.0));
         settle(&mut rt);
         assert!(
             rt.find("session-status-ses_aborted").is_none(),
-            "BA30 cleared INTERROMPU badge must stay hidden after restart with the same idle boundary"
+            "a cleared interruption stays hidden on a fresh connection with the same idle boundary"
         );
-        rt.update(|_, _| {
-            backend
-                .client
-                .set_session_interrupted_boundary(&project.id, "ses_aborted", Some(1200));
-        });
+        assert!(
+            rt.find("session-status-ses_unseen").is_some(),
+            "an interruption without a saved clear is recovered from the native list alone"
+        );
+        rt.update(|s, _| load_page(s, 1200));
         settle(&mut rt);
         assert!(
             rt.find("session-status-ses_aborted").is_some(),

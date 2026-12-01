@@ -313,7 +313,13 @@ fn pre_config_stamps(path: &Path) -> Option<(PathBuf, PathBuf, [Option<ConfigSta
                     cur.join(gitdir)
                 };
                 let admin = dunce::canonicalize(&admin_path).ok()?;
-                let common = if let Ok(cb) = small(&admin.join("commondir")) {
+                let common_marker = admin.join("commondir");
+                let common = if std::fs::symlink_metadata(&common_marker)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    // A standalone Git directory has no `commondir` marker.
+                    admin.clone()
+                } else if let Ok(cb) = small(&common_marker) {
                     let ct = std::str::from_utf8(&cb).ok()?.trim_end();
                     let common_path = if Path::new(ct).is_absolute() {
                         if !is_local_git_target(ct) {
@@ -353,7 +359,7 @@ async fn parse_checkout(
     text: String,
     pre: Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])>,
 ) -> Result<Physical, Error> {
-    tokio::task::spawn_blocking(move || {
+    inventory_read(move || {
         let mut lines = text.lines();
         let root = lines.next().and_then(physical).ok_or_else(native_error)?;
         let admin = lines.next().and_then(physical).ok_or_else(native_error)?;
@@ -410,7 +416,7 @@ async fn parse_checkout(
 /// `catalogue` / `repo_target` / `worktrees::list` never spawn `rev-parse` twice.
 pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootCheckout, Error> {
     let path = workspace.path.clone();
-    let (canonical_ok, pre) = tokio::task::spawn_blocking(move || {
+    let (canonical_ok, pre) = inventory_read(move || {
         let ok = dunce::canonicalize(&path).ok().as_ref() == Some(&path);
         let pre = ok.then(|| pre_config_stamps(&path)).flatten();
         (ok, pre)
@@ -442,7 +448,7 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
 async fn checkout(path: &Path) -> Result<Physical, Error> {
     // Capture config stamps BEFORE `git rev-parse` (TS `git-worktrees.ts:92-135`) so a mid-probe
     // config edit cannot pair an old `rev-parse` root with a newly written config stamp.
-    let pre = tokio::task::spawn_blocking({
+    let pre = inventory_read({
         let path = path.to_path_buf();
         move || pre_config_stamps(&path)
     })
@@ -452,6 +458,16 @@ async fn checkout(path: &Path) -> Result<Physical, Error> {
     let text =
         git(path, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]).await?;
     parse_checkout(path.to_path_buf(), text, pre).await
+}
+
+/// Keep the caller's diagnostic policy while proving filesystem ownership on a worker.
+pub(super) fn inventory_read<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    let probe = super::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_ok();
+    tokio::task::spawn_blocking(move || {
+        if probe { super::linked::AUTOMATION_OWNERSHIP_PROBE.sync_scope((), read) } else { read() }
+    })
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tree {
@@ -736,7 +752,7 @@ async fn root_at(
     let main_raw = here["project"]["canonical"].as_str().map(str::to_owned).ok_or_else(native_error)?;
     let here_dir_raw = here["directory"].as_str().map(str::to_owned);
     let project_dir_raw = here["project"]["directory"].as_str().map(str::to_owned);
-    let (main_path, here_dir, project_dir) = tokio::task::spawn_blocking(move || {
+    let (main_path, here_dir, project_dir) = inventory_read(move || {
         (physical(&main_raw), here_dir_raw.as_deref().and_then(physical), project_dir_raw.as_deref().and_then(physical))
     })
     .await
@@ -754,7 +770,7 @@ async fn root_at(
         return Err(conflict("Workspace and native project do not share a checkout"));
     }
     let opened_path = w.path.clone();
-    let (live_ok, local, main) = tokio::task::spawn_blocking(move || {
+    let (live_ok, local, main) = inventory_read(move || {
         let ok = local.live_for(&opened_path) && main.live();
         (ok, local, main)
     })
@@ -871,7 +887,7 @@ async fn catalogue_in_at(
     let annotations =
         crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     let scope_for_resolve = app.scope.clone();
-    let candidates = tokio::task::spawn_blocking(move || {
+    let candidates = inventory_read(move || {
         let snapshot: HashMap<PathBuf, String> = annotations
             .split("\0\0")
             .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
@@ -903,7 +919,7 @@ async fn catalogue_in_at(
                 // is gone (removal or prune in progress, interrupted removal) is no
                 // longer a checkout and is omitted rather than failing the list.
                 Err(_)
-                    if tokio::task::spawn_blocking({
+                    if inventory_read({
                         let root = root.clone();
                         move || git_layout_gone(&root)
                     })
@@ -935,7 +951,7 @@ async fn catalogue_in_at(
             let projected = projected.clone();
             let scope = app.scope.clone();
             let repo_layouts = repo_layouts.clone();
-            match tokio::task::spawn_blocking(
+            match inventory_read(
                 move || -> Result<
                     Option<(Physical, PathBuf, Option<String>, Option<Box<(PathBuf, PathBuf, Physical, String)>>, bool)>,
                     Error,
@@ -1041,8 +1057,7 @@ async fn catalogue_in_at(
         .chain(std::iter::once(main.clone()))
         .chain(checked.iter().map(|t| t.layout.clone()))
         .collect();
-    let all_live =
-        tokio::task::spawn_blocking(move || layouts.iter().all(Physical::live)).await.map_err(|_| native_error())?;
+    let all_live = inventory_read(move || layouts.iter().all(Physical::live)).await.map_err(|_| native_error())?;
     if !all_live {
         return Err(config_changed_error());
     }

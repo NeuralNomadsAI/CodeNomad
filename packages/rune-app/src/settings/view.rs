@@ -37,7 +37,7 @@ enum AfterPaletteSave {
 }
 
 #[derive(Default)]
-pub(super) struct Window {
+pub(crate) struct Window {
     shared: Rc<RefCell<Preferences>>,
     token: Option<Rc<Cell<bool>>>,
     close_request: Option<Rc<CloseRequest>>,
@@ -78,6 +78,17 @@ pub(super) struct Window {
     gallery_mode: bool,
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
     gallery_connect: Option<codenomad_client::Receiver<Option<crate::backend::Backend>>>,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn automation_window_fixture() -> rune::Runtime<Window> {
+    let window = Window::default();
+    window.shared.borrow_mut().fixture();
+    window.shared.borrow_mut().fixture_locale("en");
+    let mut runtime =
+        rune::Runtime::new(window, view, chrome::WINDOW_SIZE, rune::Env::new(true, 1.5));
+    runtime.on_key = spec().on_key;
+    runtime
 }
 
 #[derive(Default)]
@@ -425,7 +436,15 @@ impl Window {
                     wake();
                 }
             }
+            use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
+            close_secondary(SETTINGS_WINDOW_ID);
             tx.close_window();
+        }
+    }
+
+    fn request_close_from_input(&mut self, tx: &mut rune::Tx) {
+        if !refuse_automation_close() {
+            self.request_close(tx);
         }
     }
 
@@ -507,6 +526,10 @@ impl Window {
             super::settle_close(&self.shared, warn);
         }
     }
+}
+
+fn refuse_automation_close() -> bool {
+    rune_theme_codenomad::automation::refuse_native_activation("Automation cannot close Settings")
 }
 
 pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
@@ -861,6 +884,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         if active_confirm_close == Some(CloseConfirm::ConfigFiles) {
             layers.push(super::config_files::confirm_discard(
                 |s: &mut Window, accept, tx| {
+                    if accept && refuse_automation_close() {
+                        return;
+                    }
                     s.confirm_close = None;
                     if accept {
                         s.config_files = Default::default();
@@ -873,6 +899,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         } else if active_confirm_close == Some(CloseConfirm::Palette) {
             layers.push(super::config_files::confirm_discard(
                 |s: &mut Window, accept, tx| {
+                    if accept && refuse_automation_close() {
+                        return;
+                    }
                     s.confirm_close = None;
                     if accept {
                         let mut prefs = s.shared.borrow_mut();
@@ -891,6 +920,9 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 t("settings.memory.cancel"),
                 t("settings.memory.discardConfirm"),
                 |s: &mut Window, accept, tx| {
+                    if accept && refuse_automation_close() {
+                        return;
+                    }
                     s.confirm_close = None;
                     if accept {
                         s.memory_editor = Default::default();
@@ -932,7 +964,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     s.narrow.close_picker_focus(tx);
                 },
                 |s: &mut Window, key, tx| s.select_nav_section(key, Some(tx)),
-                |s: &mut Window, tx| s.request_close(tx),
+                Window::request_close_from_input,
             );
             chrome::narrow_frame(chrome::narrow_pane(key, bar, [status, controls]), layers)
         } else {

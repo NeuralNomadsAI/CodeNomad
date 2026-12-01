@@ -214,9 +214,10 @@ try {
   assert.ok(seen.rootReports >= 1)
   console.log("PASS 4 (independent task: root created, prompted and reported without CodeNomad)")
 
-  const replaced = await until("the next launch", () => missions(daemon), list => list.some(mission => mission.id !== first.id), 90_000)
-  const second = replaced.find(mission => mission.id !== first.id)
-  assert.deepEqual([replaced.length, second.coordinatorSessionId], [1, first.coordinatorSessionId], "the new launch replaces the first Mission, in the same conversation")
+  // The calendar creates the new Mission before retiring the preceding one.
+  const [second] = await until("the replacement launch", () => missions(daemon),
+    list => list.length === 1 && list[0].id !== first.id, 90_000)
+  assert.equal(second.coordinatorSessionId, first.coordinatorSessionId, "the replacement coordinates in the same conversation")
   // The run publishes its result once its program returns, after the Mission it launched is already there.
   const published = await until("the launch's result", () => calendars().list(), list => list[0]?.last?.missionID === second.id, 30_000)
   assert.deepEqual(published[0].last.history.map(item => item.outcome), ["completed"])
@@ -236,15 +237,13 @@ try {
           state: "stopped", configuration: { title: "Legacy E2E" }, calendars: [{ scheduleID: "aut_legacy", sessionID: "ses_cn_schedule_legacy" }] }), Date.now(), Date.now())
     } finally { db.close() }
   }
+  const finals = seen.finals
   script.holdMs = 0; script.service++
   daemon = await startDaemon("2")
-  const restored = await until("Missions after restart", () => missions(daemon), list => list.some(mission => mission.id === second.id), 30_000)
-  assert.equal(restored.find(mission => mission.id === second.id).status, "active")
-  // Once it completes nothing is left to do, and Missions unregisters within two seconds: either reading proves the end.
-  const finals = seen.finals
+  // The restarted coordinator can finish before the first successful Missions read.
+  // An unregistered plugin only counts as settled after the restarted turn has returned a final report.
   await until("second Mission ends after restart", () => missions(daemon).then(list => list.find(mission => mission.id === second.id)?.status, () => "unregistered"),
-    status => status === "completed" || status === "unregistered", 120_000)
-  assert.ok(seen.finals > finals, "the coordinator sent its final report after the restart")
+    status => seen.finals > finals && (status === "completed" || status === "unregistered"), 120_000)
   console.log("PASS 5 (after an OpenCode restart Missions registers again and the Mission finishes)")
   assert.equal((await calendars().list())[0].paused, true)
   await calendars().delete("cal_e2e")

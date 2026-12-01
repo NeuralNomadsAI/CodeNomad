@@ -12,7 +12,27 @@ use super::{
 use crate::{backend::Backend, platform::reads::Reads};
 use codenomad_client::prompt_catalogue::{Named, ProjectMatch};
 use rune::{Key, KeyEvent, Tx, Waker, edit::TextEdit};
-use std::ops::Range;
+use rune_theme_codenomad::composer::prompt_picker::{LIST_KEY, ManualScroll, ROW_HEADING_KEY};
+use std::{cell::Cell, ops::Range, rc::Rc, time::Duration};
+
+pub(super) fn item_key(index: usize) -> String {
+    format!("prompt-picker-item-{index}")
+}
+
+#[derive(Clone, Copy)]
+enum Reveal {
+    Idle,
+    Manual,
+    FollowKeyboard,
+    AfterRefresh(Option<f64>),
+    Reset,
+}
+
+impl Default for Reveal {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
 
 #[derive(Default)]
 pub struct Picker {
@@ -26,12 +46,13 @@ pub struct Picker {
     pub entries: Vec<Item>,
     pub selected: usize,
     selection_moved: bool,
+    reveal: Rc<Cell<Reveal>>,
     attachments_supported: bool,
     skip_initial_command_refresh: bool,
     pub generation: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Item {
     File(ProjectMatch),
     Agent(Named),
@@ -91,6 +112,8 @@ impl Picker {
         ));
         self.entries = entries;
         self.selected = 0;
+        self.selection_moved = false;
+        self.reveal.set(Reveal::Idle);
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -182,6 +205,7 @@ impl Picker {
         self.dismissed_command = None;
         self.entries.clear();
         self.selection_moved = false;
+        self.reveal.set(Reveal::Idle);
         self.mentions.reset();
     }
 
@@ -226,21 +250,51 @@ impl Picker {
         self.current = Some((token, draft));
         self.selected = 0;
         self.selection_moved = false;
+        self.reveal.set(Reveal::Reset);
         self.refresh_entries();
     }
 
-    pub fn poll(&mut self, reads: &Reads, wake: &Waker) -> bool {
+    pub fn poll(&mut self, reads: &Reads, wake: &Waker, tx: &mut Tx) -> bool {
         let commands = self.commands.poll(self.backend.as_ref(), reads, wake);
         let mentions = self.mentions.poll(self.backend.as_ref(), reads, wake);
         if self.open() && if self.slash() { commands } else { mentions } {
             self.refresh_preserving_selection();
         }
+        match self.reveal.get() {
+            Reveal::AfterRefresh(None) => {
+                // Give this frame's native scroll a chance to publish its offset.
+                self.reveal.set(Reveal::AfterRefresh(Some(tx.clock())));
+                tx.wake_after(Duration::ZERO);
+            }
+            Reveal::AfterRefresh(Some(clock)) if clock == tx.clock() => {
+                tx.wake_after(Duration::ZERO);
+            }
+            Reveal::Reset | Reveal::AfterRefresh(_) if tx.input_waiting() => {
+                // Input is dispatched after poll; it takes priority over background scroll.
+                tx.wake_after(Duration::ZERO);
+            }
+            Reveal::Reset => {
+                self.reveal.set(Reveal::Idle);
+                tx.scroll_to_instant(LIST_KEY, 0.0, 0.0);
+            }
+            Reveal::AfterRefresh(_) => {
+                self.reveal.set(if self.selection_moved {
+                    Reveal::FollowKeyboard
+                } else {
+                    Reveal::Idle
+                });
+                self.reveal_selection(tx);
+            }
+            Reveal::Idle | Reveal::Manual | Reveal::FollowKeyboard => {}
+        }
         commands || mentions
     }
 
     fn refresh_preserving_selection(&mut self) {
+        let previous = std::mem::take(&mut self.entries);
+        let selected = self.selected;
         let active = (self.slash() || self.selection_moved)
-            .then(|| self.entries.get(self.selected).cloned())
+            .then(|| previous.get(selected))
             .flatten();
         self.refresh_entries();
         let active = active.and_then(|active| {
@@ -250,6 +304,11 @@ impl Picker {
         });
         self.selection_moved &= active.is_some();
         self.selected = active.unwrap_or(0);
+        if matches!(self.reveal.get(), Reveal::FollowKeyboard)
+            && previous.get(..=selected) != self.entries.get(..=self.selected)
+        {
+            self.reveal.set(Reveal::AfterRefresh(None));
+        }
     }
 
     fn token(&self, edit: &TextEdit) -> Option<Query> {
@@ -308,16 +367,45 @@ impl Picker {
         }
         if let Some(item) = self.entries.get(self.selected) {
             self.selection_moved = true;
+            if !matches!(self.reveal.get(), Reveal::Manual) {
+                self.reveal.set(Reveal::FollowKeyboard);
+            }
             rune_theme_codenomad::layout::announce_polite(tx, item.label());
+            // Reveal every arrow in its input frame, even under continuous key repeat.
+            self.reveal_selection(tx);
         }
         true
     }
 
-    pub fn activate(&mut self, index: usize, generation: u64) {
-        if generation == self.generation && index < self.entries.len() {
-            self.selected = index;
-            self.selection_moved = true;
+    fn reveal_selection(&self, tx: &mut Tx) {
+        if self.selected < self.entries.len() {
+            let key = item_key(self.selected);
+            tx.scroll_into_view_in(LIST_KEY, &key);
+            // A wrapped description can be taller than the viewport.
+            tx.scroll_into_view_in(LIST_KEY, format!("{key}/{ROW_HEADING_KEY}"));
         }
+    }
+
+    pub(super) fn on_manual_scroll(&self) -> impl Fn(ManualScroll) + Clone + 'static {
+        let reveal = Rc::clone(&self.reveal);
+        move |event| {
+            // After a user scroll, only explicit navigation repositions this query.
+            // Rune can apply later deltas of the same gesture before reporting offsets.
+            if matches!(event, ManualScroll::WheelInput) || !matches!(reveal.get(), Reveal::Reset) {
+                reveal.set(Reveal::Manual);
+            }
+        }
+    }
+
+    pub fn activate(&mut self, index: usize, generation: u64) -> bool {
+        if generation == self.generation && index < self.entries.len() {
+            self.selection_moved = true;
+            if !matches!(self.reveal.get(), Reveal::Manual) {
+                self.reveal.set(Reveal::Idle);
+            }
+            return std::mem::replace(&mut self.selected, index) != index;
+        }
+        false
     }
 
     pub fn choose(

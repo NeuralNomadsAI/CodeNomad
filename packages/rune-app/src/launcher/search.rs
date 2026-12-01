@@ -1,56 +1,283 @@
+use super::Launcher;
 use crate::{
     State,
+    backend::Backend,
     catalog::Session,
     history::Result,
     platform::{self, reads},
+    shell::session_actions,
 };
-use codenomad_client::{Receiver, Sender, bounded};
-use std::time::Duration;
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    catalog::{FilterCursor, FilterPage},
+    http::SessionArchiveRead,
+};
+use std::{collections::HashSet, time::Duration};
+
+type SearchFlight = (
+    Sender<()>,
+    Receiver<Result<FilterPage>>,
+    SessionArchiveRead,
+    bool,
+);
 
 #[derive(Default)]
 pub(crate) struct Search {
-    scope: Option<(String, String)>,
-    result: Option<(Sender<()>, Receiver<Result<Vec<Session>>>)>,
+    scope: Option<Scope>,
+    result: Option<SearchFlight>,
     pub rows: Vec<Session>,
-    pub failed: bool,
+    children: HashSet<String>,
+    ready: bool,
+    failed: bool,
+    refresh: bool,
+    next: Option<FilterCursor>,
+    advance: bool,
+    title_pass: bool,
 }
-impl Search {
-    pub fn pending(&self) -> bool {
-        self.result.is_some()
+struct Scope {
+    backend: Backend,
+    project_id: String,
+    query: String,
+    directory: Option<String>,
+    stream: u64,
+    archived: Option<bool>,
+}
+
+struct Demand<'a> {
+    backend: &'a Backend,
+    project_id: &'a str,
+    query: &'a str,
+    directory: Option<&'a str>,
+    stream: u64,
+    archived: Option<bool>,
+}
+
+impl Scope {
+    fn capture(demand: Demand<'_>) -> Self {
+        Self {
+            backend: demand.backend.clone(),
+            project_id: demand.project_id.to_owned(),
+            query: demand.query.to_owned(),
+            directory: demand.directory.map(str::to_owned),
+            stream: demand.stream,
+            archived: demand.archived,
+        }
     }
+
+    fn same_query(&self, demand: &Demand<'_>) -> bool {
+        self.project_id == demand.project_id
+            && self.query == demand.query
+            && self.stream == demand.stream
+            && self.backend.client.same_connection(&demand.backend.client)
+    }
+}
+
+fn worktree(s: &State) -> Option<&str> {
+    let selected = crate::shell::session_actions::worktree_filter(s);
+    if selected.is_empty() {
+        return None;
+    }
+    crate::git::worktrees_inventory(s)?
+        .trees
+        .iter()
+        .filter(|tree| !tree.missing)
+        .find_map(|tree| {
+            let directory = tree.service_directory.as_deref().unwrap_or(&tree.directory);
+            (codenomad_client::same_server_path(selected, directory)
+                || codenomad_client::same_server_path(selected, &tree.directory))
+            .then_some(directory)
+        })
+}
+
+fn demand<'a>(
+    l: &'a Launcher,
+    directory: Option<&'a str>,
+    archived: Option<bool>,
+) -> Option<Demand<'a>> {
+    if !l.show_search || l.authentication_required {
+        return None;
+    }
+    Some(Demand {
+        backend: l.connection.as_ref()?,
+        project_id: &l.project.as_ref()?.id,
+        query: l.search.text.trim(),
+        directory,
+        stream: l.workspace_stream_generation,
+        archived,
+    })
+}
+
+fn archive_constraint(s: &State) -> Option<bool> {
+    session_actions::archive_filter(s).constraint()
+}
+
+impl Search {
+    fn is_current(&self, demand: Option<&Demand<'_>>) -> bool {
+        match (&self.scope, demand) {
+            (None, None) => true,
+            (Some(scope), Some(demand)) => {
+                scope.same_query(demand)
+                    && scope.directory.as_deref() == demand.directory
+                    && scope.archived == demand.archived
+            }
+            _ => false,
+        }
+    }
+
+    pub fn current_rows<'a>(s: &State, l: &'a Launcher) -> Option<&'a [Session]> {
+        let search = &l.search_results;
+        let demand = demand(l, worktree(s), archive_constraint(s))?;
+        (search.ready && search.scope.as_ref()?.same_query(&demand)).then_some(&search.rows)
+    }
+
+    pub fn pending(s: &State, l: &Launcher) -> bool {
+        let Some(demand) = demand(l, worktree(s), archive_constraint(s)) else {
+            return false;
+        };
+        !l.search_results.is_current(Some(&demand))
+            || l.search_results.result.is_some()
+            || l.search_results.refresh
+            || l.search_results.advance
+    }
+
+    pub fn failed(s: &State, l: &Launcher) -> bool {
+        l.search_results.failed
+            && l.search_results
+                .is_current(demand(l, worktree(s), archive_constraint(s)).as_ref())
+    }
+
+    pub fn confirmed(s: &State, l: &Launcher) -> bool {
+        l.search_results.ready && !Self::pending(s, l) && !Self::failed(s, l)
+    }
+
+    pub fn exhaustive(s: &State, l: &Launcher) -> bool {
+        Self::confirmed(s, l) && !Self::can_advance(s, l)
+    }
+
+    pub fn is_child(&self, id: &str) -> bool {
+        self.children.contains(id)
+    }
+
+    pub fn invalidate(&mut self) {
+        self.result = None;
+        self.failed = false;
+        self.refresh = self.scope.is_some();
+        self.next = None;
+        self.advance = false;
+        self.title_pass = false;
+    }
+
+    pub fn invalidate_catalogue(&mut self) {
+        self.invalidate();
+        self.ready = false;
+        self.rows.clear();
+        self.children.clear();
+    }
+
+    pub fn can_advance(s: &State, l: &Launcher) -> bool {
+        (l.search_results.next.is_some() || l.search_results.title_pass)
+            && l.search_results
+                .is_current(demand(l, worktree(s), archive_constraint(s)).as_ref())
+    }
+
+    pub fn advance(&mut self) {
+        if self.result.is_none() && (self.next.is_some() || self.title_pass) {
+            self.advance = true;
+        }
+    }
+
+    pub fn forget_session(&mut self, id: &str) {
+        self.rows.retain(|row| row.id != id);
+        self.children.remove(id);
+        self.invalidate();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn receive_fixture(s: &mut State, rows: Vec<codenomad_client::catalog::Member>) {
+    let directory = worktree(s).map(str::to_owned);
+    let archived = archive_constraint(s);
+    let l = s.screen.launcher_mut().unwrap();
+    let scope = Scope::capture(demand(l, directory.as_deref(), archived).unwrap());
+    let archive_read = scope.backend.client.begin_session_archive_read();
+    let (cancel, _cancelled) = bounded(1);
+    let (out, input) = bounded(1);
+    out.try_send(Ok(FilterPage { rows, next: None })).unwrap();
+    l.search_results = Search {
+        scope: Some(scope),
+        result: Some((cancel, input, archive_read, false)),
+        ..Search::default()
+    };
+    assert!(poll(s));
 }
 
 pub(super) fn poll(s: &mut State) -> bool {
     let reads = s.reads.clone();
+    let selected_directory = worktree(s).map(str::to_owned);
+    let archived = archive_constraint(s);
     let Some(l) = s.screen.launcher_mut() else {
         return false;
     };
-    let scope = l
-        .project
-        .as_ref()
-        .zip(l.connection.as_ref())
-        .filter(|_| l.show_search && !l.search.text.trim().is_empty())
-        .map(|(p, _)| (p.id.clone(), l.search.text.trim().to_owned()));
-    if l.search_results.scope != scope {
-        l.search_results = Search {
-            scope: scope.clone(),
-            ..Default::default()
+    let requested = demand(l, selected_directory.as_deref(), archived);
+    let current = l.search_results.is_current(requested.as_ref());
+    if l.search_results.advance || l.search_results.refresh || !current {
+        let append = current && l.search_results.advance && !l.search_results.refresh;
+        let continuation = append.then(|| l.search_results.next.clone()).flatten();
+        let title_pass = if append {
+            continuation.is_some() && l.search_results.title_pass
+        } else {
+            requested.as_ref().is_some_and(|scope| {
+                let query = scope.query;
+                query.is_ascii() && !query.is_empty() && !query.contains(['%', '_'])
+            })
         };
-        if let (Some((_, query)), Some(project), Some(backend)) =
-            (scope, l.project.clone(), l.connection.clone())
-        {
+        let keep_rows = l
+            .search_results
+            .scope
+            .as_ref()
+            .zip(requested.as_ref())
+            .is_some_and(|(scope, demand)| scope.same_query(demand));
+        let scope = requested.map(Scope::capture);
+        if !keep_rows {
+            l.search_results = Search::default();
+        }
+        if let (Some(scope), Some(project)) = (scope, l.project.clone()) {
+            let backend = scope.backend.clone();
+            let query = scope.query.clone();
+            let directory = scope.directory.clone();
+            l.search_results.scope = Some(scope);
+            l.search_results.failed = false;
+            l.search_results.refresh = false;
+            l.search_results.advance = false;
+            l.search_results.title_pass = title_pass;
+            if !append {
+                l.search_results.next = None;
+            }
             let (cancel, cancelled) = bounded(1);
             let (out, input) = bounded(1);
-            l.search_results.result = Some((cancel, input));
+            let archive_read = backend.client.begin_session_archive_read();
+            l.search_results.result = Some((cancel, input, archive_read, append));
             let wake = l.wake.clone();
             platform::spawn(async move {
                 let search = async {
-                    platform::sleep(Duration::from_millis(240)).await;
+                    if !append && !query.is_empty() {
+                        platform::sleep(Duration::from_millis(150)).await;
+                    }
                     let Some(_slot) = reads.background(&cancelled).await else {
                         return;
                     };
                     let _ = out
-                        .send(backend.search_sessions(&project, &query).await)
+                        .send(
+                            backend
+                                .filter_sessions(
+                                    &project,
+                                    title_pass.then_some(query.as_str()),
+                                    directory.as_deref(),
+                                    archived,
+                                    continuation,
+                                )
+                                .await,
+                        )
                         .await;
                     wake();
                 };
@@ -59,17 +286,53 @@ pub(super) fn poll(s: &mut State) -> bool {
         }
         return true;
     }
-    let Some(result) = l
-        .search_results
-        .result
-        .as_ref()
-        .and_then(|(_, r)| r.try_recv().ok())
-    else {
+    let Some((_, receiver, _, _)) = &l.search_results.result else {
         return false;
     };
-    l.search_results.result = None;
+    let result = match receiver.try_recv() {
+        Ok(result) => result,
+        Err(codenomad_client::TryRecvError::Closed) => Err("search stopped".into()),
+        Err(codenomad_client::TryRecvError::Empty) => return false,
+    };
+    let Some((_, _, archive_read, append)) = l.search_results.result.take() else {
+        return false;
+    };
     match result {
-        Ok(rows) => l.search_results.rows = rows,
+        Ok(FilterPage { rows, next }) => {
+            let Some(scope) = &l.search_results.scope else {
+                return false;
+            };
+            scope
+                .backend
+                .publish_session_search(&scope.project_id, &rows, &archive_read);
+            if !append {
+                l.search_results.rows.clear();
+                l.search_results.children.clear();
+            }
+            let mut ids: HashSet<_> = l
+                .search_results
+                .rows
+                .iter()
+                .map(|row| row.id.clone())
+                .collect();
+            for row in rows {
+                if row.parent.is_some() {
+                    l.search_results.children.insert(row.session.id.clone());
+                }
+                if ids.insert(row.session.id.clone()) {
+                    l.search_results.rows.push(row.session);
+                } else if let Some(existing) = l
+                    .search_results
+                    .rows
+                    .iter_mut()
+                    .find(|existing| existing.id == row.session.id)
+                {
+                    *existing = row.session;
+                }
+            }
+            l.search_results.ready = true;
+            l.search_results.next = next;
+        }
         Err(_) => {
             l.search_results.failed = true;
             #[cfg(target_arch = "wasm32")]
@@ -79,4 +342,47 @@ pub(super) fn poll(s: &mut State) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+#[test]
+fn confirmed_removal_revokes_a_reply_already_waiting_to_publish() {
+    let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    let archive_read = backend.client.begin_session_archive_read();
+    let (cancel, _) = bounded(1);
+    let (out, input) = bounded(1);
+    let row = Session {
+        id: "removed".into(),
+        title: "Removed session".into(),
+    };
+    out.try_send(Ok(FilterPage {
+        rows: vec![codenomad_client::catalog::Member {
+            session: row.clone(),
+            directory: "/project".into(),
+            parent: None,
+            updated: 1,
+            archived: true,
+            interrupted_idle: None,
+        }],
+        next: None,
+    }))
+    .unwrap();
+    let mut search = Search {
+        scope: Some(Scope {
+            backend,
+            project_id: "project".into(),
+            query: "Removed".into(),
+            directory: None,
+            stream: 0,
+            archived: Some(true),
+        }),
+        result: Some((cancel, input, archive_read, false)),
+        rows: vec![row],
+        ..Search::default()
+    };
+
+    search.forget_session("removed");
+    assert!(search.rows.is_empty());
+    assert!(out.is_closed());
+    assert!(search.refresh);
 }

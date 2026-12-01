@@ -199,6 +199,7 @@ pub(super) async fn dispatch_marked(
             WorkspaceEvent::IntegrationsChanged {
                 workspace_id: id.into(),
                 session_id: session_id.map(str::to_owned),
+                directory: native_event_directory(&value),
             },
         ))
         .await?;
@@ -214,6 +215,9 @@ pub(super) async fn dispatch_marked(
 }
 
 fn workspace_event(b: &Backend, value: &Value) -> Option<WorkspaceEvent> {
+    if let Some(event) = integration_catalog_event(value) {
+        return Some(event);
+    }
     if value["workspaceId"].as_str() != Some(b.workspace.as_str()) {
         return None;
     }
@@ -221,6 +225,9 @@ fn workspace_event(b: &Backend, value: &Value) -> Option<WorkspaceEvent> {
 }
 
 pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceEvent> {
+    if let Some(event) = integration_catalog_event(value) {
+        return Some(event);
+    }
     if storage_owner(value) == Some(crate::settings::Owner::Config) {
         return Some(WorkspaceEvent::UiPreferencesChanged);
     }
@@ -252,16 +259,10 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         "filesystem.changed" => Some(WorkspaceEvent::NativeFilesystemChanged {
             workspace_id: id.into(),
         }),
-        "plugin.updated" => {
-            let directory = value["event"]["location"]["directory"]
-                .as_str()
-                .filter(|p| crate::absolute_server_path(p))
-                .map(str::to_owned);
-            Some(WorkspaceEvent::PluginsChanged {
-                workspace_id: Some(id.into()),
-                directory,
-            })
-        }
+        "plugin.updated" => Some(WorkspaceEvent::PluginsChanged {
+            workspace_id: Some(id.into()),
+            directory: native_event_directory(value),
+        }),
         "config.updated" => Some(WorkspaceEvent::ServicesConfigChanged {
             workspace_id: id.into(),
         }),
@@ -272,8 +273,34 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         | "credential.switched" => Some(WorkspaceEvent::McpStatusChanged {
             workspace_id: Some(id.into()),
         }),
+        kind if crate::settings::integrations::is_integration_refresh_event(kind) => {
+            Some(WorkspaceEvent::IntegrationsChanged {
+                workspace_id: id.into(),
+                session_id: None,
+                directory: native_event_directory(value),
+            })
+        }
         _ => None,
     }
+}
+
+fn native_event_directory(value: &Value) -> Option<String> {
+    value["event"]["location"]["directory"]
+        .as_str()
+        .filter(|p| crate::absolute_server_path(p))
+        .map(str::to_owned)
+}
+
+fn integration_catalog_event(value: &Value) -> Option<WorkspaceEvent> {
+    if value["type"] != "integrations.catalogChanged" {
+        return None;
+    }
+    let fetched_at = value["fetchedAt"]
+        .as_str()
+        .filter(|at| at.is_ascii() && (1..=64).contains(&at.len()))?;
+    Some(WorkspaceEvent::IntegrationCatalogChanged {
+        fetched_at: fetched_at.to_owned(),
+    })
 }
 
 fn parse_temporary_changed(value: &Value) -> Option<WorkspaceEvent> {
@@ -329,6 +356,27 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn detached_status_receives_integration_invalidations_but_not_session_updates() {
+        let frame = |kind| {
+            json!({
+                "type":"instance.event", "instanceId":"workspace",
+                "event":{"type":kind, "data":{"sessionID":"ses_example"}, "location":{"directory":"/repo"}}
+            })
+        };
+        for kind in [
+            "rpc.neuralnomads.blender.status_changed",
+            "rpc.neuralnomads.blender.hosts_changed",
+        ] {
+            assert!(matches!(
+                parse_detached_workspace_event(&frame(kind)),
+                Some(WorkspaceEvent::IntegrationsChanged { workspace_id, session_id: None, directory: Some(directory) })
+                    if workspace_id == "workspace" && directory == "/repo"
+            ));
+        }
+        assert!(parse_detached_workspace_event(&frame("session.updated")).is_none());
+    }
 
     #[test]
     fn server_connected_advances_inbox_version_before_blocked_providers_send() {

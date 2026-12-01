@@ -686,7 +686,7 @@ pub(super) fn execute(s: &mut State, id: &str, tx: &mut Tx) {
         "open-sponsor" => shortcuts::open_sponsor_page(s, tx),
         "open-about" => shortcuts::open_about(s),
         "toggle-fullscreen" if crate::platform::titlebar::available() => {
-            tx.toggle_full_screen();
+            crate::platform::titlebar::toggle_full_screen(tx);
         }
         _ => {}
     }

@@ -79,6 +79,11 @@ pub(crate) fn open_info(s: &mut State) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn open_window(s: &mut State, target_section: Option<Section>) {
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot activate the separate Preferences window",
+    ) {
+        return;
+    }
     let host = &s.settings;
     if let Some((window, token, request)) = &host.window
         && Rc::strong_count(token) > 1
@@ -95,9 +100,11 @@ fn open_window(s: &mut State, target_section: Option<Section>) {
                 wake();
             }
         } else {
-            request.requested.set(true);
-            window.focus();
             let mut prefs = host.shared.borrow_mut();
+            request.requested.set(true);
+            if request.guard_close.get() {
+                window.focus();
+            }
             prefs.hide_opencode();
             if let Some(wake) = &prefs.window_wake {
                 wake();
@@ -174,6 +181,11 @@ pub(crate) fn close_request(
             || request.config_reopen.borrow().is_some()
             || request.palette_reopen.borrow().is_some();
         if (alive && request.guard_close.get()) || has_reopen {
+            if rune_theme_codenomad::automation::refuse_native_activation(
+                "Close requires a decision in the separate Preferences window",
+            ) {
+                return rune_theme_codenomad::shell::CloseResponse::Defer;
+            }
             request.close_main_after.set(true);
             request.requested.set(true);
             if alive {
@@ -197,6 +209,8 @@ pub(crate) fn close_request(
 pub(crate) fn close(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
+        close_secondary(SETTINGS_WINDOW_ID);
         crate::platform::preferences_placement::closed();
         s.notifications.preferences_focused.set(false);
         s.settings.shared.borrow_mut().hide_opencode();

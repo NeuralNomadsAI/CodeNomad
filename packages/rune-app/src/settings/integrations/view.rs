@@ -1,13 +1,11 @@
 use super::{
-    Panel, RowAction, catalog_date, connection_text, family_label, format_template,
+    CatalogView, Panel, RowAction, catalog_body, catalog_date, connection_text, format_template,
     host_action_key, localized_summary, offer_document,
     state::{LoadState, PendingConfirm},
     state_line,
 };
 use crate::strings::{locale, t};
-use codenomad_client::settings::integrations::{
-    CatalogState, IntegrationFamily, IntegrationScope, IntegrationView,
-};
+use codenomad_client::settings::integrations::{CatalogState, IntegrationView};
 use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
@@ -101,12 +99,6 @@ pub(in crate::settings) fn view<S: 'static>(
             .iter()
             .filter(|entry| entry.recognized())
             .collect();
-        let installable: Vec<_> = snapshot
-            .integrations
-            .iter()
-            .filter(|entry| entry.installable())
-            .collect();
-
         for entry in recognized {
             body = body.child(recognized_card(
                 panel,
@@ -117,31 +109,47 @@ pub(in crate::settings) fn view<S: 'static>(
             ));
         }
 
-        let mut catalog_col = col().full_width().separate(Space::Sm).child(
+        let catalog_col = col().full_width().separate(Space::Sm).child(
             text(t("integrations.catalog.title"))
                 .text_role(TextRole::Title)
                 .role("heading"),
         );
-        if installable.is_empty() {
-            if snapshot.catalog_state != CatalogState::Unavailable {
-                catalog_col = catalog_col.child(
-                    text(t("integrations.catalog.allInstalled"))
-                        .text_role(TextRole::Small)
-                        .role("status"),
-                );
-            }
-        } else {
-            for entry in installable {
-                catalog_col = catalog_col.child(installable_card(
-                    panel,
-                    entry,
-                    current_locale,
-                    !can_act,
-                    access,
-                ));
-            }
-        }
-        body = body.child(chrome::card(catalog_col));
+        body = body.child(chrome::card(catalog_col.child(catalog_body(
+            CatalogView {
+                snapshot: Some(snapshot),
+                unavailable: false,
+                reading: panel.reading(),
+                writable: can_act,
+                project_available: true,
+                choices: &panel.scopes,
+                open_info: panel.open_info.as_deref(),
+                open_picker: panel.open_picker.as_deref(),
+            },
+            layers,
+            move |s| {
+                if let Some(panel) = access(s) {
+                    panel.refresh();
+                }
+            },
+            move |s, id| {
+                if let Some(panel) = access(s) {
+                    panel.toggle_info(id);
+                }
+            },
+            move |s, id, scope| {
+                if let Some(panel) = access(s) {
+                    if let Some((id, scope)) = id.zip(scope) {
+                        panel.set_scope(id, scope);
+                    }
+                    panel.open_picker = id.filter(|_| scope.is_none()).map(str::to_owned);
+                }
+            },
+            move |s, id, _| {
+                if let Some(panel) = access(s) {
+                    panel.request_catalog_install(id);
+                }
+            },
+        ))));
     }
 
     if let Some(pending) = &panel.confirm {
@@ -289,75 +297,6 @@ fn recognized_card<S: 'static>(
     chrome::card(card).key(format!("integration-row-{}", entry.id))
 }
 
-fn installable_card<S: 'static>(
-    panel: &Panel,
-    entry: &IntegrationView,
-    current_locale: &str,
-    busy: bool,
-    access: fn(&mut S) -> Option<&mut Panel>,
-) -> El {
-    let id = entry.id.clone();
-    let header = entry_header(panel, entry, current_locale, access);
-    let scope_control = if entry.family == IntegrationFamily::Native {
-        chrome::setting_row(
-            t("integrations.catalog.scope"),
-            text(t("integrations.section.scopeGlobalOnly")),
-        )
-    } else {
-        let selected = match panel.selected_scope(entry) {
-            IntegrationScope::Global => 0,
-            IntegrationScope::Project => 1,
-        };
-        let target_id = id.clone();
-        chrome::setting_row(
-            t("integrations.catalog.scope"),
-            chrome::segments(
-                t("integrations.catalog.scope"),
-                &[
-                    t("instanceServiceStatus.plugins.scope.global"),
-                    t("instanceServiceStatus.plugins.scope.project"),
-                ],
-                Some(selected),
-                busy,
-                move |s: &mut S, index| {
-                    if let Some(panel) = access(s) {
-                        let scope = if index == 1 {
-                            IntegrationScope::Project
-                        } else {
-                            IntegrationScope::Global
-                        };
-                        panel.set_scope(&target_id, scope);
-                    }
-                },
-            ),
-        )
-    };
-    let target_id = id.clone();
-    chrome::card(
-        col()
-            .full_width()
-            .separate(Space::Sm)
-            .child(header)
-            .child(text(family_label(entry.family)).text_role(TextRole::Small))
-            .child(scope_control)
-            .child(
-                layout::action_row().child(
-                    chrome::primary_action(
-                        t("integrations.catalog.install"),
-                        busy,
-                        move |s: &mut S| {
-                            if let Some(panel) = access(s) {
-                                panel.request_catalog_install(&target_id);
-                            }
-                        },
-                    )
-                    .key(format!("integration-install-{id}")),
-                ),
-            ),
-    )
-    .key(format!("integration-catalog-{}", entry.id))
-}
-
 fn entry_header<S: 'static>(
     panel: &Panel,
     entry: &IntegrationView,
@@ -398,44 +337,7 @@ fn confirmation_layer<S: 'static>(
     pending: &PendingConfirm,
     access: fn(&mut S) -> Option<&mut Panel>,
 ) -> El {
-    let (message, confirm_label) = match pending {
-        PendingConfirm::CatalogInstall {
-            display_name,
-            scope,
-            ..
-        } => {
-            let scope_label = t(match scope {
-                IntegrationScope::Global => "instanceServiceStatus.plugins.scope.global",
-                IntegrationScope::Project => "instanceServiceStatus.plugins.scope.project",
-            });
-            let mut msg = format_template(
-                "integrations.install.confirm",
-                &[("name", display_name), ("scope", scope_label)],
-            );
-            if *scope == IntegrationScope::Project {
-                msg.push(' ');
-                msg.push_str(t("instanceServiceStatus.plugins.sources.projectWarning"));
-            }
-            (msg, t("integrations.catalog.install"))
-        }
-        PendingConfirm::HostInstall {
-            display_name,
-            app_name,
-            version,
-            action_key,
-            ..
-        } => (
-            format_template(
-                "integrations.installHost.warning",
-                &[
-                    ("app", app_name),
-                    ("name", display_name),
-                    ("version", version),
-                ],
-            ),
-            t(action_key),
-        ),
-    };
+    let (_, message, confirm_label) = pending.install.prompt();
     rune_theme_codenomad::document_reader::editor::confirmation(
         layout::dark(),
         &message,

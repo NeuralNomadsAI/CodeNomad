@@ -539,7 +539,7 @@ pub async fn resolve_checked(app: &App, w: &Workspace, directory: &str, strict: 
         let opened = root.clone();
         let res_owned = resolved.clone();
         let check_root = hit.from_cache;
-        tokio::task::spawn_blocking(move || {
+        super::inventory::inventory_read(move || {
             let live = !check_root || cat.root_live_for(&opened);
             let owner = if live {
                 cat.trees
@@ -577,7 +577,7 @@ pub async fn resolve_checked(app: &App, w: &Workspace, directory: &str, strict: 
             }
         };
         let res_owned = resolved.clone();
-        let owner = tokio::task::spawn_blocking(move || {
+        let owner = super::inventory::inventory_read(move || {
             catalogue
                 .trees
                 .iter()

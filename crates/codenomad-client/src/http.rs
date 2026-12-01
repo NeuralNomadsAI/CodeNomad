@@ -2,6 +2,7 @@
 use crate::history::Result;
 use reqwest::{Client, RequestBuilder};
 use std::{
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -138,6 +139,59 @@ type ChildSessionMap =
     std::collections::HashMap<String, std::collections::HashMap<String, Vec<ChildSession>>>;
 type SessionMetaMap = std::collections::HashMap<(String, String), SessionMeta>;
 
+#[derive(Default)]
+struct ArchivedSessions {
+    flags: HashSet<(String, String)>,
+    version: u64,
+    readers: BTreeSet<u64>,
+    // Keep an observation only while an older read could overwrite it.
+    observed: HashMap<(String, String), u64>,
+}
+
+impl ArchivedSessions {
+    fn next_version(&mut self) -> u64 {
+        self.version += 1;
+        self.version
+    }
+
+    fn update(&mut self, version: u64, project_id: &str, session_id: String, archived: bool) {
+        const MAX_ARCHIVED_FLAGS: usize = 65_536;
+        let key = (project_id.to_owned(), session_id);
+        if self.observed.get(&key).is_some_and(|&seen| seen > version) {
+            return;
+        }
+        if self.readers.first().is_some_and(|&oldest| oldest < version) {
+            self.observed.insert(key.clone(), version);
+        }
+        if archived {
+            if self.flags.len() < MAX_ARCHIVED_FLAGS {
+                self.flags.insert(key);
+            }
+        } else {
+            self.flags.remove(&key);
+        }
+    }
+}
+
+pub struct SessionArchiveRead {
+    cache: Arc<Mutex<ArchivedSessions>>,
+    version: u64,
+}
+
+impl Drop for SessionArchiveRead {
+    fn drop(&mut self) {
+        let mut archive = self.cache.lock().unwrap();
+        let oldest = archive.readers.first() == Some(&self.version);
+        archive.readers.remove(&self.version);
+        if oldest {
+            match archive.readers.first().copied() {
+                Some(next) => archive.observed.retain(|_, version| *version > next),
+                None => archive.observed.clear(),
+            }
+        }
+    }
+}
+
 type DropTable = Arc<Mutex<Vec<(String, u64, usize, bool, bool)>>>;
 struct CapabilityState {
     drop_generation: Arc<AtomicU64>,
@@ -148,7 +202,7 @@ struct CapabilityState {
     probe_seq: AtomicU64,
     stream_drop_epoch: AtomicU64,
     attested_drop_epoch: AtomicU64,
-    archived_sessions: Mutex<std::collections::HashSet<(String, String)>>,
+    archived_sessions: Arc<Mutex<ArchivedSessions>>,
     interrupted_sessions: Mutex<std::collections::HashMap<(String, String), u64>>,
     session_children: Mutex<ChildSessionMap>,
     session_meta: Mutex<SessionMetaMap>,
@@ -355,7 +409,7 @@ impl Http {
                 probe_seq: AtomicU64::new(0),
                 stream_drop_epoch: AtomicU64::new(0),
                 attested_drop_epoch: AtomicU64::new(0),
-                archived_sessions: Mutex::new(std::collections::HashSet::new()),
+                archived_sessions: Arc::default(),
                 interrupted_sessions: Mutex::new(std::collections::HashMap::new()),
                 session_children: Mutex::new(std::collections::HashMap::new()),
                 session_meta: Mutex::new(std::collections::HashMap::new()),
@@ -656,19 +710,25 @@ impl Http {
     pub(crate) fn record_archived_flags(
         &self,
         project_id: &str,
+        read: &SessionArchiveRead,
         entries: impl IntoIterator<Item = (String, bool)>,
     ) {
-        const MAX_ARCHIVED_FLAGS: usize = 65_536;
-        let mut set = self.6.archived_sessions.lock().unwrap();
+        if !Arc::ptr_eq(&self.6.archived_sessions, &read.cache) {
+            return;
+        }
+        let mut archive = self.6.archived_sessions.lock().unwrap();
         for (session_id, archived) in entries {
-            let key = (project_id.to_owned(), session_id);
-            if archived {
-                if set.len() < MAX_ARCHIVED_FLAGS || set.contains(&key) {
-                    set.insert(key);
-                }
-            } else {
-                set.remove(&key);
-            }
+            archive.update(read.version, project_id, session_id, archived);
+        }
+    }
+
+    pub fn begin_session_archive_read(&self) -> SessionArchiveRead {
+        let mut archive = self.6.archived_sessions.lock().unwrap();
+        let version = archive.next_version();
+        archive.readers.insert(version);
+        SessionArchiveRead {
+            cache: self.6.archived_sessions.clone(),
+            version,
         }
     }
 
@@ -677,28 +737,18 @@ impl Http {
             .archived_sessions
             .lock()
             .unwrap()
+            .flags
             .contains(&(project_id.to_owned(), session_id.to_owned()))
     }
 
     pub fn set_session_archived_flag(&self, project_id: &str, session_id: &str, archived: bool) {
-        const MAX_ARCHIVED_FLAGS: usize = 65_536;
-        let mut set = self.6.archived_sessions.lock().unwrap();
-        let key = (project_id.to_owned(), session_id.to_owned());
-        if archived {
-            if set.len() < MAX_ARCHIVED_FLAGS || set.contains(&key) {
-                set.insert(key);
-            }
-        } else {
-            set.remove(&key);
-        }
+        let mut archive = self.6.archived_sessions.lock().unwrap();
+        let version = archive.next_version();
+        archive.update(version, project_id, session_id.to_owned(), archived);
     }
 
     pub fn remove_session_archived_flag(&self, project_id: &str, session_id: &str) {
-        self.6
-            .archived_sessions
-            .lock()
-            .unwrap()
-            .remove(&(project_id.to_owned(), session_id.to_owned()));
+        self.set_session_archived_flag(project_id, session_id, false);
     }
 
     /// Record authoritative native `outcome == "interrupted"` idle boundaries observed while
@@ -963,7 +1013,8 @@ impl Http {
         };
         let archived: std::collections::HashSet<String> = {
             let set = self.6.archived_sessions.lock().unwrap();
-            set.iter()
+            set.flags
+                .iter()
                 .filter_map(|(pid, sid)| (pid == project_id).then(|| sid.clone()))
                 .collect()
         };
@@ -1839,11 +1890,12 @@ fn watched_streams_cannot_evict_and_stale_capability_generation_is_discarded() {
 #[test]
 fn archived_flags_ignore_unarchived_volume_and_preserve_archived_rows() {
     let http = Http::new().unwrap();
+    let read = http.begin_session_archive_read();
     let bulk_unarchived = (0..5_000).map(|i| (format!("active-{i}"), false));
-    http.record_archived_flags("ws", bulk_unarchived);
-    http.record_archived_flags("ws", [("archived-late".into(), true)]);
+    http.record_archived_flags("ws", &read, bulk_unarchived);
+    http.record_archived_flags("ws", &read, [("archived-late".into(), true)]);
     assert!(http.is_session_archived("ws", "archived-late"));
-    http.record_archived_flags("ws", [("archived-late".into(), false)]);
+    http.record_archived_flags("ws", &read, [("archived-late".into(), false)]);
     assert!(!http.is_session_archived("ws", "archived-late"));
 }
 
@@ -1907,14 +1959,16 @@ fn session_children_cap_update_rename_and_recursive_remove() {
 #[test]
 fn sh47_archived_flags_do_not_fill_capacity_with_unarchived_sessions() {
     let http = Http::new().unwrap();
+    let read = http.begin_session_archive_read();
     // Simulate >11k unarchived subsessions followed by archived roots: unarchived rows must not
     // consume slots or prevent recording archived flags.
     let active_batch: Vec<(String, bool)> = (0..12_000)
         .map(|i| (format!("ses_sub_{i}"), false))
         .collect();
-    http.record_archived_flags("ws", active_batch);
+    http.record_archived_flags("ws", &read, active_batch);
     http.record_archived_flags(
         "ws",
+        &read,
         [
             ("ses_arch_1".to_owned(), true),
             ("ses_arch_2".to_owned(), true),
@@ -1924,9 +1978,31 @@ fn sh47_archived_flags_do_not_fill_capacity_with_unarchived_sessions() {
     assert!(http.is_session_archived("ws", "ses_arch_2"));
     assert!(!http.is_session_archived("ws", "ses_sub_0"));
     // Unarchiving clears the stored flag cleanly.
-    http.record_archived_flags("ws", [("ses_arch_1".to_owned(), false)]);
+    http.record_archived_flags("ws", &read, [("ses_arch_1".to_owned(), false)]);
     assert!(!http.is_session_archived("ws", "ses_arch_1"));
     assert!(http.is_session_archived("ws", "ses_arch_2"));
+}
+
+#[cfg(test)]
+#[test]
+fn an_older_archive_read_cannot_revert_a_restore_or_a_new_catalogue_observation() {
+    let http = Http::new().unwrap();
+    let inventory = http.begin_session_archive_read();
+    http.set_session_archived_flag("ws", "id", false);
+    http.record_archived_flags(
+        "ws",
+        &inventory,
+        [("id".into(), true), ("unseen".into(), true)],
+    );
+    assert!(!http.is_session_archived("ws", "id"));
+    assert!(http.is_session_archived("ws", "unseen"));
+
+    let search = http.begin_session_archive_read();
+    let latest = http.begin_session_archive_read();
+    http.record_archived_flags("ws", &latest, [("id".into(), true)]);
+    drop(latest);
+    http.record_archived_flags("ws", &search, [("id".into(), false)]);
+    assert!(http.is_session_archived("ws", "id"));
 }
 
 #[cfg(test)]

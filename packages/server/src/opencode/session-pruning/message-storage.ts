@@ -32,11 +32,16 @@ export function messageStorage(db: DatabaseSync) {
       const bytes = `(octet_length(raw.data) + (SELECT coalesce(sum(bytes),0)+count(*) FROM ${parts("octet_length(data) AS bytes")}))`
       const has = `EXISTS(SELECT 1 FROM session_part p WHERE ${owner})`
       const invalid = `EXISTS(SELECT 1 FROM ${parts("session_id,ordinal,type,call_id,data")} WHERE session_id IS NOT raw.session_id
-        OR typeof(ordinal)<>'integer' OR ordinal<0 OR ordinal>9007199254740991 OR typeof(data)<>'text' OR NOT json_valid(data)
+        OR typeof(ordinal)<>'integer' OR ordinal<0 OR ordinal>9007199254740991 OR typeof(data)<>'text'
         OR CASE WHEN json_valid(data) THEN json_type(data)<>'object' OR json_extract(data,'$.type') IS NOT type
           OR CASE WHEN type='tool' THEN json_type(data,'$.id') IS NOT 'text' OR call_id IS NOT json_extract(data,'$.id')
             ELSE call_id IS NOT NULL END ELSE 1 END)`
-      const merged = `json_set(raw.data,'$.content',json(${nativeAssistantContentSQL("raw.id", "raw.data")}))`
+      // With no inline tail, aggregate the ordinal index directly. The mixed
+      // relation sorts both branches, even when its inline branch is empty.
+      const content = `CASE WHEN json_array_length(raw.data,'$.content')=0
+        THEN (SELECT json_group_array(json(data)) FROM ${parts("data")})
+        ELSE ${nativeAssistantContentSQL("raw.id", "raw.data")} END`
+      const merged = `json_set(raw.data,'$.content',json(${content}))`
       const data = `CASE WHEN ${has} THEN CASE WHEN raw.type='assistant' AND ${count}<=${PARTS}
         AND ${bytes}<=${LIMIT} THEN CASE WHEN json_valid(raw.data) THEN CASE
           WHEN json_type(raw.data,'$.content')='array' AND NOT ${invalid} THEN ${merged} END END END ELSE raw.data END`

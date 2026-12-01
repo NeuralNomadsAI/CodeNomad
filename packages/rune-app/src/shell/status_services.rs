@@ -8,6 +8,9 @@ mod mcp;
 mod plugins;
 mod plugins_cards;
 mod plugins_view;
+pub(super) use plugins_view::catalog::layers as integration_layers;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod integration_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -101,6 +104,8 @@ impl Services {
     pub(crate) fn confirm_open(&self) -> bool {
         self.plugins.confirm_remove.is_some()
             || self.plugins.open_overflow_key.is_some()
+            || self.plugins.integration_actions.catalog_open
+            || self.plugins.integration_actions.confirm_open()
             || self.automations.confirm_open()
             || self.background_shells.confirm_open()
     }
@@ -115,20 +120,36 @@ impl Services {
         if self.automations.dismiss_confirm(tx) {
             return true;
         }
-        if self.plugins.open_overflow_key.take().is_some() {
+        if self.plugins.dismiss_actions(tx) {
             return true;
         }
         self.plugins.cancel_remove_confirm(tx)
     }
 
     pub(crate) fn event(&mut self, event: &WorkspaceEvent) {
-        // Note: active-tab `IntegrationsChanged` dispatch lives in `chat/events.rs` (outside this
-        // branch's boundary); integrations refresh on `PluginsChanged`, `ServicesConfigChanged`,
-        // reconnect, section reopen, and manual refresh. Turn-end automation refresh runs via
-        // `AutomationsPanel::poll` (`was_running && !running`) plus bounded `nextDueAt` wakes.
         match event {
             WorkspaceEvent::PluginsChanged { directory, .. } => {
                 self.plugins.invalidate(directory.as_deref());
+            }
+            WorkspaceEvent::IntegrationsChanged {
+                workspace_id,
+                session_id: None,
+                directory,
+            } if self.plugins.workspace_id() == Some(workspace_id.as_str()) => {
+                self.plugins.invalidate_integrations(directory.as_deref());
+            }
+            WorkspaceEvent::IntegrationsChanged {
+                workspace_id,
+                session_id: Some(session_id),
+                ..
+            } if self.plugins.backend.as_ref().is_some_and(|backend| {
+                backend.workspace == *workspace_id && backend.session == *session_id
+            }) =>
+            {
+                self.plugins.revoke_integration_consent()
+            }
+            WorkspaceEvent::IntegrationCatalogChanged { fetched_at } => {
+                self.plugins.integration_catalog_changed(fetched_at)
             }
             WorkspaceEvent::McpStatusChanged { .. } => {
                 self.mcp.invalidate();
@@ -161,7 +182,11 @@ impl Services {
 
     pub(crate) fn show(&mut self, visible: bool) {
         self.mcp.show(visible);
-        self.plugins.show(visible);
+        self.plugins.show(
+            visible
+                && !super::right_panel_customize::current()
+                    .is_section_hidden(super::right_panel_customize::SECTION_PLUGINS),
+        );
         self.automations.show(visible);
         self.background_shells.show(visible);
         if !visible {
@@ -224,6 +249,20 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
         .map(|p| p.path.clone());
     let mcp_changed = s.status_services.mcp.poll(&s.reads, &s.wake);
     let plugins_changed = s.status_services.plugins.poll(now, &s.reads, &s.wake, tx);
+    if let Some((key, error)) = s
+        .status_services
+        .plugins
+        .integration_actions
+        .take_feedback()
+    {
+        super::notifications::emit_outcome(
+            s,
+            super::notifications::Category::Opencode,
+            None,
+            crate::strings::t(key),
+            error,
+        );
+    }
     let automations_changed =
         s.status_services
             .automations

@@ -95,7 +95,7 @@ $env:RUNE_SERVER_EXE = '<chemin-absolu-vers-codenomad-rs.exe>'
 node scripts/rune/web-fixture.mjs
 ```
 
-`bundle-manifest.json` recense les empreintes SHA-256 des fichiers publics et du module d'entrée, les versions des outils et les tailles brutes, gzip niveau 9 et Brotli qualité 5. Les totaux portent sur les fichiers publics empaquetés, hors manifeste. Un fichier compagnon `.br` est écrit à côté de chaque ressource plus petite en Brotli et répertorié séparément sous `compressed` / `compressedTotals` (avec son empreinte SHA-256 et sa taille) afin que l'hôte puisse le servir en `Content-Encoding: br` sans exposer le chemin `.br` dans la liste publique. Le profil du fichier WASM d'entrée détermine les optimisations présentes dans le bundle.
+`bundle-manifest.json` recense les empreintes SHA-256 des fichiers publics et du module d'entrée, les versions des outils et les tailles brutes, gzip niveau 9 et Brotli qualité 5. Les totaux décrivent les représentations par encodage, hors manifeste. Chaque ressource plus petite en Brotli possède une copie `.br` répertoriée sous `compressed` / `compressedTotals` (empreinte SHA-256 et taille), servie avec `Content-Encoding: br`. Les versions Alpha compilent le module avec `--profile wasm-dist` et utilisent `--brotli-only-wasm` : seul `app_bg.wasm.br` est stocké, en qualité 7, et `codenomad-rs` sert à la même URL les octets bruts en flux pour les clients sans Brotli.
 
 ```text
 node scripts/rune/web-smoke.mjs --url http://127.0.0.1:<port-fixture>/

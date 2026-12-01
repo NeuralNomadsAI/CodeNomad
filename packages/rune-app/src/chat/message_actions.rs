@@ -12,7 +12,10 @@ mod tests;
 pub(in crate::chat) use codenomad_client::message_actions::{
     PrunePartIdentity as PartIdentity, PrunePartTarget as PartTarget,
 };
-pub(super) use menu::{actions, actions_with_id, overlays, restore};
+pub(super) use menu::{
+    actions, actions_with_id, overlays, queued_actions, queued_actions_open, resize_queue_focus,
+    restore,
+};
 
 pub(super) enum PruneConfirmation {
     Single(PrunePreview),
@@ -33,7 +36,7 @@ pub(crate) struct Actions {
     confirmation: Option<(Weak<()>, PruneConfirmation)>,
     pub(super) error: Option<&'static str>,
     menu: rune_theme_codenomad::action_menu::State<State>,
-    open_menu: Option<String>,
+    open_menu: Option<menu::Target>,
     pub(crate) speech: super::speech::Playback,
 }
 
@@ -113,7 +116,7 @@ impl Actions {
     }
 
     pub(super) fn has_open_menu(&self, id: &str) -> bool {
-        self.open_menu.as_deref() == Some(id)
+        matches!(&self.open_menu, Some(menu::Target::Message(open)) if open == id)
     }
 
     pub(super) fn has_error(&self) -> bool {
@@ -159,7 +162,7 @@ impl Actions {
 
     #[cfg(test)]
     pub(crate) fn fixture_open_menu(&mut self, id: Option<&str>) {
-        self.open_menu = id.map(str::to_owned);
+        self.open_menu = id.map(|id| menu::Target::Message(id.to_owned()));
     }
 
     #[cfg(test)]

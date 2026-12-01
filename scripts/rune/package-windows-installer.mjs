@@ -381,21 +381,31 @@ export async function stageInstallerPayload(options) {
   if (publicDir) {
     await assertPlainDirectory(publicDir, "public")
     await assertRegularNonEmptyFile(path.join(publicDir, "index.html"), "public/index.html")
+    const manifestPath = path.join(publicDir, "bundle-manifest.json")
+    const hasManifest = await lstat(manifestPath).then((s) => s.isFile(), () => false)
+    const manifestBytes = hasManifest ? await readFile(manifestPath) : null
+    const manifest = manifestBytes ? JSON.parse(manifestBytes.toString("utf8")) : null
+    if (manifest?.testSupport === true) {
+      throw new Error("Refusing to package a test-support Rune web bundle in public/")
+    }
     const hasBoot = await lstat(path.join(publicDir, "boot.js")).then(() => true, () => false)
     const hasWasm = await lstat(path.join(publicDir, "app_bg.wasm")).then(() => true, () => false)
-    if (hasBoot !== hasWasm) {
-      throw new Error("Incomplete Rune web bundle in public/: boot.js and app_bg.wasm must both be present")
+    const packed = manifest?.wasmStorage === "brotli"
+    if (hasBoot !== (hasWasm || packed)) {
+      throw new Error("Incomplete Rune web bundle in public/: boot.js and the WASM module must both be present")
     }
     if (hasBoot) {
       await assertRegularNonEmptyFile(path.join(publicDir, "boot.js"), "public/boot.js")
-      await assertRegularNonEmptyFile(path.join(publicDir, "app_bg.wasm"), "public/app_bg.wasm")
-    }
-    const manifestPath = path.join(publicDir, "bundle-manifest.json")
-    const hasManifest = await lstat(manifestPath).then((s) => s.isFile(), () => false)
-    if (hasManifest) {
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
-      if (manifest && manifest.testSupport === true) {
-        throw new Error("Refusing to package a test-support Rune web bundle in public/")
+      const wasm = packed ? "app_bg.wasm.br" : "app_bg.wasm"
+      const file = path.join(publicDir, wasm)
+      await assertRegularNonEmptyFile(file, `public/${wasm}`)
+      if (packed) {
+        const entry = manifest.files?.find((row) => row.file === "app_bg.wasm")
+        const { size } = await lstat(file)
+        if (manifestBytes.length > 64 * 1024 || hasWasm || entry?.brotli !== size ||
+            !Number.isSafeInteger(entry.raw) || entry.raw <= size) {
+          throw new Error("Invalid Brotli WASM representation in public/")
+        }
       }
     }
     publicFilesCount = await copyPublicTree(publicDir, path.join(stageDir, "public"))

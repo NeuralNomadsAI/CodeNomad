@@ -398,7 +398,7 @@ pub fn search_code(
     )
 }
 
-fn srgb_hex(rgb: u32) -> Color {
+pub(crate) fn srgb_hex(rgb: u32) -> Color {
     let decode = |shift: u32| {
         let c = ((rgb >> shift) & 0xff) as f32 / 255.0;
         if c <= 0.04045 {

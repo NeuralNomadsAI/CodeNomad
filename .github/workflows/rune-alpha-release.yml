@@ -244,10 +244,10 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}\target
         run: |
           $ErrorActionPreference = "Stop"
-          cargo build --locked --target wasm32-unknown-unknown --release --no-default-features -p codenomad-rune-app
+          cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
           if ($LASTEXITCODE -ne 0) { throw "WASM build failed" }
-          $wasm = Join-Path $env:CARGO_TARGET_DIR "wasm32-unknown-unknown\release\codenomad-rune.wasm"
-          node scripts/rune/bundle-web.mjs --wasm $wasm --out target/rune-web
+          $wasm = Join-Path $env:CARGO_TARGET_DIR "wasm32-unknown-unknown\wasm-dist\codenomad-rune.wasm"
+          node scripts/rune/bundle-web.mjs --wasm $wasm --brotli-only-wasm --out target/rune-web
           if ($LASTEXITCODE -ne 0) { throw "bundle-web failed" }
 
       - name: Build codenomad-rs and codenomad-rune (static CRT, public key only)
@@ -258,9 +258,14 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: |
           $ErrorActionPreference = "Stop"
-          cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "codenomad-rs build failed" }
-          cargo build --locked --profile dist -p codenomad-rune-app
+          # A manually selected ref may not carry the Windows profile.
+          $clientProfile = @()
+          if (Test-Path -LiteralPath 'scripts/rune/windows-dist.toml' -PathType Leaf) {
+            $clientProfile = @('--config', 'scripts/rune/windows-dist.toml')
+          }
+          cargo @clientProfile build --locked --profile dist -p codenomad-rune-app
           if ($LASTEXITCODE -ne 0) { throw "codenomad-rune build failed" }
 
       - name: Package Windows installer (codenomad-rune-setup.exe)
@@ -274,7 +279,7 @@ jobs:
           $setupOut = Join-Path $outDir "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
           node scripts/rune/package-windows-installer.mjs `
             --rune-exe target/dist/codenomad-rune.exe `
-            --server-exe packages/server-rs/target/release/codenomad-rs.exe `
+            --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
             --plugins-dir packages/server/dist/plugins `
             --public-dir target/rune-web `
             --build-setup `
@@ -435,9 +440,9 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           set -euo pipefail
-          cargo build --locked --target wasm32-unknown-unknown --release --no-default-features -p codenomad-rune-app
+          cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
           node scripts/rune/bundle-web.mjs \
-            --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/release/codenomad-rune.wasm" \
+            --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
 
       - name: Build codenomad-rs and codenomad-rune (public key only)
@@ -447,7 +452,7 @@ jobs:
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
           set -euo pipefail
-          cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
       - name: Assemble macOS .app bundle and .app.tar.gz archive
@@ -459,7 +464,7 @@ jobs:
           rm -rf "$STAGE" "target/rune-release"
           mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "target/rune-release"
           cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
-          cp packages/server-rs/target/release/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
+          cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
           chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
           cp -R packages/server/dist/plugins "${APP}/Contents/MacOS/plugins"
           cp -R target/rune-web "${APP}/Contents/MacOS/public"
@@ -607,9 +612,9 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           set -euo pipefail
-          cargo build --locked --target wasm32-unknown-unknown --release --no-default-features -p codenomad-rune-app
+          cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
           node scripts/rune/bundle-web.mjs \
-            --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/release/codenomad-rune.wasm" \
+            --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
             --out target/rune-web
 
       - name: Build codenomad-rs and codenomad-rune (public key only)
@@ -619,7 +624,7 @@ jobs:
           CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
           set -euo pipefail
-          cargo build --locked --release --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
           cargo build --locked --profile dist -p codenomad-rune-app
 
       - name: Assemble AppDir and build Linux AppImage
@@ -630,7 +635,7 @@ jobs:
           rm -rf "$APPDIR" "target/rune-release"
           mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
           cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
-          cp packages/server-rs/target/release/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
+          cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
           chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
           cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
           cp -R target/rune-web "${APPDIR}/usr/bin/public"
@@ -800,7 +805,7 @@ jobs:
           trap 'rm -f "$KEYSTORE" "$ALIGNED"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
           chmod 600 "$KEYSTORE"
-          "${ANDROID_BUILD_TOOLS}/zipalign" -f -p 4 "$APK" "$ALIGNED"
+          "${ANDROID_BUILD_TOOLS}/zipalign" -f -P 16 4 "$APK" "$ALIGNED"
           "${ANDROID_BUILD_TOOLS}/apksigner" sign \
             --ks "$KEYSTORE" \
             --ks-key-alias "$ANDROID_KEY_ALIAS" \
@@ -817,6 +822,7 @@ jobs:
         run: |
           set -euo pipefail
           OUT="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          "${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 4 "$OUT"
           gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
 
   publish-rune-updater:

@@ -42,7 +42,7 @@ pub enum SessionBadgeKind {
 }
 
 impl SessionBadgeKind {
-    fn colors(self, t: &crate::Tokens) -> (Color, Color) {
+    pub(crate) fn colors(self, t: &crate::Tokens) -> (Color, Color) {
         match self {
             Self::Working => (
                 t.color("session-status-working-fg"),

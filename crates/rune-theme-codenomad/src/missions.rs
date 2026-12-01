@@ -450,21 +450,57 @@ pub fn selection_toolbar(toolbar_label: &str) -> El {
         .label(toolbar_label)
 }
 
+pub struct ChevronRead<S> {
+    pub key: String,
+    pub label: &'static str,
+    pub on_mark: Option<Rc<dyn Fn(&mut S, &mut Tx)>>,
+}
+
 /// Compact expand/collapse chevron button for Mission tree rows.
 pub fn row_chevron<S: 'static>(
     expanded: bool,
+    selected: bool,
+    activity: Option<crate::shell::notices::sidebar::SessionBadgeKind>,
     label: &str,
+    read: Option<ChevronRead<S>>,
     on_toggle: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
     let action = Rc::new(on_toggle);
     let press = action.clone();
-    let glyph = if expanded {
-        &CHEVRON_DOWN
-    } else {
-        &CHEVRON_RIGHT
+    // Solid's SessionExpander uses a steady three-unit stroke for child activity.
+    static ACTIVE_RIGHT: Glyph = Glyph {
+        name: "mission-active-chevron-right",
+        view: 24.0,
+        body: r#"<path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"/>"#,
     };
-    row()
+    static ACTIVE_DOWN: Glyph = Glyph {
+        name: "mission-active-chevron-down",
+        view: 24.0,
+        body: r#"<path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/>"#,
+    };
+    let glyph = match (expanded, activity.is_some()) {
+        (false, false) => &CHEVRON_RIGHT,
+        (true, false) => &CHEVRON_DOWN,
+        (false, true) => &ACTIVE_RIGHT,
+        (true, true) => &ACTIVE_DOWN,
+    };
+    let mut glyph = icon(glyph, 14.0).a11y_hidden();
+    glyph = if let Some(kind) = activity {
+        glyph.color(kind.colors(t).0)
+    } else {
+        glyph
+            .color(
+                t.color(if selected {
+                    "text-primary"
+                } else {
+                    "text-secondary"
+                })
+                .alpha(0.8),
+            )
+            .group_color(t.color("text-primary"))
+    };
+    let button = row()
         .w(CHEVRON_SLOT_WIDTH)
         .h(TOOLBAR_BUTTON_SIZE)
         .center()
@@ -472,14 +508,49 @@ pub fn row_chevron<S: 'static>(
         .label(label)
         .help(label)
         .expanded(expanded)
+        .hover_group()
         .hover(t.color("surface-hover-overlay"))
         .on_press_tx(move |s, tx| press(s, tx))
-        .on_key(layout::enter_action(action))
-        .child(
-            icon(glyph, META_ICON_SIZE)
-                .color(t.color("text-secondary"))
-                .a11y_hidden(),
-        )
+        .child(glyph);
+    let enter = layout::enter_action(action);
+    let Some(ChevronRead {
+        key,
+        label,
+        on_mark,
+    }) = read
+    else {
+        return button.on_key(enter);
+    };
+    let menu = rune::PopupMenu::new()
+        .style(layout::popup_menu_look().into_style())
+        .item(rune::PopupItem::new("mark-read", label).enabled(on_mark.is_some()));
+    let open = Rc::new(move |tx: &mut Tx| {
+        let mark = on_mark.clone();
+        tx.popup_menu(menu.clone(), key.as_str(), move |s: &mut S, picked, tx| {
+            if picked == Some("mark-read")
+                && let Some(mark) = &mark
+            {
+                mark(s, tx);
+            }
+        });
+    });
+    let secondary = open.clone();
+    button
+        .on_secondary_press(move |_: &mut S, _, tx| secondary(tx))
+        .on_key(move |s, event, tx| {
+            let context = (event.key == rune::Key::ContextMenu
+                && event.mods == rune::Mods::default())
+                || (event.key == rune::Key::Function(10)
+                    && event.mods
+                        == (rune::Mods {
+                            shift: true,
+                            ..rune::Mods::default()
+                        }));
+            if context && !tx.key_repeat() {
+                open(tx);
+            }
+            context || enter(s, event, tx)
+        })
 }
 
 /// Centered empty state matching `.mission-control-state`.
@@ -1340,7 +1411,14 @@ mod tests {
                             "row-long".into(),
                             "long-btn".into(),
                             false,
-                            Some(row_chevron::<()>(false, "Expand", |_, _| {})),
+                            Some(row_chevron::<()>(
+                                false,
+                                false,
+                                None,
+                                "Expand",
+                                None,
+                                |_, _| {},
+                            )),
                             &FLAG,
                             LONG_TITLE,
                             "In progress",
@@ -1488,7 +1566,14 @@ mod tests {
                             "row-item".into(),
                             "row-btn".into(),
                             false,
-                            Some(row_chevron::<()>(false, "Expand", |_, _| {})),
+                            Some(row_chevron::<()>(
+                                false,
+                                false,
+                                None,
+                                "Expand",
+                                None,
+                                |_, _| {},
+                            )),
                             &FLAG,
                             "Mission alpha",
                             "In progress · today",

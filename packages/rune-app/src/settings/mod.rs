@@ -10,7 +10,7 @@ mod general;
 mod host_support;
 mod info;
 #[allow(dead_code)]
-mod integrations;
+pub(crate) mod integrations;
 mod memory;
 mod missions;
 pub(crate) mod notification_routing;
@@ -74,6 +74,16 @@ pub(crate) fn toggle_favorite_model(s: &mut crate::State, provider_id: &str, mod
 
 pub(crate) fn model_favorites_only(s: &crate::State) -> bool {
     s.settings.shared.borrow().model_favorites_only()
+}
+
+pub(crate) fn is_model_visible(s: &crate::State, provider_id: &str, model_id: &str) -> bool {
+    let preferences = s.settings.shared.borrow();
+    !preferences
+        .saved(codenomad_client::settings::Owner::Config)
+        .and_then(|doc| {
+            doc["settings"]["modelVisibility"][provider_id]["hiddenModelIds"].as_array()
+        })
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(model_id)))
 }
 
 pub(crate) fn set_model_favorites_only(s: &mut crate::State, enabled: bool) {
@@ -183,6 +193,8 @@ pub(crate) fn fixture_state(s: &mut crate::State, value: serde_json::Value) {
 }
 #[cfg(not(target_arch = "wasm32"))]
 mod view;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use view::automation_window_fixture;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
@@ -218,6 +230,17 @@ pub(crate) use shortcuts::{
 pub(crate) use window::gallery;
 #[cfg(target_os = "windows")]
 pub(crate) use window::open_info;
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
+    s.settings.window.as_ref()?;
+    Some(
+        if s.settings.shared.borrow().open_section == Some(responsive::Section::Info) {
+            "info"
+        } else {
+            "other"
+        },
+    )
+}
 #[allow(unused_imports)]
 // Consumed by shell/workspace status strip in the companion shell branch.
 pub(crate) use window::open_remote;
@@ -845,6 +868,15 @@ pub(super) struct ExternalLink {
     seq: u64,
 }
 
+fn refuse_external_activation() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot open an external application",
+    );
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
 impl ExternalLink {
     pub(super) fn failed(&self) -> bool {
         self.failed
@@ -861,6 +893,9 @@ impl ExternalLink {
         tx: &mut rune::Tx,
         access: impl Fn(&mut S) -> Option<&mut Self> + 'static,
     ) {
+        if refuse_external_activation() {
+            return;
+        }
         self.clear();
         let seq = self.seq;
         let launch = tx.open_url_then(url, move |s: &mut S, result, _| {

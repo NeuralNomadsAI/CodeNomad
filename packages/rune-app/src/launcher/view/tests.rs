@@ -1570,7 +1570,7 @@ fn server_add_blocks_pairing_without_secret_entry_and_reconnect_rearms_meta() {
         });
         let l = rt.state.screen.launcher().unwrap();
         assert_eq!(
-            l.meta_flight_generation_for_test(),
+            launcher::meta::flight_generation(&rt.state),
             Some(l.connection_generation),
             "M4: reconnect with existing version_meta must re-arm meta_flight with the current generation"
         );

@@ -87,6 +87,7 @@ fn non_expanded_layout(
         field_space,
         touch_handle,
         None,
+        None,
     )
 }
 
@@ -97,10 +98,11 @@ fn non_expanded_layout_with_height(
     field_space: f32,
     touch_handle: f32,
     custom_height_ratio: Option<f32>,
+    reader_minimum: Option<f32>,
 ) -> SessionLayout {
     let avail = (stack_h - top_chrome).max(0.0);
-    let reserve = TRANSCRIPT_RESERVE.min(avail);
-    let scroll_stack = field_space < MIN_COMPOSER_HEIGHT;
+    let reserve = reader_minimum.unwrap_or(TRANSCRIPT_RESERVE).min(avail);
+    let scroll_stack = field_space < MIN_COMPOSER_HEIGHT + reader_minimum.unwrap_or_default();
     let default_min = composer_minimum_for_viewport(viewport_h);
     let (composer_min, composer_max) = if let Some(ratio) =
         custom_height_ratio.filter(|r| r.is_finite() && *r > 0.0)
@@ -156,6 +158,7 @@ pub fn session_layout<S>(
         timeline_notice,
         reference_height,
         None,
+        None,
     )
 }
 
@@ -171,6 +174,7 @@ pub fn session_layout_with_height<S>(
     timeline_notice: Option<&str>,
     reference_height: Option<f32>,
     custom_height_ratio: Option<f32>,
+    reader_minimum: Option<f32>,
 ) -> SessionLayout {
     let t = tokens(layout::dark());
     let control = t.metric("button", "minHeight").px();
@@ -260,6 +264,7 @@ pub fn session_layout_with_height<S>(
         field_space,
         control,
         custom_height_ratio,
+        reader_minimum,
     )
 }
 
@@ -531,6 +536,19 @@ fn dock_bound(session: f32, window: f32, minimum: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_preview_makes_a_short_session_scroll_before_the_guest_disappears() {
+        let reader_minimum = Some(crate::web_preview::minimum_session_height(false));
+        let short =
+            non_expanded_layout_with_height(200.0, 0.0, 400.0, 64.0, 27.0, None, reader_minimum);
+        assert!(short.scrolls_stack());
+
+        let roomy =
+            non_expanded_layout_with_height(360.0, 0.0, 400.0, 160.0, 27.0, None, reader_minimum);
+        assert!(!roomy.scrolls_stack());
+        assert!(160.0 - roomy.composer_max >= reader_minimum.unwrap());
+    }
 
     #[test]
     fn dock_bound_tracks_the_shared_css_contract() {

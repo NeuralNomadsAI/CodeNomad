@@ -7,7 +7,7 @@ pub(crate) const DEFAULT_SNAPSHOT_BUDGET: usize = 32_000;
 const STRING_LIMIT: usize = 120;
 const REF_COST: usize = 10;
 
-/// Metadata retained per issued `[eN]` ref inside the active document.
+/// Metadata retained per issued ref inside the active document.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RefTarget {
     pub(crate) ref_id: String,
@@ -30,17 +30,23 @@ pub(crate) struct RefTarget {
     pub(crate) bounds: Option<[f32; 4]>,
 }
 
-/// Stable per-document mapping between element identities and `[eN]` refs.
+/// Stable per-document mapping between element identities and refs.
 #[derive(Default)]
 pub(crate) struct RefStore {
+    namespace: String,
     next_id: u64,
     identity_to_ref: HashMap<String, String>,
     targets: HashMap<String, RefTarget>,
 }
 
 impl RefStore {
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn reset(&mut self, document_id: &str) {
+        self.clear();
+        self.namespace = format!("-{document_id}");
         self.next_id = 0;
+    }
+
+    pub(crate) fn clear(&mut self) {
         self.identity_to_ref.clear();
         self.targets.clear();
     }
@@ -61,7 +67,7 @@ impl RefStore {
             existing.clone()
         } else {
             self.next_id += 1;
-            let assigned = format!("e{}", self.next_id);
+            let assigned = format!("e{}{}", self.next_id, self.namespace);
             self.identity_to_ref
                 .insert(identity.to_owned(), assigned.clone());
             assigned
@@ -83,7 +89,7 @@ impl CapturedTree {
     pub(crate) fn from_accessibility_json(value: &Value) -> Option<Self> {
         let mut key_counts = HashMap::new();
         count_keys(value, &mut key_counts);
-        let root = RawNode::parse(value, &[], None, false, &key_counts)?;
+        let root = RawNode::parse(value, &[], None, false, &key_counts, None)?;
         let mut text_parts = Vec::new();
         root.collect_searchable_text(&mut text_parts);
         let normalized_text = normalize(&text_parts.join(" "));
@@ -197,6 +203,7 @@ impl RawNode {
         inherited_scroller: Option<(String, [f32; 3], bool)>,
         inherited_modal: bool,
         key_counts: &HashMap<String, usize>,
+        parent_key: Option<&str>,
     ) -> Option<Self> {
         let obj = value.as_object()?;
         let raw_role = obj.get("role")?.as_str()?;
@@ -209,7 +216,17 @@ impl RawNode {
         let key_ambiguous = key
             .as_deref()
             .is_some_and(|k| key_counts.get(k).copied().unwrap_or(0) > 1);
-        let identity = if let Some(ref k) = key
+        let section_header = parent_key.filter(|parent| {
+            key.as_deref() == Some("trigger")
+                && parent.starts_with("status-section-header-")
+                && key_counts.get(*parent) == Some(&1)
+        });
+        let identity = if let Some(header) = section_header {
+            format!(
+                "{}{header}",
+                rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX
+            )
+        } else if let Some(ref k) = key
             && !key_ambiguous
         {
             format!("key:{k}")
@@ -261,6 +278,7 @@ impl RawNode {
                     next_scroller.clone(),
                     in_modal,
                     key_counts,
+                    key.as_deref(),
                 ) {
                     children.push(parsed);
                 }
@@ -392,6 +410,12 @@ impl RawNode {
 
     fn focused_key(&self) -> Option<String> {
         if self.states.iter().any(|state| state == "focused") {
+            if self
+                .identity
+                .starts_with(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX)
+            {
+                return Some(self.identity.clone());
+            }
             return self.key.clone();
         }
         for child in &self.children {
@@ -501,6 +525,7 @@ struct ViewNode {
     target: RefTarget,
     children: Vec<ViewNode>,
     node_count: usize,
+    own: usize,
     full: usize,
 }
 
@@ -548,7 +573,7 @@ pub(crate) fn render_snapshot(
             .collect();
     }
 
-    let total = measure_forest(&mut forest, 0);
+    let total = measure_forest(&mut forest, 0, REF_COST + refs.namespace.len());
     if forest.is_empty() {
         let text = match raw_query {
             Some(query) => format!("No element matches {}", quote(query)),
@@ -617,6 +642,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
             target,
             children: Vec::new(),
             node_count: 1,
+            own: 0,
             full: 0,
         }];
     }
@@ -683,6 +709,7 @@ fn build_views(node: &RawNode, context: &BuildContext) -> Vec<ViewNode> {
         target,
         children,
         node_count: 1,
+        own: 0,
         full: 0,
     }]
 }
@@ -744,24 +771,21 @@ fn filter_view(mut item: ViewNode, query: &str) -> Vec<ViewNode> {
     }
 }
 
-fn measure_forest(items: &mut [ViewNode], depth: usize) -> usize {
+fn measure_forest(items: &mut [ViewNode], depth: usize, ref_cost: usize) -> usize {
     let mut total = 0;
     for item in items.iter_mut() {
-        let inside = measure_forest(&mut item.children, depth + 1);
+        let inside = measure_forest(&mut item.children, depth + 1, ref_cost);
         item.node_count = 1 + inside;
         let child_full: usize = item.children.iter().map(|child| child.full).sum();
-        item.full = own_cost(item, depth) + child_full;
+        item.own = depth * 2 + 3 + utf16_len(&item.head) + utf16_len(&item.tail) + ref_cost;
+        item.full = item.own + child_full;
         total += item.node_count;
     }
     total
 }
 
-fn own_cost(item: &ViewNode, depth: usize) -> usize {
-    depth * 2 + 3 + utf16_len(&item.head) + utf16_len(&item.tail) + REF_COST
-}
-
 fn minimum(item: &ViewNode, depth: usize) -> usize {
-    own_cost(item, depth)
+    item.own
         + if item.children.is_empty() {
             0
         } else {
@@ -886,7 +910,7 @@ fn render_view(
         emit_full(item, depth, refs, lines, shown);
         return;
     }
-    let child_budget = budget.saturating_sub(own_cost(item, depth));
+    let child_budget = budget.saturating_sub(item.own);
     let Some(layout) = allocate(&item.children, depth + 1, child_budget) else {
         emit_line(
             item,

@@ -18,6 +18,8 @@ mod stub;
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod viewport_picker;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -76,7 +78,10 @@ pub(crate) struct Host {
     pub(crate) shown: HashSet<(String, String)>,
     pub(crate) active_sidecar: Option<SideCarPreview>,
     pub(crate) viewport_bounds: Option<[f32; 4]>,
+    session_stack_bounds: Option<[f32; 4]>,
     pub(crate) close_button: WindowCloseState,
+    #[cfg(target_arch = "wasm32")]
+    viewport_picker_scope: Option<std::rc::Rc<()>>,
     proxy_seq: u64,
     proxy_flights: HashMap<String, ProxyFlight>,
     draining_proxy_flights: Vec<(Backend, Receiver<Result<PreviewSession, PreviewError>>)>,
@@ -92,6 +97,12 @@ impl Host {
 
     pub(crate) fn unavailable_key(&self) -> Option<&'static str> {
         self.platform.unavailable_key()
+    }
+
+    fn is_target(&self, kind: ViewKind, id: &str) -> bool {
+        self.platform
+            .active_key()
+            .is_some_and(|(active_kind, active_id)| *active_kind == kind && active_id == id)
     }
 }
 
@@ -148,6 +159,17 @@ pub(crate) fn has_active_preview(s: &State) -> bool {
     is_active_sidecar(s) || is_showing_for_active_session(s)
 }
 
+pub(crate) fn show_chat(s: &mut State, tx: &mut Tx) {
+    if let Some(session_id) = active_session_id(s) {
+        let tab = active_tab_key(s);
+        if s.preview.shown.remove(&(tab, session_id)) {
+            s.preview.viewport_bounds = None;
+            sync(s);
+            tx.instant();
+        }
+    }
+}
+
 pub(crate) fn is_composing(s: &State) -> bool {
     if let Some(sidecar) = &s.preview.active_sidecar {
         return sidecar.path_edit.is_composing();
@@ -175,11 +197,23 @@ pub(crate) fn conflict_for_active(s: &State) -> Option<PreviewOwner> {
 /// True whenever any modal, menu, palette, drawer, popover, toast or system overlay could cover the preview.
 pub(crate) fn is_occluded(s: &State) -> bool {
     crate::shell::any_overlay_or_modal_open(s)
+        || crate::composer::menu::more_open(s)
+        || (!is_active_sidecar(s)
+            && is_showing_for_active_session(s)
+            && crate::timeline::search::is_open(s))
         || s.shell.has_floating()
         || s.shell.header_menu_open
         || crate::shell::notifications::has_visible_bubbles(s)
         || crate::settings::transcript_filters::is_open(s)
         || window_minimized(s)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn viewport_picker_open(s: &State) -> bool {
+    s.preview
+        .viewport_picker_scope
+        .as_ref()
+        .is_some_and(|scope| s.current_scope(scope))
 }
 
 fn window_minimized(s: &State) -> bool {
@@ -289,8 +323,9 @@ pub(crate) fn open_session_preview(
                 cleanup_proxy_token(backend, token);
             }
             entry.resolved_url = desired_url.clone();
-            if s.preview.platform.active_key()
-                == Some(&(ViewKind::WebPreview, session_id.to_owned()))
+            if (url_changed || mode_changed)
+                && s.preview.platform.active_key()
+                    == Some(&(ViewKind::WebPreview, session_id.to_owned()))
                 && let Err(key) = s.preview.platform.navigate(&desired_url)
                 && let Some(entry) = s.preview.sessions.get_mut(session_id)
             {
@@ -311,16 +346,27 @@ pub(crate) fn transfer_active_ownership(s: &mut State, revision: u64, tx: &mut T
 }
 
 pub(crate) fn focus_active_owner(s: &mut State, tx: &mut Tx) {
-    let Some(owner) = conflict_for_active(s) else {
+    let (Some(session_id), Some(owner)) = (active_session_id(s), conflict_for_active(s)) else {
         return;
     };
     if owner.window == MAIN_WINDOW_ID {
         workspace::select(s, &owner.instance_id, tx);
-        sync(s);
+        if active_tab_key(s) == owner.instance_id {
+            if active_session_id(s).as_ref() == Some(&session_id) {
+                open_session_preview(s, &session_id, &owner.instance_id, None, None, tx);
+            } else {
+                s.preview
+                    .shown
+                    .insert((owner.instance_id, session_id.clone()));
+                crate::launcher::choose(s, session_id, tx);
+                sync(s);
+            }
+        }
     }
 }
 
 pub(crate) fn open_sidecar(s: &mut State, sidecar: SideCar, tx: &mut Tx) {
+    crate::timeline::search::close(s);
     let Some(backend) = active_backend(s) else {
         return;
     };
@@ -340,6 +386,10 @@ pub(crate) fn open_sidecar(s: &mut State, sidecar: SideCar, tx: &mut Tx) {
 }
 
 pub(crate) fn close_active(s: &mut State, tx: &mut Tx) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        s.preview.viewport_picker_scope = None;
+    }
     if s.preview.active_sidecar.take().is_some() {
         s.preview.viewport_bounds = None;
         s.preview.platform.close();
@@ -436,6 +486,7 @@ pub(crate) fn go_back(s: &mut State, tx: &mut Tx) {
             return;
         };
         if native && entry.native_can_back {
+            entry.error = None;
             s.preview.platform.go_back();
             tx.instant();
             return;
@@ -468,6 +519,7 @@ pub(crate) fn go_forward(s: &mut State, tx: &mut Tx) {
             return;
         };
         if native && entry.native_can_forward {
+            entry.error = None;
             s.preview.platform.go_forward();
             tx.instant();
             return;
@@ -508,50 +560,36 @@ fn navigate_session_history_url(s: &mut State, session_id: &str, url: &str, tx: 
 }
 
 pub(crate) fn reload(s: &mut State, tx: &mut Tx) {
-    if s.preview.platform.is_native_active() {
-        s.preview.platform.reload();
-    } else if let Some(sidecar) = &s.preview.active_sidecar {
-        let url = sidecar.current_url.clone();
-        let _ = s.preview.platform.navigate(&url);
-    } else if let Some(session_id) = active_session_id(s) {
-        let retry_target = s.preview.sessions.get(&session_id).and_then(|entry| {
-            if entry.restricted && !entry.can_navigate_resolved() {
-                Some(entry.target_url.clone())
-            } else {
-                None
-            }
-        });
-        if let Some(target) = retry_target {
+    if let Some(sidecar) = &s.preview.active_sidecar {
+        if s.preview
+            .is_target(ViewKind::SideCar, &sidecar.platform_key())
+        {
+            s.preview.platform.reload();
+        }
+    } else if let Some(session_id) = active_session_id(s)
+        && let Some(entry) = s.preview.sessions.get_mut(&session_id)
+        && !entry.loading
+    {
+        if entry.restricted && !entry.can_navigate_resolved() {
+            let target = entry.target_url.clone();
+            entry.error = None;
+            start_proxy_preview(s, &session_id, &target);
+            sync(s);
+        } else if s.preview.is_target(ViewKind::WebPreview, &session_id) {
             if let Some(entry) = s.preview.sessions.get_mut(&session_id) {
                 entry.error = None;
             }
-            start_proxy_preview(s, &session_id, &target);
-            sync(s);
-        } else if let Some(entry) = s.preview.sessions.get(&session_id)
-            && entry.can_navigate_resolved()
-        {
-            let url = entry.resolved_url.clone();
-            let _ = s.preview.platform.navigate(&url);
+            s.preview.platform.reload();
         }
     }
     tx.instant();
 }
 
 pub(crate) fn open_external(s: &mut State, tx: &mut Tx) {
-    let url = if let Some(sidecar) = &s.preview.active_sidecar {
-        Some(sidecar.current_url.clone())
-    } else if let Some(session_id) = active_session_id(s) {
-        s.preview
-            .sessions
-            .get(&session_id)
-            .map(|p| p.target_url.clone())
-    } else {
-        None
-    };
-    if let Some(url) = url
-        && previews::is_allowed_url(&url)
+    if let Some(sidecar) = &s.preview.active_sidecar
+        && previews::is_allowed_url(&sidecar.current_url)
     {
-        let _ = tx.open_url(&url);
+        let _ = tx.open_url(&sidecar.current_url);
     }
 }
 
@@ -564,6 +602,30 @@ pub(crate) fn measure_viewport(s: &mut State, rect: [f32; 4], tx: &mut Tx) {
     if !changed {
         tx.live_only();
     }
+}
+
+pub(crate) fn measure_session_stack(s: &mut State, bounds: [f32; 4]) -> bool {
+    if s.preview.session_stack_bounds != Some(bounds) {
+        let old = s.preview.session_stack_bounds.replace(bounds);
+        if is_showing_for_active_session(s) {
+            sync(s);
+            let compact = rune_theme_codenomad::web_preview::compact_toolbar;
+            return old.is_none_or(|old| compact(old[2]) != compact(bounds[2]));
+        }
+    }
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clip_to_stack(
+    [x, y, w, h]: [f32; 4],
+    [stack_x, stack_y, stack_w, stack_h]: [f32; 4],
+) -> Option<[f32; 4]> {
+    let left = x.max(stack_x);
+    let top = y.max(stack_y);
+    let width = (x + w).min(stack_x + stack_w) - left;
+    let height = (y + h).min(stack_y + stack_h) - top;
+    (width > 0.0 && height > 0.0).then_some([left, top, width, height])
 }
 
 fn take_entry_proxy_token(entry: &mut SessionPreview) -> Option<(String, Backend)> {
@@ -710,6 +772,10 @@ fn cleanup_proxy_token(backend: Backend, token: String) {
 /// Synchronize the native child WebView2 (or WASM iframe) with current ownership, bounds, and occlusion.
 pub(crate) fn sync(s: &mut State) {
     let occluded = is_occluded(s);
+    #[cfg(target_arch = "wasm32")]
+    if occluded {
+        s.preview.viewport_picker_scope = None;
+    }
     let desired = if let Some(sidecar) = &s.preview.active_sidecar {
         Some((
             ViewKind::SideCar,
@@ -748,6 +814,23 @@ pub(crate) fn sync(s: &mut State) {
         return;
     };
 
+    let clip = if kind == ViewKind::WebPreview {
+        s.preview.session_stack_bounds
+    } else {
+        None
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (preset, picker_open) = if kind == ViewKind::WebPreview {
+        let preset = s.preview.sessions.get(&id).map(|entry| entry.viewport);
+        (preset.unwrap_or_default(), viewport_picker_open(s))
+    } else {
+        (viewport_picker::Preset::default(), false)
+    };
+    let session_error = kind == ViewKind::WebPreview
+        && s.preview
+            .sessions
+            .get(&id)
+            .is_some_and(|entry| entry.error.is_some());
     if !occluded {
         let auth_ref = sidecar_auth
             .as_ref()
@@ -762,11 +845,27 @@ pub(crate) fn sync(s: &mut State) {
         );
     }
 
-    let visible = !occluded && s.preview.viewport_bounds.is_some();
+    let bounds = s.preview.viewport_bounds;
+    #[cfg(not(target_arch = "wasm32"))]
+    let bounds = match clip {
+        Some(clip) => bounds.and_then(|rect| clip_to_stack(rect, clip)),
+        None => bounds,
+    };
+    let visible = !occluded && !session_error && bounds.is_some();
+    let zoom = rune_theme_codenomad::shell::clamp_zoom(s.ui_zoom);
+    let bounds = bounds.map(|rect| rect.map(|value| value * zoom));
+    #[cfg(target_arch = "wasm32")]
+    let clip = clip.map(|rect| rect.map(|value| value * zoom));
+    #[cfg(target_arch = "wasm32")]
+    let visible = visible && !picker_open;
     s.preview.platform.sync_geometry(
         s.preview.window.as_ref(),
-        s.preview.viewport_bounds,
+        bounds,
         visible,
+        #[cfg(target_arch = "wasm32")]
+        preset,
+        #[cfg(target_arch = "wasm32")]
+        clip,
     );
     #[cfg(test)]
     {

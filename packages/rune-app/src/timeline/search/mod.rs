@@ -531,6 +531,7 @@ pub(crate) fn settle_destination(s: &mut State, tx: &mut Tx) -> bool {
                 Landing::Visible(..) => {
                     close(s);
                     crate::launcher::bind_search(s, backend, title, &slug, hit.message.clone(), tx);
+                    crate::preview::show_chat(s, tx);
                     hit.restore_pending = true;
                     set_highlight(s, Some(hit));
                 }
@@ -662,6 +663,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn auto_select_resident_first(s: &mut State, tx: &mut Tx) {
+    if crate::preview::is_showing_for_active_session(s) {
+        return;
+    }
     let first = {
         let model = &s.transcript_display.timeline.search;
         if model.query.text.trim() != model.text {
@@ -737,6 +741,7 @@ fn select(s: &mut State, index: usize, tx: &mut Tx) {
             .as_ref()
             .is_some_and(|b| b.session == hit.session)
         {
+            crate::preview::show_chat(s, tx);
             let highlight = {
                 let model = state(s);
                 crate::chat::search_hit::SearchHit::new(&hit, &model.text, model.ranked)

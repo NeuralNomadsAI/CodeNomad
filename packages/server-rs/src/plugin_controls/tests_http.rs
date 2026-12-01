@@ -1140,15 +1140,24 @@ async fn integration_catalog_rules_lone_surrogate_and_malformed_raw_doc_match_fa
             }),
         );
     let cat_task = tokio::spawn(async move { axum::serve(cat_listener, cat_router).await.unwrap() });
+    let catalogue_events = h.app.events.subscribe();
     h.app.integration_catalog.set_releases_url(Some(format!("{cat_base}/releases"))).await;
     let refreshed = h.app.integration_catalog.read().await;
     assert_eq!(refreshed.integrations.len(), 1);
     assert_eq!(refreshed.integrations[0].id, "blender");
+    let mut changed = 0;
+    while let crate::events::Next::Frame(frame) = h.app.events.pop(&catalogue_events) {
+        if serde_json::from_str::<Value>(&frame).unwrap()["type"] == "integrations.catalogChanged" {
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 1);
+    h.app.events.unsubscribe(&catalogue_events);
     cat_task.abort();
 
     // Reloading persisted `integrations-catalog.json` offline must still retain the native entry (including `host`).
     let persisted_file = h.app.data.join("integrations-catalog.json");
-    let offline_reloaded = super::catalog::CatalogSource::new(Some(persisted_file)).read().await;
+    let offline_reloaded = super::catalog::CatalogSource::new(Some(persisted_file), Default::default()).read().await;
     assert_eq!(offline_reloaded.integrations.len(), 1);
     assert_eq!(offline_reloaded.integrations[0].id, "blender");
     assert_eq!(offline_reloaded.integrations[0].family, "native");

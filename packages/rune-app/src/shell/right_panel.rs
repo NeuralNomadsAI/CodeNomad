@@ -355,7 +355,8 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
         }
     }
 
-    let popover = right_panel_customize::popover_view(s, &available_tabs, &available_section_ids);
+    let popover =
+        right_panel_customize::popover_view(s, width, &available_tabs, &available_section_ids);
 
     crate::chat::reading::track_other_scroller_hover(
         col()

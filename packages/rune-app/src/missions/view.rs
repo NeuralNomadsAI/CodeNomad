@@ -90,13 +90,35 @@ pub(crate) fn panel_body<S: 'static>(
             } else {
                 "missionsPanel.row.expand"
             });
-            mtheme::row_chevron(expanded, chevron_label, move |state, tx| {
-                if let Some(panel) = scoped_expand.get(state).0 {
-                    panel.toggle_mission_expanded(&expand_id);
-                    tx.instant();
-                }
-            })
-            .key(format!("mission-row-expand-{}", item.id))
+            let key = format!("mission-row-expand-{}", item.id);
+            let on_mark = ui.unseen_children_through(item).map(|through| {
+                let scoped = scoped.clone();
+                let id = item.id.clone();
+                Rc::new(move |state: &mut S, tx: &mut Tx| {
+                    if let Some(panel) = scoped.get(state).0 {
+                        panel.mark_children_read(&id, through);
+                        tx.instant();
+                    }
+                }) as Rc<dyn Fn(&mut S, &mut Tx)>
+            });
+            mtheme::row_chevron(
+                expanded,
+                row_highlighted,
+                ui.child_activity(item),
+                chevron_label,
+                Some(mtheme::ChevronRead {
+                    key: key.clone(),
+                    label: t("sessionList.expand.markRead"),
+                    on_mark,
+                }),
+                move |state, tx| {
+                    if let Some(panel) = scoped_expand.get(state).0 {
+                        panel.toggle_mission_expanded(&expand_id);
+                        tx.instant();
+                    }
+                },
+            )
+            .key(key)
         });
         let desc = row_description(row_status, item, programming);
         list = list.child(mtheme::mission_row(

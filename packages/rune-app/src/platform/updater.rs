@@ -8,7 +8,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use codenomad_client::{Receiver, bounded};
+use crate::backend::Backend;
+use codenomad_client::{Receiver, Sender, bounded, settings::info::metadata};
+use std::time::Duration;
 
 pub use codenomad_desktop_updater::{
     DEFAULT_GITHUB_API_BASE, DEFAULT_GITHUB_REPOSITORY, DEFAULT_MAX_ARTIFACT_BYTES,
@@ -26,6 +28,7 @@ pub use codenomad_desktop_updater::{
 struct PendingInstall {
     prepared: PreparedInstall,
     _lease: UpdateLease,
+    _reservation: InstallReservation,
 }
 
 static HAS_VALID_PUBKEY: OnceLock<bool> = OnceLock::new();
@@ -48,6 +51,18 @@ pub(crate) fn register_main_waker(wake: rune::Waker) {
     if let Ok(mut slot) = main_waker_slot().lock() {
         *slot = Some(wake);
     }
+    #[cfg(target_os = "windows")]
+    if !cfg!(test) && !rune_theme_codenomad::shell::is_headless() {
+        static CLEANUP: std::sync::Once = std::sync::Once::new();
+        CLEANUP.call_once(|| {
+            let _ = std::thread::Builder::new().spawn(cleanup_stale_stages);
+        });
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cleanup_stale_stages() {
+    codenomad_desktop_updater::cleanup_stale_stages(&default_staging_root());
 }
 
 fn wake_main_window() {
@@ -82,6 +97,7 @@ pub(crate) fn cancel_pending_install() {
         let stage_dir = pending.prepared.stage_directory().to_path_buf();
         drop(pending);
         let _ = std::fs::remove_dir_all(stage_dir);
+        wake_main_window();
     }
 }
 
@@ -97,7 +113,11 @@ pub(crate) fn finish_pending_install() {
         return;
     };
     let stage_dir = pending.prepared.stage_directory().to_path_buf();
-    let PendingInstall { prepared, _lease } = pending;
+    let PendingInstall {
+        prepared,
+        _lease,
+        _reservation,
+    } = pending;
     if let Err(err) = execute_prepared_install(prepared) {
         let _ = std::fs::remove_dir_all(stage_dir);
         eprintln!("[rune-updater] {err}");
@@ -175,6 +195,28 @@ pub fn resolve_feed(saved_feed: Option<&str>) -> UpdateFeed {
     )
 }
 
+pub(crate) async fn reported_feed(backend: &Backend) -> Result<Option<UpdateFeed>, String> {
+    let meta = tokio::time::timeout(Duration::from_secs(5), metadata(backend))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    Ok(meta
+        .get("updateFeed")
+        .and_then(|feed| feed.as_str())
+        .and_then(UpdateFeed::parse))
+}
+
+async fn install_feed_matches(
+    offer: UpdateFeed,
+    backend: Option<&Backend>,
+) -> Result<bool, String> {
+    let reported = match backend {
+        Some(backend) => reported_feed(backend).await?,
+        None => None,
+    };
+    Ok(reported.unwrap_or_else(|| resolve_feed(None)) == offer)
+}
+
 /// Repository-bound releases page fallback matching `dev-docs/TAURI_UPDATER.md`.
 pub fn release_fallback_url(saved_feed: Option<&str>) -> String {
     let repo = repository();
@@ -216,21 +258,161 @@ pub enum CheckResult {
 pub enum InstallProgress {
     Downloading,
     Restarting,
+    OfferChanged,
     Busy,
     Failed { reason: String, release_url: String },
 }
 
-/// Runs a non-blocking, lease-serialized check against GitHub Releases for `latest-rune.json`.
+#[derive(Default)]
+struct Checks {
+    flights: Vec<CheckFlight>,
+    offers: Vec<VerifiedOffer>,
+    installing: bool,
+}
+
+struct CheckFlight {
+    feed: UpdateFeed,
+    cancel: Sender<()>,
+    subscribers: Vec<CheckSubscriber>,
+}
+
+struct CheckSubscriber {
+    result: Sender<CheckResult>,
+    wake: rune::Waker,
+}
+
+impl Checks {
+    fn subscribe(
+        &mut self,
+        feed: UpdateFeed,
+        subscriber: CheckSubscriber,
+    ) -> Result<Option<(Sender<()>, Receiver<()>)>, CheckSubscriber> {
+        if self.installing {
+            return Err(subscriber);
+        }
+        if let Some(flight) = self
+            .flights
+            .iter_mut()
+            .find(|flight| flight.feed == feed && !flight.cancel.is_closed())
+        {
+            flight.subscribers.push(subscriber);
+            return Ok(None);
+        }
+        let (cancel, cancelled) = bounded(1);
+        self.flights.push(CheckFlight {
+            feed,
+            cancel: cancel.clone(),
+            subscribers: vec![subscriber],
+        });
+        Ok(Some((cancel, cancelled)))
+    }
+
+    fn finish(
+        &mut self,
+        cancel: &Sender<()>,
+        outcome: CheckResult,
+    ) -> (CheckResult, Vec<CheckSubscriber>) {
+        let index = self
+            .flights
+            .iter()
+            .position(|flight| flight.cancel.same_channel(cancel))
+            .unwrap();
+        let flight = self.flights.swap_remove(index);
+        let feed = flight.feed;
+        let outcome = if cancel.is_closed() {
+            CheckResult::Busy
+        } else {
+            outcome
+        };
+        match &outcome {
+            CheckResult::UpToDate => self.offers.retain(|offer| offer.feed != feed),
+            CheckResult::Available(offer) => {
+                self.offers.retain(|old| old.feed != feed);
+                self.offers.push(offer.clone());
+            }
+            CheckResult::Busy | CheckResult::Failed(_) => {}
+        }
+        (outcome, flight.subscribers)
+    }
+
+    fn reserve_install(&mut self, offer: &VerifiedOffer) -> Option<bool> {
+        if !self.offers.contains(offer) {
+            return None;
+        }
+        if self.installing {
+            return Some(false);
+        }
+        self.installing = true;
+        for flight in &self.flights {
+            flight.cancel.close();
+        }
+        Some(true)
+    }
+}
+
+struct InstallReservation;
+
+impl Drop for InstallReservation {
+    fn drop(&mut self) {
+        checks().lock().unwrap().installing = false;
+    }
+}
+
+impl CheckSubscriber {
+    fn deliver(self, outcome: CheckResult) {
+        let _ = self.result.try_send(outcome);
+        (self.wake)();
+    }
+}
+
+fn checks() -> &'static Mutex<Checks> {
+    static CHECKS: OnceLock<Mutex<Checks>> = OnceLock::new();
+    CHECKS.get_or_init(|| Mutex::new(Checks::default()))
+}
+
+// Different feeds must take turns. Same-feed callers subscribe to one result.
+static CHECK_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn known_offer(feed: UpdateFeed) -> Option<VerifiedOffer> {
+    checks()
+        .lock()
+        .unwrap()
+        .offers
+        .iter()
+        .find(|offer| offer.feed == feed)
+        .cloned()
+}
+
+/// Shares a non-blocking check of `latest-rune.json` among same-feed callers.
 pub fn check_async(saved_feed: Option<String>, wake: rune::Waker) -> Receiver<CheckResult> {
     let (tx, rx) = bounded(1);
     let feed = resolve_feed(saved_feed.as_deref());
-    let repo = repository();
-    let current = current_app_version();
-    super::spawn(async move {
-        let outcome = run_check(DEFAULT_GITHUB_API_BASE, &repo, current, feed).await;
-        let _ = tx.send(outcome).await;
-        wake();
-    });
+    let job = checks()
+        .lock()
+        .unwrap()
+        .subscribe(feed, CheckSubscriber { result: tx, wake });
+    match job {
+        Ok(Some((cancel, cancelled))) => super::spawn(async move {
+            let outcome = super::reads::cancellable(&cancelled, async {
+                let _serial = CHECK_SERIAL.lock().await;
+                run_check(
+                    DEFAULT_GITHUB_API_BASE,
+                    &repository(),
+                    current_app_version(),
+                    feed,
+                )
+                .await
+            })
+            .await
+            .unwrap_or(CheckResult::Busy);
+            let (outcome, subscribers) = checks().lock().unwrap().finish(&cancel, outcome);
+            for subscriber in subscribers {
+                subscriber.deliver(outcome.clone());
+            }
+        }),
+        Err(subscriber) => subscriber.deliver(CheckResult::Busy),
+        Ok(None) => {}
+    }
     rx
 }
 
@@ -305,16 +487,45 @@ async fn run_check(
 /// the shared OpenCode daemon), and [`finish_pending_install`] executes the final handoff.
 pub fn install_and_restart_async(
     offer: VerifiedOffer,
+    backend: Option<Backend>,
     wake: rune::Waker,
-) -> Receiver<InstallProgress> {
+) -> Option<Receiver<InstallProgress>> {
     let (tx, rx) = bounded(4);
+    if !checks().lock().unwrap().reserve_install(&offer)? {
+        let _ = tx.try_send(InstallProgress::Busy);
+        wake();
+        return Some(rx);
+    }
+    let reservation = InstallReservation;
     let current = current_app_version();
     super::spawn(async move {
+        let serial = CHECK_SERIAL.lock().await;
         let Ok(lease) = acquire_update_lease() else {
             let _ = tx.send(InstallProgress::Busy).await;
             wake();
             return;
         };
+        drop(serial);
+        match install_feed_matches(offer.feed, backend.as_ref()).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = tx.try_send(InstallProgress::OfferChanged);
+                drop(lease);
+                drop(reservation);
+                wake();
+                return;
+            }
+            Err(reason) => {
+                let _ = tx.try_send(InstallProgress::Failed {
+                    reason,
+                    release_url: release_fallback_url(Some(offer.feed.as_str())),
+                });
+                drop(lease);
+                drop(reservation);
+                wake();
+                return;
+            }
+        }
         let release_url = offer.release_url.clone();
         let (Some(pubkey), Some(installable)) = (
             embedded_public_key().filter(|key| parse_public_key(key).is_ok()),
@@ -383,6 +594,7 @@ pub fn install_and_restart_async(
                     *slot = Some(PendingInstall {
                         prepared,
                         _lease: lease,
+                        _reservation: reservation,
                     });
                 } else {
                     let stage_dir = prepared.stage_directory().to_path_buf();
@@ -422,15 +634,117 @@ pub fn install_and_restart_async(
             }
         }
     });
-    rx
+    Some(rx)
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_offer(version: &str, feed: UpdateFeed) -> VerifiedOffer {
+    let release_url =
+        format!("https://github.com/{DEFAULT_GITHUB_REPOSITORY}/releases/tag/v{version}");
+    VerifiedOffer {
+        version: version.into(),
+        release_url: release_url.clone(),
+        feed,
+        installable: Some(InstallableUpdate {
+            manifest_url: format!("{release_url}/latest-rune.json"),
+            expected_version: version.into(),
+            preview_ordering: None,
+            info: UpdateInfo {
+                version: version.into(),
+                target: "windows-x86_64-rune".into(),
+                url: format!("{release_url}/setup.exe"),
+                signature: String::new(),
+                notes: None,
+                pub_date: None,
+                sha256: None,
+            },
+        }),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        RUNE_TARGET_SUFFIX, UpdateFeed, current_app_version, current_target, default_config,
-        in_place_ready, is_rune_target, release_fallback_url, resolve_feed,
-    };
+    use super::*;
+
+    #[test]
+    fn same_feed_subscribers_share_one_check_and_transient_errors_keep_its_offer() {
+        let feed = UpdateFeed::Alpha;
+        let offer = fixture_offer("2.0.0-alpha.1", feed);
+        let result = CheckResult::Available(offer.clone());
+        let mut checks = Checks::default();
+        let subscribe = |checks: &mut Checks| {
+            let (tx, rx) = bounded(1);
+            let started = checks.subscribe(
+                feed,
+                CheckSubscriber {
+                    result: tx,
+                    wake: std::sync::Arc::new(|| {}),
+                },
+            );
+            (started.ok().flatten(), rx)
+        };
+        let (first, launcher) = subscribe(&mut checks);
+        let (second, info) = subscribe(&mut checks);
+        let (cancel, _cancelled) = first.unwrap();
+        assert!(second.is_none());
+        let (outcome, subscribers) = checks.finish(&cancel, result.clone());
+        for subscriber in subscribers {
+            subscriber.deliver(outcome.clone());
+        }
+        assert_eq!(launcher.try_recv().unwrap(), result);
+        assert_eq!(info.try_recv().unwrap(), result);
+
+        for transient in [CheckResult::Busy, CheckResult::Failed("offline".into())] {
+            let (started, _) = subscribe(&mut checks);
+            let (cancel, _cancelled) = started.unwrap();
+            checks.finish(&cancel, transient);
+            assert_eq!(checks.offers, [offer.clone()]);
+        }
+        let (job, _) = subscribe(&mut checks);
+        let (cancel, _cancelled) = job.unwrap();
+        assert_eq!(checks.reserve_install(&offer), Some(true));
+        assert!(cancel.is_closed());
+        assert_eq!(
+            checks.finish(&cancel, CheckResult::UpToDate).0,
+            CheckResult::Busy
+        );
+        assert_eq!(checks.offers, [offer.clone()]);
+        checks.installing = false;
+        let (job, _) = subscribe(&mut checks);
+        let (cancel, _cancelled) = job.unwrap();
+        checks.finish(&cancel, CheckResult::UpToDate);
+        assert!(checks.offers.is_empty());
+        assert_eq!(checks.reserve_install(&offer), None);
+    }
+
+    #[test]
+    fn installer_revalidates_the_feed_of_a_retained_alpha_offer() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        super::super::block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend =
+                Backend::unauthenticated(&format!("http://{}/", listener.local_addr().unwrap()))
+                    .unwrap();
+            let server = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut request = [0; 1024];
+                let size = client.read(&mut request).await.unwrap();
+                assert!(request[..size].starts_with(b"GET /api/meta "));
+                let body = r#"{"updateFeed":"stable"}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                client.write_all(response.as_bytes()).await.unwrap();
+            });
+            assert!(
+                !install_feed_matches(UpdateFeed::Alpha, Some(&backend))
+                    .await
+                    .unwrap()
+            );
+            server.await.unwrap();
+        });
+    }
 
     #[test]
     fn adapter_builds_fail_closed_config_for_current_desktop_target() {

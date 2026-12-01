@@ -114,13 +114,25 @@ pub(super) fn classify_node_state(
     task: &Task,
     observed_activity: Option<ActorState>,
 ) -> GraphNodeState {
-    if task.status == TaskStatus::Completed {
+    classify_task_status(
+        task.status,
+        task.replaced_by_task_key().is_some(),
+        observed_activity,
+    )
+}
+
+pub(super) fn classify_task_status(
+    status: TaskStatus,
+    replaced: bool,
+    observed_activity: Option<ActorState>,
+) -> GraphNodeState {
+    if status == TaskStatus::Completed {
         return GraphNodeState::Done;
     }
-    if task.status == TaskStatus::Withdrawn || task.replaced_by_task_key().is_some() {
+    if status == TaskStatus::Withdrawn || replaced {
         return GraphNodeState::Retired;
     }
-    if task.status == TaskStatus::Failed {
+    if status == TaskStatus::Failed {
         return GraphNodeState::Failed;
     }
     if matches!(
@@ -129,10 +141,10 @@ pub(super) fn classify_node_state(
     ) {
         return GraphNodeState::Input;
     }
-    if task.status == TaskStatus::NeedsInput {
+    if status == TaskStatus::NeedsInput {
         return GraphNodeState::Blocked;
     }
-    if task.status == TaskStatus::Blocked {
+    if status == TaskStatus::Blocked {
         return GraphNodeState::Waiting;
     }
     if matches!(
@@ -141,7 +153,7 @@ pub(super) fn classify_node_state(
     ) {
         return GraphNodeState::Active;
     }
-    if matches!(task.status, TaskStatus::Dispatching | TaskStatus::Queued) {
+    if matches!(status, TaskStatus::Dispatching | TaskStatus::Queued) {
         return GraphNodeState::Assigned;
     }
     GraphNodeState::Ready

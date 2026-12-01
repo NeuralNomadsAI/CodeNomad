@@ -5,23 +5,29 @@ mod actions;
 #[cfg(test)]
 mod driver_tests;
 mod keys;
+#[cfg(test)]
+mod offscreen_tests;
 pub(crate) mod restart;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod windows;
+
+pub(crate) use windows::{SETTINGS_WINDOW_ID, close_secondary, secondary};
 
 use crate::State;
 use rune::{Runtime, Tx};
 use rune_theme_codenomad::{
     automation::{
-        LiveChannel, LiveCommand, LiveJob, LiveOutcome, LivePointerAction, LiveTarget,
-        attach_compositor,
+        AutomationCompositor, LiveChannel, LiveCommand, LiveJob, LiveOutcome, LivePointerAction,
+        LiveTarget,
     },
     shell::{WindowApp, WindowFeed},
 };
 use serde_json::{Value, json};
 use snapshot::{CapturedTree, RefStore, RefTarget};
 use std::{
+    any::Any,
     collections::VecDeque,
     path::PathBuf,
     sync::{
@@ -129,6 +135,15 @@ pub(crate) enum PointerAction {
 
 /// Live window runtime driver supporting pointer/wheel/popup injection and offscreen PNG capture.
 pub(crate) trait LiveDriver: Send + Sync {
+    fn inject_keys(
+        &self,
+        _keys: &[rune::KeyEvent],
+        _expires: Instant,
+        _cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn inject_pointer(
         &self,
         action: &PointerAction,
@@ -188,8 +203,7 @@ impl LiveDriver for UnattachedLiveDriver {
     }
 }
 
-/// Real `LiveDriver` backed by `AutomationCompositor` (`rune::compose::Compositor<State>`) and
-/// `on_frame_drawn` readback on the live desktop window.
+/// Hands jobs to the compositor on the live window's UI thread.
 struct RuneLiveDriver {
     bridge: Weak<AutomationBridge>,
 }
@@ -203,11 +217,18 @@ impl RuneLiveDriver {
 }
 
 pub(super) fn to_live_target(target: &RefTarget) -> LiveTarget {
+    let scoped_header = target
+        .identity
+        .starts_with(rune_theme_codenomad::automation::STATUS_TRIGGER_ID_PREFIX);
     LiveTarget {
         ref_id: target.ref_id.clone(),
         role: target.role.clone(),
-        key: target.key.clone(),
-        key_ambiguous: target.key_ambiguous,
+        key: if scoped_header {
+            Some(target.identity.clone())
+        } else {
+            target.key.clone()
+        },
+        key_ambiguous: target.key_ambiguous && !scoped_header,
         disabled: target.disabled,
         bounds: target.bounds,
         in_modal: target.in_modal,
@@ -250,6 +271,17 @@ pub(super) fn wait_live_reply<T>(
 }
 
 impl LiveDriver for RuneLiveDriver {
+    fn inject_keys(
+        &self,
+        keys: &[rune::KeyEvent],
+        expires: Instant,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, String> {
+        self.bridge()?
+            .run_live_command(LiveCommand::Keys(keys.to_vec()), expires, cancelled)?;
+        Ok(true)
+    }
+
     fn inject_pointer(
         &self,
         action: &PointerAction,
@@ -316,18 +348,33 @@ impl LiveDriver for RuneLiveDriver {
     }
 }
 
-type UiTask = Box<dyn FnOnce(&mut State, &mut Tx) -> bool + Send>;
+type UiTask = Box<dyn FnOnce(&mut dyn Any, &mut Tx) -> bool + Send>;
+type UiRead = Box<dyn FnOnce(&dyn Any) + Send>;
 
 pub(crate) trait WindowDispatcher: Send + Sync {
     fn dispatch(&self, f: UiTask) -> bool;
+    fn read_layout(&self, f: UiRead) -> bool {
+        self.dispatch(Box::new(move |s, _| {
+            f(s);
+            true
+        }))
+    }
     fn quit(&self) {}
 }
 
-struct AppHandleDispatcher(WindowFeed<State>);
+struct AppHandleDispatcher<S: 'static>(WindowFeed<S>);
 
-impl WindowDispatcher for AppHandleDispatcher {
+impl<S: 'static> WindowDispatcher for AppHandleDispatcher<S> {
     fn dispatch(&self, f: UiTask) -> bool {
-        self.0.update_if(f);
+        self.0.update_if(move |s, tx| f(s, tx));
+        true
+    }
+
+    fn read_layout(&self, f: UiRead) -> bool {
+        self.0.update_if(move |s, _| {
+            f(s);
+            false
+        });
         true
     }
 
@@ -359,6 +406,7 @@ struct FrameState {
 
 struct WindowState {
     ready: bool,
+    native_handle: Option<rune::WindowHandle>,
     window_instance: String,
     document_id: String,
     dispatcher: Option<Arc<dyn WindowDispatcher>>,
@@ -371,6 +419,7 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             ready: false,
+            native_handle: None,
             window_instance: String::new(),
             document_id: String::new(),
             dispatcher: None,
@@ -381,7 +430,19 @@ impl Default for WindowState {
     }
 }
 
+impl WindowState {
+    fn available(&self) -> bool {
+        self.ready
+            && self
+                .native_handle
+                .as_ref()
+                .is_none_or(rune::WindowHandle::is_ready)
+    }
+}
+
 pub(crate) struct AutomationBridge {
+    window_id: String,
+    title: &'static str,
     focused: AtomicBool,
     closed: AtomicBool,
     frame_stale: AtomicBool,
@@ -390,7 +451,7 @@ pub(crate) struct AutomationBridge {
     restart_reserved: AtomicBool,
     operation_busy: Mutex<bool>,
     operation_done: Condvar,
-    window: Mutex<WindowState>,
+    window: Arc<Mutex<WindowState>>,
     frame: Mutex<FrameState>,
     frame_ready: Condvar,
     refs: Mutex<RefStore>,
@@ -402,7 +463,18 @@ pub(crate) struct AutomationBridge {
 
 impl Default for AutomationBridge {
     fn default() -> Self {
+        Self::new(
+            MAIN_WINDOW_ID.into(),
+            crate::platform::desktop_window_title(),
+        )
+    }
+}
+
+impl AutomationBridge {
+    fn new(window_id: String, title: &'static str) -> Self {
         Self {
+            window_id,
+            title,
             focused: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             frame_stale: AtomicBool::new(true),
@@ -411,7 +483,7 @@ impl Default for AutomationBridge {
             restart_reserved: AtomicBool::new(false),
             operation_busy: Mutex::new(false),
             operation_done: Condvar::new(),
-            window: Mutex::new(WindowState::default()),
+            window: Arc::new(Mutex::new(WindowState::default())),
             frame: Mutex::new(FrameState {
                 generation: 0,
                 tree: None,
@@ -469,26 +541,42 @@ pub(crate) fn finish_pending_relaunch() {
     }
 }
 
-/// Wire live focus tracking, window readiness, on-demand accessibility capture, and the
-/// zero-idle-cost `AutomationCompositor` onto the main desktop `rune::App<State>`.
+/// Service automation on native app wakes, including when the platform withholds redraws.
 ///
 /// Intentionally does not install `App::on_frame_encoded`, which in Rune activates per-frame
 /// monitor refresh-rate queries (`EnumDisplaySettingsExW` on Windows) even while idle.
 pub(crate) fn attach(app: WindowApp<State>) -> WindowApp<State> {
     let bridge = global();
+    attach_compositor(app, &bridge).on_focus(|_s, focused, _tx| {
+        global().set_focused(focused);
+    })
+}
+
+fn attach_compositor<S: 'static>(
+    app: WindowApp<S>,
+    bridge: &Arc<AutomationBridge>,
+) -> WindowApp<S> {
     let handle = app.handle();
-    bridge.set_dispatcher(Arc::new(AppHandleDispatcher(handle)));
+    bridge.set_dispatcher(Arc::new(AppHandleDispatcher(handle.clone())));
     bridge.install_compositor_driver();
     let frame_bridge = bridge.clone();
-    let channel = bridge.live_channel.clone();
-    let app = app
-        .on_focus(|_s, focused, _tx| {
-            global().set_focused(focused);
-        })
-        .on_frame_drawn(move |rt: &Runtime<State>| {
-            frame_bridge.on_frame_drawn(rt);
-        });
-    attach_compositor(app, channel)
+    app.on_frame_drawn(move |rt| frame_bridge.on_frame_drawn(rt))
+        .compositor(automation_compositor(bridge.clone(), move || {
+            handle.update_if(|_, _| false);
+        }))
+}
+
+fn automation_compositor<S: 'static>(
+    bridge: Arc<AutomationBridge>,
+    wake: impl Fn() + 'static,
+) -> AutomationCompositor<S> {
+    let capture = bridge.clone();
+    AutomationCompositor::new(
+        bridge.live_channel.clone(),
+        move || bridge.inspect_demand.load(Ordering::Acquire) > 0,
+        move |rt| capture.on_frame_drawn(rt),
+        wake,
+    )
 }
 
 /// Called from `platform/titlebar.rs` inside the main window's `.on_ready(...)` callback.
@@ -511,7 +599,7 @@ pub(crate) fn handle_native_request(
     expires: Instant,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Value, String> {
-    global().handle_protocol_request(method, params, identity, expires, cancelled)
+    windows::handle_native_request(&global(), method, params, identity, expires, cancelled)
 }
 
 impl AutomationBridge {
@@ -520,7 +608,7 @@ impl AutomationBridge {
         guard.live_driver = Arc::new(RuneLiveDriver {
             bridge: Arc::downgrade(self),
         });
-        if guard.relaunch_scheduler.is_none() {
+        if self.window_id == MAIN_WINDOW_ID && guard.relaunch_scheduler.is_none() {
             guard.relaunch_scheduler = Some(restart::default_scheduler(Arc::clone(self)));
         }
     }
@@ -620,12 +708,12 @@ impl AutomationBridge {
     pub(crate) fn mark_ready(&self, window_instance: String, document_id: String) {
         {
             let mut guard = lock_recover(&self.window);
+            lock_recover(&self.refs).reset(&document_id);
             guard.ready = true;
             guard.window_instance = window_instance;
             guard.document_id = document_id;
         }
         self.closed.store(false, Ordering::SeqCst);
-        lock_recover(&self.refs).clear();
         // Preserve an already-captured current frame: in Rune, `on_ready` runs after the first
         // drawn frame, so clobbering `stale = true` here would discard a fresh tree on an idle
         // window. Only uncaptured `on_frame_drawn` ticks or `mark_closed` mark it stale.
@@ -654,14 +742,11 @@ impl AutomationBridge {
         self.live_channel.abort_all(message);
     }
 
-    fn wake_compositor_frame(&self) -> Result<(), String> {
+    fn wake_compositor(&self) -> Result<(), String> {
         let dispatcher = self
             .dispatcher()
             .ok_or_else(|| "CodeNomad window is unavailable; inspect again".to_owned())?;
-        if !dispatcher.dispatch(Box::new(|_s, ui_tx| {
-            ui_tx.request_urgent_frame();
-            true
-        })) {
+        if !dispatcher.read_layout(Box::new(|_| {})) {
             return Err("CodeNomad window is unavailable; inspect again".to_owned());
         }
         Ok(())
@@ -673,17 +758,20 @@ impl AutomationBridge {
         expires: Instant,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<LiveOutcome, String> {
-        if self.active_window().is_none() {
-            return Err("CodeNomad window is unavailable; inspect again".to_owned());
-        }
         if cancelled() || Instant::now() >= expires {
             return Err("Native request expired before execution".to_owned());
         }
         let _demand = self.hold_inspect_demand();
         let (tx, rx) = mpsc::sync_channel(1);
         let job = LiveJob::new(command, tx);
-        let cancel = self.live_channel.install_job(job)?;
-        if let Err(err) = self.wake_compositor_frame() {
+        let cancel = {
+            let window = lock_recover(&self.window);
+            if !window.available() {
+                return Err("CodeNomad window is unavailable; inspect again".to_owned());
+            }
+            self.live_channel.install_job(job)?
+        };
+        if let Err(err) = self.wake_compositor() {
             self.live_channel.cancel_job(&cancel);
             return Err(err);
         }
@@ -705,9 +793,6 @@ impl AutomationBridge {
         expires: Instant,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<u8>, String> {
-        if self.active_window().is_none() {
-            return Err("CodeNomad window is unavailable; inspect again".to_owned());
-        }
         if cancelled() || Instant::now() >= expires {
             return Err("Native request expired before execution".to_owned());
         }
@@ -715,8 +800,14 @@ impl AutomationBridge {
         // accessibility tree, so do not hold `inspect_demand` (avoids serializing a large tree
         // on the UI thread before the readback completes).
         let (tx, rx) = mpsc::sync_channel(1);
-        self.live_channel.install_screenshot(tx)?;
-        if let Err(err) = self.wake_compositor_frame() {
+        {
+            let window = lock_recover(&self.window);
+            if !window.available() {
+                return Err("CodeNomad window is unavailable; inspect again".to_owned());
+            }
+            self.live_channel.install_screenshot(tx)?;
+        }
+        if let Err(err) = self.wake_compositor() {
             self.live_channel.clear_pending_screenshot();
             return Err(err);
         }
@@ -733,21 +824,14 @@ impl AutomationBridge {
         result
     }
 
-    /// Complete any armed GPU screenshot readback (now that the frame's command buffer has been
-    /// submitted) and capture the current frame's accessibility tree only while an automation
-    /// request actively demands it; otherwise mark any previously captured tree stale via a
-    /// lock-free fast path so normal desktop usage pays zero accessibility serialization cost.
-    pub(crate) fn on_frame_drawn(&self, rt: &Runtime<State>) {
-        // Drain screenshot GPU readback first so PNG encoding starts immediately without waiting
-        // on accessibility JSON serialization when another automation call holds inspect demand.
-        self.live_channel.complete_screenshot_readback();
+    /// Publish a committed layout only while a caller is waiting for the accessibility tree.
+    pub(crate) fn on_frame_drawn<S: 'static>(&self, rt: &Runtime<S>) {
         if self.inspect_demand.load(Ordering::Acquire) > 0 {
             let focused_key = rt.presented_focus_key().map(str::to_owned);
             self.publish_accessibility_frame(&rt.accessibility_json(), focused_key);
         } else {
             self.mark_frame_stale();
         }
-        self.live_channel.complete_frame_settled();
     }
 
     pub(crate) fn mark_frame_stale(&self) {
@@ -773,7 +857,11 @@ impl AutomationBridge {
         let Some(tree) = CapturedTree::from_accessibility_json(a11y_json) else {
             return;
         };
-        let resolved_focus = focused_key.or_else(|| tree.focused_key());
+        let resolved_focus = if focused_key.as_deref() == Some("trigger") {
+            tree.focused_key().or(focused_key)
+        } else {
+            focused_key.or_else(|| tree.focused_key())
+        };
         let mut guard = lock_recover(&self.frame);
         let next_gen = guard.generation.wrapping_add(1).max(1);
         guard.generation = next_gen;
@@ -787,11 +875,14 @@ impl AutomationBridge {
 
     pub(crate) fn active_window(&self) -> Option<ActiveWindow> {
         let guard = lock_recover(&self.window);
-        if !guard.ready || self.closed.load(Ordering::SeqCst) || guard.window_instance.is_empty() {
+        if !guard.available()
+            || self.closed.load(Ordering::SeqCst)
+            || guard.window_instance.is_empty()
+        {
             return None;
         }
         Some(ActiveWindow {
-            window_id: MAIN_WINDOW_ID.to_owned(),
+            window_id: self.window_id.clone(),
             window_instance: guard.window_instance.clone(),
             document_id: guard.document_id.clone(),
             focused: self.focused.load(Ordering::SeqCst),
@@ -830,8 +921,7 @@ impl AutomationBridge {
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Value {
         match method {
-            "developer.targets" => self.handle_status(identity, params, true),
-            "developer.status" => self.handle_status(identity, params, false),
+            "developer.status" => self.handle_status(identity, params),
             "developer.execute" => {
                 let Some(_operation) = self.acquire_operation(expires, cancelled) else {
                     return actions::action_error("Native request expired before execution");
@@ -870,40 +960,16 @@ impl AutomationBridge {
         Some(OperationGuard { bridge: self })
     }
 
-    fn handle_status(&self, identity: &HostIdentity, params: &Value, inventory: bool) -> Value {
+    fn handle_status(&self, identity: &HostIdentity, params: &Value) -> Value {
         let active = self.active_window();
         let matched = active
             .as_ref()
             .filter(|window| matches_selector(identity, window, params));
 
-        let mut status = json!({
-            "state": if matched.is_some() { "ready" } else { "starting" },
-            "nativeIdentity": identity.native_identity,
-            "runId": identity.run_id,
-        });
-        if let Some(window) = matched {
-            status["windowId"] = json!(window.window_id);
-            status["windowInstance"] = json!(window.window_instance);
-        }
-
-        let mut response = json!({
-            "status": status,
+        json!({
+            "status": windows::window_status(identity, matched),
             "logs": self.diagnostics_logs(),
-        });
-        if inventory {
-            let windows = active
-                .into_iter()
-                .map(|window| {
-                    json!({
-                        "windowId": window.window_id,
-                        "windowInstance": window.window_instance,
-                        "focused": window.focused,
-                    })
-                })
-                .collect::<Vec<_>>();
-            response["windows"] = Value::Array(windows);
-        }
-        response
+        })
     }
 
     pub(super) fn verify_target(
@@ -1120,15 +1186,23 @@ impl AutomationBridge {
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<WindowContext> {
         let window = self.active_window()?;
+        if window.window_id != MAIN_WINDOW_ID {
+            return Some(WindowContext::minimal(
+                &window.window_id,
+                &window.window_instance,
+            ));
+        }
         let dispatcher = self.dispatcher()?;
         let (tx, rx) = mpsc::sync_channel(1);
         let session_owned = session_id.map(str::to_owned);
-        let window_id = window.window_id.clone();
-        let window_instance = window.window_instance.clone();
-        if !dispatcher.dispatch(Box::new(move |s, _tx| {
-            let ctx = extract_context(s, &window_id, &window_instance, session_owned.as_deref());
+        if !dispatcher.read_layout(Box::new(move |s| {
+            let ctx = dispatched_context(
+                s,
+                &window.window_id,
+                &window.window_instance,
+                session_owned.as_deref(),
+            );
             let _ = tx.try_send(ctx);
-            false
         })) {
             return None;
         }
@@ -1149,7 +1223,7 @@ impl AutomationBridge {
         let state = Arc::new(AtomicU8::new(TASK_PENDING));
         let task_state = state.clone();
         let frame_gen = self.frame_gen.clone();
-        if !dispatcher.dispatch(Box::new(move |_s, ui_tx| {
+        if !dispatcher.read_layout(Box::new(move |_| {
             if task_state
                 .compare_exchange(
                     TASK_PENDING,
@@ -1159,11 +1233,9 @@ impl AutomationBridge {
                 )
                 .is_err()
             {
-                return false;
+                return;
             }
-            ui_tx.request_urgent_frame();
             let _ = tx.try_send(frame_gen.load(Ordering::Acquire));
-            true
         })) {
             return None;
         }
@@ -1190,7 +1262,7 @@ impl AutomationBridge {
 
     pub(super) fn dispatch_tx(
         &self,
-        f: impl FnOnce(&mut State, &mut Tx) -> bool + Send + 'static,
+        f: impl FnOnce(&mut Tx) -> bool + Send + 'static,
         expires: Instant,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<u64, Value> {
@@ -1199,14 +1271,12 @@ impl AutomationBridge {
                 "Native request expired before execution",
             ));
         }
-        let dispatcher = self.dispatcher().ok_or_else(|| {
-            actions::target_error("CodeNomad window is unavailable; inspect again")
-        })?;
         let (tx, rx) = mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(TASK_PENDING));
         let task_state = state.clone();
         let frame_gen = self.frame_gen.clone();
-        if !dispatcher.dispatch(Box::new(move |s, ui_tx| {
+        let window = Arc::downgrade(&self.window);
+        let task: UiTask = Box::new(move |_, ui_tx| {
             if task_state
                 .compare_exchange(
                     TASK_PENDING,
@@ -1218,20 +1288,43 @@ impl AutomationBridge {
             {
                 return false;
             }
-            let changed = f(s, ui_tx);
-            let _ = tx.try_send(frame_gen.load(Ordering::Acquire));
+            let applied = window.upgrade().and_then(|window| {
+                let window = lock_recover(&window);
+                window
+                    .available()
+                    .then(|| (f(ui_tx), frame_gen.load(Ordering::Acquire)))
+            });
+            let (changed, result) = match applied {
+                Some((changed, generation)) => (changed, Ok(generation)),
+                None => (
+                    false,
+                    Err(actions::target_error(
+                        "CodeNomad window is unavailable; inspect again",
+                    )),
+                ),
+            };
+            let _ = tx.try_send(result);
             changed
-        })) {
+        });
+        let queued = {
+            let window = lock_recover(&self.window);
+            window.available()
+                && window
+                    .dispatcher
+                    .as_ref()
+                    .is_some_and(|dispatcher| dispatcher.dispatch(task))
+        };
+        if !queued {
             return Err(actions::target_error(
                 "CodeNomad window is unavailable; inspect again",
             ));
         }
-        if let Some(gen_at_apply) = wait_channel(
+        if let Some(result) = wait_channel(
             &rx,
             expires.min(Instant::now() + UI_DISPATCH_TIMEOUT),
             cancelled,
         ) {
-            return Ok(gen_at_apply);
+            return result;
         }
         if state
             .compare_exchange(
@@ -1248,8 +1341,8 @@ impl AutomationBridge {
         }
         // The UI thread already entered `f` right as the waiter timed out; finish waiting briefly
         // so we never report an executed action as failed.
-        if let Ok(gen_at_apply) = rx.recv_timeout(Duration::from_millis(50)) {
-            return Ok(gen_at_apply);
+        if let Ok(result) = rx.recv_timeout(Duration::from_millis(50)) {
+            return result;
         }
         Err(actions::action_error(
             "Timed out waiting for CodeNomad window to apply action",
@@ -1282,7 +1375,7 @@ impl AutomationBridge {
             let session_owned = session_id.map(str::to_owned);
             let wid = window.window_id.clone();
             let winst = window.window_instance.clone();
-            if dispatcher.dispatch(Box::new(move |s, ui_tx| {
+            if dispatcher.read_layout(Box::new(move |s| {
                 if task_state
                     .compare_exchange(
                         TASK_PENDING,
@@ -1292,12 +1385,10 @@ impl AutomationBridge {
                     )
                     .is_err()
                 {
-                    return false;
+                    return;
                 }
-                let ctx = extract_context(s, &wid, &winst, session_owned.as_deref());
-                ui_tx.request_urgent_frame();
+                let ctx = dispatched_context(s, &wid, &winst, session_owned.as_deref());
                 let _ = tx.try_send((ctx, frame_gen.load(Ordering::Acquire)));
-                true
             })) {
                 wait_channel(
                     &rx,
@@ -1409,17 +1500,16 @@ impl AutomationBridge {
         if cancelled() || Instant::now() >= request_expires {
             return Err(SnapshotRequestError::Expired);
         }
-        let needs_capture = {
+        {
             let guard = lock_recover(&self.frame);
             if !guard.stale
                 && let Some(ref tree) = guard.tree
-                && (!checked_once || guard.generation != observed_gen)
+                && guard.generation != observed_gen
             {
                 return Ok((guard.generation, Arc::clone(tree)));
             }
-            guard.stale || guard.tree.is_none()
-        };
-        let effective_deadline = if !checked_once && timeout_zero && needs_capture {
+        }
+        let effective_deadline = if !checked_once && timeout_zero {
             request_expires.min(Instant::now() + SNAPSHOT_WAIT_TIMEOUT)
         } else {
             wait_deadline.min(request_expires)
@@ -1427,16 +1517,10 @@ impl AutomationBridge {
         if Instant::now() >= effective_deadline {
             return Err(SnapshotRequestError::Expired);
         }
-        if needs_capture {
-            let dispatcher = self.dispatcher();
-            if let Some(dispatcher) = dispatcher {
-                let _ = dispatcher.dispatch(Box::new(|_s, ui_tx| {
-                    ui_tx.request_urgent_frame();
-                    true
-                }));
-            }
+        if let Some(dispatcher) = self.dispatcher() {
+            let _ = dispatcher.read_layout(Box::new(|_| {}));
         }
-        let step_cap = if !checked_once && needs_capture {
+        let step_cap = if !checked_once {
             SNAPSHOT_WAIT_TIMEOUT
         } else {
             Duration::from_millis(80)
@@ -1448,6 +1532,9 @@ impl AutomationBridge {
         let guard = lock_recover(&self.frame);
         if guard.stale {
             return Err(SnapshotRequestError::Stale);
+        }
+        if guard.generation == observed_gen {
+            return Err(SnapshotRequestError::NoFrame);
         }
         match guard.tree.clone() {
             Some(tree) => Ok((guard.generation, tree)),
@@ -1521,22 +1608,17 @@ impl Drop for DemandGuard<'_> {
 }
 
 fn matches_selector(identity: &HostIdentity, window: &ActiveWindow, params: &Value) -> bool {
-    if let Some(run_id) = params.get("runId").and_then(Value::as_str)
-        && run_id != identity.run_id
-    {
-        return false;
-    }
-    if let Some(window_id) = params.get("windowId").and_then(Value::as_str)
-        && window_id != window.window_id
-    {
-        return false;
-    }
-    if let Some(window_instance) = params.get("windowInstance").and_then(Value::as_str)
-        && window_instance != window.window_instance
-    {
-        return false;
-    }
-    true
+    [
+        ("runId", identity.run_id.as_str()),
+        ("windowId", window.window_id.as_str()),
+        ("windowInstance", window.window_instance.as_str()),
+    ]
+    .into_iter()
+    .all(|(key, expected)| {
+        params
+            .get(key)
+            .is_none_or(|value| value.as_str() == Some(expected))
+    })
 }
 
 pub(super) fn wait_channel<T>(
@@ -1567,6 +1649,20 @@ fn new_instance_token(prefix: &str) -> String {
         Ok(uuid) => format!("{prefix}-{seq}-{uuid}"),
         Err(_) => format!("{prefix}-{seq}-{}", std::process::id()),
     }
+}
+
+fn dispatched_context(
+    state: &dyn Any,
+    window_id: &str,
+    window_instance: &str,
+    session_id: Option<&str>,
+) -> WindowContext {
+    if window_id == MAIN_WINDOW_ID
+        && let Some(state) = state.downcast_ref::<State>()
+    {
+        return extract_context(state, window_id, window_instance, session_id);
+    }
+    WindowContext::minimal(window_id, window_instance)
 }
 
 /// Extract live window/tab/workspace/session context from `crate::State` without touching

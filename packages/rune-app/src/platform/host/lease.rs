@@ -63,7 +63,7 @@ const fn o_nofollow() -> i32 {
     }
 }
 
-fn acquire_at(path: &Path) -> io::Result<DesktopLease> {
+fn acquire_at(path: &Path, create: bool) -> io::Result<DesktopLease> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("Desktop host lock has no parent directory"))?;
@@ -81,7 +81,7 @@ fn acquire_at(path: &Path) -> io::Result<DesktopLease> {
     }
 
     let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true);
+    options.read(true).write(true).create(create);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -122,7 +122,16 @@ pub(super) fn acquire(config: &LaunchConfig) -> io::Result<Option<DesktopLease>>
     let Some(path) = config.desktop_lock.as_deref() else {
         return Ok(None);
     };
-    acquire_at(path).map(Some)
+    acquire_at(path, true).map(Some)
+}
+
+pub(crate) fn desktop_scope_in_use(path: &Path) -> Option<bool> {
+    match acquire_at(path, false) {
+        Ok(_) => Some(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Some(false),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Some(true),
+        Err(_) => None,
+    }
 }
 
 /// Shared OS file lock held by each attached secondary desktop window while connected to the
@@ -206,15 +215,19 @@ pub(crate) fn hold_attached(path: &Path) -> io::Result<AttachHold> {
 
 #[cfg(not(target_os = "android"))]
 pub(crate) fn has_attached_windows(path: &Path) -> bool {
-    let Ok(file) = open_shared_lock_file(path, false) else {
-        return false;
+    presence_in_use(path).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn presence_in_use(path: &Path) -> Option<bool> {
+    let file = match open_shared_lock_file(path, false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
     };
     match file.try_lock() {
-        Ok(()) => {
-            let _ = file.unlock();
-            false
-        }
-        Err(fs::TryLockError::WouldBlock) => true,
-        Err(fs::TryLockError::Error(_)) => false,
+        Ok(()) => Some(false),
+        Err(fs::TryLockError::WouldBlock) => Some(true),
+        Err(fs::TryLockError::Error(_)) => None,
     }
 }

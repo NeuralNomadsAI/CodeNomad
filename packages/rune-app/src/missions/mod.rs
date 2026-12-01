@@ -2,6 +2,7 @@
 mod briefing;
 mod briefing_view;
 mod calendars;
+mod child_activity;
 mod control_fields;
 mod detail;
 mod directory;
@@ -15,6 +16,7 @@ mod one_time;
 mod one_time_view;
 mod reader;
 mod task_rows;
+pub(crate) mod task_seen;
 mod view;
 
 #[cfg(test)]
@@ -30,6 +32,7 @@ pub(crate) use lifecycle_view::{confirmation, controls};
 #[cfg(test)]
 pub(crate) use reader::view::view as reader_view;
 pub(crate) use reader::view::view_with_open as reader_view_with_open;
+pub(crate) use task_seen::TaskSeen;
 #[cfg(test)]
 pub(crate) use view::panel;
 pub(crate) use view::panel_body;

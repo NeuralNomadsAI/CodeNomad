@@ -20,6 +20,8 @@ pub(crate) struct SessionPreview {
     pub(crate) error: Option<String>,
     pub(crate) loading: bool,
     pub(crate) restricted: bool,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) viewport: super::viewport_picker::Preset,
 }
 
 impl SessionPreview {
@@ -41,6 +43,8 @@ impl SessionPreview {
             error: None,
             loading: false,
             restricted,
+            #[cfg(target_arch = "wasm32")]
+            viewport: Default::default(),
         }
     }
 

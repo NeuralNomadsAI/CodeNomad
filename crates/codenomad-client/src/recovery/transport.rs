@@ -293,7 +293,7 @@ pub(crate) async fn run_with_reading(
     wake: crate::Wake,
     reading: Option<ReadingLane>,
 ) -> history::Result<()> {
-    run_with_reading_fenced(backend, out, commands, wake, reading, None).await
+    run_with_reading_fenced(backend, out, commands, wake, reading, None, None).await
 }
 
 pub(crate) async fn run_with_reading_fenced(
@@ -303,6 +303,7 @@ pub(crate) async fn run_with_reading_fenced(
     wake: crate::Wake,
     reading: Option<ReadingLane>,
     mut placement: Option<crate::backend::HistoryFence>,
+    initial_window: Option<super::InitialWindow>,
 ) -> history::Result<()> {
     let reading = reading.as_ref();
     let pending_commands = commands.clone();
@@ -346,6 +347,8 @@ pub(crate) async fn run_with_reading_fenced(
     let mut retry: Option<Instant> = None;
     let mut attempts = 0u32;
     let mut reader = Reader::new();
+    reader.initial_window = initial_window;
+    reader.cold_start = placement.is_some();
     let (inbox_tx, inbox_rx) = crate::bounded::<InboxReply>(8);
     let mut rx_burst = 0u8;
     let mut pending_shells = std::collections::HashSet::new();
@@ -504,6 +507,7 @@ pub(crate) async fn run_with_reading_fenced(
                 publish(&out, &wake, Event::AgentHint(true)).await;
             }
             Some(Input::Closed(e)) if e == epoch => {
+                reader.initial_window = None;
                 ReadingLane::invalidate_connection(reading);
                 stream_gap = opened && attempts == 0;
                 opened = false;
@@ -541,6 +545,7 @@ pub(crate) async fn run_with_reading_fenced(
                 return Ok(());
             }
             Some(Input::Unavailable(e, mark)) if e == epoch => {
+                reader.initial_window = None;
                 upstream_gap = true;
                 // Upstream SSE unavailability over an open backend SSE stream is always a stream gap,
                 // never a revocation of HTTP send authority. Always publish ConnectionLost so detached
@@ -1612,7 +1617,33 @@ pub(crate) async fn run_with_reading_fenced(
             out: &out,
             wake: &wake,
         };
-        match reader.sync(&lane, opened, &mut connection_lost).await? {
+        let turn = match reader.sync(&lane, opened, &mut connection_lost).await {
+            Err(error) if error.is::<crate::backend::ColdPlacementChanged>() => {
+                wire.close_placement();
+                wire.cancel();
+                close_and_reject_queued(
+                    &pending_commands,
+                    &rx,
+                    &forward_done,
+                    &out,
+                    &wake,
+                    (&backend.session, epoch),
+                )
+                .await;
+                publish(
+                    &out,
+                    &wake,
+                    Event::Workspace(crate::transport::WorkspaceEvent::SessionMoved {
+                        workspace_id: backend.workspace.clone(),
+                        session_id: backend.session.clone(),
+                    }),
+                )
+                .await;
+                return Err(error);
+            }
+            result => result?,
+        };
+        match turn {
             Turn::Stop => {
                 wire.cancel();
                 close_and_reject_queued(

@@ -15,6 +15,11 @@ path = "tests/probes/notifications_web.rs"
 crate-type = ["cdylib"]
 required-features = ["test-support"]
 
+[[example]]
+name = "automation-hidden"
+path = "tests/probes/automation_hidden.rs"
+required-features = ["test-support"]
+
 # The Android library: the application itself, for Rune's Android host. Behind a feature so
 # that no other build compiles the application a second time.
 [[example]]

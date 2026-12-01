@@ -620,13 +620,16 @@ fn render_body(
     if tool.name == "question"
         && let Some(questions) = question::view(s, key, tool)
     {
-        let body = tool_card::padded_block(
-            col()
-                .full_width()
-                .separate(Space::Sm)
-                .child(questions)
-                .children(media::tool(s, key, &tool.pictures)),
-        );
+        let body = col()
+            .full_width()
+            .child(questions)
+            .children((!tool.pictures.is_empty()).then(|| {
+                tool_card::padded_block(col().separate(Space::Sm).children(media::tool(
+                    s,
+                    key,
+                    &tool.pictures,
+                )))
+            }));
         return tool_card::card(header, Some(body), diagnostics());
     }
     if pending && tool.name != "todowrite" && tool.input.as_str().is_none_or(str::is_empty) {

@@ -154,8 +154,9 @@ pub fn background_shell_row<S: 'static>(
     let open_action = Rc::new(on_open);
     let open_click = open_action.clone();
     let accessible = format!("{full_command} — {status_label}");
+    let command_key = format!("background-shell-open-{id}");
     let command_btn = row()
-        .key(format!("background-shell-open-{id}"))
+        .key(&command_key)
         .grow(1.0)
         .shrink()
         .min_w(0.0)
@@ -173,11 +174,22 @@ pub fn background_shell_row<S: 'static>(
         .role("button")
         .label(accessible)
         .description(tooltip)
-        .help(tooltip)
         .on_press_tx(move |s: &mut S, tx| open_click(s, tx))
-        .on_key(enter_action(open_action))
         .child(indicator)
         .child(label_row);
+    // The full command may itself contain line breaks.
+    let metadata = tooltip
+        .strip_prefix(full_command)
+        .and_then(|details| details.strip_prefix('\n'))
+        .unwrap_or(tooltip);
+    let command_btn = status_panel::overlays::row_hint(
+        &command_key,
+        command_btn,
+        full_command,
+        metadata,
+        open_action,
+        status_panel::overlays::HintKind::Command,
+    );
 
     let remove_action = Rc::new(on_remove);
     let remove_click = remove_action.clone();

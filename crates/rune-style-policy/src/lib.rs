@@ -69,6 +69,7 @@ impl Policy {
         if names.first().is_some_and(|n| n == "rune") {
             let allowed = [
                 "AppSpec",
+                "Compositor",
                 "Cx",
                 "El",
                 "ScrollSpec",

@@ -459,14 +459,6 @@ fn permission_view_uses_info_tip_status_badge_and_semantic_error_tone_in_both_th
                 info.help
             );
             assert_eq!(info.radius, 0.0, "info button must stay square");
-            assert!(
-                nodes
-                    .iter()
-                    .any(|node| node.path.starts_with(&info.path)
-                        && node.text.as_deref() == Some("ⓘ")),
-                "info button must render the shared ⓘ glyph"
-            );
-
             let badge = find("permission-mode-status");
             let ref_badge = find("ref-badge");
             assert_eq!(badge.role, "status");

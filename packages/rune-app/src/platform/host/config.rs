@@ -31,6 +31,7 @@ pub struct LaunchConfig {
     pub working_directory: PathBuf,
     pub config_file: PathBuf,
     pub profile: String,
+    selected_profile: String,
     pub config_identity: String,
     pub environment: BTreeMap<OsString, OsString>,
     pub startup_timeout: Duration,
@@ -48,7 +49,22 @@ impl LaunchConfig {
         profile: &str,
         environment: BTreeMap<OsString, OsString>,
     ) -> io::Result<Self> {
-        let profile = profile_name(profile)?;
+        Self::with_profile(
+            executable,
+            working_directory,
+            config_file,
+            profile_name(profile)?,
+            environment,
+        )
+    }
+
+    fn with_profile(
+        executable: PathBuf,
+        working_directory: PathBuf,
+        config_file: PathBuf,
+        profile: String,
+        environment: BTreeMap<OsString, OsString>,
+    ) -> io::Result<Self> {
         if !executable.is_absolute()
             || !working_directory.is_absolute()
             || !config_file.is_absolute()
@@ -62,6 +78,7 @@ impl LaunchConfig {
             executable,
             working_directory,
             config_file,
+            selected_profile: profile.clone(),
             profile,
             config_identity,
             environment,
@@ -76,44 +93,73 @@ impl LaunchConfig {
     /// Standard autonomous desktop launch for the sibling `codenomad-rs` binary.
     pub fn desktop(executable: PathBuf) -> io::Result<Self> {
         let inherited: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-        let cwd = std::env::current_dir().unwrap_or_else(|_| {
-            executable
-                .parent()
-                .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-        });
-        Self::desktop_with_env(executable, &cwd, &inherited)
+        let profile = crate::platform::data_profiles::active().map_err(io::Error::other)?;
+        Self::desktop_for_profile(
+            executable,
+            &inherited,
+            &profile.home,
+            profile.config_file.clone(),
+            &profile.key,
+            profile.default_identity(),
+        )
     }
+    #[cfg(test)]
     pub(crate) fn desktop_with_env(
         executable: PathBuf,
         cwd: &Path,
         inherited: &BTreeMap<OsString, OsString>,
     ) -> io::Result<Self> {
-        if !executable.is_absolute() || !is_plain_file(&executable) {
-            return Err(io::Error::other("Desktop server executable unavailable"));
-        }
         let home = resolve_home(inherited)
-            .filter(|dir| dir.is_dir())
             .ok_or_else(|| io::Error::other("User home directory unavailable"))?;
         let profile = resolve_desktop_profile(
             env_string(inherited, "CODENOMAD_PROFILE").as_deref(),
             env_string(inherited, "CODENOMAD_UPDATE_CHANNEL").as_deref(),
         )?;
-        let config_file = resolve_desktop_config_path(
+        let default_identity =
+            codenomad_desktop_webview::normalize_config_identity(None, cwd, &home);
+        let config_file = codenomad_desktop_webview::storage::config_identity_path(
             env_string(inherited, "CLI_CONFIG").as_deref(),
             cwd,
             &home,
-        )?;
-        let default_config = resolve_desktop_config_path(None, cwd, &home)?;
-        let default_identity = identity(&default_config)?;
-        let environment = desktop_environment(inherited);
-        let mut config =
-            Self::explicit(executable, home.clone(), config_file, &profile, environment)?;
-        let (state_root, state_dir, lock_path, attach_lock_path) = desktop_state_directory(
+        );
+        Self::desktop_for_profile(
+            executable,
             inherited,
             &home,
+            config_file,
             &profile,
-            &config.config_identity,
             &default_identity,
+        )
+    }
+
+    fn desktop_for_profile(
+        executable: PathBuf,
+        inherited: &BTreeMap<OsString, OsString>,
+        home: &Path,
+        config_file: PathBuf,
+        profile: &str,
+        default_identity: &str,
+    ) -> io::Result<Self> {
+        if !executable.is_absolute() || !is_plain_file(&executable) {
+            return Err(io::Error::other("Desktop server executable unavailable"));
+        }
+        if !home.is_dir() {
+            return Err(io::Error::other("User home directory unavailable"));
+        }
+        let environment = desktop_environment(inherited);
+        let mut config = Self::with_profile(
+            executable,
+            home.to_path_buf(),
+            config_file,
+            profile.to_owned(),
+            environment,
+        )?;
+        let (state_root, state_dir, lock_path, attach_lock_path) = desktop_state_directory(
+            inherited,
+            home,
+            profile,
+            &config.config_identity,
+            default_identity,
         );
         ensure_state_parent(&state_root, &state_dir)?;
         config.state_directory = Some(state_dir);
@@ -229,7 +275,7 @@ impl LaunchConfig {
     }
     pub(super) fn command(&self, cookie: &str) -> io::Result<Command> {
         // Revalidate public inputs just before spawning as a caller can retain a config.
-        if profile_name(&self.profile)? != self.profile
+        if self.selected_profile != self.profile
             || identity(&self.config_file)? != self.config_identity
             || !self.executable.is_absolute()
             || !self.working_directory.is_absolute()
@@ -270,23 +316,7 @@ impl LaunchConfig {
     }
 }
 pub(crate) fn profile_name(raw: &str) -> io::Result<String> {
-    let name = raw
-        .trim_matches(|c| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))
-        .to_ascii_lowercase();
-    if name.is_empty()
-        || name.len() > 64
-        || !name.as_bytes()[0].is_ascii_alphanumeric()
-        || !name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-    {
-        return Err(io::Error::other("Invalid CodeNomad data profile"));
-    }
-    Ok(if name == "default" {
-        "stable".into()
-    } else {
-        name
-    })
+    codenomad_desktop_webview::parse_profile_name(raw).map_err(io::Error::other)
 }
 pub(super) fn identity(path: &Path) -> io::Result<String> {
     if !path.is_absolute() {
@@ -350,27 +380,22 @@ fn env_os<'a>(env: &'a BTreeMap<OsString, OsString>, name: &str) -> Option<&'a O
         .map(|(_, value)| value)
 }
 
+#[cfg(test)]
 fn env_string(env: &BTreeMap<OsString, OsString>, name: &str) -> Option<String> {
     env_os(env, name).and_then(|value| value.to_str().map(str::to_owned))
 }
 
-fn ascii_trim(raw: &str) -> &str {
-    raw.trim_matches(|c| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))
-}
-
-pub(crate) fn resolve_desktop_profile(
+#[cfg(test)]
+fn resolve_desktop_profile(
     profile: Option<&str>,
     legacy_channel: Option<&str>,
 ) -> io::Result<String> {
-    if let Some(raw) = profile.filter(|value| !ascii_trim(value).is_empty()) {
-        return profile_name(raw);
-    }
-    if let Some(raw) = legacy_channel.filter(|value| !ascii_trim(value).is_empty()) {
-        return profile_name(raw);
-    }
-    Ok("stable".into())
+    codenomad_desktop_webview::resolve_explicit_profile_key(profile, legacy_channel, true)
+        .map(|profile| profile.unwrap_or_else(|| "stable".into()))
+        .map_err(io::Error::other)
 }
 
+#[cfg(test)]
 fn resolve_home(env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
     let candidate = |name: &str| {
         env_os(env, name)
@@ -393,55 +418,6 @@ fn resolve_home(env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
     {
         candidate("HOME")
     }
-}
-
-fn resolve_desktop_config_path(raw: Option<&str>, cwd: &Path, home: &Path) -> io::Result<PathBuf> {
-    let trimmed = raw.map(str::trim).filter(|value| !value.is_empty());
-    let Some(value) = trimmed else {
-        return Ok(home.join(".config").join("codenomad").join("config.yaml"));
-    };
-    let expanded = if value == "~" {
-        home.to_path_buf()
-    } else if let Some(rest) = value
-        .strip_prefix("~/")
-        .or_else(|| cfg!(windows).then(|| value.strip_prefix("~\\")).flatten())
-    {
-        home.join(rest)
-    } else {
-        let path = PathBuf::from(value);
-        if path.is_absolute() {
-            path
-        } else {
-            cwd.join(path)
-        }
-    };
-    let mut normalized = PathBuf::new();
-    for component in expanded.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    if !normalized.is_absolute() {
-        return Err(io::Error::other(
-            "An absolute configuration source is required",
-        ));
-    }
-    if normalized
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-    {
-        normalized.set_file_name("config.yaml");
-    } else if !normalized
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
-    {
-        normalized.push("config.yaml");
-    }
-    Ok(normalized)
 }
 
 fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsString, OsString> {
@@ -487,12 +463,29 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
 
 pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> {
     let inherited: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-    standalone_state_directory_with_env(backend_base, &inherited)
+    let profile = crate::platform::data_profiles::active().ok()?;
+    standalone_state_directory_for(backend_base, &inherited, &profile.home, &profile.key)
 }
 
+#[cfg(test)]
 pub(crate) fn standalone_state_directory_with_env(
     backend_base: &str,
     inherited: &BTreeMap<OsString, OsString>,
+) -> Option<PathBuf> {
+    let home = resolve_home(inherited).filter(|dir| dir.is_dir())?;
+    let profile = resolve_desktop_profile(
+        env_string(inherited, "CODENOMAD_PROFILE").as_deref(),
+        env_string(inherited, "CODENOMAD_UPDATE_CHANNEL").as_deref(),
+    )
+    .ok()?;
+    standalone_state_directory_for(backend_base, inherited, &home, &profile)
+}
+
+fn standalone_state_directory_for(
+    backend_base: &str,
+    inherited: &BTreeMap<OsString, OsString>,
+    home: &Path,
+    profile: &str,
 ) -> Option<PathBuf> {
     let trimmed = backend_base.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -511,14 +504,8 @@ pub(crate) fn standalone_state_directory_with_env(
     } else {
         trimmed.to_ascii_lowercase()
     };
-    let home = resolve_home(inherited).filter(|dir| dir.is_dir())?;
-    let profile = resolve_desktop_profile(
-        env_string(inherited, "CODENOMAD_PROFILE").as_deref(),
-        env_string(inherited, "CODENOMAD_UPDATE_CHANNEL").as_deref(),
-    )
-    .ok()?;
-    let root = desktop_state_root(inherited, &home);
-    let leaf = format!("remote-{}", scope_suffix(&profile, &normalized));
+    let root = desktop_state_root(inherited, home);
+    let leaf = format!("remote-{}", scope_suffix(profile, &normalized));
     let state_dir = root.join("CodeNomad").join("rune").join(leaf);
     ensure_state_parent(&root, &state_dir).ok()?;
     Some(state_dir)
@@ -550,10 +537,12 @@ fn desktop_state_directory(
     default_identity: &str,
 ) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     let root = desktop_state_root(env, home);
-    let leaf = if profile == "stable" && config_identity == default_identity {
-        "default".to_owned()
+    let scope =
+        codenomad_desktop_webview::profile_scope(profile, config_identity, default_identity);
+    let leaf = if scope.scoped {
+        scope.scope_name
     } else {
-        format!("{profile}-{}", scope_suffix(profile, config_identity))
+        "default".to_owned()
     };
     let base = root.join("CodeNomad").join("rune");
     let lock_path = base.join(format!("{leaf}.host.lock"));
@@ -595,86 +584,5 @@ fn ensure_state_parent(root: &Path, state_dir: &Path) -> io::Result<()> {
 /// First 16 lowercase hex chars of SHA-256(`"{profile}\0{config_identity}"`),
 /// matching `dev-docs/DESKTOP_DATA_PROFILES.md`.
 pub(crate) fn scope_suffix(profile: &str, config_identity: &str) -> String {
-    let mut input = Vec::with_capacity(profile.len() + 1 + config_identity.len());
-    input.extend_from_slice(profile.as_bytes());
-    input.push(0);
-    input.extend_from_slice(config_identity.as_bytes());
-    let digest = sha256(&input);
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut hex = String::with_capacity(16);
-    for &byte in &digest[..8] {
-        hex.push(HEX[(byte >> 4) as usize] as char);
-        hex.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    hex
-}
-
-fn sha256(data: &[u8]) -> [u8; 32] {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity(data.len() + 72);
-    padded.extend_from_slice(data);
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-    for block in padded.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*word);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (slot, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *slot = slot.wrapping_add(delta);
-        }
-    }
-    let mut out = [0u8; 32];
-    for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
-        *chunk = word.to_be_bytes();
-    }
-    out
+    codenomad_desktop_webview::profile_scope(profile, config_identity, config_identity).suffix
 }

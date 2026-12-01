@@ -28,6 +28,10 @@ pub(super) fn conflict(message: &str) -> Error {
 pub(super) fn missing() -> Error {
     error(Status::NOT_FOUND, "Worktree not found")
 }
+tokio::task_local! {
+    pub(crate) static AUTOMATION_OWNERSHIP_PROBE: ();
+}
+
 pub(super) fn native_error() -> Error {
     error(Status::BAD_GATEWAY, "Native worktree operation could not be verified")
 }

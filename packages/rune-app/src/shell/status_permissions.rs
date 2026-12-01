@@ -375,15 +375,12 @@ pub(super) fn view_in_panel(s: &State, show_empty: bool) -> Option<El> {
     }
     let title = t("permissions.title");
     let info = t("permissions.info.label");
-    let help = format!(
-        "{} — {}\n{} — {}\n{}",
-        label(Mode::Autonomous),
-        t("permissions.info.autonomous"),
-        label(Mode::Supervised),
-        t("permissions.info.supervised"),
-        t("permissions.info.scope")
-    );
-    let info_button = settings::info_tip(
+    let help = [
+        (label(Mode::Autonomous), t("permissions.info.autonomous")),
+        (label(Mode::Supervised), t("permissions.info.supervised")),
+        ("", t("permissions.info.scope")),
+    ];
+    let info_button = status_panel::info_tip(
         info,
         &help,
         owner.info,

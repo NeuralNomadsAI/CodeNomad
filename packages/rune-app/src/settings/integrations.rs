@@ -1,9 +1,14 @@
-//! Preferences -> Integrations: catalog, host installation and per-session document attachment.
+//! Integration catalog and application actions.
+mod catalog;
+mod catalog_receipt;
+mod installation;
 mod state;
 #[cfg(test)]
 mod tests;
 mod view;
 
+pub(crate) use catalog::{CatalogView, catalog_body};
+pub(crate) use installation::{Install, InstallReply, ScopeChoices};
 pub(super) use state::Panel;
 pub(super) use view::view;
 
@@ -57,8 +62,11 @@ pub(super) fn offer_document(offer: &HostOffer) -> &str {
     offer.document.as_deref().unwrap_or(&offer.label)
 }
 
-pub(super) fn host_action_key(entry: &IntegrationView) -> Option<&'static str> {
-    if entry.family != IntegrationFamily::Native || entry.state != RuntimeState::Ok {
+pub(crate) fn host_action_key(entry: &IntegrationView) -> Option<&'static str> {
+    if entry.family != IntegrationFamily::Native
+        || entry.state != RuntimeState::Ok
+        || entry.ambiguous
+    {
         return None;
     }
     let status = entry.status.as_ref()?;
@@ -81,7 +89,7 @@ pub(super) fn family_label(family: IntegrationFamily) -> &'static str {
     })
 }
 
-pub(super) fn connection_text(entry: &IntegrationView) -> String {
+pub(crate) fn connection_text(entry: &IntegrationView) -> String {
     let app = entry.app.name.as_str();
     if entry.state != RuntimeState::Ok {
         return t("integrations.connection.unknown").to_owned();

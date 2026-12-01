@@ -19,6 +19,7 @@ pub enum SessionActivityKind {
     Idle,
     Interrupted,
     Deleted,
+    Moved,
     Archived,
     Unarchived,
     ResetWorkspace,
@@ -109,6 +110,11 @@ fn workspace_event_bytes(event: &WorkspaceEvent) -> usize {
         WorkspaceEvent::NativeFilesystemChanged { workspace_id }
         | WorkspaceEvent::WorktreesChanged { workspace_id }
         | WorkspaceEvent::Stopped { workspace_id, .. } => workspace_id.len() + 64,
+        WorkspaceEvent::IntegrationsChanged {
+            workspace_id,
+            directory,
+            ..
+        } => workspace_id.len() + directory.as_ref().map_or(0, String::len) + 64,
         WorkspaceEvent::TemporaryChanged { folders } => folders
             .iter()
             .fold(64usize, |acc, folder| acc.saturating_add(folder.len() + 32)),
@@ -467,7 +473,8 @@ impl Signals {
                 | "session.compaction.ended"
                 | "session.compaction.failed",
             ) => SessionActivityKind::Idle,
-            Some("session.deleted" | "session.moved") => SessionActivityKind::Deleted,
+            Some("session.deleted") => SessionActivityKind::Deleted,
+            Some("session.moved") => SessionActivityKind::Moved,
             Some("session.archived") => SessionActivityKind::Archived,
             Some("session.unarchived") => SessionActivityKind::Unarchived,
             _ => return false,
@@ -638,6 +645,7 @@ impl CatalogueWatch {
                 | WorkspaceEvent::WorktreesChanged { workspace_id }
                 | WorkspaceEvent::SessionMoved { workspace_id, .. }
                 | WorkspaceEvent::ServicesConfigChanged { workspace_id }
+                | WorkspaceEvent::IntegrationsChanged { workspace_id, .. }
                 | WorkspaceEvent::NativeStreamStatus { workspace_id, .. }
                 | WorkspaceEvent::Stopped { workspace_id, .. } => {
                     stopped_ids.contains(workspace_id)

@@ -231,6 +231,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            mission_task_seen: Default::default(),
             seen_interruptions: BTreeMap::new(),
             pending_prompts: BTreeMap::new(),
             pending_commands: BTreeMap::new(),

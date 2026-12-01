@@ -63,7 +63,10 @@ fn panic_text(info: &PanicHookInfo) -> String {
 
 /// A 5xx refusal other than "not implemented", at its call site.
 pub fn error(status: u16, message: &str, at: &Location) {
-    if status >= 500 && status != 501 {
+    // Developer discovery translates ownership failures to unavailable/pending; the
+    // internal error is never the response. Panics still go through the separate hook.
+    if status >= 500 && status != 501 && crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.try_with(|_| ()).is_err()
+    {
         record(format!("Rust server error {status} at {}:{}: {message}", at.file(), at.line()));
     }
 }
@@ -88,6 +91,9 @@ mod tests {
         let _ = panic::catch_unwind(|| panic!("diagnostics fixture panic"));
         let _ = crate::error(axum::http::StatusCode::BAD_GATEWAY, "diagnostics fixture error");
         let _ = crate::error(axum::http::StatusCode::NOT_IMPLEMENTED, "diagnostics fixture skipped");
+        crate::worktrees::linked::AUTOMATION_OWNERSHIP_PROBE.sync_scope((), || {
+            let _ = crate::error(axum::http::StatusCode::SERVICE_UNAVAILABLE, "diagnostics fixture pending");
+        });
         let mut inspection = json!({ "diagnostics": [{ "level": "log", "text": "renderer" }] });
         let host: Vec<Value> = (0..40).map(|i| json!({ "level": "error", "text": format!("host {i}") })).collect();
         extend(&mut inspection, &json!(host));
@@ -107,6 +113,7 @@ mod tests {
                 .any(|t| t.starts_with("Rust server error 502 at src") && t.ends_with(": diagnostics fixture error"))
         );
         assert!(!texts.iter().any(|t| t.contains("fixture skipped")));
+        assert!(!texts.iter().any(|t| t.contains("fixture pending")));
         record("x".repeat(5000));
         assert_eq!(RECENT.lock().unwrap().back().unwrap().chars().count(), TEXT);
     }

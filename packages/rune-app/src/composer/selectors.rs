@@ -487,11 +487,12 @@ pub(crate) fn open_agent_selector(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_model_selector(s: &mut State, tx: &mut Tx) {
+    if !super::model_picker::can_open(s) {
+        return;
+    }
     s.composer.agent_picker = None;
     s.composer.thinking_picker = None;
-    if let Some(agent) = s.agent.as_mut()
-        && !agent.busy
-    {
+    if let Some(agent) = s.agent.as_mut() {
         if !agent.picker {
             agent.toggle_picker();
         }

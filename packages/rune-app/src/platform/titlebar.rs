@@ -67,6 +67,28 @@ pub fn available() -> bool {
     cfg!(target_os = "windows")
 }
 
+pub(crate) fn toggle_full_screen(tx: &mut Tx) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot activate the window to enter or leave full screen",
+    ) {
+        return;
+    }
+    tx.toggle_full_screen();
+}
+
+#[cfg(target_os = "windows")]
+fn close_from_menu(s: &mut State, tx: &mut Tx) {
+    if !rune_theme_codenomad::automation::refuse_native_activation(
+        "Automation cannot close the native window from its menu",
+    ) && matches!(
+        crate::settings::close_request(s, tx),
+        shell::CloseResponse::Close
+    ) {
+        tx.close_window();
+    }
+}
+
 pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
     let init = spec.init;
@@ -378,14 +400,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |s, tx| {
-                        if matches!(
-                            crate::settings::close_request(s, tx),
-                            shell::CloseResponse::Close
-                        ) {
-                            tx.close_window();
-                        }
-                    },
+                    close_from_menu,
                 ),
             ]
         }
@@ -542,7 +557,7 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     Some("F11".into()),
-                    |_, tx| tx.toggle_full_screen(),
+                    |_, tx| toggle_full_screen(tx),
                 ),
             ]
         }
@@ -555,7 +570,13 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |_, _| spawn_new_window(),
+                    |_, _| {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot open a separate native window",
+                        ) {
+                            spawn_new_window();
+                        }
+                    },
                 ),
                 menu_item(
                     "titlebar-menu-new",
@@ -580,7 +601,13 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |_, tx| tx.minimize(),
+                    |_, tx| {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot minimize the native window",
+                        ) {
+                            tx.minimize();
+                        }
+                    },
                 ),
                 menu_item(
                     "titlebar-menu-maximize",
@@ -588,7 +615,13 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |_, tx| tx.toggle_maximized(),
+                    |_, tx| {
+                        if !rune_theme_codenomad::automation::refuse_native_activation(
+                            "Automation cannot activate or restore the window to maximize it",
+                        ) {
+                            tx.toggle_maximized();
+                        }
+                    },
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -597,55 +630,11 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
                     true,
                     None,
                     None,
-                    |s, tx| {
-                        if matches!(
-                            crate::settings::close_request(s, tx),
-                            shell::CloseResponse::Close
-                        ) {
-                            tx.close_window();
-                        }
-                    },
+                    close_from_menu,
                 ),
             ]
         }
-        Menu::Help => vec![
-            menu_item(
-                "titlebar-menu-help",
-                t("window.menu.native.codenomadHelp"),
-                true,
-                None,
-                None,
-                crate::shell::open_help_home,
-            ),
-            menu_item(
-                "titlebar-menu-sponsor",
-                t("commands.openSponsor.label"),
-                true,
-                None,
-                None,
-                crate::shell::open_sponsor_page,
-            ),
-            TitlebarMenuEntry::Separator,
-            menu_item(
-                "titlebar-menu-get-updates",
-                t("window.menu.native.getUpdates"),
-                true,
-                None,
-                None,
-                |s, _| {
-                    crate::launcher::trigger_desktop_update_check(s);
-                    crate::settings::open_info(s);
-                },
-            ),
-            menu_item(
-                "titlebar-menu-about",
-                t("commands.openAbout.label"),
-                true,
-                None,
-                None,
-                |s, _| crate::settings::open_preferences(s),
-            ),
-        ],
+        Menu::Help => help_entries(),
     };
     shell::titlebar_menu_popover(
         anchor,
@@ -665,6 +654,113 @@ fn build_overlay(s: &State, layer: &mut Vec<El>) {
         },
         layer,
     );
+}
+
+#[cfg(target_os = "windows")]
+fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
+    vec![
+        menu_item(
+            "titlebar-menu-help",
+            t("window.menu.native.codenomadHelp"),
+            true,
+            None,
+            None,
+            crate::shell::open_help_home,
+        ),
+        menu_item(
+            "titlebar-menu-sponsor",
+            t("commands.openSponsor.label"),
+            true,
+            None,
+            None,
+            crate::shell::open_sponsor_page,
+        ),
+        TitlebarMenuEntry::Separator,
+        menu_item(
+            "titlebar-menu-get-updates",
+            t("window.menu.native.getUpdates"),
+            true,
+            None,
+            None,
+            crate::launcher::trigger_desktop_update_check,
+        ),
+        menu_item(
+            "titlebar-menu-about",
+            t("commands.openAbout.label"),
+            true,
+            None,
+            None,
+            |s, _| crate::settings::open_info(s),
+        ),
+    ]
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::{
+        platform::updater::{self, CheckResult},
+        settings::preferences_requested,
+        shell::notifications,
+    };
+
+    fn select(s: &mut State, tx: &mut Tx, key: &str) {
+        for item in help_entries() {
+            if let TitlebarMenuEntry::Item { id, on_select, .. } = item
+                && id == key
+            {
+                on_select(s, tx);
+                return;
+            }
+        }
+        panic!("missing Help menu item: {key}");
+    }
+
+    #[test]
+    fn get_updates_reports_progress_without_opening_preferences_and_about_opens_info() {
+        let s = crate::init();
+        let mut rt = rune::Runtime::new(
+            s,
+            |_, _| rune::el(),
+            (800.0, 600.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.update(|s, tx| {
+            let offer = updater::fixture_offer("2.0.0", updater::resolve_feed(None));
+            for (result, message, action) in [
+                (
+                    CheckResult::Available(offer.clone()),
+                    "releases.desktop.available",
+                    true,
+                ),
+                (CheckResult::Busy, "releases.desktop.busy", false),
+                (
+                    CheckResult::Failed("offline".into()),
+                    "releases.desktop.failed",
+                    true,
+                ),
+                (CheckResult::UpToDate, "releases.desktop.current", false),
+            ] {
+                let check = crate::launcher::fixture_desktop_check(s);
+                select(s, tx, "titlebar-menu-get-updates");
+                assert_eq!(preferences_requested(s), None);
+                assert_eq!(
+                    notifications::test_update_bubbles(s),
+                    [(t("releases.desktop.checking"), false)]
+                );
+                check.try_send((offer.feed, true, result)).unwrap();
+                crate::launcher::desktop_updates::poll(s, tx);
+                let expected = t(message).replace("{version}", &offer.version);
+                assert_eq!(
+                    notifications::test_update_bubbles(s),
+                    [(expected.as_str(), action)]
+                );
+            }
+
+            select(s, tx, "titlebar-menu-about");
+            assert_eq!(preferences_requested(s), Some("info"));
+        });
+    }
 }
 
 #[cfg(target_os = "windows")]

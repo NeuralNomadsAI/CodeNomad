@@ -1,5 +1,5 @@
 //! Profile-scoped WebView storage parity with Tauri (`identity.rs`, `data_profile.rs`, `embedded_view.rs`).
-use crate::{ViewKind, WebViewError};
+use crate::ViewKind;
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 
@@ -8,6 +8,34 @@ pub const DEFAULT_PROFILE_KEY: &str = "stable";
 pub const DEFAULT_PROFILE_NAME: &str = "default";
 const DEFAULT_CONFIG: &str = "~/.config/codenomad/config.json";
 const MAX_PROFILE_NAME: usize = 64;
+
+#[cfg(windows)]
+pub fn current_process_start_identity() -> Option<String> {
+    use windows::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let (mut created, mut exit, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // The pseudo-handle is valid for this process and each output points to a distinct FILETIME.
+    unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    }
+    .ok()?;
+    let file_time = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    // Match DateTime.UtcTicks in the Tauri/Electron client-state election.
+    Some(format!("win32:{}", file_time + 504_911_232_000_000_000))
+}
 
 /// Profile + config scoped storage identity matching Tauri's `embedded_view::StorageIdentity`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,28 +144,19 @@ pub fn legacy_channel_key(value: &str) -> String {
     normalized
 }
 
-/// Resolves the profile storage key with Tauri's exact precedence (`CODENOMAD_PROFILE`,
-/// `CODENOMAD_UPDATE_CHANNEL`, unpackaged `dev`, default `stable`). Invalid explicit values fail closed.
-pub fn resolve_profile_key(
+/// A pinned profile wins over the remembered and automatic choices for packaged launches.
+pub fn resolve_explicit_profile_key(
     profile: Option<&str>,
     legacy_channel: Option<&str>,
     packaged: bool,
-) -> Result<String, &'static str> {
+) -> Result<Option<String>, &'static str> {
     if let Some(raw) = profile.filter(|value| !ascii_trim(value).is_empty()) {
-        return parse_profile_name(raw);
+        return parse_profile_name(raw).map(Some);
     }
     if let Some(raw) = legacy_channel.filter(|value| !value.trim().is_empty()) {
-        let key = legacy_channel_key(raw);
-        if key.is_empty() {
-            return Err("Invalid CODENOMAD_UPDATE_CHANNEL value");
-        }
-        return Ok(key);
+        return Ok(Some(legacy_channel_key(raw)));
     }
-    Ok(if packaged {
-        DEFAULT_PROFILE_KEY.to_owned()
-    } else {
-        "dev".to_owned()
-    })
+    Ok((!packaged).then(|| "dev".to_owned()))
 }
 
 fn lexical_normalize(path: PathBuf) -> PathBuf {
@@ -184,6 +203,16 @@ pub fn normalize_config_identity_for_platform(
     home: &Path,
     windows_folding: bool,
 ) -> String {
+    let path = config_identity_path(raw, cwd, home);
+    let identity = path.to_string_lossy().into_owned();
+    if windows_folding {
+        identity.replace('/', "\\").to_ascii_lowercase()
+    } else {
+        identity
+    }
+}
+
+pub fn config_identity_path(raw: Option<&str>, cwd: &Path, home: &Path) -> PathBuf {
     let value = raw
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -199,12 +228,7 @@ pub fn normalize_config_identity_for_platform(
     }) {
         path.push("config.yaml");
     }
-    let identity = path.to_string_lossy().into_owned();
-    if windows_folding {
-        identity.replace('/', "\\").to_ascii_lowercase()
-    } else {
-        identity
-    }
+    path
 }
 
 pub fn normalize_config_identity(raw: Option<&str>, cwd: &Path, home: &Path) -> String {
@@ -222,6 +246,18 @@ pub fn profile_scope(key: &str, config_identity: &str, default_identity: &str) -
     }
 }
 
+/// Windows choices use Unicode case folding; storage scope hashes retain Tauri's ASCII fold.
+pub fn profile_choice_key(config_identity: &str, windows: bool) -> String {
+    let folded;
+    let identity = if windows {
+        folded = config_identity.to_lowercase();
+        &folded
+    } else {
+        config_identity
+    };
+    hex_encode(&Sha256::digest(identity.as_bytes()))
+}
+
 /// Resolves Tauri-aligned WebView storage paths and macOS store identifier for explicit roots.
 pub fn resolve_storage_for_platform(
     profile_key: &str,
@@ -235,94 +271,43 @@ pub fn resolve_storage_for_platform(
     let config_identity =
         normalize_config_identity_for_platform(cli_config, cwd, home, windows_folding);
     let default_identity = normalize_config_identity_for_platform(None, cwd, home, windows_folding);
+    resolve_storage(
+        profile_key,
+        &config_identity,
+        &default_identity,
+        local_data,
+        kind,
+    )
+}
+
+pub fn resolve_storage(
+    profile_key: &str,
+    config_identity: &str,
+    default_identity: &str,
+    local_data: &Path,
+    kind: ViewKind,
+) -> ResolvedStorage {
     let ProfileScope {
         scoped, scope_name, ..
-    } = profile_scope(profile_key, &config_identity, &default_identity);
+    } = profile_scope(profile_key, config_identity, default_identity);
     let webview_root = local_data.join(format!("{TAURI_STABLE_IDENTIFIER}-v2"));
     let webview_data_directory = if scoped {
         webview_root.join("scopes").join(&scope_name)
     } else {
         webview_root
     };
-    let identity = StorageIdentity::new(profile_key, config_identity.clone());
+    let identity = StorageIdentity::new(profile_key, config_identity);
     let storage_directory = identity.storage_dir(&webview_data_directory, kind);
     let data_store_identifier = identity.identifier(kind.domain());
     ResolvedStorage {
         profile: profile_key.to_owned(),
-        config_identity,
+        config_identity: config_identity.to_owned(),
         scoped,
         scope_name,
         webview_data_directory,
         storage_directory,
         data_store_identifier,
     }
-}
-
-fn current_home() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(dir) = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-        {
-            return Some(dir);
-        }
-        let drive = std::env::var("HOMEDRIVE").ok()?;
-        let path = std::env::var("HOMEPATH").ok()?;
-        let combined = PathBuf::from(format!("{drive}{path}"));
-        combined.is_absolute().then_some(combined)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    }
-}
-
-fn current_local_data_dir(home: &Path) -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| home.join("AppData").join("Local"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home.join("Library").join("Application Support")
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| home.join(".local").join("share"))
-    }
-}
-
-/// Resolves Tauri-aligned WebView storage for the running desktop process.
-pub fn resolve_current_storage(
-    profile_env: Option<&str>,
-    legacy_channel_env: Option<&str>,
-    cli_config_env: Option<&str>,
-    packaged: bool,
-    kind: ViewKind,
-) -> Result<ResolvedStorage, WebViewError> {
-    let profile_key = resolve_profile_key(profile_env, legacy_channel_env, packaged)
-        .map_err(|_| WebViewError::StorageInitFailed)?;
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let home = current_home().unwrap_or_else(|| cwd.clone());
-    let local_data = current_local_data_dir(&home);
-    Ok(resolve_storage_for_platform(
-        &profile_key,
-        cli_config_env,
-        &cwd,
-        &home,
-        &local_data,
-        kind,
-        cfg!(windows),
-    ))
 }
 
 #[cfg(test)]
@@ -429,6 +414,28 @@ mod tests {
     }
 
     #[test]
+    fn windows_choice_folds_unicode_without_changing_the_storage_scope() {
+        let tauri = r"c:\users\Émile\.config\codenomad\config.yaml";
+        let electron = r"c:\users\émile\.config\codenomad\config.yaml";
+        assert_eq!(
+            profile_choice_key(tauri, true),
+            "6065f53296be20e8c1eb550104f76243ad1645cb34237f28e5d5b20f2e1aa5f0"
+        );
+        assert_eq!(
+            profile_choice_key(tauri, true),
+            profile_choice_key(electron, true)
+        );
+        assert_ne!(
+            profile_scope("dev", tauri, tauri),
+            profile_scope("dev", electron, electron)
+        );
+        assert_ne!(
+            profile_choice_key(tauri, false),
+            profile_choice_key(electron, false)
+        );
+    }
+
+    #[test]
     fn sidecar_and_distinct_profiles_are_strictly_isolated_from_browser_shared_v1() {
         let home = Path::new("/Users/pascal");
         let local = Path::new("/Users/pascal/Library/Application Support");
@@ -513,20 +520,23 @@ mod tests {
     #[test]
     fn invalid_profile_fails_closed_without_polluting_default_profile() {
         assert_eq!(
-            resolve_profile_key(Some("default"), None, true),
-            Ok("stable".into())
+            resolve_explicit_profile_key(Some("default"), None, true),
+            Ok(Some("stable".into()))
         );
         assert_eq!(
-            resolve_profile_key(Some("  Dev-2 "), None, true),
-            Ok("dev-2".into())
+            resolve_explicit_profile_key(Some("  Dev-2 "), None, true),
+            Ok(Some("dev-2".into()))
         );
         assert_eq!(
-            resolve_profile_key(None, Some("dev-v2"), true),
-            Ok("dev-v2".into())
+            resolve_explicit_profile_key(None, Some("dev-v2"), true),
+            Ok(Some("dev-v2".into()))
         );
-        assert_eq!(resolve_profile_key(None, None, false), Ok("dev".into()));
-        assert_eq!(resolve_profile_key(None, None, true), Ok("stable".into()));
-        assert!(resolve_profile_key(Some("bad profile!"), None, true).is_err());
-        assert!(resolve_profile_key(Some("../escape"), None, true).is_err());
+        assert_eq!(
+            resolve_explicit_profile_key(None, None, false),
+            Ok(Some("dev".into()))
+        );
+        assert_eq!(resolve_explicit_profile_key(None, None, true), Ok(None));
+        assert!(resolve_explicit_profile_key(Some("bad profile!"), None, true).is_err());
+        assert!(resolve_explicit_profile_key(Some("../escape"), None, true).is_err());
     }
 }
