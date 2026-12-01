@@ -319,21 +319,23 @@ impl Store {
         &self,
         bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<()>> + 'static {
-        self.start_save_outlines_with(move || bytes)
+        let write = self.start_save_outlines_with(move || bytes);
+        async move { write.await.map(|_| ()) }
     }
+    // Returns false when the startup-state gate skips the write.
     pub fn start_save_outlines_with(
         &self,
         encode: impl FnOnce() -> Vec<u8> + 'static,
-    ) -> impl std::future::Future<Output = Result<()>> + 'static {
+    ) -> impl std::future::Future<Output = Result<bool>> + 'static {
         let generation = self.staged.admit();
         let storage = self.storage.clone();
         let staged = self.staged.clone();
         async move {
             let Some(generation) = generation else {
-                return Ok(());
+                return Ok(false);
             };
             if !staged.allows(generation) {
-                return Ok(());
+                return Ok(false);
             }
             let bytes = encode();
             if bytes.len() > OUTLINE_BYTES || staged.departing.get() {
@@ -341,6 +343,7 @@ impl Store {
             }
             storage
                 .set_item(Self::OUTLINES, std::str::from_utf8(&bytes)?)
+                .map(|()| true)
                 .map_err(|_| "outline write failed".into())
         }
     }

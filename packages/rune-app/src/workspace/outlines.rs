@@ -1,10 +1,11 @@
 use crate::{
     State,
     backend::Backend,
+    history::Result,
     platform::{self, storage::Store},
 };
 use codenomad_client::{
-    Receiver, bounded,
+    Receiver, TryRecvError, bounded,
     timeline::{self, Outline},
 };
 use std::{
@@ -20,14 +21,22 @@ struct Entry {
     outline: Arc<Outline>,
 }
 
+struct Save {
+    version: u64,
+    outcome: Receiver<Result<bool>>,
+    republished: bool,
+    resume_if_skipped: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Cache {
     entries: Vec<Entry>,
     version: u64,
     started: bool,
     loading: Option<Receiver<Vec<Arc<Outline>>>>,
-    saving: Option<Receiver<()>>,
+    saving: Option<Save>,
     dirty: bool,
+    saved_version: u64,
     pending_write_before_freeze: bool,
     unloaded_before_freeze: bool,
     mutations: HashMap<Session, Weak<Cell<u64>>>,
@@ -93,13 +102,8 @@ impl Cache {
             self.trim();
             wake();
         }
-        if let Some(rx) = &self.saving {
-            if rx.try_recv().is_err() {
-                return;
-            }
-            self.saving = None;
-        }
-        if std::mem::take(&mut self.dirty) {
+        self.settle_save();
+        if self.saving.is_none() && std::mem::take(&mut self.dirty) {
             let outlines: Vec<Arc<Outline>> = self
                 .entries
                 .iter()
@@ -107,13 +111,30 @@ impl Cache {
                 .collect();
             let write =
                 store.start_save_outlines_with(move || timeline::encode_saved_outlines(&outlines));
-            let (tx, rx) = bounded(1);
-            self.saving = Some(rx);
+            let (tx, outcome) = bounded(1);
+            self.saving = Some(Save {
+                version: self.version,
+                outcome,
+                republished: false,
+                resume_if_skipped: false,
+            });
             platform::spawn(async move {
-                let _ = write.await;
-                let _ = tx.send(()).await;
+                let _ = tx.send(write.await).await;
                 wake();
             });
+        }
+    }
+
+    fn settle_save(&mut self) {
+        if let Some(save) = &self.saving {
+            match save.outcome.try_recv() {
+                Ok(Ok(true)) => self.saved_version = save.version,
+                Ok(Ok(false)) => self.dirty |= save.resume_if_skipped || save.republished,
+                // Retry a failure only in response to a publication of an unsaved outline.
+                Ok(Err(_)) | Err(TryRecvError::Closed) => self.dirty |= save.republished,
+                Err(TryRecvError::Empty) => return,
+            }
+            self.saving = None;
         }
     }
 
@@ -126,11 +147,13 @@ impl Cache {
     }
 
     pub(crate) fn begin_freeze(&mut self) -> u64 {
-        self.pending_write_before_freeze |= self.dirty || self.saving.is_some();
+        self.pending_write_before_freeze |= self.dirty;
         self.unloaded_before_freeze |= !self.started || self.loading.is_some();
         self.started = true;
         self.loading = None;
-        self.saving = None;
+        if let Some(save) = &mut self.saving {
+            save.resume_if_skipped = true;
+        }
         self.dirty = false;
         self.version
     }
@@ -152,6 +175,7 @@ impl Cache {
         self.loading = None;
         self.saving = None;
         self.dirty = false;
+        self.saved_version = self.version;
         self.invalidated_while_loading.clear();
     }
 
@@ -164,6 +188,7 @@ impl Cache {
         self.saving = None;
         self.invalidated_while_loading.clear();
         self.dirty = self.version > baseline;
+        self.saved_version = baseline;
     }
 
     pub(crate) fn mark_dirty_if_nonempty(&mut self) {
@@ -334,21 +359,30 @@ pub(crate) fn seed(s: &State, backend: &Backend, project: &str) -> Option<Arc<Ou
 
 pub(crate) fn remember(s: &mut State, outline: Arc<Outline>) {
     let cache = &mut s.saved_outlines;
-    if outline.saved_weight().is_none()
-        || cache
-            .entries
-            .iter()
-            .any(|o| o.outline.same_saved_outline(&outline))
-    {
+    if outline.saved_weight().is_none() {
         return;
     }
-    cache
+    if let Some(entry) = cache
         .entries
-        .retain(|old| !old.outline.same_saved_slot(&outline));
-    cache.version = cache.version.wrapping_add(1);
-    let version = cache.version;
-    cache.entries.insert(0, Entry { version, outline });
-    cache.trim();
+        .iter()
+        .find(|entry| entry.outline.same_saved_outline(&outline))
+    {
+        if entry.version <= cache.saved_version || cache.dirty {
+            return;
+        }
+        if let Some(save) = &mut cache.saving {
+            save.republished = true;
+            return;
+        }
+    } else {
+        cache
+            .entries
+            .retain(|old| !old.outline.same_saved_slot(&outline));
+        cache.version = cache.version.wrapping_add(1);
+        let version = cache.version;
+        cache.entries.insert(0, Entry { version, outline });
+        cache.trim();
+    }
     cache.dirty = true;
     (s.wake)();
 }
@@ -480,6 +514,18 @@ mod tests {
         });
     }
 
+    fn hold_save_result(cache: &mut Cache) -> codenomad_client::Sender<Result<bool>> {
+        assert!(std::mem::take(&mut cache.dirty));
+        let (tx, outcome) = bounded(1);
+        cache.saving = Some(Save {
+            version: cache.version,
+            outcome,
+            republished: false,
+            resume_if_skipped: false,
+        });
+        tx
+    }
+
     #[test]
     fn a_settled_disk_load_wakes_the_timeline_waiting_for_a_seed() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -503,6 +549,99 @@ mod tests {
         );
         assert!(!cache.is_loading());
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn failed_save_waits_for_republication_and_success_deduplicates() {
+        let dir = TestDir::new();
+        let profile = dir.0.join("rune");
+        let store = platform::block_on(Store::open(profile.clone())).unwrap();
+        let destination = profile.join("outlines-v1.json");
+        let previous = profile.join("previous-outlines.json");
+        let mut state = crate::init();
+        let saved = saved_outline("srv-1", "ses-a", "msg-a");
+        let outline = saved_outline("srv-1", "ses-b", "msg-b");
+
+        remember(&mut state, saved.clone());
+        drain_cache(&mut state.saved_outlines, &store);
+        let before = fs::read(&destination).unwrap();
+        fs::rename(&destination, &previous).unwrap();
+
+        fs::create_dir(&destination).unwrap();
+        remember(&mut state, outline.clone());
+        drain_cache(&mut state.saved_outlines, &store);
+        fs::remove_dir(&destination).unwrap();
+        fs::rename(&previous, &destination).unwrap();
+        drain_cache(&mut state.saved_outlines, &store);
+        assert_eq!(fs::read(&destination).unwrap(), before);
+        remember(&mut state, saved);
+        drain_cache(&mut state.saved_outlines, &store);
+        assert_eq!(fs::read(&destination).unwrap(), before);
+
+        remember(&mut state, saved_outline("srv-1", "ses-b", "msg-b"));
+        drain_cache(&mut state.saved_outlines, &store);
+        let persisted = platform::block_on(store.load_outlines())
+            .unwrap()
+            .expect("republishing the same outline should retry the failed save");
+        let decoded = timeline::decode_saved_outlines(&persisted);
+        assert_eq!(decoded.len(), 2);
+        assert!(decoded[0].same_saved_outline(&outline));
+
+        fs::remove_file(destination).unwrap();
+        remember(&mut state, saved_outline("srv-1", "ses-b", "msg-b"));
+        drain_cache(&mut state.saved_outlines, &store);
+        assert!(platform::block_on(store.load_outlines()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_republication_during_a_save_only_retries_after_failure() {
+        for saved in [true, false] {
+            let dir = TestDir::new();
+            let store = platform::block_on(Store::open(dir.0.join("rune"))).unwrap();
+            let mut state = crate::init();
+            drain_cache(&mut state.saved_outlines, &store);
+            remember(&mut state, saved_outline("srv-1", "ses-a", "msg-a"));
+            let tx = hold_save_result(&mut state.saved_outlines);
+
+            remember(&mut state, saved_outline("srv-1", "ses-a", "msg-a"));
+            let result = if saved {
+                Ok(true)
+            } else {
+                Err("write failed".into())
+            };
+            tx.try_send(result).unwrap();
+            drain_cache(&mut state.saved_outlines, &store);
+            assert_eq!(
+                platform::block_on(store.load_outlines()).unwrap().is_some(),
+                !saved
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_clear_resumes_a_gated_save_but_not_a_failed_one() {
+        for gated in [true, false] {
+            let dir = TestDir::new();
+            let store = platform::block_on(Store::open(dir.0.join("rune"))).unwrap();
+            let mut state = crate::init();
+            drain_cache(&mut state.saved_outlines, &store);
+            remember(&mut state, saved_outline("srv-1", "ses-a", "msg-a"));
+            let cache = &mut state.saved_outlines;
+            let tx = hold_save_result(cache);
+            cache.begin_freeze();
+            cache.restore_after_failed_mutation();
+            let result = if gated {
+                Ok(false)
+            } else {
+                Err("write failed".into())
+            };
+            tx.try_send(result).unwrap();
+            drain_cache(cache, &store);
+            assert_eq!(
+                platform::block_on(store.load_outlines()).unwrap().is_some(),
+                gated
+            );
+        }
     }
 
     #[test]
