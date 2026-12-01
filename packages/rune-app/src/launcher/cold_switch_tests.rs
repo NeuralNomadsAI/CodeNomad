@@ -255,6 +255,7 @@ fn visited_session_paints_provisional_rows_before_status_reads_and_reconciles() 
         let (backend, _server, _frames) = fixture(trace.clone(), None).await;
         backend.attest_server().await.unwrap();
         let (mut state, initial) = fixture_state(&backend, true);
+        crate::workspace::set_right_panel_tab(&mut state, crate::workspace::RightPanelTab::Status);
         crate::git::connected_placed(&mut state, &initial, "root");
         crate::transport::start_bound_at(&mut state, initial, None, false, None, None);
         let mut rt = Runtime::new(state, crate::view, (1600.0, 900.0), Env::new(false, 1.0));
@@ -278,6 +279,11 @@ fn visited_session_paints_provisional_rows_before_status_reads_and_reconciles() 
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
         }
+        assert!(rt.state.shell.visible(1));
+        assert_eq!(
+            crate::workspace::right_panel_tab(&rt.state),
+            crate::workspace::RightPanelTab::Status
+        );
         let (release, window_gate) = bounded(1);
         *trace.1.lock().unwrap() = Some(window_gate);
         let switched = Instant::now();
