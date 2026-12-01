@@ -346,13 +346,13 @@ fn drain_chat(
                     }
                     s.agent = Some(ui);
                 }
-                if let Some((client, ticket, question)) = s.pending_mission_question.take()
-                    && client == backend.client_id
-                    && ticket == s.notifications.navigation_ticket()
-                    && question.session_id == backend.session
+                if let Some(pending) = s.pending_mission_question.take()
+                    && pending.0 == backend.client_id
+                    && pending.1 == s.notifications.navigation_ticket()
+                    && pending.2.session_id == backend.session
                     && let Some(agent) = &mut s.agent
                 {
-                    agent.reveal_mission_question(question);
+                    agent.reveal_mission_question(pending.2);
                 }
             }
             Event::AgentHint(catalog) => {

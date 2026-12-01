@@ -441,7 +441,7 @@ impl std::fmt::Debug for Handle {
     }
 }
 pub struct Ui {
-    handle: Handle,
+    handle: Box<Handle>,
     pub models: Vec<Model>,
     pub agents: Vec<codenomad_client::prompt_catalogue::Named>,
     pub current: Option<serde_json::Value>,
@@ -455,7 +455,7 @@ pub struct Ui {
     model_generation: u64,
     confirmed_model_generation: u64,
     pub permissions: Vec<Permission>,
-    permission_reviews: std::collections::HashMap<String, permission_diff::Review>,
+    permission_reviews: Box<std::collections::HashMap<String, permission_diff::Review>>,
     permission_detail_job: Option<(String, u64)>,
     permission_detail_loaded: Option<String>,
     permission_detail_failed: Option<String>,
@@ -950,7 +950,7 @@ impl Ui {
         self.permission_detail_job = None;
         self.permission_detail_loaded = None;
         self.permission_detail_failed = None;
-        self.handle = handle;
+        self.handle = Box::new(handle);
         self.reused_catalog_results = None;
         self.skip_initial_catalog_refresh = false;
         self.models.clear();
@@ -1416,7 +1416,7 @@ impl Ui {
     }
     fn new_session(handle: Handle, refresh_catalog: bool) -> Self {
         let mut ui = Self {
-            handle,
+            handle: Box::new(handle),
             models: vec![],
             agents: vec![],
             current: None,

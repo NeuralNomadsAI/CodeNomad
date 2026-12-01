@@ -67,7 +67,7 @@ struct State {
     version_refresh: Box<launcher::meta::Refresh>,
     #[cfg(not(target_arch = "wasm32"))]
     desktop_updates: Box<launcher::desktop_updates::DesktopUpdates>,
-    wake_lock: platform::wake_lock::Controller,
+    wake_lock: Box<platform::wake_lock::Controller>,
     #[cfg(not(target_arch = "wasm32"))]
     launch: Box<platform::launch::Host>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -86,7 +86,7 @@ struct State {
     workspace_open: Box<shell::workspace_open::Host>,
     status_permissions: Box<shell::status_permissions::Permissions>,
     status_services: Box<shell::status_services::Services>,
-    goal_commands: shell::status_goal::Commands,
+    goal_commands: Box<shell::status_goal::Commands>,
     goal_read_drain: shell::status_goal::ReadDrain,
     status_usage: Box<shell::status_usage::Panel>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -104,7 +104,8 @@ struct State {
     command_receipts: Box<composer::command_receipts::CommandReceipts>,
     incoming: Option<Receiver<Event>>,
     conversation_client_id: Option<String>,
-    pending_mission_question: Option<(String, u64, codenomad_client::missions::RequestIdentity)>,
+    pending_mission_question:
+        Option<Box<(String, u64, codenomad_client::missions::RequestIdentity)>>,
     conversation_stream_connected: bool,
     reader: Option<chat::reader::Reader>,
     commands: Option<Sender<Command>>,

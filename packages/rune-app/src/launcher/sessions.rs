@@ -721,11 +721,11 @@ pub(super) fn reveal_mission_question(s: &mut State, question: Option<RequestIde
         if let Some(agent) = &mut s.agent {
             agent.reveal_mission_question(question);
         } else if let Some(client) = &s.conversation_client_id {
-            s.pending_mission_question = Some((
+            s.pending_mission_question = Some(Box::new((
                 client.clone(),
                 s.notifications.navigation_ticket(),
                 question,
-            ));
+            )));
         }
     }
 }
