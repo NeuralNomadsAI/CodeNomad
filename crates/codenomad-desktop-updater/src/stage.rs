@@ -14,7 +14,7 @@ use ring::digest::{Context as DigestContext, SHA256};
 
 use super::{
     InstallLaunchOptions, UpdateError, UpdateInfo, UpdateStageOutcome, UpdaterConfig,
-    manifest::{is_rune_target, validate_update_url},
+    manifest::{compare_versions, is_rune_target, validate_update_url},
     minisign::{
         Blake2b512, MinisignAlgorithm, MinisignPublicKey, MinisignSignature, encode_lower_hex,
     },
@@ -120,6 +120,21 @@ pub fn cleanup_staged(staged: &UpdateStageOutcome) -> Result<(), UpdateError> {
 
 pub(crate) async fn fetch_manifest(config: &UpdaterConfig) -> Result<Vec<u8>, UpdateError> {
     let url = validate_update_url(&config.manifest_url, config.allow_loopback_http())?;
+    fetch_manifest_file(config, url).await
+}
+
+pub(crate) async fn fetch_manifest_signature(
+    config: &UpdaterConfig,
+) -> Result<Vec<u8>, UpdateError> {
+    let mut url = validate_update_url(&config.manifest_url, config.allow_loopback_http())?;
+    url.set_path(&format!("{}.sig", url.path()));
+    fetch_manifest_file(config, url).await
+}
+
+async fn fetch_manifest_file(
+    config: &UpdaterConfig,
+    url: url::Url,
+) -> Result<Vec<u8>, UpdateError> {
     let client = build_http_client(config.allow_loopback_http(), &config.current_version)?;
     let mut response = client
         .get(url)
@@ -164,9 +179,9 @@ pub(crate) async fn download_and_verify(
     staging_root: &Path,
 ) -> Result<UpdateStageOutcome, UpdateError> {
     // Fail closed on target, expected version, key, signature header, and URL BEFORE networking.
-    if !is_rune_target(&info.target) {
+    if !is_rune_target(&info.target) || info.target != config.target {
         return Err(UpdateError::UnsupportedPlatform {
-            detail: format!("non-Rune updater target rejected: {}", info.target),
+            detail: format!("unexpected updater target: {}", info.target),
         });
     }
     let expected_version = resolve_expected_version(config)?;
@@ -182,6 +197,11 @@ pub(crate) async fn download_and_verify(
     let pubkey = MinisignPublicKey::parse(&config.public_key)?;
     let sig = MinisignSignature::parse(&info.signature)?;
     sig.check_header(&pubkey, bound_version)?;
+    compare_versions(
+        &config.current_version,
+        info,
+        config.preview_ordering.as_ref(),
+    )?;
     let artifact_url = validate_update_url(&info.url, config.allow_loopback_http())?;
 
     let stage_guard = StageDirGuard::create_under(staging_root)?;
@@ -724,7 +744,7 @@ fn staged_filename(target: &str, version: &str) -> String {
     let ext = match target {
         "windows-x86_64-rune" => ".exe",
         "darwin-aarch64-rune" | "darwin-x86_64-rune" => ".app.tar.gz",
-        "linux-x86_64-rune" => ".AppImage",
+        "linux-x86_64-rune" | "linux-aarch64-rune" => ".AppImage",
         _ => ".bin",
     };
     format!("codenomad-rune-update-{safe_version}{ext}")

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, generateKeyPairSync, randomBytes, scryptSync } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
@@ -138,18 +138,28 @@ test("sign and verify work for both scrypt-encrypted and unencrypted minisign ke
   }
 })
 
-test("stage and merge produce latest-rune.json and reject version/key/digest mismatches", () => {
+test("stable publication verifies all five signed fragments, payloads and the signed manifest", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "cn-rune-updater-"))
   try {
-    const version = "0.22.0-alpha-20261129-08f1a3ea"
-    const tag = `v${version}`
+    const version = "0.22.0"
+    const tag = `rune-v${version}`
     const repository = "NeuralNomadsAI/CodeNomad"
     const keypair = generateMinisignKeypair({ password: "ci-password", encrypted: true })
     const otherKey = generateMinisignKeypair({ password: "other-password", encrypted: true })
 
     const fragmentsDir = path.join(root, "fragments")
+    const payloadsDir = path.join(root, "payloads")
+    mkdirSync(payloadsDir)
     const assets = []
     const targets = Object.keys(RUNE_TARGETS)
+    assert.equal(targets.length, 5)
+    assert.equal(RUNE_TARGETS["linux-aarch64-rune"].assetName(version), "CodeNomad-Rune-linux-arm64-0.22.0.AppImage")
+    const verifyEnv = { ...process.env, TAURI_UPDATER_PUBKEY: keypair.publicKey }
+    const signEnv = {
+      ...verifyEnv,
+      TAURI_SIGNING_PRIVATE_KEY: keypair.secretKey,
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "ci-password",
+    }
 
     for (const target of targets) {
       const payload = Buffer.from(`rune-binary-${target}-${version}`)
@@ -161,12 +171,7 @@ test("stage and merge produce latest-rune.json and reject version/key/digest mis
         process.execPath,
         [SCRIPT_PATH, "sign", srcPath, "--version", version, "--out", sigPath],
         {
-          env: {
-            ...process.env,
-            TAURI_SIGNING_PRIVATE_KEY: keypair.secretKey,
-            TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "ci-password",
-            TAURI_UPDATER_PUBKEY: keypair.publicKey,
-          },
+          env: signEnv,
           windowsHide: true,
         },
       )
@@ -191,16 +196,23 @@ test("stage and merge produce latest-rune.json and reject version/key/digest mis
           tag,
         ],
         {
-          env: { ...process.env, TAURI_UPDATER_PUBKEY: keypair.publicKey },
+          env: verifyEnv,
           windowsHide: true,
         },
       )
 
-      const fragment = JSON.parse(readFileSync(path.join(fragmentsDir, `${target}.json`), "utf8"))
+      const fragmentPath = path.join(fragmentsDir, `${target}.json`)
+      const fragment = JSON.parse(readFileSync(fragmentPath, "utf8"))
       assert.equal(fragment.platform, target)
       assert.equal(fragment.asset, RUNE_TARGETS[target].assetName(version))
       assert.equal(fragment.sha256, createHash("sha256").update(payload).digest("hex"))
-      assets.push({ name: fragment.asset, digest: `sha256:${fragment.sha256}` })
+      assert.deepEqual(readFileSync(path.join(fragmentsDir, fragment.asset)), payload)
+      execFileSync(process.execPath, [SCRIPT_PATH, "sign", fragmentPath, "--version", version], {
+        env: signEnv,
+        windowsHide: true,
+      })
+      writeFileSync(path.join(payloadsDir, fragment.asset), payload)
+      assets.push({ name: fragment.asset, digest: `sha256:${fragment.sha256}`, state: "uploaded" })
     }
 
     // Stage rejects version mismatch between signature and --version.
@@ -244,11 +256,15 @@ test("stage and merge produce latest-rune.json and reject version/key/digest mis
       process.execPath,
       [
         SCRIPT_PATH,
-        "merge",
+        "merge-signed",
         "--fragments-dir",
         fragmentsDir,
+        "--payloads-dir",
+        payloadsDir,
         "--assets-json",
         assetsJsonPath,
+        "--version",
+        version,
         "--repository",
         repository,
         "--tag",
@@ -256,7 +272,7 @@ test("stage and merge produce latest-rune.json and reject version/key/digest mis
         "--output",
         manifestPath,
       ],
-      { windowsHide: true },
+      { env: verifyEnv, windowsHide: true },
     )
 
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"))
@@ -270,28 +286,74 @@ test("stage and merge produce latest-rune.json and reject version/key/digest mis
       assert.match(entry.sha256, /^[0-9a-f]{64}$/)
     }
 
-    // Merge rejects tampered digest in GitHub release assets.
-    const parsedFragments = targets.map((t) =>
-      JSON.parse(readFileSync(path.join(fragmentsDir, `${t}.json`), "utf8")),
-    )
-    const badAssets = assets.map((a, i) => (i === 0 ? { ...a, digest: `sha256:${"0".repeat(64)}` } : a))
-    assert.throws(
-      () => mergeRuneUpdater(parsedFragments, badAssets, { repository, tag }),
-      /digest mismatch/i,
-    )
+    const merge = (overrides = {}) => mergeRuneUpdater({
+      fragmentsDir, payloadsDir, assets, repository, tag, version, publicKey: keypair.publicKey, ...overrides,
+    })
+    assert.throws(() => merge({ assets: assets.slice(1) }), /digest mismatch/i)
+    assert.throws(() => merge({ assets: [...assets, assets[0]] }), /digest mismatch/i)
+    assert.throws(() => merge({ publicKey: otherKey.publicKey }), /mismatched signing key/i)
+    assert.throws(() => merge({ tag: "rune-v0.22.1" }), /matching tag/i)
 
-    // Merge rejects duplicate targets.
-    assert.throws(
-      () => mergeRuneUpdater([parsedFragments[0], parsedFragments[0]], assets, { repository, tag }),
-      /duplicate/i,
-    )
+    const armFragment = path.join(fragmentsDir, "linux-aarch64-rune.json")
+    renameSync(armFragment, `${armFragment}.missing`)
+    assert.throws(() => merge(), /for each target/i)
+    renameSync(`${armFragment}.missing`, armFragment)
+    const original = readFileSync(armFragment)
+    writeFileSync(armFragment, Buffer.concat([original, Buffer.from(" ")]))
+    assert.throws(() => merge(), /signature verification failed/i)
+    writeFileSync(armFragment, original)
 
-    // Merge rejects mismatched publicKeyHash across platforms.
-    const mixedKey = [parsedFragments[0], { ...parsedFragments[1], publicKeyHash: "f".repeat(64) }]
-    assert.throws(
-      () => mergeRuneUpdater(mixedKey, assets, { repository, tag }),
-      /signing keys do not match/i,
-    )
+    writeFileSync(path.join(payloadsDir, assets[0].name), "tampered bytes")
+    assert.throws(() => merge(), /digest mismatch/i)
+
+    execFileSync(process.execPath, [SCRIPT_PATH, "sign", manifestPath, "--version", version], {
+      env: signEnv,
+      windowsHide: true,
+    })
+    const verifyManifest = () => execFileSync(process.execPath, [SCRIPT_PATH, "verify", manifestPath, "--version", version], {
+      env: verifyEnv,
+      windowsHide: true,
+      stdio: "pipe",
+    })
+    verifyManifest()
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: "0.99.0" }))
+    assert.throws(verifyManifest, /signature verification failed/i)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the default-branch alpha workflow can still merge its four staged receipts", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "cn-rune-legacy-alpha-"))
+  try {
+    const version = "1.2.3-alpha-20261201-01234567"
+    const tag = `v${version}`
+    const repository = "NeuralNomadsAI/CodeNomad"
+    const key = generateMinisignKeypair({ encrypted: false })
+    const bytes = Buffer.from("legacy updater payload")
+    const artifactPath = path.join(root, "legacy-payload")
+    const signaturePath = `${artifactPath}.sig`
+    writeFileSync(artifactPath, bytes)
+    writeFileSync(signaturePath, signArtifact({ bytes, fileName: artifactPath, version, privateKey: key.secretKey }).signature)
+    const fragmentsDir = path.join(root, "fragments")
+    const targets = Object.keys(RUNE_TARGETS).filter((target) => target !== "linux-aarch64-rune")
+    const assets = targets.map((target) => {
+      const { asset, sha256 } = stageRuneUpdater({
+        target, artifactPath, signaturePath, version, outputDir: fragmentsDir, publicKey: key.publicKey, repository, tag,
+      })
+      assert.deepEqual(readFileSync(path.join(fragmentsDir, asset)), bytes)
+      return { name: asset, digest: `sha256:${sha256}` }
+    })
+    const assetsJson = path.join(root, "release-assets.json")
+    const output = path.join(root, "latest-rune.json")
+    writeFileSync(assetsJson, JSON.stringify({ assets }))
+    execFileSync(process.execPath, [
+      SCRIPT_PATH, "merge", "--fragments-dir", fragmentsDir, "--assets-json", assetsJson,
+      "--repository", repository, "--tag", tag, "--output", output,
+    ], { windowsHide: true })
+    const manifest = JSON.parse(readFileSync(output, "utf8"))
+    assert.equal(manifest.version, version)
+    assert.deepEqual(Object.keys(manifest.platforms).sort(), targets.sort())
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

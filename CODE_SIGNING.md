@@ -36,6 +36,7 @@ keep their own signatures (the OpenJS Foundation's `node.exe`) or stay unsigned
 | Release asset | Signed files |
 | --- | --- |
 | `CodeNomad-Tauri-windows-x64-<version>.exe` (installer, WinGet package and in-app update) | The installer and the `codenomad-tauri.exe` application it installs |
+| `CodeNomad-Rune-windows-x64-<version>-setup.exe` (installer, WinGet package and in-app update) | The Rune installer |
 | `CodeNomad-Electron-windows-x64-<version>.zip` (portable) | `CodeNomad.exe` inside the archive |
 
 The uninstaller the Tauri installer writes is generated while the installer is
@@ -88,6 +89,11 @@ operator investigates failed verifications and reported signing-policy issues.
 
 Test signatures chain to a certificate Windows does not trust; verification
 accepts that only for the `test-signing` policy.
+
+Rune submits the installer to `rune-windows-installer`, which checks product
+name `CodeNomad Rune` and the full release version. Register the corresponding
+XML under `.signpath/artifact-configurations/` in SignPath. The Rune workflow
+verifies the returned signature and signs the returned bytes for the updater.
 
 ## Privacy
 

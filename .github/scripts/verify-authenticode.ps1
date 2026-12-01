@@ -5,6 +5,7 @@
 # test certificate's untrusted root is accepted for test-signing.
 param(
   [Parameter(Mandatory)][string[]]$Path,
+  [string]$ProductName = "CodeNomad",
   [Parameter(Mandatory)][string]$ProductVersion,
   [string]$Policy,
   [switch]$Unsigned
@@ -17,7 +18,7 @@ foreach ($file in $Path) {
   $info = $item.VersionInfo
   $signature = Get-AuthenticodeSignature -LiteralPath $item.FullName
   Write-Host "$($item.Name): ProductName='$($info.ProductName)' ProductVersion='$($info.ProductVersion)' FileVersion='$($info.FileVersion)' Signature=$($signature.Status)"
-  if ($info.ProductName -ne "CodeNomad") { $failures += "$($item.Name): product name is '$($info.ProductName)', expected 'CodeNomad'" }
+  if ($info.ProductName -ne $ProductName) { $failures += "$($item.Name): product name is '$($info.ProductName)', expected '$ProductName'" }
   if ($info.ProductVersion -ne $ProductVersion) { $failures += "$($item.Name): product version is '$($info.ProductVersion)', expected '$ProductVersion'" }
 
   if ($Unsigned) {

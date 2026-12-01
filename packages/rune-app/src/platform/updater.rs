@@ -217,13 +217,10 @@ async fn install_feed_matches(
     Ok(reported.unwrap_or_else(|| resolve_feed(None)) == offer)
 }
 
-/// Repository-bound releases page fallback matching `dev-docs/TAURI_UPDATER.md`.
-pub fn release_fallback_url(saved_feed: Option<&str>) -> String {
+/// Repository-bound fallback when the check has no verified Rune release URL.
+pub fn release_fallback_url() -> String {
     let repo = repository();
-    match resolve_feed(saved_feed) {
-        UpdateFeed::Stable => format!("https://github.com/{repo}/releases/latest"),
-        UpdateFeed::Preview | UpdateFeed::Alpha => format!("https://github.com/{repo}/releases"),
-    }
+    format!("https://github.com/{repo}/releases")
 }
 
 /// Verified update payload ready for download + minisign verification + installer handoff.
@@ -440,7 +437,7 @@ async fn run_check(
         });
     };
 
-    let Ok(mut cfg) = UpdaterConfig::new(current_version, &discovered.manifest_url, pubkey) else {
+    let Ok(cfg) = UpdaterConfig::new(current_version, &discovered.manifest_url, pubkey) else {
         return CheckResult::Available(VerifiedOffer {
             version: discovered.candidate.version,
             release_url: discovered.release_url,
@@ -448,10 +445,7 @@ async fn run_check(
             installable: None,
         });
     };
-    cfg = match discovered.candidate.preview_ordering.clone() {
-        Some(ordering) => cfg.with_preview_ordering(&discovered.candidate.version, ordering),
-        None => cfg.with_expected_version(&discovered.candidate.version),
-    };
+    let cfg = cfg.with_release_candidate(&discovered.candidate);
 
     match check_for_update(&cfg).await {
         Ok(UpdateCheckOutcome::Available(info)) => {
@@ -518,7 +512,7 @@ pub fn install_and_restart_async(
             Err(reason) => {
                 let _ = tx.try_send(InstallProgress::Failed {
                     reason,
-                    release_url: release_fallback_url(Some(offer.feed.as_str())),
+                    release_url: release_fallback_url(),
                 });
                 drop(lease);
                 drop(reservation);
@@ -762,13 +756,11 @@ mod tests {
     }
 
     #[test]
-    fn feed_resolution_and_fallback_urls_cover_alpha_preview_and_stable() {
+    fn feed_resolution_and_manual_release_fallback() {
         assert_eq!(resolve_feed(Some("alpha")), UpdateFeed::Alpha);
         assert_eq!(resolve_feed(Some("preview")), UpdateFeed::Preview);
         assert_eq!(resolve_feed(Some("stable")), UpdateFeed::Stable);
-        assert!(release_fallback_url(Some("stable")).ends_with("/releases/latest"));
-        assert!(release_fallback_url(Some("preview")).ends_with("/releases"));
-        assert!(release_fallback_url(Some("alpha")).ends_with("/releases"));
+        assert!(release_fallback_url().ends_with("/releases"));
     }
 
     #[test]

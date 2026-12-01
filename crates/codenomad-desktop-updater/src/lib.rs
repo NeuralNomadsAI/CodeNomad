@@ -80,7 +80,7 @@ pub fn acquire_update_lease() -> Result<UpdateLease, UpdateError> {
 pub struct UpdaterConfig {
     /// Current installed application SemVer string (e.g. `1.2.0` or `1.2.0-dev.1`).
     pub current_version: String,
-    /// HTTPS URL pointing to the signed release `latest.json` manifest.
+    /// HTTPS URL pointing to the Rune release's `latest-rune.json` manifest.
     pub manifest_url: String,
     /// Pinned base64-encoded minisign public key (2-line minisign pubkey format).
     pub public_key: String,
@@ -98,6 +98,7 @@ pub struct UpdaterConfig {
     pub max_manifest_bytes: usize,
     /// Maximum accepted installer artifact byte count.
     pub max_artifact_bytes: u64,
+    require_signed_manifest: bool,
     /// Test-only loopback HTTP opt-in; production constructors always keep this `false`.
     allow_loopback_http: bool,
 }
@@ -136,6 +137,7 @@ impl UpdaterConfig {
             preview_ordering: None,
             max_manifest_bytes: DEFAULT_MAX_MANIFEST_BYTES,
             max_artifact_bytes: DEFAULT_MAX_ARTIFACT_BYTES,
+            require_signed_manifest: false,
             allow_loopback_http: false,
         }
     }
@@ -144,6 +146,14 @@ impl UpdaterConfig {
     /// trusted comment (`version:<v>`) must match.
     pub fn with_expected_version(mut self, version: impl Into<String>) -> Self {
         self.expected_version = Some(version.into());
+        self
+    }
+
+    /// Applies the release's version, ordering and manifest signature policy.
+    pub fn with_release_candidate(mut self, candidate: &ReleaseCandidate) -> Self {
+        self.expected_version = Some(candidate.version.clone());
+        self.preview_ordering = candidate.preview_ordering.clone();
+        self.require_signed_manifest = candidate.requires_signed_manifest();
         self
     }
 
@@ -357,6 +367,7 @@ pub fn current_target() -> Option<&'static str> {
         ("macos", "aarch64") => Some("darwin-aarch64-rune"),
         ("macos", "x86_64") => Some("darwin-x86_64-rune"),
         ("linux", "x86_64") => Some("linux-x86_64-rune"),
+        ("linux", "aarch64") => Some("linux-aarch64-rune"),
         _ => None,
     }
 }
@@ -386,7 +397,29 @@ pub async fn check_for_update(config: &UpdaterConfig) -> Result<UpdateCheckOutco
     let expected_version = resolve_expected_version(config)?;
     let pubkey = parse_public_key(&config.public_key)?;
     let body = stage::fetch_manifest(config).await?;
+    if config.require_signed_manifest {
+        let version = expected_version.ok_or_else(|| UpdateError::InvalidManifest {
+            reason: "signed Rune manifest requires a pinned release version".into(),
+        })?;
+        let detached = stage::fetch_manifest_signature(config).await?;
+        let signature =
+            std::str::from_utf8(&detached).map_err(|err| UpdateError::InvalidSignature {
+                reason: err.to_string(),
+            })?;
+        let verified = MinisignSignature::parse(signature)?.verify_bytes(&pubkey, &body)?;
+        if verified.signed_version.as_deref() != Some(version) {
+            return Err(UpdateError::SignedVersionMismatch {
+                expected: version.to_string(),
+                signed: verified.signed_version,
+            });
+        }
+    }
     let info = parse_manifest(&body, &config.target, config.allow_loopback_http())?;
+    if config.require_signed_manifest && info.sha256.is_none() {
+        return Err(UpdateError::InvalidManifest {
+            reason: "signed Rune manifest must contain a payload SHA-256".into(),
+        });
+    }
     if let Some(expected) = expected_version
         && info.version != expected
     {

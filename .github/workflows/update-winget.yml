@@ -12,6 +12,14 @@ on:
         required: false
         default: ""
         type: string
+      asset_name_template:
+        description: "Override the installer filename template ({version})"
+        required: false
+        type: string
+      package_identifier:
+        description: "Override the WinGet package identifier"
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       release_tag:
@@ -22,6 +30,14 @@ on:
         description: "Optional numeric GitHub release id"
         required: false
         default: ""
+        type: string
+      asset_name_template:
+        description: "Override the installer filename template ({version})"
+        required: false
+        type: string
+      package_identifier:
+        description: "Override the WinGet package identifier"
+        required: false
         type: string
 
 permissions:
@@ -47,62 +63,61 @@ jobs:
           set -euo pipefail
 
           if [ -n "$RELEASE_ID_INPUT" ]; then
+            [[ "$RELEASE_ID_INPUT" =~ ^[0-9]+$ ]]
             release_api="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID_INPUT}"
           else
-            release_api="repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}"
+            encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
+            release_api="repos/${GITHUB_REPOSITORY}/releases/tags/${encoded_tag}"
           fi
 
-          release_id="$(gh api "$release_api" --jq '.id')"
-          release_tag="$(gh api "$release_api" --jq '.tag_name')"
-          draft="$(gh api "$release_api" --jq '.draft')"
-          prerelease="$(gh api "$release_api" --jq '.prerelease')"
+          release=$(gh api "$release_api")
+          jq -er --arg tag "$RELEASE_TAG" '
+            select(.tag_name == $tag and (.id | type == "number") and
+                   (.draft | type == "boolean") and (.prerelease | type == "boolean"))
+            | "release_id=\(.id)\nrelease_tag=\(.tag_name)\ndraft=\(.draft)\nprerelease=\(.prerelease)"
+          ' <<< "$release" >> "$GITHUB_OUTPUT"
 
-          if [ -z "$release_id" ] || [ "$release_id" = "null" ]; then
-            echo "Unable to resolve release id for tag '$RELEASE_TAG'" >&2
-            exit 1
-          fi
-
-          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
-          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
-          echo "draft=$draft" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-
-      - name: Log resolved release metadata
-        run: |
-          echo "Release tag: ${{ steps.release.outputs.release_tag }}"
-          echo "Release id: ${{ steps.release.outputs.release_id }}"
-          echo "Draft: ${{ steps.release.outputs.draft }}"
-          echo "Prerelease: ${{ steps.release.outputs.prerelease }}"
-
-  update-winget:
-    name: Submit Winget manifest update
+  resolve-installer:
+    name: Resolve Windows installer
     needs: resolve-release
     if: ${{ needs.resolve-release.outputs.draft != 'true' && needs.resolve-release.outputs.prerelease != 'true' }}
     runs-on: ubuntu-latest
+    outputs:
+      asset_url: ${{ steps.release_asset.outputs.asset_url }}
+      asset_sha256: ${{ steps.release_asset.outputs.asset_sha256 }}
+      asset_regex: ${{ steps.release_asset.outputs.asset_regex }}
+      version: ${{ steps.release_asset.outputs.version }}
+      is_rune: ${{ steps.release_asset.outputs.is_rune }}
+      package_identifier: ${{ steps.package.outputs.identifier }}
     env:
-      WINGET_PACKAGE_IDENTIFIER: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
-      WINGET_FORK_OWNER: ${{ vars.WINGET_FORK_OWNER || 'pascalandr' }}
-      WINGET_WINDOWS_ASSET_NAME_TEMPLATE: ${{ vars.WINGET_WINDOWS_ASSET_NAME_TEMPLATE || 'CodeNomad-Tauri-windows-x64-{version}.exe' }}
+      WINGET_WINDOWS_ASSET_NAME_TEMPLATE: >-
+        ${{ inputs.asset_name_template ||
+        (startsWith(needs.resolve-release.outputs.release_tag, 'rune-v') && 'CodeNomad-Rune-windows-x64-{version}-setup.exe') ||
+        vars.WINGET_WINDOWS_ASSET_NAME_TEMPLATE || 'CodeNomad-Tauri-windows-x64-{version}.exe' }}
       WINGET_ASSET_WAIT_TIMEOUT_SECONDS: ${{ vars.WINGET_ASSET_WAIT_TIMEOUT_SECONDS || '900' }}
       WINGET_ASSET_POLL_INTERVAL_SECONDS: ${{ vars.WINGET_ASSET_POLL_INTERVAL_SECONDS || '15' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .node-version
 
-      - name: Wait for Windows Tauri release asset
+      - name: Wait for Windows installer
         id: release_asset
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.resolve-release.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.resolve-release.outputs.release_tag }}
         run: |
           args=(
-            --repo "${{ github.repository }}"
-            --release-id "${{ needs.resolve-release.outputs.release_id }}"
-            --tag "${{ needs.resolve-release.outputs.release_tag }}"
+            --repo "$GITHUB_REPOSITORY"
+            --release-id "$RELEASE_ID"
+            --tag "$RELEASE_TAG"
             --asset-name-template "$WINGET_WINDOWS_ASSET_NAME_TEMPLATE"
             --timeout-seconds "$WINGET_ASSET_WAIT_TIMEOUT_SECONDS"
             --poll-interval-seconds "$WINGET_ASSET_POLL_INTERVAL_SECONDS"
@@ -111,12 +126,68 @@ jobs:
 
           node scripts/winget/resolve-release-asset.cjs "${args[@]}"
 
-      - name: Log resolved Winget asset metadata
+      - name: Select the WinGet package for the resolved installer
+        id: package
+        env:
+          IS_RUNE: ${{ steps.release_asset.outputs.is_rune }}
+          PACKAGE_OVERRIDE: ${{ inputs.package_identifier }}
+          TAURI_PACKAGE: ${{ vars.WINGET_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomad' }}
+          RUNE_PACKAGE: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
         run: |
-          echo "Resolved asset: ${{ steps.release_asset.outputs.asset_name }}"
-          echo "Resolved version: ${{ steps.release_asset.outputs.version }}"
-          echo "Resolved SHA-256: ${{ steps.release_asset.outputs.asset_sha256 }}"
+          set -euo pipefail
+          if [[ "$IS_RUNE" == true ]]; then
+            package="${PACKAGE_OVERRIDE:-$RUNE_PACKAGE}"
+            if [[ "${package,,}" == "${TAURI_PACKAGE,,}" || "${package,,}" == 'neuralnomadsai.codenomad' ]]; then
+              echo "The Rune installer requires a separate WinGet package" >&2
+              exit 1
+            fi
+          else
+            package="${PACKAGE_OVERRIDE:-$TAURI_PACKAGE}"
+            if [[ "${package,,}" == "${RUNE_PACKAGE,,}" || "${package,,}" == 'neuralnomadsai.codenomadrune' ]]; then
+              echo "The Rune WinGet package requires the Rune installer" >&2
+              exit 1
+            fi
+          fi
+          if [[ ! "$package" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*)+$ ]]; then
+            echo "Invalid WinGet package identifier" >&2
+            exit 1
+          fi
+          echo "identifier=$package" >> "$GITHUB_OUTPUT"
 
+  verify-rune-installer:
+    name: Verify the Rune release signature
+    needs: resolve-installer
+    if: ${{ needs.resolve-installer.outputs.is_rune == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the published Rune installer
+        shell: pwsh
+        env:
+          ASSET_URL: ${{ needs.resolve-installer.outputs.asset_url }}
+          ASSET_SHA256: ${{ needs.resolve-installer.outputs.asset_sha256 }}
+          VERSION: ${{ needs.resolve-installer.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'Rune-setup.exe'
+          Invoke-WebRequest -Uri $env:ASSET_URL -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $env:ASSET_SHA256) {
+            throw 'The downloaded Rune installer does not match the resolved release asset'
+          }
+          ./.github/scripts/verify-authenticode.ps1 -Path $installer -ProductName 'CodeNomad Rune' -ProductVersion $env:VERSION -Policy release-signing
+
+  update-winget:
+    name: Submit Winget manifest update
+    needs: [resolve-release, resolve-installer, verify-rune-installer]
+    if: >-
+      ${{ !cancelled() && needs.resolve-installer.result == 'success' &&
+      (needs.resolve-installer.outputs.is_rune == 'false' || needs.verify-rune-installer.result == 'success') }}
+    runs-on: ubuntu-latest
+    env:
+      WINGET_FORK_OWNER: ${{ vars.WINGET_FORK_OWNER || 'pascalandr' }}
+    steps:
       - name: Validate fork write access
         env:
           GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
@@ -151,9 +222,9 @@ jobs:
       - name: Submit update to Winget
         uses: vedantmgoyal9/winget-releaser@v2
         with:
-          identifier: ${{ env.WINGET_PACKAGE_IDENTIFIER }}
-          version: ${{ steps.release_asset.outputs.version }}
+          identifier: ${{ needs.resolve-installer.outputs.package_identifier }}
+          version: ${{ needs.resolve-installer.outputs.version }}
           release-tag: ${{ needs.resolve-release.outputs.release_tag }}
-          installers-regex: ${{ steps.release_asset.outputs.asset_regex }}
+          installers-regex: ${{ needs.resolve-installer.outputs.asset_regex }}
           fork-user: ${{ env.WINGET_FORK_OWNER }}
           token: ${{ secrets.WINGET_GITHUB_TOKEN }}

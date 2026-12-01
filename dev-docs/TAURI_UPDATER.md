@@ -1,6 +1,41 @@
-# Tauri updates and Linux AppImage distribution
+# Desktop updates and Linux AppImage distribution
 
-## Installation contract
+## Rune
+
+`rune-alpha-release.yml` builds alpha prereleases tagged `vX.Y.Z-alpha-YYYYMMDD-SHA8`.
+`rune-release.yml` publishes stable releases by dispatch from the selected ref, using
+the exact `package.json` version and a separate `rune-vX.Y.Z` tag. The reusable
+workflow checks the tag against the version when dispatched on a tag or called
+from a tag push. Rune releases leave GitHub's repository-wide latest release
+designation to Tauri. A rerun uses the original commit and tag retained by the
+release plan artifact.
+GitHub registers the scheduled alpha and manual stable workflows from `dev`,
+the repository's default branch. The alpha artifact script accepts the legacy
+default-branch alpha caller's `stage` and `merge` commands while the shared
+release workflow uses `merge-signed`.
+
+One `build-rune-web` job on Ubuntu 22.04 packages the web bundle and server
+plugins for all desktop jobs. The desktop matrix publishes the Windows x64 setup
+executable, macOS x64 and arm64 `.app.tar.gz`, and Linux x64 and arm64 AppImages.
+Linux x64 builds on `ubuntu-22.04` with a `GLIBC_2.35` ceiling; arm64 builds on
+`ubuntu-24.04-arm` with a `GLIBC_2.39` ceiling. `readelf --version-info` checks
+both bundled binaries before assembly. Android is an optional release asset.
+
+Stable Rune builds require `TAURI_UPDATER_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY`.
+For signed releases, the publication job verifies the five signed platform
+fragments, downloads the assets from the draft, and verifies minisign and
+SHA-256 over those bytes. It signs `latest-rune.json`, verifies the signature and
+checks the uploaded manifest and signature digests before publishing the draft.
+
+The stable feed discovers Rune releases carrying `latest-rune.json`, filtering
+out prereleases and selecting the highest SemVer across the release pages. For
+stable releases, the native updater verifies `latest-rune.json.sig` against the embedded
+key and selected version before offering installation, then checks the downloaded
+artifact's minisign signature and SHA-256 before staging it. When Windows release
+signing is enabled, the WinGet relay runs after publication and Authenticode
+verification; see [WinGet release automation](../docs/guides/winget-release-automation.md).
+
+## Tauri installation contract
 
 The native Get Updates menu, the required-upgrade notification and the preview
 release notification share `stores/desktop-updates.ts`. A check offers an

@@ -182,7 +182,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut fallback = None;
     let result = s.desktop_updates.finish();
     let changed = result.is_some();
-    if let Some((feed, _, result)) = &result
+    if let Some((_, _, result)) = &result
         && std::mem::take(&mut s.desktop_updates.manual)
     {
         let announced = s.desktop_updates.announced_url.take();
@@ -195,7 +195,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             CheckResult::Busy => DesktopNotice::Busy,
             CheckResult::Failed(reason) => {
                 eprintln!("[rune-updater] {reason}");
-                DesktopNotice::Failed(updater::release_fallback_url(Some(feed.as_str())))
+                DesktopNotice::Failed(updater::release_fallback_url())
             }
         });
         if !matches!(result, CheckResult::Failed(_))
