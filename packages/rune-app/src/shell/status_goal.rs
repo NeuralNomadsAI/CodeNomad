@@ -237,7 +237,7 @@ fn transcript_settled(s: &State) -> bool {
 }
 
 fn run(s: &mut State, id: &str, action: Action) {
-    if s.status_permissions.settling() {
+    if s.status_permissions.settling() || s.composer.input_waiting() {
         return;
     }
     let panel = &s.status_services.goal;
@@ -357,10 +357,11 @@ pub(super) fn view(s: &State) -> Option<El> {
         return None;
     }
     let goal = panel.goal.as_ref()?;
-    let busy = panel
-        .backend
-        .as_ref()
-        .is_some_and(|b| s.goal_commands.pending(command_scope(b)));
+    let busy = s.composer.input_waiting()
+        || panel
+            .backend
+            .as_ref()
+            .is_some_and(|b| s.goal_commands.pending(command_scope(b)));
     let (status, tone) = match goal.status {
         GoalStatus::Active => (
             "instanceShell.goal.status.active",
@@ -566,6 +567,25 @@ mod tests {
             assert!(input.try_recv().is_err());
             s.status_services.goal.changed("owned", "ses_goal", &active);
             reopened.disconnected().await;
+            s.phase = crate::Phase::Streaming;
+            s.draft = rune::edit::TextEdit::new("Follow-up");
+            let mut tx = Tx::default();
+            s.commands
+                .as_ref()
+                .unwrap()
+                .try_send(Command::SyncInbox(1))
+                .unwrap();
+            crate::composer::send(&mut s, &mut tx, false);
+            assert!(matches!(input.try_recv(), Ok(Command::SyncInbox(1))));
+            run(&mut s, "goal-id", Action::Pause);
+            assert!(
+                input.is_empty(),
+                "a goal action cannot bypass the waiting follow-up"
+            );
+            assert!(crate::composer::poll_queued_input(&mut s, &mut tx));
+            assert!(
+                matches!(input.try_recv(), Ok(Command::Prompt(prompt)) if prompt.text == "Follow-up")
+            );
             run(&mut s, "goal-id", Action::Pause);
             let Ok(Command::Goal {
                 action: Action::Pause,

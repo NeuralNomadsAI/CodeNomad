@@ -83,10 +83,20 @@ impl Backend {
         let request = self
             .apply_instruction_scope(self.client.put(url))
             .json(&json!({ "value": value }));
-        let response = request.send().await.map_err(|_| PromptError::Rejected)?;
+        let stage = if key == PLACEMENT_INSTRUCTION_KEY {
+            "Placement instruction PUT"
+        } else {
+            "Voice instruction PUT"
+        };
+        let response = request.send().await.map_err(|error| {
+            eprintln!("{stage} failed (timeout={})", error.is_timeout());
+            PromptError::Rejected
+        })?;
         if response.status().is_success() {
-            Ok(())
-        } else if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(());
+        }
+        eprintln!("{stage} failed: HTTP {}", response.status().as_u16());
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             Err(PromptError::AuthenticationRequired {
                 before_dispatch: true,
             })

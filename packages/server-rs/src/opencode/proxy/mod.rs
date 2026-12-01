@@ -407,7 +407,13 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                     .is_some_and(|(sid, item)| !sid.is_empty() && !item.is_empty() && !item.contains('/')))
             || (head.method == Method::POST && route.ends_with("/background")));
     let permission_source = head.method == Method::GET && route.contains("/permission/");
-    let allow_subfolder = send_input || message_list || inbox_or_background || permission_summary || permission_source;
+    let instruction_entry = guards::is_instruction_entry(route, &head.method);
+    let allow_subfolder = send_input
+        || message_list
+        || inbox_or_background
+        || permission_summary
+        || permission_source
+        || instruction_entry;
     let input_proof_error =
         |err: Error| if send_input && err.0.is_server_error() { super::pre_dispatch_unavailable() } else { err };
     // TS checks every client-supplied directory and ambient context before session lookup or relay
@@ -487,7 +493,10 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 } else if requested_checkout.is_none() {
                     requested_checkout = Some(proof);
                 }
-            } else if !resolved_location_route && !crate::worktrees::owns(&app, &workspace, req).await {
+            } else if !instruction_entry
+                && !resolved_location_route
+                && !crate::worktrees::owns(&app, &workspace, req).await
+            {
                 return Err(foreign());
             }
         }
@@ -581,7 +590,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         }
     };
     let native_directory = actual.as_ref().and_then(|r| r["location"]["directory"].as_str());
-    let bound_directory = if send_input {
+    let bound_directory = if send_input || instruction_entry {
         let mut values = head.headers.get_all("x-codenomad-session-directory").iter();
         if let Some(raw_bound) = values.next() {
             if values.next().is_some() {
@@ -593,12 +602,8 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 .filter(|v| v.len() <= 16_384)
                 .and_then(crate::shared::decode_component)
                 .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid session directory header"))?;
-            let matches_native = native_directory.is_some_and(|native| {
-                native == bound
-                    || crate::files::paths::canonical(&app.scope, native)
-                        .zip(crate::files::paths::canonical(&app.scope, &bound))
-                        .is_some_and(|(a, b)| a == b)
-            });
+            let matches_native =
+                native_directory.is_some_and(|native| guards::same_directory(&app.scope, native, &bound));
             if !matches_native {
                 return Err(foreign());
             }
@@ -609,7 +614,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     } else {
         None
     };
-    let directory = if send_input || inbox_or_background {
+    let directory = if send_input || inbox_or_background || instruction_entry {
         native_directory.or(requested.as_deref())
     } else if global_form_directory.is_some() {
         global_form_directory.as_deref()
@@ -862,10 +867,13 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     for (key, value) in target.query_pairs() {
         match key.as_ref() {
             "directory" | "location[directory]" => {
+                if instruction_entry && !guards::same_directory(&app.scope, directory, &value) {
+                    return Err(foreign());
+                }
                 if !message_list
                     && !resolved_location_route
                     && !inbox_or_background
-                    && (seen_directory || (prompt_query.is_none() && value != directory))
+                    && (seen_directory || (!instruction_entry && prompt_query.is_none() && value != directory))
                 {
                     return Err(foreign());
                 }
@@ -887,13 +895,13 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
             _ => {}
         }
     }
-    if let Some(translated) = prompt_query {
+    if let Some(translated) = prompt_query.as_deref().or(instruction_entry.then_some(directory)) {
         let query: Vec<_> = target
             .query_pairs()
             .into_owned()
             .map(|(key, value)| {
                 let value = if matches!(key.as_str(), "directory" | "location[directory]") {
-                    translated.clone()
+                    translated.to_owned()
                 } else {
                     value
                 };

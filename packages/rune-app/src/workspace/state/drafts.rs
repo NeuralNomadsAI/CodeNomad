@@ -1467,6 +1467,7 @@ pub(super) struct OutgoingPrompt {
 }
 
 pub(super) fn settle_outgoing_prompt(s: &mut State) {
+    crate::composer::cancel_queued_input(s);
     if let Some(id) = s.composer.received_shell_id().map(str::to_owned) {
         s.command_receipts
             .retain_closed_shell(&id, s.incoming.take());

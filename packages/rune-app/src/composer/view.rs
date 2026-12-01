@@ -589,11 +589,7 @@ pub fn view(
         t("promptInput.stopSession.ariaLabel"),
         t("promptInput.stopSession.title"),
         stop_disabled,
-        screen::action_tx(&scope, |s, _| {
-            if let Some(agent) = &mut s.agent {
-                agent.stop();
-            }
-        }),
+        screen::action_tx(&scope, super::actions::interrupt),
     );
 
     let send_aria = t(

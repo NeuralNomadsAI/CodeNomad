@@ -60,7 +60,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
     let query = request.uri().query().map(str::to_owned);
     let dir_header = request.headers().get("x-opencode-directory").and_then(|v| v.to_str().ok()).map(str::to_owned);
     let content_type = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    let body = axum::body::to_bytes(request.into_body(), 256 * 1024).await.unwrap().to_vec();
+    let body = axum::body::to_bytes(request.into_body(), 512 * 1024).await.unwrap().to_vec();
     let ok = |v: Value| Json(v).into_response();
     let stall = f.stall_route.lock().unwrap().clone();
     if let Some((target_path, entered, release)) = stall
@@ -105,7 +105,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                     "location": {"directory": dir},
                     "model": {"providerID": "openai", "id": "gpt-5"},
                     "title": id,
-                    "time": {"created": 1}
+                    "time": {"created": 1, "busy": 2}
                 });
                 if let Some(meta) = extra_meta {
                     data["metadata"] = meta;
@@ -141,6 +141,17 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             } else {
                 Status::NO_CONTENT.into_response()
             }
+        }
+        (Method::PUT, p) if p.ends_with("/instructions/entries/codenomad.session-placement") => {
+            f.calls.lock().unwrap().push(RecordedCall {
+                method: method.to_string(),
+                path,
+                query,
+                dir_header,
+                content_type,
+                body,
+            });
+            Status::NO_CONTENT.into_response()
         }
         (Method::POST, p)
             if (p.starts_with("/api/session/") && (p.ends_with("/shell") || p.ends_with("/prompt")))
@@ -353,6 +364,87 @@ impl Harness {
 fn enc(path: &Path) -> String {
     percent_encoding::utf8_percent_encode(path.to_string_lossy().as_ref(), percent_encoding::NON_ALPHANUMERIC)
         .to_string()
+}
+
+#[tokio::test]
+async fn scoped_instructions_and_busy_follow_ups_use_the_same_owned_directory() {
+    use base64::Engine;
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-owned-directory").await;
+    std::fs::write(
+        &h.app.settings.location.config,
+        "server: {memoryEnabled: true, environmentVariables: {CNOMAD_FIXTURE_TEXT: '0123'}}\nui:\n  settings:\n    newConversationPermissions: autonomous\n    modelVisibility: {fixture: {hiddenModelIds: [first, second]}}\n    note: |-\n      One line\n      Another line\n",
+    )
+    .unwrap();
+    for (session, directory) in [("ses_shell_sub", &h.root_sub), ("ses_shell_linked", &h.linked)] {
+        h.clear_calls();
+        let spelling = if cfg!(windows) {
+            let dir = directory.to_str().unwrap();
+            PathBuf::from(format!("{}{}", dir[..1].to_ascii_lowercase(), dir[1..].replace('\\', "/")))
+        } else {
+            PathBuf::from(format!("{}/", directory.display()))
+        };
+        let instruction =
+            format!("/api/experimental/session/{session}/instructions/entries/codenomad.session-placement");
+        let query = format!("directory={}", enc(&spelling));
+        let bad_query = format!("directory={}", enc(&h.root));
+        for (selector, bound) in [(&bad_query, &spelling), (&query, &h.root)] {
+            let mut request = h.post_req(
+                &instruction,
+                Some(selector),
+                Some("application/json"),
+                Some(br#"{"value":"fixture"}"#.to_vec()),
+                None,
+            );
+            *request.method_mut() = Method::PUT;
+            request.headers_mut().insert("x-codenomad-session-directory", enc(bound).parse().unwrap());
+            let response = proxy::relay(State(h.app.clone()), request).await.into_response();
+            assert_eq!(response.status(), Status::FORBIDDEN);
+        }
+        let mut request = h.post_req(
+            &instruction,
+            Some(&query),
+            Some("application/json"),
+            Some(br#"{"value":"fixture"}"#.to_vec()),
+            None,
+        );
+        *request.method_mut() = Method::PUT;
+        request.headers_mut().insert("x-codenomad-session-directory", enc(&spelling).parse().unwrap());
+        let response = proxy::relay(State(h.app.clone()), request).await.into_response();
+        assert_eq!(response.status(), Status::NO_CONTENT);
+        assert_eq!(h.calls().len(), 1);
+        let mut upstream = reqwest::Url::parse("http://127.0.0.1/").unwrap();
+        upstream.set_query(h.calls()[0].query.as_deref());
+        assert_eq!(upstream.query_pairs().find(|(key, _)| key == "directory").unwrap().1, directory.to_str().unwrap());
+
+        let path = format!("/api/session/{session}/prompt");
+        let data = base64::engine::general_purpose::STANDARD.encode(vec![0u8; 354_952]);
+        let text = "one\ntwo\nthree\nfour 🦀";
+        for (delivery, image) in [("steer", false), ("steer", true), ("queue", false), ("queue", true)] {
+            let mut payload = json!({"id":format!("msg_fixture_{delivery}_{image}"),"text":text,"delivery":delivery});
+            if delivery == "queue" {
+                payload["resume"] = json!(false);
+            }
+            if image {
+                payload["files"] = json!([{"name":"clipboard.png","uri":format!("data:image/png;base64,{data}")}]);
+            }
+            h.clear_calls();
+            let bytes = payload.to_string().into_bytes();
+            let length = bytes.len();
+            let mut request = h.post_req(&path, Some(&query), Some("application/json"), Some(bytes), None);
+            request.headers_mut().insert(header::CONTENT_LENGTH, length.into());
+            request.headers_mut().insert("x-codenomad-session-directory", enc(&spelling).parse().unwrap());
+            let response = proxy::relay(State(h.app.clone()), request).await.into_response();
+            assert_eq!(response.status(), Status::OK, "{delivery}");
+            let calls = h.calls();
+            assert_eq!(calls.len(), 2);
+            assert!(calls[0].path.ends_with("/environment"));
+            let env: Value = serde_json::from_slice(&calls[0].body).unwrap();
+            assert_eq!(env["variables"]["CNOMAD_FIXTURE_TEXT"], "0123");
+            assert_eq!(calls[1].path, path);
+            assert_eq!(serde_json::from_slice::<Value>(&calls[1].body).unwrap(), payload);
+        }
+    }
 }
 
 #[tokio::test]

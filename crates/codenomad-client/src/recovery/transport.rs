@@ -990,8 +990,15 @@ pub(crate) async fn run_with_reading_fenced(
                 // The compose gesture owns one attempt even if its tab suspends before dispatch.
                 let encoded =
                     if can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out) {
-                        crate::prompt::encode(&prompt).ok()
+                        crate::prompt::encode(&prompt)
+                            .inspect_err(|_| {
+                                eprintln!("Prompt refused locally: request encoding failed")
+                            })
+                            .ok()
                     } else {
+                        eprintln!(
+                            "Prompt refused locally: conversation transport admission revoked"
+                        );
                         None
                     };
                 // Re-check placement and revocation right after encoding, before dispatching the POST.
@@ -1027,7 +1034,13 @@ pub(crate) async fn run_with_reading_fenced(
                             }
                         }
                     }
-                    _ => PromptOutcome::Rejected,
+                    Some(_) => {
+                        eprintln!(
+                            "Prompt refused locally: conversation transport admission revoked during encoding"
+                        );
+                        PromptOutcome::Rejected
+                    }
+                    None => PromptOutcome::Rejected,
                 };
                 if !matches!(outcome, PromptOutcome::Rejected)
                     && (reader.busy || prompt.delivery == Some(crate::prompt::Delivery::Queue))

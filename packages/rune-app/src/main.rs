@@ -335,9 +335,6 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 .is_some_and(|reader| reader.awaiting_first_draw().is_some()));
     let chat = !timeline::input_precedes_admission(s, tx)
         && chat::events::poll_chat_for_window(s, 64, defer_reader_sync, tx.clock());
-    if std::mem::take(&mut s.composer.announce_send_error) {
-        rune_theme_codenomad::layout::announce_alert(tx, strings::t("promptInput.send.errorTitle"));
-    }
     if std::mem::take(&mut s.composer.announce_unconfirmed) {
         rune_theme_codenomad::layout::announce_alert(
             tx,
@@ -365,6 +362,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if wait_rail_layout {
         tx.wake_after(std::time::Duration::ZERO);
     }
+    let input_changed = composer::poll_queued_input(s, tx);
+    if input_changed {
+        workspace::capture(s);
+    }
     let queue_changed = chat::queue::poll(s, tx);
     let flushed_replay = conversation_visible && chat::reading::flush_wheel_replay(s, tx);
     let rearmed_replay =
@@ -382,6 +383,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         && chat::reader::renderer_ready(s, tx);
     let mut changed = gesture
         | chat
+        | input_changed
         | queue_changed
         | flushed_replay
         | rearmed_replay
