@@ -467,7 +467,7 @@ pub async fn put(
             Ok(())
         };
         current()?;
-        save::replace(&target, expected.as_deref(), current, |file| file.write_all(body.contents.as_bytes()))
+        save::replace(&target, &app.data, expected.as_deref(), current, |file| file.write_all(body.contents.as_bytes()))
     })
     .await
     .map_err(|_| unavailable())??;

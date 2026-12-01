@@ -29,6 +29,10 @@ The Rust server stages a save beside the resolved target and replaces the name
 only after writing and flushing it. Symbolic links keep pointing to the target.
 Targets are saved in place when the volume or permissions prevent replacement,
 or when hard links require every alias to keep pointing to the same file.
+An in-place save requires a synced backup of the bounded original in the private
+server data directory. On error the server restores the original bytes and
+length. If restoration fails, the response and server log identify the retained
+backup, and `original-path.json` alongside it records the target.
 
 ### Large inventories
 

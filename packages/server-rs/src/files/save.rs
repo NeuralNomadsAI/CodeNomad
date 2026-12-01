@@ -6,7 +6,7 @@ mod windows;
 use std::{
     fs::{self, File, OpenOptions},
     hash::{DefaultHasher, Hash, Hasher},
-    io::{self, Seek},
+    io::{self, Seek, Write},
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
@@ -29,29 +29,31 @@ fn save_error(err: io::Error) -> Error {
 }
 
 pub(super) fn file_identity(path: &Path, conditional: bool) -> Result<Option<u64>, Error> {
-    target(path, conditional)?
+    target(path, conditional, false)?
         .map(|file| Handle::from_file(file).map(|identity| fingerprint(&identity)))
         .transpose()
         .map_err(save_error)
 }
 
-fn target(path: &Path, conditional: bool) -> Result<Option<File>, Error> {
-    open_original(path, conditional).map_err(|err| {
+fn target(path: &Path, conditional: bool, read: bool) -> Result<Option<File>, Error> {
+    open_original(path, conditional || read).map_err(|err| {
         if conditional && err.kind() == io::ErrorKind::InvalidInput { changed() } else { save_error(err) }
     })
 }
 
 pub(super) fn replace(
     path: &Path,
+    recovery: &Path,
     expected: Option<&str>,
     current: impl Fn() -> Result<(), Error>,
     write: impl Fn(&mut File) -> io::Result<()>,
 ) -> Result<(), Error> {
-    replace_with(path, expected, current, write, publish)
+    replace_with(path, recovery, expected, current, write, publish)
 }
 
 fn replace_with(
     path: &Path,
+    recovery: &Path,
     expected: Option<&str>,
     current: impl Fn() -> Result<(), Error>,
     write: impl Fn(&mut File) -> io::Result<()>,
@@ -60,13 +62,13 @@ fn replace_with(
     let parent = path.parent().ok_or_else(super::unavailable)?;
     let leaf = Path::new(path.file_name().ok_or_else(super::unavailable)?);
     let directory = Directory::open(parent);
-    let original = target(path, expected.is_some())?;
+    let original = target(path, expected.is_some(), false)?;
     let identity =
         original.as_ref().map(|file| file.try_clone().and_then(Handle::from_file)).transpose().map_err(save_error)?;
     check_version(original.as_ref(), expected)?;
-    let verify = || {
+    let verify = |read| {
         current()?;
-        let actual = target(path, expected.is_some())?;
+        let actual = target(path, expected.is_some(), read)?;
         let handle =
             actual.as_ref().map(|file| file.try_clone().and_then(Handle::from_file)).transpose().map_err(save_error)?;
         if handle != identity {
@@ -77,17 +79,10 @@ fn replace_with(
         {
             return Err(changed());
         }
-        check_version(actual.as_ref(), expected)?;
         Ok(actual)
     };
-    let in_place = || {
-        let mut file = verify()?.ok_or_else(changed)?;
-        file.rewind().map_err(save_error)?;
-        write(&mut file).map_err(save_error)?;
-        let len = file.stream_position().map_err(save_error)?;
-        file.set_len(len).map_err(save_error)?;
-        file.sync_all().map_err(save_error)
-    };
+    let in_place =
+        || write_in_place(path, recovery, expected, || verify(true)?.ok_or_else(changed), &write, File::sync_all);
     if let Some(file) = &original
         && link_count(file).map_err(save_error)? > 1
     {
@@ -101,7 +96,7 @@ fn replace_with(
         options.mode(0o600);
     }
     let exclusive = |directory: &Directory| {
-        verify()?;
+        check_version(verify(false)?.as_ref(), expected)?;
         let mut file = directory.dir.open_with(leaf, &options).map_err(publication_error)?.into_std();
         if let Err(err) = write(&mut file).and_then(|()| file.sync_all()) {
             let identity = file.try_clone().and_then(Handle::from_file).ok();
@@ -161,7 +156,8 @@ fn replace_with(
         Ok(file) => file,
         Err(err) => return limitation(err),
     };
-    let actual = verify()?;
+    let actual = verify(false)?;
+    check_version(actual.as_ref(), expected)?;
     if let Some(actual) = &actual
         && link_count(actual).map_err(save_error)? != 1
     {
@@ -182,6 +178,87 @@ fn replace_with(
         #[cfg(windows)]
         Err(PublishError::Interrupted(err)) => Err(save_error(err)),
     }
+}
+
+fn write_in_place(
+    path: &Path,
+    recovery: &Path,
+    expected: Option<&str>,
+    verify: impl Fn() -> Result<File, Error>,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+    sync: impl Fn(&File) -> io::Result<()>,
+) -> Result<(), Error> {
+    let snapshot = |file: &File| {
+        let bytes = bounded(file, MAX)?;
+        if file.metadata().map_err(save_error)?.len() != bytes.len() as u64 {
+            return Err(changed());
+        }
+        Ok(bytes)
+    };
+    let original = snapshot(&verify()?)?;
+    let original_len = original.len() as u64;
+    if expected.is_some_and(|tag| tag != version(&original)) {
+        return Err(changed());
+    }
+
+    // The private server data directory can take the backup even when the
+    // workspace directory cannot create entries or publish replacements.
+    let root = Directory::open(recovery).map_err(save_error)?;
+    let mut backup = PrivateStage::new(recovery, &root).map_err(save_error)?;
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut copy = backup.create_file(&options, false).map_err(save_error)?;
+    copy.write_all(&original).and_then(|()| copy.sync_all()).map_err(save_error)?;
+    drop(copy);
+    backup.has_recovery_record = true;
+    let mut record = backup.dir().open_with(RECOVERY_TARGET, &options).map_err(save_error)?;
+    serde_json::to_writer(&mut record, path).map_err(|err| save_error(io::Error::other(err)))?;
+    record.sync_all().map_err(save_error)?;
+    drop(record);
+    #[cfg(unix)]
+    {
+        backup.dir().open(".").and_then(|dir| dir.sync_all()).map_err(save_error)?;
+        root.dir.open(".").and_then(|dir| dir.sync_all()).map_err(save_error)?;
+    }
+
+    let mut file = verify()?;
+    if snapshot(&file)? != original {
+        return Err(changed());
+    }
+    file.rewind().map_err(save_error)?;
+    let result = write(&mut file).and_then(|()| {
+        let len = file.stream_position()?;
+        file.set_len(len)?;
+        sync(&file)
+    });
+    if let Err(failure) = result {
+        let restore = (|| {
+            file.rewind()?;
+            file.write_all(&original)?;
+            if file.metadata()?.len() != original_len {
+                file.set_len(original_len)?;
+            }
+            sync(&file)
+        })();
+        return Err(match restore {
+            Ok(()) => save_error(failure),
+            Err(err) => {
+                backup.keep_staged = true;
+                let detail = format!(
+                    "{failure}; could not restore the original: {err}; backup: {}",
+                    backup.path.join(STAGED).display()
+                );
+                let _ = writeln!(io::stderr(), "In-place save of {path:?}: {detail}");
+                error(Status::INTERNAL_SERVER_ERROR, &detail)
+            }
+        });
+    }
+    Ok(())
 }
 
 fn can_fallback(err: &io::Error) -> bool {
@@ -221,6 +298,7 @@ fn fingerprint(handle: &Handle) -> u64 {
 }
 
 const STAGED: &str = "write.tmp";
+const RECOVERY_TARGET: &str = "original-path.json";
 
 fn stage_file_handle(dir: &Dir, leaf: &Path) -> io::Result<Handle> {
     let mut options = cap_std::fs::OpenOptions::new();
@@ -244,6 +322,8 @@ struct PrivateStage<'a> {
     path: PathBuf,
     name: PathBuf,
     opened: Option<Directory>,
+    has_recovery_record: bool,
+    keep_staged: bool,
     #[cfg(windows)]
     creation: Option<File>,
 }
@@ -269,6 +349,8 @@ impl<'a> PrivateStage<'a> {
             path,
             name,
             opened: Some(opened),
+            has_recovery_record: false,
+            keep_staged: false,
             #[cfg(windows)]
             creation: None,
         })
@@ -309,6 +391,9 @@ impl<'a> PrivateStage<'a> {
 
 impl Drop for PrivateStage<'_> {
     fn drop(&mut self) {
+        if self.keep_staged {
+            return;
+        }
         #[cfg(windows)]
         drop(self.creation.take());
         let same = self
@@ -318,6 +403,9 @@ impl Drop for PrivateStage<'_> {
             .and_then(Directory::from_dir)
             .is_ok_and(|dir| dir.identity == self.opened.as_ref().unwrap().identity);
         let _ = self.dir().remove_file(STAGED);
+        if self.has_recovery_record {
+            let _ = self.dir().remove_file(RECOVERY_TARGET);
+        }
         drop(self.opened.take());
         if same {
             // Leave a backup from an interrupted publication intact.

@@ -1,5 +1,23 @@
 use super::*;
-use std::io::Write;
+
+fn replace(
+    path: &Path,
+    expected: Option<&str>,
+    current: impl Fn() -> Result<(), Error>,
+    write: impl Fn(&mut File) -> io::Result<()>,
+) -> Result<(), Error> {
+    super::replace(path, path.parent().unwrap(), expected, current, write)
+}
+
+fn replace_with(
+    path: &Path,
+    expected: Option<&str>,
+    current: impl Fn() -> Result<(), Error>,
+    write: impl Fn(&mut File) -> io::Result<()>,
+    publish: impl FnOnce(&PrivateStage<'_>, &Path, Option<&File>) -> Result<Publication, PublishError>,
+) -> Result<(), Error> {
+    super::replace_with(path, path.parent().unwrap(), expected, current, write, publish)
+}
 
 #[test]
 fn an_error_after_a_partial_write_leaves_original_and_version_intact() {
@@ -324,11 +342,12 @@ fn hard_links_keep_their_identity_and_see_the_new_shorter_contents() {
 }
 
 #[test]
-fn failed_in_place_write_does_not_truncate_the_original_tail() {
+fn failed_in_place_write_restores_the_original_through_both_hard_links() {
     let dir = crate::shared::test_dir("atomic-save-in-place");
     let path = dir.join("note.txt");
     let alias = dir.join("alias.txt");
-    fs::write(&path, b"old contents").unwrap();
+    let original = b"old\x00contents\xff";
+    fs::write(&path, original).unwrap();
     fs::hard_link(&path, &alias).unwrap();
     let result = replace(
         &path,
@@ -339,8 +358,165 @@ fn failed_in_place_write_does_not_truncate_the_original_tail() {
             Err(io::Error::other("injected write failure"))
         },
     );
-    assert_eq!(result.unwrap_err().0, Status::BAD_REQUEST);
-    assert_eq!(fs::read(alias).unwrap(), b"new contents");
+    let err = result.unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert_eq!(err.1.0["error"], "injected write failure");
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(&alias).unwrap(), original);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_fallback_write_discards_any_growth() {
+    let dir = crate::shared::test_dir("atomic-save-fallback-growth");
+    let path = dir.join("note.txt");
+    let original = b"old contents";
+    fs::write(&path, original).unwrap();
+    let identity = file_identity(&path, false).unwrap();
+    let falling_back = std::cell::Cell::new(false);
+    let result = replace_with(
+        &path,
+        Some(&version(original)),
+        || Ok(()),
+        |file| {
+            file.write_all(b"new but incomplete and longer than the original")?;
+            if falling_back.get() { Err(io::Error::other("injected fallback write failure")) } else { Ok(()) }
+        },
+        |_, _, _| {
+            falling_back.set(true);
+            Err(PublishError::Unchanged(io::ErrorKind::PermissionDenied.into()))
+        },
+    );
+    let err = result.unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert_eq!(err.1.0["error"], "injected fallback write failure");
+    assert_eq!(file_identity(&path, false).unwrap(), identity);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_in_place_sync_restores_all_bytes_after_truncation() {
+    let dir = crate::shared::test_dir("atomic-save-in-place-sync");
+    let path = dir.join("note.txt");
+    let alias = dir.join("alias.txt");
+    let original = b"old\x00contents\xff";
+    fs::write(&path, original).unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    let result = write_in_place(
+        &path,
+        &dir,
+        Some(&version(original)),
+        || target(&path, true, true)?.ok_or_else(changed),
+        |file| file.write_all(b"new"),
+        |_| {
+            if fs::read(&alias)? == b"new" { Err(io::Error::other("injected sync failure")) } else { Ok(()) }
+        },
+    );
+    let err = result.unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert_eq!(err.1.0["error"], "injected sync failure");
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(&alias).unwrap(), original);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn in_place_save_refuses_an_oversized_original_before_writing() {
+    let dir = crate::shared::test_dir("atomic-save-oversized-in-place");
+    let path = dir.join("note.txt");
+    let alias = dir.join("alias.txt");
+    let original = vec![0xA5; MAX + 1];
+    fs::write(&path, &original).unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+
+    let err = replace(&path, None, || Ok(()), |_| panic!("must refuse before writing")).unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert!(fs::read(&alias).unwrap() == original);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_restoration_keeps_the_synced_backup_in_the_recovery_directory() {
+    let dir = crate::shared::test_dir("atomic-save-retained-backup");
+    let recovery = dir.join("profile");
+    fs::create_dir(&recovery).unwrap();
+    let path = dir.join("note.txt");
+    let original = b"old\x00contents\xff";
+    fs::write(&path, original).unwrap();
+    let sync_count = std::cell::Cell::new(0);
+    let err = write_in_place(
+        &path,
+        &recovery,
+        Some(&version(original)),
+        || target(&path, true, true)?.ok_or_else(changed),
+        |file| file.write_all(b"new"),
+        |_| {
+            let count = sync_count.get();
+            sync_count.set(count + 1);
+            Err(io::Error::other(if count == 0 {
+                "injected save sync failure"
+            } else {
+                "injected rollback sync failure"
+            }))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(sync_count.get(), 2);
+    assert_eq!(err.0, Status::INTERNAL_SERVER_ERROR);
+    let mut entries = fs::read_dir(&recovery).unwrap();
+    let backup_dir = entries.next().unwrap().unwrap().path();
+    assert!(entries.next().is_none());
+    let backup = backup_dir.join(STAGED);
+    assert_eq!(fs::read(&backup).unwrap(), original);
+    let target: PathBuf = serde_json::from_slice(&fs::read(backup_dir.join(RECOVERY_TARGET)).unwrap()).unwrap();
+    assert_eq!(target, path);
+    let detail = err.1.0["error"].as_str().unwrap();
+    assert!(detail.contains("injected save sync failure"));
+    assert!(detail.contains("injected rollback sync failure"));
+    assert!(detail.ends_with(backup.to_str().unwrap()));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_unavailable_backup_refuses_the_in_place_write() {
+    let dir = crate::shared::test_dir("atomic-save-no-backup");
+    let (path, alias) = (dir.join("note.txt"), dir.join("alias.txt"));
+    fs::write(&path, b"old contents").unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    let err =
+        super::replace(&path, &dir.join("unavailable"), None, || Ok(()), |_| panic!("must refuse before writing"))
+            .unwrap_err();
+    assert_eq!(err.0, Status::BAD_REQUEST);
+    assert_eq!(fs::read(&alias).unwrap(), b"old contents");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_external_edit_after_the_backup_is_kept_even_without_a_version_selector() {
+    let dir = crate::shared::test_dir("atomic-save-backup-race");
+    let (path, alias) = (dir.join("note.txt"), dir.join("alias.txt"));
+    fs::write(&path, b"old contents").unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    let first_check = std::cell::Cell::new(true);
+    let err = replace(
+        &path,
+        None,
+        || {
+            if !first_check.replace(false) {
+                fs::write(&alias, b"external edit").unwrap();
+            }
+            Ok(())
+        },
+        |_| panic!("must refuse before writing"),
+    )
+    .unwrap_err();
+    assert_eq!(err.0, Status::CONFLICT);
+    assert_eq!(fs::read(&path).unwrap(), b"external edit");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
     fs::remove_dir_all(dir).unwrap();
 }
 
