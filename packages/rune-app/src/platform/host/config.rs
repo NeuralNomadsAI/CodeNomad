@@ -471,6 +471,21 @@ pub(crate) fn standalone_state_directory(backend_base: &str) -> Option<PathBuf> 
     standalone_state_directory_for(backend_base, &inherited, &profile.home, &profile.key)
 }
 
+#[cfg(not(target_os = "android"))]
+pub(crate) fn profile_state_directory() -> Option<PathBuf> {
+    let profile = crate::platform::data_profiles::active().ok()?;
+    let inherited = std::env::vars_os().collect();
+    let (root, directory, _, _) = desktop_state_directory(
+        &inherited,
+        &profile.home,
+        &profile.key,
+        profile.config_identity(),
+        profile.default_identity(),
+    );
+    ensure_state_parent(&root, &directory).ok()?;
+    Some(directory)
+}
+
 #[cfg(test)]
 pub(crate) fn standalone_state_directory_with_env(
     backend_base: &str,

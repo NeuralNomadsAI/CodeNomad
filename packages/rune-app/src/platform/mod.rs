@@ -11,6 +11,8 @@ pub(crate) mod device_picker;
 pub(crate) mod diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod launch;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) mod window_restore;
 #[cfg(target_os = "windows")]
 pub(crate) use codenomad_windows_notifications as notifications;
 #[cfg(target_arch = "wasm32")]

@@ -342,7 +342,7 @@ struct ScopeInputs<'a> {
 
 /// Resolves the collision-free scope identifier for launch coordination.
 /// `allow_new_window` is `false` for pre-launch handoff (`--new-window` bypasses focusing an
-/// existing window) and `true` for window ownership so surviving `--new-window` windows take over.
+/// existing window) and `true` for window ownership so surviving windows can take over.
 #[cfg(any(not(target_os = "android"), test))]
 fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
     if input.headless || input.disabled || input.direct_scoped {
@@ -351,7 +351,7 @@ fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
     if input
         .args
         .iter()
-        .any(|arg| is_qualification_arg(arg) || (!input.allow_new_window && arg == "--new-window"))
+        .any(|arg| is_qualification_arg(arg) || (!input.allow_new_window && separate_window(arg)))
     {
         return None;
     }
@@ -416,6 +416,70 @@ fn resolve_scope_id(input: ScopeInputs<'_>) -> Option<String> {
         ("backend", &backend_key),
     ]);
     Some(format!("s{digest:032x}"))
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn separate_window(arg: &str) -> bool {
+    arg == "--new-window" || arg == "--restore-window" || arg.starts_with("--restore-window=")
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) const STARTUP_ACTIVATION: [(&str, &str); 2] = [
+    ("XDG_ACTIVATION_TOKEN", "RUNE_RESTORE_XDG_ACTIVATION_TOKEN"),
+    ("DESKTOP_STARTUP_ID", "RUNE_RESTORE_DESKTOP_STARTUP_ID"),
+];
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn spawn_window(
+    arg: &str,
+    activate: bool,
+    tokens: Option<&[Option<std::ffi::OsString>; 2]>,
+) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    let exe = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_file())
+        .unwrap_or(exe);
+    let mut command = Command::new(exe);
+    command
+        .arg(arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let restoring = arg.starts_with(super::storage::windows::RESTORE_ARG);
+    command.env_remove("RUNE_RESTORE_PROFILE");
+    if restoring
+        && let Ok(profile) = super::data_profiles::active()
+        && let Some(key) = profile.automation_key()
+    {
+        command.env("RUNE_RESTORE_PROFILE", key);
+    }
+    for (index, (key, handoff)) in STARTUP_ACTIVATION.into_iter().enumerate() {
+        command.env_remove(handoff);
+        if restoring {
+            command.env_remove(key);
+            if let Some(value) = tokens.and_then(|tokens| tokens[index].as_ref()) {
+                command.env(key, value);
+            }
+        }
+    }
+    let child = codenomad_host_process::spawn_detached(&mut command)?;
+    #[cfg(windows)]
+    if activate {
+        codenomad_host_process::allow_child_foreground(&child);
+    }
+    #[cfg(not(windows))]
+    let _ = activate;
+    #[cfg(unix)]
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
+    #[cfg(not(unix))]
+    drop(child);
+    Ok(())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -504,7 +568,7 @@ pub(crate) fn enter() -> bool {
                 SecondLaunch::Proceed => true,
             };
         }
-        if std::env::args().skip(1).any(|arg| arg == "--new-window")
+        if std::env::args().skip(1).any(|arg| separate_window(&arg))
             && let Some(scope_id) = current_scope_id(true)
             && let SecondLaunch::Attach(target) =
                 codenomad_host_process::LaunchCoordinator::try_enter(&scope_id, false)

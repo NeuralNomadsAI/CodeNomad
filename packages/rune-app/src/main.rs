@@ -531,6 +531,10 @@ fn main() {
         return;
     }
     #[cfg(not(target_os = "android"))]
+    if !platform::window_restore::enter() {
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
     if !rune_theme_codenomad::shell::is_headless() {
         platform::data_profiles::presence::start();
     }
@@ -544,6 +548,8 @@ fn main() {
 #[cfg(not(target_arch = "wasm32"))]
 fn on_fast_exit() {
     platform::window_placement::save();
+    #[cfg(not(target_os = "android"))]
+    platform::window_restore::finish();
     platform::data_profiles::finish_relaunch();
     platform::finish();
     platform::updater::finish_pending_install();
@@ -591,8 +597,18 @@ fn run_app() {
             preview::close_all(s);
             settings::close(s);
             workspace::finish(s, tx);
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            {
+                workspace::release_window_store(s);
+                platform::window_restore::close(
+                    rune_theme_codenomad::shell::application_quitting()
+                        || platform::updater::has_pending_install(),
+                );
+            }
         },
     );
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    platform::window_restore::finish();
     #[cfg(not(target_arch = "wasm32"))]
     platform::data_profiles::finish_relaunch();
     platform::finish();

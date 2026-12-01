@@ -187,7 +187,14 @@ fn resolve_active() -> Result<ActiveProfile, &'static str> {
     #[cfg(not(target_os = "android"))]
     let restart_key = super::automation::has_valid_relaunch_handoff()
         .then(|| super::setting(AUTOMATION_PROFILE))
-        .flatten();
+        .flatten()
+        .or_else(|| {
+            use super::storage::windows::Start;
+            let args = std::env::args().skip(1).collect::<Vec<_>>();
+            matches!(Start::from_args(&args), Some(Start::Restore { .. }))
+                .then(|| super::setting("RUNE_RESTORE_PROFILE"))
+                .flatten()
+        });
     #[cfg(target_os = "android")]
     let restart_key: Option<String> = None;
     let (key, pinned) = if let Some(key) = restart_key {
@@ -814,6 +821,13 @@ struct Relaunch {
 }
 
 static RELAUNCH: Mutex<Option<Relaunch>> = Mutex::new(None);
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn cancel_relaunch() {
+    if let Ok(mut pending) = RELAUNCH.lock() {
+        pending.take();
+    }
+}
 
 pub(crate) fn relaunch(expected: &str) -> bool {
     let Ok(profile) = active() else {

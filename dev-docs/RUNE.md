@@ -107,6 +107,8 @@ When a whole module reaches parity, its Solid and Tauri version is deleted on `f
 
 On Wayland, a second launch forwards its compositor activation token through the profile's authenticated launch channel. Without a usable token or an owner that can receive it, the launch opens a window through the usual attachment path.
 
+Rune keeps a profile-scoped `windows-v1.json` registry of windows and the last one focused. Each secondary window owns its workspace snapshot, drafts, placement and zoom. At a cold start, Rune opens the saved main window first (or the first saved window), then opens the others by saved ID; the last focused window requests activation. Closing one of several windows removes it from the registry. Application quit coordinates the exit of the profile's windows and retains the open set. Clearing startup state or disabling restoration retires saved secondary snapshots; later edits can be saved while restoration is enabled.
+
 ### Advanced parity gaps
 
 Solid lists the switches in `packages/ui/src/components/settings/advanced-settings-section.tsx:13–29` and the folded environment editor at `:31–50`. Rune displays each pending switch disabled with a keyboard-accessible explanation.

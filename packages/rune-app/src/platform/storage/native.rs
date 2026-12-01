@@ -1,5 +1,9 @@
 mod draft_blobs;
 mod file_drafts;
+#[cfg(not(target_os = "android"))]
+mod profile_policy;
+#[cfg(not(target_os = "android"))]
+pub(crate) mod windows;
 
 use super::*;
 use crate::missions::task_seen::{PendingSeen, SeenWrite};
@@ -14,6 +18,13 @@ use std::{
 pub struct Files {
     directory: PathBuf,
     lock: File,
+    #[cfg(not(target_os = "android"))]
+    restore_profile: Option<PathBuf>,
+    #[cfg(not(target_os = "android"))]
+    primary_window: bool,
+    #[cfg(not(target_os = "android"))]
+    profile_generation: std::sync::Mutex<String>,
+    keep_window: Option<PathBuf>,
 }
 
 impl Drop for Files {
@@ -52,26 +63,52 @@ fn plain(path: &Path, directory: bool) -> Result<()> {
 impl Files {
     // The host supplies its owned profile directory after successful bootstrap.
     pub fn open(directory: PathBuf) -> Result<Self> {
+        Self::open_with_lock(directory, "state.lock", false)
+    }
+
+    fn open_with_lock(directory: PathBuf, name: &str, wait: bool) -> Result<Self> {
+        Self::prepare_directory(&directory)?;
+        let lock = Self::lock_file(&directory.join(name))?;
+        if wait {
+            lock.lock()?;
+        } else {
+            lock.try_lock()?;
+        }
+        Ok(Self {
+            directory,
+            lock,
+            #[cfg(not(target_os = "android"))]
+            restore_profile: None,
+            #[cfg(not(target_os = "android"))]
+            primary_window: false,
+            #[cfg(not(target_os = "android"))]
+            profile_generation: Default::default(),
+            keep_window: None,
+        })
+    }
+
+    fn prepare_directory(directory: &Path) -> Result<()> {
         if !directory.is_absolute() {
             return Err("absolute state directory required".into());
         }
         plain(directory.parent().ok_or("missing state parent")?, true)?;
-        match fs::create_dir(&directory) {
+        match fs::create_dir(directory) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }
-        plain(&directory, true)?;
-        let path = directory.join("state.lock");
-        plain(&path, false)?;
+        plain(directory, true)
+    }
+
+    fn lock_file(path: &Path) -> Result<File> {
+        plain(path, false)?;
         #[allow(clippy::suspicious_open_options)]
-        let lock = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .open(path)?;
-        lock.try_lock()?;
-        Ok(Self { directory, lock })
+        Ok(file)
     }
     #[cfg(all(test, unix))]
     pub(super) fn clone_lock_for_test(&self) -> File {
@@ -81,7 +118,11 @@ impl Files {
         self.load_file("state.json", MAX_BYTES)
     }
     fn load_file(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-        let path = self.directory.join(name);
+        Self::read_file(&self.directory, name, limit)
+    }
+
+    fn read_file(directory: &Path, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        let path = directory.join(name);
         plain(&path, false)?;
         let file = match File::open(path) {
             Ok(file) => file,
@@ -111,7 +152,15 @@ impl Files {
         }
     }
     pub(super) fn restore_enabled(&self) -> Result<bool> {
-        let Some(bytes) = self.load_file("restore-enabled.json", 128)? else {
+        #[cfg(not(target_os = "android"))]
+        if let Some(profile) = &self.restore_profile {
+            let policy = windows::policy(profile)?;
+            return Ok(policy.enabled && self.accepts_policy(&policy));
+        }
+        Self::read_restore_enabled(&self.directory)
+    }
+    fn read_restore_enabled(directory: &Path) -> Result<bool> {
+        let Some(bytes) = Self::read_file(directory, "restore-enabled.json", 128)? else {
             return Ok(true);
         };
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
@@ -199,6 +248,25 @@ impl Files {
             file.write_all(bytes)?;
             file.sync_all()?;
             drop(file);
+            #[cfg(not(target_os = "android"))]
+            if let Some(profile) = &self.restore_profile
+                && matches!(
+                    name,
+                    "state.json" | "outlines-v1.json" | "workspace-file-drafts.json"
+                )
+            {
+                let generation = self
+                    .profile_generation
+                    .lock()
+                    .map_err(|_| "window startup policy unavailable")?;
+                return windows::publish_window(
+                    profile,
+                    &self.directory,
+                    self.primary_window,
+                    &generation,
+                    || publish(&temporary, &destination),
+                );
+            }
             publish(&temporary, &destination)
         })();
         match published {
@@ -215,6 +283,27 @@ impl Files {
                 Err(err)
             }
         }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn accepts_policy(&self, policy: &windows::RestorePolicy) -> bool {
+        self.profile_generation
+            .lock()
+            .is_ok_and(|generation| *generation == policy.generation)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn accept_policy(&self, policy: windows::RestorePolicy) -> Result<()> {
+        if self.load_file("window-policy.json", 128)?.as_deref()
+            != Some(policy.generation.as_bytes())
+        {
+            self.save_file("window-policy.json", 128, policy.generation.as_bytes())?;
+        }
+        *self
+            .profile_generation
+            .lock()
+            .map_err(|_| "window startup policy unavailable")? = policy.generation;
+        Ok(())
     }
 }
 
@@ -278,6 +367,8 @@ impl WriteGate {
 #[derive(Clone)]
 pub struct Store {
     files: std::sync::Arc<Files>,
+    profile_control: std::sync::Arc<std::sync::Mutex<ProfileControl>>,
+    manages_profile: bool,
     state_lock: std::sync::Arc<std::sync::Mutex<()>>,
     file_drafts_lock: std::sync::Arc<std::sync::Mutex<()>>,
     preferences_frame_lock: std::sync::Arc<std::sync::Mutex<()>>,
@@ -288,6 +379,14 @@ pub struct Store {
         std::sync::Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<PendingSeen>>>>,
     pub(super) gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 }
+
+#[derive(Default)]
+struct ProfileControl {
+    files: Option<std::sync::Arc<Files>>,
+    #[cfg(not(target_os = "android"))]
+    next_attempt: Option<std::time::Instant>,
+}
+
 impl Store {
     pub(crate) fn mission_task_seen(&self) -> crate::missions::task_seen::SeenProjects {
         use crate::missions::task_seen::{STORE_BYTES, decode_projects};
@@ -384,23 +483,135 @@ impl Store {
     }
 
     pub async fn open(directory: PathBuf) -> Result<Self> {
-        let (files, restore) = tokio::task::spawn_blocking(move || {
-            let files = Files::open(directory)?;
-            // Only an absent marker defaults to enabled; unreadable/malformed files stay Unknown
-            // so writes stay blocked without being mistaken for an explicit Disable.
-            let restore = match files.restore_enabled() {
-                Ok(true) => RestoreMode::Enabled,
-                Ok(false) => RestoreMode::Disabled,
-                Err(_) => RestoreMode::Unknown,
-            };
-            if restore == RestoreMode::Disabled {
-                let _ = files.clear_blobs();
+        Self::open_inner(directory, None, false, true).await
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) async fn open_window(
+        directory: PathBuf,
+        profile: PathBuf,
+        leads_profile: bool,
+        primary: bool,
+    ) -> Result<Self> {
+        Self::open_inner(directory, Some(profile), leads_profile, primary).await
+    }
+
+    pub(crate) fn manages_startup_state(&self) -> bool {
+        if self.manages_profile {
+            return true;
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(profile) = &self.files.restore_profile
+            && let Ok(mut control) = self.profile_control.lock()
+        {
+            if control.files.is_some() {
+                return true;
             }
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((files, restore))
-        })
-        .await??;
+            let now = std::time::Instant::now();
+            if control.next_attempt.is_none_or(|next| now >= next) {
+                control.next_attempt = Some(now + std::time::Duration::from_millis(500));
+                if matches!(windows::main_is_open(profile), Ok(false)) {
+                    control.files = Files::open(profile.clone()).ok().map(std::sync::Arc::new);
+                }
+            }
+            return control.files.is_some();
+        }
+        false
+    }
+
+    fn profile_controls(&self) -> Option<std::sync::Arc<Files>> {
+        self.profile_control.lock().ok()?.files.clone()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn refresh_profile_control(&self) {
+        if self.files.restore_profile.is_some()
+            && let Ok(mut control) = self.profile_control.lock()
+        {
+            control.next_attempt = None;
+        }
+    }
+
+    async fn open_inner(
+        directory: PathBuf,
+        restore_profile: Option<PathBuf>,
+        leads_profile: bool,
+        primary: bool,
+    ) -> Result<Self> {
+        let (files, restore, profile_control, manages_profile) =
+            tokio::task::spawn_blocking(move || {
+                if !primary && restore_profile.is_some() {
+                    Files::prepare_directory(
+                        directory.parent().ok_or("missing window state directory")?,
+                    )?;
+                }
+                let mut files = Files::open(directory)?;
+                let separate_profile = restore_profile
+                    .as_ref()
+                    .filter(|profile| *profile != &files.directory);
+                #[cfg(target_os = "android")]
+                let profile_control = {
+                    let _ = leads_profile;
+                    None
+                };
+                #[cfg(not(target_os = "android"))]
+                let profile_control = separate_profile
+                    .filter(|_| primary || leads_profile)
+                    .and_then(|profile| Files::open(profile.clone()).ok());
+                let manages_profile = separate_profile.is_none() || profile_control.is_some();
+                files.keep_window = restore_profile.as_ref().map(|profile| {
+                    if primary {
+                        profile.clone()
+                    } else {
+                        files.directory.clone()
+                    }
+                });
+                #[cfg(not(target_os = "android"))]
+                {
+                    files.primary_window = primary;
+                    files.restore_profile = restore_profile;
+                }
+                #[cfg(not(target_os = "android"))]
+                if let Some(profile) = &files.restore_profile
+                    && let Ok((policy, registered)) =
+                        windows::window_policy(profile, &files.directory, primary)
+                {
+                    let saved = files.load_file("window-policy.json", 128)?;
+                    let current = saved.as_deref() == Some(policy.generation.as_bytes());
+                    let compatible_main = primary && saved.is_none() && !policy.cleared;
+                    if (!registered || !current) && !compatible_main {
+                        files.remove_file("state.json")?;
+                        files.clear_blobs()?;
+                        files.remove_file("outlines-v1.json")?;
+                        files.remove_file("workspace-file-drafts.json")?;
+                    }
+                    files.accept_policy(policy)?;
+                }
+                // Only an absent marker defaults to enabled; unreadable/malformed files stay Unknown
+                // so writes stay blocked without being mistaken for an explicit Disable.
+                let restore = match profile_control.as_ref().unwrap_or(&files).restore_enabled() {
+                    Ok(true) => RestoreMode::Enabled,
+                    Ok(false) => RestoreMode::Disabled,
+                    Err(_) => RestoreMode::Unknown,
+                };
+                if restore == RestoreMode::Disabled {
+                    let _ = files.clear_blobs();
+                }
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+                    files,
+                    restore,
+                    profile_control,
+                    manages_profile,
+                ))
+            })
+            .await??;
         Ok(Self {
             files: std::sync::Arc::new(files),
+            profile_control: std::sync::Arc::new(std::sync::Mutex::new(ProfileControl {
+                files: profile_control.map(std::sync::Arc::new),
+                ..Default::default()
+            })),
+            manages_profile,
             state_lock: Default::default(),
             file_drafts_lock: Default::default(),
             preferences_frame_lock: Default::default(),
@@ -430,7 +641,9 @@ impl Store {
         .await?
     }
     pub async fn restore_enabled(&self) -> Result<bool> {
-        let files = self.files.clone();
+        let files = self
+            .profile_controls()
+            .unwrap_or_else(|| self.files.clone());
         let state_lock = self.state_lock.clone();
         let gate = self.gate.clone();
         tokio::task::spawn_blocking(move || {
@@ -461,10 +674,12 @@ impl Store {
     }
     fn remove_startup_files(
         files: &Files,
+        profile_control: Option<&Files>,
         state_lock: &std::sync::Mutex<()>,
         file_drafts_lock: &std::sync::Mutex<()>,
         staged: &std::sync::Mutex<Option<Vec<u8>>>,
         queue: &std::sync::Mutex<FileDraftQueue>,
+        clear_registry: bool,
     ) -> ClearOutcome {
         let (state_ok, outlines_ok) = match state_lock.lock() {
             Ok(_guard) => {
@@ -473,7 +688,32 @@ impl Store {
                 }
                 let state_ok =
                     files.remove_file("state.json").is_ok() && files.clear_blobs().is_ok();
+                let state_ok = profile_control.is_none_or(|profile| {
+                    profile.remove_file("state.json").is_ok() && profile.clear_blobs().is_ok()
+                }) && state_ok;
+                #[cfg(not(target_os = "android"))]
+                let state_ok = if clear_registry {
+                    windows::clear(
+                        &profile_control.unwrap_or(files).directory,
+                        files.keep_window.as_deref(),
+                    )
+                    .and_then(|()| {
+                        if let Some(profile) = &files.restore_profile {
+                            let policy = windows::policy(profile)?;
+                            files.accept_policy(policy)?;
+                        }
+                        Ok(())
+                    })
+                    .is_ok()
+                } else {
+                    true
+                } && state_ok;
+                #[cfg(target_os = "android")]
+                let _ = clear_registry;
                 let outlines_ok = files.remove_file("outlines-v1.json").is_ok();
+                let outlines_ok = profile_control
+                    .is_none_or(|profile| profile.remove_file("outlines-v1.json").is_ok())
+                    && outlines_ok;
                 (state_ok, outlines_ok)
             }
             Err(_) => (false, false),
@@ -484,7 +724,12 @@ impl Store {
             state.cancel_all();
         }
         let drafts_ok = match file_drafts_lock.lock() {
-            Ok(_drafts) => files.remove_file("workspace-file-drafts.json").is_ok(),
+            Ok(_drafts) => {
+                files.remove_file("workspace-file-drafts.json").is_ok()
+                    && profile_control.is_none_or(|profile| {
+                        profile.remove_file("workspace-file-drafts.json").is_ok()
+                    })
+            }
             Err(_) => false,
         };
         ClearOutcome {
@@ -494,6 +739,9 @@ impl Store {
         }
     }
     pub async fn set_restore_enabled(&self, enabled: bool) -> Result<bool> {
+        if !self.manages_startup_state() {
+            return Err("window does not own the startup preference".into());
+        }
         self.set_restore_enabled_with_sync(enabled, sync_directory)
             .await
     }
@@ -503,12 +751,14 @@ impl Store {
         sync_dir: impl FnOnce(&Path) -> std::io::Result<()> + Send + 'static,
     ) -> Result<bool> {
         let files = self.files.clone();
+        let profile_control = self.profile_controls();
         let state_lock = self.state_lock.clone();
         let file_drafts_lock = self.file_drafts_lock.clone();
         let staged = self.staged.clone();
         let queue = self.file_drafts_queue.clone();
         let gate = self.gate.clone();
         tokio::task::spawn_blocking(move || {
+            let settings = profile_control.as_deref().unwrap_or(&files);
             let previous = if let Ok(mut gate) = gate.lock() {
                 gate.frozen = true;
                 gate.generation = gate.generation.wrapping_add(1);
@@ -530,10 +780,12 @@ impl Store {
                 if previous == RestoreMode::Disabled {
                     let cleaned = Self::remove_startup_files(
                         &files,
+                        profile_control.as_deref(),
                         &state_lock,
                         &file_drafts_lock,
                         &staged,
                         &queue,
+                        true,
                     );
                     if !cleaned.all_ok() {
                         if let Ok(mut gate) = gate.lock() {
@@ -544,8 +796,8 @@ impl Store {
                 }
                 let saved = match state_lock.lock() {
                     Ok(_guard) => {
-                        let stage = files.save_restore_enabled_with_sync(true, sync_dir);
-                        let actual = match files.restore_enabled() {
+                        let stage = settings.save_restore_enabled_with_sync(true, sync_dir);
+                        let actual = match settings.restore_enabled() {
                             Ok(true) => RestoreMode::Enabled,
                             Ok(false) => RestoreMode::Disabled,
                             Err(_) => RestoreMode::Unknown,
@@ -569,8 +821,8 @@ impl Store {
             }
             let saved = match state_lock.lock() {
                 Ok(_guard) => {
-                    let stage = files.save_restore_enabled_with_sync(false, sync_dir);
-                    let actual = match files.restore_enabled() {
+                    let stage = settings.save_restore_enabled_with_sync(false, sync_dir);
+                    let actual = match settings.restore_enabled() {
                         Ok(true) => RestoreMode::Enabled,
                         Ok(false) => RestoreMode::Disabled,
                         Err(_) => RestoreMode::Unknown,
@@ -589,8 +841,15 @@ impl Store {
                 }
                 return Err(err);
             }
-            let cleaned =
-                Self::remove_startup_files(&files, &state_lock, &file_drafts_lock, &staged, &queue);
+            let cleaned = Self::remove_startup_files(
+                &files,
+                profile_control.as_deref(),
+                &state_lock,
+                &file_drafts_lock,
+                &staged,
+                &queue,
+                true,
+            );
             if let Ok(mut gate) = gate.lock() {
                 gate.frozen = false;
             }
@@ -599,7 +858,11 @@ impl Store {
         .await?
     }
     pub async fn clear_startup_state(&self) -> Result<ClearOutcome> {
+        if !self.manages_startup_state() {
+            return Err("window does not own the startup preference".into());
+        }
         let files = self.files.clone();
+        let profile_control = self.profile_controls();
         let state_lock = self.state_lock.clone();
         let file_drafts_lock = self.file_drafts_lock.clone();
         let staged = self.staged.clone();
@@ -613,8 +876,15 @@ impl Store {
             if let Ok(mut state) = queue.lock() {
                 state.cancel_all();
             }
-            let outcome =
-                Self::remove_startup_files(&files, &state_lock, &file_drafts_lock, &staged, &queue);
+            let outcome = Self::remove_startup_files(
+                &files,
+                profile_control.as_deref(),
+                &state_lock,
+                &file_drafts_lock,
+                &staged,
+                &queue,
+                true,
+            );
             if let Ok(mut gate) = gate.lock() {
                 gate.frozen = false;
             }

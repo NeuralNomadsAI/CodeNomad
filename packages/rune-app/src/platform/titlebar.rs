@@ -114,6 +114,35 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
     };
     #[cfg(not(target_arch = "wasm32"))]
     let app = crate::platform::automation::attach(app).on_open_url(crate::launcher::open_url);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let app = if super::window_restore::open_inactive() {
+        app.open_inactive()
+    } else {
+        app
+    };
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    let app = if super::window_restore::profile_directory().is_some() {
+        app.on_placement(|_, placement, _| {
+            super::window_placement::observe(shell::captured_window_placement(placement));
+            false
+        })
+    } else {
+        app
+    };
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        let handle = app.handle();
+        let updates = handle.clone();
+        super::window_restore::watch(
+            move || handle.quit(),
+            move |policy| {
+                updates.update(move |s, _| {
+                    super::window_placement::profile_policy_changed(&policy.generation);
+                    crate::workspace::profile_policy_changed(s, policy);
+                });
+            },
+        );
+    }
     #[cfg(target_os = "windows")]
     let app = {
         let delivery = crate::shell::notifications::native_delivery();
@@ -126,6 +155,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         .on_ready(move |window| {
             crate::platform::automation::on_ready();
             crate::platform::window_placement::attach(window.clone());
+            super::window_restore::ready(window);
             let window = window.clone();
             handle.update(move |s, _| {
                 s.notifications.window = Some(window.clone());
@@ -140,7 +170,10 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
         app.on_ready(move |window| {
             crate::platform::automation::on_ready();
             #[cfg(not(target_os = "android"))]
-            crate::platform::window_placement::attach(window.clone());
+            {
+                crate::platform::window_placement::attach(window.clone());
+                super::window_restore::ready(window);
+            }
             let window = window.clone();
             handle.update(move |s, _| {
                 #[cfg(not(target_os = "android"))]
@@ -282,28 +315,8 @@ fn new_window(_: &mut State, _: &mut Tx) {
     ) {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    #[cfg(target_os = "linux")]
-    let exe = std::env::var_os("APPIMAGE")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
-        .unwrap_or(exe);
-    let mut command = std::process::Command::new(exe);
-    command.arg("--new-window");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    #[cfg(windows)]
-    let _ = command.spawn();
-    #[cfg(not(windows))]
-    if let Ok(mut child) = command.spawn() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+    if let Err(error) = crate::platform::launch::spawn_window("--new-window", true, None) {
+        eprintln!("[startup] could not open a window: {error}");
     }
 }
 
