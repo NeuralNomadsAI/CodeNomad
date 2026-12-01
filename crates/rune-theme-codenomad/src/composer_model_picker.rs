@@ -105,7 +105,7 @@ fn searchable_picker_popover<S: 'static>(
     let elevated = k.elevate(surface, &k.elevation.md);
     layer.push(
         popover::anchored(&k, elevated, anchor, Placement::TopStart, 4.0)
-            .transition(rune::Transition::identity()),
+            .transition(rune::Transition::none()),
     );
 }
 
@@ -334,7 +334,7 @@ pub fn thinking_picker_popover<S: 'static>(
     let elevated = k.elevate(surface, &k.elevation.md);
     layer.push(
         popover::anchored(&k, elevated, anchor, Placement::TopStart, 4.0)
-            .transition(rune::Transition::identity()),
+            .transition(rune::Transition::none()),
     );
 }
 

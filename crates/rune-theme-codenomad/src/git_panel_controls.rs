@@ -762,7 +762,7 @@ pub fn session_worktree_bar<S: 'static>(
             rune_kit::Placement::TopStart,
             0.0,
         )
-        .transition(rune::Transition::identity());
+        .transition(rune::Transition::none());
         overlays.push(anchored);
     }
 
