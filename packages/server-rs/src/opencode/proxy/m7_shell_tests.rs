@@ -42,6 +42,9 @@ struct FakeNative {
     foreign: PathBuf,
     calls: Mutex<Vec<RecordedCall>>,
     fail_environment: Mutex<bool>,
+    worktree_status: Mutex<Status>,
+    worktree_refreshes: std::sync::atomic::AtomicUsize,
+    linked_registered: std::sync::atomic::AtomicBool,
     upstream_error: Mutex<Option<(Status, Value)>>,
     stall_route: Mutex<Option<(String, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
@@ -59,17 +62,35 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
     let content_type = request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let body = axum::body::to_bytes(request.into_body(), 256 * 1024).await.unwrap().to_vec();
     let ok = |v: Value| Json(v).into_response();
+    let stall = f.stall_route.lock().unwrap().clone();
+    if let Some((target_path, entered, release)) = stall
+        && target_path == path
+    {
+        entered.notify_one();
+        release.notified().await;
+    }
 
     match (method.clone(), path.as_str()) {
         (Method::GET, "/api/location") => ok(json!({
             "directory": f.root,
             "project": {"id": "project_m7_shell", "directory": f.root, "canonical": f.root}
         })),
-        (Method::GET, "/api/worktree") => ok(json!([
-            {"directory": f.root},
-            {"directory": f.linked}
-        ])),
-        (Method::POST, "/api/worktree/refresh") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/worktree") => {
+            let status = *f.worktree_status.lock().unwrap();
+            if status == Status::OK {
+                let mut entries = vec![json!({"directory": f.root})];
+                if f.linked_registered.load(std::sync::atomic::Ordering::Relaxed) {
+                    entries.push(json!({"directory": f.linked}));
+                }
+                ok(json!(entries))
+            } else {
+                status.into_response()
+            }
+        }
+        (Method::POST, "/api/worktree/refresh") => {
+            f.worktree_refreshes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Status::NO_CONTENT.into_response()
+        }
         (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
             let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let owned = parsed["input"]["sessionID"].as_str() == Some("ses_shell_carrier_rpc");
@@ -127,13 +148,6 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                     && (p.ends_with("/connect") || p.ends_with("/disconnect")))
                 || matches!(p, "/api/plugin/check" | "/api/plugin/update") =>
         {
-            let stall = f.stall_route.lock().unwrap().clone();
-            if let Some((target_path, entered, release)) = stall
-                && target_path == p
-            {
-                entered.notify_one();
-                release.notified().await;
-            }
             f.calls.lock().unwrap().push(RecordedCall {
                 method: method.to_string(),
                 path: path.clone(),
@@ -231,6 +245,9 @@ impl Harness {
             foreign: foreign.clone(),
             calls: Mutex::new(Vec::new()),
             fail_environment: Mutex::new(false),
+            worktree_status: Mutex::new(Status::OK),
+            worktree_refreshes: std::sync::atomic::AtomicUsize::new(0),
+            linked_registered: std::sync::atomic::AtomicBool::new(true),
             upstream_error: Mutex::new(None),
             stall_route: Mutex::new(None),
         });
@@ -648,6 +665,80 @@ async fn m7_mcp_toggles_and_plugin_actions_enforce_ownership_validation_and_fenc
     drop(_block);
 
     assert!(h.calls().is_empty(), "none of the refused M7 requests may reach native upstream");
+}
+
+#[tokio::test]
+async fn linked_prompt_uses_registrations_and_reports_inventory_outage_before_dispatch() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("prompt-registered-inventory").await;
+    let query = format!("directory={}", enc(&h.linked));
+    let relay = || {
+        proxy::relay(
+            State(h.app.clone()),
+            h.post_req(
+                "/api/session/ses_shell_linked/prompt",
+                Some(&query),
+                Some("application/json"),
+                Some(br#"{"text":"hello"}"#.to_vec()),
+                Some(&h.linked),
+            ),
+        )
+    };
+    let response = relay().await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    drop(response);
+    assert_eq!(h.calls().len(), 2, "environment PUT followed by prompt POST");
+    h.clear_calls();
+
+    crate::worktrees::linked::invalidate(&h.app);
+    *h.native.worktree_status.lock().unwrap() = Status::SERVICE_UNAVAILABLE;
+    let response = relay().await.unwrap();
+    assert_eq!(response.status(), Status::BAD_GATEWAY);
+    assert_eq!(response.headers().get("x-codenomad-before-dispatch").unwrap(), "1");
+    let body: Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"], "opencode_unavailable_before_send");
+    assert!(h.calls().is_empty(), "inventory failure must precede environment or prompt dispatch");
+    assert_eq!(h.native.worktree_refreshes.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn prompt_targets_lose_authority_if_its_referenced_worktree_is_unregistered_while_sending() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let _git = crate::git::test_git_serial().await;
+    for selector in [false, true] {
+        let h = Harness::new("prompt-worktree-revocation").await;
+        let file = h.linked.join("attachment.txt");
+        std::fs::write(&file, "fixture").unwrap();
+        let mut input = json!({"text":"test"});
+        if !selector {
+            input["files"] = json!([{"uri": reqwest::Url::from_file_path(file).unwrap().as_str()}]);
+        }
+        let query = selector.then(|| format!("directory={}", enc(&h.linked)));
+        let request = h.post_req(
+            "/api/session/ses_shell_owned/prompt",
+            query.as_deref(),
+            Some("application/json"),
+            Some(serde_json::to_vec(&input).unwrap()),
+            None,
+        );
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        *h.native.stall_route.lock().unwrap() =
+            Some(("/api/session/ses_shell_owned/environment".into(), entered.clone(), release.clone()));
+        let app = h.app.clone();
+        let pending = tokio::spawn(async move { proxy::relay(State(app), request).await });
+        tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
+        h.native.linked_registered.store(false, Relaxed);
+        let workspace = h.app.workspace(&h.ws_id.to_string()).unwrap();
+        crate::worktrees::linked::http_read(&h.app, &workspace, crate::worktrees::linked::ReadMode::Fresh)
+            .await
+            .unwrap();
+        release.notify_one();
+        let response = pending.await.unwrap().unwrap();
+        assert_eq!(response.status(), Status::BAD_GATEWAY, "selector={selector}");
+        assert_eq!(response.headers().get("x-codenomad-before-dispatch").unwrap(), "1");
+        assert_eq!(h.calls().len(), 1, "only environment synchronization was dispatched");
+    }
 }
 
 #[tokio::test]

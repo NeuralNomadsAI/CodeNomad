@@ -40,6 +40,23 @@ pub(crate) struct DirectoryProof {
     root: Option<(PathBuf, String)>,
     external: bool,
     media: bool,
+    pub(crate) authority: Option<DirectoryAuthority>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryAuthority {
+    workspace: uuid::Uuid,
+    revision: (u64, u64),
+}
+
+impl DirectoryAuthority {
+    pub(crate) fn capture(app: &App, workspace: &Workspace) -> Self {
+        Self { workspace: workspace.id, revision: super::inventory::authority_revision(app, workspace.id) }
+    }
+
+    pub(crate) fn current(self, app: &App) -> bool {
+        self.revision == super::inventory::authority_revision(app, self.workspace)
+    }
 }
 
 impl DirectoryProof {
@@ -56,7 +73,11 @@ impl DirectoryProof {
     }
 
     pub(crate) fn root_direct() -> Self {
-        Self { tree: None, source: None, root: None, external: false, media: false }
+        Self { tree: None, source: None, root: None, external: false, media: false, authority: None }
+    }
+
+    pub(crate) fn current(&self, app: &App) -> bool {
+        self.authority.is_none_or(|authority| authority.current(app))
     }
 
     pub(crate) fn history_live(&self, workspace: &Path, physical: &Path) -> bool {
@@ -153,7 +174,7 @@ pub(crate) async fn receipt_location(
     let external = !within(&w.path, &path);
     let mut revision = None;
     let proof = if path == w.path {
-        DirectoryProof { tree: None, source: None, root: None, external, media: false }
+        DirectoryProof { external, ..DirectoryProof::root_direct() }
     } else {
         let stamp = app.linked_events.lock().unwrap().stamp();
         match super::inventory::receipt_catalogue(app, w, endpoint).await {
@@ -162,7 +183,7 @@ pub(crate) async fn receipt_location(
                 registered_proof(&inventory, &path, external)?
             }
             None if !external && matches!(super::root_only(w).await, Ok(Some(true))) => {
-                DirectoryProof { tree: None, source: None, root: None, external, media: false }
+                DirectoryProof { external, ..DirectoryProof::root_direct() }
             }
             None => return None,
         }
@@ -183,7 +204,7 @@ pub(super) fn registered_proof(
         .filter(|tree| tree.contains_receipt_location(path))
         .max_by_key(|tree| tree.path.as_os_str().len())?;
     let source = (tree.registered() != root.registered()).then(|| root.clone());
-    Some(DirectoryProof { tree: Some(tree.clone()), source, root: None, external, media: false })
+    Some(DirectoryProof { tree: Some(tree.clone()), source, external, ..DirectoryProof::root_direct() })
 }
 
 pub(crate) fn existing_directory(path: &Path) -> Option<&Path> {
@@ -211,7 +232,7 @@ pub(crate) async fn capture_event_directory(
     }
     let external = !physical.starts_with(&workspace.path);
     if physical == workspace.path || !external && matches!(super::root_only(workspace).await, Ok(Some(true))) {
-        return Some(DirectoryProof { tree: None, source: None, root: None, external, media: false });
+        return Some(DirectoryProof { external, ..DirectoryProof::root_direct() });
     }
     if external && !shares_common_directory(&workspace.path, physical).await.ok()? {
         return None;
@@ -234,7 +255,7 @@ pub(crate) async fn capture_event_directory(
 /// Capture the checkout that authorizes an existing folder, for a final
 /// synchronous check alongside the folder's own identity.
 pub(crate) async fn capture_directory(app: &App, workspace: &Workspace, physical: &Path) -> Option<DirectoryProof> {
-    capture_directory_with_refresh(app, workspace, physical, false).await
+    capture_directory_in(app, workspace, physical, false, false).await.ok().flatten()
 }
 
 pub(crate) async fn capture_directory_with_refresh(
@@ -242,58 +263,73 @@ pub(crate) async fn capture_directory_with_refresh(
     workspace: &Workspace,
     physical: &Path,
     refresh_on_miss: bool,
-) -> Option<DirectoryProof> {
+) -> Result<Option<DirectoryProof>, crate::Error> {
+    for _ in 0..4 {
+        let authority = DirectoryAuthority::capture(app, workspace);
+        let result = capture_directory_in(app, workspace, physical, true, refresh_on_miss).await;
+        if authority.current(app) {
+            return result.map(|proof| {
+                proof.map(|mut proof| {
+                    if proof.tree.is_some() {
+                        proof.authority = Some(authority);
+                    }
+                    proof
+                })
+            });
+        }
+    }
+    Err(super::linked::native_error())
+}
+
+async fn capture_directory_in(
+    app: &App,
+    workspace: &Workspace,
+    physical: &Path,
+    registered_first: bool,
+    refresh_on_miss: bool,
+) -> Result<Option<DirectoryProof>, crate::Error> {
+    use super::{inventory::ReadMode, linked::native_error};
     if !physical.starts_with(&app.scope) || !physical.is_dir() {
-        return None;
+        return Ok(None);
     }
     let external = !physical.starts_with(&workspace.path);
-    if physical == workspace.path || !external && matches!(super::root_only(workspace).await, Ok(Some(true))) {
-        return Some(DirectoryProof { tree: None, source: None, root: None, external, media: false });
+    if physical == workspace.path || !external && super::root_only(workspace).await? == Some(true) {
+        return Ok(Some(DirectoryProof { external, ..DirectoryProof::root_direct() }));
     }
-    if external && !shares_common_directory(&workspace.path, physical).await.ok()? {
-        return None;
+    if external && !shares_common_directory(&workspace.path, physical).await.map_err(|_| native_error())? {
+        return Ok(None);
     }
-    let Ok(hit) = super::linked::http_read(app, workspace, super::linked::ReadMode::Validated).await else {
-        return None;
-    };
-    let catalogue = hit.snapshot.catalogue()?;
-    let (proof, root_live) = {
-        let cat = std::sync::Arc::clone(&catalogue);
-        let opened = workspace.path.clone();
+    let prove = |catalogue: std::sync::Arc<super::inventory::Catalogue>| {
         let phys = physical.to_path_buf();
-        let check_root = hit.from_cache;
-        tokio::task::spawn_blocking(move || {
-            let root_live = !check_root || cat.root_live_for(&opened);
-            let proof = if root_live {
-                catalogue_proof(&cat, &phys, external, ProofMode::Live).filter(|p| p.live(&phys))
-            } else {
-                None
-            };
+        let opened = workspace.path.clone();
+        super::inventory::inventory_read(move || {
+            let root_live = catalogue.root_live_for(&opened);
+            let proof = root_live
+                .then(|| catalogue_proof(&catalogue, &phys, external, ProofMode::Live).filter(|p| p.live(&phys)))
+                .flatten();
             (proof, root_live)
         })
-        .await
-        .unwrap_or((None, false))
     };
-    if proof.is_some() {
-        return proof;
+    let modes =
+        if registered_first { &[ReadMode::Registered, ReadMode::Validated][..] } else { &[ReadMode::Validated] };
+    for &mode in modes {
+        let hit = super::inventory::http_read(app, workspace, mode).await?;
+        let Some(catalogue) = hit.snapshot.catalogue() else { return Ok(None) };
+        let (proof, root_live) = prove(catalogue).await.map_err(|_| native_error())?;
+        if proof.is_some() || (registered_first && !refresh_on_miss) {
+            return Ok(proof);
+        }
+        if !hit.registered_only {
+            if hit.from_cache && (!root_live || (refresh_on_miss && !hit.refreshed_on_miss)) {
+                let retry = if root_live { ReadMode::RefreshOnMiss(hit.generation) } else { ReadMode::Fresh };
+                let refreshed = super::inventory::http_read(app, workspace, retry).await?;
+                let Some(catalogue) = refreshed.snapshot.catalogue() else { return Ok(None) };
+                return prove(catalogue).await.map(|(proof, _)| proof).map_err(|_| native_error());
+            }
+            return Ok(None);
+        }
     }
-    if hit.from_cache && (!root_live || (refresh_on_miss && !hit.refreshed_on_miss)) {
-        let mode = if root_live {
-            super::linked::ReadMode::RefreshOnMiss(hit.generation)
-        } else {
-            super::linked::ReadMode::Fresh
-        };
-        let Ok(refreshed) = super::linked::http_read(app, workspace, mode).await else { return None };
-        let catalogue = refreshed.snapshot.catalogue()?;
-        let phys = physical.to_path_buf();
-        return tokio::task::spawn_blocking(move || {
-            catalogue_proof(&catalogue, &phys, external, ProofMode::Live).filter(|p| p.live(&phys))
-        })
-        .await
-        .ok()
-        .flatten();
-    }
-    None
+    Ok(None)
 }
 
 #[derive(Clone, Copy)]
@@ -326,9 +362,9 @@ fn catalogue_proof(
     Some(DirectoryProof {
         tree: Some(tree.clone()),
         source,
-        root: None,
         external,
         media: matches!(mode, ProofMode::Media),
+        ..DirectoryProof::root_direct()
     })
 }
 
@@ -449,7 +485,7 @@ impl HistoryInventory {
         let proof = match &self.catalogue {
             Some(inventory) => catalogue_proof(inventory, path, external, ProofMode::History)?,
             None if !external && (path == workspace || self.allow_subfolders) => {
-                DirectoryProof { tree: None, source: None, root: None, external, media: false }
+                DirectoryProof { external, ..DirectoryProof::root_direct() }
             }
             None => return None,
         };
@@ -482,6 +518,31 @@ async fn admit_non_git(root: &Path, resolved: &Path, target_exists: bool, strict
 
 /// In strict discovery, distinguish a confirmed non-owner from an unreadable checkout.
 pub async fn resolve_checked(app: &App, w: &Workspace, directory: &str, strict: bool) -> Result<Option<Owned>, ()> {
+    resolve_checked_in(app, w, directory, strict, false).await
+}
+
+pub(crate) async fn resolve_prompt(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+) -> Result<Option<(Owned, DirectoryAuthority)>, ()> {
+    for _ in 0..4 {
+        let authority = DirectoryAuthority::capture(app, w);
+        let result = resolve_checked_in(app, w, directory, false, true).await;
+        if authority.current(app) {
+            return result.map(|owner| owner.map(|owner| (owner, authority)));
+        }
+    }
+    Err(())
+}
+
+async fn resolve_checked_in(
+    app: &App,
+    w: &Workspace,
+    directory: &str,
+    strict: bool,
+    registered_first: bool,
+) -> Result<Option<Owned>, ()> {
     let root = &w.path;
     if !crate::files::paths::local_absolute(directory) {
         return Ok(None);
@@ -518,7 +579,35 @@ pub async fn resolve_checked(app: &App, w: &Workspace, directory: &str, strict: 
     if !crate::files::paths::under(&app.scope, &resolved) {
         return Ok(None);
     }
-    let hit = match crate::worktrees::linked::http_read(app, w, crate::worktrees::linked::ReadMode::Validated).await {
+    use super::inventory::{HttpSnapshot, ReadMode, http_read};
+    if registered_first {
+        let registered = http_read(app, w, ReadMode::Registered).await.map_err(|_| ())?;
+        let registered_only = registered.registered_only;
+        match registered.snapshot {
+            HttpSnapshot::Git(catalogue) => {
+                let path = resolved.clone();
+                let owner = super::inventory::inventory_read(move || {
+                    catalogue
+                        .trees
+                        .iter()
+                        .filter(|tree| tree.contains_live(&path))
+                        .max_by_key(|tree| tree.path.as_os_str().len())
+                        .map(|tree| tree.registered().to_path_buf())
+                })
+                .await
+                .map_err(|_| ())?;
+                if let Some(checkout) = owner {
+                    return Ok(Some(Owned { directory: resolved.to_string_lossy().into_owned(), checkout }));
+                }
+                if !registered_only {
+                    return Ok(None);
+                }
+            }
+            HttpSnapshot::NonGit => return admit_non_git(root, &resolved, target.is_some(), strict).await,
+            HttpSnapshot::MissingGit => return Ok(None),
+        }
+    }
+    let hit = match http_read(app, w, ReadMode::Validated).await {
         Ok(hit) => hit,
         Err(_) if strict && matches!(strict_common_directory(root).await, Ok(None)) => return Ok(None),
         Err(_) => return Err(()),

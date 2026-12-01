@@ -30,6 +30,8 @@ pub(super) struct DispatchContext {
     pub bound_directory: Option<String>,
     pub initial_identity: Option<(PathBuf, PathBuf, String)>,
     pub input_checkout: Option<crate::worktrees::ownership::DirectoryProof>,
+    pub input_authority: Vec<crate::worktrees::ownership::DirectoryAuthority>,
+    pub media_authority: Option<crate::worktrees::ownership::DirectoryAuthority>,
     pub message_list: bool,
     pub account_route: bool,
     pub fork: bool,
@@ -61,6 +63,8 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         bound_directory,
         initial_identity,
         input_checkout,
+        input_authority,
+        media_authority,
         message_list,
         account_route,
         fork,
@@ -133,17 +137,27 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     initial_identity: &initial_identity,
                     input_checkout: &input_checkout,
                 };
-                match Box::pin(recheck.verify()).await {
-                    Ok(_) => {}
+                let proof = match Box::pin(recheck.verify()).await {
+                    Ok((_, proof)) => proof,
                     Err(e) if e.0 == Status::UNAUTHORIZED => return Ok(crate::auth::unauthorized_before_dispatch()),
                     Err(e) => return Ok(super::before_dispatch_error(e)),
-                }
+                };
                 if principal.0.is_cancelled() {
                     return Ok(crate::auth::unauthorized_before_dispatch());
                 }
-                if detached.is_cancelled() || !app.native.current(&endpoint) {
+                if detached.is_cancelled()
+                    || !app.native.current(&endpoint)
+                    || !proof.current(&app)
+                    || input_authority.iter().any(|authority| !authority.current(&app))
+                {
                     return Ok(super::before_dispatch_error(pre_dispatch_unavailable()));
                 }
+            }
+            if message_list
+                && (!input_checkout.as_ref().is_some_and(|proof| proof.current(&app))
+                    || media_authority.is_some_and(|authority| !authority.current(&app)))
+            {
+                return Err(upstream_error());
             }
             if !gate.try_dispatch() {
                 return Ok(crate::auth::unauthorized_before_dispatch());

@@ -1,18 +1,38 @@
 //! The checkout inventory: `git worktree list` joined to native projects, cached for event routing.
 mod cache;
+mod scan;
 use super::linked::{conflict, git, missing, native, native_error, physical};
 use crate::{App, Error, Workspace, files};
 use axum::http::Method;
 pub use cache::{EventCache, blocking_invalidation, event_catalogue_at, forget, invalidate, invalidate_blocking};
 pub(crate) use cache::{HttpSnapshot, ReadMode, emit_worktrees_changed, http_read};
-pub(super) use cache::{event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision};
+pub(super) use cache::{
+    authority_revision, event_revision, history_catalogue, http_list, media_http_read, receipt_catalogue, revision,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-#[derive(Clone, Debug, PartialEq)]
+const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+const ROOT_REGISTRATION_MISSING: &str = "worktree_root_registration_missing";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CatalogueRead {
+    Refresh,
+    Listed,
+    Registered,
+}
+
+impl CatalogueRead {
+    fn discovery(refresh: bool) -> Self {
+        if refresh { Self::Refresh } else { Self::Listed }
+    }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq)]
 struct MetaStamp {
     modified: std::time::SystemTime,
     len: u64,
@@ -36,14 +56,14 @@ fn meta_stamp(meta: &std::fs::Metadata) -> Option<MetaStamp> {
     Some(MetaStamp { modified: meta.modified().ok()?, len: meta.len(), extra })
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 struct ConfigStamp {
     entry: MetaStamp,
     identity: Option<String>,
     target: Option<(PathBuf, MetaStamp, String)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 pub(crate) struct Physical {
     root: PathBuf,
     common: PathBuf,
@@ -287,12 +307,15 @@ fn separate_marker(root: &Path, common: &Path) -> Result<Vec<u8>, Error> {
     Ok(marker)
 }
 
-fn pre_config_stamps(path: &Path) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
+fn pre_config_stamps(path: &Path, exact_root: bool) -> Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])> {
     let mut cur = dunce::canonicalize(path).ok()?;
+    if exact_root && cur != path {
+        return None;
+    }
     loop {
         let marker = cur.join(".git");
         match std::fs::symlink_metadata(&marker) {
-            Ok(meta) if meta.is_dir() => {
+            Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() && std::fs::metadata(&marker).ok()?.is_dir() => {
                 let common = dunce::canonicalize(&marker).ok()?;
                 let s0 = config_stamp(&common.join("config"))?;
                 let s1 = config_stamp(&common.join("config.worktree"))?;
@@ -339,7 +362,7 @@ fn pre_config_stamps(path: &Path) -> Option<(PathBuf, PathBuf, [Option<ConfigSta
             }
             _ => {}
         }
-        if !cur.pop() {
+        if exact_root || !cur.pop() {
             return None;
         }
     }
@@ -367,48 +390,58 @@ async fn parse_checkout(
         if lines.next().is_some() {
             return Err(native_error());
         }
-        let (marker, backlink, common_marker) = if admin == common {
-            if common != root.join(".git") {
-                (Some(separate_marker(&root, &common)?), None, None)
-            } else {
-                (None, None, None)
-            }
-        } else {
-            let [marker, backlink, common_marker] = linked_markers(&root, &admin, &common)?;
-            (Some(marker), Some(backlink), Some(common_marker))
-        };
-        let stamp = [
-            config_stamp(&common.join("config")).ok_or_else(native_error)?,
-            config_stamp(&admin.join("config.worktree")).ok_or_else(native_error)?,
-        ];
-        if let Some((pre_common, pre_admin, pre_stamp)) = pre
-            && pre_common == common
-            && pre_admin == admin
-            && pre_stamp != stamp
-        {
-            return Err(config_changed_error());
-        }
-        if std::fs::symlink_metadata(admin.join("HEAD")).is_err() {
-            return Err(native_error());
-        }
-        let opened = dunce::canonicalize(&opened).map_err(|_| native_error())?;
-        let ancestors = ancestor_markers(&opened, &root).ok_or_else(native_error)?;
-        Ok(Physical {
-            stamp,
-            root_id: identity(&root)?,
-            admin_id: identity(&admin)?,
-            common_id: identity(&common)?,
-            root,
-            admin,
-            common,
-            marker,
-            backlink,
-            common_marker,
-            ancestors,
-        })
+        physical_checkout(&opened, root, admin, common, pre)
     })
     .await
     .map_err(|_| native_error())?
+}
+
+fn physical_checkout(
+    opened: &Path,
+    root: PathBuf,
+    admin: PathBuf,
+    common: PathBuf,
+    pre: Option<(PathBuf, PathBuf, [Option<ConfigStamp>; 2])>,
+) -> Result<Physical, Error> {
+    let (marker, backlink, common_marker) = if admin == common {
+        if common != root.join(".git") {
+            (Some(separate_marker(&root, &common)?), None, None)
+        } else {
+            (None, None, None)
+        }
+    } else {
+        let [marker, backlink, common_marker] = linked_markers(&root, &admin, &common)?;
+        (Some(marker), Some(backlink), Some(common_marker))
+    };
+    let stamp = [
+        config_stamp(&common.join("config")).ok_or_else(native_error)?,
+        config_stamp(&admin.join("config.worktree")).ok_or_else(native_error)?,
+    ];
+    if let Some((pre_common, pre_admin, pre_stamp)) = pre
+        && pre_common == common
+        && pre_admin == admin
+        && pre_stamp != stamp
+    {
+        return Err(config_changed_error());
+    }
+    if std::fs::symlink_metadata(admin.join("HEAD")).is_err() {
+        return Err(native_error());
+    }
+    let opened = dunce::canonicalize(opened).map_err(|_| native_error())?;
+    let ancestors = ancestor_markers(&opened, &root).ok_or_else(native_error)?;
+    Ok(Physical {
+        stamp,
+        root_id: identity(&root)?,
+        admin_id: identity(&admin)?,
+        common_id: identity(&common)?,
+        root,
+        admin,
+        common,
+        marker,
+        backlink,
+        common_marker,
+        ancestors,
+    })
 }
 
 /// Single `git::run` root probe (`SLOTS` + 15 s) that simultaneously classifies
@@ -418,7 +451,7 @@ pub(crate) async fn probe_root_checkout(workspace: &Workspace) -> Result<RootChe
     let path = workspace.path.clone();
     let (canonical_ok, pre) = inventory_read(move || {
         let ok = dunce::canonicalize(&path).ok().as_ref() == Some(&path);
-        let pre = ok.then(|| pre_config_stamps(&path)).flatten();
+        let pre = ok.then(|| pre_config_stamps(&path, false)).flatten();
         (ok, pre)
     })
     .await
@@ -450,7 +483,7 @@ async fn checkout(path: &Path) -> Result<Physical, Error> {
     // config edit cannot pair an old `rev-parse` root with a newly written config stamp.
     let pre = inventory_read({
         let path = path.to_path_buf();
-        move || pre_config_stamps(&path)
+        move || pre_config_stamps(&path, false)
     })
     .await
     .ok()
@@ -469,7 +502,7 @@ pub(super) fn inventory_read<T: Send + 'static>(
         if probe { super::linked::AUTOMATION_OWNERSHIP_PROBE.sync_scope((), read) } else { read() }
     })
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 pub struct Tree {
     pub path: PathBuf,
     pub service: String,
@@ -651,6 +684,7 @@ pub struct Catalogue {
     pub trees: Vec<Tree>,
     pub parent: PathBuf,
     pub main: PathBuf,
+    pub(super) observation: u64,
 }
 impl Catalogue {
     pub fn get(&self, slug: &str) -> Result<&Tree, Error> {
@@ -798,8 +832,16 @@ async fn catalogue_in(
 ) -> Result<Catalogue, Error> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
     let endpoint = app.native.acquire(deadline).await.map_err(|_| native_error())?;
-    catalogue_in_at(app, w, refresh, scoped, Some(&endpoint), std::time::Duration::from_secs(12), prechecked_local)
-        .await
+    catalogue_in_at(
+        app,
+        w,
+        CatalogueRead::discovery(refresh),
+        scoped,
+        Some(&endpoint),
+        Duration::from_secs(12),
+        prechecked_local,
+    )
+    .await
 }
 
 pub(crate) async fn catalogue_at(
@@ -809,50 +851,25 @@ pub(crate) async fn catalogue_at(
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     timeout: std::time::Duration,
 ) -> Result<Catalogue, Error> {
-    catalogue_at_with_local(app, w, refresh, endpoint, timeout, None).await
-}
-
-pub(crate) async fn catalogue_at_with_local(
-    app: &App,
-    w: &Workspace,
-    refresh: bool,
-    endpoint: Option<&Arc<crate::opencode::Endpoint>>,
-    timeout: std::time::Duration,
-    prechecked_local: Option<Physical>,
-) -> Result<Catalogue, Error> {
-    catalogue_in_at(app, w, refresh, true, endpoint, timeout, prechecked_local).await
+    catalogue_in_at(app, w, CatalogueRead::discovery(refresh), true, endpoint, timeout, None).await
 }
 
 async fn catalogue_in_at(
     app: &App,
     w: &Workspace,
-    refresh: bool,
+    read: CatalogueRead,
     scoped: bool,
     endpoint: Option<&Arc<crate::opencode::Endpoint>>,
     timeout: std::time::Duration,
     prechecked_local: Option<Physical>,
 ) -> Result<Catalogue, Error> {
     let Root { project, local, main } = root_at(app, w, scoped, endpoint, timeout, prechecked_local).await?;
-    // Snapshot effective Git config with `--includes` when `include.path` is present so mid-scan
-    // edits inside included config files are detected before publication (TS `git-worktrees.ts:104-135`).
-    let effective_config = crate::git::run(&local.root, &["config", "--null", "--list", "--includes"], 4 << 20)
-        .await
-        .map_err(|_| native_error())?
-        .ok()
-        .map_err(|_| native_error())?
-        .text();
-    let include_snapshot = effective_config
-        .split('\0')
-        .any(|entry| {
-            entry
-                .split_once('\n')
-                .is_some_and(|(k, _)| k == "include.path" || (k.starts_with("includeif.") && k.ends_with(".path")))
-        })
-        .then_some(effective_config);
+    let config = scan::effective_config(&local.root).await?;
+    let verifier = scan::root_verifier(&config);
     let native_dir = w.location["directory"].as_str().ok_or_else(native_error)?;
     let project = project.as_str();
     let tail = w.path.strip_prefix(&local.root).map_err(|_| native_error())?;
-    if refresh {
+    if read == CatalogueRead::Refresh {
         catalogue_native(
             app,
             w,
@@ -862,11 +879,26 @@ async fn catalogue_in_at(
             &[],
             Some(json!({"projectID":project})),
             16384,
-            timeout,
+            REFRESH_TIMEOUT,
         )
         .await?;
     }
     // The reference lists every registration; only the response sizes are bounded.
+    let deadline = tokio::time::Instant::now() + timeout;
+    let listing = if read != CatalogueRead::Listed {
+        Some(
+            tokio::time::timeout_at(deadline, cache::native_list_gate(app, w.id).lock_owned())
+                .await
+                .map_err(|_| native_error())?,
+        )
+    } else {
+        None
+    };
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return Err(native_error());
+    }
+    let observation = cache::next_observation();
     let entries = catalogue_native(
         app,
         w,
@@ -876,9 +908,13 @@ async fn catalogue_in_at(
         &[("projectID", project)],
         None,
         4 << 20,
-        timeout,
+        remaining,
     )
-    .await?;
+    .await;
+    drop(listing);
+    let entries = entries?;
+    #[cfg(test)]
+    cache::after_native_list().await;
     let entries = entries.as_array().ok_or_else(native_error)?;
     let service_roots: Vec<String> = entries
         .iter()
@@ -887,70 +923,67 @@ async fn catalogue_in_at(
     let annotations =
         crate::git::run(&main.root, &["worktree", "list", "--porcelain", "-z"], 4 << 20).await?.ok()?.text();
     let scope_for_resolve = app.scope.clone();
-    let candidates = inventory_read(move || {
+    let local_root = local.root.clone();
+    let (candidates, root_registered) = inventory_read(move || {
         let snapshot: HashMap<PathBuf, String> = annotations
             .split("\0\0")
             .filter_map(|s| Some((physical(s.split('\0').next()?.strip_prefix("worktree ")?)?, s.to_owned())))
             .collect();
         let mut seen = HashSet::new();
         let mut resolved = Vec::new();
+        let mut root_registered = false;
         for service_root in service_roots {
             let Some(root) = physical(&service_root) else { continue };
+            root_registered |= root == local_root;
             if scoped && !root.starts_with(&scope_for_resolve) || !seen.insert(root.clone()) {
                 continue;
             }
             let Some(meta) = snapshot.get(&root).cloned() else { continue };
             resolved.push((service_root, root, meta));
         }
-        resolved
+        (resolved, root_registered)
     })
     .await
     .map_err(|_| native_error())?;
-    let mut verified_roots = Vec::new();
-    for (service_root, root, meta) in candidates {
-        let check = if root == local.root {
-            local.clone()
-        } else if root == main.root {
-            main.clone()
-        } else {
-            match checkout(&root).await {
-                Ok(check) => check,
-                // Reference `listNativeWorktrees`: a registration whose Git layout
-                // is gone (removal or prune in progress, interrupted removal) is no
-                // longer a checkout and is omitted rather than failing the list.
-                Err(_)
-                    if inventory_read({
-                        let root = root.clone();
-                        move || git_layout_gone(&root)
-                    })
-                    .await
-                    .unwrap_or(false) =>
-                {
-                    crate::bench::route_trace(format_args!("worktree-omitted layout-gone"));
-                    continue;
-                }
-                Err(error) if root.starts_with(&app.scope) => return Err(error),
-                Err(_) => continue,
-            }
-        };
-        if check.root != root || check.common != local.common || check.common_id != local.common_id {
-            continue;
-        }
-        verified_roots.push((service_root, root, meta, check));
+    if read == CatalogueRead::Registered && !root_registered {
+        let (status, mut body) = native_error();
+        body["reason"] = json!(ROOT_REGISTRATION_MISSING);
+        return Err((status, body));
     }
+    let verified_roots: Vec<_> =
+        scan::bounded(candidates, |(service_root, root, meta)| {
+            let (local, main) = (&local, &main);
+            async move {
+                let check = if root == local.root {
+                    local.clone()
+                } else if root == main.root {
+                    main.clone()
+                } else {
+                    let Some(check) = scan::sibling_checkout(&root, &app.scope, verifier).await? else {
+                        return Ok(None);
+                    };
+                    check
+                };
+                Ok((check.root == root && check.common == local.common && check.common_id == local.common_id)
+                    .then_some((service_root, root, meta, check)))
+            }
+        })
+        .await?
+        .into_iter()
+        .flatten()
+        .collect();
     let repo_layouts: Arc<Vec<Physical>> =
         Arc::new(verified_roots.iter().map(|(_, _, _, check)| check.clone()).collect());
-    let mut checked = Vec::new();
-    for (service_root, root, meta, check) in verified_roots {
+    let mut checked: Vec<_> = scan::bounded(verified_roots, |(service_root, root, meta, check)| {
+        let (repo_layouts, opened) = (repo_layouts.clone(), root == local.root);
+        async move {
         let service_root = service_root.as_str();
         let meta = meta.as_str();
-        let opened = root == local.root;
         let projected = if tail.as_os_str().is_empty() { root.clone() } else { root.join(tail) };
         let (check, tree_path, id, projected_link, nested_missing) = {
             let root = root.clone();
             let projected = projected.clone();
             let scope = app.scope.clone();
-            let repo_layouts = repo_layouts.clone();
             match inventory_read(
                 move || -> Result<
                     Option<(Physical, PathBuf, Option<String>, Option<Box<(PathBuf, PathBuf, Physical, String)>>, bool)>,
@@ -1008,7 +1041,7 @@ async fn catalogue_in_at(
             .map_err(|_| native_error())??
             {
                 Some(tuple) => tuple,
-                None => continue,
+                None => return Ok(None),
             }
         };
         let service = if opened {
@@ -1021,7 +1054,7 @@ async fn catalogue_in_at(
         let digest = format!("{:x}", Sha256::digest(super::linked::host(&root)?.as_bytes()));
         let slug = if opened { "root".into() } else { format!("worktree-{}", &digest[..20]) };
         let field = |prefix: &str| meta.split('\0').find_map(|s| s.strip_prefix(prefix)).map(str::to_owned);
-        checked.push(Tree {
+        Ok(Some(Tree {
             path: tree_path,
             service,
             slug,
@@ -1034,45 +1067,50 @@ async fn catalogue_in_at(
             branch: field("branch refs/heads/"),
             head: field("HEAD ").filter(|s| s.bytes().any(|b| b != b'0')),
             locked: meta.split('\0').any(|s| s == "locked" || s.starts_with("locked ")),
-        });
-    }
+        }))
+        }
+    })
+    .await?
+    .into_iter()
+    .flatten()
+    .collect();
     app.workspace(&w.id.to_string())?;
     if !checked.iter().any(|t| t.slug == "root" && !t.nested_missing) {
         return Err(native_error());
     }
-    // Re-verify every checkout's Git layout and config stamps right before publication
-    // (TS `git-worktrees.ts:128-135`) so a mid-inventory config change cannot publish stale data.
-    if let Some(expected_config) = include_snapshot {
-        let current_config = crate::git::run(&local.root, &["config", "--null", "--list", "--includes"], 4 << 20)
-            .await
-            .map_err(|_| native_error())?
-            .ok()
-            .map_err(|_| native_error())?
-            .text();
-        if current_config != expected_config {
-            return Err(config_changed_error());
-        }
+    // The filesystem path still depends on shared, global and included Git
+    // configuration. Recheck it and the individual layout stamps before publication.
+    if scan::effective_config(&local.root).await? != config {
+        return Err(config_changed_error());
     }
     let layouts: Vec<Physical> = std::iter::once(local)
         .chain(std::iter::once(main.clone()))
         .chain(checked.iter().map(|t| t.layout.clone()))
         .collect();
-    let all_live = inventory_read(move || layouts.iter().all(Physical::live)).await.map_err(|_| native_error())?;
-    if !all_live {
-        return Err(config_changed_error());
-    }
+    scan::bounded(layouts, |layout| async move {
+        if inventory_read(move || layout.live()).await.map_err(|_| native_error())? {
+            Ok(())
+        } else {
+            Err(config_changed_error())
+        }
+    })
+    .await?;
     checked.sort_by_key(|t| (t.slug != "root", t.branch.clone(), t.slug.clone()));
     Ok(Catalogue {
         project: project.into(),
         parent: main.root.join(".codenomad/worktrees"),
         main: main.root,
         trees: checked,
+        observation,
     })
 }
 
 #[cfg(test)]
 mod layout_tests {
-    use super::{checkout, git_layout_gone, linked_markers};
+    use super::{
+        checkout, git_layout_gone, linked_markers,
+        scan::{RootVerifier, sibling_checkout},
+    };
 
     #[test]
     fn a_registration_without_git_layout_is_gone() {
@@ -1124,12 +1162,24 @@ mod layout_tests {
         assert!(main_layout.live());
         let layout = checkout(&tree).await.unwrap();
         assert!(layout.live());
+        let captured = sibling_checkout(&layout.root, &base, RootVerifier::Filesystem).await.unwrap().unwrap();
+        assert_eq!(captured, layout);
+        let worktree_config = layout.admin.join("config.worktree");
+        std::fs::write(&worktree_config, "[core]\n\tworktree = elsewhere\n").unwrap();
+        assert!(!captured.live(), "a config file created after capture revokes the proof");
+        std::fs::remove_file(worktree_config).unwrap();
+        let backlink = layout.admin.join("gitdir");
+        let original_backlink = std::fs::read(&backlink).unwrap();
+        std::fs::write(&backlink, format!("{}\n", root.join(".git").display())).unwrap();
+        assert!(sibling_checkout(&layout.root, &base, RootVerifier::Filesystem).await.is_err());
+        std::fs::write(backlink, original_backlink).unwrap();
         let marker = tree.join(".git");
         let original = std::fs::read(&marker).unwrap();
         std::fs::write(&marker, format!("gitdir: {}\n", layout.common.display())).unwrap();
         assert!(linked_markers(&layout.root, &layout.admin, &layout.common).is_err());
         std::fs::write(&marker, original).unwrap();
-        std::fs::write(layout.admin.join("commondir"), "../elsewhere\n").unwrap();
+        std::fs::write(layout.admin.join("commondir"), format!("{}\n", base.display())).unwrap();
+        assert!(sibling_checkout(&layout.root, &base, RootVerifier::Filesystem).await.is_err());
         assert!(!layout.live());
         std::fs::write(main_layout.admin.join("commondir"), "../elsewhere\n").unwrap();
         assert!(!main_layout.live());

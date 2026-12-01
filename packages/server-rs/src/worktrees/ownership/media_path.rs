@@ -393,6 +393,7 @@ pub(crate) async fn media_directory_with_slot(
             root: Some((workspace.path.clone(), root_id)),
             external,
             media: true,
+            authority: None,
         };
         return Ok(proof_live_async(proof, path.to_path_buf(), slot).await);
     }
@@ -423,6 +424,7 @@ pub(crate) async fn media_directory_with_slot(
             root: Some((workspace.path.clone(), root_id)),
             external,
             media: true,
+            authority: None,
         };
         return Ok(proof_live_async(proof, path.to_path_buf(), slot).await);
     }
@@ -470,11 +472,26 @@ pub(crate) async fn media_directory_with_slot(
         }
         return Err(native_error());
     }
-    // Match TS `worktree-inventory.ts:30-42`, `manager.ts:467-469`, & `native-worktrees.ts:86-96`:
-    // route through the shared 10-second HTTP inventory cache pinned to `endpoint` so media paths
-    // share one publication order, coalescing and invalidation epoch with all other HTTP readers.
+    // Transcript reads can use the registered inventory. Discovery is needed
+    // only if the physical target cannot be proved from those registrations.
     for _ in 0..4 {
-        let revision = inventory::revision(app);
+        let authority = super::DirectoryAuthority::capture(app, workspace);
+        let bind = |mut proof: DirectoryProof| {
+            proof.authority = Some(authority);
+            proof
+        };
+        let registered = inventory::media_http_read(app, workspace, endpoint, inventory::ReadMode::Registered).await?;
+        let Some(catalogue) = registered.snapshot.catalogue() else { return Ok(None) };
+        let proof = catalogue_proof_live_async(catalogue, path.to_path_buf(), external, None, slot.clone()).await;
+        if !current() {
+            return Err(native_error());
+        }
+        if !authority.current(app) {
+            continue;
+        }
+        if proof.is_some() || !registered.registered_only {
+            return Ok(proof.map(bind));
+        }
         let hit = inventory::media_http_read(app, workspace, endpoint, inventory::ReadMode::Validated).await?;
         if !current() {
             return Err(native_error());
@@ -504,11 +521,11 @@ pub(crate) async fn media_directory_with_slot(
             if !current() {
                 return Err(native_error());
             }
-            if inventory::revision(app) != revision {
+            if !authority.current(app) {
                 continue;
             }
             if proof.is_some() || !hit.from_cache || hit.refreshed_on_miss {
-                return Ok(proof);
+                return Ok(proof.map(bind));
             }
         }
         let retry_mode =
@@ -524,10 +541,10 @@ pub(crate) async fn media_directory_with_slot(
         if !current() {
             return Err(native_error());
         }
-        if inventory::revision(app) != revision {
+        if !authority.current(app) {
             continue;
         }
-        return Ok(proof);
+        return Ok(proof.map(bind));
     }
     Err(native_error())
 }

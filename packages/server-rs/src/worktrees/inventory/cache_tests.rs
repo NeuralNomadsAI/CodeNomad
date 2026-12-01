@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     App, Workspace,
     opencode::Native,
-    worktrees::{Input, list, owns},
+    worktrees::{Input, fence_test_trace::REQUEST, list, ownership::capture_directory_with_refresh, owns},
 };
 use axum::{
     Json, Router,
@@ -101,6 +101,7 @@ async fn wait_for(label: &str, mut cond: impl FnMut() -> bool) {
 struct FakeNative {
     root: PathBuf,
     extra: Mutex<Vec<PathBuf>>,
+    root_unregistered: AtomicBool,
     fail_worktree: AtomicBool,
     worktree_gets: AtomicUsize,
     worktree_refreshes: AtomicUsize,
@@ -129,6 +130,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             if f.fail_worktree.load(Ordering::SeqCst) {
                 return Status::INTERNAL_SERVER_ERROR.into_response();
             }
+            f.root_unregistered.store(false, Ordering::SeqCst);
             Status::NO_CONTENT.into_response()
         }
         (Method::GET, "/api/worktree") => {
@@ -136,7 +138,10 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             if f.fail_worktree.load(Ordering::SeqCst) {
                 return Status::INTERNAL_SERVER_ERROR.into_response();
             }
-            let mut rows = vec![json!({"directory": f.root})];
+            let mut rows = Vec::new();
+            if !f.root_unregistered.load(Ordering::SeqCst) {
+                rows.push(json!({"directory": f.root}));
+            }
             for dir in f.extra.lock().unwrap().iter() {
                 rows.push(json!({"directory": dir}));
             }
@@ -202,6 +207,7 @@ impl Harness {
         let native_state = Arc::new(FakeNative {
             root: root.clone(),
             extra: Mutex::new(Vec::new()),
+            root_unregistered: AtomicBool::new(false),
             fail_worktree: AtomicBool::new(false),
             worktree_gets: AtomicUsize::new(0),
             worktree_refreshes: AtomicUsize::new(0),
@@ -305,6 +311,186 @@ impl Harness {
     fn refreshes(&self) -> usize {
         self.native.worktree_refreshes.load(Ordering::SeqCst)
     }
+}
+
+async fn measured_catalogue(h: &Harness) -> Result<(Catalogue, usize, Duration), Error> {
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let endpoint = h.app.native.endpoint().unwrap();
+    let started = Instant::now();
+    let result = REQUEST
+        .scope(
+            ("catalogue", trace.clone()),
+            catalogue_in_at(&h.app, &h.ws, CatalogueRead::Listed, true, Some(&endpoint), Duration::from_secs(12), None),
+        )
+        .await?;
+    let elapsed = started.elapsed();
+    let probes = trace.lock().unwrap().iter().filter(|line| *line == "catalogue git command rev-parse").count();
+    Ok((result, probes, elapsed))
+}
+
+#[tokio::test]
+async fn many_siblings_use_filesystem_identity_and_configured_roots_use_git() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("many-sibling-layouts").await;
+    for i in 0..32 {
+        h.add_linked(&format!("sibling-{i}")).await;
+    }
+    let (catalogue, probes, elapsed) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(catalogue.trees.len(), 33);
+    assert_eq!(probes, 1, "only the opened checkout may use rev-parse");
+    eprintln!("32 linked worktrees: registered catalogue {elapsed:?}; {probes} rev-parse");
+
+    git_ok(&h.root, &["config", "extensions.worktreeConfig", "true"]).await;
+    let configured = h._dir.0.join("sibling-0");
+    git_ok(&configured, &["config", "--worktree", "fixture.local", "true"]).await;
+    let (catalogue, probes, elapsed) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(catalogue.trees.len(), 33);
+    assert_eq!(probes, 2, "only the opened and specially configured checkouts may use rev-parse");
+    eprintln!("32 linked worktrees, one config.worktree: registered catalogue {elapsed:?}; {probes} rev-parse");
+
+    let root = h.root.to_str().unwrap();
+    git_ok(&h.root, &["config", "--worktree", "core.worktree", root]).await;
+    let (_, probes, _) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(probes, 33, "core.worktree requires Git's effective root for every candidate");
+    git_ok(&h.root, &["config", "--worktree", "--unset", "core.worktree"]).await;
+
+    git_ok(&h.root, &["config", "includeIf.gitdir:nowhere.path", "unused-config"]).await;
+    let (_, probes, elapsed) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(probes, 33, "a conditional include requires a proof in each checkout's context");
+    eprintln!("32 linked worktrees with conditional include: registered catalogue {elapsed:?}; {probes} rev-parse");
+
+    git_ok(&h.root, &["config", "--unset", "includeIf.gitdir:nowhere.path"]).await;
+    std::fs::remove_file(configured.join(".git")).unwrap();
+    let (catalogue, probes, _) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(catalogue.trees.len(), 32, "a disappeared Git layout is omitted");
+    assert_eq!(probes, 1);
+}
+
+#[tokio::test]
+#[ignore = "manual timing on a 204-checkout repository"]
+async fn catalogue_scaling_204() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("catalogue-scaling").await;
+    for i in 0..203 {
+        h.add_linked(&format!("sibling-{i}")).await;
+    }
+    git_ok(&h.root, &["config", "extensions.worktreeConfig", "true"]).await;
+    for i in 0..2 {
+        git_ok(&h._dir.0.join(format!("sibling-{i}")), &["config", "--worktree", "fixture.local", "true"]).await;
+    }
+    let (catalogue, probes, elapsed) = measured_catalogue(&h).await.unwrap();
+    assert_eq!(catalogue.trees.len(), 204);
+    eprintln!("204 checkouts, two config.worktree files: registered catalogue {elapsed:?}; {probes} rev-parse");
+    assert_eq!(probes, 3);
+}
+
+#[tokio::test]
+async fn registered_capture_does_not_wait_for_discovery_and_preserves_inventory_errors() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("registered-capture").await;
+    let sibling = h.add_linked("sibling").await;
+    h.native.gate.arm();
+    let (app, ws) = (h.app.clone(), h.ws.clone());
+    let discovery = tokio::spawn(async move { http_read(&app, &ws, ReadMode::Fresh).await });
+    h.native.gate.wait_entered().await;
+
+    let proof =
+        tokio::time::timeout(Duration::from_secs(10), capture_directory_with_refresh(&h.app, &h.ws, &sibling, true))
+            .await
+            .expect("registered ownership must finish while refresh is held")
+            .unwrap()
+            .unwrap();
+    assert!(proof.live(&sibling));
+    assert_eq!(h.refreshes(), 1);
+    assert_eq!(h.gets(), 1);
+    h.native.gate.open();
+    discovery.await.unwrap().unwrap();
+
+    invalidate(&h.app);
+    h.native.fail_worktree.store(true, Ordering::SeqCst);
+    let failure = capture_directory_with_refresh(&h.app, &h.ws, &sibling, true).await.err().unwrap();
+    assert_eq!(failure.0, Status::BAD_GATEWAY);
+    assert_eq!(h.refreshes(), 1, "a failed registration read must not start discovery");
+    let foreign = h.root.parent().unwrap().join("foreign");
+    std::fs::create_dir(&foreign).unwrap();
+    assert!(capture_directory_with_refresh(&h.app, &h.ws, &foreign, true).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn missing_root_registration_retries_through_discovery() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("root-not-registered").await;
+    let sibling = h.add_linked("sibling").await;
+    h.native.root_unregistered.store(true, Ordering::SeqCst);
+    let proof = capture_directory_with_refresh(&h.app, &h.ws, &sibling, true).await.unwrap().unwrap();
+    assert!(proof.live(&sibling) && proof.current(&h.app));
+    assert_eq!(h.gets(), 2);
+    assert_eq!(h.refreshes(), 1);
+}
+
+#[tokio::test]
+async fn discovery_revokes_issued_authority_when_checkout_is_still_on_disk() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("revoke-registered-proof").await;
+    let sibling = h.add_linked("sibling").await;
+    let proof = capture_directory_with_refresh(&h.app, &h.ws, &sibling, true).await.unwrap().unwrap();
+    assert!(proof.current(&h.app));
+    http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert!(proof.current(&h.app), "the first discovery agrees with registered authority");
+    h.native.extra.lock().unwrap().clear();
+    http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert!(proof.live(&sibling));
+    assert!(!proof.current(&h.app));
+    assert!(capture_directory_with_refresh(&h.app, &h.ws, &sibling, false).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn delayed_discovery_cannot_republish_an_older_registration() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("overtaken-discovery").await;
+    h.add_linked("sibling").await;
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let barrier = std::cell::RefCell::new(Some((entered.clone(), release.clone())));
+    let (a, w) = (h.app.clone(), h.ws.clone());
+    let discovery = tokio::spawn(async move {
+        AFTER_NATIVE_LIST.scope(barrier, async { http_read(&a, &w, ReadMode::Fresh).await }).await
+    });
+    tokio::time::timeout(Duration::from_secs(12), entered.notified()).await.unwrap();
+    h.native.extra.lock().unwrap().clear();
+    let newest = http_read(&h.app, &h.ws, ReadMode::Registered).await.unwrap();
+    assert_eq!(newest.snapshot.catalogue().unwrap().trees.len(), 1);
+    release.notify_one();
+    let settled = discovery.await.unwrap().unwrap();
+    assert_eq!(settled.snapshot.catalogue().unwrap().trees.len(), 1);
+    let cached = http_read(&h.app, &h.ws, ReadMode::Validated).await.unwrap();
+    assert_eq!(cached.snapshot.catalogue().unwrap().trees.len(), 1);
+}
+
+#[tokio::test]
+async fn evicting_a_catalogue_does_not_revoke_an_unchanged_authority() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("authority-after-eviction").await;
+    let sibling = h.add_linked("sibling").await;
+    let proof = capture_directory_with_refresh(&h.app, &h.ws, &sibling, true).await.unwrap().unwrap();
+    h.app.linked_events.lock().unwrap().http_entries.remove(&(h.id, HttpLane::Registered));
+    http_read(&h.app, &h.ws, ReadMode::Fresh).await.unwrap();
+    assert!(proof.current(&h.app));
+}
+
+#[tokio::test]
+async fn shared_config_changed_during_registered_scan_rejects_publication() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("registered-config-race").await;
+    h.add_linked("sibling").await;
+    h.native.post_get_gate.arm_once();
+    let (app, ws) = (h.app.clone(), h.ws.clone());
+    let read = tokio::spawn(async move { http_read(&app, &ws, ReadMode::Registered).await });
+    h.native.post_get_gate.wait_entered().await;
+    git_ok(&h.root, &["config", "fixture.changed", "true"]).await;
+    h.native.post_get_gate.open();
+    let error = read.await.unwrap().err().unwrap();
+    assert_eq!(error.1.0["error"], super::super::CONFIG_CHANGED_ERROR);
 }
 
 #[tokio::test]
@@ -470,7 +656,7 @@ async fn coalesces_concurrent_reads_fences_invalidated_flight_and_respects_forge
         Ok(_) => panic!("disposed workspace read must fail"),
     };
     assert_eq!(err.0, Status::NOT_FOUND);
-    assert!(!h.app.linked_events.lock().unwrap().http_entries.contains_key(&h.id));
+    assert!(!h.app.linked_events.lock().unwrap().http_entries.contains_key(&(h.id, HttpLane::Discovery)));
 }
 
 #[tokio::test]
@@ -502,7 +688,7 @@ async fn backoff_retains_last_display_snapshot_and_sse_cache_stays_isolated() {
     assert!(val_err.is_err());
     {
         let cache = h.app.linked_events.lock().unwrap();
-        let entry = cache.http_entries.get(&h.id).expect("retained display entry");
+        let entry = cache.http_entries.get(&(h.id, HttpLane::Discovery)).expect("retained display entry");
         assert!(entry.loading.is_none());
         assert!(entry.retry_at.is_some(), "failed scan must arm 10 s backoff");
     }
@@ -511,7 +697,13 @@ async fn backoff_retains_last_display_snapshot_and_sse_cache_stays_isolated() {
     let retained_again = h.list_json(None).await;
     assert_eq!(retained_again, first);
     assert!(
-        h.app.linked_events.lock().unwrap().http_entries.get(&h.id).is_some_and(|e| e.loading.is_none()),
+        h.app
+            .linked_events
+            .lock()
+            .unwrap()
+            .http_entries
+            .get(&(h.id, HttpLane::Discovery))
+            .is_some_and(|e| e.loading.is_none()),
         "Cached inside backoff must not spawn a background flight"
     );
     assert_eq!(h.refreshes(), refreshes_after_fail, "Cached must respect the 10 s failure retry backoff");
@@ -610,7 +802,7 @@ async fn refreshed_on_miss_is_atomic_and_passive_refresh_retries_after_invalidat
         let ready = {
             let _workspaces = h.app.inner.lock().unwrap();
             let cache = h.app.linked_events.lock().unwrap();
-            cache.http_entries.get(&h.id).is_some_and(|e| {
+            cache.http_entries.get(&(h.id, HttpLane::Discovery)).is_some_and(|e| {
                 e.loading.is_none()
                     && !e.expired
                     && matches!(&e.value, Some(HttpSnapshot::Git(cat)) if cat.trees.len() == 3)
