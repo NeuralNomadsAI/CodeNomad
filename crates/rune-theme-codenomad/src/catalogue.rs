@@ -57,6 +57,9 @@ pub fn canonical_locale(locale: &str) -> &'static str {
     SOURCES[index(locale)].0
 }
 fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
+    if key.starts_with("panelExtensions.") {
+        return panel_messages()[locale][key].as_str();
+    }
     if key != "settings.info.updates.feed.alpha" {
         return None;
     }
@@ -71,6 +74,14 @@ fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
         "ne" => "अल्फा रिलिजहरू (Rune)",
         "tr" => "Alfa sürümler (Rune)",
         _ => "Alpha releases (Rune)",
+    })
+}
+
+fn panel_messages() -> &'static Value {
+    static MESSAGES: OnceLock<Value> = OnceLock::new();
+    MESSAGES.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/rune-panel-messages.json"))
+            .expect("Rune extension messages")
     })
 }
 
@@ -158,6 +169,25 @@ mod tests {
                     label, en,
                     "{locale} must have a localized alpha feed label instead of English fallback"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn panel_script_messages_cover_every_supported_locale() {
+        let all = panel_messages();
+        let keys = all["en"].as_object().unwrap();
+        for &locale in SUPPORTED_LOCALES {
+            let translated = all[locale].as_object().unwrap();
+            assert_eq!(translated.len(), keys.len(), "{locale}");
+            for key in keys.keys() {
+                assert!(
+                    translated[key]
+                        .as_str()
+                        .is_some_and(|text| !text.is_empty()),
+                    "{locale}: {key}"
+                );
+                assert_eq!(message(locale, key), translated[key].as_str());
             }
         }
     }

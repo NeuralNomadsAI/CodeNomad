@@ -118,7 +118,6 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
         match event {
             Event::SessionDeleted => session_deleted = true,
             Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged) => {
-                #[cfg(not(target_arch = "wasm32"))]
                 s.panel_scripts.revalidate();
             }
             Event::Workspace(
@@ -315,11 +314,7 @@ fn drain_chat(
                 s.conversation_stream_connected = false;
                 s.status_permissions.bind(&backend);
                 s.status_services.bind(&backend);
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let wake = s.wake.clone();
-                    s.panel_scripts.bind(Some(&backend), &wake);
-                }
+                s.panel_scripts.bind(Some(&backend));
                 s.status_usage.bind(&backend);
                 s.transcript_display.children.bind(backend.clone());
                 s.transcript_display.usage_family.bind(backend.clone());
@@ -365,7 +360,6 @@ fn drain_chat(
                     s.conversation_stream_connected = true;
                     #[cfg(target_arch = "wasm32")]
                     platform::pairing::observe_conversation_authenticated(s, newly_connected);
-                    #[cfg(not(target_arch = "wasm32"))]
                     if newly_connected {
                         s.panel_scripts.revalidate();
                     }
@@ -594,7 +588,6 @@ fn drain_chat(
                 );
             }
             Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged) => {
-                #[cfg(not(target_arch = "wasm32"))]
                 s.panel_scripts.revalidate();
                 continue;
             }
@@ -905,6 +898,7 @@ fn drain_chat(
                 }
             }
             Event::Reconnecting | Event::ConnectionLost => {
+                s.panel_scripts.forget_pending();
                 let stream_lost = matches!(event, Event::ConnectionLost);
                 s.loading_from_connected_workspace = false;
                 let keep_stream_authority = matches!(

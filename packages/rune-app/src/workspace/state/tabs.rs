@@ -100,7 +100,6 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     let item = &mut ui.entries[ui.active];
     if let Some(cache) = item.cache.take() {
         cache.apply(s);
-        #[cfg(not(target_arch = "wasm32"))]
         s.panel_scripts.revalidate();
         if let Some(attempt_id) = cached_lock
             && s.composer.unconfirmed_state().is_none()

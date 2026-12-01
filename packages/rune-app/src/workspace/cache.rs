@@ -34,7 +34,6 @@ pub(super) struct Cache {
     status_usage: Box<crate::shell::status_usage::Panel>,
     /// The project's panel scripts stay with it: what one project reviews or removes is never
     /// answered in another's.
-    #[cfg(not(target_arch = "wasm32"))]
     panel_scripts: Box<crate::panel_scripts::Host>,
 }
 impl Cache {
@@ -596,8 +595,10 @@ impl Cache {
             status_permissions: std::mem::take(&mut s.status_permissions),
             status_services: std::mem::take(&mut s.status_services),
             status_usage: std::mem::take(&mut s.status_usage),
-            #[cfg(not(target_arch = "wasm32"))]
-            panel_scripts: std::mem::take(&mut s.panel_scripts),
+            panel_scripts: {
+                s.panel_scripts.forget_pending();
+                std::mem::take(&mut s.panel_scripts)
+            },
         }
     }
     pub fn apply(self, s: &mut State) {
@@ -632,10 +633,7 @@ impl Cache {
         s.status_permissions = self.status_permissions;
         s.status_services = self.status_services;
         s.status_usage = self.status_usage;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            s.panel_scripts = self.panel_scripts;
-        }
+        s.panel_scripts = self.panel_scripts;
     }
 }
 pub(super) fn status(

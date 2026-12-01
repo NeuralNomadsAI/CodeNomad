@@ -19,6 +19,12 @@ Katalog meta verilerine göz atmak yazarın panel kodunu indirmez veya çalışt
 
 Kurulum OpenCode'un yeniden başlatılmasını gerektirmez ve etkinleştirmeyi hiçbir zaman otomatik olarak sağlamaz.
 
+## Rune’da Luau uzantıları {#rune}
+
+Rune’da **ZIP dosyasından yükle…** seçeneğini kullanarak `manifest.json` ve `init.luau` içeren bir Luau paketi seçin. İzinleri inceleyip pakete güvendiğinizi onayladıktan sonra **Devre dışı yükle** seçeneğini kullanın. Yerel ZIP dosyasından yüklemek için çevrimiçi katalog gerekmez.
+
+Sunucu profilindeki Solid uzantısının Rune kataloğunda karşılığı varsa **Luau sürümünü yükle…** seçeneğiyle inceleyin. Karşılığı yoksa **Luau sürümü yok** görünür. Solid uzantıları, ayarları ve notları korunur. Betiği tarayıcıdan yükleyip yerel Rune uygulamasında etkinleştirebilirsiniz.
+
 ## Etkinleştirin ve kapsamını anlayın {#activate-scope}
 
 1. **Sağ paneli özelleştir** içindeki **Uzantılar** bölümünün üzerindeki eklenti satırına dönün. Yüklü ancak devre dışı eklentiler bu listede kalır.

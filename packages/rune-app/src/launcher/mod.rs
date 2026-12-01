@@ -324,6 +324,17 @@ enum Restored {
     Missing(String, bool),
 }
 impl Launcher {
+    pub(crate) fn project_backend(&self) -> Option<Backend> {
+        if self.authentication_required {
+            return None;
+        }
+        let mut backend = self.connection.clone()?;
+        backend.workspace.clone_from(&self.project.as_ref()?.id);
+        backend.session.clear();
+        backend.session_directory = None;
+        Some(backend)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn fixture() -> Self {
         Self::with_boot(std::sync::Arc::new(|| {}), None)
@@ -1127,7 +1138,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     .is_none_or(|id| !stopped_ids.contains(id))
             });
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if (s.incoming.is_none() && generation % 2 == 1 && (generation != previous || overflow)
             || other.contains(&codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged))
             && let Some(connection) = s.screen.launcher().and_then(|l| l.connection.as_ref())

@@ -19,6 +19,12 @@ La inspección descarga/revalida el paquete seleccionado; no ejecuta el código 
 
 La instalación no necesita reiniciar OpenCode y nunca concede activación automáticamente.
 
+## Extensiones Luau en Rune {#rune}
+
+En Rune, elige **Instalar desde ZIP…** y selecciona un paquete Luau con `manifest.json` e `init.luau`. Revisa sus permisos y confirma que confías en el paquete antes de elegir **Instalar desactivada**. Los ZIP locales funcionan sin el catálogo en línea.
+
+Si una extensión Solid de este perfil de servidor tiene un equivalente en el catálogo de Rune, elige **Instalar la versión Luau…** para revisarlo. Si no hay equivalente, se muestra **Sin versión Luau**. Se conservan las extensiones Solid, sus ajustes y sus notas. Puedes instalar el script desde el navegador y activarlo en la aplicación nativa de Rune.
+
 ## Activar y comprender el ámbito {#activate-scope}
 
 1. Vuelve a la fila del complemento sobre la sección **Extensiones** en **Personalizar panel derecho**. Los complementos instalados desactivados permanecen en esa lista.

@@ -19,6 +19,12 @@ Inspection downloads/revalidates the selected package; author code is not execut
 
 Installation needs no OpenCode restart and never grants activation automatically.
 
+## Luau extensions in Rune {#rune}
+
+In Rune, choose **Install from ZIP…** and select a Luau package with `manifest.json` and `init.luau`. Review its permissions and acknowledge trust before choosing **Install disabled**. Local ZIPs work without the online catalogue.
+
+If a Solid extension on this server profile has a counterpart in the Rune catalogue, choose **Install Luau version…** and review it. **No Luau version** appears when the catalogue has no counterpart. Solid extensions, settings and notes stay in place. You can install from the browser and activate the script in the native Rune app.
+
 ## Activate and understand the scope {#activate-scope}
 
 1. Return to the addon row above the **Extensions** disclosure in **Customize right panel**. Installed disabled addons remain in that list.

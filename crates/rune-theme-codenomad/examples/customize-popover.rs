@@ -55,7 +55,8 @@ fn extensions(s: &Gallery) -> Vec<El> {
                 "3f0c9a8d1e2b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5",
             )),
             nothing,
-            "Permissions, en plus de l’identifiant de la session actuelle, de la langue et de l’apparence :",
+            None,
+            "Permissions, en plus de l'identifiant de la session actuelle, de la langue et de l'apparence :",
             &[
                 "Lire les images renvoyées par l’outil read dans la conversation affichée.".into(),
                 "Ajouter du texte à la zone de saisie de la conversation affichée. N’envoie jamais de message.".into(),

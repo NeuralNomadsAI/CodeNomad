@@ -84,7 +84,6 @@ fn launch(
         Startup::Bound(backend) => s.status_services.attach(Some(backend)),
         Startup::Configured { .. } => s.status_services.attach(None),
     }
-    #[cfg(not(target_arch = "wasm32"))]
     if let Startup::Bound(backend) = &startup {
         s.panel_scripts.attach(Some(backend));
     }

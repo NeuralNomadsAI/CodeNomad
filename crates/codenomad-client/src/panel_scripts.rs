@@ -4,9 +4,13 @@ use crate::{
     backend::{Backend, read_json_limited},
     history::Result,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub const ZIP_BYTES: usize = 2 * 1024 * 1024;
 const LIST_BYTES: usize = 512 * 1024;
+const INSPECT_BYTES: usize = 8192;
 const SOURCES_BYTES: usize = 4 * 1024 * 1024;
 const CALL_BYTES: usize = 12 * 1024 * 1024;
 
@@ -24,6 +28,78 @@ pub struct Package {
     pub permissions: Vec<String>,
     pub digest: String,
     pub enabled: bool,
+}
+
+/// Read-only identity of an installed Solid extension.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SolidExtension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub repository: String,
+    pub digest: String,
+}
+
+impl SolidExtension {
+    pub fn equivalent(&self, script: &Package) -> bool {
+        self.id == script.id
+            && self
+                .repository
+                .trim_end_matches('/')
+                .eq_ignore_ascii_case(script.repository.trim_end_matches('/'))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZipError {
+    Invalid,
+    Manifest,
+    TooLarge,
+    Conflict,
+    Unavailable,
+}
+
+pub fn transient_inventory_error(error: &crate::history::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .is_none_or(|status| status.is_server_error() || matches!(status.as_u16(), 408 | 429))
+}
+
+fn encode_zip(bytes: &[u8]) -> std::result::Result<String, ZipError> {
+    if bytes.len() > ZIP_BYTES {
+        return Err(ZipError::TooLarge);
+    }
+    if bytes.is_empty() {
+        return Err(ZipError::Invalid);
+    }
+    Ok(STANDARD.encode(bytes))
+}
+
+async fn zip_response(
+    request: reqwest::RequestBuilder,
+    limit: usize,
+) -> std::result::Result<Value, ZipError> {
+    let response = timed(request, 20)
+        .send()
+        .await
+        .map_err(|_| ZipError::Unavailable)?;
+    match response.status().as_u16() {
+        200 => read_json_limited(response, limit)
+            .await
+            .map_err(|_| ZipError::Unavailable),
+        400 => {
+            let body = read_json_limited(response, INSPECT_BYTES).await.ok();
+            if body.is_some_and(|body| body["error"] == "panel-extension-manifest") {
+                Err(ZipError::Manifest)
+            } else {
+                Err(ZipError::Invalid)
+            }
+        }
+        409 => Err(ZipError::Conflict),
+        413 => Err(ZipError::TooLarge),
+        _ => Err(ZipError::Unavailable),
+    }
 }
 
 fn package(row: &Value) -> Option<Package> {
@@ -89,6 +165,58 @@ impl Backend {
         self.panel_script_rows("/catalog").await
     }
 
+    /// Solid extensions on the captured backend's profile that lack an installed Luau package.
+    pub async fn solid_panel_extensions(&self) -> Result<Vec<SolidExtension>> {
+        let response = timed(self.client.get(self.panel_scripts_url("/solid")), 20)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(serde_json::from_value(
+            read_json_limited(response, LIST_BYTES).await?,
+        )?)
+    }
+
+    /// Validates a local ZIP and returns the manifest and byte digest for review.
+    pub async fn inspect_panel_script_zip(
+        &self,
+        bytes: &[u8],
+    ) -> std::result::Result<Package, ZipError> {
+        let body = json!({ "archiveBase64": encode_zip(bytes)? });
+        let result = zip_response(
+            self.client
+                .post(self.panel_scripts_url("/inspect"))
+                .json(&body),
+            INSPECT_BYTES,
+        )
+        .await?;
+        package(&result).ok_or(ZipError::Unavailable)
+    }
+
+    /// Installs the exact reviewed ZIP, comparing the package installed at the time of review.
+    pub async fn install_panel_script_zip(
+        &self,
+        bytes: &[u8],
+        reviewed: &Package,
+        installed: Option<&str>,
+    ) -> std::result::Result<(), ZipError> {
+        let body = json!({
+            "archiveBase64": encode_zip(bytes)?,
+            "digest": reviewed.digest,
+            "installed": installed,
+            "acknowledged": true,
+        });
+        let result = zip_response(
+            self.client.post(self.panel_scripts_url("")).json(&body),
+            INSPECT_BYTES,
+        )
+        .await?;
+        if result["installed"] == true {
+            Ok(())
+        } else {
+            Err(ZipError::Unavailable)
+        }
+    }
+
     /// Installs the catalogue's `package`, the user having read its manifest over `installed`,
     /// the digest installed then (`None`: none). The backend refuses when the archive's
     /// manifest is another one, or when the installed package has changed since.
@@ -97,7 +225,30 @@ impl Backend {
         package: &Package,
         installed: Option<&str>,
     ) -> Result<()> {
-        let body = json!({
+        self.install_catalog_panel_script(package, installed, None)
+            .await
+    }
+
+    /// Installs the reviewed catalogue counterpart of a still-installed Solid extension.
+    pub async fn install_solid_panel_script(
+        &self,
+        package: &Package,
+        solid: &SolidExtension,
+    ) -> Result<()> {
+        if !solid.equivalent(package) {
+            return Err("unrelated Solid extension".into());
+        }
+        self.install_catalog_panel_script(package, None, Some(&solid.digest))
+            .await
+    }
+
+    async fn install_catalog_panel_script(
+        &self,
+        package: &Package,
+        installed: Option<&str>,
+        solid: Option<&str>,
+    ) -> Result<()> {
+        let mut body = json!({
             "id": package.id,
             "digest": package.digest,
             "manifest": {
@@ -113,6 +264,9 @@ impl Backend {
             "installed": installed,
             "acknowledged": true,
         });
+        if let Some(solid) = solid {
+            body["solidDigest"] = json!(solid);
+        }
         timed(
             self.client
                 .post(self.panel_scripts_url("/catalog/install"))
