@@ -335,7 +335,7 @@ pub fn export_attachment(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let scope = s.input_scope.clone();
-        tx.save_file(
+        tx.pick_save_file(
             rune::file_dialog::FileDialogOptions {
                 file_name: Some(name.into()),
                 ..Default::default()
@@ -345,7 +345,7 @@ pub fn export_attachment(
                     return;
                 }
                 match result {
-                    Ok(Some(path)) => {
+                    Ok(Some(file)) => {
                         if !crate::chat::attachments::Reader::confirm_save_dialog(s, token) {
                             return;
                         }
@@ -354,7 +354,7 @@ pub fn export_attachment(
                         let wake = s.wake.clone();
                         spawn(async move {
                             let ok = tokio::task::spawn_blocking(move || {
-                                std::fs::write(path, bytes.as_slice())
+                                file.write_bytes(bytes.as_slice())
                             })
                             .await
                             .is_ok_and(|result| result.is_ok());

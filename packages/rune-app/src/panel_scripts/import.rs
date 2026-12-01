@@ -145,25 +145,8 @@ async fn read(file: FileHandle) -> Result<Arc<[u8]>, &'static str> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Some(path) = file.path() {
-            return device_picker::read(&device_picker::Source::Path(path.to_owned()), ZIP_BYTES)
-                .await
-                .map_err(map_error);
-        }
-        tokio::task::spawn_blocking(move || {
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            file.reader()
-                .map_err(|_| READ_FAILED)?
-                .take(ZIP_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| READ_FAILED)?;
-            if bytes.len() > ZIP_BYTES {
-                return Err(error_key(ZipError::TooLarge));
-            }
-            Ok(bytes.into())
-        })
-        .await
-        .map_err(|_| READ_FAILED)?
+        device_picker::read(&device_picker::Source::Document(file), ZIP_BYTES)
+            .await
+            .map_err(map_error)
     }
 }
