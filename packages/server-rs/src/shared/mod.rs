@@ -645,7 +645,7 @@ pub async fn serve_local(
             }
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             accepted = listener.accept() => {
-                let (stream, _) = match accepted {
+                let (stream, peer) = match accepted {
                     Ok(pair) => pair,
                     Err(_) => {
                         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -658,8 +658,13 @@ pub async fn serve_local(
                 tasks.spawn(async move {
                     let cancel = WriteCancel::new();
                     let io = WriteStallIo::new(stream, std::time::Duration::from_secs(30), cancel.clone());
+                    let service = abortable_service(router, cancel);
+                    let local = hyper::service::service_fn(move |mut request: hyper::Request<_>| {
+                        request.extensions_mut().insert(axum::extract::ConnectInfo(peer));
+                        hyper::service::Service::call(&service, request)
+                    });
                     let conn = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(hyper_util::rt::TokioIo::new(io), abortable_service(router, cancel))
+                        .serve_connection(hyper_util::rt::TokioIo::new(io), local)
                         .with_upgrades();
                     tokio::pin!(conn);
                     tokio::select! {

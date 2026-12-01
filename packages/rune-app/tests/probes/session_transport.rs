@@ -153,6 +153,7 @@ pub fn contract() {
             | Event::UpstreamReady
             | Event::AgentControl(_)
             | Event::ObservedRunning { .. }
+            | Event::ShellObserved { .. }
             | Event::Workspace(_)
             | Event::Preferences(_)
             | Event::Reasoning(..)

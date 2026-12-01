@@ -137,8 +137,19 @@ pub(super) fn classify(line: &str) -> Line {
                 | DEVELOPER_EXECUTE
                 | DEVELOPER_RESTART_SCOPE
                 | DEVELOPER_RECONNECT
-        ) && now < deadline
+        ) || (cfg!(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux"
+        )) && matches!(method, "browser.probe" | "browser.execute"))
         {
+            if now >= deadline {
+                return Line::Native {
+                    response: native_error(id, "Native request expired before execution"),
+                    expires,
+                    deadline,
+                };
+            }
             return Line::NativeDeveloper {
                 id: id.to_owned(),
                 method: method.to_owned(),

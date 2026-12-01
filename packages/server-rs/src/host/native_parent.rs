@@ -16,6 +16,13 @@ type Reply = oneshot::Sender<Result<Value, String>>;
 /// `None` once closed for shutdown.
 static PENDING: Mutex<Option<BTreeMap<String, Reply>>> = Mutex::new(Some(BTreeMap::new()));
 
+struct PendingRequest(String);
+impl Drop for PendingRequest {
+    fn drop(&mut self) {
+        PENDING.lock().unwrap().as_mut().and_then(|pending| pending.remove(&self.0));
+    }
+}
+
 pub fn available() -> bool {
     crate::config::native_parent()
 }
@@ -65,13 +72,11 @@ async fn exchange_until(method: &str, params: Value, deadline: i64) -> Result<Va
         "{REQUEST_PREFIX}{}\n",
         json!({"v": 1, "id": id, "method": method, "params": params, "deadline": deadline})
     ));
+    let _pending = PendingRequest(id);
     match tokio::time::timeout_at(expires, rx).await {
         Ok(Ok(result)) if tokio::time::Instant::now() < expires => result,
         Ok(Err(_)) => Err("Native parent is shutting down".into()),
-        _ => {
-            PENDING.lock().unwrap().as_mut().map(|p| p.remove(&id));
-            Err(timeout())
-        }
+        _ => Err(timeout()),
     }
 }
 

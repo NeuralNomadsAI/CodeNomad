@@ -2,6 +2,7 @@
 //! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
 use super::{
     bridge::{self, Element},
+    native_browser_bridge::Document,
     viewport_picker::Preset,
 };
 use crate::backend::Backend;
@@ -22,6 +23,7 @@ pub(super) struct PlatformHost {
     profile: Option<(Preset, f64)>,
     comment_mode: bool,
     comment_read: Option<Rc<RefCell<Option<String>>>>,
+    document: Document,
 }
 
 fn error_to_i18n_key(err: WebViewError) -> &'static str {
@@ -117,6 +119,24 @@ impl PlatformHost {
         self.unavailable_key
     }
 
+    pub(super) fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub(super) fn document_mut(&mut self) -> &mut Document {
+        &mut self.document
+    }
+
+    pub(super) fn snapshot(
+        &self,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.view
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?
+            .snapshot(callback)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ensure(
         &mut self,
@@ -182,6 +202,7 @@ impl PlatformHost {
         };
         match EmbeddedWebView::create(config, wake) {
             Ok(view) => {
+                self.document = Document::new();
                 self.active_key = Some(key);
                 self.active_restricted = restricted;
                 self.failed_key = None;
@@ -235,6 +256,7 @@ impl PlatformHost {
             return;
         };
         if !visible {
+            self.document.visible = false;
             view.set_visible(false);
             return;
         }
@@ -245,13 +267,14 @@ impl PlatformHost {
             .and_then(|rect| Bounds::from_logical(rect, scale))
             .and_then(|bounds| fit_native_viewport(bounds, scale, preset))
         {
-            let _ = view.set_bounds(bounds, scale);
+            self.document.visible = view.set_bounds(bounds, scale).is_ok();
             let profile = (preset, zoom);
             if self.profile != Some(profile) && view.set_preview_profile(preset.mobile(), zoom) {
                 self.profile = Some(profile);
             }
-            view.set_visible(true);
+            view.set_visible(self.document.visible);
         } else {
+            self.document.visible = false;
             view.set_visible(false);
         }
     }
@@ -262,6 +285,7 @@ impl PlatformHost {
         };
         let events = view.poll_events();
         for event in &events {
+            self.document.observe(event);
             match event {
                 WebViewEvent::InitFailed(err) => {
                     self.unavailable_key = Some(error_to_i18n_key(*err))
@@ -275,6 +299,7 @@ impl PlatformHost {
 
     pub(super) fn hide(&mut self) {
         self.set_comment_mode(false);
+        self.document.visible = false;
         if let Some(view) = &mut self.view {
             view.set_visible(false);
         }
@@ -284,6 +309,7 @@ impl PlatformHost {
         self.comment_mode = false;
         self.comment_read = None;
         self.profile = None;
+        self.document = Document::default();
         if let Some(mut view) = self.view.take() {
             view.close();
         }

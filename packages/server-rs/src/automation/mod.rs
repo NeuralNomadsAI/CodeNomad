@@ -2,7 +2,7 @@
 //! registration, token, session ownership and the desktop host's browser and window requests.
 //! Memory and Missions modes are answered by their domains.
 pub mod actions;
-mod browser;
+pub(crate) mod browser;
 mod developer;
 pub mod diagnostics;
 mod registry;

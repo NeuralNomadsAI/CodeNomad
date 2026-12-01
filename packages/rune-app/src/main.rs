@@ -471,6 +471,8 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= preview::poll(s, tx);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    preview::native_browser_hold::sync(s);
     platform::wake_lock::sync(s);
     #[cfg(not(target_arch = "wasm32"))]
     platform::launch::sync(s);
@@ -608,6 +610,8 @@ fn run_app() {
         },
         |s, tx| {
             s.notifications.clear_badge();
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            s.preview.native_browser_hold.close();
             #[cfg(not(target_arch = "wasm32"))]
             platform::window_placement::save();
             #[cfg(not(target_arch = "wasm32"))]

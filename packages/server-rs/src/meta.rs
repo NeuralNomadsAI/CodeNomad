@@ -332,6 +332,7 @@ mod tests {
             .merge(crate::sessions::routes(shutdown))
             .merge(crate::events::routes())
             .merge(crate::previews::routes())
+            .merge(crate::native_browser::routes())
             .merge(crate::sidecars::routes())
             .merge(crate::speech::routes())
             .merge(crate::usage::routes())
@@ -351,6 +352,9 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let base = format!("http://{addr}");
+        let hold =
+            client.delete(format!("{base}/api/native-browser/holds/{}", uuid::Uuid::new_v4())).send().await.unwrap();
+        assert_eq!(hold.status(), reqwest::StatusCode::FORBIDDEN);
 
         // Each declared capability must map to a mounted route (status != 418).
         let probes: &[(&str, reqwest::Method, &str)] = &[

@@ -39,6 +39,7 @@ struct Inner {
     disposed: bool,
     allowed_sidecar_scope: Option<(String, String)>,
     current_origin: Option<String>,
+    navigation: Option<usize>,
     pending_initial_url: Option<String>,
     cookies_pending: usize,
     last_frame: Option<CGRect>,
@@ -154,7 +155,6 @@ define_class!(
                         if let Some(origin) = extract_origin(&uri) {
                             guard.current_origin = Some(origin);
                         }
-                        guard.push_event(WebViewEvent::NavigationStarting(uri));
                         WKNavigationActionPolicy::Allow
                     }
                 }
@@ -198,8 +198,22 @@ define_class!(
             decision_handler.call((policy,));
         }
 
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn did_start_navigation(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
+            if let Some(inner) = self.ivars().inner.upgrade()
+                && let Ok(mut guard) = inner.try_borrow_mut()
+                && !guard.disposed
+            {
+                guard.navigation =
+                    navigation.map(|navigation| std::ptr::from_ref(navigation) as usize);
+                guard.push_event(WebViewEvent::NavigationStarting(
+                    webview_url_string(web_view).unwrap_or_default(),
+                ));
+            }
+        }
+
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn did_commit_navigation(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn did_commit_navigation(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
             let Some(inner_rc) = self.ivars().inner.upgrade() else {
                 return;
             };
@@ -207,6 +221,8 @@ define_class!(
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
                 && !guard.disposed
+                && guard.navigation
+                    == navigation.map(|navigation| std::ptr::from_ref(navigation) as usize)
             {
                 if let Some(url) = url {
                     guard.push_event(WebViewEvent::SourceChanged(url));
@@ -219,7 +235,7 @@ define_class!(
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
-        fn did_finish_navigation(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn did_finish_navigation(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
             let Some(inner_rc) = self.ivars().inner.upgrade() else {
                 return;
             };
@@ -227,6 +243,8 @@ define_class!(
             let (can_go_back, can_go_forward) = read_history_flags(web_view);
             if let Ok(mut guard) = inner_rc.try_borrow_mut()
                 && !guard.disposed
+                && guard.navigation
+                    == navigation.map(|navigation| std::ptr::from_ref(navigation) as usize)
             {
                 if let Some(url) = url {
                     guard.push_event(WebViewEvent::SourceChanged(url));
@@ -243,20 +261,20 @@ define_class!(
         fn did_fail_navigation(
             &self,
             web_view: &WKWebView,
-            _navigation: Option<&WKNavigation>,
+            navigation: Option<&WKNavigation>,
             _error: &NSError,
         ) {
-            self.emit_load_failed(web_view);
+            self.emit_load_failed(web_view, navigation);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn did_fail_provisional_navigation(
             &self,
             web_view: &WKWebView,
-            _navigation: Option<&WKNavigation>,
+            navigation: Option<&WKNavigation>,
             _error: &NSError,
         ) {
-            self.emit_load_failed(web_view);
+            self.emit_load_failed(web_view, navigation);
         }
     }
 
@@ -295,13 +313,15 @@ impl RuneWebViewDelegate {
         unsafe { msg_send![super(alloc), init] }
     }
 
-    fn emit_load_failed(&self, web_view: &WKWebView) {
+    fn emit_load_failed(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
         let Some(inner_rc) = self.ivars().inner.upgrade() else {
             return;
         };
         let (can_go_back, can_go_forward) = read_history_flags(web_view);
         if let Ok(mut guard) = inner_rc.try_borrow_mut()
             && !guard.disposed
+            && guard.navigation
+                == navigation.map(|navigation| std::ptr::from_ref(navigation) as usize)
         {
             guard.push_event(WebViewEvent::NavigationCompleted {
                 success: false,
@@ -447,6 +467,46 @@ pub(crate) struct PlatformWebView {
 }
 
 impl PlatformWebView {
+    pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
+        let state = self
+            .inner
+            .try_borrow()
+            .map_err(|_| WebViewError::RuntimeInitFailed)?;
+        if state.disposed || state.restricted || state.last_visible != Some(true) {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        drop(state);
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        let world = unsafe {
+            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"))
+        };
+        let callback = RefCell::new(Some(callback));
+        let capture = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            let Some(callback) = callback.borrow_mut().take() else {
+                return;
+            };
+            // SAFETY: WebKit's callback keeps the borrowed result alive for this call.
+            let text = unsafe { value.as_ref() }
+                .filter(|_| error.is_null())
+                .and_then(|value| value.downcast_ref::<NSString>())
+                .map(ToString::to_string);
+            callback(text.ok_or(WebViewError::RuntimeInitFailed));
+        });
+        // SAFETY: fixed read-only program in the preview's isolated content world, on its main thread.
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(crate::SNAPSHOT_PROGRAM),
+                None,
+                &world,
+                Some(&capture),
+            )
+        };
+        Ok(())
+    }
+
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
         let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
         let ParentWindow::AppKit(ns_view_ptr) = config.parent else {
@@ -471,6 +531,7 @@ impl PlatformWebView {
             disposed: false,
             allowed_sidecar_scope,
             current_origin: initial_origin,
+            navigation: None,
             pending_initial_url: Some(config.initial_url.clone()),
             cookies_pending: cookies.len(),
             last_frame: None,

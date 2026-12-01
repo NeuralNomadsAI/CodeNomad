@@ -1,0 +1,303 @@
+//! The shown, locally bound conversation owns one browser attachment hold.
+use std::time::Duration;
+
+use codenomad_client::{
+    Receiver, Sender, bounded,
+    http::{is_loopback_http_url, random_uuid_v4},
+    native_browser::{
+        answer_native_browser_request, hold_native_browser, next_native_browser_request,
+        release_native_browser,
+    },
+};
+
+use crate::{State, backend::Backend, platform};
+
+const RENEW: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+pub(crate) struct ViewHold(Option<Active>);
+
+struct Active {
+    backend: Backend,
+    stop: Sender<()>,
+    done: Receiver<()>,
+}
+
+fn same_target(a: &Backend, b: &Backend) -> bool {
+    a.base == b.base
+        && a.workspace == b.workspace
+        && a.session == b.session
+        && a.client.same_connection(&b.client)
+}
+
+impl ViewHold {
+    fn sync(&mut self, desired: Option<Backend>) {
+        if self
+            .0
+            .as_ref()
+            .zip(desired.as_ref())
+            .is_some_and(|(active, desired)| same_target(&active.backend, desired))
+        {
+            return;
+        }
+        self.0.take();
+        if let Some(backend) = desired
+            && let Ok(id) = random_uuid_v4()
+        {
+            let (stop, stopped) = bounded(1);
+            let (completed, done) = bounded(1);
+            let connection = backend.clone();
+            platform::spawn(async move {
+                let channel = (!cfg!(test)).then(|| {
+                    let (connection, id, stopped) =
+                        (connection.clone(), id.clone(), stopped.clone());
+                    tokio::spawn(async move { serve(&connection, &id, stopped).await })
+                });
+                maintain(&connection, &id, stopped, RENEW).await;
+                if let Some(channel) = channel {
+                    channel.abort();
+                }
+                let _ = completed.try_send(());
+            });
+            self.0 = Some(Active {
+                backend,
+                stop,
+                done,
+            });
+        }
+    }
+
+    pub(crate) fn close(&mut self) {
+        if let Some(Active { stop, done, .. }) = self.0.take() {
+            stop.close();
+            // Give the release a turn before the owning process shuts down its backend.
+            platform::block_on(async {
+                let _ = tokio::time::timeout(Duration::from_millis(500), done.recv()).await;
+            });
+        }
+    }
+}
+
+async fn serve(backend: &Backend, id: &str, stopped: Receiver<()>) {
+    while !stopped.is_closed() {
+        match next_native_browser_request(backend, id).await {
+            Ok(Some(command)) if !stopped.is_closed() => {
+                if let Some(request) = command["id"].as_str() {
+                    let result =
+                        super::native_browser_bridge::from_relay(&command, stopped.clone()).await;
+                    if !stopped.is_closed() {
+                        let _ = answer_native_browser_request(backend, id, request, result).await;
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(_) => platform::sleep(Duration::from_millis(500)).await,
+        }
+    }
+}
+
+async fn maintain(backend: &Backend, id: &str, stopped: Receiver<()>, renew: Duration) {
+    if stopped.is_closed() {
+        return;
+    }
+    let mut next = tokio::time::Instant::now();
+    loop {
+        let _ = hold_native_browser(backend, id).await;
+        next += renew;
+        // Finish a sent PUT before DELETE so a slow renewal cannot resurrect a retired view.
+        if stopped.is_closed() || tokio::time::timeout_at(next, stopped.recv()).await.is_ok() {
+            let _ = release_native_browser(backend, id).await;
+            return;
+        }
+    }
+}
+
+pub(crate) fn target(s: &State) -> Option<Backend> {
+    if s.screen.is_launcher()
+        || s.stream_offline
+        || s.phase.reconnecting()
+        || s.phase == crate::Phase::Failed
+        || crate::chat::reader::placement_pending(s)
+    {
+        return None;
+    }
+    let launcher = s.screen.launcher()?;
+    let project = launcher.project.as_ref()?;
+    let backend = launcher.connection.as_ref()?;
+    let (_, saved) = crate::workspace::active_workspace(s)?;
+    let session = saved
+        .active_session_id
+        .as_ref()
+        .filter(|id| !id.is_empty())?;
+    let bound = s.composer.picker.backend()?;
+    if !launcher.local_connection()
+        || launcher.authentication_required
+        || saved.backend_id.is_some()
+        || !is_loopback_http_url(&backend.base)
+        || !bound.client.same_connection(&backend.client)
+        || bound.base != backend.base
+        || bound.workspace != project.id
+        || bound.session != *session
+    {
+        return None;
+    }
+    Some(bound.clone())
+}
+
+pub(crate) fn sync(s: &mut State) {
+    let desired = target(s);
+    s.preview.native_browser_hold.sync(desired);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+        net::TcpListener,
+    };
+
+    fn shown(base: &str) -> State {
+        let mut s = crate::init();
+        let mut l = crate::launcher::Launcher::fixture();
+        l.set_fixture_host(platform::LocalHost::fixture(|| {
+            platform::ManagedRenewal::Denied
+        }));
+        let project = crate::catalog::Project {
+            id: "ws-1".into(),
+            path: "/project".into(),
+            temporary: false,
+        };
+        let mut backend = Backend::unauthenticated(base).unwrap();
+        l.connection = Some(backend.clone());
+        l.project = Some(project.clone());
+        s.screen = crate::Screen::Chat {
+            launcher: Some(Box::new(l)),
+        };
+        let mut ui = crate::workspace::Ui::new();
+        ui.mark_ready();
+        s.workspace = Some(ui);
+        crate::workspace::opened(&mut s, &project);
+        backend.workspace = project.id;
+        backend.session = "ses_first".into();
+        crate::workspace::bound(&mut s, &backend);
+        s.composer.picker.bind(backend);
+        s
+    }
+
+    async fn request(listener: &TcpListener) -> (String, serde_json::Value) {
+        let (socket, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut socket = BufReader::new(socket);
+        let mut request = String::new();
+        socket.read_line(&mut request).await.unwrap();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        socket.read_exact(&mut body).await.unwrap();
+        socket
+            .get_mut()
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        (
+            request.trim_end().into(),
+            serde_json::from_slice(&body).unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn view_acquires_locally_and_releases_when_offline_switching_sessions_or_leaving() {
+        platform::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut s = shown(&format!("http://{}/", listener.local_addr().unwrap()));
+            let mut first = target(&s).unwrap();
+            let mut hold = ViewHold::default();
+            hold.sync(Some(first.clone()));
+            let (put, body) = request(&listener).await;
+            assert_eq!(body["sessionId"], "ses_first");
+            let old = put.strip_prefix("PUT ").unwrap();
+            s.stream_offline = true;
+            hold.sync(target(&s));
+            assert_eq!(request(&listener).await.0, format!("DELETE {old}"));
+
+            s.stream_offline = false;
+            hold.sync(target(&s));
+            let (put, _) = request(&listener).await;
+            first.session = "ses_second".into();
+            crate::workspace::bound(&mut s, &first);
+            s.composer.picker.bind(first);
+            hold.sync(target(&s));
+            let (a, b) = (request(&listener).await, request(&listener).await);
+            assert!([&a.0, &b.0].contains(&&put.replacen("PUT ", "DELETE ", 1)));
+            assert_eq!(
+                if a.0.starts_with("PUT ") { a.1 } else { b.1 }["sessionId"],
+                "ses_second"
+            );
+
+            s.screen.launcher_mut().unwrap().connection =
+                Some(Backend::unauthenticated("https://remote.invalid/").unwrap());
+            hold.sync(target(&s));
+            assert!(request(&listener).await.0.starts_with("DELETE "));
+            s.screen.show_launcher();
+            assert!(target(&s).is_none());
+        });
+    }
+
+    #[test]
+    fn lease_renews_with_same_id_and_waits_for_the_last_put_before_release() {
+        platform::block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backend = target(&shown(&format!(
+                "http://{}/",
+                listener.local_addr().unwrap()
+            )))
+            .unwrap();
+            let (tx, rx) = bounded(1);
+            let id = random_uuid_v4().unwrap();
+            let task = tokio::spawn(async move {
+                maintain(&backend, &id, rx, Duration::from_millis(50)).await
+            });
+            let put = request(&listener).await;
+            assert_eq!(request(&listener).await, put);
+            tx.close();
+            assert_eq!(
+                request(&listener).await.0,
+                put.0.replacen("PUT ", "DELETE ", 1)
+            );
+            task.await.unwrap();
+            assert_eq!(RENEW.as_secs(), 15);
+        });
+    }
+
+    #[test]
+    fn closing_window_sends_release_before_returning() {
+        let listener = platform::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let mut hold = ViewHold::default();
+        hold.sync(target(&shown(&base)));
+        let (put, _) = platform::block_on(request(&listener));
+        let (tx, rx) = bounded(1);
+        platform::spawn(async move {
+            let _ = tx.send(request(&listener).await).await;
+        });
+        hold.close();
+        assert_eq!(
+            rx.recv_blocking().unwrap().0,
+            put.replacen("PUT ", "DELETE ", 1)
+        );
+    }
+}

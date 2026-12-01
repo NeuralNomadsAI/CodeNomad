@@ -19,6 +19,12 @@ mod bridge;
 pub(crate) mod comment;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod native;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) mod native_browser_bridge;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub(crate) mod native_browser_hold;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod native_browser_snapshot;
 pub(crate) mod owners;
 pub(crate) mod state;
 #[cfg(all(
@@ -86,6 +92,10 @@ struct ProxyFlight {
 
 #[derive(Default)]
 pub(crate) struct Host {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(crate) native_browser_hold: native_browser_hold::ViewHold,
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    native_browser_bridge: Option<native_browser_bridge::Bridge>,
     pub(crate) owners: BrowserPreviewOwners,
     pub(crate) window: Option<WindowHandle>,
     pub(crate) sessions: HashMap<String, SessionPreview>,
@@ -130,6 +140,11 @@ impl Host {
 
 pub(crate) fn attach_window(s: &mut State, window: WindowHandle) {
     s.preview.window = Some(window);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if s.preview.native_browser_bridge.is_none() {
+        s.preview.native_browser_bridge =
+            Some(native_browser_bridge::Bridge::attach(s.wake.clone()));
+    }
     sync(s);
 }
 
@@ -809,6 +824,10 @@ pub(crate) fn on_sidecar_removed(s: &mut State, id: &str) {
 }
 
 pub(crate) fn close_all(s: &mut State) {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        s.preview.native_browser_bridge = None;
+    }
     s.preview.platform.close();
     s.preview.viewport_bounds = None;
     s.preview.owners.release(MAIN_WINDOW_ID, None);
@@ -1263,6 +1282,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
     // 3. Always re-sync bounds and occlusion so modals/menus hide the child view immediately.
     sync(s);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        changed |= native_browser_bridge::poll(s, tx);
+    }
     // Keep GLib/WebKitGTK responsive while a Linux child WebView is active inside winit's loop.
     #[cfg(target_os = "linux")]
     if s.preview.is_native_active() {
