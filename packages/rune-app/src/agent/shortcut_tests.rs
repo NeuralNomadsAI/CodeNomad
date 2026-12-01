@@ -17,6 +17,7 @@ fn view_he(s: &State, cx: &mut Cx<State>) -> El {
 fn permission(id: &str, supported: bool) -> Permission {
     Permission {
         id: id.into(),
+        session_id: String::new(),
         action: "bash".into(),
         resources: vec!["cargo test".into()],
         message: "Run tests".into(),
@@ -73,6 +74,7 @@ fn runtime_with_channels(
     let mut ui = Ui::new(Handle {
         connection: None,
         workspace_id: None,
+        session_id: String::new(),
         jobs,
         permissions,
         permission_mutations: None,
@@ -136,7 +138,7 @@ fn permission_dock_shortcuts_approve_reject_and_respect_text_field_focus() {
         rt.key(KeyEvent { key, mods });
         rt.frame(0.02);
         match perm_rx.try_recv() {
-            Ok(PendingJob::Act(Action::Permission(id, decision, _, _), _)) => {
+            Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _)) => {
                 assert_eq!(id, "perm-1");
                 assert_eq!(decision, expected_decision);
             }
@@ -211,7 +213,7 @@ fn permission_dock_shortcuts_approve_reject_and_respect_text_field_focus() {
     });
     rt.frame(0.02);
     match perm_rx.try_recv() {
-        Ok(PendingJob::Act(Action::Permission(id, decision, msg, _), _)) => {
+        Ok(PendingJob::Act(Action::Permission(id, decision, msg, _, _), _)) => {
             assert_eq!(id, "perm-2");
             assert_eq!(decision, "once");
             assert_eq!(msg, "yan");
@@ -271,7 +273,7 @@ fn unsupported_permission_and_picker_block_shortcuts_safely() {
     rt.frame(0.02);
     assert!(matches!(
         perm_rx.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, d, _, _), _)) if id == "perm-unsup" && d == "reject"
+        Ok(PendingJob::Act(Action::Permission(id, d, _, _, _), _)) if id == "perm-unsup" && d == "reject"
     ));
 
     // Model picker open must suppress interruption shortcuts.
@@ -347,7 +349,7 @@ fn unreviewed_patch_blocks_buttons_and_every_approval_shortcut_but_allows_reject
     rt.frame(0.02);
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, None), _))
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, None, _), _))
             if id == "one" && decision == "reject"
     ));
 }
@@ -383,7 +385,7 @@ fn final_diff_page_enables_approval_only_for_the_reviewed_request() {
     click(&mut rt, "allow_always");
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(diff)), _))
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(diff), _), _))
             if id == "one" && decision == "always" && Some(&diff) == with_diff("one", &patch).diff.as_ref()
     ));
 }
@@ -439,7 +441,7 @@ fn only_successful_full_copy_unlocks_the_current_diff() {
     rt.frame(0.02);
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_)), _))
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_), _), _))
             if id == "one" && decision == "once"
     ));
 }
@@ -461,7 +463,7 @@ fn deferred_permission_source_follows_selection_without_locking_denial() {
         ui.select_request("two".into());
     });
     let generation = match replies.try_recv() {
-        Ok(PendingJob::PermissionDetail(id, generation)) if id == "one" => generation,
+        Ok(PendingJob::PermissionDetail(_, id, generation)) if id == "one" => generation,
         _ => panic!("expected detail request for the first selected permission"),
     };
     rt.update(|s, _| {
@@ -471,7 +473,7 @@ fn deferred_permission_source_follows_selection_without_locking_denial() {
         assert_eq!(ui.permissions[1].diff, Some(PermissionDiff::Deferred));
     });
     let generation = match replies.try_recv() {
-        Ok(PendingJob::PermissionDetail(id, generation)) if id == "two" => generation,
+        Ok(PendingJob::PermissionDetail(_, id, generation)) if id == "two" => generation,
         _ => panic!("expected detail request for the second selected permission"),
     };
     rt.update(|s, _| {
@@ -486,7 +488,7 @@ fn deferred_permission_source_follows_selection_without_locking_denial() {
     click(&mut rt, "allow_once");
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_)), _))
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_), _), _))
             if id == "two" && decision == "once"
     ));
 }
@@ -524,7 +526,7 @@ fn passive_queue_reads_and_failures_keep_a_known_request_rejectable() {
         click(&mut rt, "reject");
         assert!(matches!(
             dispatched.try_recv(),
-            Ok(PendingJob::Act(Action::Permission(id, decision, _, None), _))
+            Ok(PendingJob::Act(Action::Permission(id, decision, _, None, _), _))
                 if id == "one" && decision == "reject"
         ));
     }
@@ -544,7 +546,7 @@ fn patch_with_nul_can_be_reviewed_by_paging_without_a_truncated_copy() {
     click(&mut rt, "allow_once");
     assert!(matches!(
         replies.try_recv(),
-        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_)), _))
+        Ok(PendingJob::Act(Action::Permission(id, decision, _, Some(_), _), _))
             if id == "one" && decision == "once"
     ));
 }
@@ -585,7 +587,7 @@ fn approval_does_not_require_review_without_a_patch_or_at_the_utf16_limit() {
         click(&mut rt, "allow_once");
         assert!(matches!(
             replies.try_recv(),
-            Ok(PendingJob::Act(Action::Permission(id, decision, _, _), _))
+            Ok(PendingJob::Act(Action::Permission(id, decision, _, _, _), _))
                 if id == "one" && decision == "once"
         ));
     }

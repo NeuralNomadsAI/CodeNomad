@@ -169,6 +169,7 @@ pub enum AgentLane {
     Session,
     Permissions,
     Forms,
+    ExternalRequests,
 }
 #[derive(Debug)]
 pub enum Event {
@@ -179,6 +180,10 @@ pub enum Event {
     AgentHint(bool),
     UpstreamReady,
     AgentControl(AgentLane),
+    ExternalRequestResolved {
+        form: bool,
+        id: String,
+    },
     SessionUsage(crate::content::Usage),
     FamilyUsage(crate::content::FamilyChange),
     ObservedRunning {

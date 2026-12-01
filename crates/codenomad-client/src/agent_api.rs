@@ -38,12 +38,23 @@ pub struct Model {
 #[derive(Clone)]
 pub struct Permission {
     pub id: String,
+    pub session_id: String,
     pub action: String,
     pub resources: Vec<String>,
     pub message: String,
     pub supported: bool,
     pub tool: Option<ToolSource>,
     pub diff: Option<PermissionDiff>,
+}
+
+impl Permission {
+    pub fn target_session<'a>(&'a self, current: &'a str) -> &'a str {
+        if self.session_id.is_empty() {
+            current
+        } else {
+            self.session_id.as_str()
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PermissionDiff {
@@ -125,7 +136,18 @@ impl FormLocation {
 pub enum FormOwner {
     #[default]
     Session,
+    OtherSession(String),
     Global(Option<FormLocation>),
+}
+
+impl FormOwner {
+    pub fn session_id<'a>(&'a self, current: &'a str) -> &'a str {
+        match self {
+            Self::Session => current,
+            Self::OtherSession(id) => id.as_str(),
+            Self::Global(_) => "global",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -189,11 +211,16 @@ fn tool_source(row: &Value) -> Option<ToolSource> {
 #[derive(Clone)]
 pub struct FormsSnapshot {
     pub forms: Vec<Form>,
-    /// Whether every project global-form directory was authoritatively scanned without errors
-    /// or truncation. When `false`, previously known `FormOwner::Global` forms whose directory
-    /// is not listed in `scanned_global_directories` must be retained.
+    /// Whether every project directory was authoritatively scanned without errors or truncation.
+    /// When `false`, previously known external forms from unscanned directories are retained.
     pub global_complete: bool,
     pub scanned_global_directories: Vec<String>,
+    /// Workspace-wide pending permissions belonging to sessions other than the active session.
+    pub external_permissions: Vec<Permission>,
+    /// Whether `external_permissions` came from an authoritative workspace pending scan.
+    pub external_permissions_known: bool,
+    /// Whether every project directory was scanned completely for `external_permissions`.
+    pub external_permissions_complete: bool,
 }
 
 impl FormsSnapshot {
@@ -202,6 +229,9 @@ impl FormsSnapshot {
             forms,
             global_complete: true,
             scanned_global_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: false,
+            external_permissions_complete: false,
         }
     }
 
@@ -219,16 +249,23 @@ impl FormsSnapshot {
             if settled_id == Some(existing.id.as_str()) {
                 continue;
             }
-            let FormOwner::Global(ref location) = existing.owner else {
-                continue;
-            };
-            let dir_scanned = location.as_ref().is_some_and(|loc| {
-                self.scanned_global_directories
-                    .iter()
-                    .any(|scanned| crate::same_server_path(scanned, &loc.directory))
-            });
-            if !dir_scanned && seen.insert(existing.id.clone()) {
-                merged.push(existing.clone());
+            match &existing.owner {
+                FormOwner::Session => continue,
+                FormOwner::OtherSession(_) => {
+                    if seen.insert(existing.id.clone()) {
+                        merged.push(existing.clone());
+                    }
+                }
+                FormOwner::Global(location) => {
+                    let dir_scanned = location.as_ref().is_some_and(|loc| {
+                        self.scanned_global_directories
+                            .iter()
+                            .any(|scanned| crate::same_server_path(scanned, &loc.directory))
+                    });
+                    if !dir_scanned && seen.insert(existing.id.clone()) {
+                        merged.push(existing.clone());
+                    }
+                }
             }
         }
         merged
@@ -239,6 +276,9 @@ struct GlobalFormsScan {
     forms: Vec<Form>,
     complete: bool,
     scanned_directories: Vec<String>,
+    external_permissions: Vec<Permission>,
+    external_permissions_known: bool,
+    external_permissions_complete: bool,
 }
 
 impl GlobalFormsScan {
@@ -247,6 +287,9 @@ impl GlobalFormsScan {
             forms: Vec::new(),
             complete: false,
             scanned_directories: Vec::new(),
+            external_permissions: Vec::new(),
+            external_permissions_known: false,
+            external_permissions_complete: false,
         }
     }
 }
@@ -297,7 +340,13 @@ pub enum Action {
     Model(Value),
     Agent(String),
     AgentModel(String, Value),
-    Permission(String, String, String, Option<PermissionDiff>),
+    Permission(
+        String,
+        String,
+        String,
+        Option<PermissionDiff>,
+        Option<String>,
+    ),
     Answer(String, Value, Vec<Value>, FormOwner),
     Cancel(String, FormOwner),
 }
@@ -393,6 +442,15 @@ impl Backend {
         path: &str,
         timeout: Duration,
     ) -> Result<Vec<Permission>> {
+        self.control_get_permissions_for_within(&self.session, path, timeout)
+            .await
+    }
+    async fn control_get_permissions_for_within(
+        &self,
+        session: &str,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<Vec<Permission>> {
         if timeout.is_zero() {
             return Err("control read timed out".into());
         }
@@ -404,7 +462,7 @@ impl Backend {
                 .send()
                 .await?
                 .error_for_status()?,
-            &self.session,
+            session,
         )
         .await
     }
@@ -614,17 +672,26 @@ impl Backend {
     }
 
     pub async fn permission_detail(&self, id: &str) -> Result<Permission> {
-        if !valid_id(id) {
+        self.permission_detail_for(None, id).await
+    }
+
+    pub async fn permission_detail_for(
+        &self,
+        session: Option<&str>,
+        id: &str,
+    ) -> Result<Permission> {
+        let target_session = session.unwrap_or(&self.session);
+        if !valid_id(id) || !valid_id(target_session) {
             return Err("invalid permission id".into());
         }
         let response = self
             .client
-            .get(self.control_url(&format!("session/{}/permission/{id}", self.session)))
+            .get(self.control_url(&format!("session/{target_session}/permission/{id}")))
             .timeout(CONTROL_READ_BUDGET)
             .send()
             .await?
             .error_for_status()?;
-        crate::agent_permissions::read_detail(response, &self.session, id).await
+        crate::agent_permissions::read_detail(response, target_session, id).await
     }
     pub async fn forms_snapshot(&self) -> Option<FormsSnapshot> {
         let deadline = crate::runtime::Instant::now() + CONTROL_READ_BUDGET;
@@ -657,6 +724,9 @@ impl Backend {
             } else {
                 global.scanned_directories
             },
+            external_permissions: global.external_permissions,
+            external_permissions_known: global.external_permissions_known,
+            external_permissions_complete: global.external_permissions_complete,
         })
     }
 
@@ -762,6 +832,9 @@ impl Backend {
         };
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut ext_perms = Vec::new();
+        let mut seen_perms = std::collections::HashSet::new();
+        let mut perms_truncated = false;
         let mut scanned_directories = Vec::new();
         let mut all_ok = all_dirs_fit && entries.len() <= 64;
         for entry in entries.iter().take(64) {
@@ -785,12 +858,46 @@ impl Backend {
                 if let Some(ref loc) = location {
                     loc_dirs.push(loc.directory.clone());
                 }
+                if let Some(perm_val) = loc_entry.get("permissions") {
+                    if perm_val.as_array().is_some_and(|rows| rows.len() > 128) {
+                        perms_truncated = true;
+                        entry_complete = false;
+                    }
+                    if let Ok(parsed) = crate::agent_permissions::parse_array_any(perm_val) {
+                        for perm in parsed {
+                            if perm.session_id == self.session {
+                                continue;
+                            }
+                            if ext_perms.len() >= 128 {
+                                perms_truncated = true;
+                                entry_complete = false;
+                                break;
+                            }
+                            if seen_perms.insert(perm.id.clone()) {
+                                ext_perms.push(perm);
+                            }
+                        }
+                    } else {
+                        perms_truncated = true;
+                        entry_complete = false;
+                    }
+                } else {
+                    perms_truncated = true;
+                    entry_complete = false;
+                }
                 if let Some(form_rows) = loc_entry["forms"].as_array() {
                     if form_rows.len() > 128 {
                         entry_complete = false;
                     } else {
                         let before = out.len();
-                        decode_global_form_rows(form_rows, &location, &mut seen, &mut out);
+                        decode_workspace_form_rows(
+                            form_rows,
+                            &self.session,
+                            true,
+                            &location,
+                            &mut seen,
+                            &mut out,
+                        );
                         if out.len() >= 128 && out.len() > before {
                             entry_complete = false;
                             all_ok = false;
@@ -819,16 +926,21 @@ impl Backend {
                 .iter()
                 .any(|scanned| crate::same_server_path(scanned, requested))
         });
+        let complete = all_ok && all_requested_scanned;
         PendingRequestsOutcome::Supported(GlobalFormsScan {
             forms: out,
-            complete: all_ok && all_requested_scanned,
+            complete,
             scanned_directories,
+            external_permissions: ext_perms,
+            external_permissions_known: true,
+            external_permissions_complete: complete && !perms_truncated,
         })
     }
 
     async fn list_global_forms_at(
         &self,
         location: Option<&FormLocation>,
+        include_other_sessions: bool,
         deadline: crate::runtime::Instant,
     ) -> Result<(Vec<Form>, Option<FormLocation>, bool)> {
         let timeout = deadline.saturating_duration_since(crate::runtime::Instant::now());
@@ -855,7 +967,14 @@ impl Backend {
         let complete = body["complete"].as_bool() != Some(false) && rows.len() <= 128;
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        decode_global_form_rows(rows, &resolved_location, &mut seen, &mut out);
+        decode_workspace_form_rows(
+            rows,
+            &self.session,
+            include_other_sessions,
+            &resolved_location,
+            &mut seen,
+            &mut out,
+        );
         Ok((out, resolved_location, complete))
     }
 
@@ -863,9 +982,9 @@ impl Backend {
         let Some((directories, all_dirs_fit)) = self.workspace_form_directories(deadline).await
         else {
             // Worktree discovery failed: attempt a best-effort unscoped read so new default-scope
-            // global forms appear, while keeping the scan incomplete to retain other worktrees' forms.
+            // forms appear, while keeping the scan incomplete to retain other worktrees' forms.
             if let Ok((forms, resolved_location, complete)) =
-                self.list_global_forms_at(None, deadline).await
+                self.list_global_forms_at(None, true, deadline).await
             {
                 let mut scanned_directories = Vec::new();
                 if complete && let Some(loc) = resolved_location {
@@ -875,13 +994,16 @@ impl Backend {
                     forms,
                     complete: false,
                     scanned_directories,
+                    external_permissions: Vec::new(),
+                    external_permissions_known: false,
+                    external_permissions_complete: false,
                 };
             }
             return GlobalFormsScan::incomplete();
         };
         if directories.is_empty() {
             if let Ok((forms, resolved_location, complete)) =
-                self.list_global_forms_at(None, deadline).await
+                self.list_global_forms_at(None, true, deadline).await
             {
                 let mut scanned_directories = Vec::new();
                 if complete && let Some(loc) = resolved_location {
@@ -891,6 +1013,9 @@ impl Backend {
                     forms,
                     complete: all_dirs_fit && complete,
                     scanned_directories,
+                    external_permissions: Vec::new(),
+                    external_permissions_known: false,
+                    external_permissions_complete: false,
                 };
             }
             return GlobalFormsScan::incomplete();
@@ -912,7 +1037,7 @@ impl Backend {
                 directory: dir.clone(),
                 workspace_id: None,
             };
-            match self.list_global_forms_at(Some(&loc), deadline).await {
+            match self.list_global_forms_at(Some(&loc), true, deadline).await {
                 Ok((forms, resolved_location, complete)) => {
                     let mut truncated = false;
                     for form in forms {
@@ -945,6 +1070,9 @@ impl Backend {
             forms: out,
             complete: all_ok,
             scanned_directories,
+            external_permissions: Vec::new(),
+            external_permissions_known: false,
+            external_permissions_complete: false,
         }
     }
 
@@ -956,9 +1084,23 @@ impl Backend {
                     .await?,
                 &self.session,
             ),
+            FormOwner::OtherSession(session_id) => {
+                if !valid_id(session_id) {
+                    return Err("invalid session id".into());
+                }
+                forms(
+                    &self
+                        .control_get(&format!("session/{session_id}/form"))
+                        .await?,
+                    session_id,
+                )
+            }
             FormOwner::Global(location) => {
                 let deadline = crate::runtime::Instant::now() + CONTROL_READ_BUDGET;
-                match self.list_global_forms_at(location.as_ref(), deadline).await {
+                match self
+                    .list_global_forms_at(location.as_ref(), false, deadline)
+                    .await
+                {
                     Ok((found, _, _))
                         if !found.is_empty()
                             || location.as_ref().is_none_or(|l| l.workspace_id.is_none()) =>
@@ -997,6 +1139,7 @@ impl Backend {
     fn owner_form_base(&self, owner: &FormOwner) -> String {
         match owner {
             FormOwner::Session => format!("session/{}", self.session),
+            FormOwner::OtherSession(session_id) => format!("session/{session_id}"),
             FormOwner::Global(_) => "session/global".into(),
         }
     }
@@ -1097,7 +1240,6 @@ impl Backend {
             .await
     }
     pub async fn agent_action(&self, action: &Action) -> Result<()> {
-        let path = format!("session/{}", self.session);
         match action {
             Action::Model(reference) => self.apply_model(reference).await.map(|_| ()),
             Action::Agent(agent) => self.apply_agent(agent).await.map(|_| ()),
@@ -1105,17 +1247,21 @@ impl Backend {
                 .apply_agent_and_model(agent, reference)
                 .await
                 .map(|_| ()),
-            Action::Permission(id, decision, message, expected_diff) => {
+            Action::Permission(id, decision, message, expected_diff, target_session) => {
+                let session = target_session.as_deref().unwrap_or(&self.session);
                 if !matches!(decision.as_str(), "once" | "always" | "reject")
                     || !valid_id(id)
+                    || !valid_id(session)
                     || message.encode_utf16().count() > 4096
                 {
                     return Err("invalid permission reply".into());
                 }
+                let target_path = format!("session/{session}");
                 if decision != "reject" {
                     let pending = self
-                        .control_get_permissions_within(
-                            &format!("{path}/permission"),
+                        .control_get_permissions_for_within(
+                            session,
+                            &format!("{target_path}/permission"),
                             CONTROL_READ_BUDGET,
                         )
                         .await?;
@@ -1126,7 +1272,7 @@ impl Backend {
                         return Err("invalid permission reply".into());
                     }
                     let current = if permission.diff == Some(PermissionDiff::Deferred) {
-                        let detail = self.permission_detail(id).await?;
+                        let detail = self.permission_detail_for(Some(session), id).await?;
                         if !detail.supported {
                             return Err("invalid permission reply".into());
                         }
@@ -1141,16 +1287,13 @@ impl Backend {
                 // Denial only needs the relay's exact pending-request check.
                 let mut reply = self
                     .client
-                    .post(self.control_url(&format!("{path}/permission/{id}/reply")))
+                    .post(self.control_url(&format!("{target_path}/permission/{id}/reply")))
                     .header("x-codenomad-permission-review", "v1");
                 if decision != "reject" {
                     let patch = PermissionDiff::fingerprint(expected_diff.as_ref())?;
                     reply = reply.header(
                         "x-codenomad-permission-diff",
-                        format!(
-                            "{:x}",
-                            Sha256::digest(format!("{}\0{id}\0{patch}", self.session))
-                        ),
+                        format!("{:x}", Sha256::digest(format!("{session}\0{id}\0{patch}"))),
                     );
                 }
                 reply
@@ -1420,8 +1563,10 @@ fn decode_form_row(
     })
 }
 
-fn decode_global_form_rows(
+fn decode_workspace_form_rows(
     rows: &[Value],
+    active_session: &str,
+    include_other_sessions: bool,
     location: &Option<FormLocation>,
     seen: &mut std::collections::HashSet<String>,
     out: &mut Vec<Form>,
@@ -1430,10 +1575,17 @@ fn decode_global_form_rows(
         if out.len() >= 128 {
             break;
         }
-        if row["sessionID"] != "global" {
+        let Some(sid) = row["sessionID"].as_str() else {
             continue;
-        }
-        if let Ok(form) = decode_form_row(row, FormOwner::Global(location.clone()), seen) {
+        };
+        let owner = if sid == "global" {
+            FormOwner::Global(location.clone())
+        } else if include_other_sessions && sid != active_session && valid_id(sid) {
+            FormOwner::OtherSession(sid.to_owned())
+        } else {
+            continue;
+        };
+        if let Ok(form) = decode_form_row(row, owner, seen) {
             out.push(form);
         }
     }
@@ -2057,6 +2209,7 @@ mod tests {
                 decision.into(),
                 String::new(),
                 diff,
+                None,
             )))
         };
         let changed = Some(PermissionDiff::Source {
@@ -2118,6 +2271,7 @@ mod tests {
             "reject".into(),
             String::new(),
             None,
+            None,
         )))
         .unwrap();
         assert!(
@@ -2140,6 +2294,7 @@ mod tests {
             "once".into(),
             String::new(),
             exact.diff,
+            None,
         )))
         .unwrap();
     }
@@ -2200,6 +2355,7 @@ mod tests {
             "perm_huge_meta".into(),
             "reject".into(),
             "too large".into(),
+            None,
             None,
         )))
         .expect("reject must succeed on > 16 MiB permission response");
@@ -2345,6 +2501,7 @@ mod tests {
                 "once".into(),
                 String::new(),
                 None,
+                None,
             )))
             .is_err()
         );
@@ -2353,6 +2510,7 @@ mod tests {
                 "perm_over".into(),
                 "always".into(),
                 String::new(),
+                None,
                 None,
             )))
             .is_err()
@@ -2365,6 +2523,7 @@ mod tests {
             "reject".into(),
             "too large".into(),
             None,
+            None,
         )))
         .expect("reject on bounded permission must succeed");
 
@@ -2373,6 +2532,7 @@ mod tests {
             "perm_valid".into(),
             "once".into(),
             String::new(),
+            None,
             None,
         )))
         .expect("valid sibling permission must remain actionable");
@@ -2645,14 +2805,14 @@ mod tests {
             .build()
             .unwrap();
 
-        // Mode 0: pending-requests discovers global form with Unicode directory + legacy workspaceID.
+        // Mode 0: pending-requests discovers global form + other-session form.
         let discovered_snap = rt.block_on(backend.forms_snapshot()).unwrap();
         assert!(discovered_snap.global_complete);
         let discovered = discovered_snap.forms;
         assert_eq!(
             discovered.len(),
-            2,
-            "must include session form + global form (ignoring other sessions)"
+            3,
+            "must include session form + global form + other-session form"
         );
         assert_eq!(discovered[0].id, "f_sess");
         assert_eq!(discovered[0].owner, FormOwner::Session);
@@ -2664,6 +2824,11 @@ mod tests {
         assert_eq!(
             discovered[1].owner,
             FormOwner::Global(Some(expected_legacy_loc.clone()))
+        );
+        assert_eq!(discovered[2].id, "f_other");
+        assert_eq!(
+            discovered[2].owner,
+            FormOwner::OtherSession("ses_other".into())
         );
         recorded.lock().unwrap().clear();
 
@@ -2718,7 +2883,7 @@ mod tests {
         let discovered_fallback_snap = rt.block_on(backend.forms_snapshot()).unwrap();
         assert!(discovered_fallback_snap.global_complete);
         let discovered_fallback = discovered_fallback_snap.forms;
-        assert_eq!(discovered_fallback.len(), 2);
+        assert_eq!(discovered_fallback.len(), 3);
         assert_eq!(discovered_fallback[1].id, "f_global_plain");
         assert_eq!(
             discovered_fallback[1].owner,
@@ -2726,6 +2891,11 @@ mod tests {
                 directory: "/worktree".into(),
                 workspace_id: None,
             }))
+        );
+        assert_eq!(discovered_fallback[2].id, "f_foreign");
+        assert_eq!(
+            discovered_fallback[2].owner,
+            FormOwner::OtherSession("ses_other".into())
         );
         recorded.lock().unwrap().clear();
         let plain_outcome = rt.block_on(backend.agent_form_action(&Action::Answer(
@@ -2746,23 +2916,25 @@ mod tests {
         assert_eq!(plain_reply.1.as_deref(), Some("%2Fworktree"));
         assert_eq!(plain_reply.2, None);
 
-        // Mode 2: pending-requests status:"error" marks scan incomplete and retains prior global form.
+        // Mode 2: pending-requests status:"error" marks scan incomplete and retains prior external forms.
         mode.store(2, Ordering::SeqCst);
         let partial_snap = rt.block_on(backend.forms_snapshot()).unwrap();
         assert!(!partial_snap.global_complete);
         assert!(partial_snap.scanned_global_directories.is_empty());
         let merged = partial_snap.merge_prior(&discovered, None);
-        assert_eq!(merged.len(), 2);
+        assert_eq!(merged.len(), 3);
         assert_eq!(merged[1].id, "f_global_legacy");
+        assert_eq!(merged[2].id, "f_other");
 
-        // Mode 3: worktrees 500 + unscoped /api/form 503 marks scan incomplete and retains prior global form.
+        // Mode 3: worktrees 500 + unscoped /api/form 503 marks scan incomplete and retains prior external forms.
         mode.store(3, Ordering::SeqCst);
         let failed_wt_snap = rt.block_on(backend.forms_snapshot()).unwrap();
         assert!(!failed_wt_snap.global_complete);
         assert!(failed_wt_snap.scanned_global_directories.is_empty());
         let merged_wt = failed_wt_snap.merge_prior(&discovered, None);
-        assert_eq!(merged_wt.len(), 2);
+        assert_eq!(merged_wt.len(), 3);
         assert_eq!(merged_wt[1].id, "f_global_legacy");
+        assert_eq!(merged_wt[2].id, "f_other");
 
         // Session-owned form sends neither location header.
         recorded.lock().unwrap().clear();
@@ -2893,5 +3065,162 @@ mod tests {
             }
         );
         assert_eq!(partial.available(), Some(64_000));
+    }
+
+    #[test]
+    fn parse_array_any_keeps_multi_session_permissions_and_rejects_global_or_empty() {
+        let raw = json!([
+            {"id": "p-a", "sessionID": "ses-a", "action": "bash", "resources": ["echo hi"]},
+            {"id": "p-b", "sessionID": "ses-b", "action": "edit", "resources": ["README.md"]},
+            {"id": "p-global", "sessionID": "global", "action": "edit", "resources": ["x"]},
+            {"id": "p-empty", "sessionID": "", "action": "edit", "resources": ["y"]}
+        ]);
+        let any = crate::agent_permissions::parse_array_any(&raw).unwrap();
+        assert_eq!(any.len(), 2);
+        assert_eq!(any[0].id, "p-a");
+        assert_eq!(any[0].session_id, "ses-a");
+        assert!(any[0].supported);
+        assert_eq!(any[1].id, "p-b");
+        assert_eq!(any[1].session_id, "ses-b");
+        assert!(any[1].supported);
+
+        let strict = permissions(
+            &json!({"data": [
+                {"id": "p-a", "sessionID": "ses-a", "action": "bash", "resources": ["echo hi"]},
+                {"id": "p-b", "sessionID": "ses-b", "action": "edit", "resources": ["README.md"]}
+            ]}),
+            "ses-a",
+        );
+        assert!(
+            strict.is_err(),
+            "strict per-session decode must reject foreign session permissions"
+        );
+    }
+
+    #[test]
+    fn pending_requests_collects_external_permissions_and_routes_target_session_reply() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop.clone();
+        let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded_srv = recorded.clone();
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let first_line = head.lines().next().unwrap_or("").to_string();
+                recorded_srv.lock().unwrap().push(first_line.clone());
+                let (status_line, body) = if first_line.starts_with("GET ")
+                    && first_line.contains("/session/ses_active/form")
+                {
+                    ("200 OK", r#"{"data":[]}"#.to_string())
+                } else if first_line.starts_with("GET ")
+                    && first_line.contains("/session/ses_other/form")
+                {
+                    (
+                        "200 OK",
+                        r#"{"data":[{"id":"form_other","sessionID":"ses_other","title":"Other question","fields":[{"key":"ok","type":"boolean"}]}]}"#.to_string(),
+                    )
+                } else if first_line.starts_with("GET ")
+                    && first_line.contains("/api/workspaces/ws1/worktrees")
+                {
+                    (
+                        "200 OK",
+                        r#"{"worktrees":[{"directory":"/repo"}]}"#.to_string(),
+                    )
+                } else if first_line.starts_with("GET ")
+                    && first_line.contains("/api/workspaces/ws1/pending-requests")
+                {
+                    (
+                        "200 OK",
+                        r#"{"supported":true,"directories":[{"directory":"/repo","status":"ok","locations":[{"location":{"directory":"/repo"},"permissions":[{"id":"perm_active","sessionID":"ses_active","action":"read","resources":["a.rs"]},{"id":"perm_other","sessionID":"ses_other","action":"bash","resources":["cargo test"]}],"forms":[{"id":"form_other","sessionID":"ses_other","title":"Other question","fields":[{"key":"ok","type":"boolean"}]}]}]}]}"#.to_string(),
+                    )
+                } else if first_line.starts_with("POST ")
+                    && first_line.contains("/session/ses_other/permission/perm_other/reply")
+                {
+                    ("200 OK", r#"{"ok":true}"#.to_string())
+                } else if first_line.starts_with("GET ")
+                    && first_line.contains("/session/ses_other/permission")
+                {
+                    (
+                        "200 OK",
+                        r#"{"data":[{"id":"perm_other","sessionID":"ses_other","action":"bash","resources":["cargo test"]}]}"#.to_string(),
+                    )
+                } else if first_line.starts_with("POST ")
+                    && first_line.contains("/session/ses_other/form/form_other/reply")
+                {
+                    ("200 OK", r#"{"ok":true}"#.to_string())
+                } else {
+                    ("404 Not Found", r#"{"error":"unexpected"}"#.to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut backend = Backend::unauthenticated(&format!("http://{addr}")).unwrap();
+        backend.workspace = "ws1".into();
+        backend.session = "ses_active".into();
+        backend.session_directory = Some("/repo".into());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let snap = rt.block_on(backend.forms_snapshot()).unwrap();
+        assert!(snap.external_permissions_known);
+        assert!(snap.external_permissions_complete);
+        assert_eq!(snap.external_permissions.len(), 1);
+        assert_eq!(snap.external_permissions[0].id, "perm_other");
+        assert_eq!(snap.external_permissions[0].session_id, "ses_other");
+        assert_eq!(snap.forms.len(), 1);
+        assert_eq!(snap.forms[0].id, "form_other");
+        assert_eq!(
+            snap.forms[0].owner,
+            FormOwner::OtherSession("ses_other".into())
+        );
+
+        rt.block_on(backend.agent_action(&Action::Permission(
+            "perm_other".into(),
+            "once".into(),
+            String::new(),
+            None,
+            Some("ses_other".into()),
+        )))
+        .unwrap();
+        let form_outcome = rt.block_on(backend.agent_form_action(&Action::Answer(
+            "form_other".into(),
+            json!({"ok": true}),
+            snap.forms[0].fields.clone(),
+            FormOwner::OtherSession("ses_other".into()),
+        )));
+        assert_eq!(form_outcome, FormReplyOutcome::Ok);
+
+        let requests = recorded.lock().unwrap().clone();
+        assert!(
+            requests.iter().any(|line| line.starts_with("POST ")
+                && line.contains("/session/ses_other/permission/perm_other/reply")),
+            "permission reply must target the owning session route: {requests:?}"
+        );
+        assert!(
+            requests.iter().any(|line| line.starts_with("POST ")
+                && line.contains("/session/ses_other/form/form_other/reply")),
+            "other-session form reply must target the owning session route: {requests:?}"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = handle.join();
     }
 }

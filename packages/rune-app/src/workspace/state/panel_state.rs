@@ -617,13 +617,34 @@ pub(super) fn poll_missions(
                 .mission_working_sessions()
                 .map(|id| (id.to_owned(), ActorState::Running))
                 .collect();
-            if let Some(session) = &active_session
-                && let Some(agent) = &s.agent
-            {
-                if !agent.permissions.is_empty() {
-                    session_states.insert(session.clone(), ActorState::Permission);
-                } else if !agent.forms.is_empty() {
-                    session_states.insert(session.clone(), ActorState::Form);
+            for (id, is_perm) in entry.idle_markers.mission_pending_sessions() {
+                session_states.insert(
+                    id.to_owned(),
+                    if is_perm {
+                        ActorState::Permission
+                    } else {
+                        ActorState::Form
+                    },
+                );
+            }
+            if let Some(agent) = &s.agent {
+                let fallback = active_session
+                    .as_deref()
+                    .unwrap_or_else(|| agent.session_id());
+                for f in &agent.forms {
+                    if matches!(f.owner, crate::agent_api::FormOwner::Global(_)) {
+                        continue;
+                    }
+                    let sid = f.owner.session_id(fallback);
+                    if !sid.is_empty() {
+                        session_states.insert(sid.to_owned(), ActorState::Form);
+                    }
+                }
+                for p in &agent.permissions {
+                    let sid = p.target_session(fallback);
+                    if !sid.is_empty() {
+                        session_states.insert(sid.to_owned(), ActorState::Permission);
+                    }
                 }
             }
             changed |= panel.session_activity(session_states);

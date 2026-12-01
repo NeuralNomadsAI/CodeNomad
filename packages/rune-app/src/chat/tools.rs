@@ -68,7 +68,7 @@ pub(crate) fn inferred_websearch<'a>(s: &State, rows: &'a [Row]) -> Option<(&'a 
     if !agent
         .forms
         .iter()
-        .any(|form| form.tool.is_none() && form.infer_websearch)
+        .any(|form| agent.is_own_form(form) && form.tool.is_none() && form.infer_websearch)
     {
         return None;
     }
@@ -91,11 +91,13 @@ pub(super) fn awaiting_input(s: &State, message: &str, tool: &Tool) -> bool {
         agent
             .permissions
             .iter()
+            .filter(|request| agent.is_own_permission(request))
             .filter_map(|request| request.tool.as_ref())
             .chain(
                 agent
                     .forms
                     .iter()
+                    .filter(|request| agent.is_own_form(request))
                     .filter_map(|request| request.tool.as_ref()),
             )
             .any(|source| source.message == message && source.call == tool.id)

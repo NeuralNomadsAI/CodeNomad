@@ -15,8 +15,15 @@ pub(super) fn pending(s: &State) -> BTreeSet<ToolSource> {
     let mut pending: BTreeSet<ToolSource> = agent
         .permissions
         .iter()
+        .filter(|r| agent.is_own_permission(r))
         .filter_map(|r| r.tool.as_ref())
-        .chain(agent.forms.iter().filter_map(|r| r.tool.as_ref()))
+        .chain(
+            agent
+                .forms
+                .iter()
+                .filter(|r| agent.is_own_form(r))
+                .filter_map(|r| r.tool.as_ref()),
+        )
         .cloned()
         .collect();
     if !s.history_detached

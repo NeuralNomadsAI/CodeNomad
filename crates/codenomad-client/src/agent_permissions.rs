@@ -37,14 +37,25 @@ pub(crate) fn truncate_utf8(value: &str, max_bytes: usize) -> (&str, bool) {
 }
 
 pub(crate) fn parse_value(value: &Value, session: &str) -> Result<Vec<Permission>> {
-    PermissionsSeed { session }
+    PermissionsSeed {
+        session: Some(session),
+    }
+    .deserialize(value)
+    .map_err(Into::into)
+}
+
+pub(crate) fn parse_array_any(value: &Value) -> Result<Vec<Permission>> {
+    PermissionListSeed { session: None }
         .deserialize(value)
         .map_err(Into::into)
 }
 
 pub(crate) fn parse_slice(bytes: &[u8], session: &str) -> Result<Vec<Permission>> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
-    let out = PermissionsSeed { session }.deserialize(&mut de)?;
+    let out = PermissionsSeed {
+        session: Some(session),
+    }
+    .deserialize(&mut de)?;
     de.end()?;
     Ok(out)
 }
@@ -53,7 +64,10 @@ pub(crate) fn parse_slice(bytes: &[u8], session: &str) -> Result<Vec<Permission>
 fn parse_reader<R: std::io::Read>(reader: R, session: &str) -> Result<Vec<Permission>> {
     let mut de =
         serde_json::Deserializer::from_reader(std::io::BufReader::with_capacity(16 * 1024, reader));
-    let out = PermissionsSeed { session }.deserialize(&mut de)?;
+    let out = PermissionsSeed {
+        session: Some(session),
+    }
+    .deserialize(&mut de)?;
     de.end()?;
     Ok(out)
 }
@@ -221,7 +235,7 @@ fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> std::result::Result<(), A::E
 }
 
 struct PermissionsSeed<'a> {
-    session: &'a str,
+    session: Option<&'a str>,
 }
 
 impl<'de, 'a> DeserializeSeed<'de> for PermissionsSeed<'a> {
@@ -238,7 +252,7 @@ impl<'de, 'a> DeserializeSeed<'de> for PermissionsSeed<'a> {
 }
 
 struct EnvelopeVisitor<'a> {
-    session: &'a str,
+    session: Option<&'a str>,
 }
 
 impl<'de, 'a> Visitor<'de> for EnvelopeVisitor<'a> {
@@ -267,7 +281,7 @@ impl<'de, 'a> Visitor<'de> for EnvelopeVisitor<'a> {
 }
 
 struct PermissionListSeed<'a> {
-    session: &'a str,
+    session: Option<&'a str>,
 }
 
 impl<'de, 'a> DeserializeSeed<'de> for PermissionListSeed<'a> {
@@ -284,7 +298,7 @@ impl<'de, 'a> DeserializeSeed<'de> for PermissionListSeed<'a> {
 }
 
 struct PermissionListVisitor<'a> {
-    session: &'a str,
+    session: Option<&'a str>,
 }
 
 impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
@@ -360,7 +374,7 @@ impl<'de> Visitor<'de> for DetailEnvelope<'_> {
         while let Some(key) = map.next_key::<String>()? {
             if key == "data" && row.is_none() {
                 row = Some(map.next_value_seed(PermissionRowSeed {
-                    session: self.session,
+                    session: Some(self.session),
                     cap_reached: false,
                     diff_budget: STREAM_MAX_BYTES,
                 })?);
@@ -388,7 +402,7 @@ impl KeyIdField {
 }
 
 struct PermissionRowSeed<'a> {
-    session: &'a str,
+    session: Option<&'a str>,
     cap_reached: bool,
     diff_budget: usize,
 }
@@ -409,7 +423,7 @@ impl<'de, 'a> DeserializeSeed<'de> for PermissionRowSeed<'a> {
 }
 
 struct PermissionRowVisitor<'a> {
-    session: &'a str,
+    session: Option<&'a str>,
     cap_reached: bool,
     diff_budget: usize,
 }
@@ -448,7 +462,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
         self,
         mut map: A,
     ) -> std::result::Result<Self::Value, A::Error> {
-        let mut session_ok = false;
+        let mut session_id: Option<String> = None;
         let mut id: Option<String> = None;
         let mut action: Option<(String, bool)> = None;
         let mut resources: Option<(Vec<String>, bool)> = None;
@@ -460,13 +474,17 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
 
         while let Some(key) = map.next_key::<String>()? {
             if key == "sessionID" {
-                let matched = map.next_value_seed(SessionMatchSeed {
-                    session: self.session,
-                })?;
-                if !matched {
-                    return Err(DeError::custom("foreign permission"));
+                if let Some(expected) = self.session {
+                    let matched = map.next_value_seed(SessionMatchSeed { session: expected })?;
+                    if !matched {
+                        return Err(DeError::custom("foreign permission"));
+                    }
+                    session_id = Some(expected.to_owned());
+                } else {
+                    session_id = map
+                        .next_value_seed(ValidIdSeed)?
+                        .filter(|sid| sid != "global");
                 }
-                session_ok = true;
                 continue;
             }
             if key == "id" {
@@ -491,9 +509,12 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             }
         }
 
-        if !session_ok {
-            return Err(DeError::custom("foreign permission"));
-        }
+        let Some(session_id) = session_id else {
+            if self.session.is_some() {
+                return Err(DeError::custom("foreign permission"));
+            }
+            return Ok(RowOutcome::Skip);
+        };
         let Some(id) = id else {
             return Ok(RowOutcome::Skip);
         };
@@ -568,6 +589,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
         };
         Ok(RowOutcome::Entry(Permission {
             id,
+            session_id,
             action,
             resources,
             message,

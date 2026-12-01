@@ -583,13 +583,12 @@ fn safe_edit_range(edit: &rune::TextEdit) -> (usize, usize) {
     (start, end)
 }
 
-fn edit_exceeds_form_cap(edit: &rune::TextEdit) -> bool {
+fn edit_exceeds_cap(edit: &rune::TextEdit, max_utf16: usize) -> bool {
     let preedit_len = edit.preedit().map_or(0, |(p, _)| p.len());
-    if edit.text.len().saturating_add(preedit_len) <= MAX_FORM_EDITOR_UTF16 {
+    if edit.text.len().saturating_add(preedit_len) <= max_utf16 {
         return false;
     }
-    if edit.text.len() > MAX_FORM_EDITOR_UTF16
-        && utf16_prefix_byte_len(&edit.text, MAX_FORM_EDITOR_UTF16) < edit.text.len()
+    if edit.text.len() > max_utf16 && utf16_prefix_byte_len(&edit.text, max_utf16) < edit.text.len()
     {
         return true;
     }
@@ -599,12 +598,16 @@ fn edit_exceeds_form_cap(edit: &rune::TextEdit) -> bool {
     let (sel_start, sel_end) = safe_edit_range(edit);
     let kept_utf16 =
         edit.text[..sel_start].encode_utf16().count() + edit.text[sel_end..].encode_utf16().count();
-    let remaining = MAX_FORM_EDITOR_UTF16.saturating_sub(kept_utf16);
+    let remaining = max_utf16.saturating_sub(kept_utf16);
     utf16_prefix_byte_len(preedit, remaining) < preedit.len()
 }
 
-fn build_bounded_form_text_edit(edit: &rune::TextEdit, force_unfocus: bool) -> rune::TextEdit {
-    let text_end = utf16_prefix_byte_len(&edit.text, MAX_FORM_EDITOR_UTF16);
+fn build_bounded_text_edit(
+    edit: &rune::TextEdit,
+    force_unfocus: bool,
+    max_utf16: usize,
+) -> rune::TextEdit {
+    let text_end = utf16_prefix_byte_len(&edit.text, max_utf16);
     let focused = if force_unfocus { false } else { edit.focused };
     let anchor = floor_char_boundary(&edit.text[..text_end], edit.anchor.min(text_end));
     let focus = floor_char_boundary(&edit.text[..text_end], edit.focus.min(text_end));
@@ -617,7 +620,7 @@ fn build_bounded_form_text_edit(edit: &rune::TextEdit, force_unfocus: bool) -> r
         let (sel_start, sel_end) = safe_edit_range(&bounded);
         let kept_utf16 = bounded.text[..sel_start].encode_utf16().count()
             + bounded.text[sel_end..].encode_utf16().count();
-        let remaining = MAX_FORM_EDITOR_UTF16.saturating_sub(kept_utf16);
+        let remaining = max_utf16.saturating_sub(kept_utf16);
         if remaining > 0 {
             if utf16_prefix_byte_len(preedit, remaining) == preedit.len() {
                 bounded.ime(&rune::Ime::Preedit(
@@ -641,20 +644,20 @@ fn build_bounded_form_text_edit(edit: &rune::TextEdit, force_unfocus: bool) -> r
     bounded
 }
 
-pub fn clamp_form_text_edit(edit: &mut rune::TextEdit) -> bool {
-    if !edit_exceeds_form_cap(edit) {
+pub fn clamp_text_edit_utf16(edit: &mut rune::TextEdit, max_utf16: usize) -> bool {
+    if !edit_exceeds_cap(edit, max_utf16) {
         return false;
     }
-    let text_exceeds = edit.text.len() > MAX_FORM_EDITOR_UTF16
-        && utf16_prefix_byte_len(&edit.text, MAX_FORM_EDITOR_UTF16) < edit.text.len();
+    let text_exceeds = edit.text.len() > max_utf16
+        && utf16_prefix_byte_len(&edit.text, max_utf16) < edit.text.len();
     if text_exceeds {
-        *edit = build_bounded_form_text_edit(edit, false);
+        *edit = build_bounded_text_edit(edit, false, max_utf16);
         return true;
     }
     let (sel_start, sel_end) = safe_edit_range(edit);
     let kept_utf16 =
         edit.text[..sel_start].encode_utf16().count() + edit.text[sel_end..].encode_utf16().count();
-    let remaining = MAX_FORM_EDITOR_UTF16.saturating_sub(kept_utf16);
+    let remaining = max_utf16.saturating_sub(kept_utf16);
     let Some((clamped, clamped_cursor)) = edit.preedit().map(|(preedit, cursor)| {
         let clamped = normalize_and_cap_utf16(preedit, remaining);
         let clamped_cursor = cursor.map(|(a, b)| {
@@ -672,6 +675,10 @@ pub fn clamp_form_text_edit(edit: &mut rune::TextEdit) -> bool {
         edit.ime(&rune::Ime::Preedit(clamped, clamped_cursor, Vec::new()));
     }
     true
+}
+
+pub fn clamp_form_text_edit(edit: &mut rune::TextEdit) -> bool {
+    clamp_text_edit_utf16(edit, MAX_FORM_EDITOR_UTF16)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -695,6 +702,33 @@ pub fn form_textarea<S: 'static>(
         required,
         invalid,
         false,
+        MAX_FORM_EDITOR_UTF16,
+        on_edit,
+    )
+}
+
+/// Multiline text area with placeholder and explicit UTF-16 length cap.
+#[allow(clippy::too_many_arguments)]
+pub fn bounded_textarea<S: 'static>(
+    key: &str,
+    edit: &rune::TextEdit,
+    label: &str,
+    placeholder: &str,
+    disabled: bool,
+    max_utf16: usize,
+    on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
+) -> El {
+    form_text_field_inner(
+        key,
+        edit,
+        label,
+        Some(placeholder),
+        None,
+        disabled,
+        false,
+        false,
+        false,
+        max_utf16,
         on_edit,
     )
 }
@@ -722,6 +756,7 @@ pub fn form_text_input<S: 'static>(
         required,
         invalid,
         true,
+        MAX_FORM_EDITOR_UTF16,
         on_edit,
     )
 }
@@ -737,6 +772,7 @@ fn form_text_field_inner<S: 'static>(
     required: bool,
     invalid: bool,
     compact: bool,
+    max_utf16: usize,
     on_edit: impl Fn(&mut S) -> &mut rune::TextEdit + 'static,
 ) -> El {
     let dark = layout::dark();
@@ -865,9 +901,9 @@ fn form_text_field_inner<S: 'static>(
         .text_area
         .unwrap_or_else(|| rune_kit::TextAreaMetrics::kit(&k));
     let mut bounded_edit;
-    let needs_clamp = edit_exceeds_form_cap(edit);
+    let needs_clamp = edit_exceeds_cap(edit, max_utf16);
     let shown_edit = if needs_clamp {
-        bounded_edit = build_bounded_form_text_edit(edit, disabled);
+        bounded_edit = build_bounded_text_edit(edit, disabled, max_utf16);
         &bounded_edit
     } else if disabled && edit.focused {
         bounded_edit = edit.clone();
@@ -924,11 +960,11 @@ fn form_text_field_inner<S: 'static>(
                     _ => return false,
                 };
                 let edit = key_access(s);
-                clamp_form_text_edit(edit);
+                clamp_text_edit_utf16(edit, max_utf16);
                 let (sel_start, sel_end) = safe_edit_range(edit);
                 let kept_utf16 = edit.text[..sel_start].encode_utf16().count()
                     + edit.text[sel_end..].encode_utf16().count();
-                let remaining = MAX_FORM_EDITOR_UTF16.saturating_sub(kept_utf16);
+                let remaining = max_utf16.saturating_sub(kept_utf16);
                 let prefix_len = utf16_normalized_paste_prefix_byte_len(incoming, remaining);
                 if prefix_len == incoming.len() {
                     return false;
@@ -967,11 +1003,11 @@ fn form_text_field_inner<S: 'static>(
                     };
                 let sanitized = flattened.as_ref();
                 let edit = paste_access(s);
-                clamp_form_text_edit(edit);
+                clamp_text_edit_utf16(edit, max_utf16);
                 let (sel_start, sel_end) = safe_edit_range(edit);
                 let kept_utf16 = edit.text[..sel_start].encode_utf16().count()
                     + edit.text[sel_end..].encode_utf16().count();
-                let remaining = MAX_FORM_EDITOR_UTF16.saturating_sub(kept_utf16);
+                let remaining = max_utf16.saturating_sub(kept_utf16);
                 let prefix_len = utf16_normalized_paste_prefix_byte_len(sanitized, remaining);
                 let needs_override = compact && matches!(flattened, std::borrow::Cow::Owned(_));
                 if !needs_override && prefix_len == sanitized.len() {
@@ -987,11 +1023,11 @@ fn form_text_field_inner<S: 'static>(
             // Pinned Rune 4918969 routes native Ime::Commit directly to TextEdit::ime with no
             // pre-commit hook on text_input (App::on_ime only runs when no text_input has focus).
             // Browser replacements are bounded in capture phase before bridge.js reads the DOM
-            // textarea; here clamp_form_text_edit immediately drops any oversized native commit's
+            // textarea; here clamp_text_edit_utf16 immediately drops any oversized native commit's
             // text, blocks, and undo history in the same event turn (upgrade path: add
             // on_input_ime or TextEdit max-length enforcement in Rune).
             .on_input_change(move |s: &mut S, _| {
-                clamp_form_text_edit(change_access(s));
+                clamp_text_edit_utf16(change_access(s), max_utf16);
             });
     }
     let viewport = rune::auto_grow(input, 1, 1);
@@ -1189,18 +1225,25 @@ pub fn field_description(description: &str) -> El {
         .wrap_anywhere()
 }
 
-pub fn form_actions_row(cancel: El, submit: El) -> El {
+pub fn actions_row(actions: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
-    row()
+    let mut r = row()
         .w_full()
+        .flex_wrap()
         .justify_end()
         .center_y()
         .gap(t.space(Space::Sm).px())
         .pt(t.space(Space::Sm).px())
         .border_sides([1.0, 0.0, 0.0, 0.0], t.color("border-base"))
-        .border_layout()
-        .child(cancel)
-        .child(submit)
+        .border_layout();
+    for action in actions {
+        r = r.child(action);
+    }
+    r
+}
+
+pub fn form_actions_row(cancel: El, submit: El) -> El {
+    actions_row([cancel, submit])
 }
 
 /// Primary submit action button for interruption forms (`BA22`), matching Solid

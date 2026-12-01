@@ -14,7 +14,10 @@ mod drafts;
 mod idle_markers;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use idle_markers::fixture_session_marker;
-pub(crate) use idle_markers::{SessionRowStatus, clear_session_badge, session_badge_state};
+pub(crate) use idle_markers::{
+    SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
+    session_parent_id,
+};
 mod notification;
 mod observation;
 mod panel_state;

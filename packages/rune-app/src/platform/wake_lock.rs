@@ -159,6 +159,7 @@ mod tests {
         if permission {
             ui.permissions.push(Permission {
                 id: "perm-1".into(),
+                session_id: String::new(),
                 action: "bash".into(),
                 resources: vec![],
                 message: String::new(),

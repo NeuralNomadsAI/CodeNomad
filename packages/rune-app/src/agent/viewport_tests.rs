@@ -135,13 +135,19 @@ fn workspace_chat_keeps_history_agent_and_composer_inside_the_viewport() {
 #[test]
 fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
     for right_wanted in [false, true] {
-        for size in [(1400.0, 900.0), (390.0, 740.0), (390.0, 320.0)] {
+        for size in [
+            (1400.0, 900.0),
+            (390.0, 740.0),
+            (390.0, 320.0),
+            (240.0, 400.0),
+        ] {
             let mut state = state();
             crate::gallery::shell::fixture(&mut state);
             state.shell.wanted = [Some([false, right_wanted]); 2];
             let ui = state.agent.as_mut().unwrap();
             ui.selected = "permission-fixture".into();
             ui.permissions.push(Permission {
+                session_id: String::new(),
                 tool: None,
                 diff: None,
                 id: ui.selected.clone(),
@@ -159,7 +165,7 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
                 right_wanted && size.0 > 390.0
             );
             for key in ["allow_once", "allow_always", "reject"] {
-                if size.1 == 320.0 {
+                if size.1 == 320.0 || size.0 < 390.0 {
                     reveal(&mut rt, key);
                 } else {
                     visible(&rt, key);
@@ -267,6 +273,7 @@ fn audit_settlement_during_edit(permission: bool) {
     let key;
     if permission {
         ui.permissions.push(Permission {
+            session_id: String::new(),
             tool: None,
             diff: None,
             id: ui.selected.clone(),
@@ -349,6 +356,7 @@ fn late_editor_event_cannot_change_a_replacement_session_with_the_same_request_i
     let ui = initial.agent.as_mut().unwrap();
     ui.selected = "reused-request".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: ui.selected.clone(),
@@ -445,6 +453,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
             if permission {
                 ui.selected = "perm-1".into();
                 ui.permissions.push(Permission {
+                    session_id: String::new(),
                     tool: None,
                     diff: None,
                     id: "perm-1".into(),
@@ -582,6 +591,7 @@ fn multiple_pending_requests_show_navigation_controls() {
     ui.selected = "perm-a".into();
     for id in ["perm-a", "perm-b"] {
         ui.permissions.push(Permission {
+            session_id: String::new(),
             tool: None,
             diff: None,
             id: id.into(),
@@ -997,6 +1007,7 @@ fn ultra_short_touch_drag_cases_1_to_5() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-1".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-1".into(),
@@ -1286,6 +1297,7 @@ fn ultra_short_touch_drag_cases_6_to_9() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-short".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-short".into(),
@@ -1592,6 +1604,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
     ui.error = true;
     ui.selected = "perm-err".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-err".into(),
@@ -1740,6 +1753,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
     ui.current = Some("provider/very-long-model-name-for-wrapping".into());
     ui.selected = "perm-wrap".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-wrap".into(),
@@ -1873,6 +1887,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         let ui = s.agent.as_mut().unwrap();
         ui.selected = "perm-live".into();
         ui.permissions.push(Permission {
+            session_id: String::new(),
             tool: None,
             diff: None,
             id: "perm-live".into(),
@@ -1969,6 +1984,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-ultra-caret".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-ultra-caret".into(),
@@ -2265,6 +2281,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         let ui = s.agent.as_mut().unwrap();
         ui.selected = "perm-22b".into();
         ui.permissions.push(Permission {
+            session_id: String::new(),
             tool: None,
             diff: None,
             id: "perm-22b".into(),
@@ -2338,6 +2355,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-r2b3-1".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-r2b3-1".into(),
@@ -2370,6 +2388,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     rt.update(|s, _| {
         let ui = s.agent.as_mut().unwrap();
         ui.permissions.push(Permission {
+            session_id: String::new(),
             tool: None,
             diff: None,
             id: "perm-r2b3-2".into(),
@@ -2407,6 +2426,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-24".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-24".into(),
@@ -2478,6 +2498,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-r1m3".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-r1m3".into(),
@@ -2598,6 +2619,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         .collect();
     ui.selected = "perm-27a".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-27a".into(),
@@ -2607,6 +2629,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
         supported: true,
     });
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-27b".into(),
@@ -2696,6 +2719,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-29".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-29".into(),
@@ -2782,6 +2806,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     let ui = s.agent.as_mut().unwrap();
     ui.selected = "perm-31".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-31".into(),
@@ -2967,6 +2992,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     ui.error = true;
     ui.selected = "perm-34".into();
     ui.permissions.push(Permission {
+        session_id: String::new(),
         tool: None,
         diff: None,
         id: "perm-34".into(),
@@ -3050,6 +3076,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
         let ui = initial.agent.as_mut().unwrap();
         ui.selected = "perm-banner".into();
         ui.permissions.push(Permission {
+            session_id: String::new(),
             tool: None,
             diff: None,
             id: "perm-banner".into(),

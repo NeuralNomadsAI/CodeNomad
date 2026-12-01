@@ -344,51 +344,142 @@ fn mix_color(a: rune::Color, b: rune::Color, ratio_a: f32) -> rune::Color {
     }
 }
 
-pub fn dock_header<S: 'static>(
-    kind: DockKind,
-    heading: &str,
-    session_title: Option<&str>,
-    collapsed: bool,
-    toggle_label: &str,
-    on_toggle: impl Fn(&mut S) + 'static,
-    navigation: Option<El>,
-) -> El {
+pub enum DockHeading<'a> {
+    Own {
+        title: &'a str,
+        session_title: Option<&'a str>,
+    },
+    Project {
+        title: &'a str,
+    },
+    Origin {
+        kind_label: &'a str,
+        source_title: &'a str,
+    },
+}
+
+pub struct DockCollapsedPill<'a, S: 'static> {
+    pub label: &'a str,
+    pub on_open: std::rc::Rc<dyn Fn(&mut S)>,
+}
+
+pub struct DockOriginActions<'a, S: 'static> {
+    pub parent_label: Option<&'a str>,
+    pub view_conversation: Option<(&'a str, std::rc::Rc<dyn Fn(&mut S, &mut rune::Tx)>)>,
+}
+
+pub struct DockExternalPreview<'a, S: 'static> {
+    pub aria_label: &'a str,
+    pub origin_label: &'a str,
+    pub count: usize,
+    pub on_open: std::rc::Rc<dyn Fn(&mut S)>,
+}
+
+pub struct DockHeader<'a, S: 'static> {
+    pub kind: DockKind,
+    pub heading: DockHeading<'a>,
+    pub collapsed: bool,
+    pub toggle_label: &'a str,
+    pub toggle_tooltip: &'a str,
+    pub on_toggle: std::rc::Rc<dyn Fn(&mut S)>,
+    pub collapsed_pill: Option<DockCollapsedPill<'a, S>>,
+    pub navigation: Option<El>,
+    pub origin_actions: Option<DockOriginActions<'a, S>>,
+    pub external_preview: Option<DockExternalPreview<'a, S>>,
+}
+
+pub fn dock_header<S: 'static>(spec: DockHeader<'_, S>) -> El {
     let t = tokens(layout::dark());
     let gap = t.space(Space::Sm).px();
     let accent = t.color("accent-primary");
     let bg = mix_color(accent, t.color("surface-chrome"), 0.09);
     let border = mix_color(accent, t.color("border-base"), 0.38);
-    let kind_icon = match kind {
+    let kind_icon = match spec.kind {
         DockKind::Question => &crate::shell::icons::MESSAGE_CIRCLE_QUESTION,
         DockKind::Permission => &crate::shell::icons::SHIELD_CHECK,
     };
     let heading_size = t.number("font-size-sm").px();
     let heading_style = rune::TextStyle::new(heading_size, t.number("font-weight-semibold").px())
         .lh(heading_size * t.number("line-height-tight").px());
-    let mut title_col = rune::col().shrink().min_w(0.0).gap(2.0).child(
-        rune::text(heading)
-            .key("pending-heading")
-            .font(heading_style)
-            .color(t.color("text-primary"))
-            .truncate(),
-    );
-    if let Some(title) = session_title.map(str::trim).filter(|s| !s.is_empty()) {
-        title_col = title_col.child(
+    let origin_title_size = t.number("font-size-lg").px();
+    let origin_title_style =
+        rune::TextStyle::new(origin_title_size, t.number("font-weight-semibold").px())
+            .lh(origin_title_size * t.number("line-height-tight").px());
+    let title_col = match spec.heading {
+        DockHeading::Own {
+            title,
+            session_title,
+        } => {
+            let mut col = rune::col().shrink().min_w(0.0).gap(2.0).child(
+                rune::text(title)
+                    .key("pending-heading")
+                    .font(heading_style)
+                    .color(t.color("text-primary"))
+                    .truncate(),
+            );
+            if let Some(session_title) = session_title.map(str::trim).filter(|s| !s.is_empty()) {
+                col = col.child(
+                    rune::text(session_title)
+                        .key("pending-session-title")
+                        .text_role(TextRole::Small)
+                        .color(t.color("text-secondary"))
+                        .truncate(),
+                );
+            }
+            col
+        }
+        DockHeading::Project { title } => rune::col().shrink().min_w(0.0).gap(2.0).child(
             rune::text(title)
-                .key("pending-session-title")
-                .text_role(TextRole::Small)
-                .color(t.color("text-secondary"))
+                .key("pending-heading")
+                .font(heading_style)
+                .color(t.color("text-primary"))
                 .truncate(),
-        );
-    }
-    let action = std::rc::Rc::new(on_toggle);
-    let click = action.clone();
-    let key_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| action(s));
+        ),
+        DockHeading::Origin {
+            kind_label,
+            source_title,
+        } => {
+            if spec.collapsed {
+                let single_line = format!("{kind_label} · {source_title}");
+                rune::col().shrink().min_w(0.0).gap(2.0).child(
+                    rune::text(single_line)
+                        .key("pending-heading")
+                        .font(heading_style)
+                        .color(t.color("text-primary"))
+                        .truncate(),
+                )
+            } else {
+                rune::col()
+                    .key("pending-heading")
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        rune::text(format!("{kind_label} · "))
+                            .key("pending-origin-kind")
+                            .font(heading_style)
+                            .color(t.color("text-primary"))
+                            .truncate(),
+                    )
+                    .child(
+                        rune::text(source_title)
+                            .key("pending-origin-title")
+                            .font(origin_title_style)
+                            .color(t.color("text-primary"))
+                            .wrap_anywhere(),
+                    )
+            }
+        }
+    };
+    let click = spec.on_toggle.clone();
+    let toggle_action = spec.on_toggle;
+    let key_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| toggle_action(s));
     let toggle = rune::row()
         .key("pending-toggle")
         .role("button")
-        .label(toggle_label)
-        .expanded(!collapsed)
+        .label(spec.toggle_label)
+        .help(spec.toggle_tooltip)
+        .expanded(!spec.collapsed)
         .focusable(true)
         .grow(1.0)
         .shrink()
@@ -402,24 +493,161 @@ pub fn dock_header<S: 'static>(
         .on_press(move |s: &mut S| click(s))
         .on_key(layout::enter_action(key_action))
         .child(
-            crate::disclosure::selector_chevron(collapsed, 14.0).color(t.color("text-secondary")),
+            crate::disclosure::selector_chevron(spec.collapsed, 14.0)
+                .color(t.color("text-secondary")),
         )
         .child(rune::icon(kind_icon, 18.0).color(accent).a11y_hidden())
         .child(title_col);
-    let mut header = rune::row()
-        .key("pending-header")
+    let mut top = rune::row()
         .w_full()
         .center_y()
         .justify_between()
         .gap(gap)
+        .child(toggle);
+    if spec.collapsed_pill.is_some() || spec.navigation.is_some() {
+        let mut actions = rune::row().center_y().gap(gap);
+        if let Some(pill) = spec.collapsed_pill {
+            let (fg, pill_bg) =
+                crate::shell::notices::sidebar::SessionBadgeKind::Permission.colors(t);
+            let font_size = (t.number("font-size-xs").px() * 0.87).max(10.0);
+            let font =
+                rune::TextStyle::new(font_size, t.number("font-weight-medium").px()).lh(font_size);
+            let press = pill.on_open.clone();
+            let enter = pill.on_open;
+            let enter_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| enter(s));
+            actions = actions.child(
+                rune::row()
+                    .key("pending-collapsed-pill")
+                    .role("button")
+                    .label(pill.label)
+                    .expanded(false)
+                    .focusable(true)
+                    .center_y()
+                    .min_h(19.0)
+                    .gap(t.space(Space::Xs).px())
+                    .px(t.space(Space::Sm).px())
+                    .py(t.space(Space::Xxs).px())
+                    .radius(t.length(crate::Length::ChipRadius).px())
+                    .fill(pill_bg)
+                    .hover(fg.alpha(0.22))
+                    .border(1.0, fg.alpha(0.28))
+                    .border_layout()
+                    .focus_ring(
+                        t.metric("windowIconFocus", "outlineWidth").px(),
+                        -1.0,
+                        accent,
+                    )
+                    .on_press(move |s: &mut S| press(s))
+                    .on_key(layout::enter_action(enter_action))
+                    .child(
+                        rune::icon(&crate::shell::icons::SHIELD_ALERT, 12.0)
+                            .color(fg)
+                            .a11y_hidden(),
+                    )
+                    .child(rune::text(pill.label.to_uppercase()).font(font).color(fg)),
+            );
+        }
+        if let Some(nav) = spec.navigation {
+            actions = actions.child(nav);
+        }
+        top = top.child(actions);
+    }
+    let mut header = rune::col()
+        .key("pending-header")
+        .w_full()
+        .gap(gap)
         .px(t.space(Space::Sm).px())
         .py(t.space(Space::Xs).px())
         .fill(bg)
-        .border_sides([1.0, 0.0, 1.0, 0.0], border)
+        .border_sides(
+            if spec.collapsed {
+                [1.0, 0.0, 0.0, 0.0]
+            } else {
+                [1.0, 0.0, 1.0, 0.0]
+            },
+            border,
+        )
         .border_layout()
-        .child(toggle);
-    if let Some(nav) = navigation {
-        header = header.child(nav);
+        .child(top);
+    if !spec.collapsed
+        && let Some(origin_actions) = spec.origin_actions
+        && (origin_actions.parent_label.is_some() || origin_actions.view_conversation.is_some())
+    {
+        let mut row = rune::row()
+            .key("pending-origin-actions")
+            .w_full()
+            .center_y()
+            .justify_between()
+            .gap(gap);
+        if let Some(parent_label) = origin_actions.parent_label {
+            row = row.child(
+                rune::text(parent_label)
+                    .key("pending-origin-parent")
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-secondary"))
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate(),
+            );
+        } else {
+            row = row.child(rune::el().grow(1.0));
+        }
+        if let Some((view_label, on_view)) = origin_actions.view_conversation {
+            row = row.child(
+                layout::button_tx(view_label, false, move |s, tx| on_view(s, tx))
+                    .key("pending-view-conversation"),
+            );
+        }
+        header = header.child(row);
+    }
+    if let Some(preview) = spec.external_preview {
+        let press = preview.on_open.clone();
+        let enter = preview.on_open;
+        let enter_action = std::rc::Rc::new(move |s: &mut S, _: &mut rune::Tx| enter(s));
+        let min_h = t.metric("button", "minHeight").px();
+        let banner = rune::row()
+            .key("pending-external-preview")
+            .role("button")
+            .label(preview.aria_label)
+            .expanded(false)
+            .focusable(true)
+            .w_full()
+            .min_w(0.0)
+            .min_h(min_h)
+            .center_y()
+            .gap(gap)
+            .px(t.space(Space::Sm).px())
+            .py(t.space(Space::Xs).px())
+            .radius(0.0)
+            .fill(t.color("surface-control"))
+            .hover(t.color("surface-interactive-hover"))
+            .border(1.0, t.color("border-base"))
+            .border_layout()
+            .focus_ring(1.0, -1.0, t.color("focus-ring-color"))
+            .on_press(move |s: &mut S| press(s))
+            .on_key(layout::enter_action(enter_action))
+            .child(
+                rune::icon(&crate::shell::icons::CHEVRON_UP, 16.0)
+                    .color(t.color("text-primary"))
+                    .a11y_hidden(),
+            )
+            .child(
+                rune::text(preview.origin_label)
+                    .key("pending-external-preview-label")
+                    .font(heading_style)
+                    .color(t.color("text-primary"))
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(
+                rune::text(preview.count.to_string())
+                    .key("pending-external-preview-count")
+                    .text_role(TextRole::Small)
+                    .color(t.color("text-secondary")),
+            );
+        header = header.child(banner);
     }
     header
 }

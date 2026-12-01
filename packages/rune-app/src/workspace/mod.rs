@@ -63,7 +63,10 @@ pub(crate) use state::{
     temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
     unselect_session, window_inline_usage_without_history, workspace_recent_folders,
 };
-pub(crate) use state::{SessionRowStatus, clear_session_badge, session_badge_state};
+pub(crate) use state::{
+    SessionRowStatus, clear_session_badge, session_badge_state, session_children_ids,
+    session_parent_id,
+};
 pub(crate) use state::{cancel_saved_server_restore, resume_saved_server, waiting_saved_server};
 pub(crate) use state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, event_workspace_id,

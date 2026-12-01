@@ -148,6 +148,16 @@ impl Backend {
         self.client.has_session_children(&project.id, parent_id)
     }
 
+    /// Returns the observed title of a child session in `project`, if known.
+    pub fn session_child_title(&self, project: &Project, session_id: &str) -> Option<String> {
+        self.client.session_child_title(&project.id, session_id)
+    }
+
+    /// Returns true when `session_id` is known in the cached session tree of `project`.
+    pub fn has_session_node(&self, project: &Project, session_id: &str) -> bool {
+        self.client.has_session_node(&project.id, session_id)
+    }
+
     /// Returns true when the latest native session inventory or archive write observed
     /// `time.archived` set for this session on the current connection.
     pub fn is_session_archived(&self, project: &Project, session_id: &str) -> bool {

@@ -576,6 +576,12 @@ impl Cache {
     pub fn status(&self) -> Option<rune_theme_codenomad::tabs::Status> {
         status(&self.phase, self.agent.as_ref())
     }
+    pub(super) fn agent(&self) -> Option<&agent::Ui> {
+        self.agent.as_ref()
+    }
+    pub(super) fn is_session_working(&self) -> bool {
+        self.phase == Phase::Streaming || self.agent.as_ref().is_some_and(|a| a.online && a.running)
+    }
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn has_wake_lock_eligible_work(&self) -> bool {
         has_wake_lock_eligible_work(&self.phase, self.agent.as_ref())
@@ -667,7 +673,7 @@ pub(super) fn status(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn has_wake_lock_eligible_work(phase: &Phase, agent: Option<&agent::Ui>) -> bool {
-    if agent.is_some_and(|a| !a.ids().is_empty()) {
+    if agent.is_some_and(|a| a.has_own_permissions() || a.has_own_forms()) {
         return false;
     }
     match agent {

@@ -330,49 +330,128 @@ fn build_session_menu(
     Rc::new(menu)
 }
 
-fn active_session_badge(s: &State, labels: &RowLabels) -> Option<(SessionBadgeKind, &'static str)> {
-    if s.screen.is_launcher() {
-        return None;
-    }
-    if s.agent.as_ref().is_some_and(|a| !a.permissions.is_empty()) {
-        Some((SessionBadgeKind::Permission, labels.status_needs_permission))
-    } else if s.agent.as_ref().is_some_and(|a| !a.forms.is_empty()) {
-        Some((SessionBadgeKind::Permission, labels.status_needs_input))
-    } else if s.phase.reconnecting() {
-        Some((SessionBadgeKind::Retrying, labels.status_retrying))
-    } else if s.phase == Phase::Streaming || s.agent.as_ref().is_some_and(|a| a.online && a.running)
-    {
-        Some((SessionBadgeKind::Working, labels.status_working))
+fn format_retrying_badge(
+    render_locale: &str,
+    labels: &RowLabels,
+    seconds: u64,
+    attempt: u32,
+    message: &str,
+) -> (std::borrow::Cow<'static, str>, Option<String>) {
+    let label = if seconds > 0 {
+        std::borrow::Cow::Owned(catalogue::format(
+            render_locale,
+            "sessionList.status.retryingIn",
+            &[("seconds", &seconds.to_string())],
+        ))
     } else {
-        None
-    }
+        std::borrow::Cow::Borrowed(labels.status_retrying)
+    };
+    let tooltip = (!message.is_empty() || attempt > 0).then(|| {
+        catalogue::format(
+            render_locale,
+            "sessionList.status.retryTooltip",
+            &[("message", message), ("attempt", &attempt.to_string())],
+        )
+    });
+    (label, tooltip)
 }
 
 fn row_badge_info(
     s: &State,
     id: &str,
     selected: bool,
+    render_locale: &str,
     labels: &RowLabels,
-) -> Option<(SessionBadgeKind, &'static str, bool)> {
-    if selected && let Some((kind, label)) = active_session_badge(s, labels) {
-        return Some((kind, label, false));
+) -> Option<(
+    SessionBadgeKind,
+    std::borrow::Cow<'static, str>,
+    Option<String>,
+    bool,
+)> {
+    let active_chat = selected && !s.screen.is_launcher();
+    let row_status = workspace::session_badge_state(s, id);
+    if matches!(row_status, Some(SessionRowStatus::NeedsPermission))
+        || (active_chat && s.agent.as_ref().is_some_and(|a| a.has_own_permissions()))
+    {
+        return Some((
+            SessionBadgeKind::Permission,
+            std::borrow::Cow::Borrowed(labels.status_needs_permission),
+            None,
+            false,
+        ));
     }
-    match workspace::session_badge_state(s, id) {
-        Some(SessionRowStatus::Working) => {
-            Some((SessionBadgeKind::Working, labels.status_working, false))
-        }
-        Some(SessionRowStatus::Compacting) => Some((
+    if matches!(row_status, Some(SessionRowStatus::NeedsInput))
+        || (active_chat && s.agent.as_ref().is_some_and(|a| a.has_own_forms()))
+    {
+        return Some((
+            SessionBadgeKind::Permission,
+            std::borrow::Cow::Borrowed(labels.status_needs_input),
+            None,
+            false,
+        ));
+    }
+    if let Some(SessionRowStatus::Retrying {
+        seconds,
+        attempt,
+        ref message,
+    }) = row_status
+    {
+        let (label, tooltip) =
+            format_retrying_badge(render_locale, labels, seconds, attempt, message);
+        return Some((SessionBadgeKind::Retrying, label, tooltip, false));
+    }
+    if active_chat && s.phase.reconnecting() {
+        return Some((
+            SessionBadgeKind::Retrying,
+            std::borrow::Cow::Borrowed(labels.status_retrying),
+            None,
+            false,
+        ));
+    }
+    if matches!(row_status, Some(SessionRowStatus::Compacting)) {
+        return Some((
             SessionBadgeKind::Compacting,
-            labels.status_compacting,
+            std::borrow::Cow::Borrowed(labels.status_compacting),
+            None,
+            false,
+        ));
+    }
+    if active_chat
+        && (s.phase == Phase::Streaming || s.agent.as_ref().is_some_and(|a| a.online && a.running))
+    {
+        return Some((
+            SessionBadgeKind::Working,
+            std::borrow::Cow::Borrowed(labels.status_working),
+            None,
+            false,
+        ));
+    }
+    match row_status {
+        Some(SessionRowStatus::Working) => Some((
+            SessionBadgeKind::Working,
+            std::borrow::Cow::Borrowed(labels.status_working),
+            None,
             false,
         )),
         Some(SessionRowStatus::Interrupted) => Some((
             SessionBadgeKind::Interrupted,
-            labels.status_interrupted,
+            std::borrow::Cow::Borrowed(labels.status_interrupted),
+            None,
             true,
         )),
-        Some(SessionRowStatus::Idle) => Some((SessionBadgeKind::Idle, labels.status_idle, true)),
-        None => None,
+        Some(SessionRowStatus::Idle) => Some((
+            SessionBadgeKind::Idle,
+            std::borrow::Cow::Borrowed(labels.status_idle),
+            None,
+            true,
+        )),
+        Some(
+            SessionRowStatus::NeedsPermission
+            | SessionRowStatus::NeedsInput
+            | SessionRowStatus::Retrying { .. }
+            | SessionRowStatus::Compacting,
+        )
+        | None => None,
     }
 }
 
@@ -444,25 +523,19 @@ fn descendant_activity(
     let mut activity = DescendantActivity::default();
     for (id, descendant_archived) in descendants {
         let archived = parent_archived || *descendant_archived;
-        if active == Some(id.as_str()) {
-            if s.agent
-                .as_ref()
-                .is_some_and(|a| !a.permissions.is_empty() || !a.forms.is_empty())
-            {
-                activity.permission += 1;
-                continue;
-            }
-            if s.phase == Phase::Streaming
+        let active_working = active == Some(id.as_str())
+            && (s.phase == Phase::Streaming
                 || s.phase.reconnecting()
-                || s.agent.as_ref().is_some_and(|a| a.online && a.running)
-            {
-                activity.working += 1;
-                continue;
-            }
-        }
+                || s.agent.as_ref().is_some_and(|a| a.online && a.running));
         match workspace::session_badge_state(s, id) {
-            Some(SessionRowStatus::Working) => activity.working += 1,
+            Some(SessionRowStatus::NeedsPermission | SessionRowStatus::NeedsInput) => {
+                activity.permission += 1;
+            }
+            Some(SessionRowStatus::Working | SessionRowStatus::Retrying { .. }) => {
+                activity.working += 1;
+            }
             Some(SessionRowStatus::Compacting) => activity.compacting += 1,
+            _ if active_working => activity.working += 1,
             Some(SessionRowStatus::Idle) if !archived => activity.idle += 1,
             Some(SessionRowStatus::Idle | SessionRowStatus::Interrupted) | None => {}
         }
@@ -498,7 +571,13 @@ fn node_is_live(s: &State, id: &str, selected_id: Option<&str>) -> bool {
     }
     matches!(
         workspace::session_badge_state(s, id),
-        Some(SessionRowStatus::Working | SessionRowStatus::Compacting)
+        Some(
+            SessionRowStatus::NeedsPermission
+                | SessionRowStatus::NeedsInput
+                | SessionRowStatus::Retrying { .. }
+                | SessionRowStatus::Working
+                | SessionRowStatus::Compacting
+        )
     )
 }
 
@@ -736,10 +815,13 @@ fn collect_filter_candidates(
         && query_ok
         && (remote_search || !remote_ids.contains(id.as_str()))
     {
-        let needs_input = selected_id == Some(id.as_str())
+        let needs_input = matches!(
+            workspace::session_badge_state(s, &id),
+            Some(SessionRowStatus::NeedsPermission | SessionRowStatus::NeedsInput)
+        ) || (selected_id == Some(id.as_str())
             && s.agent
                 .as_ref()
-                .is_some_and(|a| !a.permissions.is_empty() || !a.forms.is_empty());
+                .is_some_and(|a| a.has_own_permissions() || a.has_own_forms()));
         let priority_rank = if needs_input {
             2
         } else if favorite {
@@ -1443,20 +1525,21 @@ pub fn view(
                 s,
                 &id,
                 workspace::active_session(s) == Some(id.as_str()),
+                render_locale,
                 &row_labels,
             ) {
-                Some((kind, badge_label, clearable)) => {
+                Some((kind, badge_label, tooltip, clearable)) => {
                     let pill = if clearable {
                         let clear_id = id.clone();
                         let clear_aria = catalogue::format(
                             render_locale,
                             "sessionList.status.clearAriaLabel",
-                            &[("status", badge_label)],
+                            &[("status", badge_label.as_ref())],
                         );
                         theme::session_status_pill(
                             &format!("session-status-{id}"),
                             kind,
-                            badge_label,
+                            badge_label.as_ref(),
                             Some(row_labels.status_clear),
                             Some(&clear_aria),
                             Some(Rc::new(move |s: &mut State, tx: &mut Tx| {
@@ -1469,8 +1552,8 @@ pub fn view(
                         theme::session_status_pill::<State>(
                             &format!("session-status-{id}"),
                             kind,
-                            badge_label,
-                            None,
+                            badge_label.as_ref(),
+                            tooltip.as_deref(),
                             None,
                             None,
                         )
@@ -1733,7 +1816,13 @@ pub fn view(
                     if s.screen.launcher().is_some_and(|l| !l.can_select_session()) {
                         return;
                     }
-                    launcher::choose(s, id.clone(), tx)
+                    launcher::choose(s, id.clone(), tx);
+                    if !s.screen.is_launcher()
+                        && workspace::active_session(s) == Some(id.as_str())
+                        && let Some(a) = s.agent.as_mut()
+                    {
+                        a.focus_session_request(&id);
+                    }
                 }),
             )
             .on_hover_change(move |s: &mut State, inside, tx| {
@@ -1810,8 +1899,12 @@ pub fn view(
             }
             slots.push((RowFocus::Main, format!("session-{current_id}")));
             let selected = workspace::active_session(s) == Some(current_id);
-            let badge_info = row_badge_info(s, current_id, selected, &nav_labels);
-            if part == RowFocus::Status || badge_info.is_some_and(|(_, _, clearable)| clearable) {
+            let badge_info = row_badge_info(s, current_id, selected, render_locale, &nav_labels);
+            if part == RowFocus::Status
+                || badge_info
+                    .as_ref()
+                    .is_some_and(|(_, _, _, clearable)| *clearable)
+            {
                 slots.push((RowFocus::Status, format!("session-status-{current_id}")));
             }
             if compact_actions
@@ -2382,6 +2475,7 @@ mod visual_parity_tests {
             tool: None,
             diff: None,
             id: "perm-1".into(),
+            session_id: String::new(),
             action: "bash".into(),
             resources: vec![],
             message: String::new(),
@@ -5285,6 +5379,133 @@ mod visual_parity_tests {
         assert!(
             switched,
             "BA14 first click on right half of unhovered row must immediately trigger session switch"
+        );
+    }
+
+    #[test]
+    fn inactive_session_rows_display_permission_input_descendant_and_retrying_countdown_pills() {
+        let mut s = ready_project_state();
+        let project = s.screen.launcher().unwrap().project.clone().unwrap();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = project.id.clone();
+        backend.session = "ses_active".into();
+        backend.client.record_session_children(
+            &project.id,
+            vec![codenomad_client::http::ChildSession {
+                id: "ses_child_perm".into(),
+                title: "Child awaiting permission".into(),
+                parent_id: "ses_parent".into(),
+                updated: 500,
+            }],
+        );
+        workspace::bound(&mut s, &backend);
+        s.phase = Phase::Ready;
+        {
+            let l = s.screen.launcher_mut().unwrap();
+            l.connection = Some(backend);
+            l.sessions = vec![
+                Session {
+                    id: "ses_active".into(),
+                    title: "Active conversation".into(),
+                },
+                Session {
+                    id: "ses_perm".into(),
+                    title: "Waiting on permission".into(),
+                },
+                Session {
+                    id: "ses_form".into(),
+                    title: "Waiting on input".into(),
+                },
+                Session {
+                    id: "ses_retry".into(),
+                    title: "Retrying conversation".into(),
+                },
+                Session {
+                    id: "ses_parent".into(),
+                    title: "Parent with waiting child".into(),
+                },
+            ];
+        }
+
+        // Seed inactive session statuses (permission, input, retrying countdown, descendant permission).
+        workspace::fixture_session_marker(
+            &mut s,
+            "ses_perm",
+            None,
+            workspace::SessionRowStatus::NeedsPermission,
+        );
+        workspace::fixture_session_marker(
+            &mut s,
+            "ses_form",
+            None,
+            workspace::SessionRowStatus::NeedsInput,
+        );
+        let mut agent = crate::agent::Ui::new(crate::agent::Handle::test_for_session("ses_active"));
+        agent.test_apply_forms(vec![crate::agent_api::Form {
+            id: "form-perm-session".into(),
+            owner: crate::agent_api::FormOwner::OtherSession("ses_perm".into()),
+            title: "Question".into(),
+            fields: vec![],
+            tool: None,
+            infer_websearch: false,
+        }]);
+        s.agent = Some(agent);
+        workspace::fixture_session_marker(
+            &mut s,
+            "ses_retry",
+            None,
+            workspace::SessionRowStatus::Retrying {
+                seconds: 12,
+                attempt: 2,
+                message: "Rate limited".into(),
+            },
+        );
+        workspace::fixture_session_marker(
+            &mut s,
+            "ses_child_perm",
+            Some("ses_parent"),
+            workspace::SessionRowStatus::NeedsPermission,
+        );
+
+        let mut rt = Runtime::new(s, english, (1280.0, 800.0), Env::new(true, 1.0));
+        rt.poll = Some(workspace::poll);
+        settle(&mut rt);
+
+        let tree = rt.accessibility_json();
+        let node_name = |key: &str| {
+            find_node(&tree, key)
+                .and_then(|n| n["name"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+
+        assert_eq!(node_name("session-status-ses_perm"), "Needs Permission");
+        assert_eq!(node_name("session-status-ses_form"), "Needs Input");
+
+        let retry_label = node_name("session-status-ses_retry");
+        assert!(
+            retry_label.starts_with("Retrying in ") && retry_label.ends_with('s'),
+            "inactive retrying row must display live countdown label: {retry_label}"
+        );
+
+        let expand_node =
+            find_node(&tree, "session-expand-ses_parent").expect("collapsed parent expander");
+        let expand_name = expand_node["name"].as_str().unwrap_or_default();
+        assert!(
+            expand_name.contains("1 subsession needs input"),
+            "collapsed parent expander must reflect descendant permission badge: {expand_name}"
+        );
+
+        // Advance past the 12s retry deadline: countdown drops to base "Retrying" label.
+        rt.frame(15.0);
+        rt.frame(0.016);
+        let expired_tree = rt.accessibility_json();
+        let expired_retry = find_node(&expired_tree, "session-status-ses_retry")
+            .and_then(|n| n["name"].as_str())
+            .unwrap_or_default();
+        assert_eq!(
+            expired_retry, "Retrying",
+            "retrying pill must fall back to base Retrying label once countdown reaches 0s"
         );
     }
 }

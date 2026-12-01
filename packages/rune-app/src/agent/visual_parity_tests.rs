@@ -4,7 +4,7 @@ use crate::{
     agent_api::{Form, FormOwner, Model, Permission},
     agent_forms, init, view,
 };
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use rune_theme_codenomad::field_kit;
 use serde_json::{Value, json};
 
@@ -63,6 +63,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
             tool: None,
             diff: None,
             id: "perm-1".into(),
+            session_id: String::new(),
             action: "edit".into(),
             resources: vec![
                 "packages/rune-app/src/agent/view.rs".into(),
@@ -116,6 +117,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         tool: None,
         diff: None,
         id: "perm-unsupported".into(),
+        session_id: String::new(),
         action: String::new(),
         resources: vec![],
         message: String::new(),
@@ -153,6 +155,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         tool: None,
         diff: None,
         id: "perm-pre".into(),
+        session_id: String::new(),
         action: "read".into(),
         resources: vec![],
         message: String::new(),
@@ -170,6 +173,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         tool: None,
         diff: None,
         id: "perm-offline".into(),
+        session_id: String::new(),
         action: "read".into(),
         resources: vec!["README.md".into()],
         message: String::new(),
@@ -197,6 +201,7 @@ fn multi_request_navigation_uses_compact_icon_buttons_and_updates_polite_positio
             tool: None,
             diff: None,
             id: id.into(),
+            session_id: String::new(),
             action: action.into(),
             resources: vec![format!("/repo/{id}.rs")],
             message: String::new(),
@@ -643,5 +648,690 @@ fn ba88_streaming_session_with_pending_question_requests_agents_and_displays_bui
     assert!(
         label.contains("Build") && !label.contains("Aucun"),
         "BA88: composer agent selector must display Build (not Aucun): {label}"
+    );
+}
+
+#[test]
+fn permission_dock_button_order_labels_primary_style_and_reject_reason_cap() {
+    for (loc, expected) in [
+        ("en", ("Deny", "Always Allow", "Allow Once")),
+        (
+            "fr",
+            ("Refuser", "Toujours autoriser", "Autoriser une fois"),
+        ),
+    ] {
+        let mut s = ready_state();
+        let ui = s.agent.as_mut().unwrap();
+        ui.selected = "perm-order".into();
+        ui.permissions.push(Permission {
+            tool: None,
+            diff: None,
+            id: "perm-order".into(),
+            session_id: String::new(),
+            action: "bash".into(),
+            resources: vec!["cargo test".into()],
+            message: String::new(),
+            supported: true,
+        });
+        ui.reasons.insert("perm-order".into(), TextEdit::new(""));
+
+        let view_fn: fn(&State, &mut rune::Cx<State>) -> rune::El = if loc == "fr" {
+            |s, cx| crate::strings::with_locale("fr", || view(s, cx))
+        } else {
+            |s, cx| crate::strings::with_locale("en", || view(s, cx))
+        };
+        let mut rt = Runtime::new(s, view_fn, (640.0, 720.0), Env::new(true, 1.0));
+        rt.frame(0.016);
+        rt.frame(0.016);
+        let tree = rt.accessibility_json();
+
+        let reject_node = find_node(&tree, "reject").expect("reject button");
+        let always_node = find_node(&tree, "allow_always").expect("allow_always button");
+        let once_node = find_node(&tree, "allow_once").expect("allow_once button");
+        assert_eq!(reject_node["name"], expected.0);
+        assert_eq!(always_node["name"], expected.1);
+        assert_eq!(once_node["name"], expected.2);
+
+        let elements = rt.elements();
+        let rect_of = |key: &str| {
+            elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing element {key}"))
+        };
+        let reject_el = rect_of("reject");
+        let always_el = rect_of("allow_always");
+        let once_el = rect_of("allow_once");
+        assert!(
+            reject_el.rect[0] < always_el.rect[0] && always_el.rect[0] < once_el.rect[0],
+            "button order must be Deny · Always Allow · Allow Once (locale={loc}): reject={:?}, always={:?}, once={:?}",
+            reject_el.rect,
+            always_el.rect,
+            once_el.rect
+        );
+        assert_ne!(
+            once_el.fill, reject_el.fill,
+            "Allow Once must use primary accent fill distinct from secondary Deny"
+        );
+        assert_eq!(
+            reject_el.fill, always_el.fill,
+            "Deny and Always Allow must share secondary button styling"
+        );
+
+        let reason_node = find_node(&tree, "reason-perm-order").expect("reason textarea");
+        let reason_input = find_node(reason_node, "input").expect("reason inner text input");
+        let expected_placeholder = crate::strings::with_locale(loc, || {
+            crate::strings::t("permissionApproval.rejectReason.placeholder")
+        });
+        assert_eq!(reason_input["name"], expected_placeholder);
+
+        // Verify 2000 UTF-16 code-unit cap on reject reason textarea.
+        let reason_rect = rect_of("reason-perm-order").rect;
+        let rx = reason_rect[0] + reason_rect[2] * 0.5;
+        let ry = reason_rect[1] + reason_rect[3] * 0.5;
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(0.016);
+        let oversized = "a".repeat(2_050);
+        rt.paste(&oversized);
+        rt.frame(0.016);
+        let value = rt
+            .state
+            .agent
+            .as_ref()
+            .unwrap()
+            .reasons
+            .get("perm-order")
+            .unwrap()
+            .text
+            .clone();
+        assert_eq!(
+            value.encode_utf16().count(),
+            2_000,
+            "reject reason input must clamp at 2000 UTF-16 code units"
+        );
+    }
+}
+
+#[test]
+fn interruption_dock_subagent_and_other_conversation_visibility_collapsed_pill_and_preview_banner()
+{
+    let click_rect = |rt: &mut Runtime<State>, rect: [f32; 4]| {
+        let cx = rect[0] + rect[2] * 0.5;
+        let cy = rect[1] + rect[3] * 0.5;
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+    };
+    let mut s = ready_state();
+    crate::gallery::shell::fixture(&mut s);
+    let (jobs, _) = bounded(4);
+    let (perms_tx, perm_rx) = bounded(4);
+    let (forms_tx, _) = bounded(4);
+    let (catalog_tx, _) = bounded(4);
+    let (stop_tx, _) = bounded(4);
+    let (_, results_rx) = bounded(4);
+    let mut backend = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.workspace = "ws1".into();
+    backend.session = "ses_active".into();
+    backend.client.record_session_children(
+        "ws1",
+        vec![codenomad_client::http::ChildSession {
+            id: "ses_sub".into(),
+            title: "Subagent worker".into(),
+            parent_id: "ses_active".into(),
+            updated: 200,
+        }],
+    );
+    crate::workspace::bound(&mut s, &backend);
+    s.chat_title = "Main conversation".into();
+    if let Some(l) = s.screen.launcher_mut() {
+        l.project = Some(crate::catalog::Project {
+            id: "ws1".into(),
+            path: "/repo".into(),
+            temporary: false,
+        });
+        l.connection = Some(backend);
+        l.sessions = vec![
+            crate::catalog::Session {
+                id: "ses_active".into(),
+                title: "Main conversation".into(),
+            },
+            crate::catalog::Session {
+                id: "ses_other".into(),
+                title: "Other thread".into(),
+            },
+        ];
+    }
+
+    let mut ui = Ui::new(Handle {
+        connection: None,
+        workspace_id: Some("ws1".into()),
+        session_id: "ses_active".into(),
+        jobs,
+        permissions: perms_tx,
+        permission_mutations: None,
+        forms: forms_tx,
+        catalog: catalog_tx,
+        stop: stop_tx,
+        results: results_rx,
+    });
+    ui.reading = false;
+    ui.known = true;
+    ui.online = true;
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.reading = false;
+    ui.mark_pending_known();
+    ui.sync_descendants(std::collections::HashSet::from(["ses_sub".into()]));
+    while perm_rx.try_recv().is_ok() {}
+    s.agent = Some(ui);
+
+    // 1. Subagent permission starts expanded with Subagent origin, parent label, and View conversation.
+    s.agent.as_mut().unwrap().apply_forms(
+        Some(codenomad_client::agent_api::FormsSnapshot {
+            forms: vec![],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            external_permissions: vec![Permission {
+                id: "perm-sub".into(),
+                session_id: "ses_sub".into(),
+                action: "edit".into(),
+                resources: vec!["src/lib.rs".into()],
+                message: String::new(),
+                diff: None,
+                tool: None,
+                supported: true,
+            }],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+    assert!(!s.agent.as_ref().unwrap().dock_collapsed);
+    let mut rt = render_settled(s, (720.0, 760.0), true);
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        find_node(&tree, "pending-origin-kind").unwrap()["name"],
+        "Subagent · "
+    );
+    assert_eq!(
+        find_node(&tree, "pending-origin-title").unwrap()["name"],
+        "Subagent worker"
+    );
+    assert_eq!(
+        find_node(&tree, "pending-origin-parent").unwrap()["name"],
+        "From Main conversation"
+    );
+    assert_eq!(
+        find_node(&tree, "pending-view-conversation").unwrap()["name"],
+        "View conversation"
+    );
+    assert!(find_node(&tree, "pending-collapsed-pill").is_none());
+
+    // Clicking Allow Once routes the reply to the subagent's session ID.
+    let once_rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("allow_once"))
+        .expect("allow_once")
+        .rect;
+    click_rect(&mut rt, once_rect);
+    rt.frame(0.016);
+    assert!(matches!(
+        perm_rx.try_recv(),
+        Ok(PendingJob::Act(
+            codenomad_client::agent_api::Action::Permission(id, reply, _, _, target),
+            _
+        )) if id == "perm-sub" && reply == "once" && target.as_deref() == Some("ses_sub")
+    ));
+
+    // 2. Other-conversation permission starts collapsed with collapsed pill and blocks direct shortcuts.
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        ui.permissions_lane.busy = false;
+        ui.permissions.clear();
+        ui.selected.clear();
+        ui.apply_forms(
+            Some(codenomad_client::agent_api::FormsSnapshot {
+                forms: vec![],
+                global_complete: true,
+                scanned_global_directories: vec![],
+                external_permissions: vec![Permission {
+                    id: "perm-other".into(),
+                    session_id: "ses_other".into(),
+                    action: "bash".into(),
+                    resources: vec!["ls".into()],
+                    message: String::new(),
+                    diff: None,
+                    tool: None,
+                    supported: true,
+                }],
+                external_permissions_known: true,
+                external_permissions_complete: true,
+            }),
+            None,
+        );
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.agent.as_ref().unwrap().dock_collapsed);
+    let tree = rt.accessibility_json();
+    assert_eq!(
+        find_node(&tree, "pending-heading").unwrap()["name"],
+        "Other conversation · Other thread"
+    );
+    assert_eq!(
+        find_node(&tree, "pending-collapsed-pill").unwrap()["name"],
+        "Needs Permission"
+    );
+    assert!(find_node(&tree, "allow_once").is_none());
+
+    // Direct shortcut 'y' must NOT reply while collapsed.
+    rt.key(KeyEvent {
+        key: Key::Text("y".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(
+        perm_rx.try_recv().is_err(),
+        "collapsed external dock must ignore direct permission shortcuts"
+    );
+
+    // Clicking the collapsed pill expands the request in place and exposes View conversation.
+    let pill_rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("pending-collapsed-pill"))
+        .expect("pending-collapsed-pill")
+        .rect;
+    click_rect(&mut rt, pill_rect);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(!rt.state.agent.as_ref().unwrap().dock_collapsed);
+    let tree = rt.accessibility_json();
+    assert!(find_node(&tree, "allow_once").is_some());
+    assert!(find_node(&tree, "pending-view-conversation").is_some());
+
+    // 3. Viewing an own request while external requests exist renders the external preview banner;
+    // clicking it switches to and expands the first external request.
+    rt.update(|s, _| {
+        let ui = s.agent.as_mut().unwrap();
+        ui.permissions.insert(
+            0,
+            Permission {
+                id: "perm-own".into(),
+                session_id: "ses_active".into(),
+                action: "read".into(),
+                resources: vec!["Cargo.toml".into()],
+                message: String::new(),
+                diff: None,
+                tool: None,
+                supported: true,
+            },
+        );
+        ui.reasons.insert("perm-own".into(), TextEdit::new(""));
+        ui.forms.push(Form {
+            id: "form-other".into(),
+            owner: FormOwner::OtherSession("ses_other".into()),
+            title: "Other question".into(),
+            fields: vec![json!({"key": "ok", "type": "boolean", "title": "Proceed?"})],
+            tool: None,
+            infer_websearch: false,
+        });
+        agent_forms::seed(&ui.forms, &mut ui.drafts);
+        ui.open_request("perm-own".into());
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let tree = rt.accessibility_json();
+    let preview = find_node(&tree, "pending-external-preview").expect("external preview banner");
+    assert!(
+        preview["name"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Other thread"),
+        "preview banner accessible name must identify the external conversation: {:?}",
+        preview["name"]
+    );
+    let preview_rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("pending-external-preview"))
+        .expect("pending-external-preview")
+        .rect;
+    click_rect(&mut rt, preview_rect);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.agent.as_ref().unwrap().selected, "perm-other");
+    assert!(
+        !rt.state.agent.as_ref().unwrap().dock_collapsed,
+        "clicking external preview banner must open and expand the external request"
+    );
+
+    // 4. Stepping with next onto the second external request (other-session form) collapses it and shows Needs Input pill.
+    let next_rect = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("pending-next"))
+        .expect("pending-next")
+        .rect;
+    click_rect(&mut rt, next_rect);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(rt.state.agent.as_ref().unwrap().selected, "form-other");
+    assert!(rt.state.agent.as_ref().unwrap().dock_collapsed);
+    assert_eq!(
+        find_node(&rt.accessibility_json(), "pending-collapsed-pill").unwrap()["name"],
+        "Needs Input"
+    );
+}
+
+#[test]
+fn external_drafts_follow_owner_session_and_loaded_diff_survives_forms_refresh() {
+    let (jobs, _) = bounded(4);
+    let (perms_tx, _) = bounded(4);
+    let (forms_tx, forms_rx) = bounded(4);
+    let (catalog_tx, _) = bounded(4);
+    let (stop_tx, _) = bounded(4);
+    let (res_tx, results_rx) = bounded(4);
+    let mut ui = Ui::new(Handle {
+        connection: None,
+        workspace_id: Some("ws1".into()),
+        session_id: "ses_a".into(),
+        jobs,
+        permissions: perms_tx,
+        permission_mutations: None,
+        forms: forms_tx,
+        catalog: catalog_tx,
+        stop: stop_tx,
+        results: results_rx,
+    });
+    ui.reading = false;
+    ui.known = true;
+    ui.online = true;
+    ui.permissions_lane.reading = false;
+    ui.forms_lane.reading = false;
+    ui.mark_pending_known();
+    while forms_rx.try_recv().is_ok() {}
+
+    let deferred_perm = Permission {
+        id: "perm-ext".into(),
+        session_id: "ses_b".into(),
+        action: "edit".into(),
+        resources: vec!["src/main.rs".into()],
+        message: String::new(),
+        diff: Some(codenomad_client::agent_api::PermissionDiff::Deferred),
+        tool: None,
+        supported: true,
+    };
+    let ext_form = Form {
+        id: "form-ext".into(),
+        owner: FormOwner::OtherSession("ses_b".into()),
+        title: "Question for B".into(),
+        fields: vec![json!({"key": "note", "type": "string", "title": "Note"})],
+        tool: None,
+        infer_websearch: false,
+    };
+    ui.apply_forms(
+        Some(codenomad_client::agent_api::FormsSnapshot {
+            forms: vec![ext_form.clone()],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            external_permissions: vec![deferred_perm.clone()],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+
+    // Simulate loaded external permission detail and ensure a subsequent forms refresh preserves it.
+    let loaded_diff = codenomad_client::agent_api::PermissionDiff::Source {
+        text: "-old\n+new\n".into(),
+        path: Some("src/main.rs".into()),
+    };
+    ui.selected = "perm-ext".into();
+    ui.permission_detail_job = Some(("perm-ext".into(), ui.permissions_lane.generation));
+    ui.apply_permission_detail(
+        "perm-ext".into(),
+        ui.permissions_lane.generation,
+        Some(Permission {
+            diff: Some(loaded_diff.clone()),
+            ..deferred_perm.clone()
+        }),
+    );
+    assert_eq!(ui.permissions[0].diff.as_ref(), Some(&loaded_diff));
+
+    ui.apply_forms(
+        Some(codenomad_client::agent_api::FormsSnapshot {
+            forms: vec![ext_form.clone()],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            external_permissions: vec![deferred_perm],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+    assert_eq!(
+        ui.permissions[0].diff.as_ref(),
+        Some(&loaded_diff),
+        "subsequent /pending-requests refresh must preserve already-loaded external permission diff"
+    );
+
+    // Failed external permission reply must still trigger a workspace forms refresh to reconcile.
+    res_tx
+        .try_send(Result::ActPermission(
+            false,
+            Some("perm-ext".into()),
+            Some(vec![]),
+            ui.permissions_lane.generation,
+        ))
+        .unwrap();
+    ui.poll();
+    assert!(
+        matches!(forms_rx.try_recv(), Ok(PendingJob::Read(_))),
+        "failed external permission reply must trigger refresh_forms to reconcile"
+    );
+
+    // Editing external/global request drafts from ses_a preserves them across fast ses_a -> ses_b -> ses_c
+    // switches (even before HTTP scans arrive), while remove_session purges only the deleted session.
+    ui.drafts
+        .get_mut(&("form-ext".into(), "note".into()))
+        .unwrap()
+        .edit
+        .insert("keep for B");
+    ui.reasons
+        .get_mut("perm-ext")
+        .unwrap()
+        .insert("reason for B");
+    let mut saved = SavedDrafts::default();
+    saved.save("http://127.0.0.1:9", "ws1", "ses_a", &ui);
+    let (drafts_b, reasons_b) = saved
+        .take("http://127.0.0.1:9", "ws1", "ses_b")
+        .expect("switching to ses_b must restore workspace drafts and reasons");
+    assert_eq!(
+        drafts_b
+            .get(&("form-ext".into(), "note".into()))
+            .map(|d| d.edit.text.as_str()),
+        Some("keep for B")
+    );
+    assert_eq!(
+        reasons_b.get("perm-ext").map(|e| e.text.as_str()),
+        Some("reason for B")
+    );
+    // Simulate a fast switch ses_b -> ses_c before ses_b's forms/permissions snapshots load.
+    let mut ui_b = Ui::new(Handle::test_for_session("ses_b"));
+    ui_b.restore_saved_drafts(drafts_b, reasons_b);
+    ui_b.apply_forms(
+        Some(FormsSnapshot {
+            global_complete: false,
+            ..FormsSnapshot::complete(vec![])
+        }),
+        None,
+    );
+    saved.save("http://127.0.0.1:9", "ws1", "ses_b", &ui_b);
+    let (drafts, reasons) = saved.take("http://127.0.0.1:9", "ws1", "ses_c").unwrap();
+    let mut ui_c = Ui::new(Handle::test_for_session("ses_c"));
+    ui_c.restore_saved_drafts(drafts, reasons);
+    ui_c.apply_forms(
+        Some(FormsSnapshot {
+            global_complete: false,
+            ..FormsSnapshot::complete(vec![ext_form])
+        }),
+        None,
+    );
+    assert_eq!(
+        ui_c.drafts[&("form-ext".into(), "note".into())].edit.text,
+        "keep for B"
+    );
+    saved.save("http://127.0.0.1:9", "ws1", "ses_c", &ui_c);
+    // Deleting ses_b removes its drafts thanks to preserved owner hints.
+    saved.remove_session("ws1", "ses_b");
+    assert!(
+        saved.take("http://127.0.0.1:9", "ws1", "ses_c").is_none(),
+        "deleting ses_b must purge its saved drafts even after a fast intermediate switch"
+    );
+
+    // Race test: if forms_snapshot arrives with an external permission before permissions_snapshot
+    // returns the active session's own permission, restored own reason drafts must survive and
+    // the dock must promote and expand onto the own permission.
+    let mut ui_race = Ui::new(Handle::test_for_session("ses_b"));
+    ui_race.reading = false;
+    ui_race.known = true;
+    ui_race.online = true;
+    ui_race.permissions_lane.reading = true;
+    ui_race.forms_lane.reading = false;
+    ui_race.restore_saved_drafts(
+        Default::default(),
+        std::collections::HashMap::from([(
+            "perm-b".to_owned(),
+            TextEdit::new("keep own reason across forms-first race"),
+        )]),
+    );
+    ui_race.apply_forms(
+        Some(codenomad_client::agent_api::FormsSnapshot {
+            forms: vec![],
+            global_complete: true,
+            scanned_global_directories: vec![],
+            external_permissions: vec![Permission {
+                id: "perm-a".into(),
+                session_id: "ses_a".into(),
+                action: "bash".into(),
+                resources: vec![],
+                message: String::new(),
+                diff: None,
+                tool: None,
+                supported: true,
+            }],
+            external_permissions_known: true,
+            external_permissions_complete: true,
+        }),
+        None,
+    );
+    assert_eq!(ui_race.selected, "perm-a");
+    assert!(ui_race.dock_collapsed);
+    assert!(!ui_race.selected_explicit);
+    assert_eq!(
+        ui_race.reasons.get("perm-b").map(|e| e.text.as_str()),
+        Some("keep own reason across forms-first race"),
+        "forms_snapshot arriving before permissions_snapshot must not prune restored own reason drafts"
+    );
+    // Late subagent discovery via sync_descendants auto-expands an automatically collapsed request.
+    ui_race.sync_descendants(std::collections::HashSet::from(["ses_a".to_owned()]));
+    assert!(
+        !ui_race.dock_collapsed,
+        "discovering that the auto-selected external session is a descendant must expand the dock"
+    );
+    ui_race.sync_descendants(std::collections::HashSet::new());
+    ui_race.apply_permissions(Some(vec![Permission {
+        id: "perm-b".into(),
+        session_id: "ses_b".into(),
+        action: "edit".into(),
+        resources: vec![],
+        message: String::new(),
+        diff: None,
+        tool: None,
+        supported: true,
+    }]));
+    assert_eq!(
+        ui_race.selected, "perm-b",
+        "own permission arriving after automatic external fallback must promote selection"
+    );
+    assert!(
+        !ui_race.dock_collapsed,
+        "promoted own permission must expand the dock"
+    );
+    assert_eq!(
+        ui_race.reasons.get("perm-b").map(|e| e.text.as_str()),
+        Some("keep own reason across forms-first race"),
+        "restored own reason draft must remain intact once permissions_snapshot arrives"
+    );
+}
+
+#[test]
+fn external_hints_do_not_starve_local_forms_or_revive_settled_requests() {
+    let (jobs, _jobs_rx) = bounded(1);
+    let (perms, _perms_rx) = bounded(1);
+    let (forms, forms_rx) = bounded(1);
+    let (catalog, _catalog_rx) = bounded(1);
+    let (stop, _stop_rx) = bounded(1);
+    let (results, results_rx) = bounded(1);
+    let mut ui = Ui::new(Handle {
+        connection: None,
+        workspace_id: Some("ws1".into()),
+        session_id: "ses_a".into(),
+        jobs,
+        permissions: perms,
+        permission_mutations: None,
+        forms,
+        catalog,
+        stop,
+        results: results_rx,
+    });
+    ui.online = true;
+    let PendingJob::Read(generation) = forms_rx.try_recv().unwrap() else {
+        panic!("initial form read expected");
+    };
+    let local = Form {
+        id: "form-local".into(),
+        owner: FormOwner::Session,
+        title: "Question".into(),
+        fields: vec![],
+        tool: None,
+        infer_websearch: false,
+    };
+    let external = Permission {
+        id: "perm-external".into(),
+        session_id: "ses_b".into(),
+        action: "edit".into(),
+        resources: vec![],
+        message: String::new(),
+        diff: None,
+        tool: None,
+        supported: true,
+    };
+    ui.permissions.push(external.clone());
+    ui.refresh_external_requests();
+    ui.resolve_external_request(false, &external.id);
+    assert!(ui.permissions.is_empty());
+    results
+        .try_send(Result::Forms(
+            Some(FormsSnapshot {
+                forms: vec![local],
+                global_complete: false,
+                external_permissions: vec![external],
+                external_permissions_known: true,
+                ..FormsSnapshot::complete(vec![])
+            }),
+            generation,
+        ))
+        .ok()
+        .unwrap();
+    assert!(ui.poll());
+    assert!(ui.permissions.is_empty());
+    assert_eq!(ui.selected, "form-local");
+    assert!(matches!(forms_rx.try_recv(), Ok(PendingJob::Read(_))));
+    assert!(
+        !ui.forms_locked(),
+        "trailing external reads must leave the local form usable"
     );
 }

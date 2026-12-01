@@ -3,8 +3,14 @@ use crate::{Wake, bounded, history::valid_id, transport::WorkspaceEvent};
 use serde_json::Value;
 use std::{
     collections::{HashSet, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::AtomicU64},
 };
+
+/// Orders pending-queue reads against native hints received on a separate lane.
+pub fn pending_observation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, SeqCst)
+}
 
 pub struct AttentionHint {
     pub workspace: String,
@@ -12,12 +18,21 @@ pub struct AttentionHint {
     pub event: WorkspaceEvent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionActivityKind {
     Working,
     Compacting,
     Idle,
     Interrupted,
+    PermissionAsked(String),
+    PermissionReplied(String),
+    FormCreated(String),
+    FormResolved(String),
+    Retrying {
+        next_ms: u64,
+        attempt: u32,
+        message: String,
+    },
     Deleted,
     Moved,
     Archived,
@@ -30,6 +45,7 @@ pub struct SessionActivityHint {
     pub workspace: String,
     pub session: String,
     pub kind: SessionActivityKind,
+    pub observed: u64,
 }
 
 #[derive(Default)]
@@ -457,32 +473,105 @@ impl Signals {
             workspace: workspace.into(),
             session: session.into(),
             kind,
+            observed: pending_observation(),
         });
     }
 
     fn observe_session_activity(&self, workspace: &str, event: &Value) -> bool {
-        let kind = match event["type"].as_str() {
+        let data = &event["data"];
+        let (session, kind) = match event["type"].as_str() {
             Some("session.execution.started" | "session.step.started") => {
-                SessionActivityKind::Working
+                (data["sessionID"].as_str(), SessionActivityKind::Working)
             }
-            Some("session.compaction.started") => SessionActivityKind::Compacting,
-            Some("session.execution.interrupted") => SessionActivityKind::Interrupted,
+            Some("session.compaction.started") => {
+                (data["sessionID"].as_str(), SessionActivityKind::Compacting)
+            }
+            Some("session.execution.interrupted") => {
+                (data["sessionID"].as_str(), SessionActivityKind::Interrupted)
+            }
             Some(
                 "session.execution.succeeded"
                 | "session.execution.failed"
                 | "session.compaction.ended"
                 | "session.compaction.failed",
-            ) => SessionActivityKind::Idle,
-            Some("session.deleted") => SessionActivityKind::Deleted,
-            Some("session.moved") => SessionActivityKind::Moved,
-            Some("session.archived") => SessionActivityKind::Archived,
-            Some("session.unarchived") => SessionActivityKind::Unarchived,
+            ) => (data["sessionID"].as_str(), SessionActivityKind::Idle),
+            Some("session.retry.scheduled") => {
+                let next_ms = data["at"]
+                    .as_u64()
+                    .or_else(|| {
+                        data["at"]
+                            .as_f64()
+                            .filter(|v| v.is_finite() && *v >= 0.0)
+                            .map(|v| v as u64)
+                    })
+                    .unwrap_or(0);
+                let attempt = data["attempt"].as_u64().unwrap_or(1).min(u32::MAX as u64) as u32;
+                let message = Backend::extract_error_message(&data["error"])
+                    .unwrap_or_default()
+                    .chars()
+                    .take(512)
+                    .collect();
+                (
+                    data["sessionID"].as_str(),
+                    SessionActivityKind::Retrying {
+                        next_ms,
+                        attempt,
+                        message,
+                    },
+                )
+            }
+            Some("permission.asked") => {
+                let Some(id) = data
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .or_else(|| data["permissionID"].as_str())
+                    .filter(|id| valid_id(id))
+                else {
+                    return false;
+                };
+                (
+                    data["sessionID"].as_str(),
+                    SessionActivityKind::PermissionAsked(id.to_owned()),
+                )
+            }
+            Some("permission.replied") => {
+                let Some(id) = data
+                    .get("requestID")
+                    .and_then(Value::as_str)
+                    .or_else(|| data["id"].as_str())
+                    .filter(|id| valid_id(id))
+                else {
+                    return false;
+                };
+                (
+                    data["sessionID"].as_str(),
+                    SessionActivityKind::PermissionReplied(id.to_owned()),
+                )
+            }
+            Some("form.created") => {
+                let form = &data["form"];
+                let Some(id) = form["id"].as_str().filter(|id| valid_id(id)) else {
+                    return false;
+                };
+                let sid = form["sessionID"].as_str().filter(|sid| *sid != "global");
+                (sid, SessionActivityKind::FormCreated(id.to_owned()))
+            }
+            Some("form.replied" | "form.cancelled") => {
+                let Some(id) = data["id"].as_str().filter(|id| valid_id(id)) else {
+                    return false;
+                };
+                let sid = data["sessionID"].as_str().filter(|sid| *sid != "global");
+                (sid, SessionActivityKind::FormResolved(id.to_owned()))
+            }
+            Some("session.deleted") => (data["sessionID"].as_str(), SessionActivityKind::Deleted),
+            Some("session.moved") => (data["sessionID"].as_str(), SessionActivityKind::Moved),
+            Some("session.archived") => (data["sessionID"].as_str(), SessionActivityKind::Archived),
+            Some("session.unarchived") => {
+                (data["sessionID"].as_str(), SessionActivityKind::Unarchived)
+            }
             _ => return false,
         };
-        let Some(session) = event["data"]["sessionID"]
-            .as_str()
-            .filter(|id| valid_id(id))
-        else {
+        let Some(session) = session.filter(|id| valid_id(id)) else {
             return false;
         };
         self.push_session_activity(workspace, session, kind);
@@ -1285,33 +1374,13 @@ mod tests {
         }));
         let (_, hints) = watch.take_session_activity();
         assert_eq!(
-            Vec::from(hints),
+            activity_rows(hints),
             vec![
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_cmp1".into(),
-                    kind: SessionActivityKind::Compacting,
-                },
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_cmp1".into(),
-                    kind: SessionActivityKind::Idle,
-                },
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_cmp2".into(),
-                    kind: SessionActivityKind::Compacting,
-                },
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_cmp2".into(),
-                    kind: SessionActivityKind::Idle,
-                },
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_int1".into(),
-                    kind: SessionActivityKind::Interrupted,
-                },
+                ("ses_cmp1".into(), SessionActivityKind::Compacting),
+                ("ses_cmp1".into(), SessionActivityKind::Idle),
+                ("ses_cmp2".into(), SessionActivityKind::Compacting),
+                ("ses_cmp2".into(), SessionActivityKind::Idle),
+                ("ses_int1".into(), SessionActivityKind::Interrupted),
             ]
         );
 
@@ -1327,19 +1396,80 @@ mod tests {
         }));
         let (_, arch_hints) = watch.take_session_activity();
         assert_eq!(
-            Vec::from(arch_hints),
+            activity_rows(arch_hints),
             vec![
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_arch1".into(),
-                    kind: SessionActivityKind::Archived,
-                },
-                SessionActivityHint {
-                    workspace: "ws1".into(),
-                    session: "ses_arch1".into(),
-                    kind: SessionActivityKind::Unarchived,
-                },
+                ("ses_arch1".into(), SessionActivityKind::Archived),
+                ("ses_arch1".into(), SessionActivityKind::Unarchived),
             ]
         );
+    }
+
+    #[test]
+    fn session_activity_tracks_pending_permissions_forms_and_retry_schedule() {
+        let (watch, _task) = CatalogueWatch::new(
+            Backend::unauthenticated("http://127.0.0.1:1/").unwrap(),
+            Arc::new(|| {}),
+        );
+        for event in [
+            json!({"type": "permission.asked", "data": {"sessionID": "ses_p", "id": "perm-1"}}),
+            json!({"type": "permission.replied", "data": {"sessionID": "ses_p", "requestID": "perm-1"}}),
+            json!({"type": "form.created", "data": {"form": {"sessionID": "ses_f", "id": "form-1"}}}),
+            json!({"type": "form.replied", "data": {"sessionID": "ses_f", "id": "form-1"}}),
+            json!({"type": "form.cancelled", "data": {"sessionID": "ses_f", "id": "form-2"}}),
+            json!({"type": "session.retry.scheduled", "data": {"sessionID": "ses_r", "at": 1_800_000_000_000u64, "attempt": 3, "error": {"message": "Rate limited"}}}),
+        ] {
+            watch.signals.observe(&json!({
+                "type": "instance.event",
+                "instanceId": "ws1",
+                "event": event
+            }));
+        }
+        let (_, hints) = watch.take_session_activity();
+        assert_eq!(
+            activity_rows(hints),
+            vec![
+                (
+                    "ses_p".into(),
+                    SessionActivityKind::PermissionAsked("perm-1".into())
+                ),
+                (
+                    "ses_p".into(),
+                    SessionActivityKind::PermissionReplied("perm-1".into())
+                ),
+                (
+                    "ses_f".into(),
+                    SessionActivityKind::FormCreated("form-1".into())
+                ),
+                (
+                    "ses_f".into(),
+                    SessionActivityKind::FormResolved("form-1".into())
+                ),
+                (
+                    "ses_f".into(),
+                    SessionActivityKind::FormResolved("form-2".into())
+                ),
+                (
+                    "ses_r".into(),
+                    SessionActivityKind::Retrying {
+                        next_ms: 1_800_000_000_000,
+                        attempt: 3,
+                        message: "Rate limited".into(),
+                    },
+                ),
+            ]
+        );
+    }
+
+    fn activity_rows(hints: VecDeque<SessionActivityHint>) -> Vec<(String, SessionActivityKind)> {
+        let mut previous = 0;
+        hints
+            .into_iter()
+            .map(|hint| {
+                assert_eq!(hint.workspace, "ws1");
+                assert!(hint.observed > previous);
+                previous = hint.observed;
+                (hint.session, hint.kind)
+            })
+            .collect()
     }
 }
