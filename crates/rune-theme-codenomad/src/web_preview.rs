@@ -2,7 +2,7 @@
 use crate::{
     Space, TextRole, field_kit,
     layout::{self, Layout},
-    shell::icons::{BACK, FORWARD, GLOBE, PENCIL},
+    shell::icons::{BACK, FORWARD, GLOBE, PENCIL, ROTATE_CW},
     tokens,
     workspace_tree::icons::REFRESH_CW,
 };
@@ -349,12 +349,58 @@ pub fn in_session(view: El, session: crate::interruption::SessionLayout, compact
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum ViewportIcon {
+    Responsive,
+    Desktop,
+    Tablet,
+    Mobile,
+    Landscape,
+}
+
+impl ViewportIcon {
+    fn glyph(self) -> &'static Icon {
+        match self {
+            Self::Responsive => &EXPAND,
+            Self::Desktop => &MONITOR,
+            Self::Tablet => &TABLET,
+            Self::Mobile => &SMARTPHONE,
+            Self::Landscape => &ROTATE_CW,
+        }
+    }
+}
+
+static EXPAND: Icon = Icon {
+    name: "lucide-expand",
+    view: 24.0,
+    body: r#"<path d="m15 15 6 6m-6-12 6-6m0 13v5h-5m5-13V3h-5M3 16v5h5m-5 0 6-6M3 8V3h5m1 6L3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static MONITOR: Icon = Icon {
+    name: "lucide-monitor",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></g>"#,
+};
+static TABLET: Icon = Icon {
+    name: "lucide-tablet",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M12 18h.01"/></g>"#,
+};
+static SMARTPHONE: Icon = Icon {
+    name: "lucide-smartphone",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></g>"#,
+};
+
+const VIEWPORT_PICKER: &str = "web-preview-viewport-picker";
+const VIEWPORT_TRIGGER: &str = "web-preview-viewport-picker-trigger";
+const VIEWPORT_LIST: &str = "web-preview-viewport-picker-content";
+
 #[allow(clippy::too_many_arguments)]
 pub fn viewport_picker<S: 'static>(
     label: &str,
     hint: &str,
     labels: &[&str],
-    selected: &str,
+    (selected, device): (&str, ViewportIcon),
     open: bool,
     toggle: impl Fn(&mut S, &mut Tx) + 'static,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
@@ -363,23 +409,40 @@ pub fn viewport_picker<S: 'static>(
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
-    let mut kit = crate::kit(dark).clone();
-    kit.c.bg_base = t.color("surface-control");
-    kit.c.layer_01 = t.color("surface-overlay");
-    let select = rune_kit::Select::new("web-preview-viewport-picker", labels)
-        .appearance(rune_kit::SelectAppearance::Field)
-        .width(t.space(Space::Lg).px() * 3.5)
-        .label(label)
-        .current(Some(selected))
-        .open(open)
-        .on_toggle_tx(toggle)
-        .on_close_tx(dismiss)
-        .on_choose(choose);
-    let trigger = match overlays {
-        Some(overlays) => select.build(&kit, overlays),
-        None => select.trigger(&kit).has_popup(rune::HasPopup::Listbox),
-    };
-    trigger.help(selected).description(hint)
+    let kit = crate::kit(dark);
+    if let Some(overlays) = overlays.filter(|_| open) {
+        // Keep the Kit listbox anchored to the toolbar's icon-only trigger.
+        let _ = rune_kit::Select::new(VIEWPORT_PICKER, labels)
+            .label(label)
+            .current(Some(selected))
+            .open(true)
+            .menu_width(t.space(Space::Lg).px() * 16.0)
+            .surface_fill(t.color("surface-overlay"))
+            .on_close_tx(dismiss)
+            .on_choose(choose)
+            .build(&kit, overlays);
+    }
+    let side = t.space(Space::Lg).px();
+    let chevron_size = t.space(Space::Md).px();
+    let gap = t.space(Space::Xs).px();
+    rune_kit::Button::new(label)
+        .expanded(open)
+        .help(selected)
+        .label_with(move |_, ink| {
+            row()
+                .center_y()
+                .gap(gap)
+                .child(icon(device.glyph(), side).color(ink))
+                .child(crate::disclosure::selector_chevron(open, chevron_size).color(ink))
+        })
+        .on_press_tx(toggle)
+        .build(&kit)
+        .key(VIEWPORT_TRIGGER)
+        .role("combobox")
+        .has_popup(rune::HasPopup::Listbox)
+        .controls(VIEWPORT_LIST)
+        .a11y_value(selected)
+        .description(hint)
 }
 
 /// Terse error banner inside the preview shell.
@@ -611,7 +674,81 @@ pub fn display_scale(window: &rune::WindowHandle) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Runtime};
+
+    #[test]
+    fn viewport_picker_can_be_opened_and_changed_by_keyboard() {
+        const OPTIONS: [&str; 2] = ["Viewport responsive", "Viewport bureau (1440 x 900)"];
+        let mut rt = Runtime::new(
+            (false, OPTIONS[0]),
+            |&(open, selected), cx| {
+                layout::render(cx, |_| {
+                    let mut layers = Vec::new();
+                    let device = if selected == OPTIONS[0] {
+                        ViewportIcon::Responsive
+                    } else {
+                        ViewportIcon::Desktop
+                    };
+                    let trigger = viewport_picker(
+                        "Taille du viewport",
+                        "Dimensions only",
+                        &OPTIONS,
+                        (selected, device),
+                        open,
+                        |s: &mut (bool, &str), _| s.0 = true,
+                        |s, _| s.0 = false,
+                        |s, label, _| {
+                            let selected = OPTIONS.into_iter().find(|&option| option == label);
+                            *s = (false, selected.unwrap_or(s.1));
+                        },
+                        Some(&mut layers),
+                    );
+                    layout::with_overlays(col().child(trigger), layers)
+                })
+            },
+            (320.0, 420.0),
+            Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(r#""name":"Taille du viewport""#), "{tree}");
+        assert!(tree.contains(r#""value":"Viewport responsive""#), "{tree}");
+        assert!(tree.contains(r#""role":"combo-box""#), "{tree}");
+        rt.update(|_, tx| tx.focus(VIEWPORT_TRIGGER, true));
+        rt.frame(0.01);
+        rt.key(KeyEvent {
+            key: Key::Down,
+            mods: rune::Mods {
+                alt: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.02);
+        assert!(rt.state.0);
+        let tree = rt.accessibility_json().to_string();
+        assert!(tree.contains(r#""role":"list-box""#), "{tree}");
+        assert!(tree.contains(OPTIONS[1]), "{tree}");
+
+        let key = |rt: &mut Runtime<_>, key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            rt.frame(0.01);
+        };
+        key(&mut rt, Key::End);
+        assert!(rt.elements().iter().any(|el| {
+            el.focused && el.role == "option" && el.label.as_deref() == Some(OPTIONS[1])
+        }));
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state, (false, OPTIONS[1]));
+        assert_eq!(rt.presented_focus_key(), Some(VIEWPORT_TRIGGER));
+        key(&mut rt, Key::Down);
+        assert!(rt.state.0);
+        key(&mut rt, Key::Escape);
+        assert_eq!(rt.state, (false, OPTIONS[1]));
+        assert_eq!(rt.presented_focus_key(), Some(VIEWPORT_TRIGGER));
+    }
 
     #[test]
     fn preview_still_has_a_viewport_in_a_short_scrolling_session() {
@@ -655,7 +792,7 @@ mod tests {
                         "Viewport size",
                         "Dimensions only",
                         &["Responsive", "Desktop", "Tablet", "Mobile"],
-                        "Responsive",
+                        ("Responsive", ViewportIcon::Responsive),
                         false,
                         |_: &mut TextEdit, _| {},
                         |_, _| {},

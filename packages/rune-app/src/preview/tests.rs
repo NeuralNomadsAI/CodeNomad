@@ -130,6 +130,58 @@ fn desktop_preview_toolbar_exposes_viewport_and_a_toggleable_comment_mode() {
 }
 
 #[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn viewport_picker_applies_a_landscape_preset_and_retains_its_localized_value() {
+    let mut s = test_state();
+    s.preview
+        .shown
+        .insert(("direct".into(), "direct-session".into()));
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), true),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| {
+            layout::render(cx, |_| {
+                with_locale("fr", || {
+                    let mut layers = Vec::new();
+                    viewport_picker::overlays(s, &mut layers);
+                    layout::with_overlays(view::view_with_toolbar(s, true), layers)
+                })
+            })
+        },
+        (390.0, 620.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let (x, y) = rt.find("web-preview-viewport-picker-trigger").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.01);
+    assert!(viewport_picker_open(&rt.state));
+    let label = with_locale("fr", || {
+        crate::strings::t("browserFrame.viewport.mobileLandscape")
+    });
+    let option = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.role == "option" && el.label.as_deref() == Some(label))
+        .unwrap();
+    let [x, y, w, h] = option.rect;
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.02);
+    assert!(!viewport_picker_open(&rt.state));
+    assert_eq!(
+        rt.state.preview.sessions["direct-session"].viewport,
+        viewport_picker::Preset::MobileLandscape
+    );
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains(&format!(r#""value":"{label}""#)), "{tree}");
+}
+
+#[test]
 fn narrow_preview_leaves_space_to_edit_the_address() {
     let mut s = test_state();
     s.preview.sessions.insert(
