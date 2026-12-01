@@ -753,8 +753,9 @@ impl Store {
                 // An explicit clear must not resurrect the old Tauri snapshot on the next launch.
                 #[cfg(not(target_os = "android"))]
                 let blocked = files.save_file(TAURI_IMPORT_BLOCKED, 0, b"").is_ok()
-                    && profile_control
-                        .is_none_or(|profile| profile.save_file(TAURI_IMPORT_BLOCKED, 0, b"").is_ok());
+                    && profile_control.is_none_or(|profile| {
+                        profile.save_file(TAURI_IMPORT_BLOCKED, 0, b"").is_ok()
+                    });
                 #[cfg(target_os = "android")]
                 let blocked = true;
                 let state_ok = blocked

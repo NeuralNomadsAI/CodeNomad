@@ -58,10 +58,8 @@ fn create_view<S: 'static>(
     let programmed = draft.calendar.as_deref();
     let busy = ctrl.busy || programmed.is_some() && ui.calendars.busy_mutation();
     let calendar_held = programmed.is_some_and(|calendar| calendar.last_request.is_some());
-    let editable = !busy
-        && !calendar_held
-        && draft.uncertain_request.is_none()
-        && ui.briefs.mode.is_none();
+    let editable =
+        !busy && !calendar_held && draft.uncertain_request.is_none() && ui.briefs.mode.is_none();
     let locked = !editable;
     let dark = layout::dark();
 
@@ -309,12 +307,13 @@ fn create_view<S: 'static>(
                 layers,
             ));
     } else {
-        body = body.child(chrome::setting_row_with_info(
-            goal_label,
-            None,
-            goal_checkbox,
-        ))
-        .child(followed_sources(draft, locked, owner.clone()));
+        body = body
+            .child(chrome::setting_row_with_info(
+                goal_label,
+                None,
+                goal_checkbox,
+            ))
+            .child(followed_sources(draft, locked, owner.clone()));
         if !ui.calendars.unavailable {
             let schedule_owner = owner.clone();
             body = body
