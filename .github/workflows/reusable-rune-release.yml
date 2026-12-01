@@ -1,0 +1,1015 @@
+name: Reusable Rune Release
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "Rune release channel (alpha or stable)"
+        required: true
+        type: string
+      ref:
+        description: "Git ref (branch, tag, or SHA) to build from"
+        required: false
+        default: "rust"
+        type: string
+      windows_signing_policy:
+        description: "SignPath signing policy for the Windows installer"
+        required: false
+        default: ""
+        type: string
+      include_android:
+        description: "Build and upload the Android arm64 APK"
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: rune-${{ inputs.channel }}-release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      sha: ${{ steps.gate.outputs.sha }}
+      base_version: ${{ steps.gate.outputs.base_version }}
+      version: ${{ steps.gate.outputs.version }}
+      tag: ${{ steps.gate.outputs.tag }}
+      prerelease: ${{ steps.gate.outputs.prerelease }}
+    steps:
+      - name: Restore the original release plan on rerun
+        if: ${{ github.run_attempt != 1 }}
+        id: restore-plan
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: rune-release-plan
+          path: ${{ runner.temp }}
+
+      - name: Decide whether to run and resolve release metadata
+        id: gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_REF: ${{ inputs.ref }}
+          CHANNEL: ${{ inputs.channel }}
+          HAS_UPDATER_KEYS: ${{ secrets.TAURI_UPDATER_PUBKEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          RESTORE_OUTCOME: ${{ steps.restore-plan.outcome }}
+        run: |
+          set -euo pipefail
+
+          api() {
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$1"
+          }
+
+          if [[ "$CHANNEL" != alpha && "$CHANNEL" != stable ]]; then
+            echo "Invalid Rune release channel" >&2
+            exit 1
+          fi
+          if [[ "$CHANNEL" == stable && "$HAS_UPDATER_KEYS" != true ]]; then
+            echo "Stable Rune releases require TAURI_UPDATER_PUBKEY and TAURI_SIGNING_PRIVATE_KEY" >&2
+            exit 1
+          fi
+
+          PLAN="$RUNNER_TEMP/rune-release-plan.txt"
+          if [[ "$RESTORE_OUTCOME" == success ]]; then
+            cat "$PLAN" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            # A fresh plan is safe only when no earlier attempt reached draft preparation.
+            JOBS=$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100")
+            if ! jq -e --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+                [.[].jobs[] | select(.run_attempt < $attempt) | select(
+                  (.name == "prepare-release" or (.name | endswith(" / prepare-release")))
+                  and .conclusion != "skipped"
+                )] | length == 0
+              ' <<< "$JOBS" >/dev/null; then
+              echo "The original Rune release plan is required to resume an admitted draft" >&2
+              exit 1
+            fi
+          fi
+
+          case "$CHANNEL" in
+            stable) SHA="$GITHUB_SHA" ;;
+            alpha)
+              TARGET_REF="${INPUT_REF:-rust}"
+              case "$TARGET_REF" in refs/pull/*|pull/*)
+                echo "Refusing pull request ref for alpha release" >&2
+                exit 1
+              esac
+              ENCODED_REF=$(jq -rn --arg ref "$TARGET_REF" '$ref | @uri')
+              SHA=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${ENCODED_REF}" | jq -r '.sha')
+              ;;
+          esac
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Failed to resolve release commit SHA" >&2
+            exit 1
+          fi
+
+          BASE_VERSION=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/package.json?ref=${SHA}" | jq -r '.content' | base64 -d | jq -r '.version')
+          if ! [[ "$BASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Invalid base version in package.json: '${BASE_VERSION}'" >&2
+            exit 1
+          fi
+
+          SHOULD_RUN=true
+          if [[ "$CHANNEL" == stable ]]; then
+            VERSION="$BASE_VERSION"
+            TAG="rune-v${VERSION}"
+            PRERELEASE=false
+            if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+              echo "Expected stable tag ${TAG} for package.json version ${VERSION}" >&2
+              exit 1
+            fi
+          else
+            SHA8="${SHA::8}"
+            VERSION="${BASE_VERSION}-alpha-$(date -u +%Y%m%d)-${SHA8}"
+            TAG="v${VERSION}"
+            PRERELEASE=true
+          fi
+          if [[ "$CHANNEL" == alpha && "$GITHUB_EVENT_NAME" == schedule ]]; then
+            # Nightly: only run if no published alpha release already exists for this rust SHA.
+            EXISTING_COUNT=$(api "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
+              | jq -r --arg sha "$SHA" --arg sha8 "$SHA8" \
+                '[.[] | select(.draft == false and (.tag_name | contains("-alpha-")) and (.target_commitish == $sha or (.tag_name | endswith("-" + $sha8))))] | length')
+            if [ "${EXISTING_COUNT}" != "0" ]; then
+              SHOULD_RUN=false
+            fi
+          fi
+
+          printf '%s\n' "run=$SHOULD_RUN" "sha=$SHA" "base_version=$BASE_VERSION" \
+            "version=$VERSION" "tag=$TAG" "prerelease=$PRERELEASE" > "$PLAN"
+          cat "$PLAN" >> "$GITHUB_OUTPUT"
+          echo 'new_plan=true' >> "$GITHUB_OUTPUT"
+
+      - name: Retain the release plan for reruns
+        if: ${{ steps.gate.outputs.new_plan == 'true' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-release-plan
+          path: ${{ runner.temp }}/rune-release-plan.txt
+          retention-days: 30
+          if-no-files-found: error
+
+  prepare-release:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - name: Create or reuse draft release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ needs.gate.outputs.sha }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if TAG_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs%2Ftags%2F${TAG}" --jq '.sha' 2>/dev/null); then
+            if [[ "$TAG_SHA" != "$SHA" ]]; then
+              echo "Tag ${TAG} points to a different commit" >&2
+              exit 1
+            fi
+          fi
+
+          if EXISTING=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json databaseId,isDraft,isPrerelease,targetCommitish 2>/dev/null); then
+            if ! jq -e --arg sha "$SHA" --arg tagSha "${TAG_SHA:-}" --argjson pre "$PRERELEASE" \
+                '.isDraft and .isPrerelease == $pre and (.targetCommitish == $sha or $tagSha == $sha)' \
+                <<< "$EXISTING" >/dev/null; then
+              echo "Refusing to overwrite ${TAG}: only a matching draft can be reused" >&2
+              exit 1
+            fi
+            RELEASE_ID=$(jq -r '.databaseId' <<< "$EXISTING")
+          else
+            RELEASE_ID=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$SHA" \
+              -f name="$TAG" \
+              -F draft=true \
+              -F prerelease="$PRERELEASE" \
+              -F generate_release_notes=true \
+              --jq '.id')
+          fi
+          if ! [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+            echo "Failed to resolve GitHub release id for ${TAG}" >&2
+            exit 1
+          fi
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
+
+  build-rune-web:
+    needs: [gate, prepare-release]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Setup Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: wasm32-unknown-unknown
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Build bundled plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          for script in pruning automation missions memory; do
+            npm run "build:$script" --workspace @neuralnomads/codenomad
+          done
+
+      - name: Build Rune Web/WASM bundle
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$VER"
+          cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
+          node scripts/rune/bundle-web.mjs \
+            --wasm "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/wasm-dist/codenomad-rune.wasm" --brotli-only-wasm \
+            --out target/rune-web
+          tar -cf "$RUNNER_TEMP/rune-web.tar" target/rune-web packages/server/dist/plugins
+
+      - name: Upload shared desktop resources
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rune-web
+          path: ${{ runner.temp }}/rune-web.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  build-rune-windows:
+    needs: [gate, prepare-release, build-rune-web]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 180
+    outputs:
+      release_signed: ${{ steps.authenticode.outputs.release_signed }}
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Resolve SignPath signing (Rune Windows)
+        id: signing
+        shell: pwsh
+        env:
+          POLICY: ${{ inputs.windows_signing_policy }}
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        run: ./.github/scripts/windows-signing.ps1 -Policy $env:POLICY -HasToken $env:HAS_TOKEN -Version "$env:VERSION" -PackageJson package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Ensure NASM is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "NASM installation failed" }
+            Add-Content -LiteralPath $env:GITHUB_PATH -Value "C:\Program Files\NASM"
+          }
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Download shared desktop resources
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: rune-web
+          path: ${{ runner.temp }}
+
+      - name: Extract shared desktop resources
+        shell: pwsh
+        run: |
+          tar -xf "$env:RUNNER_TEMP/rune-web.tar"
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract shared desktop resources" }
+
+      - name: Build codenomad-rs and codenomad-rune (static CRT, public key only)
+        shell: pwsh
+        env:
+          CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "codenomad-rs build failed" }
+          # A manually selected ref may not carry the Windows profile.
+          $clientProfile = @()
+          if (Test-Path -LiteralPath 'scripts/rune/windows-dist.toml' -PathType Leaf) {
+            $clientProfile = @('--config', 'scripts/rune/windows-dist.toml')
+          }
+          cargo @clientProfile build --locked --profile dist -p codenomad-rune-app
+          if ($LASTEXITCODE -ne 0) { throw "codenomad-rune build failed" }
+
+      - name: Package Windows installer (codenomad-rune-setup.exe)
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "target\rune-release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $setupOut = Join-Path $outDir "CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
+          node scripts/rune/package-windows-installer.mjs `
+            --rune-exe target/dist/codenomad-rune.exe `
+            --server-exe packages/server-rs/target/dist/codenomad-rs.exe `
+            --plugins-dir packages/server/dist/plugins `
+            --public-dir target/rune-web `
+            --build-setup `
+            --profile dist `
+            --version $env:VERSION `
+            --setup-out $setupOut
+          if ($LASTEXITCODE -ne 0) { throw "Windows installer packaging failed" }
+
+      - name: Sign Rune Windows installer (SignPath)
+        if: ${{ steps.signing.outputs.enabled == 'true' }}
+        uses: ./.github/actions/signpath-sign
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          signing-policy: ${{ inputs.windows_signing_policy }}
+          artifact-configuration: rune-windows-installer
+          artifact-name: signpath-${{ github.run_id }}-${{ github.run_attempt }}-rune-windows
+          path: target/rune-release/CodeNomad-Rune-windows-x64-${{ steps.signing.outputs.version }}-setup.exe
+          parameters: |
+            version: ${{ toJSON(steps.signing.outputs.version) }}
+          output-directory: ${{ runner.temp }}/signpath/rune-windows-signed
+
+      - name: Verify and install Authenticode-signed installer
+        id: authenticode
+        if: ${{ steps.signing.outputs.enabled == 'true' }}
+        shell: pwsh
+        env:
+          POLICY: ${{ inputs.windows_signing_policy }}
+          SIGNING_VERSION: ${{ steps.signing.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "CodeNomad-Rune-windows-x64-$env:SIGNING_VERSION-setup.exe"
+          $signed = Join-Path $env:RUNNER_TEMP "signpath/rune-windows-signed/$name"
+          ./.github/scripts/verify-authenticode.ps1 -Path $signed -ProductName "CodeNomad Rune" -ProductVersion $env:SIGNING_VERSION -Policy $env:POLICY
+          Copy-Item $signed "target/rune-release/$name" -Force
+          "release_signed=$($env:POLICY -eq 'release-signing')".ToLowerInvariant() >> $env:GITHUB_OUTPUT
+
+      - name: Sign Windows updater payload and fragment
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $artifact = "target/rune-release/CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
+          node scripts/rune/updater-artifacts.mjs sign $artifact --version $env:VERSION --out "$artifact.sig"
+          if ($LASTEXITCODE -ne 0) { throw "Minisign signing failed" }
+          node scripts/rune/updater-artifacts.mjs stage windows-x86_64-rune `
+            --artifact $artifact --signature "$artifact.sig" --version $env:VERSION --output target/rune-updater
+          if ($LASTEXITCODE -ne 0) { throw "Updater staging failed" }
+          node scripts/rune/updater-artifacts.mjs sign target/rune-updater/windows-x86_64-rune.json --version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Fragment signing failed" }
+
+      - name: Upload Windows release asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $artifact = "target/rune-release/CodeNomad-Rune-windows-x64-$env:VERSION-setup.exe"
+          gh release upload $env:TAG $artifact --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }
+
+      - name: Upload Windows updater fragment
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: updater-rune-${{ github.run_id }}-windows-x86_64-rune
+          path: |
+            target/rune-updater/windows-x86_64-rune.json
+            target/rune-updater/windows-x86_64-rune.json.sig
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  build-rune-macos:
+    needs: [gate, prepare-release, build-rune-web]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: darwin-aarch64-rune
+            arch_label: arm64
+          - runner: macos-15-intel
+            target: darwin-x86_64-rune
+            arch_label: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      BASE_VERSION: ${{ needs.gate.outputs.base_version }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+      RUNE_TARGET: ${{ matrix.target }}
+      ARCH_LABEL: ${{ matrix.arch_label }}
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Ensure NASM on Intel macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" == x86_64 ]] && ! command -v nasm >/dev/null 2>&1; then
+            brew install nasm
+          fi
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Download shared desktop resources
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: rune-web
+          path: ${{ runner.temp }}
+
+      - name: Extract shared desktop resources
+        shell: bash
+        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+
+      - name: Build codenomad-rs and codenomad-rune (public key only)
+        shell: bash
+        env:
+          CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist -p codenomad-rune-app
+
+      - name: Assemble macOS .app bundle and .app.tar.gz archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="target/rune-macos-stage"
+          APP="${STAGE}/CodeNomad Rune.app"
+          rm -rf "$STAGE" "target/rune-release"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "target/rune-release"
+          cp target/dist/codenomad-rune "${APP}/Contents/MacOS/codenomad-rune"
+          cp packages/server-rs/target/dist/codenomad-rs "${APP}/Contents/MacOS/codenomad-rs"
+          chmod 755 "${APP}/Contents/MacOS/codenomad-rune" "${APP}/Contents/MacOS/codenomad-rs"
+          cp -R packages/server/dist/plugins "${APP}/Contents/MacOS/plugins"
+          cp -R target/rune-web "${APP}/Contents/MacOS/public"
+          cp packages/tauri-app/src-tauri/icon.icns "${APP}/Contents/Resources/icon.icns"
+          cat > "${APP}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>CodeNomad Rune</string>
+            <key>CFBundleExecutable</key><string>codenomad-rune</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundleIdentifier</key><string>ai.neuralnomads.codenomad.rune</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>CodeNomad Rune</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${BASE_VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -insert NSMicrophoneUsageDescription -string "$(plutil -extract NSMicrophoneUsageDescription raw packages/rune-app/MicrophoneUsage.plist)" "${APP}/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP"
+          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$ARCHIVE" -C "$STAGE" "CodeNomad Rune.app"
+
+      - name: Sign macOS updater payload and fragment
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
+          node scripts/rune/updater-artifacts.mjs sign "$ARCHIVE" --version "$VERSION" --out "${ARCHIVE}.sig"
+          node scripts/rune/updater-artifacts.mjs stage "$RUNE_TARGET" \
+            --artifact "$ARCHIVE" --signature "${ARCHIVE}.sig" --version "$VERSION" --output target/rune-updater
+          node scripts/rune/updater-artifacts.mjs sign "target/rune-updater/${RUNE_TARGET}.json" --version "$VERSION"
+
+      - name: Upload macOS release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="target/rune-release/CodeNomad-Rune-macos-${ARCH_LABEL}-${VERSION}.app.tar.gz"
+          gh release upload "$TAG" "$ARCHIVE" --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Upload macOS updater fragment
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: updater-rune-${{ github.run_id }}-${{ matrix.target }}
+          path: |
+            target/rune-updater/${{ matrix.target }}.json
+            target/rune-updater/${{ matrix.target }}.json.sig
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  build-rune-linux:
+    needs: [gate, prepare-release, build-rune-web]
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: linux-x86_64-rune
+            arch_label: x64
+            appimage_arch: x86_64
+            glibc_max: "2.35"
+          - runner: ubuntu-24.04-arm
+            target: linux-aarch64-rune
+            arch_label: arm64
+            appimage_arch: aarch64
+            glibc_max: "2.39"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+      RUNE_TARGET: ${{ matrix.target }}
+      ARCH_LABEL: ${{ matrix.arch_label }}
+      APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+      GLIBC_MAX: ${{ matrix.glibc_max }}
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            mesa-vulkan-drivers \
+            libvulkan1 \
+            nasm
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Download shared desktop resources
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: rune-web
+          path: ${{ runner.temp }}
+
+      - name: Extract shared desktop resources
+        shell: bash
+        run: tar -xf "$RUNNER_TEMP/rune-web.tar"
+
+      - name: Build codenomad-rs and codenomad-rune (public key only)
+        shell: bash
+        env:
+          CNRS_BUILD_VERSION: ${{ needs.gate.outputs.version }}
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dist --manifest-path packages/server-rs/Cargo.toml
+          cargo build --locked --profile dist -p codenomad-rune-app
+
+      - name: Check Linux glibc compatibility
+        shell: bash
+        run: |
+          bash scripts/rune/check-glibc.sh "$GLIBC_MAX" target/dist/codenomad-rune packages/server-rs/target/dist/codenomad-rs
+
+      - name: Assemble AppDir and build Linux AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPDIR="target/rune-appdir"
+          rm -rf "$APPDIR" "target/rune-release"
+          mkdir -p "${APPDIR}/usr/bin" "target/rune-release"
+          cp target/dist/codenomad-rune "${APPDIR}/usr/bin/codenomad-rune"
+          cp packages/server-rs/target/dist/codenomad-rs "${APPDIR}/usr/bin/codenomad-rs"
+          chmod 755 "${APPDIR}/usr/bin/codenomad-rune" "${APPDIR}/usr/bin/codenomad-rs"
+          cp -R packages/server/dist/plugins "${APPDIR}/usr/bin/plugins"
+          cp -R target/rune-web "${APPDIR}/usr/bin/public"
+          cp packages/tauri-app/src-tauri/icon.png "${APPDIR}/codenomad-rune.png"
+          cat > "${APPDIR}/codenomad-rune.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=CodeNomad Rune
+          Exec=codenomad-rune
+          Icon=codenomad-rune
+          StartupWMClass=codenomad-rune
+          Type=Application
+          Categories=Development;
+          StartupNotify=true
+          EOF
+          cat > "${APPDIR}/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/codenomad-rune" "$@"
+          EOF
+          chmod 755 "${APPDIR}/AppRun"
+
+          APPIMAGETOOL="${RUNNER_TEMP}/appimagetool-${APPIMAGE_ARCH}.AppImage"
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${APPIMAGE_ARCH}.AppImage" -o "$APPIMAGETOOL"
+          chmod 755 "$APPIMAGETOOL"
+          OUT="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" "$APPDIR" "$OUT"
+          chmod 755 "$OUT"
+
+      - name: Sign Linux updater payload and fragment
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APPIMAGE="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+          node scripts/rune/updater-artifacts.mjs sign "$APPIMAGE" --version "$VERSION" --out "${APPIMAGE}.sig"
+          node scripts/rune/updater-artifacts.mjs stage "$RUNE_TARGET" \
+            --artifact "$APPIMAGE" --signature "${APPIMAGE}.sig" --version "$VERSION" --output target/rune-updater
+          node scripts/rune/updater-artifacts.mjs sign "target/rune-updater/${RUNE_TARGET}.json" --version "$VERSION"
+
+      - name: Upload Linux release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APPIMAGE="target/rune-release/CodeNomad-Rune-linux-${ARCH_LABEL}-${VERSION}.AppImage"
+          gh release upload "$TAG" "$APPIMAGE" --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Upload Linux updater fragment
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: updater-rune-${{ github.run_id }}-${{ matrix.target }}
+          path: |
+            target/rune-updater/${{ matrix.target }}.json
+            target/rune-updater/${{ matrix.target }}.json.sig
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  build-rune-android:
+    needs: [gate, prepare-release]
+    if: ${{ needs.gate.outputs.run == 'true' && inputs.include_android != false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      TAG: ${{ needs.gate.outputs.tag }}
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle 9.9.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.2"
+
+      - name: Setup Rust 1.99.1 (Android arm64)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-linux-android
+
+      - name: Install Android NDK r30 and SDK 36
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.0.0"
+          NDK_HOME="${SDK_ROOT}/ndk/30.0.16248370"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${NDK_HOME}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=${NDK_HOME}" >> "$GITHUB_ENV"
+          echo "ANDROID_BUILD_TOOLS=${SDK_ROOT}/build-tools/36.0.0" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+
+      - name: Restore trusted Cargo downloads
+        if: ${{ hashFiles('.github/actions/download-cache/action.yml') != '' }}
+        uses: ./.github/actions/download-cache
+        with:
+          kind: cargo
+
+      - name: Build Android library and package APK
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile dist --target aarch64-linux-android --features android --example android -p codenomad-rune-app
+          LIB="${CARGO_TARGET_DIR}/aarch64-linux-android/dist/examples/libandroid.so"
+          node scripts/rune/bundle-android.mjs --abi arm64-v8a --lib "$LIB" --out target/rune-android
+          APK="target/rune-android/build/outputs/apk/debug/codenomad-rune-android-debug.apk"
+          mkdir -p target/rune-release
+          cp "$APK" "target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+
+      - name: Sign Android APK with stable keystore when configured
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APK="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "::notice::ANDROID_KEYSTORE_BASE64 is unset; APK remains signed with an ephemeral debug keystore (upgrades require reinstall until a stable alpha keystore secret is configured)."
+            exit 0
+          fi
+          if [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 is set but one of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, or ANDROID_KEY_PASSWORD is missing" >&2
+            exit 1
+          fi
+          KEYSTORE="${RUNNER_TEMP}/rune-alpha.keystore"
+          ALIGNED="${RUNNER_TEMP}/CodeNomad-Rune-android-arm64-aligned.apk"
+          trap 'rm -f "$KEYSTORE" "$ALIGNED"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          "${ANDROID_BUILD_TOOLS}/zipalign" -f -P 16 4 "$APK" "$ALIGNED"
+          "${ANDROID_BUILD_TOOLS}/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$APK" \
+            "$ALIGNED"
+          "${ANDROID_BUILD_TOOLS}/apksigner" verify "$APK"
+
+      - name: Upload Android APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT="target/rune-release/CodeNomad-Rune-android-arm64-${VERSION}.apk"
+          "${ANDROID_BUILD_TOOLS}/zipalign" -c -P 16 4 "$OUT"
+          gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish-rune-updater:
+    needs: [gate, prepare-release, build-rune-windows, build-rune-macos, build-rune-linux, build-rune-android]
+    if: >-
+      !cancelled()
+      && needs.gate.outputs.run == 'true'
+      && needs.prepare-release.result == 'success'
+      && needs.build-rune-windows.result == 'success'
+      && needs.build-rune-macos.result == 'success'
+      && needs.build-rune-linux.result == 'success'
+      && (needs.build-rune-android.result == 'success' || needs.build-rune-android.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      PRERELEASE: ${{ needs.gate.outputs.prerelease }}
+      RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+      TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Download Rune updater fragments
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: updater-rune-${{ github.run_id }}-*
+          path: updater-rune-receipts
+          merge-multiple: true
+
+      - name: Verify the five fragments and uploaded payloads
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > release-assets.json
+          jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' release-assets.json >/dev/null
+          mkdir updater-rune-payloads
+          jq -r '.assets[] | select(.name | test("^CodeNomad-Rune-(linux|macos|windows)-[A-Za-z0-9._+-]+$")) | [.id, .name] | @tsv' \
+            release-assets.json > updater-rune-assets.tsv
+          while IFS=$'\t' read -r id name; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${id}" -H "Accept: application/octet-stream" \
+              > "updater-rune-payloads/${name}"
+          done < updater-rune-assets.tsv
+          node scripts/rune/updater-artifacts.mjs merge-signed \
+            --fragments-dir updater-rune-receipts \
+            --payloads-dir updater-rune-payloads \
+            --assets-json release-assets.json \
+            --version "$VERSION" \
+            --output latest-rune.json
+
+      - name: Sign the verified manifest
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/rune/updater-artifacts.mjs sign latest-rune.json --version "$VERSION"
+
+      - name: Verify and upload the signed manifest
+        id: verified-manifest
+        if: ${{ env.TAURI_UPDATER_PUBKEY != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/rune/updater-artifacts.mjs verify latest-rune.json --version "$VERSION"
+          gh release upload "$TAG" latest-rune.json latest-rune.json.sig --repo "$GITHUB_REPOSITORY" --clobber
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" > released-updater-assets.json
+          for file in latest-rune.json latest-rune.json.sig updater-rune-payloads/*; do
+            name="${file##*/}"
+            read -r digest _ < <(sha256sum "$file")
+            jq -e --arg name "$name" --arg digest "sha256:$digest" \
+              'any(.[]; .name == $name and .state == "uploaded" and .digest == $digest)' released-updater-assets.json >/dev/null
+          done
+
+      - name: Publish Rune release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERIFIED_MANIFEST: ${{ steps.verified-manifest.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERIFIED_MANIFEST" != true ]]; then
+            if [[ "$PRERELEASE" == false ]]; then
+              echo "A stable Rune release requires a verified signed manifest" >&2
+              exit 1
+            fi
+            # An unsigned alpha can resume a draft whose previous attempt was signed.
+            asset_api="repos/${GITHUB_REPOSITORY}/releases/assets"
+            ids=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" \
+              --jq '.[] | select(.name == "latest-rune.json" or .name == "latest-rune.json.sig") | .id')
+            for id in $ids; do
+              gh api -X DELETE "${asset_api}/${id}"
+            done
+          fi
+          # Keep Tauri's repository-wide stable feed independent of Rune releases.
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease="$PRERELEASE" --latest=false
+
+  update-winget:
+    needs: [gate, prepare-release, build-rune-windows, publish-rune-updater]
+    if: ${{ inputs.channel == 'stable' && needs.build-rune-windows.outputs.release_signed == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/update-winget.yml
+    with:
+      release_tag: ${{ needs.gate.outputs.tag }}
+      release_id: ${{ needs.prepare-release.outputs.release_id }}
+      asset_name_template: CodeNomad-Rune-windows-x64-{version}-setup.exe
+      package_identifier: ${{ vars.WINGET_RUNE_PACKAGE_IDENTIFIER || 'NeuralNomadsAI.CodeNomadRune' }}
+    secrets: inherit
