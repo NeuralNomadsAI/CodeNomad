@@ -50,6 +50,7 @@ pub fn remote_routes() -> Router<Shared> {
 pub fn local_routes() -> Router<Shared> {
     Router::new()
         .route("/api/remote-control/start", post(crate::remote_control::start_route))
+        .route("/api/remote-control/stop", post(crate::remote_control::cancel_route))
         .route("/api/remote-control", delete(crate::remote_control::stop_route))
         .route("/api/remote-control/pairings", post(devices::issue).layer(DefaultBodyLimit::max(4096)))
         .route("/api/remote-control/devices", get(devices::list))

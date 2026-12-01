@@ -12,7 +12,7 @@ use axum::{
     Router,
     body::Bytes,
     extract::{Path as RoutePath, State},
-    http::{StatusCode as Status, header},
+    http::{HeaderMap, StatusCode as Status, header},
     middleware::from_fn_with_state,
 };
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::{
     lease::OwnerLease,
-    start_route, stop_route,
+    start_route as start_handler, stop_route,
     tunnel::{OpenRequest, TunnelOpener, TunnelSession, TunnelState, open_opentunnel},
 };
 use crate::{App, Shared, auth, files, opencode, settings};
@@ -151,6 +151,10 @@ async fn response_json(resp: axum::response::Response) -> (Status, Value) {
     let bytes = axum::body::to_bytes(resp.into_body(), 16 * 1024).await.unwrap();
     let value = if bytes.is_empty() { Value::Null } else { serde_json::from_slice(&bytes).unwrap() };
     (status, value)
+}
+
+async fn start_route(state: State<Shared>) -> axum::response::Response {
+    start_handler(state, HeaderMap::new()).await
 }
 
 #[test]
@@ -302,6 +306,7 @@ async fn start_pair_over_ingress_previews_and_stop_lifecycle() {
     // Host-only control routes are refused with 404 over ingress.
     for (method, path) in [
         (reqwest::Method::POST, "/api/remote-control/start"),
+        (reqwest::Method::POST, "/api/remote-control/stop"),
         (reqwest::Method::DELETE, "/api/remote-control"),
         (reqwest::Method::GET, "/api/remote-control/devices"),
     ] {
@@ -418,6 +423,95 @@ async fn stop_cancels_in_flight_start_and_allows_clean_restart() {
     assert!(app.remote_control.ingress_port().is_some());
 
     app.remote_control.shutdown(&app).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn explicit_start_remains_visible_and_cancellable_with_another_lease_owner() {
+    let dir = crate::shared::test_dir("rc-contended-start");
+    let file = dir.join("remote-control.owner");
+    let owner = OwnerLease::with_hooks(file.clone(), 1001, Arc::new(|_| true));
+    assert!(owner.try_acquire());
+
+    let app = build_test_app(&dir, vec![], false);
+    app.remote_control.set_lease(OwnerLease::with_hooks(file.clone(), 2002, Arc::new(|_| true)));
+    let entered = Arc::new(Notify::new());
+    let opening = entered.clone();
+    let ready = Arc::new(Notify::new());
+    let bridge_ready = ready.clone();
+    app.remote_control.set_opener(Arc::new(move |req| {
+        let opening = opening.clone();
+        let bridge_ready = bridge_ready.clone();
+        Box::pin(async move {
+            opening.notify_one();
+            tokio::select! {
+                _ = req.cancel.cancelled() => Err("Remote Control was stopped".into()),
+                _ = bridge_ready.notified() => Ok(FakeTunnel::live(&req.route).0 as Arc<dyn TunnelSession>),
+            }
+        })
+    }));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = auth::routes().merge(auth::local_routes()).with_state(app.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();
+    let make_start = |id: Uuid| {
+        client.post(format!("{base}/api/remote-control/start")).header(super::START_REQUEST_HEADER, id.to_string())
+    };
+    let make_cancel = |id: Uuid| {
+        client.post(format!("{base}/api/remote-control/stop")).header(super::START_REQUEST_HEADER, id.to_string())
+    };
+    let pending = Uuid::new_v4();
+    assert_eq!(make_cancel(pending).send().await.unwrap().status(), Status::OK);
+    assert_eq!(make_start(pending).send().await.unwrap().status(), Status::BAD_GATEWAY);
+    assert!(app.remote_control.ingress_port().is_none());
+
+    let active = Uuid::new_v4();
+    let start = tokio::spawn(make_start(active).send());
+    tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.unwrap();
+    assert!(!start.is_finished());
+
+    let status: Value =
+        client.get(format!("{base}/api/remote-control/status")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(status["state"], "connecting");
+    assert_eq!(status["enabled"], true);
+
+    let late = Uuid::new_v4();
+    let still_running: Value = make_cancel(late).send().await.unwrap().json().await.unwrap();
+    assert_eq!(still_running["state"], "connecting");
+    assert_eq!(make_start(late).send().await.unwrap().status(), Status::BAD_GATEWAY);
+    assert!(!start.is_finished());
+
+    let stopped: Value = make_cancel(active).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(stopped["state"], "stopped");
+    assert_eq!(stopped["startsOnLaunch"], false);
+    let cancelled = start.await.unwrap().unwrap();
+    assert_eq!(cancelled.status(), Status::BAD_GATEWAY);
+    assert_eq!(cancelled.json::<Value>().await.unwrap()["error"], "Remote Control was stopped");
+    assert!(app.remote_control.ingress_port().is_none());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "1001");
+
+    let active = Uuid::new_v4();
+    let start = tokio::spawn(make_start(active).send());
+    tokio::time::timeout(Duration::from_secs(2), entered.notified()).await.unwrap();
+    let joined = Uuid::new_v4();
+    let mut joined_start = std::pin::pin!(app.remote_control.start(&app, Some(joined)));
+    assert!(futures_util::poll!(&mut joined_start).is_pending());
+    assert_eq!(make_cancel(joined).send().await.unwrap().status(), Status::OK);
+    ready.notify_one();
+    let started: Value = start.await.unwrap().unwrap().error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(started["status"]["state"], "connected");
+    assert!(matches!(joined_start.await, Err(super::StartError::Failed(_))));
+    let pairing = started["pairing"]["id"].as_str().unwrap();
+    assert_eq!(app.remote_control.status(&app, true)["tunnelPairingId"], pairing);
+    assert!(app.remote_control.status(&app, false).get("tunnelPairingId").is_none());
+    let response = client.post(format!("{base}/api/remote-control/stop")).send().await.unwrap();
+    assert_eq!(response.status(), Status::OK);
+    assert!(app.remote_control.status(&app, true).get("tunnelPairingId").is_none());
+
+    server.abort();
+    owner.release();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1305,7 +1399,7 @@ async fn start_timeout_during_slow_stop_still_releases_lease_when_stop_finishes(
     app.remote_control.set_prior_wait(Duration::from_millis(60));
 
     // Start acquires the launch lease.
-    let _ = app.remote_control.start(&app).await.unwrap();
+    let _ = app.remote_control.start(&app, None).await.unwrap();
     let contender = OwnerLease::with_hooks(
         dir.join("remote-control.owner"),
         std::process::id().wrapping_add(1),
@@ -1320,7 +1414,7 @@ async fn start_timeout_during_slow_stop_still_releases_lease_when_stop_finishes(
     tokio::time::timeout(Duration::from_secs(2), started_wait).await.unwrap();
 
     // Start during slow Stop times out waiting on `prev_closing`, advancing generation.
-    let err = app.remote_control.start(&app).await.unwrap_err();
+    let err = app.remote_control.start(&app, None).await.unwrap_err();
     match err {
         super::StartError::Failed(msg) => assert!(msg.contains("still closing"), "unexpected error: {msg}"),
         super::StartError::Disabled => panic!("expected Failed, got Disabled"),

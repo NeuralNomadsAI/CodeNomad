@@ -3,7 +3,7 @@ export const remoteControlMessages = {
   "remoteControl.description": "Continuez vos sessions CodeNomad locales depuis un autre appareil sans ouvrir de port réseau.",
   "remoteControl.refresh": "Actualiser",
   "remoteControl.state.stopped": "Le contrôle à distance est désactivé",
-  "remoteControl.state.connecting": "Connexion…",
+  "remoteControl.state.connecting": "Connexion en cours…",
   "remoteControl.state.connected": "Prêt pour les connexions distantes",
   "remoteControl.state.reconnecting": "Reconnexion…",
   "remoteControl.state.error": "Échec de la connexion",

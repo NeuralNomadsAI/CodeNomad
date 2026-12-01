@@ -33,9 +33,16 @@ browser ─TLS─▶ OpenTunnel relay (forwards ciphertext) ─▶ OpenTunnel SD
   directory resumes (`remote-control.owner`, live-PID lease replaced after a
   crash): OpenTunnel gives a route to one bridge and a contender retries until
   it takes over, so a second backend would otherwise silently serve the paired
-  devices. An explicit Start always proceeds. Settings polls the status only while
-  the tunnel is (re)connecting, keeps paired devices listed while it is off and
-  offers Stop after a failed resume.
+   devices. An explicit Start proceeds even while another backend holds the
+   lease. Status reports `connecting` before the bridge is ready. Rune Settings
+   can refresh and cancel a pending Start, polls only while the tunnel is
+   (re)connecting, keeps paired devices listed while it is off and offers Stop
+   after a failed resume or an unsuccessful launch-setting write. Rune sends the
+   same `X-CodeNomad-Remote-Start` UUID with Start and Rust's POST Stop, so a Stop
+   arriving first cancels only its matching Start. A Stop without that header
+   acts on the whole tunnel, like DELETE. Rust's local status exposes
+   the active tunnel pairing's opaque `tunnelPairingId` so Rune can reconcile a
+   delayed Start receipt without exposing the pairing code.
 - Keep OpenTunnel's per-route PROXY protocol off: the ingress expects plain
   HTTP.
 
@@ -237,7 +244,7 @@ Authenticated browser admission retains these method/path boundaries:
 | Surface | Authority |
 |---|---|
 | `/login`, `/auth/token`; POST `/api/auth/{login,token,logout,password}` | Local bootstrap/password administration; direct password clients retain login/logout |
-| POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control`; GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
+| POST `/api/remote-control/{start,pairings}`; DELETE `/api/remote-control` (Rust also accepts POST `/api/remote-control/stop`); GET `/api/remote-control/devices`; DELETE `/api/remote-control/devices/:id`; PUT `/api/remote-control/previews` | Host administration under the Remote Control/listening policy |
 | Config document/owner patches changing `server.sidecarsOverDirectHttps` | Host-owned setting; authoritative before/after comparison |
 | GET `/api/opencode/logs`, including backend relays | Host-only global diagnostics: the absolute path and raw global log may contain credentials and data from other projects |
 | `/sidecars/:id` and descendants, HTTP/WS | Device-local content, with the explicit host-controlled direct HTTPS opt-in |
