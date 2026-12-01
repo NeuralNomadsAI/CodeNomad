@@ -11,32 +11,72 @@ pub(super) fn source(
     highlights: Option<theme::SearchHighlights<'_>>,
     actions: &mut Vec<El>,
 ) -> Option<El> {
-    if !ui.document.editable() {
+    let editable = ui.document.editable();
+    let folds = ui.document.folding(path);
+    if !editable && !folds.has_regions() {
         return None;
     }
     let dark = layout::dark();
     let wrap = crate::workspace::file_wrap(s);
     let scope = ui.document.scope();
-    let disabled = !ui.document.writable();
-    let save = |ui: &mut Ui, _: &mut rune::Tx| ui.save_document(ui.document.scope());
-    let label = t("instanceShell.rightPanel.actions.save");
-    let control = theme::editor::save(
-        dark,
-        label,
-        &shortcuts::save_label(s),
-        disabled,
-        document_action_tx(s, save),
-    )
-    .key("file-save");
-    actions.push(if disabled {
-        control
-    } else {
-        activate_enter(control, document_action_tx(s, save))
-    });
+    if editable {
+        let disabled = !ui.document.writable();
+        let save = |ui: &mut Ui, _: &mut rune::Tx| ui.save_document(ui.document.scope());
+        let control = theme::editor::save(
+            dark,
+            t("instanceShell.rightPanel.actions.save"),
+            &shortcuts::save_label(s),
+            disabled,
+            document_action_tx(s, save),
+        )
+        .key("file-save");
+        actions.push(if disabled {
+            control
+        } else {
+            activate_enter(control, document_action_tx(s, save))
+        });
+    }
 
     let edit = ui.document.edit();
     let viewport = ui.document.source_viewport();
     let scroll_key = format!("file-source-scroll-{scope}");
+    let projection = folds.projected.clone();
+    let revision = ui.document.revision();
+    let search_open = ui.presentation.search.open;
+    if folds.has_regions() && !search_open {
+        for (collapse, key, label) in [
+            (true, "file-fold-all", "filesPanel.fold.all"),
+            (false, "file-unfold-all", "filesPanel.unfold.all"),
+        ] {
+            actions.push(
+                super::git_panel::toolbar_button(
+                    t(label),
+                    !collapse && projection.is_none(),
+                    document_action_tx(s, move |ui, _| {
+                        if ui.document.revision() == revision && !ui.presentation.search.open {
+                            ui.document.change_folding(None, collapse);
+                        }
+                    }),
+                )
+                .key(key),
+            );
+        }
+        if editable && projection.is_some() {
+            actions.push(
+                super::git_panel::toolbar_button(
+                    t("window.menu.edit"),
+                    false,
+                    document_action_tx(s, move |ui, tx| {
+                        if ui.document.revision() == revision && ui.document.editable() {
+                            ui.document.change_folding(None, false);
+                            tx.focus("file-editor", false);
+                        }
+                    }),
+                )
+                .key("file-fold-edit"),
+            );
+        }
+    }
     Some(theme::hold_source(
         &scroll_key,
         (
@@ -49,8 +89,104 @@ pub(super) fn source(
             view_width.map(f32::to_bits),
             highlights.map(|h| (h.ranges, h.active)),
             viewport.reflow(),
+            folds.generation(),
+            (search_open, editable),
+            crate::strings::locale(),
         ),
-        || editor(s, ui, path, &scroll_key, wrap, view_width, highlights),
+        || {
+            let shown = projection
+                .as_deref()
+                .map_or(edit.text.as_str(), |p| &p.text);
+            let lines = projection.as_deref().map(|p| p.lines.as_slice());
+            let body = if editable && projection.is_none() {
+                editor(s, ui, path, wrap, view_width, highlights)
+            } else {
+                let source = theme::editor::projected_source(dark, path, shown, wrap, highlights);
+                if editable {
+                    track_projected_selection(source, s, revision, folds.generation())
+                } else {
+                    source
+                }
+            };
+            let source_layout =
+                theme::editor::SourceLayout::new(dark, &edit.text, wrap, view_width);
+            let reflow = viewport.reflow();
+            let restore = document_action_tx(s, {
+                let viewport = viewport.clone();
+                let scroll_key = scroll_key.clone();
+                let projection = projection.clone();
+                move |ui, tx| {
+                    if viewport.reflow() == reflow && (!wrap || view_width.is_some()) {
+                        let (shown, lines) = projection.as_deref().map_or_else(
+                            || (ui.document.edit().text.as_str(), None),
+                            |p| (p.text.as_str(), Some(p.lines.as_slice())),
+                        );
+                        viewport.restore_projected(&scroll_key, shown, source_layout, lines, tx);
+                    }
+                }
+            });
+            let watch = rune::el()
+                .key(format!(
+                    "{scroll_key}-anchor-{reflow}-{}",
+                    source_layout.width_key()
+                ))
+                .on_layout_tx(move |s, _, tx| restore(s, tx));
+            let view = if folds.has_regions() && !search_open {
+                let locale = crate::strings::locale();
+                let input_scope = s.input_scope.clone();
+                let gutter = theme::editor::fold_gutter(
+                    dark,
+                    shown,
+                    source_layout,
+                    theme::editor::FoldGutter {
+                        ends: folds.ends(),
+                        closed: folds.collapsed(),
+                        visible: lines,
+                    },
+                    move |line, closed| {
+                        rune_theme_codenomad::catalogue::format(
+                            locale,
+                            if closed {
+                                "filesPanel.unfold.line"
+                            } else {
+                                "filesPanel.fold.line"
+                            },
+                            &[("line", &line.to_string())],
+                        )
+                    },
+                    move |s: &mut State, line, _| {
+                        if s.current_scope(&input_scope)
+                            && let Some(ui) = &mut s.files
+                            && ui.document.scope() == scope
+                            && ui.document.revision() == revision
+                            && !ui.presentation.search.open
+                        {
+                            ui.document.change_folding(Some(line), false);
+                        }
+                    },
+                );
+                theme::editor::source_frame(dark, body, gutter, wrap, watch)
+            } else {
+                theme::editor::editor_view(dark, body, shown, wrap, view_width, watch)
+            };
+            let view = view
+                .key(scroll_key.as_str())
+                .on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout));
+            if editable && projection.is_some() {
+                let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
+                view.on_key(move |s, key, tx| {
+                    if !shortcuts::matches_save(s, key, tx) {
+                        return false;
+                    }
+                    if !tx.key_repeat() {
+                        save(s, tx);
+                    }
+                    true
+                })
+            } else {
+                view
+            }
+        },
     ))
 }
 
@@ -58,7 +194,6 @@ fn editor(
     s: &State,
     ui: &Ui,
     path: &str,
-    scroll_key: &str,
     wrap: bool,
     view_width: Option<f32>,
     highlights: Option<theme::SearchHighlights<'_>>,
@@ -66,7 +201,7 @@ fn editor(
     let dark = layout::dark();
     let scope = ui.document.scope();
     let input_scope = s.input_scope.clone();
-    let field = theme::editor::field_with_highlights(
+    theme::editor::field_with_highlights(
         dark,
         path,
         ui.document.edit(),
@@ -130,30 +265,60 @@ fn editor(
         }
     })
     .build(&theme::editor::code_kit(dark))
-    .key("file-editor");
-    let text = &ui.document.edit().text;
-    let source_layout = theme::editor::SourceLayout::new(dark, text, wrap, view_width);
-    let viewport = ui.document.source_viewport();
-    let reflow = viewport.reflow();
-    let restore = document_action_tx(s, {
-        let viewport = viewport.clone();
-        let scroll_key = scroll_key.to_owned();
-        move |ui, tx| {
-            if viewport.reflow() == reflow && (!wrap || view_width.is_some()) {
-                viewport.restore(&scroll_key, &ui.document.edit().text, source_layout, tx);
-            }
+    .key("file-editor")
+}
+
+fn track_projected_selection(source: El, s: &State, revision: u64, generation: u64) -> El {
+    let scope = s.files.as_ref().map(|ui| ui.document.scope());
+    let input_scope = s.input_scope.clone();
+    let track = std::rc::Rc::new(move |s: &mut State, anchor, focus, tx: &mut rune::Tx| {
+        if s.current_scope(&input_scope)
+            && let Some(ui) = &mut s.files
+            && Some(ui.document.scope()) == scope
+            && ui.document.revision() == revision
+        {
+            ui.document
+                .track_projected_selection(generation, anchor, focus);
+            tx.live_only();
         }
     });
-    // Replacement or a new wrap width can move rows without changing the viewport rectangle.
-    let watch = rune::el()
-        .key(format!(
-            "{scroll_key}-anchor-{reflow}-{}",
-            source_layout.width_key()
-        ))
-        .on_layout_tx(move |s, _, tx| restore(s, tx));
-    theme::editor::editor_view(dark, field, text, wrap, view_width, watch)
-        .key(scroll_key)
-        .on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout))
+    source
+        .on_selection_change({
+            let track = track.clone();
+            move |s: &mut State, change, tx| {
+                if let Some(selection) = change.selection()
+                    && let Some(text) = selection
+                        .texts()
+                        .iter()
+                        .find(|text| text.key() == Some("file-source-text"))
+                {
+                    let range = text.range();
+                    let (anchor, focus) = if selection.backward() {
+                        (range.end, range.start)
+                    } else {
+                        (range.start, range.end)
+                    };
+                    track(s, anchor, focus, tx);
+                }
+            }
+        })
+        .on_background_press_tx(move |_: &mut State, tx| {
+            if tx.text_selection().is_none()
+                && let Some(point) = tx.press_point()
+            {
+                let track = track.clone();
+                tx.text_offset_at(
+                    "file-source-text",
+                    point.window_x,
+                    point.window_y,
+                    move |s, byte, tx| {
+                        if let Some(byte) = byte {
+                            track(s, byte, byte, tx);
+                        }
+                    },
+                );
+            }
+        })
 }
 
 pub(super) fn decision(s: &State, ui: &Ui) -> Option<El> {

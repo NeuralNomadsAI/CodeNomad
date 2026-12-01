@@ -17,6 +17,16 @@ pub struct LineAnchor {
     subline: f32,
 }
 
+impl LineAnchor {
+    pub fn line(self) -> usize {
+        self.line
+    }
+
+    pub fn at_line(self, line: usize) -> Self {
+        Self { line, ..self }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct SourceLayout {
     wrap_width: Option<f32>,
@@ -126,6 +136,10 @@ impl SourceLayout {
 
     pub fn width_key(self) -> u32 {
         self.wrap_width.map_or(0, f32::to_bits)
+    }
+
+    pub(super) fn wrap_width(self) -> Option<f32> {
+        self.wrap_width
     }
 
     fn line_height(self, line: &str) -> f32 {

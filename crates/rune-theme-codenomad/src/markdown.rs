@@ -6,6 +6,8 @@ use rune_kit::markdown::{Block, parse};
 use rune_kit::{CodeFrame, DiffFrame, Markdown, MarkdownStyle, syntax};
 use std::borrow::Cow;
 
+mod html_presentation;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiftedImage {
     pub src: String,
@@ -955,6 +957,10 @@ pub(crate) fn literal_breaks(source: &str) -> Cow<'_, str> {
     literal_breaks_with_images(source, false, &|_, _| None)
 }
 
+pub(crate) fn file_markdown(source: &str) -> Cow<'_, str> {
+    normalize(source, false, false, &|_, _| None)
+}
+
 fn push_escaped_markdown(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
@@ -995,13 +1001,30 @@ fn literal_breaks_with_images<'a>(
     truncated: bool,
     fallback_label: &dyn Fn(&str, bool) -> Option<String>,
 ) -> Cow<'a, str> {
-    let math_rewritten = crate::markdown_math::rewrite(source);
-    let source_ref: &str = &math_rewritten;
-    if !source_ref.contains(['<', '\n']) && !source_ref.contains("![") {
-        return math_rewritten;
-    }
+    normalize(source, truncated, true, fallback_label)
+}
+
+fn normalize<'a>(
+    source: &'a str,
+    truncated: bool,
+    prose: bool,
+    fallback_label: &dyn Fn(&str, bool) -> Option<String>,
+) -> Cow<'a, str> {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let html_rewritten = html_presentation::rewrite(source, options);
+    let normalized = if prose {
+        match html_rewritten {
+            Cow::Borrowed(source) => crate::markdown_math::rewrite(source),
+            Cow::Owned(source) => Cow::Owned(crate::markdown_math::rewrite(&source).into_owned()),
+        }
+    } else {
+        html_rewritten
+    };
+    let source_ref: &str = &normalized;
+    if !source_ref.contains(['<', '\n']) && !source_ref.contains("![") {
+        return normalized;
+    }
     let mut last = 0;
     let mut in_list_item = 0usize;
     let mut quote_depth = 0usize;
@@ -1011,7 +1034,21 @@ fn literal_breaks_with_images<'a>(
     let mut stripped_fallback = String::new();
     let mut stripped_alt = String::new();
     let mut result = String::new();
+    let mut file_fence: Option<(std::ops::Range<usize>, String)> = None;
     for (event, range) in Parser::new_ext(source_ref, options).into_offset_iter() {
+        if let Some((language, body)) = &mut file_fence {
+            if let Event::Text(text) = &event {
+                body.push_str(text);
+            } else if matches!(event, Event::End(pulldown_cmark::TagEnd::CodeBlock)) {
+                if crate::document_reader::mermaid_limit::over_limit(body) {
+                    result.push_str(&source_ref[last..language.start]);
+                    result.push_str("text");
+                    last = language.end;
+                }
+                file_fence = None;
+            }
+            continue;
+        }
         if stripped_image_depth > 0 {
             match event {
                 Event::Start(Tag::Image { .. }) => stripped_image_depth += 1,
@@ -1103,6 +1140,22 @@ fn literal_breaks_with_images<'a>(
                 continue;
             }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                if !prose {
+                    let word = info.split(|c: char| c.is_whitespace() || c == ',').next();
+                    if word.is_some_and(|word| {
+                        word.eq_ignore_ascii_case("mermaid") || word.eq_ignore_ascii_case("mmd")
+                    }) {
+                        let header = source_ref[range.clone()].lines().next().unwrap_or_default();
+                        let info = header
+                            .trim_start()
+                            .trim_start_matches(['`', '~'])
+                            .trim_start();
+                        let word = info.split_whitespace().next().unwrap_or_default();
+                        let start = range.start + header.len() - info.len();
+                        file_fence = Some((start..start + word.len(), String::new()));
+                    }
+                    continue;
+                }
                 let line_start = source_ref[..range.start].rfind('\n').map_or(0, |i| i + 1);
                 let block = &source_ref[range.clone()];
                 let truncated_end =
@@ -1125,20 +1178,20 @@ fn literal_breaks_with_images<'a>(
             _ => {}
         }
         match event {
-            Event::SoftBreak => {
+            Event::SoftBreak if prose => {
                 result.push_str(&source_ref[last..range.start]);
                 result.push_str("  \n");
             }
             Event::Html(raw) | Event::InlineHtml(raw) => {
                 result.push_str(&source_ref[last..range.start]);
-                push_escaped_markdown(&mut result, &raw);
+                html_presentation::push_literal(&mut result, &raw);
             }
             _ => continue,
         }
         last = range.end;
     }
     if last == 0 {
-        return math_rewritten;
+        return normalized;
     }
     result.push_str(&source_ref[last..]);
     Cow::Owned(result)

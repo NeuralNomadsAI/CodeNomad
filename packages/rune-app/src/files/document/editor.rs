@@ -1,5 +1,6 @@
 use super::{
     Content, content,
+    folding::Folding,
     source_text::{Snapshot, lf},
     store::{Error, Key, Pending, SavedKey, Shared, Store, Writes, lock, version},
 };
@@ -11,7 +12,24 @@ mod position;
 mod save;
 pub(super) use position::SavedPosition;
 use position::{Position, Viewport};
-use std::rc::Rc;
+use std::{
+    cell::{Ref, RefCell},
+    collections::VecDeque,
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
+
+struct RememberedFolds {
+    key: Key,
+    stamp: u64,
+    closed: Vec<bool>,
+}
+
+fn source_stamp(text: &str) -> u64 {
+    let mut stamp = std::hash::DefaultHasher::new();
+    text.hash(&mut stamp);
+    stamp.finish()
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     Overwrite,
@@ -60,6 +78,8 @@ pub struct Editor {
     revision: u64,
     edit: TextEdit,
     position: Position,
+    folding: RefCell<Folding>,
+    remembered_folds: RefCell<VecDeque<RememberedFolds>>,
     rejected: TextEdit,
 }
 impl Editor {
@@ -89,6 +109,8 @@ impl Editor {
             revision: 0,
             edit: TextEdit::new(""),
             position: Position::default(),
+            folding: RefCell::default(),
+            remembered_folds: RefCell::default(),
             rejected: TextEdit::new(""),
         }
     }
@@ -124,7 +146,11 @@ impl Editor {
                     .map_or(0, |snap| snap.text.len().saturating_add(snap.wire.len())),
             )
         });
-        self.edit.text.len().saturating_add(draft_bytes)
+        self.edit
+            .text
+            .len()
+            .saturating_add(draft_bytes)
+            .saturating_add(self.folding.borrow().retained_bytes())
     }
     pub(crate) fn clean_evictable_bytes(&self) -> usize {
         if self.has_unsaved_edits() {
@@ -143,7 +169,11 @@ impl Editor {
                     .map_or(0, |snap| snap.text.len().saturating_add(snap.wire.len())),
             )
         });
-        self.edit.text.len().saturating_add(draft_bytes)
+        self.edit
+            .text
+            .len()
+            .saturating_add(draft_bytes)
+            .saturating_add(self.folding.borrow().retained_bytes())
     }
     pub(crate) fn evict_clean_buffers(&mut self) -> usize {
         if self.has_unsaved_edits() {
@@ -152,6 +182,12 @@ impl Editor {
         let freed = self.clean_evictable_bytes();
         if freed == 0 {
             return 0;
+        }
+        let folding = std::mem::take(self.folding.get_mut());
+        if let Some(shown) = &folding.projected {
+            self.position
+                .viewport
+                .before_projection(&shown.text, Some(&shown.lines));
         }
         self.edit = TextEdit::new("");
         if let Some(shared) = &self.draft {
@@ -347,6 +383,60 @@ impl Editor {
         self.position.viewport.clone()
     }
 
+    pub(crate) fn folding(&self, path: &str) -> Ref<'_, Folding> {
+        let text = &self.edit.text;
+        let mut folding = self.folding.borrow_mut();
+        folding.sync(self.revision, path, text);
+        if folding.has_regions()
+            && let Some(key) = &self.key
+        {
+            let mut remembered = self.remembered_folds.borrow_mut();
+            if let Some(index) = remembered.iter().position(|saved| &saved.key == key)
+                && let Some(saved) = remembered.remove(index)
+                && saved.stamp == source_stamp(text)
+            {
+                folding.restore(&saved.closed, text);
+            }
+        }
+        drop(folding);
+        self.folding.borrow()
+    }
+
+    pub(crate) fn change_folding(&mut self, line: Option<usize>, collapse: bool) {
+        let text = &self.edit.text;
+        let folding = self.folding.get_mut();
+        if !collapse && line.is_none() && folding.projected.is_none() {
+            return;
+        }
+        let viewport = &self.position.viewport;
+        if let Some(shown) = &folding.projected {
+            viewport.before_projection(&shown.text, Some(&shown.lines));
+        } else {
+            viewport.before_text_replacement(text);
+        }
+        if let Some(line) = line {
+            folding.toggle(line, text);
+        } else {
+            folding.all(collapse, text);
+        }
+    }
+
+    pub(crate) fn track_projected_selection(
+        &mut self,
+        generation: u64,
+        anchor: usize,
+        focus: usize,
+    ) {
+        let folding = self.folding.get_mut();
+        if folding.generation() == generation
+            && let Some(shown) = &folding.projected
+            && let (Some(anchor), Some(focus)) =
+                (shown.file_offset(anchor), shown.file_offset(focus))
+        {
+            self.edit.set_selection(anchor, focus);
+        }
+    }
+
     pub(crate) fn restore_source_scroll(&self) {
         self.position.viewport.arm();
     }
@@ -372,6 +462,7 @@ impl Editor {
         self.rejected = TextEdit::new("");
         if scope != self.scope
             || !self.active
+            || self.folding.get_mut().projected.is_some()
             || self.project.is_some() && self.native_project.is_none()
             || self.draft.as_ref().is_none_or(|draft| {
                 let draft = lock(draft);
@@ -429,7 +520,20 @@ impl Editor {
     }
     pub fn close(&mut self) {
         self.cancel_check();
+        let folding = std::mem::take(self.folding.get_mut());
         if let (Some(key), Some(draft)) = (&self.key, &self.draft) {
+            if folding.projected.is_some() {
+                let remembered = self.remembered_folds.get_mut();
+                remembered.retain(|saved| &saved.key != key);
+                remembered.push_front(RememberedFolds {
+                    key: key.clone(),
+                    stamp: source_stamp(&self.edit.text),
+                    closed: folding.collapsed().to_vec(),
+                });
+                if remembered.len() > 5 {
+                    remembered.pop_back();
+                }
+            }
             let has_text = {
                 let draft = lock(draft);
                 draft.original.is_some() || draft.recovered
@@ -442,7 +546,14 @@ impl Editor {
                     key.clone(),
                     SavedPosition::capture(
                         &self.edit,
-                        self.position.viewport.saved_scroll(&self.edit.text),
+                        folding.projected.as_ref().map_or_else(
+                            || self.position.viewport.saved_scroll(&self.edit.text),
+                            |shown| {
+                                self.position
+                                    .viewport
+                                    .saved_projection(&shown.text, Some(&shown.lines))
+                            },
+                        ),
                     ),
                 );
             }
@@ -632,9 +743,15 @@ impl Editor {
         if self.revision == draft.revision {
             return false;
         }
-        self.position
-            .viewport
-            .before_text_replacement(&self.edit.text);
+        if let Some(shown) = &self.folding.get_mut().projected {
+            self.position
+                .viewport
+                .before_projection(&shown.text, Some(&shown.lines));
+        } else {
+            self.position
+                .viewport
+                .before_text_replacement(&self.edit.text);
+        }
         let live_selection = self
             .position
             .viewport
