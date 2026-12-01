@@ -4,10 +4,14 @@
 //! an exclusive `flock` lock for owner election/takeover, a `0600` Unix domain socket,
 //! kernel peer-UID attestation (`SO_PEERCRED` on Linux, `getpeereid` on macOS), and a
 //! self-pipe + `poll(2)` loop for zero-CPU idle waiting and instant shutdown on `Drop`.
-use super::{AttachProbe, AttachState, SecondLaunch, format_attach_line, parse_attach_response};
+use super::{
+    AttachProbe, AttachState, SecondLaunch,
+    activation::{ACK_LIMIT, CAPABILITY, acknowledgement, parse_acknowledgement, usable_token},
+    format_attach_line, parse_attach_response,
+};
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
-    io::{Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         io::{AsRawFd, FromRawFd, OwnedFd},
@@ -222,7 +226,7 @@ fn serve_client(
     mut stream: UnixStream,
     focus_existing: &AtomicBool,
     attach_state: &Mutex<AttachState>,
-    on_focus: &dyn Fn(),
+    on_focus: &dyn Fn(Option<String>),
     on_renew: &dyn Fn() -> Option<AttachState>,
 ) {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
@@ -230,12 +234,10 @@ fn serve_client(
     if !peer_matches_current_user(&stream) {
         return;
     }
-    let mut req = [0u8; 16];
-    let Ok(n) = stream.read(&mut req) else {
+    let Ok(req) = read_line(&mut stream, 16) else {
         return;
     };
-    let req = &req[..n];
-    if req.starts_with(b"RENEW\n") {
+    if req == "RENEW\n" {
         let state = on_renew().unwrap_or(AttachState::Inactive);
         let reply = format_attach_line(&state);
         if stream.write_all(reply.as_bytes()).is_ok() {
@@ -244,26 +246,25 @@ fn serve_client(
         }
         return;
     }
-    let want_attach_only = if req.starts_with(b"ASK\n") {
+    let want_attach_only = if req == "ASK\n" {
         false
-    } else if req.starts_with(b"ATTACH\n") {
+    } else if req == "ATTACH\n" {
         true
     } else {
         return;
     };
     if !want_attach_only && focus_existing.load(Ordering::Acquire) {
-        let reply = format!("FOCUS {}\n", std::process::id());
+        let reply = format!("FOCUS {}{CAPABILITY}", std::process::id());
         if stream.write_all(reply.as_bytes()).is_err() {
             return;
         }
-        let mut ack = [0u8; 8];
-        let Ok(ack_len) = stream.read(&mut ack) else {
+        let Ok(ack) = read_line(&mut stream, ACK_LIMIT) else {
             return;
         };
-        if !ack[..ack_len].starts_with(b"OK\n") {
+        let Some(token) = parse_acknowledgement(&ack) else {
             return;
-        }
-        on_focus();
+        };
+        on_focus(token.map(str::to_owned));
         let _ = stream.write_all(b"DONE\n");
         let mut eof = [0u8; 4];
         let _ = stream.read(&mut eof);
@@ -278,6 +279,12 @@ fn serve_client(
         let mut eof = [0u8; 4];
         let _ = stream.read(&mut eof);
     }
+}
+
+fn read_line(stream: &mut UnixStream, limit: u64) -> io::Result<String> {
+    let mut text = String::new();
+    BufReader::new(stream.take(limit)).read_line(&mut text)?;
+    Ok(text)
 }
 
 fn connect_owner(scope_id: &str) -> Option<UnixStream> {
@@ -310,7 +317,32 @@ fn connect_owner(scope_id: &str) -> Option<UnixStream> {
 }
 
 pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
-    if !allow_focus {
+    let wayland = cfg!(target_os = "linux")
+        && !cfg!(test)
+        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .into_iter()
+            .any(|key| std::env::var(key).is_ok_and(|value| !value.is_empty()));
+    let activation = if wayland {
+        std::env::var("XDG_ACTIVATION_TOKEN").ok()
+    } else if cfg!(target_os = "linux") && !cfg!(test) {
+        ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+            .into_iter()
+            .filter_map(|key| std::env::var(key).ok())
+            .find(|token| usable_token(token))
+    } else {
+        None
+    }
+    .filter(|token| usable_token(token));
+    try_enter_with(scope_id, allow_focus, wayland, activation.as_deref())
+}
+
+fn try_enter_with(
+    scope_id: &str,
+    allow_focus: bool,
+    require_token: bool,
+    activation: Option<&str>,
+) -> SecondLaunch {
+    if !allow_focus || (require_token && activation.is_none()) {
         return match query_attach(scope_id) {
             AttachProbe::Ready(target) => SecondLaunch::Attach(target),
             AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
@@ -322,27 +354,25 @@ pub fn try_enter(scope_id: &str, allow_focus: bool) -> SecondLaunch {
     if stream.write_all(b"ASK\n").is_err() {
         return SecondLaunch::Proceed;
     }
-    let mut buf = [0u8; 512];
-    let Ok(n) = stream.read(&mut buf) else {
-        return SecondLaunch::Proceed;
-    };
-    let Ok(text) = std::str::from_utf8(&buf[..n]) else {
+    let Ok(text) = read_line(&mut stream, 512) else {
         return SecondLaunch::Proceed;
     };
     if text.starts_with("FOCUS ") {
-        if stream.write_all(b"OK\n").is_err() {
-            return SecondLaunch::Proceed;
+        let ack = acknowledgement(&text, activation);
+        if require_token && ack == "OK\n" {
+            drop(stream);
+            return try_enter_with(scope_id, false, false, None);
         }
-        let mut done = [0u8; 16];
-        let Ok(done_len) = stream.read(&mut done) else {
-            return SecondLaunch::Proceed;
-        };
-        if done[..done_len].starts_with(b"DONE\n") {
+        let mut done = [0u8; 5];
+        if stream.write_all(ack.as_bytes()).is_ok()
+            && stream.read_exact(&mut done).is_ok()
+            && done == *b"DONE\n"
+        {
             return SecondLaunch::FocusedExisting;
         }
         return SecondLaunch::Proceed;
     }
-    match parse_attach_response(text) {
+    match parse_attach_response(&text) {
         AttachProbe::Ready(target) => SecondLaunch::Attach(target),
         AttachProbe::Wait | AttachProbe::None => SecondLaunch::Proceed,
     }
@@ -390,7 +420,7 @@ impl Coordinator {
         scope_id: &str,
         focus_existing: Arc<AtomicBool>,
         attach_state: Arc<Mutex<AttachState>>,
-        on_focus: impl Fn() + Send + 'static,
+        on_focus: impl Fn(Option<String>) + Send + 'static,
         on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
     ) -> Option<Self> {
         let (lock_path, sock_path) = scope_paths(scope_id)?;
@@ -491,6 +521,31 @@ impl Drop for Coordinator {
 mod unix_tests {
     use super::*;
     use std::sync::Barrier;
+
+    #[test]
+    fn focus_acknowledgement_delivers_the_tokens_to_the_owner() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+        let owner = thread::spawn(move || {
+            let received = Mutex::new(None);
+            serve_client(
+                server,
+                &AtomicBool::new(true),
+                &Mutex::new(AttachState::Inactive),
+                &|token| *received.lock().unwrap() = token,
+                &|| None,
+            );
+            received.into_inner().unwrap()
+        });
+        client.write_all(b"ASK\n").unwrap();
+        let offer = read_line(&mut client, 512).unwrap();
+        assert!(offer.starts_with("FOCUS "));
+        let ack = acknowledgement(&offer, Some("wayland-token"));
+        client.write_all(ack.as_bytes()).unwrap();
+        assert_eq!(read_line(&mut client, 16).unwrap(), "DONE\n");
+        drop(client);
+        assert_eq!(owner.join().unwrap().as_deref(), Some("wayland-token"));
+    }
 
     #[test]
     fn ensure_private_dir_is_atomic_under_concurrent_creation() {

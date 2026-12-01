@@ -15,6 +15,9 @@
 //!   the mutex (`WAIT_OBJECT_0` / `WAIT_ABANDONED_0`) and takes over serving.
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
+#[cfg(any(test, all(unix, not(target_os = "android"))))]
+mod activation;
+
 #[cfg(all(unix, not(target_os = "android")))]
 #[path = "second_launch_unix.rs"]
 mod unix_launch;
@@ -946,10 +949,32 @@ impl LaunchCoordinator {
         on_focus: impl Fn() + Send + 'static,
         on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
     ) -> Option<Self> {
+        Self::start_activating(
+            scope_id,
+            focus_existing,
+            attach_state,
+            move |_| on_focus(),
+            on_renew,
+        )
+    }
+
+    pub fn start_activating(
+        scope_id: &str,
+        focus_existing: Arc<AtomicBool>,
+        attach_state: Arc<Mutex<AttachState>>,
+        on_focus: impl Fn(Option<String>) + Send + 'static,
+        on_renew: impl Fn() -> Option<AttachState> + Send + 'static,
+    ) -> Option<Self> {
         #[cfg(windows)]
         {
-            win::Coordinator::start(scope_id, focus_existing, attach_state, on_focus, on_renew)
-                .map(|_inner| Self { _inner })
+            win::Coordinator::start(
+                scope_id,
+                focus_existing,
+                attach_state,
+                move || on_focus(None),
+                on_renew,
+            )
+            .map(|_inner| Self { _inner })
         }
         #[cfg(all(unix, not(target_os = "android")))]
         {

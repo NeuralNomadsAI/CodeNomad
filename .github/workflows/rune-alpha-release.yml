@@ -646,6 +646,7 @@ jobs:
           Exec=codenomad-rune
           Icon=codenomad-rune
           Type=Application
+          StartupNotify=true
           Categories=Development;
           EOF
           cat > "${APPDIR}/AppRun" <<'EOF'

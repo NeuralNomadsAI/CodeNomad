@@ -40,6 +40,27 @@ pub(crate) mod host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updater;
 use std::{future::Future, time::Duration};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Desktop {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl Desktop {
+    pub(crate) const fn for_os(os: &str) -> Option<Self> {
+        match os.as_bytes() {
+            b"windows" => Some(Self::Windows),
+            b"macos" => Some(Self::Mac),
+            b"linux" => Some(Self::Linux),
+            _ => None,
+        }
+    }
+
+    pub(crate) const CURRENT: Option<Self> = Self::for_os(std::env::consts::OS);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
 #[cfg(not(target_arch = "wasm32"))]

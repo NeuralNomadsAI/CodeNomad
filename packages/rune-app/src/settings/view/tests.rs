@@ -43,9 +43,9 @@ fn unsupported_advanced_switch_is_disabled_with_keyboard_help() {
     assert!(rt.state.advanced_help == Some(crate::settings::advanced::Toggle::LongReplies));
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[test]
-fn windows_second_launch_advanced_switch_is_enabled_and_stages_change() {
+fn desktop_second_launch_advanced_switch_is_enabled_and_stages_change() {
     fn find_switch(tree: &Value) -> Option<&Value> {
         if tree["role"] == "check-box" && tree["name"] == "Focus existing window on second launch" {
             return Some(tree);

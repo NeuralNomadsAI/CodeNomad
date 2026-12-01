@@ -89,11 +89,7 @@ pub(crate) fn open(s: &mut State, target: WorkspaceTarget) -> bool {
                 return;
             }
             let title = catalogue::format(&language, "commands.openWorkspace.failed.title", &[]);
-            let message = catalogue::format(
-                &language,
-                "commands.openWorkspace.failed.message",
-                &[("message", &error)],
-            );
+            let message = error.localized(&language);
             if out.try_send((generation, title, message)).is_ok() {
                 wake();
             }

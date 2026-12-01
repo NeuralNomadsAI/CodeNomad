@@ -3,8 +3,10 @@
 ## Fenster, Tabs und gemeinsamer Dienst {#windows-tabs}
 
 1. Öffnen Sie mit **Neue Instanz** einen leeren Tab im aktuellen Fenster und wählen Sie ein Projekt.
-2. Verwenden Sie das native **Fenster → Neues Fenster** (`Ctrl+Shift+N` oder `Cmd+Shift+N`) für ein separates Anwendungsfenster.
-3. Aktivieren Sie unter **Einstellungen → Erweitert** die Option **Vorhandenes Fenster beim zweiten Start fokussieren**, wenn ein weiterer Start das zuletzt verwendete Fenster fokussieren statt ein neues öffnen soll.
+2. Wählen Sie **Fenster → Neues Fenster** für ein separates Anwendungsfenster. In Rune unter Linux und macOS befindet sich das Menü im Fenster; das Tastenkürzel lautet `Ctrl+Alt+N` bzw. `Cmd+Option+N`. In Tauri und Electron gilt `Ctrl+Shift+N` bzw. `Cmd+Shift+N`.
+3. Aktivieren Sie unter **Einstellungen → Erweitert** die Option **Vorhandenes Fenster beim zweiten Start fokussieren**, um zu einem offenen Fenster zurückzukehren, statt ein neues zu öffnen.
+
+Bei einem lokalen Projekt öffnen das Menü **Datei** und die **Befehlspalette** den aktiven Arbeitsbaum im Dateimanager, Terminal oder in einem unterstützten Editor. Unter **Dateien → Arbeitsbereich** öffnen Sie einzelne Dateien und Ordner über die Aktionen in der jeweiligen Zeile.
 
 Projekt-Tabs, ausgewählte Unterhaltungen und Layout gehören zum Fenster. OpenCode-Sitzungen/-Nachrichten gehören zum gemeinsamen nativen OpenCode-Dienst: Andere Fenster können dieselbe Unterhaltung sehen. Das Schließen eines Projekt-Tabs schließt das Projekt in CodeNomad, nicht seine OpenCode-Sitzungen; öffnen Sie es erneut, um sie wiederzufinden. Ein anderes Fenster, das dieselbe Projektverbindung anzeigt, schließt seinen Tab ebenfalls und zeigt eine Benachrichtigung; separat geöffnete Tabs desselben Ordners sind nicht betroffen. Das Schließen eines ganzen Fensters, Beenden oder Neuladen bewahrt Projektverbindungen für die Wiederherstellung; siehe [Projekte](projects.md). Verwenden Sie geschlossene Fenster nicht als Beweis, dass Agent oder geplante Mission gestoppt wurde.
 
