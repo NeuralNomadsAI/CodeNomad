@@ -77,6 +77,13 @@ pub(in crate::settings) fn active(id: &str) -> bool {
             | "prompt-exit-shell"
             | "cleanup-blank-sessions"
             | "open-command-palette"
+            | "compact"
+            | "remove-session-tools-and-reasoning"
+            | "undo"
+            | "redo"
+            | "open-help"
+            | "open-sponsor"
+            | "open-about"
             | "instance-rename"
             | FILE_SAVE
     ) || crate::shell::command_palette::behavior::shortcut_ids().any(|key| key == id)
@@ -328,13 +335,17 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
             .unwrap()
             .active
     );
-    assert!(
-        !rows
-            .iter()
-            .find(|row| row.id == "open-about")
-            .unwrap()
-            .active
-    );
+    for id in [
+        "compact",
+        "remove-session-tools-and-reasoning",
+        "undo",
+        "redo",
+        "open-help",
+        "open-sponsor",
+        "open-about",
+    ] {
+        assert!(rows.iter().any(|row| row.id == id && row.active), "{id}");
+    }
 
     let utf16_40 = "é".repeat(40);
     let utf16_41 = "é".repeat(41);

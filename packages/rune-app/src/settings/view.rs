@@ -72,6 +72,7 @@ pub(crate) struct Window {
     environment: super::advanced::environment::Editor,
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
+    notification_sweep: notification_settings::RoutingSweep,
     notification_permission: notification_settings::NativePermission,
     pub(super) focused: Rc<Cell<bool>>,
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
@@ -331,6 +332,7 @@ impl Window {
         self.transcript_picker.set(None);
         self.advanced_help = None;
         self.notification_info = None;
+        self.notification_sweep = Default::default();
         self.recording_shortcut = false;
         self.shortcut_capture = Default::default();
         self.behavior.close();
@@ -706,6 +708,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         &s.shared,
                         s.notification_permission.value,
                         s.notification_info,
+                        (!touch).then_some(&s.notification_sweep),
                         |s: &mut Window, dest| {
                             s.notification_info =
                                 (s.notification_info != Some(dest)).then_some(dest);

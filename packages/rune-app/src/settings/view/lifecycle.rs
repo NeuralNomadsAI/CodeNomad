@@ -265,10 +265,17 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
             if event.key != rune::Key::Escape {
                 return false;
             }
+            if tx.key_repeat() {
+                return true;
+            }
             if s.confirm_close.take().is_some() {
                 s.cancel_close_main();
             } else if s.narrow.close_picker_focus(tx) {
             } else if s.pending_section.take().is_some() || s.general.dismiss_overlay() {
+            } else if event.mods == rune::Mods::default()
+                && s.section == Section::OpenCode
+                && s.opencode.dismiss_logs()
+            {
             } else if s.section == Section::Providers && s.providers.dismiss_modal(tx) {
             } else if s.memory_editor.shown() {
                 s.memory_editor.dismiss();

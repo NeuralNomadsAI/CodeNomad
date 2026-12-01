@@ -534,8 +534,7 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
             |s: &mut State, tx| {
                 s.notifications.in_app.resume_bubbles(tx.clock());
                 tx.instant();
-                // settings/window.rs exposes open_preferences; switch to a notifications-section opener when available.
-                crate::settings::open_preferences(s);
+                crate::settings::open_notifications(s);
             },
         ));
         let filter_toolbar = has_items.then(|| {

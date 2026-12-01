@@ -46,7 +46,6 @@ pub(crate) struct BackgroundShellsPanel {
     pub(crate) confirm_remove_id: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) output_dialog: Option<output_dialog::OutputDialogState>,
-    pub(crate) viewport: [f32; 2],
 }
 
 impl Default for BackgroundShellsPanel {
@@ -68,7 +67,6 @@ impl Default for BackgroundShellsPanel {
             confirm_remove_id: None,
             error: None,
             output_dialog: None,
-            viewport: [0.0, 0.0],
         }
     }
 }
@@ -95,11 +93,9 @@ impl BackgroundShellsPanel {
         }
         let expanded = self.expanded;
         let visible = self.visible;
-        let viewport = self.viewport;
         *self = Self {
             expanded,
             visible,
-            viewport,
             ..Self::default()
         };
     }
@@ -112,7 +108,6 @@ impl BackgroundShellsPanel {
         let online = self.online;
         let visible = self.visible;
         let expanded = self.expanded;
-        let viewport = self.viewport;
         if !self.same_scope(backend) {
             *self = Self {
                 backend: Some(backend.clone()),
@@ -121,7 +116,6 @@ impl BackgroundShellsPanel {
                 visible,
                 expanded,
                 dirty: true,
-                viewport,
                 ..Self::default()
             };
         } else if self.backend.is_none() {
@@ -217,7 +211,7 @@ impl BackgroundShellsPanel {
     }
 
     pub(crate) fn confirm_open(&self) -> bool {
-        self.output_dialog.is_some() || self.confirm_remove_id.is_some()
+        self.confirm_remove_id.is_some()
     }
 
     pub(crate) fn cancel_remove_confirm(&mut self, tx: &mut Tx) -> bool {
@@ -229,12 +223,6 @@ impl BackgroundShellsPanel {
     }
 
     pub(crate) fn dismiss_confirm(&mut self, tx: &mut Tx) -> bool {
-        if let Some(dialog) = self.output_dialog.take() {
-            if let Some(target) = dialog.return_focus {
-                tx.return_focus(target, tx.focus_visible());
-            }
-            return true;
-        }
         self.cancel_remove_confirm(tx)
     }
 
@@ -456,16 +444,6 @@ impl BackgroundShellsPanel {
 
         changed
     }
-}
-
-pub(crate) fn measure(s: &mut State, [_, _, w, h]: [f32; 4]) -> bool {
-    let next = [w, h];
-    let panel = &mut s.status_services.background_shells;
-    if panel.viewport != next {
-        panel.viewport = next;
-        return panel.output_dialog.is_some();
-    }
-    false
 }
 
 pub(crate) fn output_dialog_overlay(s: &State, layer: &mut Vec<El>) {

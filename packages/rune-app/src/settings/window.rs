@@ -50,7 +50,6 @@ pub(crate) fn open_providers(s: &mut State) {
     web::open_providers(s);
 }
 
-#[allow(dead_code)] // Consumed by shell/workspace status strip in the companion shell branch.
 pub(crate) fn open_remote(s: &mut State) {
     #[cfg(not(target_arch = "wasm32"))]
     open_window(s, Some(Section::Remote));
@@ -72,9 +71,18 @@ pub(crate) fn open_opencode(s: &mut State) {
     web::open_opencode(s);
 }
 
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) fn open_info(s: &mut State) {
+    #[cfg(not(target_arch = "wasm32"))]
     open_window(s, Some(Section::Info));
+    #[cfg(target_arch = "wasm32")]
+    web::open_info(s);
+}
+
+pub(crate) fn open_notifications(s: &mut State) {
+    #[cfg(not(target_arch = "wasm32"))]
+    open_window(s, Some(Section::Notifications));
+    #[cfg(target_arch = "wasm32")]
+    web::open_notifications(s);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

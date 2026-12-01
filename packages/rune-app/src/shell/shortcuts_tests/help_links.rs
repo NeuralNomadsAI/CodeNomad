@@ -3,6 +3,15 @@ use crate::{Screen, backend::Backend, init, settings};
 use rune::{Key, KeyEvent, Mods};
 use serde_json::json;
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[test]
+fn about_shortcut_opens_the_info_section() {
+    let mut rt = project_runtime(workspace_state(1));
+    settings::fixture_shortcuts(&rt.state, json!({"open-about": [{"key":"F8"}]}));
+    send_key(&mut rt, Key::Function(8), Mods::default());
+    assert_eq!(settings::preferences_requested(&rt.state), Some("info"));
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn open_help_and_sponsor_shortcuts_follow_locale_and_respect_guards() {

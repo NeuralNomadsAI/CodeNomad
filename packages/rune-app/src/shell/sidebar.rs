@@ -1538,19 +1538,41 @@ pub fn view(
                 let checked = thread_ids
                     .iter()
                     .all(|tid| session_actions::is_selected(s, tid));
-                let next_checked = !checked;
-                theme::row_checkbox(
+                let click = |ids: Vec<String>| {
+                    screen::action_tx(&s.input_scope, move |s, tx| {
+                        session_actions::toggle_selected_many(s, ids.clone(), !checked, tx)
+                    })
+                };
+                let button = theme::row_checkbox(
                     &format!("session-select-{id}"),
                     checked,
                     row_labels.select_checkbox,
-                    screen::action_tx(&s.input_scope, move |s, tx| {
-                        session_actions::toggle_selected_many(
-                            s,
-                            thread_ids.clone(),
-                            next_checked,
-                            tx,
-                        )
-                    }),
+                    click(thread_ids.clone()),
+                );
+                if touch {
+                    return button;
+                }
+                let scope = s.input_scope.clone();
+                let click = click(thread_ids.clone());
+                s.session_actions.selection_sweep.control(
+                    button,
+                    "session-selection",
+                    thread_ids,
+                    checked,
+                    rune_theme_codenomad::toggle_sweep::Timing::Live,
+                    click,
+                    move |s: &mut State, threads, selected, tx| {
+                        if s.current_scope(&scope)
+                            && s.screen.launcher().is_some_and(|l| l.show_search)
+                        {
+                            session_actions::toggle_selected_many(
+                                s,
+                                threads.into_iter().flatten().collect(),
+                                selected,
+                                tx,
+                            );
+                        }
+                    },
                 )
             });
             let favorite = session_actions::is_favorite(s, &id);
@@ -4977,6 +4999,22 @@ mod visual_parity_tests {
         click(&mut rt, "session-selection-clear");
         settle(&mut rt);
         assert!(rt.find("session-bulk-delete").is_none());
+
+        let (x, y) = rt.find("session-select-ses_arch_1").unwrap();
+        let (end_x, end_y) = rt.find("session-select-ses_arch_2").unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_move(end_x, end_y);
+        rt.frame(0.02);
+        rt.pointer_up(end_x, end_y);
+        settle(&mut rt);
+        assert!(super::session_actions::is_selected(&rt.state, "ses_arch_1"));
+        assert!(super::session_actions::is_selected(&rt.state, "ses_arch_2"));
+        assert!(!super::session_actions::is_selected(
+            &rt.state,
+            "ses_active_arch"
+        ));
+        click(&mut rt, "session-selection-clear");
 
         // 5. Switch archive filter to All ("Toutes les sessions") -> shows both active & archived,
         //    with ARCHIVÉE badge ONLY on archived rows.

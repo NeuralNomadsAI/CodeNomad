@@ -46,6 +46,7 @@ pub(super) struct Panel {
     environment: super::advanced::environment::Editor,
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
+    notification_sweep: notification_settings::RoutingSweep,
     confirm_config_close: bool,
     confirm_palette_close: bool,
     confirm_memory_close: bool,
@@ -310,8 +311,9 @@ impl Panel {
                 self.deferred_open = None;
             }
         }
-        if matches!(self.section, Section::OpenCode | Section::Remote)
-            && (self.scope.local_unsupported(prefs) || prefs.backend.is_none())
+        if (self.section == Section::OpenCode
+            && (self.scope.local_unsupported(prefs) || prefs.backend.is_none()))
+            || (self.section == Section::Remote && !self.can_open_section(prefs, Section::Remote))
         {
             prefs.hide_opencode();
             self.logging.close();
@@ -355,11 +357,18 @@ impl Panel {
         match section {
             Section::Servers => prefs.multi_backend() && self.scope.servers_usable(prefs),
             Section::Stats => super::stats::supported(prefs),
-            Section::OpenCode | Section::Remote => {
+            Section::OpenCode => {
                 self.local(prefs)
                     || (self.section == section
                         && prefs.backend.is_some()
                         && !self.scope.local_unsupported(prefs))
+            }
+            Section::Remote => {
+                self.local(prefs)
+                    || prefs.backend.as_ref().is_some_and(|backend| {
+                        backend.client.supports("remote-control")
+                            || (self.section == section && !self.scope.local_unsupported(prefs))
+                    })
             }
             Section::ConfigFiles => {
                 self.scope.config_files(prefs)
@@ -434,6 +443,14 @@ pub(super) fn open_sidecars(s: &mut State) {
 
 pub(super) fn open_opencode(s: &mut State) {
     open_section(s, Section::OpenCode);
+}
+
+pub(super) fn open_info(s: &mut State) {
+    open_section(s, Section::Info);
+}
+
+pub(super) fn open_notifications(s: &mut State) {
+    open_section(s, Section::Notifications);
 }
 
 fn open_section(s: &mut State, requested: Section) {
@@ -531,6 +548,7 @@ fn close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     panel.general.close();
     panel.advanced_help = None;
     panel.notification_info = None;
+    panel.notification_sweep = Default::default();
     panel.behavior.close();
     panel.catalog.suspend();
     panel.servers.close();
@@ -788,6 +806,7 @@ pub(super) fn view(
                 &s.settings.shared,
                 notification_settings::web_permission(),
                 panel.notification_info,
+                (!touch).then_some(&panel.notification_sweep),
                 |s: &mut State, dest| {
                     let open = &mut s.settings.web.notification_info;
                     *open = (*open != Some(dest)).then_some(dest);
@@ -885,9 +904,7 @@ pub(super) fn view(
             }
             body
         }
-        Section::Remote
-            if local || (prefs.backend.is_some() && !panel.scope.local_unsupported(prefs)) =>
-        {
+        Section::Remote if panel.can_open_section(prefs, Section::Remote) => {
             let transport_issue = prefs.transport_lost()
                 || !prefs.can_retry()
                 || prefs
@@ -1147,6 +1164,15 @@ pub(super) fn view(
         )
         .children(layers)
     }
+    .on_key_preview(|s: &mut State, event, tx| {
+        event.key == rune::Key::Escape
+            && event.mods == rune::Mods::default()
+            && !tx.key_repeat()
+            && !tx.focus_within("opencode-logs-window")
+            && !s.settings.web.narrow.picker_open()
+            && s.settings.web.section == Section::OpenCode
+            && s.settings.web.opencode.dismiss_logs()
+    })
     .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
         s.settings.web.narrow.measure(width, tx);
     });
@@ -1215,6 +1241,9 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     if panel.pending_section.take().is_some() || panel.general.dismiss_overlay() {
         return true;
     }
+    if panel.section == Section::OpenCode && panel.opencode.dismiss_logs() {
+        return true;
+    }
     if let Some(tx) = tx
         && panel.section == Section::Providers
         && (panel.catalog.dismiss_modal(tx) || panel.catalog.cancel_websearch_key())
@@ -1260,6 +1289,7 @@ fn close_or_dismiss_overlay(s: &mut State) {
 }
 
 fn apply_web_section(panel: &mut Panel, prefs: &mut Preferences, section: Section) {
+    panel.notification_sweep = Default::default();
     panel.section = section;
     panel.transcript_picker = None;
     panel.recording_shortcut = false;

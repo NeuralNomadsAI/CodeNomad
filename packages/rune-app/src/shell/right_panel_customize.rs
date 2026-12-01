@@ -3,7 +3,10 @@
 
 use crate::{State, strings::t, workspace::RightPanelTab};
 use rune::{El, Tx};
-use rune_theme_codenomad::status_panel;
+use rune_theme_codenomad::{
+    status_panel,
+    toggle_sweep::{Sweep, Timing},
+};
 use std::{collections::HashSet, rc::Rc, sync::Mutex};
 
 pub(crate) const STORAGE_KEY: &str = "opencode-session-right-panel-customization-v1";
@@ -239,6 +242,13 @@ pub(crate) struct CustomizationState {
     pub(crate) popover_open: bool,
     pub(crate) status_group_expanded: bool,
     pub(crate) dragging_section: Option<&'static str>,
+    sweep: Sweep<Visibility>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Tab(RightPanelTab),
+    Section(&'static str),
 }
 
 impl Default for CustomizationState {
@@ -247,6 +257,7 @@ impl Default for CustomizationState {
             popover_open: false,
             status_group_expanded: true,
             dragging_section: None,
+            sweep: Sweep::default(),
         }
     }
 }
@@ -303,6 +314,7 @@ pub(crate) fn section_label(id: &str) -> &'static str {
 pub(super) fn popover_view(
     s: &State,
     panel_width: f32,
+    touch: bool,
     available_tabs: &[RightPanelTab],
     available_sections: &[&'static str],
 ) -> Option<El> {
@@ -317,6 +329,46 @@ pub(super) fn popover_view(
     let visible_sections = config.ordered_visible_sections(available_sections);
     let visible_section_count = visible_sections.len();
 
+    let available: Rc<[_]> = Rc::from(available_sections);
+    let scope = s.input_scope.clone();
+    let set_visibility = move |s: &mut State, choices: Vec<Visibility>, on: bool, tx: &mut Tx| {
+        if !s.current_scope(&scope) || !s.status_services.customize.popover_open {
+            return;
+        }
+        let current_tab = crate::workspace::right_panel_tab(s);
+        let hide_current = !on && choices.contains(&Visibility::Tab(current_tab));
+        if mutate(|cfg| {
+            let mut changed = false;
+            for choice in choices {
+                changed |= match choice {
+                    Visibility::Tab(tab) => cfg.set_tab_hidden(tab_id(tab), !on),
+                    Visibility::Section(id) => cfg.set_section_hidden(&available, id, !on),
+                };
+            }
+            changed
+        }) {
+            if hide_current {
+                crate::workspace::set_right_panel_tab(s, RightPanelTab::Status);
+            }
+            tx.instant();
+        }
+    };
+    let decorate = |button, choice, visible: bool, skip| {
+        if touch || skip {
+            button
+        } else {
+            let toggle = set_visibility.clone();
+            state.sweep.control(
+                button,
+                "right-panel-customization",
+                choice,
+                visible,
+                Timing::Live,
+                move |s, tx| toggle(s, vec![choice], !visible, tx),
+                set_visibility.clone(),
+            )
+        }
+    };
     let mut rows = Vec::new();
     for tab in ordered_tabs {
         if tab == RightPanelTab::Status {
@@ -337,8 +389,8 @@ pub(super) fn popover_view(
                     let visible = !config.is_section_hidden(section_id);
                     let disable_hide = visible && visible_section_count <= 1;
                     let label = section_label(section_id);
-                    let avail_copy: Vec<&'static str> = available_sections.to_vec();
-                    let scope_toggle = s.input_scope.clone();
+                    let toggle = set_visibility.clone();
+                    let choice = Visibility::Section(section_id);
                     let scope_move = s.input_scope.clone();
                     let moved = displayed.clone();
                     let on_move: status_panel::Move<State> = Rc::new(move |s, step, _tx| {
@@ -347,29 +399,27 @@ pub(super) fn popover_view(
                         }
                     });
 
-                    rows.push(status_panel::customization_item_row(
+                    let button = status_panel::customization_item_row(
                         format!("customize-section-{section_id}"),
                         label,
                         visible,
                         disable_hide,
                         false,
                         true,
-                        move |s: &mut State, _tx| {
-                            if s.current_scope(&scope_toggle) {
-                                mutate(|cfg| {
-                                    cfg.set_section_hidden(&avail_copy, section_id, visible)
-                                });
-                            }
+                        move |s: &mut State, tx| {
+                            toggle(s, vec![choice], !visible, tx);
                         },
                         Some(on_move),
-                    ));
+                    );
+                    rows.push(decorate(button, choice, visible, disable_hide));
                 }
             }
         } else {
             let id = tab_id(tab);
             let visible = !config.is_tab_hidden(id);
-            let scope = s.input_scope.clone();
-            rows.push(status_panel::customization_item_row(
+            let choice = Visibility::Tab(tab);
+            let toggle = set_visibility.clone();
+            let button = status_panel::customization_item_row(
                 format!("customize-tab-{id}"),
                 tab_label(tab),
                 visible,
@@ -377,14 +427,15 @@ pub(super) fn popover_view(
                 false,
                 false,
                 move |s: &mut State, tx| {
-                    if s.current_scope(&scope) && mutate(|cfg| cfg.set_tab_hidden(id, visible)) {
-                        if visible && crate::workspace::right_panel_tab(s) == tab {
-                            crate::workspace::set_right_panel_tab(s, RightPanelTab::Status);
-                        }
-                        tx.instant();
-                    }
+                    toggle(s, vec![choice], !visible, tx);
                 },
                 None,
+            );
+            rows.push(decorate(
+                button,
+                choice,
+                visible,
+                tab == RightPanelTab::Missions,
             ));
         }
     }
@@ -942,6 +993,42 @@ fn save_persisted(config: &RightPanelCustomization) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune_theme_codenomad::layout::Layout;
+
+    #[test]
+    fn customization_sweeps_across_status_sections_without_hiding_the_last_one() {
+        reset();
+        let mut state = crate::init();
+        state.status_services.customize.popover_open = true;
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, _| {
+                rune::el().full_width().full_height().children(popover_view(
+                    s,
+                    360.0,
+                    false,
+                    &[RightPanelTab::Status],
+                    &[SECTION_TOKENS, SECTION_MCP, SECTION_PLUGINS],
+                ))
+            },
+            (360.0, 500.0),
+            rune::Env::new(false, 1.0),
+        );
+        rt.frame(0.02);
+        let (x, y) = rt.find("customize-section-tokens").unwrap();
+        let (end_x, end_y) = rt.find("customize-section-plugins").unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.02);
+        rt.pointer_move(end_x, end_y);
+        rt.frame(0.02);
+        rt.pointer_up(end_x, end_y);
+        rt.frame(0.02);
+        let config = current();
+        assert!(config.is_section_hidden(SECTION_TOKENS));
+        assert!(config.is_section_hidden(SECTION_MCP));
+        assert!(!config.is_section_hidden(SECTION_PLUGINS));
+        reset();
+    }
 
     #[test]
     fn parses_legacy_yolo_mode_and_hides_mcp() {

@@ -725,6 +725,11 @@ fn filtering_mark_read_delete_clear_escape_and_settings_action_work_end_to_end()
     // Clicking Settings closes popover cleanly.
     click_key(&mut rt, "notification-open-settings");
     assert!(!rt.state.notifications.in_app.opened);
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    assert_eq!(
+        crate::settings::preferences_requested(&rt.state),
+        Some("notifications")
+    );
 }
 
 #[test]

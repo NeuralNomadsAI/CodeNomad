@@ -379,16 +379,17 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         if session_open {
-            if matches("compact") {
+            use super::command_palette::actions;
+            if matches("compact") && actions::can_compact(s) {
                 return Some(Action::CompactSession);
             }
-            if matches("remove-session-tools-and-reasoning") {
+            if matches("remove-session-tools-and-reasoning") && actions::can_prune(s) {
                 return Some(Action::RemoveSessionTechnicalParts);
             }
-            if matches("undo") {
+            if matches("undo") && actions::can_undo(s) {
                 return Some(Action::UndoLastMessage);
             }
-            if matches("redo") {
+            if matches("redo") && actions::can_redo(s) {
                 return Some(Action::RedoLastMessage);
             }
         }
@@ -515,9 +516,7 @@ pub(crate) fn open_selector(s: &mut State, id: &str, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn open_about(s: &mut State) {
-    // Shortcut: `settings/` is outside this branch's scope; upgrade to `settings::open_info(s)`
-    // once a direct About/Info tab entrypoint is exposed.
-    settings::open_preferences(s);
+    settings::open_info(s);
 }
 
 pub(crate) fn open_help_home(s: &mut State, tx: &mut Tx) {

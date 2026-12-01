@@ -9,8 +9,12 @@ use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
     settings as chrome,
+    toggle_sweep::{Sweep, Timing},
 };
 use std::{cell::RefCell, rc::Rc};
+
+type Route = (Category, Destination);
+pub(super) type RoutingSweep = Sweep<Route>;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
@@ -32,6 +36,7 @@ pub(super) fn view<S: 'static>(
     shared: &Rc<RefCell<Preferences>>,
     permission: Permission,
     info_open: Option<Destination>,
+    sweep: Option<&RoutingSweep>,
     toggle_info: fn(&mut S, Destination),
     request: fn(&mut S),
 ) -> El {
@@ -53,6 +58,25 @@ pub(super) fn view<S: 'static>(
         Permission::Ask | Permission::Denied | Permission::Granted
     );
     let heading = chrome::card_title;
+    let owner = shared.clone();
+    let set_routes = move |s: &mut S, routes: Vec<Route>, enabled| {
+        let mut prefs = owner.borrow_mut();
+        if !prefs.notification_ready() {
+            return;
+        }
+        let mut ask = false;
+        for (category, destination) in routes {
+            if prefs.notification_route(category, destination) != enabled {
+                prefs.set_notification_route(category, destination, enabled);
+                ask |=
+                    enabled && destination == Destination::System && permission == Permission::Ask;
+            }
+        }
+        drop(prefs);
+        if ask {
+            request(s);
+        }
+    };
     let mut table = col()
         .role("table")
         .label(t("settings.notifications.routing.caption"))
@@ -81,26 +105,40 @@ pub(super) fn view<S: 'static>(
         table = table.child(chrome::checkbox_table_row(
             category_label,
             Destination::ALL.map(|destination| {
-                let shared = shared.clone();
                 let system = destination == Destination::System;
-                chrome::checkbox_cell(
+                let route = (category, destination);
+                let checked = prefs.notification_route(category, destination);
+                let displayed = sweep
+                    .and_then(|sweep| sweep.preview(&route))
+                    .unwrap_or(checked);
+                let disabled = !prefs.notification_ready() || system && !supported;
+                let owner = shared.clone();
+                let set_route = set_routes.clone();
+                let toggle = move |s: &mut S| {
+                    let checked = owner.borrow().notification_route(category, destination);
+                    set_route(s, vec![route], !checked);
+                };
+                let button = chrome::checkbox_cell(
                     format!("{category_label} · {}", label(destination)),
-                    prefs.notification_route(category, destination),
-                    !prefs.notification_ready() || system && !supported,
-                    move |s: &mut S| {
-                        let mut prefs = shared.borrow_mut();
-                        if !prefs.notification_ready() {
-                            return;
-                        }
-                        let enabled = !prefs.notification_route(category, destination);
-                        prefs.set_notification_route(category, destination, enabled);
-                        drop(prefs);
-                        if enabled && system && permission == Permission::Ask {
-                            request(s);
-                        }
-                    },
+                    displayed,
+                    disabled,
+                    toggle.clone(),
                 )
-                .key(format!("{}-{}", category.key(), destination.key()))
+                .key(format!("{}-{}", category.key(), destination.key()));
+                if let Some(sweep) = sweep.filter(|_| !disabled) {
+                    let set_routes = set_routes.clone();
+                    sweep.control(
+                        button,
+                        "notification-routing",
+                        route,
+                        checked,
+                        Timing::OnRelease,
+                        move |s, _| toggle(s),
+                        move |s, routes, on, _| set_routes(s, routes, on),
+                    )
+                } else {
+                    button
+                }
             }),
         ));
     }
@@ -197,6 +235,7 @@ fn a_system_check_requests_permission_in_its_click_but_a_history_check_does_not(
                     &s.prefs,
                     s.permission,
                     None,
+                    None,
                     |_: &mut State, _| {},
                     |s: &mut State| s.prompts += 1,
                 )
@@ -245,6 +284,73 @@ fn a_system_check_requests_permission_in_its_click_but_a_history_check_does_not(
 
 #[cfg(test)]
 #[test]
+fn routing_sweep_stages_changes_and_requests_system_permission_once_on_release() {
+    struct State {
+        prefs: Rc<RefCell<Preferences>>,
+        sweep: RoutingSweep,
+        prompts: usize,
+    }
+    let shared = Rc::new(RefCell::new(Preferences::default()));
+    {
+        let mut prefs = shared.borrow_mut();
+        prefs.fixture();
+        prefs.backend =
+            Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    }
+    let mut rt = rune::Runtime::new(
+        State {
+            prefs: shared,
+            sweep: RoutingSweep::default(),
+            prompts: 0,
+        },
+        |s, _| {
+            view(
+                &s.prefs,
+                Permission::Ask,
+                None,
+                Some(&s.sweep),
+                |_: &mut State, _| {},
+                |s: &mut State| s.prompts += 1,
+            )
+        },
+        (720.0, 700.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let (x, y) = rt.find("files-system").unwrap();
+    let (end_x, end_y) = rt.find("sessions-system").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    rt.pointer_move(end_x, end_y);
+    rt.frame(0.02);
+    for category in [Category::Files, Category::Projects, Category::Sessions] {
+        assert_eq!(
+            rt.state.sweep.preview(&(category, Destination::System)),
+            Some(true)
+        );
+        assert!(
+            !rt.state
+                .prefs
+                .borrow()
+                .notification_route(category, Destination::System)
+        );
+    }
+    assert_eq!(rt.state.prompts, 0);
+    rt.pointer_up(end_x, end_y);
+    rt.frame(0.02);
+    for category in [Category::Files, Category::Projects, Category::Sessions] {
+        assert!(
+            rt.state
+                .prefs
+                .borrow()
+                .notification_route(category, Destination::System)
+        );
+    }
+    assert_eq!(rt.state.prompts, 1);
+}
+
+#[cfg(test)]
+#[test]
 fn notification_settings_renders_status_and_denied_alert_in_both_themes() {
     struct Harness {
         dark: bool,
@@ -274,6 +380,7 @@ fn notification_settings_renders_status_and_denied_alert_in_both_themes() {
                             view(
                                 &s.prefs,
                                 s.permission,
+                                None,
                                 None,
                                 |_: &mut Harness, _| {},
                                 |_: &mut Harness| {},

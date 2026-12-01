@@ -154,7 +154,7 @@ fn loads_inventory_opens_output_dialog_copies_output_and_terminates_shell() {
         assert_eq!(s.status_services.background_shells.items[0].id, "sh_live");
 
         s.status_services.background_shells.open_output("sh_live");
-        assert!(s.status_services.confirm_open());
+        assert!(!s.status_services.confirm_open());
         s.status_services
             .background_shells
             .poll(0.2, false, None, &s.reads, &s.wake, &mut tx);

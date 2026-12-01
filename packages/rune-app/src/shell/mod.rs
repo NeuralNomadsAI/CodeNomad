@@ -65,9 +65,7 @@ pub(crate) fn remote_control_entry(s: &State, touch: bool, skip_tab: bool) -> Op
                 false,
                 |s: &mut State, tx| {
                     Panels::dismiss_outside(s, tx);
-                    // Scope boundary: settings/** is untouched in this slice; upgrade to
-                    // `crate::settings::open_remote(s)` once that entrypoint lands.
-                    crate::settings::open_preferences(s);
+                    crate::settings::open_remote(s);
                 },
             )
             .tab_index(if skip_tab { -1 } else { 0 })
@@ -430,6 +428,17 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if crate::settings::transcript_filters::handle_escape(s, event, tx) {
+        return true;
+    }
+    if !tx.key_repeat()
+        && event.mods == Mods::default()
+        && event.key == Key::Escape
+        && s.status_services
+            .background_shells
+            .output_dialog
+            .take()
+            .is_some()
+    {
         return true;
     }
     if panel_keys(s, event, tx) {

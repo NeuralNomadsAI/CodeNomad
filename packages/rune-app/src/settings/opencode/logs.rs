@@ -8,7 +8,7 @@ use rune::{El, col, text};
 use rune_theme_codenomad::{
     Space, TextRole,
     layout::{self, Layout},
-    settings as chrome,
+    output_window, settings as chrome,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -19,6 +19,7 @@ pub(super) struct State {
     authority: Option<String>,
     last_binary: Option<String>,
     open: bool,
+    position: output_window::Position,
     info_open: bool,
     loading: bool,
     error: bool,
@@ -27,8 +28,17 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn dismiss(&mut self) -> bool {
+        if !self.open {
+            return false;
+        }
+        self.close();
+        true
+    }
+
     pub(super) fn close(&mut self) {
         self.open = false;
+        self.position = output_window::Position::default();
         self.loading = false;
         self.error = false;
         self.snapshot = None;
@@ -132,7 +142,9 @@ impl State {
                 access(s).logs.toggle(&prefs, toggle_wake.clone());
             },
         )
-        .key("opencode-logs-open");
+        .key("opencode-logs-open")
+        .expanded(self.open)
+        .controls("opencode-logs-window");
         let info = chrome::info_tip(
             t("settings.opencode.logs.info"),
             t("settings.opencode.logs.info"),
@@ -147,28 +159,17 @@ impl State {
         if self.open {
             let refresh_shared = shared.clone();
             let refresh_wake = wake;
-            let actions = layout::action_row()
-                .child(
-                    layout::button(
-                        t("instanceShell.rightPanel.actions.refresh"),
-                        self.loading || !prefs.can_retry(),
-                        move |s: &mut S| {
-                            let prefs = refresh_shared.borrow();
-                            access(s).logs.refresh(&prefs, refresh_wake.clone());
-                        },
-                    )
-                    .key("opencode-logs-refresh"),
+            let actions = output_window::actions().child(
+                layout::button(
+                    t("instanceShell.rightPanel.actions.refresh"),
+                    self.loading || !prefs.can_retry(),
+                    move |s: &mut S| {
+                        let prefs = refresh_shared.borrow();
+                        access(s).logs.refresh(&prefs, refresh_wake.clone());
+                    },
                 )
-                .child(
-                    layout::button(
-                        t("backgroundProcessOutputDialog.actions.close"),
-                        false,
-                        move |s: &mut S| {
-                            access(s).logs.close();
-                        },
-                    )
-                    .key("opencode-logs-close"),
-                );
+                .key("opencode-logs-refresh"),
+            );
             let mut body = col().full_width().separate(Space::Sm);
             if self.loading {
                 body = body.child(
@@ -201,11 +202,13 @@ impl State {
                 }
                 body = body.child(chrome::log_block(content).key("opencode-logs-content"));
             }
-            layers.push(chrome::output_window(
+            layers.push(output_window::view(
                 "opencode-logs-window",
                 t("settings.opencode.logs.title"),
                 self.snapshot.as_ref().map(|s| s.path.as_str()),
-                "opencode-logs-open",
+                t("backgroundProcessOutputDialog.actions.close"),
+                Some("opencode-logs-open"),
+                &self.position,
                 actions,
                 body,
                 move |s: &mut S| access(s).logs.close(),

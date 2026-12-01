@@ -686,6 +686,14 @@ fn topbar_shows_three_icon_actions_on_desktop_and_touch_and_gates_remote_by_capa
             assert!(rt.find("open-preferences").is_some());
             assert!(rt.find("notification-history-toggle").is_some());
             assert_eq!(rt.find("open-remote-control").is_some(), expected_visible);
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            if expected_visible {
+                click(&mut rt, "open-remote-control");
+                assert_eq!(
+                    crate::settings::preferences_requested(&rt.state),
+                    Some("remote")
+                );
+            }
         }
     }
 }
