@@ -60,9 +60,9 @@ await generated('assets/catalogues.json',{locales,directions:Object.fromEntries(
 await generated('src/generated_catalogues.rs',`// Generated from the shared UI catalogues by scripts/rune/generate-catalogues.mjs.\n`+
   `#[rustfmt::skip]\npub const SUPPORTED_LOCALES: &[&str] = &[\n    ${locales.map(v=>JSON.stringify(v)).join(', ')},\n];\n`+
   `#[rustfmt::skip]\npub const LANGUAGE_NAMES: &[(&str, &str)] = &[\n${languageNames.map(([id,label])=>`    (${JSON.stringify(id)}, ${JSON.stringify(label)}),`).join('\n')}\n];\n`+
-  `#[rustfmt::skip]\npub(super) const SOURCES: &[(&str, &str, bool)] = &[\n`+
+  `#[rustfmt::skip]\npub(super) const SOURCES: &[(&str, &[u8], bool)] = &[\n`+
   locales.map(locale=>{
-    const fields=[JSON.stringify(locale), `include_str!("../assets/catalogues/${locale}.json")`, String(catalogues[locale].direction==='rtl')]
+    const fields=[JSON.stringify(locale), `include_bytes!(concat!(env!("OUT_DIR"), "/${locale}.deflate"))`, String(catalogues[locale].direction==='rtl')]
     const inline=`    (${fields.join(', ')}),`
     return inline.length<=100?inline:`    (\n${fields.map(value=>`        ${value},`).join('\n')}\n    ),`
   }).join('\n')+`\n];\n`)

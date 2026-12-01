@@ -17,15 +17,15 @@ pub const LANGUAGE_NAMES: &[(&str, &str)] = &[
     ("tr", "Türkçe"),
 ];
 #[rustfmt::skip]
-pub(super) const SOURCES: &[(&str, &str, bool)] = &[
-    ("en", include_str!("../assets/catalogues/en.json"), false),
-    ("es", include_str!("../assets/catalogues/es.json"), false),
-    ("fr", include_str!("../assets/catalogues/fr.json"), false),
-    ("ru", include_str!("../assets/catalogues/ru.json"), false),
-    ("ja", include_str!("../assets/catalogues/ja.json"), false),
-    ("zh-Hans", include_str!("../assets/catalogues/zh-Hans.json"), false),
-    ("he", include_str!("../assets/catalogues/he.json"), true),
-    ("de", include_str!("../assets/catalogues/de.json"), false),
-    ("ne", include_str!("../assets/catalogues/ne.json"), false),
-    ("tr", include_str!("../assets/catalogues/tr.json"), false),
+pub(super) const SOURCES: &[(&str, &[u8], bool)] = &[
+    ("en", include_bytes!(concat!(env!("OUT_DIR"), "/en.deflate")), false),
+    ("es", include_bytes!(concat!(env!("OUT_DIR"), "/es.deflate")), false),
+    ("fr", include_bytes!(concat!(env!("OUT_DIR"), "/fr.deflate")), false),
+    ("ru", include_bytes!(concat!(env!("OUT_DIR"), "/ru.deflate")), false),
+    ("ja", include_bytes!(concat!(env!("OUT_DIR"), "/ja.deflate")), false),
+    ("zh-Hans", include_bytes!(concat!(env!("OUT_DIR"), "/zh-Hans.deflate")), false),
+    ("he", include_bytes!(concat!(env!("OUT_DIR"), "/he.deflate")), true),
+    ("de", include_bytes!(concat!(env!("OUT_DIR"), "/de.deflate")), false),
+    ("ne", include_bytes!(concat!(env!("OUT_DIR"), "/ne.deflate")), false),
+    ("tr", include_bytes!(concat!(env!("OUT_DIR"), "/tr.deflate")), false),
 ];
