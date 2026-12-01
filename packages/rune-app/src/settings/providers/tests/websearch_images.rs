@@ -22,19 +22,12 @@ fn harness_view(s: &Harness, cx: &mut rune::Cx<Harness>) -> El {
     crate::strings::with_locale("en", || {
         rune_theme_codenomad::layout::render(cx, |_| {
             let mut layers = Vec::new();
-            let content = render_groups(
+            let content = content(
                 &s.catalog,
                 s.available,
                 &mut layers,
                 |s: &mut Harness| &mut s.catalog,
-                #[cfg(not(target_arch = "wasm32"))]
-                Some(&s.catalog.websearch_key),
-                #[cfg(not(target_arch = "wasm32"))]
-                Some(|s: &mut Harness| &mut s.catalog.websearch_key),
-                #[cfg(target_arch = "wasm32")]
-                None,
-                #[cfg(target_arch = "wasm32")]
-                None,
+                Some(|_| true),
             );
             let mut root = col().full_width().child(content);
             for layer in layers {
@@ -491,9 +484,19 @@ fn websearch_connections_key_connect_disconnect_and_defaults_flow() {
         click(&mut rt, "websearch-provider-opt-tavily");
         click(&mut rt, "websearch-connect-open");
         click(&mut rt, "websearch-api-key");
+        rt.paste("discarded-key");
+        rt.frame(0.02);
+        rt.paste(&"x".repeat(65_536));
+        rt.frame(0.02);
+        assert_eq!(rt.state.catalog.websearch_key.text, "discarded-key");
+        click(&mut rt, "websearch-connect-close");
+        assert!(rt.state.catalog.websearch_key.text.is_empty());
+        click(&mut rt, "websearch-connect-open");
+        click(&mut rt, "websearch-api-key");
         rt.paste("tvly-secret-123");
         rt.frame(0.02);
         click(&mut rt, "websearch-connect-submit");
+        assert!(rt.state.catalog.websearch_key.text.is_empty());
         pump(&mut rt, "websearch-connect-done", |h| {
             let ws = h.catalog.websearch.borrow();
             ws.is_idle() && h.catalog.websearch_key.text.is_empty()

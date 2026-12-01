@@ -142,14 +142,15 @@ impl Panel {
             tx,
         );
         let providers_changed = if self.shown && paired && self.section == Section::Providers {
-            self.catalog.poll(
+            let changed = self.catalog.poll(
                 target,
                 now,
                 Some(wake),
                 tx,
                 document_visible(),
                 |s: &mut State| &mut s.settings.web.catalog,
-            )
+            );
+            changed | (!self.websearch_key_allowed(prefs) && self.catalog.cancel_websearch_key())
         } else {
             self.catalog.cancel_on_hide()
         };
@@ -341,6 +342,15 @@ impl Panel {
         self.scope.local(prefs)
     }
 
+    fn websearch_key_allowed(&self, prefs: &Preferences) -> bool {
+        self.shown
+            && self.section == Section::Providers
+            && self.scope.secret_entry_allowed(prefs)
+            && prefs.provider_target.as_ref().is_some_and(|target| {
+                target.online() && self.catalog.websearch_target_current(target)
+            })
+    }
+
     fn can_open_section(&self, prefs: &Preferences, section: Section) -> bool {
         match section {
             Section::Servers => prefs.multi_backend() && self.scope.servers_usable(prefs),
@@ -401,6 +411,13 @@ fn open_panel(s: &mut State) {
         .show(s.settings.web.section == Section::General);
     s.settings.web.shown = true;
     (s.wake)();
+}
+
+fn may_enter_websearch_key(s: &State) -> bool {
+    !crate::platform::pairing::required(s)
+        && s.settings
+            .web
+            .websearch_key_allowed(&s.settings.shared.borrow())
 }
 
 pub(super) fn open_providers(s: &mut State) {
@@ -673,9 +690,13 @@ pub(super) fn view(
         Section::Providers => {
             let available =
                 prefs.can_retry() && prefs.provider_target.as_ref().is_some_and(Target::online);
-            providers::content(&panel.catalog, available, &mut layers, |s: &mut State| {
-                &mut s.settings.web.catalog
-            })
+            providers::content(
+                &panel.catalog,
+                available,
+                &mut layers,
+                |s: &mut State| &mut s.settings.web.catalog,
+                may_enter_websearch_key(s).then_some(may_enter_websearch_key),
+            )
         }
         Section::Servers => panel.servers.view(
             &s.settings.shared,
@@ -1191,7 +1212,7 @@ fn dismiss_inline_overlay(s: &mut State, mut tx: Option<&mut rune::Tx>) -> bool 
     }
     if let Some(tx) = tx
         && panel.section == Section::Providers
-        && panel.catalog.dismiss_modal(tx)
+        && (panel.catalog.dismiss_modal(tx) || panel.catalog.cancel_websearch_key())
     {
         return true;
     }

@@ -451,7 +451,6 @@ pub(super) struct Catalog {
     visibility: visibility::Visibility,
     websearch: Rc<RefCell<websearch::WebSearch>>,
     images: Rc<RefCell<images::Images>>,
-    #[cfg(not(target_arch = "wasm32"))]
     websearch_key: TextEdit,
 }
 
@@ -462,7 +461,6 @@ impl Default for Catalog {
             visibility: visibility::Visibility::default(),
             websearch: Rc::new(RefCell::new(websearch::WebSearch::default())),
             images: Rc::new(RefCell::new(images::Images::default())),
-            #[cfg(not(target_arch = "wasm32"))]
             websearch_key: TextEdit::new(""),
         }
     }
@@ -481,7 +479,6 @@ impl Catalog {
         let mut changed = self.manager.poll(target, now, wake, tx, visible, access);
         changed |= self.visibility.poll(target, wake);
         changed |= self.websearch.borrow_mut().poll(target, wake);
-        #[cfg(not(target_arch = "wasm32"))]
         if self.websearch.borrow_mut().take_wipe_key() {
             self.websearch_key = TextEdit::new("");
         }
@@ -498,11 +495,7 @@ impl Catalog {
         self.visibility.suspend();
         let _ = self.websearch.borrow_mut().suspend();
         let _ = self.images.borrow_mut().suspend();
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = self.websearch.borrow_mut().take_wipe_key();
-            self.websearch_key = TextEdit::new("");
-        }
+        self.cancel_websearch_key();
     }
 
     pub fn cancel_on_hide(&mut self) -> bool {
@@ -513,15 +506,22 @@ impl Catalog {
         }
         changed |= self.websearch.borrow_mut().suspend();
         changed |= self.images.borrow_mut().suspend();
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = self.websearch.borrow_mut().take_wipe_key();
-            if !self.websearch_key.text.is_empty() {
-                self.websearch_key = TextEdit::new("");
-                changed = true;
-            }
-        }
+        changed |= self.cancel_websearch_key();
         changed
+    }
+
+    pub fn cancel_websearch_key(&mut self) -> bool {
+        let changed = self.websearch.borrow_mut().cancel_key_entry();
+        let had_key = !self.websearch_key.text.is_empty();
+        if changed || had_key {
+            self.websearch_key = TextEdit::new("");
+        }
+        changed || had_key
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn websearch_target_current(&self, target: &Target) -> bool {
+        self.websearch.borrow().matches_scope(target)
     }
 
     pub fn dismiss_modal(&mut self, tx: &mut rune::Tx) -> bool {
@@ -548,13 +548,12 @@ impl Catalog {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn view(s: &Window, available: bool, layers: &mut Vec<El>) -> El {
-    render_groups(
+    content(
         &s.providers,
         available,
         layers,
         |s: &mut Window| &mut s.providers,
-        Some(&s.providers.websearch_key),
-        Some(|s: &mut Window| &mut s.providers.websearch_key),
+        Some(|_| true),
     )
 }
 
@@ -563,17 +562,7 @@ pub(super) fn content<S: 'static>(
     available: bool,
     layers: &mut Vec<El>,
     access: fn(&mut S) -> &mut Catalog,
-) -> El {
-    render_groups(catalog, available, layers, access, None, None)
-}
-
-fn render_groups<S: 'static>(
-    catalog: &Catalog,
-    available: bool,
-    layers: &mut Vec<El>,
-    access: fn(&mut S) -> &mut Catalog,
-    external_key: Option<&TextEdit>,
-    edit_key: Option<fn(&mut S) -> &mut TextEdit>,
+    permit_key: Option<fn(&S) -> bool>,
 ) -> El {
     col()
         .full_width()
@@ -582,8 +571,11 @@ fn render_groups<S: 'static>(
         .child(websearch::view::<S>(
             &catalog.websearch,
             available,
-            external_key,
-            edit_key,
+            permit_key.map(|permit| websearch::KeyField {
+                value: &catalog.websearch_key,
+                access,
+                permit,
+            }),
         ))
         .child(images::view::<S>(&catalog.images, available))
 }

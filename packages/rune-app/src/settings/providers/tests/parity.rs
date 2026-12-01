@@ -25,19 +25,12 @@ fn render_harness(h: &ViewHarness, cx: &mut rune::Cx<ViewHarness>) -> El {
         layout::with_source_palette(|| {
             layout::render(cx, |_| {
                 let mut layers = Vec::new();
-                let body = render_groups(
+                let body = content(
                     &h.catalog,
                     h.available,
                     &mut layers,
                     |h: &mut ViewHarness| &mut h.catalog,
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Some(&h.catalog.websearch_key),
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Some(|h: &mut ViewHarness| &mut h.catalog.websearch_key),
-                    #[cfg(target_arch = "wasm32")]
-                    None,
-                    #[cfg(target_arch = "wasm32")]
-                    None,
+                    Some(|_| true),
                 );
                 col()
                     .full_width()

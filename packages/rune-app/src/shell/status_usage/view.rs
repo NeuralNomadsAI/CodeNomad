@@ -35,7 +35,7 @@ pub(super) fn ordered_windows<'a>(
     list
 }
 
-pub(super) fn usage(usage: &Usage, s: &State) -> El {
+pub(crate) fn usage(usage: &Usage, s: &State) -> El {
     let balance = settings::show_provider_usage_credit_balance(s);
     let windows = ordered_windows(usage, balance);
     if let Some((message, link)) = unavailable(usage) {

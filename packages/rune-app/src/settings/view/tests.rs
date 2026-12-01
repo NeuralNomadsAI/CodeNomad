@@ -6,7 +6,7 @@ use rune::{Env, Runtime};
 use serde_json::Value;
 
 #[test]
-fn unsupported_advanced_switch_is_disabled_with_keyboard_help() {
+fn long_reply_switch_is_enabled_with_keyboard_help() {
     fn find_switch(tree: &Value) -> Option<&Value> {
         if tree["role"] == "check-box" && tree["name"] == "Hold long assistant replies" {
             return Some(tree);
@@ -27,12 +27,9 @@ fn unsupported_advanced_switch_is_disabled_with_keyboard_help() {
     rt.frame(0.0);
     let tree = rt.accessibility_json();
     let switch = find_switch(&tree).unwrap();
-    assert!(
-        switch["states"]
-            .as_array()
-            .unwrap()
-            .contains(&Value::from("disabled"))
-    );
+    let states = switch["states"].as_array().unwrap();
+    assert!(!states.contains(&Value::from("disabled")));
+    assert!(states.contains(&Value::from("checked")));
     rt.update(|_, tx| tx.focus("advanced-help-holdLongAssistantReplies", true));
     rt.frame(0.02);
     rt.key(rune::KeyEvent {
@@ -41,6 +38,63 @@ fn unsupported_advanced_switch_is_disabled_with_keyboard_help() {
     });
     rt.frame(0.02);
     assert!(rt.state.advanced_help == Some(crate::settings::advanced::Toggle::LongReplies));
+}
+
+#[test]
+fn advanced_credit_balance_switch_updates_usage_before_the_save_receipt() {
+    let state = Window {
+        section: Section::Advanced,
+        ..Window::default()
+    };
+    let mut root = crate::init();
+    root.settings.shared = state.shared.clone();
+    let mut prefs = state.shared.borrow_mut();
+    prefs.fixture();
+    prefs.fixture_locale("en");
+    prefs.backend = Some(crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap());
+    drop(prefs);
+    let data = serde_json::from_value(serde_json::json!({
+        "requestedProviderId": "fixture",
+        "providerID": "fixture",
+        "providerName": "Fixture",
+        "supported": true,
+        "configured": true,
+        "ok": true,
+        "windows": {
+            "credits_balance:Team": { "usedPercent": null, "resetAt": null },
+            "credits": { "usedPercent": 12.0, "resetAt": null }
+        }
+    }))
+    .unwrap();
+    let mut usage = Runtime::new(
+        (root, data),
+        |(s, data), cx| {
+            rune_theme_codenomad::layout::render(cx, |_| {
+                crate::shell::status_usage::fixture_view(data, s)
+            })
+        },
+        (480.0, 360.0),
+        Env::new(false, 1.0),
+    );
+    usage.frame(0.02);
+    assert!(usage.find("credits_balance:Team").is_none());
+    assert!(usage.find("credits").is_some());
+    let mut rt = Runtime::new(state, view, chrome::WINDOW_SIZE, Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("advanced-switch-showProviderUsageCreditBalance", true));
+    rt.frame(0.02);
+    rt.key(rune::Key::Enter.into());
+    rt.frame(0.02);
+    assert!(
+        rt.state
+            .shared
+            .borrow()
+            .advanced_pending(crate::settings::advanced::Toggle::ProviderBalance)
+    );
+    usage.update(|_, _| {});
+    usage.frame(0.02);
+    assert!(usage.find("credits_balance:Team").is_some());
+    assert!(usage.find("credits").is_some());
 }
 
 #[cfg(target_os = "windows")]

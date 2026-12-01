@@ -138,11 +138,16 @@ impl Preferences {
     }
 
     pub(in crate::settings) fn advanced_toggle(&self, toggle: Toggle) -> Option<bool> {
-        Some(
-            self.saved(Owner::Config)?["settings"][toggle.key()]
-                .as_bool()
-                .unwrap_or_else(|| toggle.default_value()),
-        )
+        let confirmed = self.saved(Owner::Config)?["settings"][toggle.key()].as_bool();
+        let choice = Choice::Advanced(toggle);
+        if toggle == Toggle::ProviderBalance
+            && self.config.choice_pending(choice)
+            && !self.config.choice_failed(choice)
+            && let Some(value) = self.config.requested(choice)
+        {
+            return Some(value == "true");
+        }
+        Some(confirmed.unwrap_or_else(|| toggle.default_value()))
     }
 
     pub(in crate::settings) fn advanced_pending(&self, toggle: Toggle) -> bool {

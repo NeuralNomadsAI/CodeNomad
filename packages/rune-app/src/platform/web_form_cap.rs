@@ -72,12 +72,14 @@ mod web {
     struct CapState {
         installed: bool,
         active_doc_utf16: Option<usize>,
+        password_limit: Option<usize>,
         prev_dom: Vec<u16>,
     }
 
     static STATE: Mutex<CapState> = Mutex::new(CapState {
         installed: false,
         active_doc_utf16: None,
+        password_limit: None,
         prev_dom: Vec::new(),
     });
 
@@ -88,6 +90,12 @@ mod web {
             if doc_utf16.is_none() && prev.is_some() {
                 guard.prev_dom.clear();
             }
+        }
+    }
+
+    pub(crate) fn sync_password(limit: Option<usize>) {
+        if let Ok(mut guard) = STATE.lock() {
+            guard.password_limit = limit;
         }
     }
 
@@ -133,6 +141,24 @@ mod web {
             let Ok(mut guard) = STATE.lock() else {
                 return;
             };
+            if let Some(limit) = guard.password_limit
+                && let Some(input) = event
+                    .target()
+                    .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
+                && input.type_() == "password"
+            {
+                // Rune's secure replacement bypasses its normal input-paste handler.
+                // Bound the JS string before the bridge copies it into WASM.
+                if js_sys::Reflect::get(input.as_ref(), &"value".into())
+                    .ok()
+                    .and_then(|value| value.dyn_into::<js_sys::JsString>().ok())
+                    .is_some_and(|value| value.length() as usize > limit)
+                {
+                    input.set_value("");
+                    event.stop_immediate_propagation();
+                }
+                return;
+            }
             let Some(doc_utf16) = guard.active_doc_utf16 else {
                 return;
             };
@@ -182,13 +208,16 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use web::{install, sync};
+pub(crate) use web::{install, sync, sync_password};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn install() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sync(_doc_utf16: Option<usize>) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sync_password(_limit: Option<usize>) {}
 
 #[cfg(test)]
 mod tests {

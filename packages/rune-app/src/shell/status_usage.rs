@@ -8,6 +8,8 @@ use rune_theme_codenomad::git_panel;
 
 pub(crate) mod date;
 mod view;
+#[cfg(test)]
+pub(crate) use view::usage as fixture_view;
 
 const USAGE_INFO_KEY: &str = "provider-usage";
 

@@ -816,8 +816,17 @@ pub(crate) fn show_provider_usage_credit_balance(s: &State) -> bool {
     s.settings
         .shared
         .borrow()
-        .saved(codenomad_client::settings::Owner::Config)
-        .is_some_and(|config| config["settings"]["showProviderUsageCreditBalance"] == true)
+        .advanced_toggle(advanced::Toggle::ProviderBalance)
+        == Some(true)
+}
+
+pub(crate) fn hold_long_assistant_replies(s: &State) -> bool {
+    let toggle = advanced::Toggle::LongReplies;
+    s.settings
+        .shared
+        .borrow()
+        .advanced_toggle(toggle)
+        .unwrap_or_else(|| toggle.default_value())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -535,23 +535,43 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
     let mut pending_content: Vec<El> = Vec::new();
     let mut content_segments: usize = 0;
     let mut agent_meta_attached = false;
-    let flush_content = |items: &mut Vec<El>, pending: &mut Vec<El>, segments: &mut usize| {
+    let streaming_part = (!m.completed)
+        .then(|| {
+            m.parts
+                .iter()
+                .enumerate()
+                .rfind(|(i, part)| {
+                    (*i < head || *i >= tail) && super::reading::streaming_text(part)
+                })
+                .map(|(i, _)| i)
+        })
+        .flatten();
+    let mut streaming_segment = false;
+    let mut flush_content = |items: &mut Vec<El>, pending: &mut Vec<El>, streaming: &mut bool| {
         if pending.is_empty() {
             return;
         }
-        let first = *segments == 0;
+        let first = content_segments == 0;
         let scope_id = if first {
             m.id.clone()
         } else {
-            format!("{}-seg-{}", m.id, *segments)
+            format!("{}-seg-{content_segments}", m.id)
         };
-        *segments += 1;
         let header = Some(make_header(first, &scope_id));
-        items.push(transcript::assistant_content_card(header).children(std::mem::take(pending)));
+        let card = transcript::assistant_content_card(header).children(std::mem::take(pending));
+        items.push(super::reading::observe_long_reply(
+            s,
+            card,
+            &m.id,
+            content_segments,
+            std::mem::take(streaming),
+        ));
+        content_segments += 1;
     };
 
     if m.parts.is_empty() && !m.body.trim().is_empty() {
         agent_meta_attached = true;
+        streaming_segment = !m.completed;
         let key = format!("body-{}", m.id);
         pending_content.push(super::reading::passage(
             s,
@@ -575,7 +595,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
 
     for (index, part) in m.parts.iter().enumerate() {
         if index == head && head < tail {
-            flush_content(&mut items, &mut pending_content, &mut content_segments);
+            flush_content(&mut items, &mut pending_content, &mut streaming_segment);
             items.push(make_gap_row());
         }
         let visible = index < head || index >= tail;
@@ -588,6 +608,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
                 let key = format!("fragment-{}:{ordinal}", m.id);
                 ordinal += 1;
                 if visible && !body.text.trim().is_empty() {
+                    streaming_segment |= streaming_part == Some(index);
                     agent_meta_attached = true;
                     let el = super::reading::passage(
                         s,
@@ -625,7 +646,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
                 if visible
                     && (tools::visible(s, &m.id, tool) || groups.awaiting(&m.id, &tool.id)) =>
             {
-                flush_content(&mut items, &mut pending_content, &mut content_segments);
+                flush_content(&mut items, &mut pending_content, &mut streaming_segment);
                 let body = match groups.get(i, index) {
                     Some(chunk) => {
                         group_end = chunk.end;
@@ -654,7 +675,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
                 }
             }
             Part::Reasoning(fragment) if visible && fragment.visible() => {
-                flush_content(&mut items, &mut pending_content, &mut content_segments);
+                flush_content(&mut items, &mut pending_content, &mut streaming_segment);
                 if let Some(chunk) = groups.get(i, index) {
                     group_end = chunk.end;
                     let show_meta = !agent_meta_attached && chunk.first;
@@ -684,7 +705,7 @@ fn message_with_groups(s: &State, i: usize, groups: &Groups, touch: bool) -> El 
             | Part::File(_) => {}
         }
     }
-    flush_content(&mut items, &mut pending_content, &mut content_segments);
+    flush_content(&mut items, &mut pending_content, &mut streaming_segment);
     if items.is_empty() {
         col().key(m.id.clone())
     } else {

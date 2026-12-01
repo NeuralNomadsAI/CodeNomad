@@ -7,12 +7,12 @@ use codenomad_client::{
     Receiver, Sender, bounded,
     settings::websearch::{self, Scope, SearchIntegration, Selection, Snapshot},
 };
-use rune::Waker;
+use rune::{TextEdit, Waker};
 
 mod view;
 #[cfg(test)]
 pub(super) use view::API_KEY_AUTOFILL;
-pub(super) use view::view;
+pub(super) use view::{KeyField, view};
 
 type ScopeKey = (String, String, Option<String>);
 
@@ -36,9 +36,17 @@ struct OwnedWrite {
 }
 
 enum WriteOp {
-    Connect { integration_id: String, key: String },
-    Remove { credential_id: String },
-    SaveScope { scope: Scope, selection: Selection },
+    Connect {
+        integration_id: String,
+        key: Box<TextEdit>,
+    },
+    Remove {
+        credential_id: String,
+    },
+    SaveScope {
+        scope: Scope,
+        selection: Selection,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,7 +74,6 @@ pub(super) struct WebSearch {
     error: bool,
     selected_id: String,
     active_id: String,
-    #[cfg(not(target_arch = "wasm32"))]
     wipe_external_key: bool,
     open_picker: Option<Picker>,
     global_info_open: bool,
@@ -93,7 +100,6 @@ impl Default for WebSearch {
             error: false,
             selected_id: String::new(),
             active_id: String::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             wipe_external_key: false,
             open_picker: None,
             global_info_open: false,
@@ -131,7 +137,6 @@ impl WebSearch {
         changed
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn take_wipe_key(&mut self) -> bool {
         std::mem::take(&mut self.wipe_external_key)
     }
@@ -151,10 +156,7 @@ impl WebSearch {
         if wipe_form {
             self.selected_id.clear();
             self.active_id.clear();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.wipe_external_key = true;
-            }
+            self.wipe_external_key = true;
         }
     }
 
@@ -169,12 +171,32 @@ impl WebSearch {
         let owned = self.owned_write.take().unwrap();
         if ok && owned.kind == WriteKind::Connect {
             self.active_id.clear();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.wipe_external_key = true;
-            }
+            self.wipe_external_key = true;
         }
         true
+    }
+
+    pub fn cancel_key_entry(&mut self) -> bool {
+        self.wipe_external_key = false;
+        !std::mem::take(&mut self.active_id).is_empty()
+    }
+
+    fn same_scope(&self, target: &Target) -> bool {
+        self.scope_id
+            .as_ref()
+            .is_some_and(|(client, workspace, session)| {
+                client == &target.backend.client_id
+                    && workspace == &target.workspace
+                    && session == &target.session
+            })
+            && self.authority == target.provider_authority()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn matches_scope(&self, target: &Target) -> bool {
+        self.expanded
+            && self.same_scope(target)
+            && self.seen_location == Some(target.location_epoch())
     }
 
     pub fn poll(&mut self, target: Option<&Target>, wake: Option<&Waker>) -> bool {
@@ -221,16 +243,7 @@ impl WebSearch {
             return changed;
         }
 
-        let scope_changed = self
-            .scope_id
-            .as_ref()
-            .is_none_or(|(client, workspace, session)| {
-                client != &target.backend.client_id
-                    || workspace != &target.workspace
-                    || session != &target.session
-            })
-            || self.authority != target.provider_authority();
-        if scope_changed {
+        if !self.same_scope(target) {
             self.reset_read_state(true);
             self.scope_id = Some((
                 target.backend.client_id.clone(),
@@ -254,10 +267,7 @@ impl WebSearch {
             self.trailing = true;
             self.open_picker = None;
             self.active_id.clear();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.wipe_external_key = true;
-            }
+            self.wipe_external_key = true;
             changed = true;
         }
 
@@ -303,7 +313,19 @@ impl WebSearch {
                     if !self.trailing && !self.write_active {
                         match result {
                             Some(snapshot) => {
+                                let moved = self.snapshot.as_ref().is_some_and(|previous| {
+                                    !codenomad_client::same_server_path(
+                                        &previous.directory,
+                                        &snapshot.directory,
+                                    )
+                                });
                                 self.snapshot = Some(snapshot);
+                                if !self.active_id.is_empty()
+                                    && (moved || self.active_integration().is_none())
+                                {
+                                    self.active_id.clear();
+                                    self.wipe_external_key = true;
+                                }
                                 self.stale_after_write = false;
                                 self.error = self.keep_error;
                             }
@@ -419,7 +441,7 @@ impl WebSearch {
                     &live.workspace,
                     &directory,
                     &integration_id,
-                    &key,
+                    &key.text,
                 )
                 .await
                 .is_ok(),
@@ -445,15 +467,19 @@ impl WebSearch {
         });
     }
 
-    fn connect(&mut self, integration_id: String, key: String) {
-        if key.trim().is_empty() {
+    fn connect(&mut self, integration_id: String, key: TextEdit) {
+        if key.text.trim().is_empty()
+            || !self
+                .active_integration()
+                .is_some_and(|active| active.id == integration_id)
+        {
             return;
         }
         self.start_write(
             WriteKind::Connect,
             WriteOp::Connect {
                 integration_id,
-                key,
+                key: Box::new(key),
             },
         );
     }
@@ -475,8 +501,12 @@ impl WebSearch {
     }
 
     fn active_integration(&self) -> Option<&SearchIntegration> {
-        let integrations = &self.snapshot.as_ref()?.integrations;
-        integrations.iter().find(|item| item.id == self.active_id)
+        let snapshot = self.snapshot.as_ref()?;
+        snapshot.defaults.as_ref()?;
+        snapshot
+            .integrations
+            .iter()
+            .find(|item| item.id == self.active_id && item.supports_key)
     }
 
     fn selection_label(&self, selection: &Selection) -> String {

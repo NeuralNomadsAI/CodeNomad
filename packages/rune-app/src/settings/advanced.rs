@@ -40,10 +40,7 @@ impl Toggle {
     }
 
     pub fn supported(self) -> bool {
-        matches!(
-            self,
-            Self::EmptySessions | Self::UnseenSubagents | Self::Whitespace
-        ) || (cfg!(target_os = "windows") && self == Self::SecondLaunch)
+        self != Self::SecondLaunch || cfg!(target_os = "windows")
     }
 
     fn labels(self) -> (&'static str, &'static str) {

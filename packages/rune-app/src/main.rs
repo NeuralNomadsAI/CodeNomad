@@ -420,6 +420,9 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= workspace::poll(s, now, tx);
     let transcript_revision = s.revision;
     changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
+    if conversation_visible && !restored && !flushed_replay && !rearmed_replay {
+        changed |= chat::reading::poll_long_reply(s, tx);
+    }
     if matches!(s.phase, Phase::Ready | Phase::Streaming)
         && let Some(agent) = s.agent.as_mut()
         && agent.known
