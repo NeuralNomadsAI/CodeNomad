@@ -61,7 +61,7 @@ pub fn trigger<S: 'static>(
         .help(help)
         .expanded(open)
         .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit(layout::dark()))
+        .build(&super::icon_toggle_kit(layout::dark(), open))
         .on_key(layout::enter_action(invoke))
         .key(TRIGGER)
 }

@@ -39,12 +39,13 @@ pub fn button<S: 'static>(
 
 fn apply_active_toggle(k: &mut rune_kit::Kit, dark: bool) {
     let t = crate::tokens(dark);
-    let active_bg = t.color("icon-toggle-active-bg");
-    let active_hover = active_bg.alpha(0.15);
+    let (active_bg, active_hover) = t.icon_toggle_active_fills();
     k.c.bg_button_neutral = active_bg;
     k.c.hover = active_hover;
     k.c.pressed = active_hover;
     k.c.text_base = t.color("text-primary");
+    k.c.icon_base = t.color("text-primary");
+    k.c.icon_muted = t.color("text-primary");
 }
 
 pub fn icon_button<S: 'static>(
@@ -760,7 +761,7 @@ pub fn session_worktree_bar<S: 'static>(
             surface,
             crate::composer::WORKTREE_TRIGGER,
             rune_kit::Placement::TopStart,
-            0.0,
+            crate::tokens::POPOVER_ATTACHED_GAP,
         )
         .transition(rune::Transition::none());
         overlays.push(anchored);

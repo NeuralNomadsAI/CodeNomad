@@ -249,10 +249,11 @@ pub fn toolbar_icon_button<S: 'static>(
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
+    let active_on = !disabled && active == Some(true);
     let fg = if disabled {
         t.color("text-muted")
-    } else if active == Some(true) {
-        t.color("accent-primary")
+    } else if active_on {
+        t.color("text-primary")
     } else {
         t.color("text-secondary")
     };
@@ -261,7 +262,7 @@ pub fn toolbar_icon_button<S: 'static>(
         ActionTone::Primary | ActionTone::Neutral | ActionTone::Ghost => t.color("accent-primary"),
     };
     let mut glyph_el = icon(glyph, TOOLBAR_ICON_SIZE).color(fg).a11y_hidden();
-    if !disabled && active != Some(true) {
+    if !disabled && !active_on {
         glyph_el = glyph_el.group_color(hover_fg);
     }
     let mut btn = row()
@@ -272,10 +273,9 @@ pub fn toolbar_icon_button<S: 'static>(
         .label(label)
         .help(label)
         .child(glyph_el);
-    if active == Some(true) {
-        btn = btn
-            .fill(t.color("list-item-highlight-bg"))
-            .border(1.0, t.color("list-item-highlight-border"));
+    if active_on {
+        let (active_bg, active_hover) = t.icon_toggle_active_fills();
+        btn = btn.fill(active_bg).hover(active_hover);
     } else if !disabled {
         btn = btn.hover_group().hover(t.color("surface-hover-overlay"));
     }
@@ -344,6 +344,7 @@ pub fn idle_action_bar<S: 'static>(
                 Some(false),
                 noop,
             )
+            .checked(false)
             .key("mission-toolbar-overview"),
         )
         .child(
@@ -411,8 +412,14 @@ pub fn overflow_menu<S: 'static>(
         .children(items);
     let k = kit(is_dark);
     let body = k.elevate(body, &k.elevation.floating);
-    rune_kit::popover::anchored(&k, body, anchor, rune_kit::Placement::BottomEnd, 4.0)
-        .anchored_in(bounds)
+    rune_kit::popover::anchored(
+        &k,
+        body,
+        anchor,
+        rune_kit::Placement::BottomEnd,
+        t.popover_gap(),
+    )
+    .anchored_in(bounds)
 }
 
 /// Single menu item inside the Missions `…` More actions popover.

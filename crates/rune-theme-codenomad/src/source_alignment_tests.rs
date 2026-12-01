@@ -1,6 +1,7 @@
 use crate::{
-    Space, TextRole, attachment, catalogue, document_reader, git_panel, kit, layout, markdown,
-    settings, shell, tabs, timeline, tokens, transcript,
+    Space, TextRole, attachment, catalogue, composer, document_reader, git_panel, kit, layout,
+    live_voice, markdown, missions, settings, shell, status_panel, tabs, timeline, tokens,
+    transcript, web_preview,
 };
 use rune::{
     Color, Env, Family, Runtime, col, el,
@@ -503,6 +504,7 @@ fn colors_elevations_and_settings_nav_match_solid() {
 
         let active_bg = t.color("icon-toggle-active-bg");
         let mut now = 0.0;
+        let primary_ink = t.color("text-primary");
         for key in ["active-toggle", "shell-open-toggle"] {
             let toggle = elements
                 .iter()
@@ -512,6 +514,18 @@ fn colors_elevations_and_settings_nav_match_solid() {
                 toggle.fill, active_bg,
                 "{key} must use icon-toggle-active-bg at rest"
             );
+            if key == "shell-open-toggle" {
+                assert!(
+                    elements.iter().any(|n| {
+                        n.rect[0] >= toggle.rect[0] - 0.5
+                            && n.rect[1] >= toggle.rect[1] - 0.5
+                            && n.rect[0] + n.rect[2] <= toggle.rect[0] + toggle.rect[2] + 0.5
+                            && n.rect[1] + n.rect[3] <= toggle.rect[1] + toggle.rect[3] + 0.5
+                            && n.text_color == Some(primary_ink)
+                    }),
+                    "{key} active icon must use text-primary"
+                );
+            }
             let toggle_rect = toggle.rect;
             let rest_alpha = rt
                 .instances
@@ -739,5 +753,668 @@ fn dropdown_pickers_share_bordered_field_chrome() {
                 "{trigger_key} must not combine KIND_INSET with a second outer border"
             );
         }
+    }
+}
+
+#[test]
+fn chrome_controls_and_geometry_match_solid() {
+    for dark in [false, true] {
+        let t = tokens(dark);
+        let active_bg = t.color("icon-toggle-active-bg");
+        let idle_opacity = t.number("icon-button-idle-opacity").px();
+        let mut clicks = 0usize;
+
+        let mut rt = Runtime::new(
+            0usize,
+            |_, cx| {
+                layout::render(cx, |_| {
+                    let header_with_title = shell::header_two_row(
+                        false,
+                        false,
+                        false,
+                        [
+                            shell::command_palette::trigger::<usize>(
+                                "Command palette",
+                                "Command palette".into(),
+                                true,
+                                false,
+                                |count, _| *count += 1,
+                            ),
+                            missions::toolbar_icon_button::<usize>(
+                                &missions::EYE,
+                                "Overview",
+                                missions::ActionTone::Neutral,
+                                false,
+                                false,
+                                Some(true),
+                                |count, _| *count += 1,
+                            )
+                            .checked(true)
+                            .key("missions-eye-active"),
+                            missions::toolbar_icon_button::<usize>(
+                                &missions::EYE,
+                                "Disabled overview",
+                                missions::ActionTone::Neutral,
+                                true,
+                                false,
+                                Some(true),
+                                |count, _| *count += 1,
+                            )
+                            .checked(false)
+                            .key("missions-eye-disabled"),
+                        ],
+                        Some(
+                            shell::header_active_title("Long session title")
+                                .role("heading")
+                                .key("two-row-title"),
+                        ),
+                    )
+                    .key("two-row-header");
+                    let header_touch = shell::header_two_row(
+                        false,
+                        false,
+                        true,
+                        [shell::command_palette::trigger::<usize>(
+                            "Touch palette",
+                            "Touch palette".into(),
+                            false,
+                            true,
+                            |count, _| *count += 1,
+                        )
+                        .key("touch-header-trigger")],
+                        Some(
+                            shell::header_active_title("Touch session title")
+                                .role("heading")
+                                .key("touch-row-title"),
+                        ),
+                    )
+                    .key("touch-header");
+                    let header_plain = shell::header_two_row(
+                        false,
+                        false,
+                        false,
+                        [shell::command_palette::trigger::<usize>(
+                            "Command palette",
+                            "Command palette".into(),
+                            false,
+                            false,
+                            |_, _| {},
+                        )
+                        .key("plain-header-trigger")],
+                        None,
+                    )
+                    .key("plain-header");
+                    let info = status_panel::info_tip::<usize>(
+                        "Tokens",
+                        &[("Tokens", "Token counts")],
+                        false,
+                        |_| {},
+                    )
+                    .key("status-info-btn");
+                    let info_open = status_panel::info_tip::<usize>(
+                        "Usage",
+                        &[("Usage", "Usage details")],
+                        true,
+                        |_| {},
+                    )
+                    .key("status-info-open");
+                    let row = shell::notices::sidebar::session_row::<usize>(
+                        "desktop-session-row",
+                        "Session",
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        shell::notices::sidebar::SessionRowSlots::default(),
+                        |_, _| {},
+                    );
+                    let customize_host = col()
+                        .key("customize-host")
+                        .w(360.0)
+                        .h(140.0)
+                        .child(status_panel::right_panel_header(
+                            false,
+                            false,
+                            false,
+                            status_panel::customize_trigger::<usize>(
+                                "Customize",
+                                true,
+                                false,
+                                |count, _| *count += 1,
+                            ),
+                            el().size(60.0, 36.0),
+                        ))
+                        .child(status_panel::customization_popover::<usize>(
+                            "Customize right panel",
+                            320.0,
+                            Vec::new(),
+                            "Reset",
+                            |_, _| {},
+                            |_, _| {},
+                            None,
+                        ));
+                    let unified_toggles = rune::row()
+                        .key("unified-toggles")
+                        .child(
+                            tabs::bar_action_button_compact::<usize>(
+                                &missions::EYE,
+                                "Notifications",
+                                "Notifications",
+                                false,
+                                true,
+                                |_, _| {},
+                            )
+                            .key("tab-bar-toggle-active"),
+                        )
+                        .child(web_preview::comment_button::<usize>(
+                            "Comment",
+                            true,
+                            false,
+                            |_, _| {},
+                        ))
+                        .child(
+                            web_preview::comment_button::<usize>(
+                                "Comment disabled",
+                                true,
+                                true,
+                                |_, _| {},
+                            )
+                            .key("web-preview-comment-disabled"),
+                        )
+                        .child(
+                            transcript::icon_toggle::<usize>(
+                                &missions::EYE,
+                                "Wrap",
+                                true,
+                                false,
+                                |_, _| {},
+                            )
+                            .key("transcript-toggle-active"),
+                        )
+                        .child(
+                            document_reader::eye::<usize>(
+                                layout::dark(),
+                                "Preview",
+                                false,
+                                true,
+                                |_, _| {},
+                            )
+                            .key("doc-reader-eye-active"),
+                        )
+                        .child(
+                            git_panel::header_icon_button::<usize>(
+                                &missions::EYE,
+                                "Whitespace",
+                                false,
+                                Some(true),
+                                |_, _| {},
+                            )
+                            .key("git-header-toggle-active"),
+                        )
+                        .child(
+                            git_panel::icon_button::<usize>(
+                                &missions::EYE,
+                                "Filter",
+                                false,
+                                Some(true),
+                                |_, _| {},
+                            )
+                            .key("git-controls-toggle-active"),
+                        )
+                        .child(live_voice::conversation_button::<usize>(
+                            "Voice",
+                            "Voice".into(),
+                            true,
+                            false,
+                            |_, _| {},
+                        ))
+                        .child(
+                            live_voice::conversation_button::<usize>(
+                                "Voice disabled",
+                                "Voice disabled".into(),
+                                true,
+                                true,
+                                |_, _| {},
+                            )
+                            .key("composer-conversation-disabled"),
+                        );
+                    col()
+                        .w(360.0)
+                        .h(560.0)
+                        .child(header_with_title)
+                        .child(header_touch)
+                        .child(header_plain)
+                        .child(info)
+                        .child(info_open)
+                        .child(row)
+                        .child(customize_host)
+                        .child(unified_toggles)
+                })
+            },
+            (360.0, 560.0),
+            Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+
+        // Active toggles share .icon-toggle fill (~44%), hover (~56%), text-primary icon and no extra border on borderless triggers.
+        let mut now = 0.0;
+        let primary_ink = t.color("text-primary");
+        for (key, expect_borderless) in [
+            (shell::command_palette::TRIGGER, true),
+            ("missions-eye-active", true),
+            ("right-panel-customize-toggle", true),
+            ("tab-bar-toggle-active", true),
+            ("web-preview-comment", false),
+            ("transcript-toggle-active", true),
+            ("doc-reader-eye-active", true),
+            ("git-header-toggle-active", false),
+            ("git-controls-toggle-active", false),
+            ("composer-conversation", true),
+        ] {
+            let btn = elements
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            assert_eq!(
+                btn.fill, active_bg,
+                "{key} must use icon-toggle-active-bg at rest"
+            );
+            let has_primary_glyph = elements.iter().any(|n| {
+                n.rect[0] >= btn.rect[0] - 0.5
+                    && n.rect[1] >= btn.rect[1] - 0.5
+                    && n.rect[0] + n.rect[2] <= btn.rect[0] + btn.rect[2] + 0.5
+                    && n.rect[1] + n.rect[3] <= btn.rect[1] + btn.rect[3] + 0.5
+                    && n.text_color == Some(primary_ink)
+            });
+            assert!(
+                has_primary_glyph,
+                "{key} active toggle icon must use text-primary"
+            );
+            let rect = btn.rect;
+            let rest_inst = rt
+                .instances
+                .iter()
+                .find(|inst| {
+                    inst.params[1] == KIND_RECT
+                        && (0..4).all(|i| (inst.rect[i] - rect[i]).abs() <= 1.0)
+                })
+                .unwrap_or_else(|| panic!("{key} painted rest rect"));
+            let rest_alpha = rest_inst.fill[3];
+            if expect_borderless {
+                assert_eq!(
+                    rest_inst.border[3], 0.0,
+                    "{key} must not draw a border when active"
+                );
+            }
+            let (tx, ty) = rt.find(key).unwrap_or_else(|| panic!("{key} center"));
+            rt.pointer_move(tx, ty);
+            now += 1.0;
+            rt.frame(now);
+            let hover_alpha = rt
+                .instances
+                .iter()
+                .find(|inst| {
+                    inst.params[1] == KIND_RECT
+                        && (0..4).all(|i| (inst.rect[i] - rect[i]).abs() <= 1.0)
+                })
+                .unwrap_or_else(|| panic!("{key} painted hover rect"))
+                .fill[3];
+            assert!(
+                hover_alpha > rest_alpha + 0.08 && (hover_alpha - 0.56).abs() < 0.02,
+                "{key} hover must intensify from ~0.44 to 0.56 (rest={rest_alpha}, hover={hover_alpha})"
+            );
+        }
+
+        // Disabled toggles must not paint the active tint.
+        for key in [
+            "missions-eye-disabled",
+            "web-preview-comment-disabled",
+            "composer-conversation-disabled",
+        ] {
+            let disabled_btn = elements
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing disabled toggle {key}"));
+            assert_ne!(
+                disabled_btn.fill, active_bg,
+                "disabled toggle {key} must be excluded from active tint"
+            );
+        }
+
+        // Two-row header keeps buttons centered at 27 px and pins title in lower 23 px band.
+        let two_row_hdr = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("two-row-header"))
+            .expect("two-row header");
+        let plain_hdr = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("plain-header"))
+            .expect("plain header");
+        let two_row_btn = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some(shell::command_palette::TRIGGER))
+            .expect("two-row action button");
+        let plain_btn = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("plain-header-trigger"))
+            .expect("plain action button");
+        let two_row_title = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("two-row-title"))
+            .expect("two-row title");
+        let two_row_cy = (two_row_btn.rect[1] + two_row_btn.rect[3] * 0.5) - two_row_hdr.rect[1];
+        let plain_cy = (plain_btn.rect[1] + plain_btn.rect[3] * 0.5) - plain_hdr.rect[1];
+        assert!(
+            (two_row_cy - 27.0).abs() <= 0.5 && (two_row_cy - plain_cy).abs() <= 0.5,
+            "two-row header action center must stay at 27px (two_row={two_row_cy}, plain={plain_cy})"
+        );
+        let title_top = two_row_title.rect[1] - two_row_hdr.rect[1];
+        let title_bottom = title_top + two_row_title.rect[3];
+        assert!(
+            title_top >= 37.0 && title_bottom <= 60.5,
+            "two-row title must sit in lower 37..60px band, got {title_top}..{title_bottom}"
+        );
+        // Title heading stays visible in both Web a11y mirror and Desktop AccessKit (never inert).
+        let web_a11y: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+        assert!(
+            web_a11y.iter().any(|item| {
+                item["i"] == "two-row-title"
+                    && item["k"] == "heading"
+                    && item.get("dis") != Some(&serde_json::Value::Bool(true))
+            }),
+            "two-row title must remain exposed and enabled in web a11y mirror: {}",
+            rt.a11y_json()
+        );
+        assert!(
+            web_a11y.iter().any(|item| {
+                item["p"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("/missions-eye-active"))
+                    && item["pr"] == "true"
+            }),
+            "Missions overview toggle must expose aria-pressed=\"true\" in web a11y mirror: {}",
+            rt.a11y_json()
+        );
+        assert!(
+            web_a11y.iter().any(|item| {
+                item["p"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("/missions-eye-disabled"))
+                    && item["pr"] == "false"
+                    && item["dis"] == true
+            }),
+            "Disabled Missions overview toggle must expose aria-pressed=\"false\" and disabled in web a11y mirror: {}",
+            rt.a11y_json()
+        );
+        fn find_accesskit<'a>(
+            tree: &'a serde_json::Value,
+            key: &str,
+        ) -> Option<&'a serde_json::Value> {
+            if tree["key"] == key {
+                return Some(tree);
+            }
+            tree["children"]
+                .as_array()?
+                .iter()
+                .find_map(|child| find_accesskit(child, key))
+        }
+        fn has_accesskit_state(node: &serde_json::Value, state: &str) -> bool {
+            node["states"]
+                .as_array()
+                .is_some_and(|states| states.iter().any(|s| s == state))
+        }
+        let accesskit = rt.accessibility_json();
+        let ak_title = find_accesskit(&accesskit, "two-row-title")
+            .expect("two-row-title must be present in Desktop AccessKit tree");
+        assert_eq!(ak_title["role"], "heading", "{ak_title}");
+        assert!(
+            !has_accesskit_state(ak_title, "disabled"),
+            "two-row-title must not be disabled in Desktop AccessKit: {ak_title}"
+        );
+        let ak_eye_active = find_accesskit(&accesskit, "missions-eye-active")
+            .expect("missions-eye-active in Desktop AccessKit");
+        assert!(
+            has_accesskit_state(ak_eye_active, "checked"),
+            "active Missions overview toggle must expose checked/pressed state in Desktop AccessKit: {ak_eye_active}"
+        );
+        let ak_eye_disabled = find_accesskit(&accesskit, "missions-eye-disabled")
+            .expect("missions-eye-disabled in Desktop AccessKit");
+        assert!(
+            has_accesskit_state(ak_eye_disabled, "disabled")
+                && !has_accesskit_state(ak_eye_disabled, "checked"),
+            "disabled Missions overview toggle must expose disabled and unchecked in Desktop AccessKit: {ak_eye_disabled}"
+        );
+        // Clicking the bottom edge of both desktop and touch top-row buttons activates them.
+        for key in [shell::command_palette::TRIGGER, "touch-header-trigger"] {
+            let btn = elements
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            let click_x = btn.rect[0] + btn.rect[2] * 0.5;
+            let click_y = btn.rect[1] + btn.rect[3] - 1.5;
+            rt.pointer_down(click_x, click_y);
+            rt.pointer_up(click_x, click_y);
+            now += 0.05;
+            rt.frame(now);
+            clicks += 1;
+            assert_eq!(
+                rt.state, clicks,
+                "pinned title row must not steal clicks from the bottom edge of {key}"
+            );
+        }
+
+        // Status info icon uses 12 px glyph with idle opacity at rest and full opacity + secondary ink on hover.
+        rt.pointer_move(0.0, 0.0);
+        now += 1.0;
+        rt.frame(now);
+        let info_rest = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("status-hint-Tokens"))
+            .expect("status info icon at rest");
+        assert!(
+            (info_rest.rect[2] - 12.0).abs() <= 0.5 && (info_rest.rect[3] - 12.0).abs() <= 0.5,
+            "status info icon must be 12x12, got {:?}",
+            info_rest.rect
+        );
+        assert!(
+            (info_rest.opacity - idle_opacity).abs() <= 0.02,
+            "status info icon rest opacity must match icon-button-idle-opacity ({idle_opacity}), got {}",
+            info_rest.opacity
+        );
+        let (ix, iy) = rt.find("status-info-btn").expect("status info button");
+        rt.pointer_move(ix, iy);
+        now += 1.0;
+        rt.frame(now);
+        let info_hover = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("status-hint-Tokens"))
+            .expect("status info icon on hover");
+        assert!(
+            (info_hover.opacity - 1.0).abs() <= 0.02,
+            "status info icon hover opacity must rise to 1.0, got {}",
+            info_hover.opacity
+        );
+        assert_eq!(
+            info_hover.text_color,
+            Some(t.color("text-secondary")),
+            "status info icon hover color must switch to text-secondary"
+        );
+        // Keyboard focus raises idle opacity to 1.0, and an open info tip stays at full opacity at rest.
+        rt.pointer_move(0.0, 0.0);
+        rt.update(|_, tx| tx.focus("status-info-btn", true));
+        now += 1.0;
+        rt.frame(now);
+        let info_focused = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("status-hint-Tokens"))
+            .expect("status info icon on keyboard focus");
+        assert!(
+            (info_focused.opacity - 1.0).abs() <= 0.02,
+            "status info icon keyboard focus opacity must rise to 1.0, got {}",
+            info_focused.opacity
+        );
+        assert_eq!(
+            info_focused.text_color,
+            Some(t.color("text-secondary")),
+            "status info icon keyboard focus color must switch to text-secondary"
+        );
+        let info_open_rest = rt
+            .elements()
+            .into_iter()
+            .find(|n| n.key.as_deref() == Some("status-hint-Usage"))
+            .expect("open status info icon");
+        assert!(
+            (info_open_rest.opacity - 1.0).abs() <= 0.02,
+            "open status info icon must stay at full opacity 1.0 at rest, got {}",
+            info_open_rest.opacity
+        );
+        assert_eq!(
+            info_open_rest.text_color,
+            Some(t.color("text-secondary")),
+            "open status info icon must use text-secondary at rest"
+        );
+
+        // Right-panel customize trigger sits on the 27 px action line, clearing the 44 px popover.
+        let customize_host = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("customize-host"))
+            .expect("customize host");
+        let customize_btn = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("right-panel-customize-toggle"))
+            .expect("customize trigger");
+        let customize = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("right-panel-customization-popover"))
+            .expect("customization popover");
+        let customize_btn_cy =
+            (customize_btn.rect[1] + customize_btn.rect[3] * 0.5) - customize_host.rect[1];
+        let customize_btn_bottom =
+            (customize_btn.rect[1] + customize_btn.rect[3]) - customize_host.rect[1];
+        let customize_top = customize.rect[1] - customize_host.rect[1];
+        assert!(
+            (customize_btn_cy - 27.0).abs() <= 0.5,
+            "right-panel customize trigger must center on the 27px action line, got {customize_btn_cy}"
+        );
+        assert!(
+            (customize_top - 44.0).abs() <= 0.5 && customize_top >= customize_btn_bottom + 2.0,
+            "customization popover must pin at 44px below header action line without crowding trigger (top={customize_top}, btn_bottom={customize_btn_bottom})"
+        );
+
+        // Desktop session row uses 36 px min-height matching Solid .session-item-base.
+        let session_btn = elements
+            .iter()
+            .find(|n| n.key.as_deref() == Some("desktop-session-row"))
+            .expect("desktop session row");
+        assert!(
+            (session_btn.rect[3] - 36.0).abs() <= 0.5,
+            "desktop session row must be 36px tall, got {}",
+            session_btn.rect[3]
+        );
+    }
+}
+
+#[test]
+fn anchored_popover_gaps_match_solid() {
+    for dark in [false, true] {
+        let mut rt = Runtime::new(
+            layout::DrawnRect::new([0.0; 4]),
+            |viewport_rect, cx| {
+                layout::render(cx, |_| {
+                    let mut overlays = Vec::new();
+                    composer::model_picker::thinking_picker_popover::<layout::DrawnRect>(
+                        "anchor-attached",
+                        "Thinking",
+                        |_, _, _| false,
+                        |_, _| {},
+                        el().size(120.0, 32.0),
+                        &mut overlays,
+                    );
+                    overlays.push(shell::header_overflow_menu::<layout::DrawnRect>(
+                        "anchor-gap4",
+                        "popover-bounds",
+                        "More",
+                        vec![el().size(120.0, 28.0)],
+                        |_, _| {},
+                    ));
+                    overlays.push(shell::transcript_filters::popup::<layout::DrawnRect>(
+                        "anchor-gap6",
+                        Some("popover-bounds"),
+                        "Message content",
+                        "Filter message types",
+                        el().size(120.0, 24.0),
+                        el().size(120.0, 48.0),
+                        viewport_rect,
+                        240.0,
+                        500.0,
+                        |_, _| {},
+                    ));
+                    col()
+                        .key("popover-bounds")
+                        .w(600.0)
+                        .h(500.0)
+                        .child(
+                            el().size(28.0, 28.0)
+                                .pin(Some(40.0), Some(180.0), None, None)
+                                .key("anchor-attached"),
+                        )
+                        .child(
+                            el().size(28.0, 28.0)
+                                .pin(Some(260.0), Some(40.0), None, None)
+                                .key("anchor-gap4"),
+                        )
+                        .child(
+                            el().size(28.0, 28.0)
+                                .pin(Some(480.0), Some(40.0), None, None)
+                                .key("anchor-gap6"),
+                        )
+                        .children(overlays)
+                })
+            },
+            (600.0, 500.0),
+            Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect
+        };
+
+        // Flush selector (0 px gap above trigger).
+        let attached_anchor = rect("anchor-attached");
+        let attached_popup = rect("composer-thinking-menu");
+        let attached_gap = attached_anchor[1] - (attached_popup[1] + attached_popup[3]);
+        assert!(
+            attached_gap.abs() <= 0.5,
+            "flush selector popover must attach with 0px gap (dark={dark}), got {attached_gap}"
+        );
+
+        // Overflow menu (4 px gap below trigger).
+        let gap4_anchor = rect("anchor-gap4");
+        let gap4_popup = rect("session-header-actions-popover");
+        let gap4 = gap4_popup[1] - (gap4_anchor[1] + gap4_anchor[3]);
+        assert!(
+            (gap4 - 4.0).abs() <= 0.5,
+            "overflow menu popover must use 4px gap (dark={dark}), got {gap4}"
+        );
+
+        // Transcript filters panel popover (6 px gap below trigger).
+        let gap6_anchor = rect("anchor-gap6");
+        let gap6_popup = rect("transcript-filters");
+        let gap6 = gap6_popup[1] - (gap6_anchor[1] + gap6_anchor[3]);
+        assert!(
+            (gap6 - 6.0).abs() <= 0.5,
+            "transcript filters popover must use 6px gap (dark={dark}), got {gap6}"
+        );
     }
 }

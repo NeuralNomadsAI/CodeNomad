@@ -177,7 +177,7 @@ fn hint(
                 k.elevate(content, &k.elevation.floating),
                 key,
                 Placement::Top,
-                t.space(Space::Xs).px(),
+                t.popover_gap(),
             )
             .transition(rune::Transition::identity()),
         );
@@ -344,21 +344,26 @@ pub fn info_tip<S: 'static>(
             None => toggle(s),
         })
     };
+    let idle_opacity = t.number("icon-button-idle-opacity").px();
+    let mut glyph = icon(&INFO_ICON, 12.0)
+        .key(&key)
+        .color(t.color(if open { "text-secondary" } else { "text-muted" }))
+        .group_color(t.color("text-secondary"))
+        .a11y_hidden();
+    if !open {
+        glyph = glyph.group_opacity(idle_opacity, 1.0);
+    }
     let button = el()
         .role("button")
         .label(label)
         .description(&description)
         .expanded(open)
         .focusable(true)
+        .hover_group()
         .size(20.0, 20.0)
         .center()
         .focus_ring(2.0, 1.0, t.color("focus-ring-color"))
-        .child(
-            icon(&INFO_ICON, 16.0)
-                .key(&key)
-                .color(t.color("text-muted"))
-                .a11y_hidden(),
-        )
+        .child(glyph)
         .on_press_tx({
             let action = activate.clone();
             move |s, tx| action(s, tx)

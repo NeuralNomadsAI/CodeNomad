@@ -256,7 +256,7 @@ pub fn titlebar_menu_popover<S: 'static>(
         elevated,
         anchor,
         Placement::BottomStart,
-        2.0,
+        crate::tokens::POPOVER_ATTACHED_GAP,
     ));
 
     for (sub_anchor, sub_label, sub_toggle, sub_items) in submenus {
@@ -324,7 +324,7 @@ pub fn titlebar_menu_popover<S: 'static>(
             elevated_sub,
             sub_anchor,
             Placement::RightStart,
-            2.0,
+            crate::tokens::POPOVER_ATTACHED_GAP,
         ));
     }
 }

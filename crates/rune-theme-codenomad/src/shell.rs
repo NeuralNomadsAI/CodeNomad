@@ -435,7 +435,7 @@ pub fn header(left: bool, right: bool, touch: bool, actions: impl IntoIterator<I
 }
 
 /// Compact muted single-line session title rendered in the lower band of the fixed 60 px header
-/// when the left sidebar is collapsed or on narrow viewports (`BA27`/`BA28`), matching Solid
+/// when the left sidebar is collapsed or on narrow viewports, matching Solid
 /// `.session-header-active-title` (`13px`, weight `500`, `max-width: 32rem`).
 pub fn header_active_title(title: &str) -> El {
     let t = tokens(layout::dark());
@@ -450,9 +450,9 @@ pub fn header_active_title(title: &str) -> El {
         .min_w(0.0)
 }
 
-/// Fixed 60 px conversation header supporting an optional centered single-line session title
-/// beneath the action band without ever stretching header height (`BA27`/`BA28`), matching Solid
-/// `.session-toolbar` (`--panel-header-height: 60px`).
+/// Fixed 60 px conversation header keeping its action row on the shared 54 px action line
+/// (`--panel-header-action-center: 27px`) and pinning an optional single-line session title
+/// in the lower 23 px band, matching Solid `.session-toolbar`.
 pub fn header_two_row(
     left: bool,
     right: bool,
@@ -469,41 +469,35 @@ pub fn header_two_row(
         }
     };
     let header_h = t.length(Length::PanelHeader).px();
-    let has_title = title_row.is_some();
-    let top_h = if has_title {
-        37.0
-    } else {
-        t.number("panel-header-action-center").px() * 2.0
-    };
-    let title_h = (header_h - top_h).max(0.0);
+    let action_h = t.number("panel-header-action-center").px() * 2.0;
+    let title_h = (header_h - 37.0).max(0.0);
     let border = t.metric("tabActive", "borderBottomWidth").px();
-    let pad_x = t.space(Space::Md).px();
+    let pad_x = t.space(Space::Sm).px();
     col()
         .w_full()
         .h(header_h)
         .fill(t.color("surface-shade-light"))
         .border_sides([0.0, 0.0, border, 0.0], t.color("tab-border"))
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .h(top_h)
-                .pl(inset(left))
-                .pr(inset(right))
-                .items_center()
-                .gap(t.space(Space::Xs).px())
-                .children(top_actions),
-        )
         .children(title_row.map(|heading| {
             row()
-                .w_full()
-                .min_w(0.0)
+                .pin(Some(0.0), None, Some(0.0), Some(0.0))
                 .h(title_h)
                 .px(pad_x)
                 .items_center()
                 .justify_center()
                 .child(heading)
         }))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .h(action_h)
+                .pl(inset(left))
+                .pr(inset(right))
+                .items_center()
+                .gap(t.space(Space::Xs).px())
+                .children(top_actions),
+        )
 }
 
 static MORE_HORIZONTAL: Icon = Icon {
@@ -516,10 +510,11 @@ pub(crate) fn icon_toggle_kit(dark: bool, active: bool) -> rune_kit::Kit {
     let mut k = kit(dark).clone();
     if active {
         let t = tokens(dark);
-        let tint = t.color("icon-toggle-active-bg");
+        let (pressed, hover) = t.icon_toggle_active_fills();
         k.c.text_muted = t.color("text-primary");
-        k.c.pressed = tint;
-        k.c.hover = tint.alpha(0.56);
+        k.c.icon_muted = t.color("text-primary");
+        k.c.pressed = pressed;
+        k.c.hover = hover;
     }
     k
 }
@@ -592,7 +587,7 @@ pub fn header_overflow_menu<S: 'static>(
         body,
         anchor,
         rune_kit::Placement::BottomEnd,
-        6.0,
+        t.popover_gap(),
     )
     .anchored_in(bounds)
 }
@@ -707,12 +702,7 @@ pub fn toggle<S: 'static>(
     let t = tokens(layout::dark());
     let side = t.space(Space::Xs).px();
     let top = t.number("panel-header-action-center").px() - control_size(touch) / 2.0;
-    let mut kit = kit(layout::dark()).clone();
-    if open {
-        let (pressed, hover) = t.icon_toggle_active_fills();
-        kit.c.pressed = pressed;
-        kit.c.hover = hover;
-    }
+    let kit = icon_toggle_kit(layout::dark(), open);
     let activate = Rc::new(activate);
     let press = activate.clone();
     let button = control(icon, label, touch)

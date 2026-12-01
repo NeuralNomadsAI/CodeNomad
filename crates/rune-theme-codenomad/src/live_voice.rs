@@ -223,17 +223,16 @@ fn icon_action<S: 'static>(
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
     let size = t.length(crate::Length::Control).px();
+    let active = pressed && !disabled;
     let fg = if disabled {
         t.color("text-muted")
-    } else if pressed {
-        t.color("accent-primary")
     } else {
         t.color("text-primary")
     };
-    let bg = if pressed {
-        t.color("icon-toggle-active-bg")
+    let (bg, hover) = if active {
+        t.icon_toggle_active_fills()
     } else {
-        t.color("surface-control")
+        (t.color("surface-control"), t.color("surface-hover"))
     };
     let mut btn = el()
         .key(key)
@@ -256,11 +255,7 @@ fn icon_action<S: 'static>(
     } else {
         let click = press.clone();
         btn = btn
-            .hover(t.color(if pressed {
-                "icon-toggle-active-bg"
-            } else {
-                "surface-hover"
-            }))
+            .hover(hover)
             .on_press_tx(move |s, tx| click(s, tx))
             .on_key(activate_key(press, close));
     }
@@ -282,9 +277,10 @@ pub fn conversation_button<S: 'static>(
     let size = crate::composer::bar_height();
     let action: Action<S> = Rc::new(press);
     let click = action.clone();
+    let active_on = active && !disabled;
     let fg = if disabled {
         t.color("text-muted")
-    } else if active {
+    } else if active_on {
         t.color("text-primary")
     } else {
         t.color("text-secondary")
@@ -303,18 +299,19 @@ pub fn conversation_button<S: 'static>(
         .center()
         .motion(rune::Spring::NONE)
         .child(icon(&icons::AUDIO_LINES, 16.0).color(fg).a11y_hidden());
-    if active {
-        btn = btn.fill(t.color("icon-toggle-active-bg"));
+    let (active_bg, active_hover) = t.icon_toggle_active_fills();
+    if active_on {
+        btn = btn.fill(active_bg);
     }
     if disabled {
         btn = btn.opacity(t.metric("actionMenuDisabled", "opacity").px());
     } else {
         btn = btn
-            .hover(t.color(if active {
-                "icon-toggle-active-bg"
+            .hover(if active_on {
+                active_hover
             } else {
-                "surface-hover"
-            }))
+                t.color("surface-hover")
+            })
             .on_press_tx(move |s, tx| click(s, tx))
             .on_key(activate_key(action, None));
     }

@@ -1,6 +1,9 @@
 use crate::{document, theme};
 use rune::{Color, TextStyle};
 
+/// Zero separation for selectors, pickers and titlebar menus that attach flush to their trigger.
+pub(crate) const POPOVER_ATTACHED_GAP: f32 = 0.0;
+
 /// A generated visual quantity; callers cannot manufacture one from a number.
 /// ```compile_fail
 /// let invented = rune_theme_codenomad::Dimension(17.0);
@@ -78,6 +81,15 @@ impl Tokens {
         let hover_overlay =
             ((0.56 - active_bg.a).max(0.0) / (1.0 - active_bg.a).max(1e-6)).clamp(0.0, 1.0);
         (active_bg, active_bg.alpha(hover_overlay))
+    }
+    /// Standard small separation for floating popovers, overflow menus and tooltips (`4px`).
+    pub(crate) fn popover_gap(&self) -> f32 {
+        self.metric("actionMenu", "gutter").px()
+    }
+    /// Panel-popover separation (`6px`, `--space-xs + --space-2xs`) matching Solid's
+    /// `transcript-filters.tsx` (`gutter={6}`) and `.attachment-chip-preview` (`calc(100% + 6px)`).
+    pub(crate) fn popover_panel_gap(&self) -> f32 {
+        self.space(Space::Xs).px() + self.space(Space::Xxs).px()
     }
     pub fn number(&self, name: &str) -> Dimension {
         Dimension(

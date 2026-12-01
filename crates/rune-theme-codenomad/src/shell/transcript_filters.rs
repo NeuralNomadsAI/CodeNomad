@@ -353,8 +353,13 @@ pub fn popup<S: 'static>(
                 })
                 .child(rows),
         );
-    let pop =
-        rune_kit::popover::anchored(&crate::kit(dark), body, anchor, Placement::BottomEnd, 6.0);
+    let pop = rune_kit::popover::anchored(
+        &crate::kit(dark),
+        body,
+        anchor,
+        Placement::BottomEnd,
+        t.popover_panel_gap(),
+    );
     if let Some(container) = bounds {
         pop.anchored_in(container)
     } else {

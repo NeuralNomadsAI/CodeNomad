@@ -351,7 +351,7 @@ pub(crate) fn surface<S: 'static>(
         k.elevate(content, &k.elevation.floating),
         trigger_key,
         placement,
-        t.metric("actionMenu", "gutter").px(),
+        t.popover_gap(),
     )
     .transition(rune::Transition::identity())
 }
