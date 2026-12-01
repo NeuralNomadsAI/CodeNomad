@@ -308,10 +308,7 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
                 "initial workspace catalogue did not settle"
             );
             crate::chat::events::poll_chat(&mut rt.state, 64);
-            rt.state
-                .composer
-                .picker
-                .poll(&rt.state.reads, &rt.state.wake);
+            rt.update_if(|s, tx| s.composer.picker.poll(&s.reads, &s.wake, tx));
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         let start = Instant::now();

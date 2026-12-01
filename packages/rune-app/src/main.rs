@@ -396,7 +396,7 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= launcher::desktop_updates::poll(s, tx);
     }
     changed |= workspace::sync_no_session_draft(s);
-    changed |= s.composer.picker.poll(&s.reads, &s.wake);
+    changed |= s.composer.picker.poll(&s.reads, &s.wake, tx);
     changed |= composer::poll_auto_session(s, tx);
     changed |= composer::recall::poll(s);
     changed |= composer::menu::poll(s, tx);

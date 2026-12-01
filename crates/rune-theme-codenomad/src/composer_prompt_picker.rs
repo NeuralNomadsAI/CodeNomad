@@ -1,11 +1,39 @@
 //! Full-width composer `/` command and `@` mention picker (`BA64` / `BA65`), matching Solid
 //! `UnifiedPicker` and `dropdown.css`.
 use crate::{Space, TextRole, kit, layout, tokens};
-use rune::{Color, El, Icon, TextStyle, Tx, col, el, row, text};
+use rune::{Color, El, Icon, ScrollSource, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Placement, popover};
 
 const LIST_MAX_HEIGHT: f32 = 240.0;
-const ROW_MIN_HEIGHT: f32 = 52.0;
+const DESCRIBED_ROW_MIN_HEIGHT: f32 = 52.0;
+const COMPACT_ROW_PADDING_Y: f32 = 6.0; // Solid `py-1.5`.
+
+pub const LIST_KEY: &str = "prompt-picker-list";
+pub const ROW_HEADING_KEY: &str = "heading";
+
+#[derive(Clone, Copy)]
+pub enum ManualScroll {
+    WheelInput,
+    OffsetChanged,
+}
+
+pub fn scroll_list(list: El, on_manual_scroll: impl Fn(ManualScroll) + Clone + 'static) -> El {
+    let on_wheel = on_manual_scroll.clone();
+    popover::fit_scroll(list)
+        .key(LIST_KEY)
+        .on_wheel_any(move |event, tx| {
+            if event.dy != 0.0 {
+                on_wheel(ManualScroll::WheelInput);
+            }
+            tx.live_only();
+            false
+        })
+        .on_scroll_offset(move |pos| {
+            if matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum) {
+                on_manual_scroll(ManualScroll::OffsetChanged);
+            }
+        })
+}
 
 pub const COMMAND_LINES: Icon = Icon {
     name: "picker-command-lines",
@@ -73,7 +101,7 @@ pub fn section_heading(key: String, title: &str, top_border: bool) -> El {
         )
 }
 
-/// Two-level 52px row matching Solid `.dropdown-item` for `/` commands and `@` mentions.
+/// Compact single-line row or an expanded row for entries with secondary text.
 #[allow(clippy::too_many_arguments)]
 pub fn picker_row<S: 'static>(
     key: String,
@@ -84,10 +112,10 @@ pub fn picker_row<S: 'static>(
     accessible_label: &str,
     selected: bool,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
-    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
 ) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
+    let secondary = secondary.filter(|s| !s.trim().is_empty());
     let (glyph, icon_color) = match kind {
         RowKind::Command => (&COMMAND_LINES, t.color("accent-primary")),
         RowKind::Folder => (&FOLDER, t.color("accent-primary")),
@@ -102,6 +130,7 @@ pub fn picker_row<S: 'static>(
     .lh((t.number("font-size-sm").px() * t.number("line-height-normal").px()).ceil());
 
     let mut heading = row()
+        .key(ROW_HEADING_KEY)
         .w_full()
         .min_w(0.0)
         .items_center()
@@ -143,7 +172,7 @@ pub fn picker_row<S: 'static>(
         .items_start()
         .gap(2.0)
         .child(heading);
-    if let Some(desc) = secondary.filter(|s| !s.trim().is_empty()) {
+    if let Some(desc) = secondary {
         body = body.child(
             text(desc)
                 .font(t.text(TextRole::Small))
@@ -159,14 +188,23 @@ pub fn picker_row<S: 'static>(
         Color::TRANSPARENT
     };
 
-    row()
-        .key(key)
+    let row = row();
+    let (row, icon_height, icon_top) = if secondary.is_some() {
+        (
+            row.min_h(DESCRIBED_ROW_MIN_HEIGHT)
+                .py(t.space(Space::Sm).px())
+                .items_start(),
+            18.0,
+            2.0,
+        )
+    } else {
+        (row.py(COMPACT_ROW_PADDING_Y).items_center(), 16.0, 0.0)
+    };
+
+    row.key(key)
         .w_full()
         .min_w(0.0)
-        .min_h(ROW_MIN_HEIGHT)
         .px(t.space(Space::Md).px())
-        .py(t.space(Space::Sm).px())
-        .items_start()
         .gap(t.space(Space::Sm).px())
         .role("option")
         .label(accessible_label)
@@ -178,12 +216,11 @@ pub fn picker_row<S: 'static>(
             t.color("menu-item-hover-bg")
         })
         .cursor(rune::Cursor::Pointer)
-        .on_hover_change(on_hover)
         .on_press_tx(on_press)
         .child(
             el().w(16.0)
-                .h(18.0)
-                .pt(2.0)
+                .h(icon_height)
+                .pt(icon_top)
                 .center()
                 .a11y_hidden()
                 .child(rune::icon(glyph, 16.0).color(icon_color)),
@@ -252,11 +289,7 @@ pub fn popover<S: 'static>(
         );
     }
 
-    let scroll = col()
-        .w_full()
-        .max_h(LIST_MAX_HEIGHT)
-        .min_h(0.0)
-        .child(popover::fit_scroll(list).key("prompt-picker-list"));
+    let scroll = col().w_full().max_h(LIST_MAX_HEIGHT).min_h(0.0).child(list);
 
     let surface = col()
         .key(key)
