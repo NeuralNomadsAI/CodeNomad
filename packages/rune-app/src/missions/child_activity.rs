@@ -6,7 +6,7 @@ use crate::platform::reads::Reads;
 use codenomad_client::{
     backend::Backend,
     history::Result,
-    missions::{Activity, ActorState, NativeChild, Task, TaskMark, TaskStatus},
+    missions::{Activity, ActorState, MissionQuestion, NativeChild, Task, TaskMark, TaskStatus},
 };
 use rune_theme_codenomad::shell::notices::sidebar::SessionBadgeKind;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +20,12 @@ pub(super) fn needs_native(task: &TaskMark, coordinator: &str) -> bool {
             .is_none_or(|id| id == coordinator)
 }
 
+pub(super) struct ActorEvidence {
+    pub states: HashMap<String, ActorState>,
+    pub children: Vec<NativeChild>,
+    pub questions: Vec<MissionQuestion>,
+}
+
 pub(super) async fn actor_evidence(
     backend: &Backend,
     project: &str,
@@ -27,12 +33,13 @@ pub(super) async fn actor_evidence(
     first: Activity,
     reads: &Reads,
     signal: &CancelSignal,
-) -> (HashMap<String, ActorState>, Vec<NativeChild>) {
+) -> ActorEvidence {
     let revision = first.revision;
     let total = first.window.total;
     let order = first.window.order.clone();
     let mut actors = HashMap::new();
     let mut children = Vec::new();
+    let mut questions = Vec::new();
     let mut page = first;
     loop {
         actors.extend(
@@ -41,6 +48,7 @@ pub(super) async fn actor_evidence(
                 .map(|actor| (actor.session_id, actor.request.unwrap_or(actor.state))),
         );
         children.extend(page.native_children);
+        questions.extend(page.questions);
         let offset = page.window.end;
         if offset == total {
             break;
@@ -56,7 +64,11 @@ pub(super) async fn actor_evidence(
         }
         page = next;
     }
-    (actors, children)
+    ActorEvidence {
+        states: actors,
+        children,
+        questions,
+    }
 }
 
 #[derive(Default)]
@@ -317,12 +329,13 @@ mod tests {
                 },
                 coverage: Coverage::Partial,
                 requests: Coverage::Partial,
+                questions: Vec::new(),
                 actors: Vec::new(),
                 family_sessions: None,
                 native_children: Vec::new(),
             };
             let (_cancel, signal) = CancelToken::new();
-            let (actors, _) =
+            let evidence =
                 actor_evidence(&backend, "project", "m", first, &Reads::default(), &signal).await;
             let task: TaskMark = serde_json::from_value(json!({"id":"t","key":"t","status":"ready","updatedAt":1,"actorSessionId":"ses_worker"})).unwrap();
             assert_eq!(
@@ -330,7 +343,7 @@ mod tests {
                     std::iter::once(TaskFact::from(&task)),
                     false,
                     "ses_coord",
-                    Some(&actors),
+                    Some(&evidence.states),
                     None,
                     None,
                     &HashMap::new(),

@@ -43,6 +43,127 @@ fn page(project: &str, order: &str, offset: u64, total: u64, rows: Vec<Summary>)
 }
 
 #[test]
+fn closed_mission_opens_its_observed_request_on_the_first_click() {
+    use codenomad_client::missions::{MissionQuestion, RequestIdentity};
+    use rune::{Env, Runtime};
+
+    let mut panel = panel();
+    panel.summaries.push(summary("mission", "Waiting Mission"));
+    let request = RequestIdentity {
+        session_id: "ses_fixture".into(),
+        id: "form-exact".into(),
+        form: true,
+    };
+    panel.row_activities.insert(
+        "mission".into(),
+        (
+            0,
+            panel.row_activity_epoch,
+            RowObservation {
+                flag_questions: vec![MissionQuestion {
+                    request: request.clone(),
+                    actor_session_id: "ses_fixture".into(),
+                    coordinator_child: None,
+                    decision_tasks: vec![],
+                }],
+                ..Default::default()
+            },
+        ),
+    );
+    type Harness = (Panel, TextEdit, Vec<RequestIdentity>);
+    let mut rt = Runtime::new(
+        (panel, TextEdit::new(""), vec![]),
+        |s: &Harness, _| {
+            crate::strings::with_locale("en", || {
+                super::super::panel_body(
+                    &s.0,
+                    |s: &mut Harness| (Some(&mut s.0), &mut s.1),
+                    rune::el(),
+                    None,
+                    Some(std::rc::Rc::new(
+                        |s: &mut Harness, request, _: &mut rune::Tx| {
+                            assert!(s.0.matches_active_question(&request));
+                            s.2.push(request);
+                        },
+                    )),
+                    false,
+                    |_, _| {},
+                )
+            })
+        },
+        (420.0, 620.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let (x, y) = rt.find("mission-row-mission").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.2.as_slice(), std::slice::from_ref(&request));
+    rt.state.0.settle_question(&request);
+    assert!(!rt.state.0.matches_active_question(&request));
+    assert!(rt.state.0.closed_row_question("mission").is_none());
+}
+
+#[test]
+fn a_linked_child_chevron_clears_after_its_last_exact_request_settles() {
+    use codenomad_client::missions::{MissionQuestion, RequestIdentity};
+    let mut panel = panel();
+    let mut mission = summary("mission", "Waiting");
+    mission.task_count = Some(1);
+    panel.summaries.push(mission);
+    let question = |id: &str| MissionQuestion {
+        request: RequestIdentity {
+            session_id: "worker".into(),
+            id: id.into(),
+            form: true,
+        },
+        actor_session_id: "ses_fixture".into(),
+        coordinator_child: Some("worker".into()),
+        decision_tasks: vec![],
+    };
+    let first = question("first");
+    let last = question("last");
+    let marks = child_activity::Marks {
+        tasks: vec![
+            serde_json::from_value(serde_json::json!({
+                "id":"task","key":"worker-task","status":"ready","updatedAt":1
+            }))
+            .unwrap(),
+        ],
+        ..Default::default()
+    };
+    panel.row_activities.insert(
+        "mission".into(),
+        (
+            0,
+            panel.row_activity_epoch,
+            RowObservation {
+                marks: Some(Arc::new(marks)),
+                task_questions: vec![first.clone(), last.clone()],
+                native: child_activity::native::Evidence {
+                    states: HashMap::from([("worker-task".into(), ActorState::Form)]),
+                    links: HashMap::from([("worker-task".into(), "worker".into())]),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ),
+    );
+    assert_eq!(
+        panel.child_activity(&panel.summaries[0]),
+        Some(SessionBadgeKind::Permission)
+    );
+    panel.settle_question(&first.request);
+    assert_eq!(
+        panel.child_activity(&panel.summaries[0]),
+        Some(SessionBadgeKind::Permission)
+    );
+    panel.settle_question(&last.request);
+    assert_eq!(panel.child_activity(&panel.summaries[0]), None);
+}
+
+#[test]
 fn completed_mission_chevron_follows_its_children_independent_of_selection_and_fold() {
     use ActorState::{Background, Form, IdleWithoutReport, Permission, Queued, Running};
     use SessionBadgeKind::{Idle, Working};
@@ -1513,6 +1634,7 @@ fn ba92_and_ba57_single_selection_toolbar_handoff_no_scenario_chip_and_task_read
                     |h: &mut Harness| (Some(&mut h.panel), &mut h.fallback),
                     rune::el(),
                     Some(open_conv.clone()),
+                    None,
                     false,
                     |_, _| {},
                 );

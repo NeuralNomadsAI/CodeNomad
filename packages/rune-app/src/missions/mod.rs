@@ -14,7 +14,9 @@ mod lifecycle_view;
 mod observation;
 mod one_time;
 mod one_time_view;
+mod questions;
 mod reader;
+mod recovery;
 mod task_rows;
 pub(crate) mod task_seen;
 mod view;
@@ -32,6 +34,7 @@ pub(crate) use lifecycle_view::{confirmation, controls};
 #[cfg(test)]
 pub(crate) use reader::view::view as reader_view;
 pub(crate) use reader::view::view_with_open as reader_view_with_open;
+pub(crate) use recovery::{Recovery, controls as recovery_controls};
 pub(crate) use task_seen::TaskSeen;
 #[cfg(test)]
 pub(crate) use view::panel;

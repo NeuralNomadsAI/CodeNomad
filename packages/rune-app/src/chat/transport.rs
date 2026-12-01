@@ -93,6 +93,7 @@ fn launch(
     let (out, incoming) = bounded(64);
     let (commands, input) = bounded(1);
     s.incoming = Some(incoming);
+    s.pending_mission_question = None;
     s.conversation_client_id = match &startup {
         Startup::Bound(backend) => Some(backend.client_id.clone()),
         Startup::Configured { .. } => None,

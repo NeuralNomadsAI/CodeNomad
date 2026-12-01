@@ -105,6 +105,13 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
                 &entry.key,
                 control,
             ))
+            .child(missions::recovery_controls(
+                panel,
+                &ui.mission_lifecycle,
+                &ui.mission_recovery,
+                &entry.key,
+                recover,
+            ))
             .child(missions::briefing_controls(
                 panel,
                 &ui.mission_briefing,
@@ -117,6 +124,7 @@ pub(crate) fn mission_panel(s: &State, touch: bool) -> El {
             mission_edit,
             actions,
             Some(std::rc::Rc::new(open_mission_conversation)),
+            Some(std::rc::Rc::new(open_mission_question)),
             touch,
             on_mission_reader_open,
         )
@@ -294,7 +302,59 @@ fn briefing_act(
     }
 }
 
+fn recover(
+    s: &mut State,
+    source: &missions::Source,
+    target: &codenomad_client::missions::RecoveryTarget,
+    revision: u64,
+) {
+    if !crate::shell::right_panel_visible(s) || right_panel_tab(s) != RightPanelTab::Missions {
+        return;
+    }
+    let Some(connection) = s
+        .screen
+        .launcher()
+        .filter(|launcher| !launcher.authentication_required)
+        .and_then(|launcher| launcher.connection.as_ref())
+    else {
+        return;
+    };
+    let Some(ui) = &mut s.workspace else { return };
+    let entry = &mut ui.entries[ui.active];
+    if let Some(panel) = &entry.missions
+        && entry.binding.as_ref().is_some_and(|binding| {
+            panel.matches(binding) && binding.client.same_connection(&connection.client)
+        })
+    {
+        panel.recover(
+            &entry.key,
+            &ui.mission_lifecycle,
+            &mut ui.mission_recovery,
+            source,
+            target,
+            revision,
+        );
+    }
+}
+
 fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::Tx) {
+    open_mission_target(s, session_id, None, tx);
+}
+
+fn open_mission_question(
+    s: &mut State,
+    question: codenomad_client::missions::RequestIdentity,
+    tx: &mut rune::Tx,
+) {
+    open_mission_target(s, question.session_id.clone(), Some(question), tx);
+}
+
+fn open_mission_target(
+    s: &mut State,
+    session_id: String,
+    question: Option<codenomad_client::missions::RequestIdentity>,
+    tx: &mut rune::Tx,
+) {
     let reader_open = s
         .workspace
         .as_ref()
@@ -316,7 +376,10 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
         s.workspace.as_ref().and_then(|ui| {
             let entry = &ui.entries[ui.active];
             let panel = entry.missions.as_ref()?;
-            let owned = panel.owns_conversation_target(&session_id);
+            let owned = question.as_ref().map_or_else(
+                || panel.owns_conversation_target(&session_id),
+                |question| panel.matches_active_question(question),
+            );
             Some((
                 entry.binding.as_ref()?,
                 entry.project.as_ref()?.id.as_str(),
@@ -367,7 +430,7 @@ fn open_mission_conversation(s: &mut State, session_id: String, tx: &mut rune::T
         }
         s.shell.close_floating(tx);
     }
-    crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), tx);
+    crate::launcher::choose_mission_conversation(s, session_id, Some(panel_epoch), question, tx);
     tx.instant();
 }
 
@@ -375,6 +438,7 @@ pub(crate) fn mission_navigation_still_valid(
     s: &State,
     epoch: (u64, u64),
     session_id: &str,
+    question: Option<&codenomad_client::missions::RequestIdentity>,
 ) -> bool {
     let Some(panel) = mission_owner(s) else {
         return false;
@@ -383,7 +447,10 @@ pub(crate) fn mission_navigation_still_valid(
         crate::shell::right_panel_visible(s) && right_panel_tab(s) == RightPanelTab::Missions;
     (panel_open || panel.has_reader())
         && panel.navigation_epoch() == epoch
-        && panel.matches_active_conversation_target(session_id)
+        && question.map_or_else(
+            || panel.matches_active_conversation_target(session_id),
+            |question| panel.matches_active_question(question),
+        )
 }
 
 fn mission_owner(s: &State) -> Option<&missions::Panel> {
@@ -476,6 +543,8 @@ pub(super) fn poll_missions(
             .map(|(key, _)| key)
     })
     .flatten();
+    let (recovery_done, refresh_recovery) = ui.mission_recovery.poll(current_source.as_ref());
+    changed |= recovery_done;
     ui.mission_lifecycle
         .retain_checks_for(current_source.as_ref());
     if ui
@@ -562,6 +631,9 @@ pub(super) fn poll_missions(
                 continue;
             }
             let visible = mounted && saved.view.right_panel == RightPanelTab::Missions;
+            if visible && refresh_recovery {
+                panel.refresh();
+            }
             if !visible {
                 panel.show(false);
             }
@@ -747,7 +819,11 @@ pub(crate) fn mission_event(s: &mut State, event: Option<&WorkspaceEvent>) {
         Some(WorkspaceEvent::MissionActivityChanged {
             workspace_id,
             session_id,
+            settled_request,
         }) if workspace_id == &project.id => {
+            if let Some(request) = settled_request {
+                panel.settle_question(request);
+            }
             panel.activity_changed(ui.clock, session_id.as_deref());
         }
         Some(WorkspaceEvent::SessionMoved { workspace_id, .. }) if workspace_id == &project.id => {

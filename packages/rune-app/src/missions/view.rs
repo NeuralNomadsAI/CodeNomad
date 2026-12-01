@@ -1,6 +1,7 @@
 use super::{
     calendars::summary as cal_summary,
     directory::{Kind, Panel, StagedPrimaryKind, ToolbarStaging},
+    questions::OpenQuestion,
     task_rows::{OpenTask, task_conversation_with_actors},
 };
 use crate::strings::{locale, t};
@@ -44,7 +45,7 @@ impl<S> Scoped<S> {
 /// Panel content only. The Shell owns its occurrence, visibility and mounting.
 #[cfg(test)]
 pub(crate) fn panel<S: 'static>(ui: &Panel, owner: Owner<S>) -> El {
-    panel_body(ui, owner, rune::el(), None, false, |_, _| {})
+    panel_body(ui, owner, rune::el(), None, None, false, |_, _| {})
 }
 
 pub(crate) fn panel_body<S: 'static>(
@@ -52,6 +53,7 @@ pub(crate) fn panel_body<S: 'static>(
     owner: Owner<S>,
     actions: El,
     open_task: Option<OpenTask<S>>,
+    open_question: Option<OpenQuestion<S>>,
     touch: bool,
     on_reader_open: fn(&mut S, &mut Tx),
 ) -> El {
@@ -83,6 +85,7 @@ pub(crate) fn panel_body<S: 'static>(
         let leaf = item.task_count == Some(0) && programming.is_none();
         let expanded = ui.is_mission_expanded(&id);
         let scoped_row = scoped.clone();
+        let open_row_question = open_question.clone();
         let scoped_expand = scoped.clone();
         let chevron = (!leaf).then(|| {
             let chevron_label = t(if expanded {
@@ -135,6 +138,12 @@ pub(crate) fn panel_body<S: 'static>(
             move |state, tx| {
                 if let Some(panel) = scoped_row.get(state).0 {
                     panel.select(&id);
+                    if panel.selected.as_deref() == Some(id.as_str())
+                        && let (Some(open), Some(question)) =
+                            (&open_row_question, panel.selected_question())
+                    {
+                        open(state, question, tx);
+                    }
                     tx.instant();
                 }
             },
@@ -148,6 +157,7 @@ pub(crate) fn panel_body<S: 'static>(
                 ui,
                 scoped.clone(),
                 actions,
+                open_question.clone(),
                 on_reader_open,
             )));
         }
@@ -186,6 +196,7 @@ pub(crate) fn panel_body<S: 'static>(
             ui,
             scoped.clone(),
             actions,
+            open_question,
             on_reader_open,
         )));
     }
@@ -466,8 +477,9 @@ fn build_selection_toolbar<S: 'static>(
         };
 
         let bar = mtheme::selection_toolbar(t("missionsPanel.picker.actions"))
-            .child(
-                mtheme::toolbar_icon_button(
+            .child(match staged.recovery {
+                Some(recovery) => recovery_button::<S>(recovery),
+                None => mtheme::toolbar_icon_button(
                     &mtheme::PLAY,
                     t("missionsPanel.action.start"),
                     ActionTone::Neutral,
@@ -477,7 +489,7 @@ fn build_selection_toolbar<S: 'static>(
                     |_: &mut S, _: &mut Tx| {},
                 )
                 .key("mission-control-primary"),
-            )
+            })
             .child(
                 mtheme::toolbar_icon_button(
                     &mtheme::SQUARE,
@@ -589,6 +601,8 @@ fn build_selection_toolbar<S: 'static>(
             },
         )
         .key("mission-control-primary")
+    } else if let Some(recovery) = staged.recovery {
+        recovery_button::<S>(recovery)
     } else if let Some(primary) = staged.primary {
         let press = primary.press;
         mtheme::toolbar_icon_button(
@@ -918,6 +932,27 @@ fn build_selection_toolbar<S: 'static>(
     (bar, overlay)
 }
 
+fn recovery_button<S: 'static>(action: super::directory::StagedAction) -> El {
+    let button = mtheme::toolbar_icon_button(
+        action.glyph,
+        action.label,
+        ActionTone::Neutral,
+        action.disabled,
+        action.focusable_when_disabled,
+        None,
+        move |state: &mut S, tx| {
+            if let Some(state) = (state as &mut dyn Any).downcast_mut::<crate::State>() {
+                (action.press)(state, tx);
+            }
+        },
+    )
+    .key("mission-control-primary");
+    match action.help {
+        Some(help) => button.help(help).description(help),
+        None => button,
+    }
+}
+
 fn page_footer<S: 'static>(ui: &Panel, owner: Scoped<S>, kind: Kind) -> El {
     let mut footer = mtheme::column();
     if ui.busy(kind) && !(kind == Kind::Cleanups && ui.busy(Kind::Summaries)) {
@@ -960,6 +995,7 @@ fn detail<S: 'static>(
     ui: &Panel,
     owner: Scoped<S>,
     actions: El,
+    open_question: Option<OpenQuestion<S>>,
     on_reader_open: fn(&mut S, &mut Tx),
 ) -> El {
     let detail = &ui.detail;
@@ -1055,8 +1091,13 @@ fn detail<S: 'static>(
         let on_select: super::task_rows::TaskSelect<S> = Rc::new(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
-                    if panel.select_task(&mission_id, &task_id, &task_key) {
+                    let followed = panel.select_task(&mission_id, &task_id, &task_key);
+                    let question = panel.selected_question();
+                    if followed {
                         on_reader_open(s, tx);
+                    }
+                    if let (Some(open), Some(question)) = (&open_question, question) {
+                        open(s, question, tx);
                     }
                     tx.instant();
                 }
@@ -1070,6 +1111,7 @@ fn detail<S: 'static>(
                 ui.observation.actor_states(),
             )),
             Some(marks),
+            Rc::new(ui.questions().by_task.into_keys().collect()),
         ));
     }
     if detail.busy() || detail.snapshot.is_none() && !detail.failed {
@@ -1140,7 +1182,13 @@ fn mission_row_state<'a>(
     Option<&'a CalendarView>,
 ) {
     let activity = ui.row_activity(item);
-    let launch_mark = if activity.is_some_and(|a| a.has_permission) {
+    let question = if ui.selected.as_deref() == Some(item.id.as_str()) {
+        ui.questions().mission.is_some()
+            || !ui.observation.questions_complete() && ui.closed_row_question(&item.id).is_some()
+    } else {
+        ui.closed_row_question(&item.id).is_some()
+    };
+    let launch_mark = if question {
         MissionMark::Permission
     } else {
         let run = item.run_state.unwrap_or(RunState::Running);

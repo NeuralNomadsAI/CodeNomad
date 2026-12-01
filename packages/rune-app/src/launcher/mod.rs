@@ -278,7 +278,7 @@ pub struct Launcher {
     selection_ticket: Option<u64>,
     cold_selection: Option<sessions::ColdSelection>,
     close_mission_reader_on_bind: bool,
-    mission_navigation: Option<((u64, u64), String)>,
+    mission_navigation: Option<sessions::MissionNavigation>,
     rebinding_failed: bool,
     boot: Option<Receiver<Result<(Backend, crate::platform::LocalHost)>>>,
     host: Option<crate::platform::LocalHost>,
@@ -1462,8 +1462,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .screen
         .launcher()
         .and_then(|l| l.mission_navigation.as_ref())
-        .is_some_and(|(epoch, session_id)| {
-            !crate::workspace::mission_navigation_still_valid(s, *epoch, session_id)
+        .is_some_and(|navigation| {
+            !crate::workspace::mission_navigation_still_valid(
+                s,
+                navigation.epoch,
+                &navigation.session_id,
+                navigation.question.as_ref(),
+            )
         });
     let Some(l) = s.screen.launcher_mut() else {
         return changed;
@@ -1881,7 +1886,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             s,
                             b.session,
                             selection_ticket.or(retry_ticket),
-                            mission_navigation.map(|(epoch, _)| epoch),
+                            mission_navigation,
                         );
                     } else {
                         choose_destination(s, b.session, retry_ticket, tx);
@@ -1896,6 +1901,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                             dismiss,
                             selection_ticket,
                             close_mission_reader,
+                            mission_navigation,
                         );
                         tx.instant();
                         return true;
@@ -1906,6 +1912,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         crate::workspace::close_mission_reader(s);
                     }
                     sessions::bind_selected(s, b, title, visit, &slug, cold, tx);
+                    sessions::reveal_mission_question(
+                        s,
+                        mission_navigation.and_then(|nav| nav.question),
+                    );
                 }
             } else {
                 if let Some(l) = s.screen.launcher_mut() {

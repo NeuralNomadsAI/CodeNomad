@@ -87,6 +87,7 @@ pub enum WorkspaceEvent {
     MissionActivityChanged {
         workspace_id: String,
         session_id: Option<String>,
+        settled_request: Option<crate::missions::RequestIdentity>,
     },
     PermissionReceiptsChanged {
         message: Option<String>,

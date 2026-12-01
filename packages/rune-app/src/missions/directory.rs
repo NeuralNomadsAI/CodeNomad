@@ -32,6 +32,8 @@ const ROW_ACTIVITY_INTERVAL: f64 = 5.0;
 #[derive(Default)]
 struct RowObservation {
     display: RowActivity,
+    flag_questions: Vec<codenomad_client::missions::MissionQuestion>,
+    task_questions: Vec<codenomad_client::missions::MissionQuestion>,
     family_sessions: Option<HashSet<String>>,
     // Marks are captured at the summary revision; native activity changes independently.
     marks: Option<Arc<child_activity::Marks>>,
@@ -43,6 +45,30 @@ struct RowObservation {
     flag_observed: bool,
     flag_only: bool,
     marks_only: bool,
+}
+
+impl RowObservation {
+    fn remove_settled_child_marks(
+        &mut self,
+        pending: impl Fn(&codenomad_client::missions::RequestIdentity) -> bool,
+    ) {
+        let questions = self.task_questions.iter().chain(&self.native.questions);
+        let waiting: HashSet<_> = questions
+            .clone()
+            .filter(|q| pending(&q.request))
+            .filter_map(|q| q.coordinator_child.as_deref())
+            .collect();
+        let settled: HashSet<_> = questions
+            .filter(|q| !pending(&q.request))
+            .filter_map(|q| q.coordinator_child.as_deref())
+            .collect();
+        self.native.states.retain(|key, state| {
+            !matches!(state, ActorState::Form | ActorState::Permission)
+                || self.native.links.get(key).is_none_or(|id| {
+                    !settled.contains(id.as_str()) || waiting.contains(id.as_str())
+                })
+        });
+    }
 }
 
 fn flag_probe_wanted(row: &Summary) -> bool {
@@ -153,6 +179,7 @@ pub(super) struct StagedAction {
 #[derive(Default)]
 pub(super) struct ToolbarStaging {
     pub primary: Option<StagedAction>,
+    pub recovery: Option<StagedAction>,
     pub stop: Option<StagedAction>,
     pub interrupt: Option<StagedAction>,
     pub replay: Option<StagedAction>,
@@ -224,6 +251,68 @@ pub(crate) struct Panel {
 const KINDS: [Kind; 2] = [Kind::Summaries, Kind::Cleanups];
 
 impl Panel {
+    pub(super) fn question_task_links(
+        &self,
+        mission: &str,
+        revision: u64,
+    ) -> Option<&HashMap<String, String>> {
+        let (seen_revision, _, row) = self.row_activities.get(mission)?;
+        (*seen_revision == revision).then_some(&row.native.links)
+    }
+
+    pub(super) fn cached_task_questions(
+        &self,
+        mission: &str,
+        revision: u64,
+    ) -> impl Iterator<Item = &codenomad_client::missions::MissionQuestion> {
+        self.row_activities
+            .get(mission)
+            .filter(move |(seen, epoch, _)| {
+                *seen == revision
+                    && *epoch == self.row_activity_epoch
+                    && !self.row_activity_dirty.contains_key(mission)
+            })
+            .into_iter()
+            .flat_map(|(_, _, row)| row.task_questions.iter().chain(&row.native.questions))
+    }
+
+    pub(super) fn closed_row_questions(
+        &self,
+        mission: &str,
+    ) -> impl Iterator<Item = &codenomad_client::missions::RequestIdentity> {
+        self.row_activities
+            .get(mission)
+            .filter(move |(revision, epoch, _)| {
+                *epoch == self.row_activity_epoch
+                    && self
+                        .summaries
+                        .iter()
+                        .any(|row| row.id == mission && row.revision == *revision)
+                    && !self.row_activity_dirty.contains_key(mission)
+            })
+            .into_iter()
+            .flat_map(|(_, _, row)| &row.flag_questions)
+            .map(|q| &q.request)
+            .filter(|request| self.observation.request_pending(request))
+    }
+
+    pub(super) fn closed_row_question(
+        &self,
+        mission: &str,
+    ) -> Option<codenomad_client::missions::RequestIdentity> {
+        self.closed_row_questions(mission).next().cloned()
+    }
+
+    pub(crate) fn settle_question(
+        &mut self,
+        request: &codenomad_client::missions::RequestIdentity,
+    ) {
+        self.observation.settle_request(request);
+        for (_, _, row) in self.row_activities.values_mut() {
+            row.remove_settled_child_marks(|request| self.observation.request_pending(request));
+        }
+    }
+
     pub(crate) fn is_composing(&self) -> bool {
         self.filter.is_composing() || self.calendars.is_composing() || self.one_time.is_composing()
     }
@@ -590,7 +679,7 @@ impl Panel {
         }
     }
 
-    pub(super) fn refresh(&mut self) {
+    pub(crate) fn refresh(&mut self) {
         self.selected_task_lookup_failed = None;
         if self.visible {
             self.detail.refresh();
@@ -1589,6 +1678,10 @@ impl Panel {
                         .iter()
                         .any(|row| row.id == id && row.revision == revision)
                 {
+                    let current = self
+                        .row_activity_dirty
+                        .get(&id)
+                        .is_none_or(|change| !change.affects(flag));
                     let (old_revision, freshness, entry) =
                         self.row_activities.entry(id).or_default();
                     if *old_revision != revision {
@@ -1596,9 +1689,13 @@ impl Panel {
                         *freshness = 0;
                         *entry = RowObservation::default();
                     }
-                    changed |= entry.display != flag.display;
+                    changed = true;
                     entry.display = flag.display;
+                    entry.flag_questions.clone_from(&flag.flag_questions);
                     entry.family_sessions.clone_from(&flag.family_sessions);
+                    if current {
+                        *freshness = epoch;
+                    }
                 }
                 continue;
             }
@@ -1648,6 +1745,7 @@ impl Panel {
                     if activity.actors.is_none() && *old_revision == revision {
                         activity.actors = old.actors.take();
                         activity.native = std::mem::take(&mut old.native);
+                        activity.task_questions = std::mem::take(&mut old.task_questions);
                     }
                     if *old_revision == revision {
                         if !answered_marks {
@@ -1657,6 +1755,9 @@ impl Panel {
                     }
                     if !activity.flag_observed {
                         activity.display = old.display;
+                        if *old_revision == revision {
+                            activity.flag_questions = std::mem::take(&mut old.flag_questions);
+                        }
                     }
                 }
                 let superseded = self
@@ -1674,6 +1775,9 @@ impl Panel {
                 }
                 // Keep the last good display. An overlapping event fences this result's
                 // family scope and owes one trailing read.
+                activity.remove_settled_child_marks(|request| {
+                    self.observation.request_pending(request)
+                });
                 self.row_activities
                     .insert(id, (revision, if superseded { 0 } else { epoch }, activity));
                 changed = true;
@@ -1856,7 +1960,7 @@ impl Panel {
             self.control_fields.cancel();
             self.cancel_row_activities();
             self.detail.clear();
-            self.observation = Observation::default();
+            self.observation.reset();
             self.selected = Some(id.into());
             if self
                 .summaries
@@ -1957,7 +2061,10 @@ impl Panel {
         }
         self.row_activities
             .get(&item.id)
-            .map(|(_, _, activity)| activity.display)
+            .map(|(_, _, activity)| RowActivity {
+                has_permission: self.closed_row_question(&item.id).is_some(),
+                ..activity.display
+            })
     }
 
     pub(super) fn child_activity(&self, item: &Summary) -> Option<SessionBadgeKind> {
@@ -2314,11 +2421,22 @@ impl Panel {
                                 observation.display =
                                     RowActivity::from_activity(&page, &coordinator);
                                 observation.flag_observed = true;
+                                if page.revision == revision {
+                                    observation.flag_questions.extend(
+                                        page.questions
+                                            .iter()
+                                            .filter(|question| {
+                                                question.actor_session_id == coordinator
+                                            })
+                                            .cloned(),
+                                    );
+                                }
                                 if wants_marks && !signal.is_cancelled() {
                                     // The existing flag has its own read deadline. A stalled
                                     // task scan or native lookup cannot hide its observation.
                                     let flag = RowObservation {
                                         display: observation.display,
+                                        flag_questions: observation.flag_questions.clone(),
                                         family_sessions: page
                                             .family_sessions
                                             .clone()
@@ -2427,11 +2545,15 @@ impl Panel {
                                     .take()
                                     .filter(|_| activity.revision == revision);
                                 if wants_marks {
-                                    let (mut actors, mut children) =
-                                        child_activity::actor_evidence(
-                                            &backend, &project, &id, activity, &reads, &signal,
-                                        )
-                                        .await;
+                                    let child_activity::ActorEvidence {
+                                        states: mut actors,
+                                        mut children,
+                                        questions,
+                                    } = child_activity::actor_evidence(
+                                        &backend, &project, &id, activity, &reads, &signal,
+                                    )
+                                    .await;
+                                    observation.task_questions = questions;
                                     if let Some(marks) = &observation.marks {
                                         child_activity::native::fill_unknown_actors(
                                             &backend,

@@ -3,7 +3,7 @@ use crate::{missions::detail::CancelSignal, platform::reads::Reads};
 use codenomad_client::{
     backend::Backend,
     history::valid_id,
-    missions::{ActorState, NativeChild, TaskMark},
+    missions::{ActorState, MissionQuestion, NativeChild, RequestIdentity, TaskMark},
 };
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
@@ -50,6 +50,7 @@ pub(in crate::missions) async fn children(
 pub(in crate::missions) struct Evidence {
     pub states: HashMap<String, ActorState>,
     pub links: HashMap<String, String>,
+    pub questions: Vec<MissionQuestion>,
 }
 
 pub(in crate::missions) async fn observe(
@@ -191,7 +192,15 @@ pub(in crate::missions) async fn observe(
         let child = children[id];
         let mut state = child.request;
         if state.is_none() && !child.requests_observed {
-            state = pending(backend, id, reads, signal).await;
+            if let Some((observed, request)) = pending(backend, id, reads, signal).await {
+                state = Some(observed);
+                evidence.questions.push(MissionQuestion {
+                    request,
+                    actor_session_id: coordinator.to_owned(),
+                    coordinator_child: Some(id.to_owned()),
+                    decision_tasks: Vec::new(),
+                });
+            }
         }
         if let Some(state) = state.or_else(|| {
             (!active["data"][id].is_null() && active["data"][id] != false)
@@ -233,10 +242,13 @@ pub(in crate::missions) async fn fill_unknown_actors(
         .and_then(std::result::Result::ok)
         .unwrap_or_default();
     for id in missing {
-        let state = pending(backend, id, reads, signal).await.or_else(|| {
-            (!active["data"][id].is_null() && active["data"][id] != false)
-                .then_some(ActorState::Running)
-        });
+        let state = pending(backend, id, reads, signal)
+            .await
+            .map(|(state, _)| state)
+            .or_else(|| {
+                (!active["data"][id].is_null() && active["data"][id] != false)
+                    .then_some(ActorState::Running)
+            });
         if let Some(state) = state {
             actors.insert(id.to_owned(), state);
         }
@@ -248,16 +260,21 @@ async fn pending(
     child: &str,
     reads: &Reads,
     signal: &CancelSignal,
-) -> Option<ActorState> {
+) -> Option<(ActorState, RequestIdentity)> {
     let mut binding = backend.clone();
     binding.session = child.to_owned();
-    if signal
+    let identity = |id, form| RequestIdentity {
+        session_id: child.to_owned(),
+        id,
+        form,
+    };
+    if let Some(first) = signal
         .with_background(reads, binding.permissions_snapshot())
         .await
         .flatten()
-        .is_some_and(|permissions| !permissions.is_empty())
+        .and_then(|permissions| permissions.into_iter().next())
     {
-        return Some(ActorState::Permission);
+        return Some((ActorState::Permission, identity(first.id, false)));
     }
     let path = format!("session/{child}/form");
     let response = signal
@@ -265,7 +282,8 @@ async fn pending(
         .await?
         .ok()?;
     let forms = codenomad_client::agent_api::forms(&response, child).ok()?;
-    (!forms.is_empty()).then_some(ActorState::Form)
+    let first = forms.into_iter().next()?;
+    Some((ActorState::Form, identity(first.id, true)))
 }
 
 fn created_at(message: &Value) -> u64 {

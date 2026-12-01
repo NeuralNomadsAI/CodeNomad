@@ -1,5 +1,6 @@
 use super::{Backend, Instant, Launcher, Reply, Session, Sessions, State, TextEdit, Tx, bounded};
 use crate::{Phase, catalog::SessionMissing};
+use codenomad_client::missions::RequestIdentity;
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -56,6 +57,12 @@ fn cold_from_proof(proof: PlacementProof) -> Option<ColdHistory> {
     })
 }
 
+pub(super) struct MissionNavigation {
+    pub epoch: (u64, u64),
+    pub session_id: String,
+    pub question: Option<RequestIdentity>,
+}
+
 impl ColdSelection {
     pub(super) fn placement_current(&self) -> bool {
         self.fence.placement_current()
@@ -82,6 +89,7 @@ pub(super) fn retry_cold_selection(
     dismiss: Option<u64>,
     ticket: Option<u64>,
     close_mission_reader: bool,
+    mission_navigation: Option<MissionNavigation>,
 ) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -109,6 +117,7 @@ pub(super) fn retry_cold_selection(
     });
     l.selection_ticket = ticket;
     l.close_mission_reader_on_bind = close_mission_reader;
+    l.mission_navigation = mission_navigation;
     l.launch_job("sessionList.reload.error", true, async move {
         let started = Instant::now();
         let (bound, session, slug) = b.bind_session_placed(&p, &id, false).await?;
@@ -667,6 +676,7 @@ pub(crate) fn choose_mission_conversation(
     s: &mut State,
     id: String,
     mission_epoch: Option<(u64, u64)>,
+    question: Option<RequestIdentity>,
     tx: &mut Tx,
 ) {
     s.notifications.supersede_navigation();
@@ -678,6 +688,7 @@ pub(crate) fn choose_mission_conversation(
         if s.shell.floating_panel().is_some() {
             s.shell.close_floating(tx);
         }
+        reveal_mission_question(s, question);
     } else {
         choose_from_inner(
             s,
@@ -685,7 +696,11 @@ pub(crate) fn choose_mission_conversation(
             s.shell.floating_panel(),
             Some(ticket),
             true,
-            mission_epoch.map(|epoch| (epoch, id)),
+            mission_epoch.map(|epoch| MissionNavigation {
+                epoch,
+                session_id: id,
+                question,
+            }),
         );
     }
 }
@@ -694,16 +709,25 @@ pub(super) fn retry_mission_conversation(
     s: &mut State,
     id: String,
     ticket: Option<u64>,
-    mission_epoch: Option<(u64, u64)>,
+    mission_navigation: Option<MissionNavigation>,
 ) {
-    choose_from_inner(
-        s,
-        vec![(id.clone(), None)],
-        None,
-        ticket,
-        true,
-        mission_epoch.map(|epoch| (epoch, id)),
-    );
+    choose_from_inner(s, vec![(id, None)], None, ticket, true, mission_navigation);
+}
+
+pub(super) fn reveal_mission_question(s: &mut State, question: Option<RequestIdentity>) {
+    if let Some(question) = question
+        && crate::workspace::active_session(s) == Some(question.session_id.as_str())
+    {
+        if let Some(agent) = &mut s.agent {
+            agent.reveal_mission_question(question);
+        } else if let Some(client) = &s.conversation_client_id {
+            s.pending_mission_question = Some((
+                client.clone(),
+                s.notifications.navigation_ticket(),
+                question,
+            ));
+        }
+    }
 }
 
 pub(crate) fn choose_destination(s: &mut State, id: String, ticket: Option<u64>, tx: &mut Tx) {
@@ -741,7 +765,7 @@ fn choose_from_inner(
     dismiss: Option<u64>,
     ticket: Option<u64>,
     close_mission_reader: bool,
-    mission_navigation: Option<((u64, u64), String)>,
+    mission_navigation: Option<MissionNavigation>,
 ) {
     let recovery = candidates
         .first()
@@ -1461,6 +1485,35 @@ mod ba53_tests {
         rt.update(|s, tx| bind(s, b_a.clone(), "Session A".into(), None, "root", tx));
         rt.state.phase = Phase::Ready;
         (rt, b_a, b_b)
+    }
+
+    #[test]
+    fn mission_question_survives_binding_a_conversation_without_a_warm_dock() {
+        let (mut rt, _, worker) = setup_workspace_state();
+        let (out, incoming) = bounded(1);
+        rt.update(|s, tx| {
+            bind(s, worker.clone(), "Worker".into(), None, "root", tx);
+            assert!(s.agent.is_none());
+            reveal_mission_question(
+                s,
+                Some(RequestIdentity {
+                    session_id: worker.session.clone(),
+                    id: "exact".into(),
+                    form: true,
+                }),
+            );
+            s.incoming = Some(incoming);
+            out.try_send(crate::transport::Event::Connected(worker.clone()))
+                .unwrap();
+            assert!(crate::poll_chat(s, 4));
+            let dock = s.agent.as_mut().unwrap();
+            dock.test_apply_forms(vec![
+                sample_question_form("older"),
+                sample_question_form("exact"),
+            ]);
+            assert_eq!(dock.selected, "exact");
+            assert!(!dock.dock_collapsed);
+        });
     }
 
     #[test]

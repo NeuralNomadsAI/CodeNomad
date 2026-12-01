@@ -7,11 +7,11 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{Activity, ActorState, DirectoryChanged},
+    missions::{Activity, ActorState, DirectoryChanged, MissionQuestion, RequestIdentity},
     runtime::timeout,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
     time::Duration,
 };
@@ -61,6 +61,7 @@ fn actor_state_rank(state: ActorState) -> u8 {
 #[derive(Default)]
 pub(super) struct Observation {
     pages: Vec<Activity>,
+    settled_requests: VecDeque<RequestIdentity>,
     current_actors: Rc<HashSet<String>>,
     current_actor_states: Rc<HashMap<String, ActorState>>,
     current_end: Option<u64>,
@@ -97,6 +98,7 @@ impl Observation {
                 },
                 coverage: Coverage::Observed,
                 requests: Coverage::Observed,
+                questions: Vec::new(),
                 actors: vec![actor],
                 family_sessions: None,
                 native_children: Vec::new(),
@@ -126,6 +128,41 @@ impl Observation {
         self.current_actor_states.clone()
     }
 
+    pub fn questions(&self) -> impl Iterator<Item = &MissionQuestion> {
+        self.pages
+            .iter()
+            .filter(|page| self.current(page))
+            .flat_map(|page| &page.questions)
+            .filter(|question| self.request_pending(&question.request))
+    }
+
+    pub fn request_pending(&self, request: &RequestIdentity) -> bool {
+        !self.settled_requests.contains(request)
+    }
+
+    pub fn questions_complete(&self) -> bool {
+        self.pages.iter().any(|page| {
+            self.current(page) && page.requests == codenomad_client::missions::Coverage::Observed
+        })
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self {
+            settled_requests: std::mem::take(&mut self.settled_requests),
+            ..Self::default()
+        };
+    }
+
+    pub fn settle_request(&mut self, request: &RequestIdentity) {
+        if !self.settled_requests.contains(request) {
+            if self.settled_requests.len() == 512 {
+                self.settled_requests.pop_front();
+            }
+            self.settled_requests.push_back(request.clone());
+            self.rebuild_current_actors();
+        }
+    }
+
     pub(super) fn has_current_page(&self) -> bool {
         self.pages.iter().any(|page| self.current(page))
     }
@@ -134,9 +171,30 @@ impl Observation {
         let mut actors = HashSet::new();
         let mut states: HashMap<String, ActorState> = HashMap::new();
         for page in self.pages.iter().filter(|page| self.current(page)) {
+            let pending: HashSet<_> = page
+                .questions
+                .iter()
+                .filter(|q| self.request_pending(&q.request))
+                .map(|q| q.actor_session_id.as_str())
+                .collect();
+            let settled: HashSet<_> = page
+                .questions
+                .iter()
+                .filter(|q| !self.request_pending(&q.request))
+                .map(|q| q.actor_session_id.as_str())
+                .collect();
             for actor in &page.actors {
                 actors.insert(actor.session_id.clone());
-                let next = actor.request.unwrap_or(actor.state);
+                let mut next = actor.request.unwrap_or(actor.state);
+                if matches!(next, ActorState::Form | ActorState::Permission)
+                    && settled.contains(actor.session_id.as_str())
+                    && !pending.contains(actor.session_id.as_str())
+                {
+                    next = match actor.state {
+                        ActorState::Form | ActorState::Permission => ActorState::Unknown,
+                        state => state,
+                    };
+                }
                 states
                     .entry(actor.session_id.clone())
                     .and_modify(|prev| {
@@ -163,25 +221,32 @@ impl Observation {
                 out.coordinator_state = part.coordinator_state;
             }
         }
+        out.has_permission = self
+            .questions()
+            .any(|q| q.actor_session_id == coordinator_session_id);
+        if matches!(
+            out.coordinator_state,
+            Some(ActorState::Form | ActorState::Permission)
+        ) {
+            out.coordinator_state = self
+                .current_actor_states
+                .get(coordinator_session_id)
+                .copied();
+        }
         saw_current.then_some(out)
     }
 
     pub fn working(&self) -> bool {
-        self.pages
-            .iter()
-            .filter(|page| self.current(page))
-            .flat_map(|page| &page.actors)
-            .any(|actor| {
-                actor.request.is_some()
-                    || matches!(
-                        actor.state,
-                        ActorState::Running
-                            | ActorState::Queued
-                            | ActorState::Background
-                            | ActorState::Form
-                            | ActorState::Permission
-                    )
-            })
+        self.current_actor_states.values().any(|state| {
+            matches!(
+                state,
+                ActorState::Running
+                    | ActorState::Queued
+                    | ActorState::Background
+                    | ActorState::Form
+                    | ActorState::Permission,
+            )
+        })
     }
 
     pub fn refresh(&mut self) {
@@ -434,6 +499,7 @@ mod tests {
             },
             coverage: Coverage::Partial,
             requests: Coverage::Unknown,
+            questions: Vec::new(),
             actors: vec![],
             family_sessions: None,
             native_children: Vec::new(),
