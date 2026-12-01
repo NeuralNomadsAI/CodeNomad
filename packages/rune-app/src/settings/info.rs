@@ -217,7 +217,7 @@ impl Info {
                         }
                         CheckResult::Failed(_) => {
                             self.updater_status = Some(DesktopUpdateStatus::Failed {
-                                release_url: platform::updater::release_fallback_url(saved_feed),
+                                release_url: platform::updater::release_fallback_url(),
                             });
                         }
                     }

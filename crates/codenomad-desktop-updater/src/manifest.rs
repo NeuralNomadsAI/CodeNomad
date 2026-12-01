@@ -10,6 +10,7 @@ use super::{UpdateCheckOutcome, UpdateError, UpdateInfo, minisign::normalize_sha
 /// Dedicated release manifest filename published for CodeNomad Rune desktop builds,
 /// separated from Tauri's `latest.json` so Rune never consumes a Tauri NSIS payload.
 pub const RUNE_MANIFEST_FILENAME: &str = "latest-rune.json";
+pub(crate) const RUNE_STABLE_TAG_PREFIX: &str = "rune-v";
 
 /// Suffix required on every Rune updater target key (e.g. `windows-x86_64-rune`).
 pub const RUNE_TARGET_SUFFIX: &str = "-rune";
@@ -18,7 +19,11 @@ pub const RUNE_TARGET_SUFFIX: &str = "-rune";
 pub fn is_rune_target(target: &str) -> bool {
     matches!(
         target,
-        "windows-x86_64-rune" | "darwin-aarch64-rune" | "darwin-x86_64-rune" | "linux-x86_64-rune"
+        "windows-x86_64-rune"
+            | "darwin-aarch64-rune"
+            | "darwin-x86_64-rune"
+            | "linux-x86_64-rune"
+            | "linux-aarch64-rune"
     )
 }
 
@@ -99,7 +104,11 @@ pub struct GithubRelease {
 
 impl GithubRelease {
     pub(crate) fn version(&self) -> Option<&str> {
-        let version = self.tag_name.strip_prefix('v').unwrap_or(&self.tag_name);
+        let version = self
+            .tag_name
+            .strip_prefix(RUNE_STABLE_TAG_PREFIX)
+            .or_else(|| self.tag_name.strip_prefix('v'))
+            .unwrap_or(&self.tag_name);
         version
             .starts_with(|c: char| c.is_ascii_digit())
             .then_some(version)
@@ -151,6 +160,11 @@ pub(crate) fn parse_repository(repository: &str) -> Result<(&str, &str), UpdateE
 }
 
 impl ReleaseCandidate {
+    /// Stable Rune releases require a detached signature for the whole manifest.
+    pub(crate) fn requires_signed_manifest(&self) -> bool {
+        Version::parse(&self.version).is_ok_and(|version| version.pre.is_empty())
+    }
+
     /// Builds the official HTTPS `latest-rune.json` release asset URL for `repository` (`owner/name`).
     pub fn manifest_url(&self, repository: &str) -> Result<Url, UpdateError> {
         let (owner, repo) = parse_repository(repository)?;
@@ -183,21 +197,28 @@ pub(crate) fn latest_rune_release(
     releases: &[GithubRelease],
     feed: UpdateFeed,
 ) -> Option<&GithubRelease> {
-    releases
-        .iter()
-        .filter(|release| {
-            let channel_ok = match feed {
-                UpdateFeed::Stable => !release.prerelease && !is_alpha_label(&release.tag_name),
-                UpdateFeed::Preview => !is_alpha_label(&release.tag_name),
-                UpdateFeed::Alpha => true,
-            };
-            release.is_listed()
-                && channel_ok
-                && release
-                    .asset_names
-                    .iter()
-                    .any(|name| name == RUNE_MANIFEST_FILENAME)
-        })
+    let rune_releases = releases.iter().filter(|release| {
+        release.is_listed()
+            && release
+                .asset_names
+                .iter()
+                .any(|name| name == RUNE_MANIFEST_FILENAME)
+    });
+    if feed == UpdateFeed::Stable {
+        return rune_releases
+            .filter(|release| !release.prerelease)
+            .filter_map(|release| {
+                let version = Version::parse(release.version()?).ok()?;
+                version.pre.is_empty().then_some((version, release))
+            })
+            .max_by(|(a, ar), (b, br)| {
+                a.cmp_precedence(b)
+                    .then_with(|| ar.published().cmp(&br.published()))
+            })
+            .map(|(_, release)| release);
+    }
+    rune_releases
+        .filter(|release| feed == UpdateFeed::Alpha || !is_alpha_label(&release.tag_name))
         .max_by(|a, b| a.published().cmp(&b.published()))
 }
 
@@ -348,7 +369,8 @@ pub fn compare_versions(
     let current = parse_semver(current_version)?;
     let next = parse_semver(&candidate.version)?;
 
-    if next == current {
+    let precedence = next.cmp_precedence(&current);
+    if next == current || (preview_ordering.is_none() && precedence.is_eq()) {
         return Ok(UpdateCheckOutcome::UpToDate {
             current_version: current_version.to_string(),
         });
@@ -377,7 +399,7 @@ pub fn compare_versions(
         };
     }
 
-    if next < current {
+    if precedence.is_lt() {
         return Err(UpdateError::DowngradeRefused {
             current: current_version.to_string(),
             candidate: candidate.version.clone(),

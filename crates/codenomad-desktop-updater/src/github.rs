@@ -8,7 +8,8 @@ use url::Url;
 use super::{
     GithubRelease, RUNE_MANIFEST_FILENAME, ReleaseCandidate, UpdateError, UpdateFeed,
     manifest::{
-        latest_rune_release, parse_repository, select_release_candidate, validate_update_url,
+        RUNE_STABLE_TAG_PREFIX, latest_rune_release, parse_repository, select_release_candidate,
+        validate_update_url,
     },
     stage::build_http_client,
 };
@@ -60,41 +61,60 @@ pub(crate) async fn fetch_release_candidate_with_policy(
 
     let (releases, installed) = match feed {
         UpdateFeed::Stable => {
-            let latest_url = api_url(&api_base, owner, repo, &["releases", "latest"], None)?;
             let mut candidates = Vec::new();
-            if let Some(value) =
-                fetch_json(&client, latest_url, MAX_SINGLE_RELEASE_JSON_BYTES).await?
-            {
-                candidates.push(parse_release(&value)?);
-            }
-            if latest_rune_release(&candidates, feed).is_none() {
-                candidates = fetch_releases(&client, &api_base, owner, repo).await?;
+            let mut page = 1;
+            loop {
+                let query = format!("per_page=100&page={page}");
+                let releases = fetch_releases(&client, &api_base, owner, repo, &query).await?;
+                if let Some(stable) = latest_rune_release(&releases, feed) {
+                    candidates.push(stable.clone());
+                }
+                if releases.len() < 100 {
+                    break;
+                }
+                page += 1;
             }
             (candidates, None)
         }
         UpdateFeed::Preview | UpdateFeed::Alpha => {
-            let list = fetch_releases(&client, &api_base, owner, repo).await?;
+            let list = fetch_releases(&client, &api_base, owner, repo, "per_page=30").await?;
             let listed_installed = list
                 .iter()
-                .find(|release| release.is_installed(current_version))
+                .find(|release| {
+                    release.is_installed(current_version)
+                        && release
+                            .asset_names
+                            .iter()
+                            .any(|name| name == RUNE_MANIFEST_FILENAME)
+                })
                 .cloned();
             let installed = if listed_installed.is_some() {
                 listed_installed
             } else if select_release_candidate(&list, None, current_version, feed).is_some() {
-                let tag = format!("v{}", current_version.trim());
-                let tag_url = api_url(&api_base, owner, repo, &["releases", "tags", &tag], None)?;
-                fetch_json(&client, tag_url, MAX_SINGLE_RELEASE_JSON_BYTES)
-                    .await?
-                    .map(|value| {
+                let prefixes: &[_] = if current_semver.pre.is_empty() {
+                    &[RUNE_STABLE_TAG_PREFIX, "v"]
+                } else {
+                    &["v"]
+                };
+                let mut installed = None;
+                for prefix in prefixes {
+                    let tag = format!("{prefix}{}", current_version.trim());
+                    let tag_url =
+                        api_url(&api_base, owner, repo, &["releases", "tags", &tag], None)?;
+                    if let Some(value) =
+                        fetch_json(&client, tag_url, MAX_SINGLE_RELEASE_JSON_BYTES).await?
+                    {
                         let release = parse_release(&value)?;
-                        if !release.is_installed(current_version) {
+                        if release.tag_name != tag || !release.is_installed(current_version) {
                             return Err(UpdateError::InvalidManifest {
                                 reason: "GitHub release does not match the installed tag".into(),
                             });
                         }
-                        Ok(release)
-                    })
-                    .transpose()?
+                        installed = Some(release);
+                        break;
+                    }
+                }
+                installed
             } else {
                 None
             };
@@ -115,7 +135,7 @@ pub(crate) async fn fetch_release_candidate_with_policy(
             Version::parse(&candidate.version).map_err(|_| UpdateError::InvalidVersion {
                 version: candidate.version.clone(),
             })?;
-        if next_semver <= current_semver {
+        if !next_semver.cmp_precedence(&current_semver).is_gt() {
             return Ok(None);
         }
     }
@@ -151,8 +171,9 @@ async fn fetch_releases(
     api_base: &Url,
     owner: &str,
     repo: &str,
+    query: &str,
 ) -> Result<Vec<GithubRelease>, UpdateError> {
-    let url = api_url(api_base, owner, repo, &["releases"], Some("per_page=30"))?;
+    let url = api_url(api_base, owner, repo, &["releases"], Some(query))?;
     match fetch_json(client, url, MAX_RELEASES_JSON_BYTES).await? {
         Some(Value::Array(items)) => items.iter().map(parse_release).collect(),
         Some(_) => Err(UpdateError::InvalidManifest {

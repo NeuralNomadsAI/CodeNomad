@@ -356,18 +356,8 @@ fn github_api_discovery_supports_alpha_preview_stable_and_end_to_end_verify() {
             ("200 OK", serde_json::to_vec(&installed_old_json).unwrap()),
         );
         routes.insert(
-            "/repos/NeuralNomadsAI/CodeNomad/releases/latest".into(),
-            (
-                "200 OK",
-                serde_json::to_vec(&serde_json::json!({
-                    "tag_name": "v0.21.0",
-                    "draft": false,
-                    "prerelease": false,
-                    "published_at": "2026-11-20T00:00:00Z",
-                    "assets": [{"name": RUNE_MANIFEST_FILENAME}]
-                }))
-                .unwrap(),
-            ),
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".into(),
+            ("200 OK", serde_json::to_vec(&releases_json).unwrap()),
         );
         routes.insert(
             format!(
@@ -491,25 +481,30 @@ fn github_api_discovery_supports_alpha_preview_stable_and_end_to_end_verify() {
 }
 
 #[test]
-fn stable_discovery_falls_back_to_list_when_latest_lacks_rune_manifest() {
+fn stable_discovery_checks_older_pages_before_offering_an_update() {
     run_async(async {
         let mut routes: BTreeMap<String, (&'static str, Vec<u8>)> = BTreeMap::new();
+        let alpha = serde_json::json!({
+            "tag_name": "v0.22.0-alpha-20261129-01234567",
+            "draft": false,
+            "prerelease": true,
+            "published_at": "2026-11-29T00:00:00Z",
+            "assets": [{"name": RUNE_MANIFEST_FILENAME}]
+        });
+        let mut first_page = vec![alpha; 99];
+        first_page.push(serde_json::json!({
+            "tag_name": "rune-v0.19.1",
+            "draft": false,
+            "prerelease": false,
+            "published_at": "2026-11-29T00:00:00Z",
+            "assets": [{"name": RUNE_MANIFEST_FILENAME}]
+        }));
         routes.insert(
-            "/repos/NeuralNomadsAI/CodeNomad/releases/latest".into(),
-            (
-                "200 OK",
-                serde_json::to_vec(&serde_json::json!({
-                    "tag_name": "v0.22.0",
-                    "draft": false,
-                    "prerelease": false,
-                    "published_at": "2026-11-29T00:00:00Z",
-                    "assets": [{"name": "latest.json"}]
-                }))
-                .unwrap(),
-            ),
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".into(),
+            ("200 OK", serde_json::to_vec(&first_page).unwrap()),
         );
         routes.insert(
-            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30".into(),
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=2".into(),
             (
                 "200 OK",
                 serde_json::to_vec(&serde_json::json!([
@@ -521,7 +516,7 @@ fn stable_discovery_falls_back_to_list_when_latest_lacks_rune_manifest() {
                         "assets": [{"name": "latest.json"}]
                     },
                     {
-                        "tag_name": "v0.21.0",
+                        "tag_name": "rune-v0.21.0",
                         "draft": false,
                         "prerelease": false,
                         "published_at": "2026-11-20T00:00:00Z",
@@ -541,48 +536,166 @@ fn stable_discovery_falls_back_to_list_when_latest_lacks_rune_manifest() {
         )
         .await
         .expect("stable fallback")
-        .expect("v0.21.0 expected");
+        .expect("rune-v0.21.0 expected");
         assert_eq!(found.candidate.version, "0.21.0");
+        assert!(found.candidate.requires_signed_manifest());
+        assert!(found.candidate.preview_ordering.is_none());
     });
 }
 
 #[test]
-fn stable_checks_the_designated_rune_release_without_requiring_the_list() {
+fn stable_arm64_update_requires_both_signatures_hash_and_strictly_newer_version() {
     run_async(async {
-        const LATEST: &str = "/repos/NeuralNomadsAI/CodeNomad/releases/latest";
-        let valid = serde_json::json!({
-            "tag_name": "v1.2.0",
+        const VERSION: &str = "1.10.0";
+        const TARGET: &str = "linux-aarch64-rune";
+        const MANIFEST: &str =
+            "/repos/NeuralNomadsAI/CodeNomad/releases/download/rune-v1.10.0/latest-rune.json";
+        let payload = b"Rune ARM64 AppImage";
+        let key = MiniKeypair::generate(*b"stable!!");
+        let payload_server = start_mock_server(BTreeMap::from([(
+            "/CodeNomad-Rune-linux-arm64-1.10.0.AppImage".into(),
+            ("200 OK", payload.to_vec()),
+        )]))
+        .await;
+        let release = serde_json::json!({
+            "tag_name": "rune-v1.10.0",
             "draft": false,
             "prerelease": false,
             "published_at": "2026-11-30T14:00:00Z",
             "assets": [{"name": RUNE_MANIFEST_FILENAME}],
         });
-        let latest_only = start_mock_server(BTreeMap::from([(
-            LATEST.into(),
-            ("200 OK", serde_json::to_vec(&valid).unwrap()),
-        )]))
-        .await;
-        let invalid = start_mock_server(BTreeMap::from([
-            (LATEST.into(), ("200 OK", b"{}".to_vec())),
+        let manifest = serde_json::to_vec(&serde_json::json!({
+            "version": VERSION,
+            "platforms": {
+                TARGET: {
+                    "url": format!("{payload_server}/CodeNomad-Rune-linux-arm64-1.10.0.AppImage"),
+                    "signature": key.sign(payload, "version:1.10.0"),
+                    "sha256": sha256_hex_lowercase(payload),
+                }
+            }
+        }))
+        .unwrap();
+        let manifest_signature = key.sign(&manifest, "version:1.10.0");
+        let mut tampered_manifest = manifest.clone();
+        tampered_manifest.push(b' ');
+        let server = start_mock_server(BTreeMap::from([
             (
-                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30".into(),
-                ("200 OK", b"[]".to_vec()),
+                "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1".into(),
+                ("200 OK", serde_json::to_vec(&[release]).unwrap()),
+            ),
+            (MANIFEST.into(), ("200 OK", manifest)),
+            (
+                format!("{MANIFEST}.sig"),
+                ("200 OK", manifest_signature.as_bytes().to_vec()),
+            ),
+            ("/modified.json".into(), ("200 OK", tampered_manifest)),
+            (
+                "/modified.json.sig".into(),
+                ("200 OK", manifest_signature.into_bytes()),
             ),
         ]))
         .await;
-        let check = |base| {
-            fetch_release_candidate_with_policy(
-                base,
-                "NeuralNomadsAI/CodeNomad",
-                "1.2.0",
-                UpdateFeed::Stable,
-                true,
-            )
+        let discovered = fetch_release_candidate_with_policy(
+            &server,
+            "NeuralNomadsAI/CodeNomad",
+            "1.9.9",
+            UpdateFeed::Stable,
+            true,
+        )
+        .await
+        .unwrap()
+        .expect("newer stable release");
+        assert!(discovered.candidate.preview_ordering.is_none());
+        assert!(discovered.candidate.requires_signed_manifest());
+        assert_eq!(discovered.manifest_url, format!("{server}{MANIFEST}"));
+        let cfg = UpdaterConfig::for_target(
+            "1.9.9",
+            discovered.manifest_url,
+            key.public_key_encoded,
+            TARGET,
+        )
+        .with_loopback_http_for_tests()
+        .with_release_candidate(&discovered.candidate);
+        let UpdateCheckOutcome::Available(info) = check_for_update(&cfg).await.unwrap() else {
+            panic!("new stable release must be installable");
         };
-        assert_eq!(check(&latest_only).await.unwrap(), None);
+        let root = temp_dir("stable-arm64");
+        let staged = download_and_verify(&cfg, &info, &root).await.unwrap();
+        assert!(
+            staged
+                .artifact_path
+                .ends_with("codenomad-rune-update-1.10.0.AppImage")
+        );
+        assert_eq!(fs::read(&staged.artifact_path).unwrap(), payload);
+        assert_eq!(staged.sha256, sha256_hex_lowercase(payload));
+        cleanup_staged(&staged).unwrap();
+
+        let mut bad_hash = info.clone();
+        bad_hash.sha256 = Some("0".repeat(64));
         assert!(matches!(
-            check(&invalid).await,
-            Err(UpdateError::InvalidManifest { .. })
+            download_and_verify(&cfg, &bad_hash, &root).await,
+            Err(UpdateError::HashMismatch { .. })
+        ));
+        let mut newer = cfg.clone();
+        newer.current_version = "1.11.0".into();
+        assert!(matches!(
+            check_for_update(&newer).await,
+            Err(UpdateError::DowngradeRefused { .. })
+        ));
+        assert!(matches!(
+            download_and_verify(&newer, &info, &root).await,
+            Err(UpdateError::DowngradeRefused { .. })
+        ));
+        newer.current_version = "1.10.0+build.2".into();
+        assert!(matches!(
+            check_for_update(&newer).await,
+            Ok(UpdateCheckOutcome::UpToDate { .. })
+        ));
+        let mut modified = cfg.clone();
+        modified.manifest_url = format!("{server}/modified.json");
+        assert!(matches!(
+            check_for_update(&modified).await,
+            Err(UpdateError::SignatureVerificationFailed { .. })
+        ));
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn stable_legacy_tag_still_requires_a_detached_manifest_signature() {
+    run_async(async {
+        let key = MiniKeypair::generate(*b"legacy!!");
+        let target = "linux-aarch64-rune";
+        let manifest = serde_json::json!({
+            "version": "1.2.0",
+            "platforms": {
+                target: {
+                    "url": "https://github.com/example/project/releases/download/v1.2.0/setup.AppImage",
+                    "signature": key.sign(b"setup", "version:1.2.0"),
+                    "sha256": sha256_hex_lowercase(b"setup"),
+                }
+            }
+        });
+        let server = start_mock_server(BTreeMap::from([(
+            "/latest-rune.json".into(),
+            ("200 OK", serde_json::to_vec(&manifest).unwrap()),
+        )]))
+        .await;
+        let cfg = UpdaterConfig::for_target(
+            "1.1.0",
+            format!("{server}/latest-rune.json"),
+            key.public_key_encoded,
+            target,
+        )
+        .with_loopback_http_for_tests()
+        .with_release_candidate(&super::ReleaseCandidate {
+            tag: "v1.2.0".into(),
+            version: "1.2.0".into(),
+            preview_ordering: None,
+        });
+        assert!(matches!(
+            check_for_update(&cfg).await,
+            Err(UpdateError::Http { reason }) if reason.contains("404")
         ));
     });
 }
@@ -590,17 +703,20 @@ fn stable_checks_the_designated_rune_release_without_requiring_the_list() {
 #[test]
 fn unavailable_release_list_is_an_error_on_every_feed() {
     run_async(async {
-        const LIST: &str = "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30";
+        const LISTS: [&str; 2] = [
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=30",
+            "/repos/NeuralNomadsAI/CodeNomad/releases?per_page=100&page=1",
+        ];
+        let routes = |body: &[u8]| {
+            LISTS
+                .into_iter()
+                .map(|path| (path.into(), ("200 OK", body.to_vec())))
+                .collect()
+        };
         let missing = start_mock_server(BTreeMap::new()).await;
-        let malformed =
-            start_mock_server(BTreeMap::from([(LIST.into(), ("200 OK", b"{}".to_vec()))])).await;
-        let invalid_entry = start_mock_server(BTreeMap::from([(
-            LIST.into(),
-            ("200 OK", b"[{}]".to_vec()),
-        )]))
-        .await;
-        let empty =
-            start_mock_server(BTreeMap::from([(LIST.into(), ("200 OK", b"[]".to_vec()))])).await;
+        let malformed = start_mock_server(routes(b"{}")).await;
+        let invalid_entry = start_mock_server(routes(b"[{}]")).await;
+        let empty = start_mock_server(routes(b"[]")).await;
 
         for feed in [UpdateFeed::Stable, UpdateFeed::Preview, UpdateFeed::Alpha] {
             let check = |base| {

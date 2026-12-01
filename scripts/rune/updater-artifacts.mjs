@@ -33,6 +33,10 @@ export const RUNE_TARGETS = {
     assetName: (version) => `CodeNomad-Rune-linux-x64-${version}.AppImage`,
     extension: ".AppImage",
   },
+  "linux-aarch64-rune": {
+    assetName: (version) => `CodeNomad-Rune-linux-arm64-${version}.AppImage`,
+    extension: ".AppImage",
+  },
 }
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
@@ -291,6 +295,13 @@ export function extractTrustedVersion(trustedComment) {
   return match ? match[1] : null
 }
 
+function verifyVersion(bytes, signature, key, version) {
+  const comment = verifyArtifact(bytes, signature, key)
+  if (extractTrustedVersion(comment) !== version) {
+    throw new Error(`Updater signature does not record version:${version}`)
+  }
+}
+
 /**
  * Signs `bytes` using minisign prehashed Ed25519 (`ED` over BLAKE2b-512) with
  * `version:<version>` bound in the trusted comment, then immediately verifies the result
@@ -333,8 +344,7 @@ export function stageRuneUpdater({
   repository,
   tag,
 }) {
-  const spec = RUNE_TARGETS[target]
-  if (!spec) throw new Error(`Unsupported Rune updater target: ${target}`)
+  if (!Object.hasOwn(RUNE_TARGETS, target)) throw new Error(`Unsupported Rune updater target: ${target}`)
   if (!SEMVER_RE.test(version)) throw new Error(`Invalid updater version: ${version}`)
   if (!REPO_RE.test(repository ?? "") || !tag) {
     throw new Error("Staging requires valid repository (owner/repo) and release tag")
@@ -344,16 +354,13 @@ export function stageRuneUpdater({
 
   const bytes = readFileSync(artifactPath)
   const signature = readFileSync(signaturePath, "utf8").trim()
-  const comment = verifyArtifact(bytes, signature, key)
-  if (extractTrustedVersion(comment) !== version) {
-    throw new Error(`Updater signature does not record version:${version}`)
-  }
+  verifyVersion(bytes, signature, key, version)
 
   mkdirSync(outputDir, { recursive: true })
-  const asset = spec.assetName(version)
+  const asset = RUNE_TARGETS[target].assetName(version)
   copyFileSync(artifactPath, join(outputDir, asset))
   const digest = sha256(bytes)
-  const url = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`
+  const url = releaseAssetUrl(repository, tag, asset)
   const fragment = {
     platform: target,
     version,
@@ -368,58 +375,88 @@ export function stageRuneUpdater({
   return fragment
 }
 
-export function mergeRuneUpdater(fragments, assets, { repository, tag }) {
-  if (!Array.isArray(fragments) || fragments.length === 0) {
-    throw new Error("At least one Rune updater platform fragment is required")
+// The nightly workflow on the default branch can build a newer rust checkout.
+// Its merge protocol is limited to alpha releases.
+function mergeLegacyAlpha({ fragmentsDir, assets, repository, tag }) {
+  const fragments = readdirSync(fragmentsDir)
+    .filter((file) => file.endsWith(".json"))
+    .sort()
+    .map((file) => JSON.parse(readFileSync(join(fragmentsDir, file), "utf8")))
+  const version = fragments[0]?.version
+  const keyHash = fragments[0]?.publicKeyHash
+  if (!REPO_RE.test(repository ?? "") || !SEMVER_RE.test(version ?? "") ||
+      tag !== `v${version}` || !/-alpha-/.test(version) || !/^[0-9a-f]{64}$/.test(keyHash ?? "")) {
+    throw new Error("Legacy merge requires signed alpha fragments for the selected release")
   }
-  if (!REPO_RE.test(repository ?? "") || !tag) {
-    throw new Error("Merging requires valid repository (owner/repo) and release tag")
-  }
-  const seen = new Set()
+  const platforms = {}
   for (const entry of fragments) {
-    if (!RUNE_TARGETS[entry.platform] || seen.has(entry.platform)) {
-      throw new Error(`Unknown or duplicate Rune updater platform: ${entry.platform}`)
+    const target = entry.platform
+    if (!Object.hasOwn(RUNE_TARGETS, target) || Object.hasOwn(platforms, target) ||
+        entry.version !== version || entry.publicKeyHash !== keyHash || entry.signed !== true) {
+      throw new Error(`Invalid or duplicate legacy alpha fragment for ${target}`)
     }
-    seen.add(entry.platform)
-    if (!entry.signed) throw new Error(`Unsigned Rune updater fragment rejected: ${entry.platform}`)
+    const name = RUNE_TARGETS[target].assetName(version)
+    const url = releaseAssetUrl(repository, tag, name)
+    if (entry.asset !== name || entry.url !== url || !entry.signature ||
+        !assets.some((asset) => asset.name === name && asset.digest === `sha256:${entry.sha256}`)) {
+      throw new Error(`Release asset missing or digest mismatch for ${target} (${name})`)
+    }
+    platforms[target] = { url, signature: entry.signature, sha256: entry.sha256 }
   }
-  if (new Set(fragments.map((entry) => entry.version)).size !== 1) {
-    throw new Error("Rune updater fragment versions do not match")
+  return { version, platforms }
+}
+
+function releaseAssetUrl(repository, tag, name) {
+  return `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`
+}
+
+export function mergeRuneUpdater({ fragmentsDir, payloadsDir, assets, repository, tag, version, publicKey }) {
+  if (!REPO_RE.test(repository ?? "") || !SEMVER_RE.test(version ?? "") ||
+      ![`v${version}`, `rune-v${version}`].includes(tag)) {
+    throw new Error("Merging requires valid repository (owner/repo), release version and matching tag")
   }
-  if (new Set(fragments.map((entry) => entry.publicKeyHash)).size !== 1) {
-    throw new Error("Rune updater fragment signing keys do not match")
-  }
+  const key = String(publicKey ?? "").trim()
+  if (!key) throw new Error("Merging requires TAURI_UPDATER_PUBKEY")
+  const keyHash = sha256(key)
 
   const assetList = Array.isArray(assets) ? assets : Array.isArray(assets?.assets) ? assets.assets : null
   if (!assetList) throw new Error("Assets JSON must be an array or a GitHub release object containing assets[]")
 
-  const version = fragments[0].version
-  if (!SEMVER_RE.test(version)) throw new Error(`Invalid updater version: ${version}`)
+  const targets = Object.keys(RUNE_TARGETS).sort()
+  const expectedFragments = targets.map((target) => `${target}.json`)
+  const fragments = readdirSync(fragmentsDir).filter((file) => file.endsWith(".json")).sort()
+  if (fragments.length !== expectedFragments.length || !fragments.every((file, i) => file === expectedFragments[i])) {
+    throw new Error(`Expected exactly one Rune updater fragment for each target: ${targets.join(", ")}`)
+  }
 
   const platforms = {}
-  for (const entry of [...fragments].sort((a, b) => a.platform.localeCompare(b.platform))) {
-    const spec = RUNE_TARGETS[entry.platform]
-    const expectedName = spec.assetName(version)
-    const expectedUrl = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(expectedName)}`
-    if (entry.asset !== expectedName || entry.url !== expectedUrl || !entry.signature) {
-      throw new Error(`Invalid Rune updater asset identity for ${entry.platform}`)
+  for (const target of targets) {
+    const fragmentPath = join(fragmentsDir, `${target}.json`)
+    const fragment = readFileSync(fragmentPath)
+    verifyVersion(fragment, readFileSync(`${fragmentPath}.sig`, "utf8"), key, version)
+    const entry = JSON.parse(fragment)
+    const expectedName = RUNE_TARGETS[target].assetName(version)
+    const expectedUrl = releaseAssetUrl(repository, tag, expectedName)
+    if (entry.platform !== target || entry.version !== version || entry.signed !== true ||
+        entry.publicKeyHash !== keyHash || entry.asset !== expectedName || entry.url !== expectedUrl) {
+      throw new Error(`Invalid Rune updater fragment identity for ${target}`)
     }
-    const published = assetList.find((asset) => asset?.name === entry.asset)
-    if (!published || published.digest !== `sha256:${entry.sha256}`) {
-      throw new Error(`Release asset missing or digest mismatch for ${entry.platform} (${entry.asset})`)
+    const uploaded = assetList.filter((asset) => asset?.name === expectedName)
+    const bytes = readFileSync(join(payloadsDir, expectedName))
+    const digest = sha256(bytes)
+    if (uploaded.length !== 1 || uploaded[0].state !== "uploaded" ||
+        uploaded[0].digest !== `sha256:${digest}` || entry.sha256 !== digest) {
+      throw new Error(`Release asset missing or digest mismatch for ${target} (${expectedName})`)
     }
-    platforms[entry.platform] = {
-      url: expectedUrl,
-      signature: entry.signature,
-      sha256: entry.sha256,
-    }
+    verifyVersion(bytes, entry.signature, key, version)
+    platforms[target] = { url: expectedUrl, signature: entry.signature, sha256: digest }
   }
   return { version, platforms }
 }
 
 function runCli(argv) {
   const [command, ...rest] = argv
-  if (command === "sign") {
+  if (command === "sign" || command === "verify") {
     const { values, positionals } = parseArgs({
       args: rest,
       allowPositionals: true,
@@ -430,11 +467,17 @@ function runCli(argv) {
     })
     const artifactPath = positionals[0]
     if (!artifactPath || !values.version) {
-      throw new Error("Usage: updater-artifacts.mjs sign <artifactPath> --version <VERSION> [--out <sigPath>]")
+      throw new Error(`Usage: updater-artifacts.mjs ${command} <artifactPath> --version <VERSION> [--out <sigPath>]`)
     }
     const publicKey = process.env.TAURI_UPDATER_PUBKEY?.trim()
-    if (!publicKey) throw new Error("TAURI_UPDATER_PUBKEY is required when signing release artifacts")
+    if (!publicKey) throw new Error("TAURI_UPDATER_PUBKEY is required")
     const bytes = readFileSync(artifactPath)
+    const outPath = values.out ?? `${artifactPath}.sig`
+    if (command === "verify") {
+      verifyVersion(bytes, readFileSync(outPath, "utf8"), publicKey, values.version)
+      console.log(`Verified ${basename(artifactPath)}`)
+      return
+    }
     const { signature } = signArtifact({
       bytes,
       fileName: basename(artifactPath),
@@ -443,7 +486,6 @@ function runCli(argv) {
       password: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "",
       publicKey,
     })
-    const outPath = values.out ?? `${artifactPath}.sig`
     writeFileSync(outPath, `${signature}\n`)
     console.log(`Signed and verified ${basename(artifactPath)} -> ${outPath}`)
     return
@@ -477,34 +519,41 @@ function runCli(argv) {
     return
   }
 
-  if (command === "merge") {
+  if (command === "merge" || command === "merge-signed") {
     const { values } = parseArgs({
       args: rest,
       options: {
         "fragments-dir": { type: "string" },
+        "payloads-dir": { type: "string" },
         "assets-json": { type: "string" },
+        version: { type: "string" },
         repository: { type: "string" },
         tag: { type: "string" },
         output: { type: "string" },
       },
     })
     const fragmentsDir = values["fragments-dir"]
+    const payloadsDir = values["payloads-dir"]
     const assetsPath = values["assets-json"]
     const output = values.output
-    if (!fragmentsDir || !assetsPath || !output) {
+    if (!fragmentsDir || !assetsPath || !output ||
+        (command === "merge-signed" && (!payloadsDir || !values.version))) {
       throw new Error(
-        "Usage: updater-artifacts.mjs merge --fragments-dir <dir> --assets-json <path> --repository <owner/repo> --tag <TAG> --output <path>",
+        `Usage: updater-artifacts.mjs ${command} --fragments-dir <dir> --assets-json <path> --output <path>` +
+        (command === "merge-signed" ? " --payloads-dir <dir> --version <VERSION>" : ""),
       )
     }
-    const fragments = readdirSync(fragmentsDir)
-      .filter((file) => file.endsWith(".json"))
-      .sort()
-      .map((file) => JSON.parse(readFileSync(join(fragmentsDir, file), "utf8")))
     const assets = JSON.parse(readFileSync(assetsPath, "utf8"))
-    const manifest = mergeRuneUpdater(fragments, assets, {
+    const options = {
+      fragmentsDir,
+      payloadsDir,
+      assets: Array.isArray(assets) ? assets : assets.assets,
+      version: values.version,
       repository: values.repository ?? process.env.GITHUB_REPOSITORY,
       tag: values.tag ?? process.env.TAG,
-    })
+      publicKey: process.env.TAURI_UPDATER_PUBKEY,
+    }
+    const manifest = command === "merge-signed" ? mergeRuneUpdater(options) : mergeLegacyAlpha(options)
     writeFileSync(output, `${JSON.stringify(manifest, null, 2)}\n`)
     console.log(`Merged ${Object.keys(manifest.platforms).length} Rune target(s) into ${output}`)
     return
