@@ -153,7 +153,10 @@ pub(crate) fn panel_body<S: 'static>(
         }
     }
     let mut body = theme::scroll();
-    if let Some(editor_el) = super::one_time_view::view(ui, scoped.clone(), on_reader_open) {
+    let mut editor_layers = Vec::new();
+    if let Some(editor_el) =
+        super::one_time_view::view(ui, scoped.clone(), on_reader_open, &mut editor_layers)
+    {
         body = body.child(editor_el);
     }
     body = body.child(list);
@@ -356,7 +359,7 @@ pub(crate) fn panel_body<S: 'static>(
             search_field,
         ))
         .child(body);
-    mtheme::panel_with_overlay(panel, overflow_overlay)
+    mtheme::panel_with_overlay(panel, editor_layers.pop().or(overflow_overlay))
 }
 
 fn build_selection_toolbar<S: 'static>(
@@ -521,15 +524,38 @@ fn build_selection_toolbar<S: 'static>(
         .entries
         .iter()
         .find(|cal| cal.current_mission_id() == Some(selected_id.as_str()));
-    let between = selected_summary.is_some_and(|row| {
-        row.status != Status::Active || row.run_state == Some(RunState::Prepared)
-    });
+    let detail_state = ui
+        .detail
+        .snapshot
+        .as_ref()
+        .filter(|snapshot| snapshot.header.root.id == selected_id)
+        .map(|snapshot| {
+            (
+                snapshot.header.root.status,
+                snapshot.header.root.run_state,
+                snapshot.header.root.revision,
+            )
+        });
+    let summary_state = selected_summary.map(|row| (row.status, row.run_state, row.revision));
+    let between = detail_state
+        .filter(|(_, _, revision)| {
+            summary_state.is_none_or(|(_, _, summary_revision)| *revision >= summary_revision)
+        })
+        .or(summary_state)
+        .is_some_and(|(status, run_state, _)| {
+            status != Status::Active || run_state == Some(RunState::Prepared)
+        });
     let form_open = ui.one_time.is_open() || ui.calendars.editor.is_some();
     let cal_busy = ui.calendars.busy_mutation();
 
     // 1. Primary Play / Pause / Resume / Check button
+    let checking = staged
+        .primary
+        .as_ref()
+        .is_some_and(|action| action.primary_kind == Some(StagedPrimaryKind::Check));
     let primary_btn = if let Some(cal) = selected_cal
         && between
+        && !checking
     {
         let cal_id = cal.id.clone();
         let paused = cal.paused;
@@ -565,9 +591,6 @@ fn build_selection_toolbar<S: 'static>(
         .key("mission-control-primary")
     } else if let Some(primary) = staged.primary {
         let press = primary.press;
-        let kind = primary.primary_kind;
-        let cal_sync = selected_cal.map(|cal| (cal.id.clone(), cal.paused));
-        let owner = scoped.clone();
         mtheme::toolbar_icon_button(
             primary.glyph,
             primary.label,
@@ -576,22 +599,8 @@ fn build_selection_toolbar<S: 'static>(
             primary.focusable_when_disabled,
             None,
             move |state: &mut S, tx| {
-                if let Some((ref cal_id, cal_paused)) = cal_sync
-                    && kind == Some(StagedPrimaryKind::Pause)
-                    && !cal_paused
-                    && let Some(panel) = owner.get(state).0
-                {
-                    panel.toggle_calendar_pause(cal_id);
-                }
                 if let Some(app_state) = (state as &mut dyn Any).downcast_mut::<crate::State>() {
                     press(app_state, tx);
-                }
-                if let Some((ref cal_id, cal_paused)) = cal_sync
-                    && kind == Some(StagedPrimaryKind::Resume)
-                    && cal_paused
-                    && let Some(panel) = owner.get(state).0
-                {
-                    panel.toggle_calendar_pause(cal_id);
                 }
             },
         )
@@ -628,7 +637,7 @@ fn build_selection_toolbar<S: 'static>(
             &mtheme::SQUARE,
             t("missions.scheduling.stop"),
             ActionTone::Neutral,
-            form_open || cal_busy,
+            form_open || cal_busy || checking,
             false,
             None,
             move |state, tx| {
@@ -735,7 +744,7 @@ fn build_selection_toolbar<S: 'static>(
         &mtheme::TRASH,
         t("missionsPanel.picker.delete"),
         ActionTone::Danger,
-        ui.one_time.busy || form_open,
+        ui.one_time.busy || form_open || selected_cal.is_some() && (cal_busy || checking),
         false,
         None,
         move |state, tx| {
@@ -868,7 +877,7 @@ fn build_selection_toolbar<S: 'static>(
                 &mtheme::PENCIL,
                 t("missionsPanel.picker.edit"),
                 None,
-                ui.one_time.busy || form_open || cal_busy,
+                ui.one_time.busy || form_open || cal_busy || checking,
                 move |state, tx| {
                     if let Some(panel) = edit_owner.get(state).0 {
                         panel.open_calendar_editor(&cal_id);

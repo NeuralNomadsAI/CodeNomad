@@ -1,6 +1,7 @@
 //! Programmed Missions ("calendars") state and async controller owned by `missions::Panel`.
 //! Consumes `codenomad_client::missions::{calendars, launch, model}` for post-#1791 schedules,
 //! pre-first-launch matching (#1803), and repeated-passage history (#1802).
+mod coordinator;
 mod editor;
 mod editor_view;
 pub(super) mod summary;
@@ -13,10 +14,16 @@ use codenomad_client::{
     backend::Backend,
     bounded,
     history::Result,
-    missions::{CalendarAction, CalendarOutcome, CalendarSaveRequest, CalendarView},
+    missions::{
+        CalendarAction, CalendarOutcome, CalendarSaveRequest, CalendarTrigger, CalendarView,
+        LaunchCriterion,
+    },
 };
 use editor::{CalendarEditor, unsupported_error_key};
 
+pub(super) use coordinator::CoordinatorChoice;
+pub(super) use editor::{NewCalendar, ScheduleDraft};
+pub(super) use editor_view::schedule_view;
 pub(crate) use view::{delete_confirmation, inline_detail};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,7 +43,7 @@ pub(crate) struct Calendars {
     incoming: Receiver<Completion>,
     serial: u64,
     active_read: Option<(u64, CancelToken)>,
-    active_mutation: Option<u64>,
+    active_mutation: Option<(u64, Option<String>)>,
     owed_refresh: bool,
     pub(super) entries: Vec<CalendarView>,
     pub(super) loaded: bool,
@@ -45,6 +52,7 @@ pub(crate) struct Calendars {
     pub(super) feedback: Option<&'static str>,
     pub(super) delete_confirm: Option<String>,
     pub(super) editor: Option<CalendarEditor>,
+    creation_refused: bool,
     auth_expired: Option<Backend>,
 }
 
@@ -65,6 +73,7 @@ impl Default for Calendars {
             feedback: None,
             delete_confirm: None,
             editor: None,
+            creation_refused: false,
             auth_expired: None,
         }
     }
@@ -92,6 +101,10 @@ impl Calendars {
 
     pub(crate) fn take_auth_expired(&mut self) -> Option<Backend> {
         self.auth_expired.take()
+    }
+
+    pub(super) fn take_creation_refusal(&mut self) -> bool {
+        std::mem::take(&mut self.creation_refused)
     }
 
     pub(crate) fn owns_conversation(&self, session_id: &str) -> bool {
@@ -186,9 +199,10 @@ impl Calendars {
         backend: &Backend,
         reads: &Reads,
         wake: &Wake,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, Option<(String, Option<String>)>) {
         let mut changed = false;
         let mut mutated = false;
+        let mut created = None;
         while let Ok(done) = self.incoming.try_recv() {
             match done.kind {
                 OpKind::Read => {
@@ -212,30 +226,49 @@ impl Calendars {
                     }
                 }
                 OpKind::Mutate => {
-                    if self.active_mutation != Some(done.serial) {
+                    if self.active_mutation.as_ref().map(|(serial, _)| *serial) != Some(done.serial)
+                    {
                         continue;
                     }
-                    self.active_mutation = None;
+                    let new_id = self.active_mutation.take().and_then(|(_, id)| id);
+                    self.creation_refused = new_id.is_some()
+                        && matches!(
+                            done.outcome,
+                            Ok(CalendarOutcome::InvalidInput
+                                | CalendarOutcome::Unsupported(_)
+                                | CalendarOutcome::RouteUnavailable)
+                        );
+                    let outcome = match (new_id, done.outcome) {
+                        (Some(id), Ok(CalendarOutcome::Ok(list))) => {
+                            if let Some(view) = list.iter().find(|view| view.id == id) {
+                                created = Some((id, view.current_mission_id().map(str::to_owned)));
+                                Ok(CalendarOutcome::Ok(list))
+                            } else {
+                                Err("saved Mission calendar missing from acknowledgement".into())
+                            }
+                        }
+                        (_, outcome) => outcome,
+                    };
                     if let Some((_, cancel)) = self.active_read.take() {
                         cancel.cancel();
                     }
                     changed = true;
                     let owed = std::mem::take(&mut self.owed_refresh);
                     let needs_resync = matches!(
-                        done.outcome,
+                        outcome,
                         Ok(CalendarOutcome::Missing | CalendarOutcome::Unavailable) | Err(_)
                     );
-                    if matches!(done.outcome, Ok(CalendarOutcome::Ok(_))) {
+                    if matches!(outcome, Ok(CalendarOutcome::Ok(_))) {
                         mutated = true;
                     }
-                    self.apply_outcome(OpKind::Mutate, done.outcome, backend);
+                    self.apply_outcome(OpKind::Mutate, outcome, backend);
                     if (owed || needs_resync) && visible && self.auth_expired.is_none() {
                         self.start_read(backend, reads, wake);
                     }
                 }
             }
         }
-        (changed, mutated)
+        (changed, mutated, created)
     }
 
     fn apply_outcome(&mut self, kind: OpKind, outcome: Result<CalendarOutcome>, backend: &Backend) {
@@ -270,7 +303,7 @@ impl Calendars {
                 self.delete_confirm = None;
                 self.owed_refresh = false;
             }
-            Ok(CalendarOutcome::Unavailable) => {
+            Ok(CalendarOutcome::Unavailable | CalendarOutcome::RouteUnavailable) => {
                 self.unavailable = true;
                 self.failed = false;
                 if kind == OpKind::Mutate {
@@ -365,6 +398,23 @@ impl Calendars {
         self.spawn_mutation(backend, wake, MutationOp::Save(id, Box::new(request)));
     }
 
+    pub(super) fn save_new(
+        &mut self,
+        id: String,
+        request: CalendarSaveRequest,
+        check_first: bool,
+        backend: &Backend,
+        wake: &Wake,
+    ) {
+        if !self.busy_mutation() {
+            self.spawn_mutation(
+                backend,
+                wake,
+                MutationOp::Create(id, Box::new(request), check_first),
+            );
+        }
+    }
+
     fn spawn_mutation(&mut self, backend: &Backend, wake: &Wake, op: MutationOp) {
         // Cancel any in-flight GET so an older snapshot cannot overwrite this mutation's result.
         if let Some((_, cancel)) = self.active_read.take() {
@@ -373,7 +423,11 @@ impl Calendars {
         self.owed_refresh = false;
         self.serial = self.serial.wrapping_add(1);
         let serial = self.serial;
-        self.active_mutation = Some(serial);
+        let new_id = match &op {
+            MutationOp::Create(id, _, _) => Some(id.clone()),
+            _ => None,
+        };
+        self.active_mutation = Some((serial, new_id));
         self.feedback = None;
         let backend = backend.clone();
         let out = self.out.clone();
@@ -384,6 +438,9 @@ impl Calendars {
                     backend.control_mission_calendar(&id, action, None).await
                 }
                 MutationOp::Delete(id) => backend.delete_mission_calendar(&id, None).await,
+                MutationOp::Create(id, request, check_first) => {
+                    save_new_calendar(&backend, &id, &request, check_first).await
+                }
                 MutationOp::Save(id, request) => backend.save_mission_calendar(&id, &request).await,
             };
             if out
@@ -413,6 +470,119 @@ enum MutationOp {
     Control(String, CalendarAction),
     Delete(String),
     Save(String, Box<CalendarSaveRequest>),
+    Create(String, Box<CalendarSaveRequest>, bool),
+}
+
+async fn save_new_calendar(
+    backend: &Backend,
+    id: &str,
+    request: &CalendarSaveRequest,
+    check_first: bool,
+) -> Result<CalendarOutcome> {
+    let expected_crons: Vec<_> = request
+        .configuration
+        .launch
+        .when
+        .iter()
+        .filter_map(|item| match item {
+            LaunchCriterion::Cron { expression, zone } => {
+                Some((expression.as_str(), zone.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    let complete = |row: &CalendarView| {
+        row.current_mission_id().is_some()
+            && if expected_crons.is_empty() {
+                matches!(row.rules.as_slice(), [rule] if matches!(rule.trigger, CalendarTrigger::Every { .. }))
+            } else {
+                // Match every rule against a distinct submitted cron after whitespace
+                // normalization. The calendar ID binds the frozen event criteria.
+                let mut unmatched = row.rules.iter().collect::<Vec<_>>();
+                expected_crons.len() == unmatched.len()
+                    && expected_crons.iter().all(|(expression, zone)| {
+                        unmatched.iter().position(|rule| matches!(
+                            &rule.trigger,
+                            CalendarTrigger::Cron { cron, tz }
+                                if cron.split_whitespace().eq(expression.split_whitespace())
+                                    && tz.as_deref().unwrap_or(&rule.tz).eq_ignore_ascii_case(zone)
+                        )).is_some_and(|index| {
+                            unmatched.swap_remove(index);
+                            true
+                        })
+                    })
+            }
+    };
+    let recover = async |outcome, repair_partial| {
+        let CalendarOutcome::Ok(list) = outcome else {
+            return Ok(Some(outcome));
+        };
+        let Some(calendar) = list.iter().find(|calendar| calendar.id == id) else {
+            return Ok(None);
+        };
+        let is_complete = complete(calendar);
+        let paused = !is_complete || request.paused == Some(true);
+        // A read with one active rule cannot prove an earlier Resume completed.
+        let list = if paused != calendar.paused || (!paused && repair_partial) {
+            let action = if paused {
+                CalendarAction::Pause
+            } else {
+                CalendarAction::Resume
+            };
+            match backend
+                .control_mission_calendar(id, action, request.directory.as_deref())
+                .await?
+            {
+                CalendarOutcome::Ok(list)
+                    if list.iter().any(|row| {
+                        row.id == id && row.paused == paused && (!is_complete || complete(row))
+                    }) =>
+                {
+                    list
+                }
+                _ => {
+                    return Result::<Option<CalendarOutcome>>::Err(
+                        "Mission calendar state unconfirmed".into(),
+                    );
+                }
+            }
+        } else {
+            list
+        };
+        if is_complete {
+            Ok(Some(CalendarOutcome::Ok(list)))
+        } else if repair_partial {
+            Ok(None)
+        } else {
+            Err("Mission calendar acknowledgement is incomplete".into())
+        }
+    };
+    if check_first {
+        let list = backend
+            .mission_calendars(request.directory.as_deref())
+            .await?;
+        if let Some(outcome) = recover(list, true).await? {
+            return Ok(outcome);
+        }
+    }
+    let outcome = match backend.save_mission_calendar(id, request).await {
+        Ok(list @ CalendarOutcome::Ok(_)) => match recover(list, false).await? {
+            Some(settled) => return Ok(settled),
+            None => Err("Mission calendar missing from acknowledgement".into()),
+        },
+        outcome => outcome,
+    };
+    if matches!(
+        outcome,
+        Ok(CalendarOutcome::Unavailable | CalendarOutcome::AuthExpired) | Err(_)
+    ) && let Ok(list @ CalendarOutcome::Ok(_)) = backend
+        .mission_calendars(request.directory.as_deref())
+        .await
+        && let Some(settled) = recover(list, false).await?
+    {
+        return Ok(settled);
+    }
+    outcome
 }
 
 #[cfg(test)]

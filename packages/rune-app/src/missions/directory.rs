@@ -663,6 +663,71 @@ impl Panel {
         (self.wake)();
     }
 
+    pub(super) fn schedule_new_mission(&mut self) {
+        if self.one_time.busy || self.calendars.unavailable {
+            return;
+        }
+        let Some(draft) = self.one_time.create_draft_mut() else {
+            return;
+        };
+        if draft.calendar.is_some() || draft.uncertain_request.is_some() {
+            return;
+        }
+        if let Some(calendar) = super::calendars::NewCalendar::new() {
+            self.calendars.feedback = None;
+            draft.calendar = Some(Box::new(calendar));
+            draft.profiles_open = true;
+            draft.validation_error = None;
+            self.ensure_one_time_catalog();
+        } else {
+            draft.validation_error = Some("missions.control.mutation.error");
+        }
+    }
+
+    pub(super) fn calendar_criteria_mut(&mut self) -> Option<&mut super::calendars::ScheduleDraft> {
+        if self.calendars.busy_mutation() {
+            return None;
+        }
+        if let Some(draft) = self.one_time.create_draft_mut()
+            && let Some(calendar) = draft.calendar.as_mut()
+        {
+            if calendar.last_request.is_some() {
+                return None;
+            }
+            draft.validation_error = None;
+            return Some(&mut calendar.schedule);
+        }
+        let editor = self.calendars.editor.as_mut()?;
+        editor.validation_error = None;
+        Some(&mut editor.schedule)
+    }
+
+    pub(super) fn coordinator_choice(
+        &mut self,
+    ) -> Option<&mut super::calendars::CoordinatorChoice> {
+        if self.calendars.busy_mutation() {
+            return None;
+        }
+        let calendar = self.one_time.create_draft_mut()?.calendar.as_mut()?;
+        calendar
+            .last_request
+            .is_none()
+            .then_some(&mut calendar.coordinator)
+    }
+
+    pub(super) fn load_calendar_coordinators(&mut self) {
+        if !self.calendars.busy_mutation()
+            && let Some(calendar) = self
+                .one_time
+                .create_draft_mut()
+                .and_then(|d| d.calendar.as_mut())
+        {
+            calendar
+                .coordinator
+                .load(&self.backend, &self.reads, &self.wake);
+        }
+    }
+
     pub(super) fn open_edit_mission(&mut self, id: &str) {
         self.overflow_menu_open = false;
         let Some(summary) = self.summaries.iter().find(|row| row.id == id) else {
@@ -789,6 +854,38 @@ impl Panel {
     }
 
     pub(super) fn submit_one_time(&mut self) {
+        if self.calendars.busy_mutation() {
+            return;
+        }
+        if let Some(draft) = self.one_time.create_draft_mut()
+            && let Some(calendar) = draft.calendar.as_ref()
+        {
+            let request = calendar
+                .last_request
+                .clone()
+                .map_or_else(|| calendar.build_request(draft), Ok);
+            match request {
+                Ok(request) => {
+                    let Some(calendar) = draft.calendar.as_mut() else {
+                        return;
+                    };
+                    let check_first = calendar.last_request.replace(request.clone()).is_some();
+                    self.calendars.save_new(
+                        calendar.calendar_id.clone(),
+                        request,
+                        check_first,
+                        &self.backend,
+                        &self.wake,
+                    );
+                    draft.validation_error = None;
+                }
+                Err(error) => {
+                    draft.validation_error = Some(error);
+                    draft.profiles_open = true;
+                }
+            }
+            return;
+        }
         self.one_time.submit(&self.backend, &self.wake);
     }
 
@@ -1376,10 +1473,31 @@ impl Panel {
             &self.reads,
             &self.wake,
         );
-        let (cal_changed, cal_mutated) =
+        let (cal_changed, cal_mutated, cal_created) =
             self.calendars
                 .poll(self.visible, &self.backend, &self.reads, &self.wake);
         changed |= cal_changed;
+        if self.calendars.take_creation_refusal()
+            && let Some(calendar) = self
+                .one_time
+                .create_draft_mut()
+                .and_then(|draft| draft.calendar.as_mut())
+        {
+            calendar.last_request = None;
+        }
+        if let Some((calendar_id, mission_id)) = cal_created {
+            if self.one_time.settle_calendar_creation(&calendar_id)
+                && let Some(id) = mission_id
+            {
+                let lane = &mut self.lanes[Kind::Summaries as usize];
+                if let Some((_, cancel)) = lane.active.take() {
+                    cancel.cancel();
+                }
+                lane.owed = false;
+                self.select_mission(&id);
+                self.expanded_missions.insert(id);
+            }
+        }
         if cal_mutated && self.visible {
             for kind in KINDS {
                 if self.busy(kind) {
@@ -1645,9 +1763,12 @@ impl Panel {
     }
 
     pub(super) fn select(&mut self, id: &str) {
-        if !self.summaries.iter().any(|row| row.id == id) {
-            return;
+        if self.summaries.iter().any(|row| row.id == id) {
+            self.select_mission(id);
         }
+    }
+
+    fn select_mission(&mut self, id: &str) {
         self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
         self.selected_task = None;
         self.selected_task_lookup_failed = None;

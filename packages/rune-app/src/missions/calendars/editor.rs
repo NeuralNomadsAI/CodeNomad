@@ -1,9 +1,11 @@
 //! Structured post-#1791 `launch.when` and calendar configuration editor state.
 use super::summary::{local_timezone, primary_zone};
+use crate::missions::{one_time::CreateDraft, view::short_objective_title};
 use codenomad_client::missions::{
     CalendarConfiguration, CalendarLaunch, CalendarSaveRequest, CalendarUnsupportedReason,
-    CalendarView, LaunchCriterion, LaunchPolicy, MISSION_LAUNCH_CRITERIA_MAX, Profiles,
-    RepositoryEvent, RepositoryProvider, TaskMode, Template,
+    CalendarView, LaunchCriterion, LaunchPolicy, MISSION_LAUNCH_CRITERIA_MAX, MISSION_TITLE_MAX,
+    Profiles, RepositoryEvent, RepositoryProvider, TaskMode, Template, calendar_id_valid,
+    request_id,
 };
 use rune::edit::TextEdit;
 
@@ -318,10 +320,80 @@ pub(crate) struct CalendarEditor {
     pub(crate) task_mode: TaskMode,
     pub(crate) coordinator_session_id: Option<String>,
     pub(crate) coordinator_goal: bool,
+    pub(crate) schedule: ScheduleDraft,
+    pub(crate) validation_error: Option<&'static str>,
+}
+
+pub(in crate::missions) struct NewCalendar {
+    pub calendar_id: String,
+    pub schedule: ScheduleDraft,
+    pub coordinator: super::coordinator::CoordinatorChoice,
+    pub last_request: Option<CalendarSaveRequest>,
+}
+
+impl NewCalendar {
+    pub fn new() -> Option<Self> {
+        let calendar_id = format!("cal_{}", request_id().ok()?.replace('-', ""));
+        if !calendar_id_valid(&calendar_id) {
+            return None;
+        }
+        let zone = local_timezone();
+        Some(Self {
+            calendar_id,
+            schedule: ScheduleDraft {
+                criteria: vec![CriterionDraft::new_cron(&zone)],
+                default_zone: zone,
+                retained_opaque: false,
+            },
+            coordinator: Default::default(),
+            last_request: None,
+        })
+    }
+
+    pub fn build_request(&self, draft: &CreateDraft) -> Result<CalendarSaveRequest, &'static str> {
+        if self.coordinator.needs_selection() {
+            return Err("missions.scheduling.coordinatorUnavailable");
+        }
+        if let Some(error) = draft.compare_error() {
+            return Err(error);
+        }
+        let objective = draft.objective.text.trim();
+        let title = draft.title.text.trim();
+        let title = if title.is_empty() {
+            let first = short_objective_title(objective);
+            let label = if first.is_empty() { objective } else { &first };
+            label
+                .chars()
+                .scan(0, |length, ch| {
+                    *length += ch.len_utf16();
+                    (*length <= MISSION_TITLE_MAX).then_some(ch)
+                })
+                .collect()
+        } else {
+            title.to_owned()
+        };
+        checked_request(
+            CalendarConfiguration {
+                title,
+                objective: objective.to_owned(),
+                notes: (!draft.notes.text.is_empty()).then(|| draft.notes.text.clone()),
+                template: draft.template,
+                profiles: draft.wire_profiles(),
+                task_mode: draft.task_mode,
+                watched_conversation_ids: Vec::new(),
+                coordinator_session_id: self.coordinator.selected_id().map(str::to_owned),
+                coordinator_goal: None,
+                launch: self.schedule.build_policy()?,
+            },
+            Some(!draft.start_on_creation),
+        )
+    }
+}
+
+pub(crate) struct ScheduleDraft {
     pub(crate) default_zone: String,
     pub(crate) retained_opaque: bool,
     pub(crate) criteria: Vec<CriterionDraft>,
-    pub(crate) validation_error: Option<&'static str>,
 }
 
 impl CalendarEditor {
@@ -378,9 +450,11 @@ impl CalendarEditor {
             task_mode: view.mission.task_mode.unwrap_or(TaskMode::Native),
             coordinator_session_id: view.mission.coordinator_session_id.clone(),
             coordinator_goal: view.coordinator_goal(),
-            default_zone,
-            retained_opaque,
-            criteria,
+            schedule: ScheduleDraft {
+                default_zone,
+                retained_opaque,
+                criteria,
+            },
             validation_error: None,
         }
     }
@@ -389,38 +463,7 @@ impl CalendarEditor {
         self.title.is_composing()
             || self.objective.is_composing()
             || self.notes.is_composing()
-            || self.criteria.iter().any(CriterionDraft::is_composing)
-    }
-
-    pub(crate) fn replace_retained(&mut self) {
-        self.retained_opaque = false;
-        self.criteria = vec![CriterionDraft::new_cron(&self.default_zone)];
-        self.validation_error = None;
-    }
-
-    pub(crate) fn add_criterion(&mut self) {
-        if self.criteria.len() < MISSION_LAUNCH_CRITERIA_MAX {
-            self.criteria
-                .push(CriterionDraft::new_cron(&self.default_zone));
-            self.validation_error = None;
-        }
-    }
-
-    pub(crate) fn remove_criterion(&mut self, index: usize) {
-        if index < self.criteria.len() {
-            self.criteria.remove(index);
-            self.validation_error = None;
-        }
-    }
-
-    pub(crate) fn move_criterion(&mut self, index: usize, delta: isize) {
-        let Some(target) = index.checked_add_signed(delta) else {
-            return;
-        };
-        if index < self.criteria.len() && target < self.criteria.len() {
-            self.criteria.swap(index, target);
-            self.validation_error = None;
-        }
+            || self.schedule.is_composing()
     }
 
     pub(crate) fn build_request(&mut self) -> Result<CalendarSaveRequest, &'static str> {
@@ -430,6 +473,58 @@ impl CalendarEditor {
     }
 
     fn build_request_inner(&self) -> Result<CalendarSaveRequest, &'static str> {
+        let notes = self.notes.text.trim();
+        checked_request(
+            CalendarConfiguration {
+                title: self.title.text.trim().to_owned(),
+                objective: self.objective.text.trim().to_owned(),
+                notes: (!notes.is_empty()).then(|| notes.to_owned()),
+                template: self.template,
+                profiles: self.profiles.clone(),
+                task_mode: self.task_mode,
+                watched_conversation_ids: Vec::new(),
+                coordinator_session_id: self.coordinator_session_id.clone(),
+                coordinator_goal: self.coordinator_goal.then_some(true),
+                launch: self.schedule.build_policy()?,
+            },
+            None,
+        )
+    }
+}
+
+impl ScheduleDraft {
+    pub(crate) fn is_composing(&self) -> bool {
+        self.criteria.iter().any(CriterionDraft::is_composing)
+    }
+
+    pub(crate) fn replace_retained(&mut self) {
+        self.retained_opaque = false;
+        self.criteria = vec![CriterionDraft::new_cron(&self.default_zone)];
+    }
+
+    pub(crate) fn add_criterion(&mut self) {
+        if self.criteria.len() < MISSION_LAUNCH_CRITERIA_MAX {
+            self.criteria
+                .push(CriterionDraft::new_cron(&self.default_zone));
+        }
+    }
+
+    pub(crate) fn remove_criterion(&mut self, index: usize) {
+        if index < self.criteria.len() {
+            self.criteria.remove(index);
+        }
+    }
+
+    pub(crate) fn move_criterion(&mut self, index: usize, delta: isize) {
+        let Some(target) = index.checked_add_signed(delta) else {
+            return;
+        };
+        if index < self.criteria.len() && target < self.criteria.len() {
+            self.criteria.swap(index, target);
+        }
+    }
+
+    fn build_policy(&self) -> Result<LaunchPolicy, &'static str> {
         if self.retained_opaque {
             return Err("missions.scheduling.error.retained");
         }
@@ -454,36 +549,28 @@ impl CalendarEditor {
         if let Some(reason) = launch.calendar_unsupported_reason(&[]) {
             return Err(unsupported_error_key(reason));
         }
-        let notes = self.notes.text.trim();
-        let configuration = CalendarConfiguration {
-            title: self.title.text.trim().to_owned(),
-            objective: self.objective.text.trim().to_owned(),
-            notes: (!notes.is_empty()).then(|| notes.to_owned()),
-            template: self.template,
-            profiles: self.profiles.clone(),
-            task_mode: self.task_mode,
-            watched_conversation_ids: Vec::new(),
-            coordinator_session_id: self.coordinator_session_id.clone(),
-            coordinator_goal: self.coordinator_goal.then_some(true),
-            launch,
-        };
-        if let Err(err) = configuration.validate() {
-            let text = err.to_string();
-            return Err(if text.contains("profile") || text.contains("model") {
-                "missions.recurrence.profilesRequired"
-            } else {
-                "missions.control.mutation.error"
-            });
-        }
-        let request = CalendarSaveRequest {
-            configuration,
-            directory: None,
-        };
-        request
-            .validate()
-            .map_err(|_| "missions.control.mutation.error")?;
-        Ok(request)
+        Ok(launch)
     }
+}
+
+fn checked_request(
+    configuration: CalendarConfiguration,
+    paused: Option<bool>,
+) -> Result<CalendarSaveRequest, &'static str> {
+    let request = CalendarSaveRequest {
+        configuration,
+        directory: None,
+        paused,
+    };
+    request.validate().map_err(|err| {
+        let text = err.to_string();
+        if text.contains("profile") || text.contains("model") {
+            "missions.recurrence.profilesRequired"
+        } else {
+            "missions.control.mutation.error"
+        }
+    })?;
+    Ok(request)
 }
 
 pub(crate) fn unsupported_error_key(reason: CalendarUnsupportedReason) -> &'static str {

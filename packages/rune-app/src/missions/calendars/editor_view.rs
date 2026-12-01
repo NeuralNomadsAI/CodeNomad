@@ -1,5 +1,5 @@
 //! Inline post-#1791 `launch.when` and calendar configuration editor view.
-use super::editor::{CalendarEditor, CriterionDraft, CriterionKind};
+use super::editor::{CalendarEditor, CriterionDraft, CriterionKind, ScheduleDraft};
 use crate::{
     missions::view::Scoped,
     strings::{locale, t},
@@ -89,67 +89,8 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
             goal_label,
             None,
             goal_checkbox,
-        ));
-
-    if editor.retained_opaque {
-        let replace_owner = owner.clone();
-        form = form
-            .child(theme::note(
-                t("missions.scheduling.retained.retired"),
-                "status",
-            ))
-            .child(
-                layout::action_row().child(
-                    theme::button(
-                        t("missions.scheduling.retained.replace"),
-                        Flat,
-                        busy,
-                        move |state, tx| {
-                            if let Some(panel) = replace_owner.get(state).0
-                                && let Some(ed) = panel.calendars.editor.as_mut()
-                            {
-                                ed.replace_retained();
-                                tx.instant();
-                            }
-                        },
-                    )
-                    .key("mission-calendar-replace-retained"),
-                ),
-            );
-    } else {
-        let structure = preview_structure(&editor.criteria);
-        let count = editor.criteria.len();
-        for (index, draft) in editor.criteria.iter().enumerate() {
-            let connector = (index > 0).then(|| structure.connectors[index - 1]);
-            form = form.child(criterion_card(
-                draft,
-                index,
-                count,
-                connector,
-                busy,
-                owner.clone(),
-            ));
-        }
-        let add_owner = owner.clone();
-        form = form.child(
-            layout::action_row().child(
-                theme::button(
-                    t("missions.scheduling.addCriterion"),
-                    WithIcon(&theme::PLUS),
-                    busy || count >= MISSION_LAUNCH_CRITERIA_MAX,
-                    move |state, tx| {
-                        if let Some(panel) = add_owner.get(state).0
-                            && let Some(ed) = panel.calendars.editor.as_mut()
-                        {
-                            ed.add_criterion();
-                            tx.instant();
-                        }
-                    },
-                )
-                .key("mission-calendar-add-criterion"),
-            ),
-        );
-    }
+        ))
+        .child(schedule_view(&editor.schedule, busy, owner.clone()));
 
     if let Some(error_key) = editor.validation_error {
         form = form.child(theme::note(t(error_key), "alert").key("mission-calendar-edit-error"));
@@ -188,6 +129,75 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
                 .key("mission-calendar-cancel"),
             ),
     )
+}
+
+pub(in crate::missions) fn schedule_view<S: 'static>(
+    schedule: &ScheduleDraft,
+    busy: bool,
+    owner: Scoped<S>,
+) -> El {
+    let mut form = col().full_width().separate(Space::Sm);
+    if schedule.retained_opaque {
+        let replace_owner = owner.clone();
+        form = form
+            .child(theme::note(
+                t("missions.scheduling.retained.retired"),
+                "status",
+            ))
+            .child(
+                layout::action_row().child(
+                    theme::button(
+                        t("missions.scheduling.retained.replace"),
+                        Flat,
+                        busy,
+                        move |state, tx| {
+                            if let Some(panel) = replace_owner.get(state).0
+                                && let Some(ed) = panel.calendar_criteria_mut()
+                            {
+                                ed.replace_retained();
+                                tx.instant();
+                            }
+                        },
+                    )
+                    .key("mission-calendar-replace-retained"),
+                ),
+            );
+    } else {
+        let structure = preview_structure(&schedule.criteria);
+        let count = schedule.criteria.len();
+        for (index, draft) in schedule.criteria.iter().enumerate() {
+            let connector = (index > 0).then(|| structure.connectors[index - 1]);
+            form = form.child(criterion_card(
+                draft,
+                index,
+                count,
+                connector,
+                busy,
+                owner.clone(),
+            ));
+        }
+        let add_owner = owner.clone();
+        form = form.child(
+            layout::action_row().child(
+                theme::button(
+                    t("missions.scheduling.addCriterion"),
+                    WithIcon(&theme::PLUS),
+                    busy || count >= MISSION_LAUNCH_CRITERIA_MAX,
+                    move |state, tx| {
+                        if let Some(panel) = add_owner.get(state).0
+                            && let Some(ed) = panel.calendar_criteria_mut()
+                        {
+                            ed.add_criterion();
+                            tx.instant();
+                        }
+                    },
+                )
+                .key("mission-calendar-add-criterion"),
+            ),
+        );
+    }
+
+    form
 }
 
 fn preview_structure(criteria: &[CriterionDraft]) -> CriteriaStructure {
@@ -240,13 +250,11 @@ fn criterion_card<S: 'static>(
     let mut header_actions = layout::action_row().child(
         layout::button_tx(kind_text, busy, move |state, tx| {
             if let Some(panel) = kind_owner.get(state).0
-                && let Some(ed) = panel.calendars.editor.as_mut()
-                && let Some(row) = ed.criteria.get_mut(index)
+                && let Some(schedule) = panel.calendar_criteria_mut()
+                && let Some(row) = schedule.criteria.get_mut(index)
             {
-                let zone = ed.default_zone.clone();
                 let next = row.kind.next();
-                row.switch_kind(next, &zone);
-                ed.validation_error = None;
+                row.switch_kind(next, &schedule.default_zone);
                 tx.instant();
             }
         })
@@ -266,7 +274,7 @@ fn criterion_card<S: 'static>(
             .child(
                 layout::button_tx("↑", busy || index == 0, move |state, tx| {
                     if let Some(panel) = up_owner.get(state).0
-                        && let Some(ed) = panel.calendars.editor.as_mut()
+                        && let Some(ed) = panel.calendar_criteria_mut()
                     {
                         ed.move_criterion(index, -1);
                         tx.instant();
@@ -278,7 +286,7 @@ fn criterion_card<S: 'static>(
             .child(
                 layout::button_tx("↓", busy || index + 1 >= total, move |state, tx| {
                     if let Some(panel) = down_owner.get(state).0
-                        && let Some(ed) = panel.calendars.editor.as_mut()
+                        && let Some(ed) = panel.calendar_criteria_mut()
                     {
                         ed.move_criterion(index, 1);
                         tx.instant();
@@ -303,7 +311,7 @@ fn criterion_card<S: 'static>(
             None,
             move |state, tx| {
                 if let Some(panel) = remove_owner.get(state).0
-                    && let Some(ed) = panel.calendars.editor.as_mut()
+                    && let Some(ed) = panel.calendar_criteria_mut()
                 {
                     ed.remove_criterion(index);
                     tx.instant();
@@ -336,6 +344,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-primary-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.primary,
             ))
             .child(criterion_field(
@@ -344,6 +353,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-secondary-{index}"),
                 owner,
                 index,
+                busy,
                 |row| &mut row.secondary,
             )),
         CriterionKind::FilesChanged => card.child(criterion_field(
@@ -352,6 +362,7 @@ fn criterion_fields<S: 'static>(
             format!("mission-calendar-criterion-primary-{index}"),
             owner,
             index,
+            busy,
             |row| &mut row.primary,
         )),
         CriterionKind::BranchCommits => card
@@ -361,6 +372,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-primary-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.primary,
             ))
             .child(criterion_field(
@@ -369,6 +381,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-secondary-{index}"),
                 owner,
                 index,
+                busy,
                 |row| &mut row.secondary,
             )),
         CriterionKind::GithubNotification => card.child(criterion_field(
@@ -377,6 +390,7 @@ fn criterion_fields<S: 'static>(
             format!("mission-calendar-criterion-primary-{index}"),
             owner,
             index,
+            busy,
             |row| &mut row.primary,
         )),
         CriterionKind::GithubSecurityAlert => card.child(criterion_field(
@@ -385,6 +399,7 @@ fn criterion_fields<S: 'static>(
             format!("mission-calendar-criterion-primary-{index}"),
             owner,
             index,
+            busy,
             |row| &mut row.primary,
         )),
         CriterionKind::GithubPullRequest | CriterionKind::GithubIssue => card
@@ -394,6 +409,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-primary-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.primary,
             ))
             .child(criterion_field(
@@ -402,6 +418,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-secondary-{index}"),
                 owner,
                 index,
+                busy,
                 |row| &mut row.secondary,
             )),
         CriterionKind::RepositoryActivity => {
@@ -415,7 +432,7 @@ fn criterion_fields<S: 'static>(
                             busy,
                             move |state, tx| {
                                 if let Some(panel) = provider_owner.get(state).0
-                                    && let Some(ed) = panel.calendars.editor.as_mut()
+                                    && let Some(ed) = panel.calendar_criteria_mut()
                                     && let Some(row) = ed.criteria.get_mut(index)
                                 {
                                     row.cycle_provider();
@@ -431,7 +448,7 @@ fn criterion_fields<S: 'static>(
                             busy,
                             move |state, tx| {
                                 if let Some(panel) = event_owner.get(state).0
-                                    && let Some(ed) = panel.calendars.editor.as_mut()
+                                    && let Some(ed) = panel.calendar_criteria_mut()
                                     && let Some(row) = ed.criteria.get_mut(index)
                                 {
                                     row.cycle_event();
@@ -448,6 +465,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-host-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.host,
             ))
             .child(criterion_field(
@@ -456,6 +474,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-primary-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.primary,
             ))
             .child(criterion_field(
@@ -464,6 +483,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-author-{index}"),
                 owner,
                 index,
+                busy,
                 |row| &mut row.author,
             ))
         }
@@ -475,7 +495,7 @@ fn criterion_fields<S: 'static>(
                     busy,
                     move |state, tx| {
                         if let Some(panel) = provider_owner.get(state).0
-                            && let Some(ed) = panel.calendars.editor.as_mut()
+                            && let Some(ed) = panel.calendar_criteria_mut()
                             && let Some(row) = ed.criteria.get_mut(index)
                         {
                             row.cycle_provider();
@@ -491,6 +511,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-host-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.host,
             ))
             .child(criterion_field(
@@ -499,6 +520,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-primary-{index}"),
                 owner.clone(),
                 index,
+                busy,
                 |row| &mut row.primary,
             ))
             .child(criterion_field(
@@ -507,6 +529,7 @@ fn criterion_fields<S: 'static>(
                 format!("mission-calendar-criterion-secondary-{index}"),
                 owner,
                 index,
+                busy,
                 |row| &mut row.secondary,
             ))
         }
@@ -519,14 +542,16 @@ fn criterion_field<S: 'static>(
     key: String,
     owner: Scoped<S>,
     index: usize,
+    busy: bool,
     select: fn(&mut CriterionDraft) -> &mut TextEdit,
 ) -> El {
     layout::hinted_field(edit, label)
         .label(label)
+        .disabled(busy)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = owner.get(state);
             panel
-                .and_then(|panel| panel.calendars.editor.as_mut())
+                .and_then(|panel| panel.calendar_criteria_mut())
                 .and_then(|ed| ed.criteria.get_mut(index))
                 .map_or(fallback, select)
         })

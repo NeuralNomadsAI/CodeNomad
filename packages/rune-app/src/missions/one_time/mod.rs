@@ -38,6 +38,7 @@ pub(super) struct CreateDraft {
     pub(super) last_payload: Option<String>,
     pub(super) uncertain_request: Option<String>,
     pub(super) validation_error: Option<&'static str>,
+    pub(super) calendar: Option<Box<super::calendars::NewCalendar>>,
 }
 
 impl CreateDraft {
@@ -64,11 +65,18 @@ impl CreateDraft {
             last_payload: None,
             uncertain_request: None,
             validation_error: None,
+            calendar: None,
         }
     }
 
     pub(super) fn is_composing(&self) -> bool {
-        self.title.is_composing() || self.objective.is_composing() || self.notes.is_composing()
+        self.title.is_composing()
+            || self.objective.is_composing()
+            || self.notes.is_composing()
+            || self
+                .calendar
+                .as_ref()
+                .is_some_and(|calendar| calendar.schedule.is_composing())
     }
 
     pub(super) fn set_template(&mut self, next: Template, prefs: &MissionPreferencesSnapshot) {
@@ -134,6 +142,12 @@ impl CreateDraft {
         }
     }
 
+    pub(super) fn wire_profiles(&self) -> Option<Profiles> {
+        self.profiles
+            .as_ref()
+            .and_then(|p| to_wire_profiles(self.template, p))
+    }
+
     fn build_request(&mut self) -> Result<CreateMissionRequest, &'static str> {
         let objective = self.objective.text.trim().to_owned();
         let obj_len = objective.chars().count();
@@ -161,10 +175,7 @@ impl CreateDraft {
             self.profiles_open = true;
             return Err(err);
         }
-        let profiles = self
-            .profiles
-            .as_ref()
-            .and_then(|p| to_wire_profiles(self.template, p));
+        let profiles = self.wire_profiles();
         let payload_key = serde_json::json!({
             "objective": &objective,
             "title": &title,
@@ -378,6 +389,13 @@ impl Default for OneTimeController {
 }
 
 impl OneTimeController {
+    pub(super) fn create_draft_mut(&mut self) -> Option<&mut CreateDraft> {
+        match self.mode.as_mut()? {
+            Mode::Create(draft) => Some(draft),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_composing(&self) -> bool {
         match &self.mode {
             Some(Mode::Create(d)) => d.is_composing(),
@@ -395,6 +413,12 @@ impl OneTimeController {
     }
 
     pub(super) fn cancel_reads(&mut self) {
+        if let Some(calendar) = self
+            .create_draft_mut()
+            .and_then(|draft| draft.calendar.as_mut())
+        {
+            calendar.coordinator.cancel();
+        }
         if let Some(cancel) = self.read_cancel.take() {
             cancel.cancel();
             self.read_serial = self.read_serial.wrapping_add(1);
@@ -475,6 +499,12 @@ impl OneTimeController {
 
     pub(super) fn reset_for_rebind(&mut self) {
         self.cancel_reads();
+        if let Some(calendar) = self
+            .create_draft_mut()
+            .and_then(|draft| draft.calendar.as_mut())
+        {
+            calendar.coordinator.invalidate();
+        }
         self.catalog = None;
         self.catalog_failed = false;
         self.prefs_loaded = false;
@@ -487,7 +517,11 @@ impl OneTimeController {
         }
         self.cancel_reads();
         if let Some(Mode::Create(draft)) = self.mode.take()
-            && draft.uncertain_request.is_some()
+            && (draft.uncertain_request.is_some()
+                || draft
+                    .calendar
+                    .as_ref()
+                    .is_some_and(|calendar| calendar.last_request.is_some()))
         {
             self.held_creation = Some(draft);
         }
@@ -502,8 +536,13 @@ impl OneTimeController {
         self.cancel_reads();
         self.status_note = None;
         if let Some(held) = self.held_creation.take() {
+            let calendar = held.calendar.is_some();
             self.mode = Some(Mode::Create(held));
-            self.error = Some("missions.control.run.error");
+            self.error = Some(if calendar {
+                "missions.scheduling.uncertain"
+            } else {
+                "missions.control.run.error"
+            });
             return;
         }
         self.error = None;
@@ -511,6 +550,29 @@ impl OneTimeController {
         if !self.prefs_loaded {
             self.load_prefs(backend, reads, wake);
         }
+    }
+
+    pub(super) fn settle_calendar_creation(&mut self, id: &str) -> bool {
+        let matches = |draft: &CreateDraft| {
+            draft
+                .calendar
+                .as_ref()
+                .is_some_and(|calendar| calendar.calendar_id == id)
+        };
+        if self.create_draft_mut().is_some_and(|draft| matches(draft)) {
+            if let Some(calendar) = self
+                .create_draft_mut()
+                .and_then(|draft| draft.calendar.as_mut())
+            {
+                calendar.last_request = None;
+            }
+            self.close();
+            return true;
+        }
+        if self.held_creation.as_deref().is_some_and(matches) {
+            self.held_creation = None;
+        }
+        false
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -969,7 +1031,10 @@ impl OneTimeController {
     }
 
     pub(super) fn poll(&mut self, backend: &Backend) -> (bool, PollEffect) {
-        let mut changed = false;
+        let mut changed = self
+            .create_draft_mut()
+            .and_then(|draft| draft.calendar.as_mut())
+            .is_some_and(|calendar| calendar.coordinator.poll());
         let mut effect = PollEffect::None;
         while let Ok(ev) = self.incoming.try_recv() {
             match ev {
