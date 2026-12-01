@@ -51,6 +51,14 @@ pub fn editor_body() -> El {
         .fill(t.color("surface-overlay"))
 }
 
+pub fn followed_source_list() -> El {
+    let t = tokens(dark());
+    crate::git_panel::scroll()
+        .h(4.0 * t.number("control-height").px())
+        .fill(t.color("surface-overlay"))
+        .border(1.0, t.color("border-base"))
+}
+
 /// Inline danger confirmation card for one-time Mission deletion (`mission.delete`).
 pub fn delete_confirm_card(title: &str, mission_name: &str) -> El {
     let t = tokens(dark());

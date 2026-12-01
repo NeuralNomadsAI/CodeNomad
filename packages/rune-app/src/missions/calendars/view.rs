@@ -92,7 +92,7 @@ pub(crate) fn inline_detail<S: 'static>(
     }
 
     if editing && let Some(editor) = ui.calendars.editor.as_ref() {
-        detail = detail.child(editor_view(editor, busy, owner));
+        detail = detail.child(editor_view(editor, busy || ui.briefs.mode.is_some(), owner));
     }
     let runs: Vec<String> = calendar
         .history()

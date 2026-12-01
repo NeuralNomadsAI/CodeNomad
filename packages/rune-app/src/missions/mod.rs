@@ -1,6 +1,9 @@
 //! Read-only Mission views owned by a project occurrence.
 mod briefing;
 mod briefing_view;
+mod briefs;
+mod briefs_panel;
+mod briefs_view;
 mod calendars;
 mod child_activity;
 mod control_fields;

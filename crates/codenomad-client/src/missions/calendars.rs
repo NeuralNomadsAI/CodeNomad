@@ -32,7 +32,7 @@ pub fn calendar_id_valid(id: &str) -> bool {
     document_id_valid(id)
 }
 
-fn reserved_carrier_session(id: &str) -> bool {
+pub(super) fn reserved_carrier_session(id: &str) -> bool {
     id.starts_with(SCHEDULE_CARRIER_PREFIX) || id.starts_with(GOAL_CARRIER_PREFIX)
 }
 

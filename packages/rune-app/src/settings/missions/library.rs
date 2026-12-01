@@ -6,7 +6,9 @@ use crate::{
     strings::t,
 };
 use codenomad_client::{
-    Receiver, bounded,
+    Receiver,
+    backend::Backend,
+    bounded,
     settings::missions::{
         MissionPatchOutcome, MissionPreferenceExpectation, UserMissionModel,
         normalize_mission_models, patch_mission_preferences_checked, remove_mission_model_value,
@@ -66,10 +68,38 @@ pub(super) struct State {
     reloading: bool,
 }
 
-pub(super) fn raw_models(snapshot: Option<&Value>) -> Option<&Value> {
+pub(crate) fn raw_models(snapshot: Option<&Value>) -> Option<&Value> {
     snapshot
         .and_then(|doc| doc.get("settings"))
         .and_then(|settings| settings.get("missionModels"))
+}
+
+pub(crate) async fn save_brief(
+    backend: &Backend,
+    expected: MissionPreferenceExpectation,
+    id: &str,
+    next: Value,
+) -> MissionPatchOutcome {
+    let record = |models: &Value| models.as_array()?.iter().position(|row| row["id"] == id);
+    let Some(index) = record(&next) else {
+        return MissionPatchOutcome::Failed;
+    };
+    let outcome = codenomad_client::settings::missions::patch_mission_preferences(
+        backend,
+        json!({"missionModels": next}),
+        &[expected],
+    )
+    .await;
+    if matches!(outcome, MissionPatchOutcome::Failed)
+        && let Ok(fresh) = backend.read_mission_ui_config().await
+        && let Some(models) = raw_models(Some(&fresh))
+        && valid_mission_models(Some(models))
+        && let Some(observed) = record(models)
+        && models[observed] == next[index]
+    {
+        return MissionPatchOutcome::Applied(fresh);
+    }
+    outcome
 }
 
 pub(super) fn models_valid(config_loaded: bool, snapshot: Option<&Value>) -> bool {

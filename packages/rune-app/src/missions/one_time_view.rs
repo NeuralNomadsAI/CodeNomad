@@ -1,19 +1,21 @@
 //! Inline UI views for one-time Mission creation, editing (`mission.configure`),
 //! and deletion confirmation (`mission.delete`).
 use super::{
+    briefs::Editor as BriefEditor,
+    briefs_view,
     directory::Panel,
     one_time::{CreateDraft, DeleteDraft, EditDraft, Mode, to_settings_task_mode},
     task_rows::role_label,
     view::{Scoped, template_label},
 };
-use crate::strings::t;
+use crate::strings::{locale, t};
 use codenomad_client::{
-    missions::{TaskMode, Template},
+    missions::{MAX_WATCHED_CONVERSATIONS, TaskMode, Template, WATCHED_INPUT_LIMIT},
     settings::missions::{MissionModelRef, legal_profile_agents},
 };
 use rune::{El, Tx, text};
 use rune_theme_codenomad::{
-    TextRole, field_kit,
+    TextRole, catalogue, field_kit,
     git_panel::{
         self as theme,
         ButtonLook::{Flat, Submit},
@@ -52,7 +54,7 @@ fn create_view<S: 'static>(
 ) -> El {
     let ctrl = &ui.one_time;
     let busy = ctrl.busy;
-    let locked = busy || draft.uncertain_request.is_some();
+    let locked = busy || draft.uncertain_request.is_some() || ui.briefs.mode.is_some();
     let dark = layout::dark();
 
     let close_owner = owner.clone();
@@ -66,6 +68,7 @@ fn create_view<S: 'static>(
         move |state: &mut S, tx| {
             if let Some(panel) = close_owner.get(state).0 {
                 panel.one_time.close();
+                panel.briefs.close();
                 tx.instant();
             }
         },
@@ -251,6 +254,11 @@ fn create_view<S: 'static>(
     .key("mission-one-time-goal");
 
     let mut body = mtheme::editor_body()
+        .child(briefs_view::choose_button(
+            BriefEditor::Create,
+            locked,
+            owner.clone(),
+        ))
         .child(mtheme::editor_field_label(t("missions.create.objective")))
         .child(objective_field)
         .child(mtheme::editor_field_label(t("missions.create.title")))
@@ -283,11 +291,21 @@ fn create_view<S: 'static>(
             goal_label,
             None,
             goal_checkbox,
-        ));
+        ))
+        .child(followed_sources(draft, locked, owner.clone()));
 
     if let Some(err_key) = draft.validation_error.or_else(|| draft.compare_error()) {
+        let label = if err_key == "missions.recurrence.sourceInputTooLong" {
+            catalogue::format(
+                locale(),
+                err_key,
+                &[("limit", &WATCHED_INPUT_LIMIT.to_string())],
+            )
+        } else {
+            t(err_key).to_owned()
+        };
         body = body.child(
-            mtheme::callout(t(err_key), CalloutTone::Danger, "alert")
+            mtheme::callout(&label, CalloutTone::Danger, "alert")
                 .key("mission-one-time-validation-error"),
         );
     }
@@ -321,8 +339,15 @@ fn create_view<S: 'static>(
             .key("mission-one-time-reconcile"),
         );
     } else {
-        let submit_disabled =
-            locked || draft.objective.text.trim().is_empty() || draft.compare_error().is_some();
+        footer = footer.child(briefs_view::save_button(
+            BriefEditor::Create,
+            locked || draft.objective.text.trim().is_empty(),
+            owner.clone(),
+        ));
+        let submit_disabled = locked
+            || draft.followed.loading()
+            || draft.objective.text.trim().is_empty()
+            || draft.compare_error().is_some();
         let submit_owner = owner.clone();
         footer = footer.child(
             theme::button(
@@ -348,6 +373,7 @@ fn create_view<S: 'static>(
             move |state: &mut S, tx| {
                 if let Some(panel) = cancel_owner.get(state).0 {
                     panel.one_time.close();
+                    panel.briefs.close();
                     tx.instant();
                 }
             },
@@ -360,6 +386,110 @@ fn create_view<S: 'static>(
         .role("region")
         .label(t("missions.control.create"))
         .child(body.child(footer))
+}
+
+fn followed_sources<S: 'static>(draft: &CreateDraft, locked: bool, owner: Scoped<S>) -> El {
+    let sources = &draft.followed;
+    let toggle_owner = owner.clone();
+    let open = sources.open;
+    let mut group = rune::col()
+        .separate(rune_theme_codenomad::Space::Xs)
+        .child(mtheme::editor_field_label(t("missions.followed.title")));
+    let choice = |row: &codenomad_client::catalog::Session, selected: bool| {
+        let owner = owner.clone();
+        let id = row.id.clone();
+        chrome::checkbox_cell(
+            row.title.clone(),
+            selected,
+            locked
+                || (!selected
+                    && (sources.loading() || sources.selected.len() >= MAX_WATCHED_CONVERSATIONS)),
+            move |state: &mut S| {
+                if let Some(panel) = owner.get(state).0
+                    && !panel.one_time.busy
+                    && let Some(Mode::Create(draft)) = &mut panel.one_time.mode
+                    && draft.uncertain_request.is_none()
+                {
+                    draft.followed.toggle(&id, &panel.backend, &panel.wake);
+                    draft.validation_error = None;
+                }
+            },
+        )
+        .key(format!("mission-followed-{}", row.id))
+    };
+    for row in &sources.selected {
+        group = group.child(choice(row, true));
+    }
+    group = group.child(
+        theme::button(
+            t("missions.followed.add"),
+            Flat,
+            locked || (!open && sources.selected.len() >= MAX_WATCHED_CONVERSATIONS),
+            move |state: &mut S, tx| {
+                if let Some(panel) = toggle_owner.get(state).0
+                    && let Some(Mode::Create(draft)) = &mut panel.one_time.mode
+                {
+                    draft.followed.open = !open;
+                    if !open {
+                        panel.load_followed_sources(false);
+                    }
+                    tx.instant();
+                }
+            },
+        )
+        .expanded(open)
+        .key("mission-followed-picker"),
+    );
+    if !open {
+        return group;
+    }
+    if let Some(page) = &sources.page {
+        let mut rows = mtheme::followed_source_list().key("mission-followed-choices");
+        for row in page.rows.iter().filter(|row| {
+            !sources
+                .selected
+                .iter()
+                .any(|selected| selected.id == row.id)
+        }) {
+            rows = rows.child(choice(row, false));
+        }
+        group = group.child(rows);
+    }
+    if sources.failed {
+        group = group.child(mtheme::callout(
+            t("missions.scheduling.sourcesUnavailable"),
+            CalloutTone::Danger,
+            "alert",
+        ));
+    }
+    if sources.loading() {
+        group = group.child(theme::note(t("missions.control.reader.loading"), "status"));
+    } else if sources.failed
+        || sources
+            .page
+            .as_ref()
+            .is_some_and(|page| page.next.is_some())
+    {
+        let more = sources
+            .page
+            .as_ref()
+            .is_some_and(|page| page.next.is_some());
+        let label = if sources.failed {
+            "missionsPanel.reader.retry"
+        } else {
+            "missions.scheduling.moreSources"
+        };
+        group = group.child(
+            theme::button(t(label), Flat, locked, move |state: &mut S, tx| {
+                if let Some(panel) = owner.get(state).0 {
+                    panel.load_followed_sources(more);
+                    tx.instant();
+                }
+            })
+            .key("mission-followed-next"),
+        );
+    }
+    group
 }
 
 fn profiles_section<S: 'static>(
@@ -508,7 +638,11 @@ fn edit_view<S: 'static>(
 ) -> El {
     let ctrl = &ui.one_time;
     let busy = ctrl.busy;
-    let locked = busy || !draft.bodies_ready || draft.loading_bodies || draft.load_failed;
+    let locked = busy
+        || !draft.bodies_ready
+        || draft.loading_bodies
+        || draft.load_failed
+        || ui.briefs.mode.is_some();
     let dark = layout::dark();
 
     let close_owner = owner.clone();
@@ -522,6 +656,7 @@ fn edit_view<S: 'static>(
         move |state: &mut S, tx| {
             if let Some(panel) = close_owner.get(state).0 {
                 panel.one_time.close();
+                panel.briefs.close();
                 tx.instant();
             }
         },
@@ -579,6 +714,11 @@ fn edit_view<S: 'static>(
     .key("mission-editor-playbook");
 
     let mut body = mtheme::editor_body()
+        .child(briefs_view::choose_button(
+            BriefEditor::Edit(draft.mission_id.clone()),
+            locked || draft.conflict,
+            owner.clone(),
+        ))
         .child(text(&draft.title).text_role(TextRole::Body).wrap_anywhere())
         .child(mtheme::action_bar().child(pb_chip));
 
@@ -611,7 +751,11 @@ fn edit_view<S: 'static>(
         body = body.child(mtheme::callout(t(note_key), CalloutTone::Info, "status"));
     }
 
-    let mut footer = layout::action_row();
+    let mut footer = layout::action_row().child(briefs_view::save_button(
+        BriefEditor::Edit(draft.mission_id.clone()),
+        locked || draft.conflict || draft.objective.text.trim().is_empty(),
+        owner.clone(),
+    ));
     if (draft.load_failed || draft.conflict) && !draft.loading_bodies {
         let retry_owner = owner.clone();
         footer = footer.child(
@@ -654,6 +798,7 @@ fn edit_view<S: 'static>(
                 move |state: &mut S, tx| {
                     if let Some(panel) = cancel_owner.get(state).0 {
                         panel.one_time.close();
+                        panel.briefs.close();
                         tx.instant();
                     }
                 },

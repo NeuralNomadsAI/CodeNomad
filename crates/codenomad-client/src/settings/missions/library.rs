@@ -1,15 +1,57 @@
 //! Saved Mission configurations (`missionModels`) matching `server/src/missions/model-library.ts`.
 use super::model::{MissionTaskMode, MissionTemplate, js_trim, parse_profiles};
-use serde_json::Value;
+use crate::missions::{MISSION_TITLE_MAX, Profiles, TaskMode, Template};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const MAX_MISSION_MODELS: usize = 20;
+
+/// Instructions and optional selectors, independent of any execution or source.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissionBrief {
+    pub objective: String,
+    pub notes: String,
+    pub template: Template,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Profiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_mode: Option<TaskMode>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserMissionModel {
     pub id: String,
     pub name: String,
+    pub brief: MissionBrief,
     raw: Value,
+}
+
+impl UserMissionModel {
+    pub fn configuration_title(&self) -> String {
+        let collapsed = self
+            .name
+            .split(js_whitespace)
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut units = 0;
+        collapsed
+            .chars()
+            .take_while(|ch| {
+                units += ch.len_utf16();
+                units <= MISSION_TITLE_MAX
+            })
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    }
+}
+
+fn js_whitespace(ch: char) -> bool {
+    let mut buffer = [0; 4];
+    js_trim(ch.encode_utf8(&mut buffer)).is_empty()
 }
 
 fn is_uuid(value: &str) -> bool {
@@ -69,8 +111,31 @@ fn parse_mission_model(value: &Value) -> Option<UserMissionModel> {
     Some(UserMissionModel {
         id: id.to_owned(),
         name: trimmed_name.to_owned(),
+        brief: MissionBrief {
+            objective: js_trim(objective).to_owned(),
+            ..serde_json::from_value(value.clone()).ok()?
+        },
         raw: value.clone(),
     })
+}
+
+/// Apply a single record to a validated library while preserving siblings and
+/// refusing to truncate a full library.
+pub fn upsert_mission_model_value(
+    models: &[UserMissionModel],
+    id: &str,
+    name: &str,
+    brief: &MissionBrief,
+) -> Option<Value> {
+    let mut raw = serde_json::to_value(brief).ok()?;
+    raw["version"] = json!(1);
+    raw["id"] = json!(id);
+    raw["name"] = json!(js_trim(name));
+    raw["objective"] = json!(js_trim(&brief.objective));
+    let model = parse_mission_model(&raw)?;
+    let mut next = remove_mission_model_value(models, id);
+    next.as_array_mut()?.push(model.raw);
+    valid_mission_models(Some(&next)).then_some(next)
 }
 
 fn parse_mission_models_strict(value: &Value) -> Option<Vec<UserMissionModel>> {
@@ -118,6 +183,32 @@ pub fn remove_mission_model_value(models: &[UserMissionModel], id: &str) -> Valu
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn upsert_preserves_optional_selectors_and_sibling_records() {
+        let record = json!({"version":1,"id":"004633fb-53c4-477c-8b01-4cc5c177724b",
+            "name":" Old ","template":"debug","objective":"old","notes":" ","profiles":{"roles":{}}});
+        let library = normalize_mission_models(Some(&json!([record])));
+        let id = "114633fb-53c4-477c-8b01-4cc5c177724b";
+        let brief = MissionBrief {
+            objective: "  Objective ".into(),
+            notes: "\n ".into(),
+            template: Template::Custom,
+            profiles: Some(Profiles::default()),
+            task_mode: None,
+        };
+        let next = upsert_mission_model_value(&library, id, " New\n   name ", &brief).unwrap();
+        assert_eq!(next[0], record);
+        let saved = normalize_mission_models(Some(&next));
+        assert_eq!(saved[1].configuration_title(), "New name");
+        assert_eq!(saved[1].brief.objective, "Objective");
+        assert_eq!(saved[1].brief.notes, "\n ");
+        assert_eq!(next[1]["profiles"], json!({}));
+        assert!(next[1].get("taskMode").is_none());
+        let replaced = upsert_mission_model_value(&saved, id, "Updated", &brief).unwrap();
+        assert_eq!(replaced.as_array().unwrap().len(), 2);
+        assert_eq!(replaced[1]["name"], "Updated");
+    }
 
     #[test]
     fn validates_models_and_preserves_sibling_shape_on_removal() {

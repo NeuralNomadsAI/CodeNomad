@@ -4,7 +4,7 @@ mod defaults;
 mod defaults_view;
 mod depth;
 mod depth_view;
-mod library;
+pub(crate) mod library;
 mod pickers;
 mod shared;
 

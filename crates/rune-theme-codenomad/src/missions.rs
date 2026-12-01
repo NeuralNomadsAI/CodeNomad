@@ -12,7 +12,7 @@ pub use crate::shell::icons::{CONVERSATION, MORE_HORIZONTAL, PENCIL, SETTINGS};
 pub use crate::workspace_tree::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, EYE, REFRESH_CW};
 pub use editor::{
     compare_verdict_card, delete_confirm_card, editor_body, editor_card, editor_field_label,
-    hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
+    followed_source_list, hinted_textarea, playbook_chip, playbook_role_row, playbook_section,
 };
 pub use graph::{
     FIRST_LANE, LANE_MARGIN, LANE_STEP, MISSION_GRAPH_WIDTH, ROW_ANCHOR_Y, RailLane, RailVertical,

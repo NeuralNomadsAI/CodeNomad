@@ -221,6 +221,7 @@ pub(crate) struct Panel {
     pub(super) reader: Reader,
     pub(super) calendars: super::calendars::Calendars,
     pub(super) one_time: super::one_time::OneTimeController,
+    pub(super) briefs: super::briefs::Briefs,
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
     seen_initialized: bool,
@@ -348,6 +349,7 @@ impl Panel {
             reader: Reader::default(),
             calendars: super::calendars::Calendars::default(),
             one_time: super::one_time::OneTimeController::default(),
+            briefs: Default::default(),
             expanded_missions: HashSet::new(),
             seen_completed: HashSet::new(),
             seen_initialized: false,
@@ -473,6 +475,7 @@ impl Panel {
         self.reader.invalidate();
         self.calendars.reset_for_rebind();
         self.one_time.reset_for_rebind();
+        self.briefs.close();
         if self.visible || self.reader.is_open() {
             self.refresh();
         }
@@ -723,6 +726,7 @@ impl Panel {
 
     pub(super) fn open_calendar_editor(&mut self, id: &str) {
         self.overflow_menu_open = false;
+        self.briefs.close();
         self.calendars.open_editor(id);
         if let Some(mission_id) = self
             .calendars
@@ -737,6 +741,9 @@ impl Panel {
     }
 
     pub(super) fn save_calendar_editor(&mut self) {
+        if self.briefs.mode.is_some() {
+            return;
+        }
         self.calendars.save_editor(&self.backend, &self.wake);
     }
 
@@ -747,6 +754,7 @@ impl Panel {
 
     pub(super) fn open_create_mission(&mut self) {
         self.overflow_menu_open = false;
+        self.briefs.close();
         self.one_time
             .open_create(&self.backend, &self.reads, &self.wake);
         (self.wake)();
@@ -778,6 +786,7 @@ impl Panel {
         let task_mode = snap_root
             .and_then(|r| r.task_mode())
             .unwrap_or(codenomad_client::missions::TaskMode::Native);
+        let profiles = snap_root.and_then(|root| root.profiles());
         let fetch_obj = snap_root
             .and_then(|r| r.body("objective"))
             .is_none_or(|b| b.characters > 0);
@@ -790,6 +799,7 @@ impl Panel {
             .clone()
             .or_else(|| snap_root.map(|r| r.project_id().to_owned()))
             .unwrap_or_default();
+        self.briefs.close();
         self.one_time.open_edit(
             &self.backend,
             &self.reads,
@@ -804,6 +814,11 @@ impl Panel {
             fetch_notes,
             notes_allow_not_found,
         );
+        if let Some(super::one_time::Mode::Edit(draft)) = &mut self.one_time.mode
+            && draft.mission_id == id
+        {
+            draft.profiles = profiles;
+        }
         (self.wake)();
     }
 
@@ -877,7 +892,23 @@ impl Panel {
             .ensure_catalog(&self.backend, &self.reads, &self.wake);
     }
 
+    pub(super) fn load_followed_sources(&mut self, more: bool) {
+        if self.one_time.busy {
+            return;
+        }
+        if let Some(super::one_time::Mode::Create(draft)) = &mut self.one_time.mode
+            && draft.uncertain_request.is_none()
+        {
+            draft
+                .followed
+                .load(&self.backend, self.project.as_deref(), &self.wake, more);
+        }
+    }
+
     pub(super) fn submit_one_time(&mut self) {
+        if self.briefs.mode.is_some() {
+            return;
+        }
         self.one_time.submit(&self.backend, &self.wake);
     }
 
@@ -1480,6 +1511,7 @@ impl Panel {
         }
         let (one_time_changed, one_time_effect) = self.one_time.poll(&self.backend);
         changed |= one_time_changed;
+        changed |= self.briefs.poll();
         match one_time_effect {
             super::one_time::PollEffect::None => {}
             super::one_time::PollEffect::Created(id) => {
@@ -1714,6 +1746,7 @@ impl Panel {
                         .as_ref()
                         .is_some_and(|id| !self.summaries.iter().any(|row| &row.id == id))
                     {
+                        self.briefs.close_selected();
                         self.selected = None;
                         self.selected_task = None;
                         self.reader.follow_selection(None);
@@ -1743,6 +1776,14 @@ impl Panel {
             }
             _ => return false,
         }
+        if self
+            .project
+            .as_ref()
+            .is_some_and(|id| id != &page.project_id)
+        {
+            self.one_time.reset_followed_scope();
+            self.briefs.close();
+        }
         self.project = Some(page.project_id);
         self.lanes[kind as usize].window = Some(page.window);
         true
@@ -1757,6 +1798,7 @@ impl Panel {
         self.selected_task_lookup_failed = None;
         self.overflow_menu_open = false;
         if self.selected.as_deref() != Some(id) {
+            self.briefs.close_selected();
             if let Some(previous) = &self.selected {
                 if let Some(snap) = &self.detail.snapshot
                     && snap.header.root.id == *previous
@@ -1823,6 +1865,7 @@ impl Panel {
     /// (replacing any mission highlight) and, only while a non-playbook reader is already open,
     /// follows the open reader to this task. Returns `true` when the open reader followed.
     pub(super) fn select_task(&mut self, mission_id: &str, task_id: &str, task_key: &str) -> bool {
+        self.briefs.close_selected();
         let viewing = self.reader.is_viewing();
         if self.selected.as_deref() != Some(mission_id) {
             self.select(mission_id);
