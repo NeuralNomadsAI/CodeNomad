@@ -468,6 +468,7 @@ pub(crate) struct PlatformWebView {
 
 impl PlatformWebView {
     pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
+        let mtm = MainThreadMarker::new().ok_or(WebViewError::RuntimeInitFailed)?;
         let state = self
             .inner
             .try_borrow()
@@ -481,7 +482,7 @@ impl PlatformWebView {
             .as_ref()
             .ok_or(WebViewError::RuntimeInitFailed)?;
         let world = unsafe {
-            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"))
+            objc2_web_kit::WKContentWorld::worldWithName(ns_string!("codenomad-browser"), mtm)
         };
         let callback = RefCell::new(Some(callback));
         let capture = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
