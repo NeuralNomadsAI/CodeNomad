@@ -366,7 +366,7 @@ fn drain_chat(
                     #[cfg(target_arch = "wasm32")]
                     platform::pairing::observe_conversation_authenticated(s, newly_connected);
                     #[cfg(not(target_arch = "wasm32"))]
-                    if newly_connected {
+                    if newly_connected && !s.loading_from_connected_workspace {
                         s.panel_scripts.revalidate();
                     }
                     s.transcript_display.messages.refresh();
