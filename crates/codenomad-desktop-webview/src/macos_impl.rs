@@ -23,9 +23,9 @@ use objc2_foundation::{
     NSMutableDictionary, NSObjectProtocol, NSString, NSURL, NSURLRequest, NSUUID, ns_string,
 };
 use objc2_web_kit::{
-    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKUIDelegate,
+    WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -438,6 +438,8 @@ fn select_data_store(
 }
 
 pub(crate) struct PlatformWebView {
+    mobile: Option<[u32; 2]>,
+    observed_location: Option<String>,
     inner: Rc<RefCell<Inner>>,
     webview: Option<Retained<WKWebView>>,
     // Strong reference kept alive because `WKWebView`'s delegate properties are weak.
@@ -554,6 +556,8 @@ impl PlatformWebView {
         }
 
         Ok(Self {
+            mobile: None,
+            observed_location: None,
             inner,
             webview: Some(webview),
             _delegate: Some(delegate),
@@ -588,6 +592,51 @@ impl PlatformWebView {
             guard.last_frame = Some(frame);
         }
         Ok(())
+    }
+
+    pub(crate) fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool {
+        let Some(view) = &self.webview else {
+            return false;
+        };
+        // WKWebView and its controller are main-thread owned.
+        unsafe { view.setPageZoom(zoom) };
+        if self.mobile != mobile {
+            self.mobile = mobile;
+            let ua = mobile.map(|_| NSString::from_str(super::WEBKIT_MOBILE_USER_AGENT));
+            // These operations affect only the owned preview webview.
+            unsafe {
+                view.setCustomUserAgent(ua.as_deref());
+                let _ = view.reload();
+            }
+        }
+        true
+    }
+
+    pub(crate) fn preview_script(&self, script: &str, done: impl FnOnce(String) + 'static) -> bool {
+        let (Some(view), Some(main)) = (&self.webview, MainThreadMarker::new()) else {
+            return false;
+        };
+        let done = RefCell::new(Some(done));
+        let callback = block2::RcBlock::new(
+            move |value: *mut objc2::runtime::AnyObject, _: *mut NSError| {
+                if let Some(done) = done.borrow_mut().take() {
+                    // WKWebView holds a returned object for the duration of this callback.
+                    let result = unsafe { value.as_ref() }
+                        .and_then(|value| value.downcast_ref::<NSString>());
+                    done(result.map(ToString::to_string).unwrap_or_default());
+                }
+            },
+        );
+        // Evaluation is limited to this preview's main frame on the owning thread.
+        unsafe {
+            view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(script),
+                None,
+                &WKContentWorld::defaultClientWorld(main),
+                Some(&callback),
+            )
+        };
+        true
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
@@ -664,10 +713,28 @@ impl PlatformWebView {
     }
 
     pub(crate) fn poll_events(&mut self) -> Vec<WebViewEvent> {
-        self.inner
+        let mut events: Vec<_> = self
+            .inner
             .try_borrow_mut()
             .map(|mut g| g.events.drain(..).collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(view) = &self.webview
+            && let Some(url) = webview_url_string(view)
+            && self.observed_location.as_ref() != Some(&url)
+        {
+            self.observed_location = Some(url.clone());
+            if !events.iter().any(
+                |event| matches!(event, WebViewEvent::SourceChanged(current) if current == &url),
+            ) {
+                events.push(WebViewEvent::SourceChanged(url));
+                let (can_go_back, can_go_forward) = read_history_flags(view);
+                events.push(WebViewEvent::HistoryChanged {
+                    can_go_back,
+                    can_go_forward,
+                });
+            }
+        }
+        events
     }
 
     pub(crate) fn close(&mut self) {

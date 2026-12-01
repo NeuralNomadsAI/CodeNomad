@@ -521,7 +521,7 @@ try {
     await privateGit(path.join(fixture.root, "local", "Local Project"), "typescript-study")
     return prepare(fixture)
   }, async local => withProductRuntime(exe, async fixture => {
-    if (!missionServe) missionsPresence = await installMissions(fixture)
+    if (!missionServe && mode !== "previews") missionsPresence = await installMissions(fixture)
     await privateGit(path.join(fixture.root, "remote", "Rust Project"), "rust-study")
     if (!missionServe) rustPruning = await installPruning(fixture)
     return prepare(fixture)

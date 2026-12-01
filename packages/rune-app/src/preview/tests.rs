@@ -102,6 +102,137 @@ fn failed_native_preview_has_no_inert_navigation_and_can_close() {
 
 #[test]
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn desktop_preview_toolbar_exposes_viewport_and_a_toggleable_comment_mode() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| layout::render(cx, |_| with_locale("en", || view::view(s))),
+        (960.0, 640.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Viewport size"), "{tree}");
+    assert!(tree.contains("Comment mode"), "{tree}");
+    let (x, y) = rt.find(comment::BUTTON).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.01);
+    assert!(comment::enabled(&rt.state));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(!comment::enabled(&rt.state));
+}
+
+#[test]
+fn narrow_preview_leaves_space_to_edit_the_address() {
+    let mut s = test_state();
+    s.preview.sessions.insert(
+        "direct-session".into(),
+        SessionPreview::new(DEFAULT_PREVIEW_URL.into(), false),
+    );
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| {
+            layout::render(cx, |_| {
+                with_locale("en", || {
+                    let compact = rune_theme_codenomad::web_preview::compact_toolbar(320.0);
+                    view::view_with_toolbar(s, compact)
+                })
+            })
+        },
+        (320.0, 420.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    let address = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.label.as_deref() == Some("Preview URL") && el.focusable)
+        .expect("address remains editable");
+    assert!(address.rect[2] > 100.0);
+}
+
+#[test]
+fn known_native_history_prevents_a_false_back_after_returning_to_the_first_page() {
+    let mut entry = SessionPreview::new("https://site.test/a".into(), true);
+    entry.record_location("https://site.test/b".into());
+    entry.native_history_known = true;
+    entry.native_can_back = true;
+    assert!(entry.can_back(true));
+    entry.record_location("https://site.test/a".into());
+    entry.native_can_back = false;
+    entry.native_can_forward = true;
+    assert!(!entry.can_back(true));
+    assert!(entry.can_forward(true));
+}
+
+#[test]
+fn reopening_a_native_preview_recovers_the_previous_saved_address() {
+    let mut entry = SessionPreview::new("https://site.test/a".into(), true);
+    entry.record_location("https://site.test/b".into());
+    entry.native_restore = Some(entry.history.clone());
+    entry.native_history_known = true;
+    assert!(entry.can_back(true));
+    entry.record_location("https://site.test/c".into());
+    entry.history.back();
+    entry.record_location("https://site.test/b".into());
+    assert_eq!(
+        entry.restore_native_step(false).as_deref(),
+        Some("https://site.test/a"),
+    );
+    assert_eq!(entry.history.forward(), Some("https://site.test/b"));
+    assert_eq!(entry.history.forward(), Some("https://site.test/c"));
+}
+
+#[test]
+fn navigation_branches_discard_the_restored_forward_entry() {
+    let mut entry = SessionPreview::new("https://site.test/a".into(), false);
+    entry.record_location("https://site.test/b".into());
+    entry.history.back();
+    entry.native_restore = Some(entry.history.clone());
+    entry.native_history_known = true;
+    assert!(entry.can_forward(true));
+    entry.record_location("https://site.test/c".into());
+    assert!(!entry.can_forward(true));
+    assert!(entry.restore_native_step(true).is_none());
+}
+
+#[test]
+fn a_back_requested_by_the_native_page_is_restored_as_a_forward_entry() {
+    let mut entry = SessionPreview::new("https://site.test/a".into(), false);
+    entry.native_can_back = true;
+    entry.record_native_location("https://site.test/b".into(), false);
+    entry.native_can_back = false;
+    entry.native_can_forward = true;
+    entry.record_native_location("https://site.test/a".into(), false);
+    entry.native_restore = Some(entry.history.clone());
+    entry.native_can_forward = false;
+    entry.native_history_known = true;
+    assert!(!entry.can_back(true));
+    assert_eq!(
+        entry.restore_native_step(true).as_deref(),
+        Some("https://site.test/b")
+    );
+}
+
+#[test]
+fn replacing_the_first_native_page_updates_the_address_restored_on_reopen() {
+    let mut entry = SessionPreview::new("https://site.test/a".into(), false);
+    entry.native_history_known = true;
+    entry.record_native_location("https://site.test/b".into(), false);
+    entry.native_restore = Some(entry.history.clone());
+    assert_eq!(entry.target_url, "https://site.test/b");
+    assert!(!entry.can_back(true));
+}
+
+#[test]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn another_sessions_native_failure_does_not_hide_the_current_address() {
     let mut s = test_state();
     s.preview.platform.ensure(

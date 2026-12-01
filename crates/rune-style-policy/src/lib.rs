@@ -275,7 +275,9 @@ impl<'ast> Visit<'ast> for Policy {
         if names.windows(2).any(|pair| pair == ["AppSpec", "new"]) {
             self.reject(node.path.segments[0].ident.span(), "AppSpec::new");
         }
-        if names.len() > 1 && names != ["web_sys", "Location", "origin"] {
+        let web_origin = names == ["web_sys", "Location", "origin"]
+            || names == ["web_sys", "MessageEvent", "origin"];
+        if names.len() > 1 && !web_origin {
             let last = node.path.segments.last().unwrap();
             if forbidden(&last.ident.to_string()) {
                 self.reject(last.ident.span(), &last.ident.to_string());

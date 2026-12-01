@@ -69,6 +69,7 @@ struct X11Host {
 }
 
 pub(crate) struct PlatformWebView {
+    mobile: Option<[u32; 2]>,
     inner: Rc<RefCell<Inner>>,
     webview: Option<WebView>,
     x11: Option<X11Host>,
@@ -255,6 +256,7 @@ impl PlatformWebView {
         pump_glib_nonblocking(16);
 
         Ok(Self {
+            mobile: None,
             inner,
             webview: Some(webview),
             x11: Some(X11Host {
@@ -300,6 +302,42 @@ impl PlatformWebView {
             guard.last_bounds = Some(key);
         }
         Ok(())
+    }
+
+    pub(crate) fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool {
+        let Some(view) = &self.webview else {
+            return false;
+        };
+        view.set_zoom_level(zoom);
+        if self.mobile != mobile {
+            self.mobile = mobile;
+            if let Some(settings) = WebViewExt::settings(view) {
+                settings.set_user_agent(mobile.map(|_| super::WEBKIT_MOBILE_USER_AGENT));
+                view.reload();
+            }
+        }
+        true
+    }
+
+    pub(crate) fn preview_script(&self, script: &str, done: impl FnOnce(String) + 'static) -> bool {
+        let Some(view) = &self.webview else {
+            return false;
+        };
+        view.run_javascript_in_world(
+            script,
+            "codenomad-preview-comment",
+            None::<&webkit2gtk::gio::Cancellable>,
+            move |result| {
+                done(
+                    result
+                        .ok()
+                        .and_then(|value| value.js_value())
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                )
+            },
+        );
+        true
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
@@ -545,6 +583,30 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                 }
                 _ => {}
             }
+        }
+    });
+
+    let location = Rc::downgrade(inner);
+    webview.connect_uri_notify(move |view| {
+        // Full navigations already publish their committed URL in load_changed.
+        if view.is_loading() {
+            return;
+        }
+        let Some(inner) = location.upgrade() else {
+            return;
+        };
+        let Some(uri) = view.uri().filter(|uri| !uri.is_empty()) else {
+            return;
+        };
+        let (can_go_back, can_go_forward) = (view.can_go_back(), view.can_go_forward());
+        if let Ok(mut state) = inner.try_borrow_mut()
+            && !state.disposed
+        {
+            state.push_event(WebViewEvent::SourceChanged(uri.to_string()));
+            state.push_event(WebViewEvent::HistoryChanged {
+                can_go_back,
+                can_go_forward,
+            });
         }
     });
 

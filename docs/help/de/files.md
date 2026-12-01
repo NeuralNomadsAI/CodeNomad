@@ -44,6 +44,8 @@ Beim Aktualisieren der Datei oder Ändern der Ansichtsgröße bleibt die erste s
 
 ## Schreibgeschützte und begrenzte Vorschauen {#preview-limits}
 
+Wählen Sie in Runes Markdown-Vorschau die Überschrift eines Detailabschnitts, um ihn auf- oder zuzuklappen. Details sind standardmäßig eingeklappt, sofern die Datei sie nicht mit `open` kennzeichnet.
+
 1. Öffnen Sie ein Bild, eine Binärdatei oder historische Änderung mit der Augenaktion.
 2. Verwenden Sie bei Diffs nach Bedarf **Zur geteilten Ansicht wechseln** / **Zur einheitlichen Ansicht wechseln**, Zeilenumbruch und die Steuerung unveränderter Bereiche.
 3. Schließen Sie die Leseansicht, um zum Chat zurückzukehren.

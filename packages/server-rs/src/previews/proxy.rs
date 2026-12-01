@@ -144,6 +144,23 @@ fn response_headers(mut headers: HeaderMap, url: &Url, base: &str, ws: bool, opa
         // Fastify's CORS hook applies to the proxy response. Neither direction carries cookies.
         headers.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
     }
+    if !base.is_empty()
+        && let Some(location) = headers.remove(header::LOCATION)
+    {
+        // A redirect must stay under this capability: frame-src path matching
+        // only applies before the first redirect.
+        if let Some(target) = location.to_str().ok().and_then(|location| url.join(location).ok())
+            && target.origin() == url.origin()
+            && target.username().is_empty()
+            && target.password().is_none()
+            && let Ok(location) = HeaderValue::from_str(&format!(
+                "{base}{}{}{}", target.path(), suffix('?', target.query()), suffix('#', target.fragment())
+            ))
+        {
+            headers.insert(header::LOCATION, location);
+        }
+        return headers;
+    }
     let Some(location) = headers.get(header::LOCATION).and_then(|v| v.to_str().ok()) else { return headers };
     let origin = url.origin();
     let absolute = if location.starts_with("//") { url.join(location).ok() } else { Url::parse(location).ok() };
@@ -169,6 +186,25 @@ fn target(preview: &Preview, path: &str, query: Option<&str>) -> Option<Url> {
     let origin = preview.target.origin();
     let url = preview.target.join(&format!("/{}{}", path.trim_start_matches(['/', '\\']), suffix('?', query))).ok()?;
     (url.origin() == origin).then_some(url)
+}
+
+#[cfg(test)]
+#[test]
+fn navigation_redirects_stay_under_the_issued_preview_capability() {
+    let url = Url::parse("http://site.test/a/b").unwrap();
+    let response = |location: &'static str| {
+        response_headers(
+            HeaderMap::from_iter([(header::LOCATION, HeaderValue::from_static(location))]),
+            &url,
+            "/previews/token",
+            false,
+            true,
+        )
+    };
+    assert_eq!(response("../../settings#search")[header::LOCATION], "/previews/token/settings#search");
+    for location in ["http://backend.test/elsewhere", "//backend.test/previews/other/"] {
+        assert!(!response(location).contains_key(header::LOCATION));
+    }
 }
 fn loopback_host(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');

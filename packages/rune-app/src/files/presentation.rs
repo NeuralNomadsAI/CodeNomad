@@ -14,7 +14,8 @@ pub enum Kind {
 pub struct Presentation {
     pub source: bool,
     pub rendered_scroll: Rc<Cell<f32>>,
-    pub unwrapped_blocks: BTreeSet<usize>,
+    pub unwrapped_blocks: BTreeSet<(usize, usize)>,
+    pub details: rune_theme_codenomad::document_reader::DetailsState,
     code_revision: u64,
     pub image: Option<rune::Image>,
     pub kind: Option<Kind>,
@@ -30,6 +31,7 @@ impl Presentation {
             source: false,
             rendered_scroll: Rc::default(),
             unwrapped_blocks: BTreeSet::new(),
+            details: Default::default(),
             code_revision: 0,
             image: None,
             kind: None,
@@ -44,6 +46,7 @@ impl Presentation {
         self.source = false;
         self.rendered_scroll = Rc::default();
         self.unwrapped_blocks.clear();
+        self.details = Default::default();
         self.code_revision = 0;
         self.image = None;
         self.kind = None;
@@ -83,6 +86,7 @@ impl Presentation {
         if self.code_revision != revision {
             self.code_revision = revision;
             self.unwrapped_blocks.clear();
+            self.details = Default::default();
         }
         let (receipt, success) = reader.receipt();
         let ready = self.image.as_ref().is_some_and(rune::Image::is_ready);

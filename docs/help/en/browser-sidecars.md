@@ -46,7 +46,7 @@ The agent takes a snapshot before acting on or capturing the preview. If the pre
 | Linux Tauri | Native WebKitGTK child; OAuth pop-ups, downloads and dialogs | Supported for the visible owned session preview | WebKit mobile identity and CSS viewport; native density/input limits |
 | Plain browser/remote view | Iframe fallback | No local native preview target | Dimensions only |
 
-Element comments are unavailable in native mode. GTK clipboard reads require explicit Ctrl+V; clipboard writes and native copy/paste work. For sites blocking iframe embedding, use an external browser.
+In Rune, turn on **Comment mode**, select an element, and choose **Add comment** to add it to the conversation draft. Electron and Tauri native previews do not offer element comments. GTK clipboard reads require explicit Ctrl+V; clipboard writes and native copy/paste work. For sites blocking iframe embedding, use an external browser.
 
 Native pop-ups share preview sign-ins, preserve `opener`/`postMessage` and close with their opener. Typed/restored addresses accept credential-free HTTP(S); sites can also open blank and same-origin blob documents. File and app schemes are blocked. Downloads save to Downloads with sanitized unique names, never overwrite files and never auto-open. Camera, microphone, location and notifications are denied; classified permissions use consent, unknown requests show an error. Tauri and Electron support `alert`/`confirm`/`prompt`; Electron's prompt dialog covers top-level preview pages, pop-ups and subframes.
 

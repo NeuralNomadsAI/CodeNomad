@@ -24,7 +24,7 @@ impl Preset {
         Self::MobileLandscape,
     ];
 
-    fn dimensions(self) -> Option<[f64; 2]> {
+    pub(super) fn dimensions(self) -> Option<[f64; 2]> {
         match self {
             Self::Responsive => None,
             Self::Desktop => Some([1440.0, 900.0]),
@@ -32,6 +32,16 @@ impl Preset {
             Self::TabletLandscape => Some([1024.0, 768.0]),
             Self::Mobile => Some([390.0, 844.0]),
             Self::MobileLandscape => Some([844.0, 390.0]),
+        }
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub(super) fn mobile(self) -> Option<[u32; 2]> {
+        match self {
+            Self::Mobile | Self::MobileLandscape => {
+                self.dimensions().map(|size| size.map(|px| px as u32))
+            }
+            _ => None,
         }
     }
 
@@ -79,7 +89,6 @@ pub(super) struct Frame {
     pub(super) insets: [f64; 4],
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(super) fn view(
     s: &crate::State,
     entry: &super::SessionPreview,
@@ -94,18 +103,22 @@ pub(super) fn view(
         "browserFrame.viewport.mobile",
         "browserFrame.viewport.mobileLandscape",
     ];
-    if !entry.can_navigate_resolved() || !s.preview.is_native_active() {
-        return None;
-    }
     let labels = KEYS.map(t);
     let selected = Preset::ALL
         .iter()
         .position(|&preset| preset == entry.viewport)?;
     let scope = &s.input_scope;
     let select_scope = scope.clone();
+    let hint = if cfg!(target_os = "windows") {
+        "browser.viewport.emulationHint"
+    } else if cfg!(any(target_os = "macos", target_os = "linux")) {
+        "browser.viewport.webkitEmulationHint"
+    } else {
+        "browser.viewport.dimensionsOnly"
+    };
     Some(rune_theme_codenomad::web_preview::viewport_picker(
         t("browserFrame.viewport"),
-        t("browser.viewport.dimensionsOnly"),
+        t(hint),
         &labels,
         labels[selected],
         super::viewport_picker_open(s),
@@ -138,7 +151,6 @@ pub(super) fn view(
     ))
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn overlays(s: &crate::State, layers: &mut Vec<rune::El>) {
     if super::viewport_picker_open(s)
         && !super::is_active_sidecar(s)

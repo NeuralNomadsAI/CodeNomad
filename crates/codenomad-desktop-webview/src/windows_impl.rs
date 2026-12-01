@@ -3,6 +3,10 @@
 //! Aligns `CoreWebView2EnvironmentOptions` strictly with Tauri (`wry-0.57.1`) so Tauri and Rune
 //! can coexist concurrently on the same `browser/shared-v1` user-data directory without
 //! `HRESULT 0x8007139F` (`ERROR_INVALID_STATE`).
+mod cdp;
+mod comment;
+mod mobile;
+
 use crate::{
     Bounds, CookieSeed, CreateConfig, ParentWindow, PendingOps, ViewKind, Wake, WebViewError,
     WebViewEvent, download_url_allowed, extract_origin, is_allowed_navigation_url,
@@ -185,6 +189,8 @@ fn apply_navigate(inner: &Rc<RefCell<Inner>>, url: &str) -> Result<(), WebViewEr
 
 pub(crate) struct PlatformWebView {
     inner: Rc<RefCell<Inner>>,
+    mobile: Rc<RefCell<mobile::Mobile>>,
+    comment_world: Rc<RefCell<comment::World>>,
 }
 
 impl PlatformWebView {
@@ -283,12 +289,54 @@ impl PlatformWebView {
         }
         .map_err(|_| WebViewError::RuntimeInitFailed)?;
 
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            mobile: Rc::default(),
+            comment_world: Rc::default(),
+        })
     }
 
     pub(crate) fn set_bounds(&mut self, bounds: Bounds, scale: f64) -> Result<(), WebViewError> {
         apply_bounds(&self.inner, bounds, scale);
         Ok(())
+    }
+
+    pub(crate) fn set_preview_profile(&mut self, size: Option<[u32; 2]>, zoom: f64) -> bool {
+        let (Some(controller), Some(view)) = ({
+            let inner = self.inner.borrow();
+            (inner.controller.clone(), inner.webview.clone())
+        }) else {
+            return false;
+        };
+        // The controller is used on its owning STA, without borrowing state during COM.
+        let native_zoom = if size.is_some() { 1.0 } else { zoom };
+        if unsafe { controller.SetZoomFactor(native_zoom) }.is_err() {
+            return false;
+        }
+        mobile::Mobile::request(
+            &self.mobile,
+            &view,
+            size.map(|size| mobile::Profile { size, scale: zoom }),
+        );
+        true
+    }
+
+    pub(crate) fn read_preview_comment(
+        &self,
+        script: &'static str,
+        done: impl FnOnce(String) + 'static,
+    ) -> bool {
+        let Some(view) = self.inner.borrow().webview.clone() else {
+            return false;
+        };
+        comment::read(&self.comment_world, &view, script, done)
+    }
+
+    pub(crate) fn stop_preview_comment(&self) {
+        let view = self.inner.borrow().webview.clone();
+        if let Some(view) = view {
+            comment::stop(&self.comment_world, &view);
+        }
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
@@ -331,6 +379,8 @@ impl PlatformWebView {
     }
 
     pub(crate) fn close(&mut self) {
+        self.stop_preview_comment();
+        self.mobile.borrow_mut().close();
         let controller = {
             let Ok(mut guard) = self.inner.try_borrow_mut() else {
                 return;
@@ -559,10 +609,15 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
             let mut raw = PWSTR::null();
             if unsafe { sender.Source(&mut raw) }.is_ok() {
                 let uri = take_pwstr(raw);
+                let (can_go_back, can_go_forward) = read_history_flags(&sender);
                 if let Ok(mut guard) = source_inner.try_borrow_mut()
                     && !guard.disposed
                 {
                     guard.push_event(WebViewEvent::SourceChanged(uri));
+                    guard.push_event(WebViewEvent::HistoryChanged {
+                        can_go_back,
+                        can_go_forward,
+                    });
                 }
             }
         }

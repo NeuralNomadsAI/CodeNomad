@@ -11,8 +11,7 @@ pub(crate) mod right_panel_customize;
 pub(crate) mod session_actions;
 pub(crate) mod shortcuts;
 pub(crate) use shortcuts::{
-    any_overlay_or_modal_open, global_blocked as shortcut_blocked, open_help_home,
-    open_sponsor_page,
+    global_blocked as shortcut_blocked, occludes_preview, open_help_home, open_sponsor_page,
 };
 mod sidebar;
 #[cfg(test)]

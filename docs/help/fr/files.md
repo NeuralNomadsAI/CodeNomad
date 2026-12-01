@@ -44,6 +44,8 @@ La première ligne source visible reste à l’écran lors de l’actualisation 
 
 ## Aperçus bornés et en lecture seule {#preview-limits}
 
+Dans l’aperçu Markdown de Rune, sélectionnez le titre d’une section de détails pour la déplier ou la replier. Les détails sont repliés par défaut, sauf si le fichier indique `open`.
+
 1. Ouvrez une image, un fichier binaire ou un changement historique avec l’œil.
 2. Pour un diff, utilisez **Passer à la vue côte à côte** / **Passer à la vue unifiée**, le retour à la ligne et les commandes des régions inchangées au besoin.
 3. Fermez le lecteur pour revenir au chat.

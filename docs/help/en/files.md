@@ -44,6 +44,8 @@ The first visible source line stays in view when the file refreshes or the reade
 
 ## Read-only and bounded previews {#preview-limits}
 
+In Rune's rendered Markdown preview, select a details summary to expand or collapse its contents. Details start collapsed unless marked `open` in the file.
+
 1. Open an image, binary file or historical change with the eye action.
 2. For a diff, use **Switch to split view** / **Switch to unified view**, word wrap and unchanged-region controls as needed.
 3. Close the reader to return to chat.

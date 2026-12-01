@@ -31,6 +31,12 @@ pub use windows_impl::TAURI_SHARED_BROWSER_ARGS;
 
 use std::{path::PathBuf, sync::Arc};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const WEBKIT_MOBILE_USER_AGENT: &str =
+    "Mozilla/5.0 (Mobile) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile Safari/605.1.15";
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const STOP_PREVIEW_COMMENT: &str = "window.__codenomadPreviewComment?.(false) ?? ''";
+
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Physical pixel rectangle inside the parent window's client area.
@@ -331,6 +337,29 @@ impl EmbeddedWebView {
             target_os = "android"
         )))]
         let _ = visible;
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn set_preview_profile(&mut self, mobile: Option<[u32; 2]>, zoom: f64) -> bool {
+        zoom.is_finite() && zoom > 0.0 && self.inner.set_preview_profile(mobile, zoom)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn read_preview_comment(&self, done: impl FnOnce(String) + 'static) -> bool {
+        #[cfg(target_os = "windows")]
+        return self
+            .inner
+            .read_preview_comment(include_str!("comment.js"), done);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.inner.preview_script(include_str!("comment.js"), done)
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub fn stop_preview_comment(&self) {
+        #[cfg(target_os = "windows")]
+        self.inner.stop_preview_comment();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.inner.preview_script(STOP_PREVIEW_COMMENT, |_| {});
     }
 
     pub fn navigate(&mut self, url: &str) -> Result<(), WebViewError> {

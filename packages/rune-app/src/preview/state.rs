@@ -17,10 +17,11 @@ pub(crate) struct SessionPreview {
     pub(crate) history: BrowserHistory,
     pub(crate) native_can_back: bool,
     pub(crate) native_can_forward: bool,
+    pub(super) native_history_known: bool,
+    pub(super) native_restore: Option<BrowserHistory>,
     pub(crate) error: Option<String>,
     pub(crate) loading: bool,
     pub(crate) restricted: bool,
-    #[cfg(target_arch = "wasm32")]
     pub(super) viewport: super::viewport_picker::Preset,
 }
 
@@ -40,10 +41,11 @@ impl SessionPreview {
             proxy_request_id: 0,
             native_can_back: false,
             native_can_forward: false,
+            native_history_known: false,
+            native_restore: None,
             error: None,
             loading: false,
             restricted,
-            #[cfg(target_arch = "wasm32")]
             viewport: Default::default(),
         }
     }
@@ -56,20 +58,102 @@ impl SessionPreview {
         }
     }
 
+    pub(super) fn record_location(&mut self, url: String) {
+        self.set_location(&url);
+        self.visit(url);
+    }
+
+    fn set_location(&mut self, url: &str) {
+        if !self.address.focused
+            || (self.address.text == self.target_url && !self.address.is_composing())
+        {
+            self.address.replace_text(url);
+        }
+        self.target_url = url.to_owned();
+    }
+
+    pub(super) fn record_native_location(&mut self, url: String, previously_could_forward: bool) {
+        if self.history.reconcile_native_traversal(
+            &url,
+            self.native_can_forward,
+            previously_could_forward,
+        ) {
+            self.set_location(&url);
+        } else if self.native_history_known && !self.native_can_back {
+            self.set_location(&url);
+            self.history.replace_current(url);
+        } else {
+            self.record_location(url);
+        }
+    }
+
+    pub(super) fn visit(&mut self, url: String) {
+        if self.history.current() != Some(url.as_str())
+            && let Some(restored) = &mut self.native_restore
+        {
+            restored.discard_forward();
+        }
+        self.history.visit(url);
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(super) fn record_frame_location(
+        &mut self,
+        path: &str,
+        key: String,
+        action: super::bridge::HistoryAction,
+    ) -> Option<bool> {
+        use super::bridge::{path_url, proxy_location};
+        if !self.can_navigate_resolved() {
+            return None;
+        }
+        let url = path_url(&self.target_url, path)?.to_string();
+        self.resolved_url = proxy_location(&self.resolved_url, path)?;
+        let changed = self.target_url != url;
+        let before = (self.history.can_back(), self.history.can_forward());
+        self.history.record_frame(url.clone(), key, action);
+        if changed {
+            self.set_location(&url);
+        }
+        Some(changed || before != (self.history.can_back(), self.history.can_forward()))
+    }
+
     pub(crate) fn can_back(&self, native_active: bool) -> bool {
-        if native_active {
-            self.native_can_back || self.history.can_back()
+        if native_active && self.native_history_known {
+            self.native_can_back
+                || self
+                    .native_restore
+                    .as_ref()
+                    .is_some_and(BrowserHistory::can_back)
         } else {
             self.history.can_back()
         }
     }
 
     pub(crate) fn can_forward(&self, native_active: bool) -> bool {
-        if native_active {
-            self.native_can_forward || self.history.can_forward()
+        if native_active && self.native_history_known {
+            self.native_can_forward
+                || self
+                    .native_restore
+                    .as_ref()
+                    .is_some_and(BrowserHistory::can_forward)
         } else {
             self.history.can_forward()
         }
+    }
+
+    pub(super) fn restore_native_step(&mut self, forward: bool) -> Option<String> {
+        let step = if forward {
+            BrowserHistory::forward
+        } else {
+            BrowserHistory::back
+        };
+        let restored = self.native_restore.as_mut()?;
+        let url = step(restored)?.to_owned();
+        if step(&mut self.history) != Some(url.as_str()) {
+            self.history = restored.clone();
+        }
+        Some(url)
     }
 }
 

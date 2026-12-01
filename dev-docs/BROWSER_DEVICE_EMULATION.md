@@ -32,6 +32,11 @@ Chromium adapters use the installed Chromium version for the simulated user agen
 WebKit uses `Mozilla/5.0 (Mobile) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile Safari/605.1.15`.
 Profiles exclude mobile OS text settings, keyboard occlusion and browser/system bars.
 
+Rune shares the six viewport sizes between its sandboxed iframe and its native
+child views. WebView2 applies Chromium mobile identity, touch and density with
+the fitted preview scale. Rune's WebKit children use native page zoom and the
+WebKit mobile identity; density and input follow the engine.
+
 ## Native WebKit profile contract
 
 The UI sends clipped application-CSS bounds with `presentation.css: true` and an
