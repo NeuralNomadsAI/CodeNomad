@@ -5,6 +5,7 @@ pub struct Store {
     storage: web_sys::Storage,
     staged: std::rc::Rc<BrowserStage>,
     _listener: std::rc::Rc<BrowserListener>,
+    mission_seen_retry: std::rc::Rc<std::cell::RefCell<crate::missions::task_seen::PendingSeen>>,
 }
 struct BrowserStage {
     window: web_sys::Window,
@@ -112,21 +113,40 @@ impl Store {
             .map_or_else(Default::default, |value| decode_projects(value.as_bytes()))
     }
 
-    pub(crate) async fn save_mission_task_seen(
+    pub(crate) fn save_mission_task_seen(
         &self,
-        key: String,
-        seen: crate::missions::TaskSeen,
-    ) -> Result<()> {
-        use crate::missions::task_seen::{encode_projects, store_project};
-        let mut projects = self.mission_task_seen();
-        store_project(&mut projects, key, &seen);
-        let storage = web_sys::window()
-            .and_then(|window| window.local_storage().ok().flatten())
-            .ok_or("state store unavailable")?;
-        let bytes = encode_projects(projects);
-        storage
-            .set_item(Self::MISSION_TASK_SEEN, std::str::from_utf8(&bytes)?)
-            .map_err(|_| "Mission task seen store unavailable".into())
+        write: crate::missions::task_seen::SeenWrite,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        use crate::missions::task_seen::{STORE_BYTES, decode_projects, encode_projects};
+        let store = self.clone();
+        async move {
+            let mut retry = store.mission_seen_retry.borrow_mut();
+            let outcome = (|| {
+                let storage = web_sys::window()
+                    .and_then(|window| window.local_storage().ok().flatten())
+                    .ok_or("state store unavailable")?;
+                let raw = storage
+                    .get_item(Self::MISSION_TASK_SEEN)
+                    .map_err(|_| "Mission task seen store unavailable")?;
+                if raw.as_ref().is_some_and(|value| value.len() > STORE_BYTES) {
+                    return Err("Mission task seen store is too large".into());
+                }
+                let mut projects =
+                    raw.map_or_else(Default::default, |value| decode_projects(value.as_bytes()));
+                retry.apply(&mut projects);
+                write.apply(&mut projects);
+                let bytes = encode_projects(&projects);
+                storage
+                    .set_item(Self::MISSION_TASK_SEEN, std::str::from_utf8(&bytes)?)
+                    .map_err(|_| "Mission task seen store unavailable".into())
+            })();
+            if outcome.is_err() {
+                retry.retain(write);
+            } else {
+                *retry = Default::default();
+            }
+            outcome
+        }
     }
 
     const MISSION_TASK_SEEN: &'static str = "codenomad.rune.mission-task-seen.v1";
@@ -173,6 +193,7 @@ impl Store {
         Ok(Self {
             storage,
             staged: staged.clone(),
+            mission_seen_retry: Default::default(),
             _listener: std::rc::Rc::new(BrowserListener {
                 window,
                 callback,

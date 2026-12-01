@@ -1,6 +1,7 @@
 mod file_drafts;
 
 use super::*;
+use crate::missions::task_seen::{PendingSeen, SeenWrite};
 use file_drafts::FileDraftQueue;
 use std::{
     fs::{self, File, OpenOptions},
@@ -280,6 +281,8 @@ pub struct Store {
     staged: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     staged_seq: std::sync::Arc<std::sync::atomic::AtomicU64>,
     file_drafts_queue: std::sync::Arc<std::sync::Mutex<FileDraftQueue>>,
+    mission_seen_write:
+        std::sync::Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<PendingSeen>>>>,
     pub(super) gate: std::sync::Arc<std::sync::Mutex<WriteGate>>,
 }
 impl Store {
@@ -292,26 +295,44 @@ impl Store {
             .map_or_else(Default::default, |bytes| decode_projects(&bytes))
     }
 
-    pub(crate) async fn save_mission_task_seen(
+    pub(crate) fn save_mission_task_seen(
         &self,
-        key: String,
-        seen: crate::missions::TaskSeen,
-    ) -> Result<()> {
-        use crate::missions::task_seen::{
-            STORE_BYTES, decode_projects, encode_projects, store_project,
-        };
-        let files = self.files.clone();
-        let lock = self.state_lock.clone();
-        tokio::task::spawn_blocking(move || {
-            let _guard = lock.lock().map_err(|_| "state store unavailable")?;
-            let name = "mission-task-seen.json";
-            let mut projects = files
-                .load_file(name, STORE_BYTES)?
-                .map_or_else(Default::default, |bytes| decode_projects(&bytes));
-            store_project(&mut projects, key, &seen);
-            files.save_file(name, STORE_BYTES, &encode_projects(projects))
-        })
-        .await?
+        write: SeenWrite,
+    ) -> impl Future<Output = Result<()>> + use<> {
+        use crate::missions::task_seen::{STORE_BYTES, decode_projects, encode_projects};
+        let (done, reply) = tokio::sync::oneshot::channel::<Result<()>>();
+        if let Ok(mut tail) = self.mission_seen_write.lock() {
+            let previous = tail.take();
+            let files = self.files.clone();
+            // Chain at admission so executor scheduling cannot reorder the acknowledgements.
+            *tail = Some(crate::platform::runtime().spawn(async move {
+                let mut retry = match previous {
+                    Some(previous) => previous.await.unwrap_or_default(),
+                    None => PendingSeen::default(),
+                };
+                let result = tokio::task::spawn_blocking(move || {
+                    let outcome = (|| {
+                        let name = "mission-task-seen.json";
+                        let mut projects = files
+                            .load_file(name, STORE_BYTES)?
+                            .map_or_else(Default::default, |bytes| decode_projects(&bytes));
+                        retry.apply(&mut projects);
+                        write.apply(&mut projects);
+                        files.save_file(name, STORE_BYTES, &encode_projects(&projects))
+                    })();
+                    if outcome.is_err() {
+                        retry.retain(write);
+                    } else {
+                        retry = PendingSeen::default();
+                    }
+                    let _ = done.send(outcome);
+                    retry
+                })
+                .await;
+                result.unwrap_or_default()
+            }));
+        }
+        async move { reply.await? }
     }
 
     pub(crate) fn memory_seen(&self) -> Result<std::collections::BTreeMap<String, i64>> {
@@ -380,6 +401,7 @@ impl Store {
             staged: Default::default(),
             staged_seq: Default::default(),
             file_drafts_queue: Default::default(),
+            mission_seen_write: Default::default(),
             gate: std::sync::Arc::new(std::sync::Mutex::new(WriteGate::new(restore))),
         })
     }

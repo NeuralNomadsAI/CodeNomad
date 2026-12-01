@@ -3,6 +3,7 @@ use super::{
     detail::{CancelToken, Detail, read_window},
     observation::{Observation, RowActivity},
     reader::Reader,
+    task_seen::Acknowledgement,
 };
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
@@ -196,7 +197,8 @@ pub(crate) struct Panel {
     pub(super) expanded_missions: HashSet<String>,
     pub(super) seen_completed: HashSet<String>,
     seen_initialized: bool,
-    pub(crate) task_seen: super::TaskSeen,
+    task_seen: super::TaskSeen,
+    task_seen_changes: Vec<Acknowledgement>,
     #[cfg(not(test))]
     solid_task_seen_scope: Option<String>,
     cached_session_activity: HashMap<String, ActorState>,
@@ -261,6 +263,7 @@ impl Panel {
             seen_completed: HashSet::new(),
             seen_initialized: false,
             task_seen: super::TaskSeen::default(),
+            task_seen_changes: Vec::new(),
             #[cfg(not(test))]
             solid_task_seen_scope: None,
             cached_session_activity: HashMap::new(),
@@ -1498,12 +1501,16 @@ impl Panel {
                     .iter()
                     .any(|row| row.id == id && row.revision == revision)
             {
+                let answered_marks = activity.marks.is_some();
                 if let Some((old_revision, _, old)) = self.row_activities.get_mut(&id) {
                     if activity.actors.is_none() && *old_revision == revision {
                         activity.actors = old.actors.take();
                         activity.native = std::mem::take(&mut old.native);
                     }
                     if *old_revision == revision {
+                        if !answered_marks {
+                            activity.marks = old.marks.take();
+                        }
                         activity.detail_marks = old.detail_marks.take();
                     }
                     if !activity.flag_observed {
@@ -1516,7 +1523,9 @@ impl Panel {
                     .is_some_and(|change| change.affects(&activity));
                 if !superseded {
                     self.row_activity_dirty.remove(&id);
-                    self.row_activity_deferred.remove(&id);
+                    if answered_marks {
+                        self.row_activity_deferred.remove(&id);
+                    }
                     if activity.flag_observed {
                         self.row_flag_deferred.remove(&id);
                     }
@@ -1529,8 +1538,8 @@ impl Panel {
             }
         }
         if row_activity_settled && self.visible {
-            // A task can be acknowledged while its shortened marks page is in flight.
-            self.reopen_unseen_tail(false);
+            // A shortened marks page may have used acknowledgements that changed in flight.
+            self.reopen_unseen_tail(None);
             self.sync_row_activities();
         }
         changed | self.poll_control_fields()
@@ -1592,7 +1601,7 @@ impl Panel {
                         .as_deref()
                         .and_then(|scope| super::task_seen::solid_baseline(scope, &page.project_id))
                         .map_or(baseline, |solid| solid as f64);
-                    self.task_seen.seed(baseline);
+                    self.record_task_seen(Acknowledgement::Seed(baseline));
                 }
                 // A page that does not cover the directory cannot prove a selection is gone.
                 if page.window.end == page.window.total {
@@ -1631,7 +1640,7 @@ impl Panel {
             _ => return false,
         }
         self.project = Some(page.project_id);
-        lane.window = Some(page.window);
+        self.lanes[kind as usize].window = Some(page.window);
         true
     }
 
@@ -1745,9 +1754,11 @@ impl Panel {
             && let Some(task) = snap.tasks.find_by_id_or_key(task_id, task_key)
             && task.status == TaskStatus::Completed
         {
-            self.task_seen
-                .acknowledge(mission_id, &task.id, task.updated_at());
-            self.reopen_unseen_tail(false);
+            self.record_task_seen(Acknowledgement::Task {
+                mission: mission_id.into(),
+                task: task.id.clone(),
+                at: task.updated_at(),
+            });
         }
     }
 
@@ -1807,17 +1818,27 @@ impl Panel {
             .filter(|snap| {
                 snap.header.root.id == item.id && snap.header.root.revision >= item.revision
             });
-        if let Some(marks) = row.and_then(|row| {
-            row.marks
-                .as_deref()
-                .into_iter()
-                .chain(row.detail_marks.as_ref())
-                .max_by_key(|marks| marks.revision)
-        }) && detail.is_none_or(|snap| snap.header.root.revision <= marks.revision)
+        let marks = row
+            .into_iter()
+            .flat_map(|row| [row.marks.as_deref(), row.detail_marks.as_ref()])
+            .flatten();
+        if let Some(revision) = marks.clone().map(|marks| marks.revision).max()
+            && detail.is_none_or(|snap| snap.header.root.revision <= revision)
         {
+            let current = marks.filter(|marks| marks.revision == revision);
+            let detail = detail.filter(|snap| snap.header.root.revision == revision);
+            let partial = current.clone().all(|marks| marks.partial)
+                && detail.is_none_or(|snap| snap.tasks.len() < snap.header.tasks.page.total);
             return child_activity::activity(
-                marks.tasks.iter().map(TaskFact::from),
-                marks.partial,
+                current
+                    .clone()
+                    .flat_map(|marks| marks.tasks.iter().map(TaskFact::from))
+                    .chain(
+                        detail
+                            .into_iter()
+                            .flat_map(|snap| snap.tasks.iter().map(TaskFact::from)),
+                    ),
+                partial,
                 &item.coordinator_session_id,
                 actors,
                 live.as_deref(),
@@ -1871,16 +1892,37 @@ impl Panel {
 
     pub(super) fn mark_children_read(&mut self, mission: &str, through: u64) {
         if self.summaries.iter().any(|row| row.id == mission) {
-            self.task_seen.acknowledge_through(mission, through);
+            self.record_task_seen(Acknowledgement::Through {
+                mission: mission.into(),
+                at: through,
+            });
         }
     }
 
-    pub(crate) fn merge_task_seen(&mut self, shared: &super::TaskSeen) {
+    fn record_task_seen(&mut self, acknowledgement: Acknowledgement) {
         let before = self.task_seen.clone();
-        self.task_seen.merge(shared);
-        if self.task_seen != before {
-            self.reopen_unseen_tail(self.task_seen.through != before.through);
+        if self.task_seen.apply(&acknowledgement) {
+            self.task_seen_changes.push(acknowledgement);
+            self.reopen_unseen_tail(Some(&before));
         }
+    }
+
+    pub(crate) fn sync_task_seen(
+        &mut self,
+        shared: &mut super::TaskSeen,
+        writes: &mut Vec<Acknowledgement>,
+    ) -> bool {
+        shared.restore_baseline(&self.task_seen);
+        for acknowledgement in self.task_seen_changes.drain(..) {
+            shared.apply(&acknowledgement);
+            writes.push(acknowledgement);
+        }
+        if self.task_seen == *shared {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.task_seen, shared.clone());
+        self.reopen_unseen_tail(Some(&before));
+        true
     }
 
     #[cfg(not(test))]
@@ -1896,20 +1938,14 @@ impl Panel {
         true
     }
 
-    fn reopen_unseen_tail(&mut self, changed_baseline: bool) {
-        let mut reread = false;
+    fn reopen_unseen_tail(&mut self, before: Option<&super::TaskSeen>) {
+        let mut reread = before.is_some_and(|before| self.task_seen.lost_watermark(before));
         for (mission, (_, epoch, row)) in &mut self.row_activities {
-            if changed_baseline
-                || row.marks.as_ref().is_some_and(|marks| {
-                    marks.unseen_tail
-                        && marks
-                            .tasks
-                            .iter()
-                            .filter(|task| task.status == TaskStatus::Completed)
-                            .all(|task| self.task_seen.seen(mission, &task.id, task.updated_at))
-                })
-            {
-                row.marks = None;
+            if row.marks.as_ref().is_some_and(|marks| {
+                marks.needs_more(&self.task_seen, mission)
+                    && (!self.row_activity_deferred.contains_key(mission)
+                        || before.is_some_and(|before| !marks.needs_more(before, mission)))
+            }) {
                 *epoch = 0;
                 self.row_activity_deferred.remove(mission);
                 reread = true;
@@ -2069,7 +2105,9 @@ impl Panel {
                 .row_activities
                 .get(&id)
                 .filter(|(rev, _, _)| *rev == revision)
-                .and_then(|(_, _, old)| old.marks.clone());
+                .and_then(|(_, _, old)| old.marks.as_ref())
+                .filter(|marks| !marks.needs_more(&self.task_seen, &id))
+                .cloned();
             let native_links = self
                 .row_activities
                 .get(&id)

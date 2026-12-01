@@ -423,12 +423,8 @@ pub(super) fn poll_missions(
         _ => None,
     };
     let task_seen_key = task_seen_scope.as_ref().map(|scope| {
-        let folder =
-            if scope.folder.as_bytes().get(1) == Some(&b':') || scope.folder.starts_with("\\\\") {
-                scope.folder.replace('\\', "/").to_lowercase()
-            } else {
-                scope.folder.clone()
-            };
+        let folder = codenomad_client::server_path_comparison_key(&scope.folder)
+            .unwrap_or_else(|| scope.folder.as_str().into());
         let scope = serde_json::json!([scope.backend_id, scope.server_id, folder]).to_string();
         codenomad_client::missions::content_digest(&scope)
     });
@@ -442,22 +438,33 @@ pub(super) fn poll_missions(
     {
         ui.mission_task_seen = Some(store.mission_task_seen());
     }
-    let same_project = |saved: &super::super::Workspace| {
-        task_seen_scope
-            .as_ref()
-            .is_some_and(|scope| scope.matches(saved))
-    };
+    let legacy_key = task_seen_scope.as_ref().map(|scope| {
+        let folder =
+            if scope.folder.as_bytes().get(1) == Some(&b':') || scope.folder.starts_with("\\\\") {
+                std::borrow::Cow::Owned(scope.folder.replace('\\', "/").to_lowercase())
+            } else {
+                std::borrow::Cow::Borrowed(scope.folder.as_str())
+            };
+        let folder = if folder.ends_with('/') {
+            folder
+        } else {
+            format!("{folder}/").into()
+        };
+        let scope = serde_json::json!([scope.backend_id, scope.server_id, folder]).to_string();
+        codenomad_client::missions::content_digest(&scope)
+    });
     let mut shared_task_seen = task_seen_key
         .as_ref()
-        .and_then(|key| ui.mission_task_seen.as_ref()?.get(key).cloned())
+        .and_then(|key| {
+            let projects = ui.mission_task_seen.as_ref()?;
+            Some(missions::task_seen::read_project(
+                projects,
+                key,
+                legacy_key.as_deref(),
+            ))
+        })
         .unwrap_or_default();
-    for entry in &ui.entries {
-        if let Tab::Workspace(saved) = &entry.saved
-            && same_project(saved)
-        {
-            shared_task_seen.merge(&saved.view.mission_task_seen);
-        }
-    }
+    let mut task_seen_changes = Vec::new();
     let current_source = (mounted
         && matches!(&current.saved, Tab::Workspace(saved)
         if saved.view.right_panel == RightPanelTab::Missions))
@@ -523,7 +530,6 @@ pub(super) fn poll_missions(
                 let mut panel =
                     missions::Panel::new(backend, None, s.reads.clone(), s.wake.clone());
                 panel.selected.clone_from(&saved.view.selected_mission);
-                panel.task_seen.clone_from(&saved.view.mission_task_seen);
                 #[cfg(not(test))]
                 panel.seed_solid_task_seen_scope(match saved.backend_id.as_deref() {
                     None | Some("local") => saved.folder.clone(),
@@ -550,12 +556,7 @@ pub(super) fn poll_missions(
                 }
             }
             changed |= panel.session_activity(session_states);
-            if !shared_task_seen.is_empty()
-                && panel.task_seen == saved.view.mission_task_seen
-                && panel.task_seen != shared_task_seen
-            {
-                panel.merge_task_seen(&shared_task_seen);
-            }
+            changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             if replaced {
                 panel.suspend();
                 continue;
@@ -573,6 +574,7 @@ pub(super) fn poll_missions(
                 panel.refresh_when_due(ui.clock, tx);
             }
             changed |= panel.poll();
+            changed |= panel.sync_task_seen(&mut shared_task_seen, &mut task_seen_changes);
             let mut reader_auth_expired = false;
             if let Some(expired) = panel.take_reader_auth_expired() {
                 reader_auth_expired = true;
@@ -597,34 +599,30 @@ pub(super) fn poll_missions(
                 saved.view.selected_mission.clone_from(&panel.selected);
                 selection_changed = true;
             }
-            if saved.view.mission_task_seen != panel.task_seen {
-                saved.view.mission_task_seen.clone_from(&panel.task_seen);
-                selection_changed = true;
-            }
-            shared_task_seen.clone_from(&panel.task_seen);
-        }
-    }
-    for entry in &mut ui.entries {
-        if let Tab::Workspace(saved) = &mut entry.saved
-            && same_project(saved)
-            && saved.view.mission_task_seen != shared_task_seen
-        {
-            saved.view.mission_task_seen.clone_from(&shared_task_seen);
-            selection_changed = true;
         }
     }
     if let Some(key) = task_seen_key
-        && !shared_task_seen.is_empty()
+        && let Some(baseline) = shared_task_seen.baseline()
+        && !task_seen_changes.is_empty()
     {
         let store = ui.persistence_store();
         let projects = ui.mission_task_seen.get_or_insert_with(Default::default);
-        if projects.get(&key) != Some(&shared_task_seen) {
-            missions::task_seen::store_project(projects, key.clone(), &shared_task_seen);
-            if let Some(store) = store {
-                crate::platform::spawn(async move {
-                    let _ = store.save_mission_task_seen(key, shared_task_seen).await;
-                });
-            }
+        if let Some(legacy) = &legacy_key
+            && legacy != &key
+        {
+            projects.remove(legacy);
+        }
+        missions::task_seen::store_project(projects, key.clone(), shared_task_seen);
+        if let Some(store) = store {
+            let save = store.save_mission_task_seen(missions::task_seen::SeenWrite {
+                key,
+                legacy_key,
+                baseline,
+                changes: task_seen_changes,
+            });
+            crate::platform::spawn(async move {
+                let _ = save.await;
+            });
         }
     }
     let active_entry = &ui.entries[ui.active];
