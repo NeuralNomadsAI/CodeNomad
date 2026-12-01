@@ -203,27 +203,56 @@ pub fn native_locale(locale: &'static str) {
     } else {
         rune::Direction::Ltr
     });
-    rune::labels::set_labels(move |label| {
-        use rune::labels::Label;
-        crate::catalogue::message(
-            locale,
-            match label {
-                Label::Cut => "window.menu.native.cut",
-                Label::Copy => "window.menu.native.copy",
-                Label::Paste => "window.menu.native.paste",
-                Label::SelectAll => "window.menu.native.selectAll",
-                Label::Undo => "window.menu.native.undo",
-                Label::Redo => "window.menu.native.redo",
-                Label::Minimize => "window.controls.minimize",
-                Label::Maximize | Label::Restore if cfg!(target_os = "linux") => {
-                    "window.controls.maximize"
-                }
-                Label::Close => "window.controls.close",
-                _ => return None,
-            },
-        )
-        .map(str::to_owned)
-    });
+    rune::labels::set_labels(move |label| native_label(locale, label).map(str::to_owned));
+}
+
+fn native_label(locale: &str, label: rune::labels::Label<'_>) -> Option<&'static str> {
+    use rune::labels::Label;
+    crate::catalogue::message(
+        locale,
+        match label {
+            Label::Cut => "window.menu.native.cut",
+            Label::Copy => "window.menu.native.copy",
+            Label::Paste => "window.menu.native.paste",
+            Label::SelectAll => "window.menu.native.selectAll",
+            Label::Undo => "window.menu.native.undo",
+            Label::Redo => "window.menu.native.redo",
+            Label::Minimize => "window.controls.minimize",
+            Label::Maximize | Label::Restore => "window.controls.maximize",
+            Label::Close => "window.controls.close",
+            _ => return None,
+        },
+    )
+}
+
+#[test]
+fn caption_labels_match_solid_in_every_locale() {
+    use rune::labels::Label;
+    let locales = crate::catalogue::SUPPORTED_LOCALES;
+    assert_eq!(locales.len(), 10);
+    for locale in locales {
+        for (label, suffix) in [
+            (Label::Minimize, "minimize"),
+            (Label::Maximize, "maximize"),
+            (Label::Restore, "maximize"),
+            (Label::Close, "close"),
+        ] {
+            let key = format!("window.controls.{suffix}");
+            let expected = crate::catalogue::message(locale, &key).unwrap();
+            assert_eq!(
+                native_label(locale, label),
+                Some(expected),
+                "{locale} {key}"
+            );
+            if *locale != "en" {
+                assert_ne!(Some(expected), crate::catalogue::message("en", &key));
+            }
+        }
+    }
+    assert_eq!(
+        native_label("fr", Label::Maximize),
+        Some("Agrandir ou restaurer la fenêtre")
+    );
 }
 
 pub fn live_caption() -> bool {

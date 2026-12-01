@@ -1040,6 +1040,18 @@ fn detail<S: 'static>(
             .map(|st| st.task_id.clone());
         let task_owner = owner.clone();
         let mission_id = header.id.clone();
+        let mark_owner = owner.clone();
+        let mark_mission = mission_id.clone();
+        let marks = super::task_rows::TaskMarks {
+            mission: mission_id.clone(),
+            seen: ui.task_seen.clone(),
+            acknowledge: Rc::new(move |s, task_id, task_key, tx| {
+                if let Some(panel) = mark_owner.get(s).0 {
+                    panel.acknowledge_task(&mark_mission, &task_id, &task_key);
+                    tx.instant();
+                }
+            }),
+        };
         let on_select: super::task_rows::TaskSelect<S> = Rc::new(
             move |s: &mut S, task_id: String, task_key: String, tx: &mut Tx| {
                 if let Some(panel) = task_owner.get(s).0 {
@@ -1057,6 +1069,7 @@ fn detail<S: 'static>(
                 snapshot.header.root.coordinator_session_id().to_owned(),
                 ui.observation.actor_states(),
             )),
+            Some(marks),
         ));
     }
     if detail.busy() || detail.snapshot.is_none() && !detail.failed {

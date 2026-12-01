@@ -66,42 +66,41 @@ pub(super) fn widths_from_layout_map(layout: &Map<String, Value>) -> [Option<u16
 /// (`windows[activeWindowId].snapshot.layout.*`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn extract_layout_value(bytes: &[u8], key: &str) -> Option<Value> {
-    let root = serde_json::from_slice::<Value>(bytes).ok()?;
-    if let Some(layout) = root.get("layout").and_then(Value::as_object)
-        && let Some(value) = layout.get(key)
-    {
-        return Some(value.clone());
+    let mut value = None;
+    visit_layouts(bytes, |layout| {
+        value = layout.get(key).cloned();
+        value.is_some()
+    });
+    value
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn visit_layouts(bytes: &[u8], mut visit: impl FnMut(&Map<String, Value>) -> bool) {
+    let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
+        return;
+    };
+    fn layout(value: &Value) -> Option<&Map<String, Value>> {
+        value.get("layout")?.as_object()
     }
-    if let Some(layout) = root
-        .get("snapshot")
-        .and_then(|snap| snap.get("layout"))
-        .and_then(Value::as_object)
-        && let Some(value) = layout.get(key)
-    {
-        return Some(value.clone());
-    }
-    let windows = root.get("windows").and_then(Value::as_object)?;
-    if let Some(active_id) = root.get("activeWindowId").and_then(Value::as_str)
-        && let Some(value) = windows
-            .get(active_id)
-            .and_then(|win| win.get("snapshot").unwrap_or(win).get("layout"))
-            .and_then(Value::as_object)
-            .and_then(|layout| layout.get(key))
-    {
-        return Some(value.clone());
-    }
-    for win in windows.values() {
-        if let Some(value) = win
-            .get("snapshot")
-            .unwrap_or(win)
-            .get("layout")
-            .and_then(Value::as_object)
-            .and_then(|layout| layout.get(key))
-        {
-            return Some(value.clone());
+    for candidate in [Some(&root), root.get("snapshot")].into_iter().flatten() {
+        if layout(candidate).is_some_and(&mut visit) {
+            return;
         }
     }
-    None
+    let Some(windows) = root.get("windows").and_then(Value::as_object) else {
+        return;
+    };
+    let active = root.get("activeWindowId").and_then(Value::as_str);
+    for window in active.and_then(|id| windows.get(id)).into_iter().chain(
+        windows
+            .iter()
+            .filter(|(id, _)| Some(id.as_str()) != active)
+            .map(|(_, win)| win),
+    ) {
+        if layout(window.get("snapshot").unwrap_or(window)).is_some_and(&mut visit) {
+            return;
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -143,6 +143,31 @@ pub fn status_icon(glyph: &'static Icon, tone: StatusTone) -> El {
     icon(glyph, TASK_STATUS_ICON_SIZE).color(fg).a11y_hidden()
 }
 
+pub fn unseen_task_mark<S: 'static>(
+    key: String,
+    label: &str,
+    acknowledge: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let t = tokens(dark());
+    let action = Rc::new(acknowledge);
+    let press = action.clone();
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .focus_ring(1.0, 1.0, t.color("focus-ring-color"))
+        .on_press_tx(move |s, tx| press(s, tx))
+        .on_key(layout::enter_action(action))
+        .child(
+            icon(&CHECK, TASK_STATUS_ICON_SIZE)
+                .color(t.color("session-status-idle-fg"))
+                .a11y_hidden(),
+        )
+}
+
 pub fn panel() -> El {
     col()
         .full_height()
@@ -973,7 +998,7 @@ pub fn briefing_group(title: &str, glyph: &'static Icon, tone: StatusTone, body:
 
 /// Compact Solid-parity child task row (`mission-task-tree.tsx` / `mission-task-tree.css`):
 /// optional left dependency rail (or nesting indent), status icon, and truncated title.
-/// Zero per-row controls, role chips, status pills, or inline preview boxes (`BA92`).
+/// Unseen completions have an independent acknowledgement control.
 #[allow(clippy::too_many_arguments)]
 pub fn task_row<S: 'static>(
     container_key: String,
@@ -985,6 +1010,7 @@ pub fn task_row<S: 'static>(
     title: &str,
     description: &str,
     rail: Option<El>,
+    unseen_mark: Option<El>,
     on_select: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(dark());
@@ -1025,6 +1051,11 @@ pub fn task_row<S: 'static>(
         .min_w(0.0)
         .min_h(MISSION_ROW_HEIGHT)
         .center_y()
+        .pl(if unseen_mark.is_some() {
+            t.space(Space::Xs).px()
+        } else {
+            0.0
+        })
         .pr(6.0)
         .gap(t.space(Space::Xs).px())
         .role("button")
@@ -1035,7 +1066,11 @@ pub fn task_row<S: 'static>(
         .on_press_tx(move |s, tx| press(s, tx))
         .on_key(layout::enter_action(action))
         .key(select_key)
-        .child(status_icon(status_glyph, mark_tone))
+        .children(
+            unseen_mark
+                .is_none()
+                .then(|| status_icon(status_glyph, mark_tone)),
+        )
         .child(title_el);
     let mut line = row()
         .full_width()
@@ -1048,6 +1083,7 @@ pub fn task_row<S: 'static>(
         .label(title)
         .description(description)
         .child(leading)
+        .children(unseen_mark)
         .child(select_btn);
     if selected {
         line = line

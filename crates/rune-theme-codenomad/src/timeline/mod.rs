@@ -8,6 +8,7 @@ use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx};
 use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 pub const VIEWPORT: &str = "timeline";
+const RAIL_WIDTH: f32 = 32.0;
 pub use rune::ScrollPos as ScrollPosition;
 pub use rune::{GesturePhase, ScrollSource, WheelEvent};
 pub use wheel::RailWheelOverride;
@@ -177,18 +178,15 @@ pub fn panel(
 
 /// Fixed-width slot that isolates the timeline rail's virtualized height from flex min-content sizing.
 pub fn rail_slot(rail: El) -> El {
-    let width = tokens(layout::dark()).metric("timelineRail", "width").px();
     rune::col()
-        .w(width)
+        .w(RAIL_WIDTH)
         .min_h(0.0)
         .child(rail.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
 }
 
-pub fn rail_scrollbar(rail: El, overflowing: bool) -> El {
+pub fn rail_scrollbar(rail: El) -> El {
     use crate::{Length, Space};
     let t = tokens(layout::dark());
-    let gutter = t.length(Length::Scrollbar).px();
-    let rail = if overflowing { rail.pr(gutter) } else { rail };
     let (_, _, outer, viewport) = rail.wrap_scroll_area((file!(), line!(), column!()));
     let thumb = rune::Live::new([0.0; 4]);
     let update = thumb.clone();
@@ -196,7 +194,7 @@ pub fn rail_scrollbar(rail: El, overflowing: bool) -> El {
     let metrics = drag_metrics.clone();
     let edge = t.space(Space::Xxs).px();
     let inset = t.space(Space::Xs).px();
-    let width = gutter - 2.0 * edge;
+    let width = t.length(Length::Scrollbar).px() - 2.0 * edge;
     let min_height = t.length(Length::TouchCompact).px();
     outer
         .child(viewport.chain_scroll_offset(move |at| {
@@ -213,7 +211,7 @@ pub fn rail_scrollbar(rail: El, overflowing: bool) -> El {
             let x = if at.direction == rune::Direction::Rtl {
                 edge
             } else {
-                w - gutter + edge
+                w - width - edge
             };
             metrics.set((at.offset[1], (track - height) / max));
             update.set([x, y, width, height]);
@@ -248,10 +246,9 @@ pub fn rail_scrollbar(rail: El, overflowing: bool) -> El {
 /// Full-height timeline column placed beside the session stack (transcript + composer),
 /// holding the scrollable rail above an optional bottom scroll-corner cell (`BA20`/`BA23`).
 pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
-    let width = tokens(layout::dark()).metric("timelineRail", "width").px();
     rune::col()
         .key("timeline-rail-column")
-        .w(width)
+        .w(RAIL_WIDTH)
         .h_full()
         .min_h(0.0)
         .child(rail_slot(rail).grow(1.0))
@@ -260,7 +257,7 @@ pub fn rail_column(rail: El, scroll_corner: Option<El>) -> El {
 
 /// Compact two-button scroll corner (`⤒` / `⤓`) at the foot of the timeline rail column,
 /// matching Solid `.session-scroll-corner` (`packages/ui/src/styles/messaging/session-timeline-rail.css`):
-/// each button keeps half the 40 px cell, while the first icon aligns to its inline end (`pr(2)`)
+/// each button keeps half the rail width, while the first icon aligns to its inline end (`pr(2)`)
 /// and the second aligns to its inline start (`pl(2)`) so the two 9 px arrows sit centered with a 4 px gap (`BA89`).
 #[allow(clippy::too_many_arguments)]
 pub fn scroll_corner<S: 'static>(
@@ -275,8 +272,7 @@ pub fn scroll_corner<S: 'static>(
     let dark = layout::dark();
     let t = tokens(dark);
     let kit = &*crate::kit(dark);
-    let width = t.metric("timelineRail", "width").px();
-    let half = width * 0.5;
+    let half = RAIL_WIDTH * 0.5;
     let h = crate::composer::bar_height();
     let disabled_opacity = t.metric("actionMenuDisabled", "opacity").px();
     type CornerAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -343,7 +339,7 @@ pub fn scroll_corner<S: 'static>(
     rune::row()
         .key("composer-scroll-corner")
         .center_y()
-        .w(width)
+        .w(RAIL_WIDTH)
         .h(h + 1.0)
         .pt(1.0)
         .fill(t.color("surface-chrome"))
@@ -487,7 +483,7 @@ pub fn view<S: 'static>(
         .role("navigation")
         .focusable(count != 0)
         .label_static(catalogue::message(locale, "messageTimeline.ariaLabel").unwrap())
-        .w(t.metric("timelineRail", "width").px())
+        .w(RAIL_WIDTH)
         .h_full()
         .fill(t.color("surface-secondary"))
         .border_sides(
@@ -690,7 +686,70 @@ fn button(dark: bool, marker: Marker<'_>) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
     use std::cell::Cell;
+
+    #[test]
+    fn overlay_thumb_keeps_icons_centered_in_a_32_point_rail() {
+        for locale in ["en", "he"] {
+            let mut rt = rune::Runtime::new(
+                (locale, 1),
+                |&(locale, count), _| {
+                    let rail = view(
+                        800.0,
+                        locale,
+                        count,
+                        count as u64,
+                        |_: &(&str, usize), index| Cow::Owned(format!("marker-{index}")),
+                        |_: &(&str, usize), _| Marker {
+                            label: Cow::Borrowed("Marker"),
+                            current: "Current",
+                            glyph: &icons::USER,
+                            tone: "message-user-border",
+                            active: false,
+                            search: SearchMark::None,
+                        },
+                        |_, _, _| {},
+                        |_, _, el| el,
+                    )
+                    .unwrap();
+                    session_with_rail(rune::el(), Some(rail_column(rail_scrollbar(rail), None)))
+                        .locale_direction(locale)
+                },
+                (800.0, 100.0),
+                rune::Env::new(false, 1.0),
+            );
+            for count in [1, 80, 1] {
+                rt.update(move |state, _| state.1 = count);
+                for _ in 0..4 {
+                    rt.frame(0.016);
+                }
+                let rail = rt.presented(VIEWPORT).unwrap().0;
+                let column = rt.presented("timeline-rail-column").unwrap().0;
+                assert_eq!(rail, column);
+                assert_eq!(rail[2], 32.0);
+                let elements = rt.elements();
+                let first = elements
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some("marker-0"))
+                    .unwrap();
+                assert_eq!([first.rect[0], first.rect[2]], [rail[0], rail[2]]);
+                let prefix = format!("{}/", first.path);
+                let glyph = elements
+                    .iter()
+                    .find(|el| el.path.starts_with(&prefix) && el.rect[2..] == [12.0, 12.0])
+                    .unwrap();
+                assert_eq!(glyph.rect[0] + glyph.rect[2] * 0.5, rail[0] + rail[2] * 0.5);
+                let thumb = rt.presented("timeline-scrollbar").unwrap().0;
+                if count == 1 {
+                    assert_eq!(thumb[2..], [0.0, 0.0], "no visible thumb in {locale}");
+                } else {
+                    assert!(thumb[2] > 0.0 && thumb[3] > 0.0);
+                    assert_eq!(thumb[0] - rail[0], if locale == "he" { 2.0 } else { 26.0 });
+                }
+            }
+        }
+    }
 
     #[test]
     fn timeline_bands_has_no_trailing_sibling_and_preserves_exact_extent() {

@@ -17,12 +17,26 @@ pub(crate) struct TaskSeen {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SolidSeen {
+    pub(super) baseline: Option<u64>,
+    missions: BTreeMap<u32, SolidMissionSeen>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SolidMissionSeen {
+    order: u64,
+    watermark: u64,
+    versions: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Marks {
     missions: BTreeMap<String, Arc<MissionSeen>>,
     watermarks: Vec<(String, u64)>,
     // Legacy hashes cannot be assigned to exact Mission IDs without their source tasks.
     legacy_versions: Vec<u64>,
     legacy_watermarks: BTreeMap<u64, u64>,
+    solid: BTreeMap<u32, SolidMissionSeen>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +48,8 @@ struct MissionSeen {
 #[derive(Clone)]
 pub(crate) enum Acknowledgement {
     Seed(f64),
+    #[cfg(any(not(test), not(target_arch = "wasm32")))]
+    ImportSolid(Arc<SolidSeen>),
     Task {
         mission: String,
         task: String,
@@ -99,6 +115,8 @@ impl TaskSeen {
     pub(crate) fn apply(&mut self, acknowledgement: &Acknowledgement) -> bool {
         match acknowledgement {
             Acknowledgement::Seed(at) => self.seed(*at),
+            #[cfg(any(not(test), not(target_arch = "wasm32")))]
+            Acknowledgement::ImportSolid(source) => self.merge_solid(source),
             Acknowledgement::Task { mission, task, at } => self.acknowledge(mission, task, *at),
             Acknowledgement::Through { mission, at } => self.acknowledge_through(mission, *at),
         }
@@ -112,12 +130,19 @@ impl TaskSeen {
             .map(|(id, mark)| (id.clone(), json!([mark.order, mark.versions])))
             .collect();
         let watermarks: Vec<_> = self.marks.legacy_watermarks.iter().collect();
+        let solid: Vec<_> = self
+            .marks
+            .solid
+            .iter()
+            .map(|(id, mark)| (id, mark.order, mark.watermark, &mark.versions))
+            .collect();
         json!({
             "through": self.through,
             "missions": missions,
             "missionWatermarks": self.marks.watermarks,
             "versions": self.marks.legacy_versions,
             "watermarks": watermarks,
+            "solid": solid,
         })
     }
 
@@ -174,6 +199,13 @@ impl TaskSeen {
                 marks.missions.insert(id.clone(), Arc::new(mark));
             }
         }
+        if let Some(rows) = value.get("solid").and_then(Value::as_array) {
+            for row in rows.iter().take(MAX_MISSIONS) {
+                if let Some((id, mark)) = SolidMissionSeen::decode(row) {
+                    marks.solid.insert(id, mark);
+                }
+            }
+        }
         Some(Self {
             through: Some(through),
             marks: Arc::new(marks),
@@ -192,10 +224,17 @@ impl TaskSeen {
     }
 
     pub(super) fn seen(&self, mission: &str, task: &str, at: f64) -> bool {
+        let solid = self.solid_mission(mission);
         if self
-            .through(mission)
+            .through_with_solid(mission, solid)
             .is_none_or(|through| at <= through as f64)
         {
+            return true;
+        }
+        if solid.is_some_and(|mark| {
+            !mark.versions.is_empty()
+                && mark.versions.contains(&solid_hash(&format!("{task}:{at}")))
+        }) {
             return true;
         }
         if at.fract() != 0.0 {
@@ -222,6 +261,17 @@ impl TaskSeen {
     }
 
     pub(super) fn through(&self, mission: &str) -> Option<u64> {
+        self.through_with_solid(mission, self.solid_mission(mission))
+    }
+
+    fn solid_mission(&self, mission: &str) -> Option<&SolidMissionSeen> {
+        if self.marks.solid.is_empty() {
+            return None;
+        }
+        self.marks.solid.get(&solid_hash(mission))
+    }
+
+    fn through_with_solid(&self, mission: &str, solid: Option<&SolidMissionSeen>) -> Option<u64> {
         let baseline = self.through?;
         let legacy = &self.marks.legacy_watermarks;
         let legacy = if legacy.is_empty() {
@@ -234,7 +284,11 @@ impl TaskSeen {
             .watermarks
             .iter()
             .find_map(|(id, at)| (id == mission).then_some(*at));
-        Some(baseline.max(legacy.max(local).unwrap_or_default()))
+        Some(
+            baseline
+                .max(legacy.max(local).unwrap_or_default())
+                .max(solid.map_or(0, |mark| mark.watermark)),
+        )
     }
 
     fn acknowledge_through(&mut self, mission: &str, through: u64) -> bool {
@@ -262,6 +316,12 @@ impl TaskSeen {
                 .watermarks
                 .iter()
                 .any(|(id, _)| self.through(id) < before.through(id))
+            || before.marks.solid.iter().any(|(id, mark)| {
+                self.marks
+                    .solid
+                    .get(id)
+                    .is_none_or(|kept| kept.watermark < mark.watermark)
+            })
             || self.marks.legacy_watermarks.len() < before.marks.legacy_watermarks.len()
     }
 
@@ -282,7 +342,7 @@ impl TaskSeen {
         mark
     }
 
-    fn marks_bytes_upper_bound(&self) -> usize {
+    fn local_marks_bytes_upper_bound(&self) -> usize {
         let marks = &self.marks;
         marks.legacy_versions.len() * 17
             + marks.legacy_watermarks.len() * 36
@@ -300,6 +360,111 @@ impl TaskSeen {
                 })
                 .sum::<usize>()
     }
+
+    fn budget_imported_marks(&mut self, remaining: &mut usize) {
+        let mut cost = self
+            .marks
+            .solid
+            .values()
+            .map(SolidMissionSeen::encoded_size)
+            .sum::<usize>();
+        while cost > *remaining {
+            let Some(dropped) = evict_oldest_solid(&mut Arc::make_mut(&mut self.marks).solid)
+            else {
+                break;
+            };
+            cost -= dropped.encoded_size();
+        }
+        *remaining -= cost;
+    }
+
+    #[cfg(any(not(test), not(target_arch = "wasm32")))]
+    fn merge_solid(&mut self, source: &SolidSeen) -> bool {
+        if source.missions.iter().all(|(id, mark)| {
+            self.marks.solid.get(id).is_some_and(|existing| {
+                existing.watermark >= mark.watermark
+                    && (existing.versions == mark.versions
+                        || mark
+                            .versions
+                            .iter()
+                            .all(|version| existing.versions.contains(version)))
+            })
+        }) {
+            return false;
+        }
+        let solid = &mut Arc::make_mut(&mut self.marks).solid;
+        let order = solid
+            .values()
+            .map(|mark| mark.order)
+            .max()
+            .unwrap_or_default()
+            .saturating_add(1);
+        for (&id, mark) in &source.missions {
+            if let Some(existing) = solid.get_mut(&id) {
+                existing.order = order;
+                existing.watermark = existing.watermark.max(mark.watermark);
+                if existing.versions != mark.versions {
+                    for &version in &mark.versions {
+                        if !existing.versions.contains(&version) {
+                            existing.versions.push(version);
+                        }
+                    }
+                    let keep = existing.versions.len().saturating_sub(MAX_SEEN);
+                    existing.versions.drain(..keep);
+                }
+            } else {
+                solid.insert(
+                    id,
+                    SolidMissionSeen {
+                        order,
+                        ..mark.clone()
+                    },
+                );
+            }
+        }
+        while solid.len() > MAX_MISSIONS {
+            evict_oldest_solid(solid);
+        }
+        true
+    }
+}
+
+impl SolidMissionSeen {
+    fn decode(row: &Value) -> Option<(u32, Self)> {
+        let [id, order, at, versions] = row.as_array()?.as_slice() else {
+            return None;
+        };
+        let id = solid_hash_value(id)?;
+        let versions = versions.as_array()?;
+        if versions.len() > MAX_SEEN {
+            return None;
+        }
+        Some((
+            id,
+            Self {
+                order: order.as_u64()?,
+                watermark: timestamp(at)?,
+                versions: versions
+                    .iter()
+                    .map(solid_hash_value)
+                    .collect::<Option<_>>()?,
+            },
+        ))
+    }
+
+    fn encoded_size(&self) -> usize {
+        56 + self.versions.len() * 11
+    }
+}
+
+fn evict_oldest_solid(missions: &mut BTreeMap<u32, SolidMissionSeen>) -> Option<SolidMissionSeen> {
+    let (&id, _) = missions.iter().min_by_key(|(_, mark)| mark.order)?;
+    missions.remove(&id)
+}
+
+fn solid_hash_value(value: &Value) -> Option<u32> {
+    let value = u32::try_from(value.as_u64()?).ok()?;
+    (value < 36_u32.pow(6)).then_some(value)
 }
 
 fn valid_mission_id(id: &str) -> bool {
@@ -335,30 +500,38 @@ pub(crate) fn decode_projects(bytes: &[u8]) -> SeenProjects {
         .collect()
 }
 
-pub(crate) fn store_project(projects: &mut SeenProjects, key: String, seen: TaskSeen) {
+pub(crate) fn store_project(projects: &mut SeenProjects, key: String, mut seen: TaskSeen) {
     if !projects.contains_key(&key) && projects.len() == MAX_PROJECTS {
         projects.pop_first();
     }
-    let updated_cost = seen.marks_bytes_upper_bound();
-    projects.insert(key.clone(), seen);
     // Reserve all first-use baselines before spending room on the updated project.
     // Apply this bound in the window cache and the profile store.
     let baselines = projects
         .keys()
+        .filter(|other| *other != &key)
+        .chain(std::iter::once(&key))
         .map(|key| key.len() * 6 + 128)
         .sum::<usize>();
-    let mut room = STORE_BYTES - 2 - baselines - updated_cost;
+    let mut room = STORE_BYTES.saturating_sub(2 + baselines + seen.local_marks_bytes_upper_bound());
+    // Imported marks can use spare room; they never evict existing Rune marks.
     for (other, seen) in projects.iter_mut().rev() {
         if *other == key {
             continue;
         }
-        let cost = seen.marks_bytes_upper_bound();
+        let cost = seen.local_marks_bytes_upper_bound();
         if cost <= room {
             room -= cost;
         } else {
             seen.marks = Arc::default();
         }
     }
+    seen.budget_imported_marks(&mut room);
+    for (other, project) in projects.iter_mut().rev() {
+        if *other != key {
+            project.budget_imported_marks(&mut room);
+        }
+    }
+    projects.insert(key, seen);
 }
 
 pub(crate) fn read_project(
@@ -417,42 +590,134 @@ pub(crate) fn encode_projects(projects: &SeenProjects) -> Vec<u8> {
     value.to_string().into_bytes()
 }
 
-#[cfg(not(test))]
-pub(crate) fn solid_baseline(scope: &str, project: &str) -> Option<u64> {
-    let input = json!([scope, project]).to_string();
-    let hash = input.encode_utf16().fold(2166136261_u32, |hash, unit| {
+fn solid_hash(input: &str) -> u32 {
+    input.encode_utf16().fold(2166136261_u32, |hash, unit| {
         (hash ^ u32::from(unit)).wrapping_mul(16777619)
-    }) % 36_u32.pow(6);
-    let mut encoded = [b'0'; 6];
-    let mut digits = hash;
-    for digit in encoded.iter_mut().rev() {
+    }) % 36_u32.pow(6)
+}
+
+#[cfg(any(not(test), not(target_arch = "wasm32")))]
+fn solid_suffix(input: &str) -> String {
+    let mut digits = solid_hash(input);
+    let mut suffix = [b'0'; 6];
+    for digit in suffix.iter_mut().rev() {
         *digit = b"0123456789abcdefghijklmnopqrstuvwxyz"[(digits % 36) as usize];
         digits /= 36;
     }
-    let suffix = std::str::from_utf8(&encoded).ok()?;
-    let key = format!("mission-tasks-seen-since-{suffix}");
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let (_, value) = crate::workspace::panel_layout::read_solid_layout_value(&key)?;
-        parse_solid_baseline(value.as_str()?)
+    String::from_utf8(suffix.to_vec()).expect("base36 digits")
+}
+
+#[cfg(any(not(test), not(target_arch = "wasm32")))]
+impl SolidSeen {
+    fn add(&mut self, scope: &str, key: &str, value: &str) {
+        if key.strip_prefix("mission-tasks-seen-since-") == Some(scope) {
+            self.baseline = self.baseline.or_else(|| parse_solid_baseline(value));
+            return;
+        }
+        let Some(id) = key
+            .strip_prefix("mission-tasks-seen-")
+            .and_then(|rest| rest.split_once('-'))
+            .and_then(|(owner, id)| (owner == scope).then_some(id))
+            .and_then(solid_id)
+        else {
+            return;
+        };
+        if self.missions.len() >= MAX_MISSIONS
+            || self.missions.contains_key(&id)
+            || value.len() > 4096
+        {
+            return;
+        }
+        if let Some((watermark, versions)) = value.split_once(':')
+            && let Some(watermark) = parse_solid_baseline(watermark)
+            && versions.bytes().all(solid_digit)
+        {
+            let versions = versions
+                .as_bytes()
+                .chunks_exact(6)
+                .filter_map(|id| solid_id(std::str::from_utf8(id).ok()?))
+                .collect::<Vec<_>>();
+            if versions.len() > MAX_SEEN {
+                return;
+            }
+            self.missions.insert(
+                id,
+                SolidMissionSeen {
+                    order: 0,
+                    watermark,
+                    versions,
+                },
+            );
+        }
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let value = web_sys::window()?
-            .local_storage()
-            .ok()??
-            .get_item(&key)
-            .ok()??;
-        parse_solid_baseline(&value)
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn extend_client_state(&mut self, scope: &str, bytes: &[u8]) {
+        crate::workspace::panel_layout::visit_layouts(bytes, |layout| {
+            for (key, value) in layout {
+                if let Some(value) = value.as_str() {
+                    self.add(scope, key, value);
+                }
+            }
+            false
+        });
+    }
+
+    #[cfg(not(test))]
+    pub(super) async fn load(
+        scope: &str,
+        page: &codenomad_client::missions::DirectoryPage,
+    ) -> Self {
+        let scope = solid_suffix(&json!([scope, page.project_id]).to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            tokio::task::spawn_blocking(move || {
+                let mut seen = Self::default();
+                if let Ok(profile) = crate::platform::data_profiles::active() {
+                    profile
+                        .visit_solid_state_files(|bytes| seen.extend_client_state(&scope, bytes));
+                }
+                seen
+            })
+            .await
+            .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            use codenomad_client::missions::DirectoryRows;
+            let mut seen = Self::default();
+            if let DirectoryRows::Summaries(rows) = &page.rows
+                && let Some(storage) =
+                    web_sys::window().and_then(|window| window.local_storage().ok()?)
+            {
+                let baseline = format!("mission-tasks-seen-since-{scope}");
+                let keys = rows
+                    .iter()
+                    .map(|row| format!("mission-tasks-seen-{scope}-{}", solid_suffix(&row.id)));
+                for key in std::iter::once(baseline).chain(keys) {
+                    if let Ok(Some(value)) = storage.get_item(&key) {
+                        seen.add(&scope, &key, &value);
+                    }
+                }
+            }
+            seen
+        }
     }
 }
 
+#[cfg(any(not(test), not(target_arch = "wasm32")))]
+fn solid_id(text: &str) -> Option<u32> {
+    (text.len() == 6 && text.bytes().all(solid_digit))
+        .then(|| u32::from_str_radix(text, 36).ok())
+        .flatten()
+}
+
+fn solid_digit(byte: u8) -> bool {
+    byte.is_ascii_digit() || byte.is_ascii_lowercase()
+}
+
 fn parse_solid_baseline(text: &str) -> Option<u64> {
-    if !(1..=11).contains(&text.len())
-        || !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
-    {
+    if !(1..=11).contains(&text.len()) || !text.bytes().all(solid_digit) {
         return None;
     }
     u64::from_str_radix(text, 36)
@@ -464,6 +729,105 @@ fn parse_solid_baseline(text: &str) -> Option<u64> {
 fn reads_the_solid_first_observation_timestamp() {
     assert_eq!(parse_solid_baseline("m5d4ruo0"), Some(1_735_689_600_000));
     assert_eq!(parse_solid_baseline("+1"), None);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn imports_solid_mission_watermarks_and_exact_task_versions() {
+    let scope = solid_suffix(&json!([r"D:\Rune 📱", "project"]).to_string());
+    assert_eq!(scope, "oua8oc"); // Solid hashes JavaScript UTF-16 code units.
+    let mut solid = SolidSeen::default();
+    solid.extend_client_state(
+        &scope,
+        br#"{
+          "version":3,"activeWindowId":"right",
+          "windows":{
+            "left":{"snapshot":{"layout":{
+              "mission-tasks-seen-oua8oc-rtw25j":"p:mq1cjr"
+            }}},
+            "right":{"snapshot":{"layout":{
+              "mission-tasks-seen-since-oua8oc":"a",
+              "mission-tasks-seen-oua8oc-rtw25j":"k:lfqydsabc",
+              "mission-tasks-seen-oua8oc-u4ylxv":"v:***",
+              "mission-tasks-seen-zzzzzz-5ctfpu":"zz:"
+            }}}
+          }
+        }"#,
+    );
+    solid.extend_client_state(
+        &scope,
+        br#"{"layout":{"mission-tasks-seen-oua8oc-5ctfpu":"m:"}}"#,
+    );
+    let mut panel = TaskSeen::default();
+    panel.seed(solid.baseline.unwrap() as f64);
+    let import = Acknowledgement::ImportSolid(Arc::new(solid));
+    assert!(panel.apply(&import));
+    assert!(!panel.apply(&import));
+    let mut projects = SeenProjects::new();
+    apply_project(&mut projects, "project", 10, &[import]);
+    let restored = &decode_projects(&encode_projects(&projects))["project"];
+    assert!(restored.seen("msn-seen", "another-task", 20.0));
+    assert!(!restored.seen("msn-seen", "another-task", 21.0));
+    assert!(restored.seen("msn-seen", "task-1", 35.0));
+    assert!(!restored.seen("msn-seen", "task-1", 36.0));
+    assert!(!restored.seen("msn-seen", "task-2", 40.0));
+    assert!(restored.seen("msn-other", "anything", 22.0));
+    assert!(!restored.seen("msn-other", "task-1", 35.0));
+    assert!(!restored.seen("msn-bad", "anything", 11.0));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn import_of_a_new_page_preserves_its_marks_at_capacity() {
+    let mark = SolidMissionSeen {
+        order: 0,
+        watermark: 25,
+        versions: vec![],
+    };
+    let mut seen = TaskSeen::default();
+    seen.seed(10.0);
+    let source = |ids: std::ops::Range<u32>| SolidSeen {
+        baseline: Some(10),
+        missions: ids.map(|id| (id, mark.clone())).collect(),
+    };
+    assert!(seen.merge_solid(&source(50..50 + MAX_MISSIONS as u32)));
+    assert!(seen.merge_solid(&source(0..20)));
+    assert!(seen.marks.solid.keys().copied().take(20).eq(0..20));
+    assert_eq!(seen.marks.solid.len(), MAX_MISSIONS);
+    let mut remaining = 20 * mark.encoded_size();
+    seen.budget_imported_marks(&mut remaining);
+    assert!(seen.marks.solid.keys().copied().eq(0..20));
+}
+
+#[test]
+fn imported_marks_take_spare_bytes_after_all_projects_local_marks() {
+    let local = Arc::new(MissionSeen {
+        order: 1,
+        versions: (0..MAX_SEEN as u64).map(|id| MAX_TIMESTAMP - id).collect(),
+    });
+    let mut project = TaskSeen::default();
+    project.seed(10.0);
+    Arc::make_mut(&mut project.marks).missions = (0..80)
+        .map(|id| (format!("mission-{id}"), local.clone()))
+        .collect();
+    let mut projects = BTreeMap::from([("another-project".to_owned(), project.clone())]);
+    Arc::make_mut(&mut project.marks).solid = (0..MAX_MISSIONS as u32)
+        .map(|id| {
+            (
+                id,
+                SolidMissionSeen {
+                    order: 0,
+                    watermark: 25,
+                    versions: (0..MAX_SEEN as u32).collect(),
+                },
+            )
+        })
+        .collect();
+    store_project(&mut projects, "current-project".into(), project);
+    assert_eq!(projects["another-project"].marks.missions.len(), 80);
+    assert_eq!(projects["current-project"].marks.missions.len(), 80);
+    assert!((1..MAX_MISSIONS).contains(&projects["current-project"].marks.solid.len()));
+    assert!(encode_projects(&projects).len() <= STORE_BYTES);
 }
 
 // Stable across restarts, bounded in the window snapshot, and exact JSON integers.

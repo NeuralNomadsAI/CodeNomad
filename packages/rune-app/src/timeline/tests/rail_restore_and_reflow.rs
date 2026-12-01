@@ -361,6 +361,7 @@ fn restore_search_filtered_notice_survives_disabled_timeline_and_reveal_defers_f
 
 #[test]
 fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
+    const WIDTH: f32 = 470.0;
     let mut s = crate::init();
     crate::settings::fixture_transcript(&mut s, json!({ "showMessageTimeline": true }));
     let long_intro = "Reflowing opening paragraph with plenty of words so narrowing by forty pixels wraps onto extra lines. ".repeat(18);
@@ -379,8 +380,8 @@ fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
     .unwrap()
     .into();
     s.messages = vec![user("head"), long_msg, user("tail")];
-    owner(&mut s).width = 500.0;
-    let mut rt = Runtime::new(s, view, (500.0, 320.0), Env::new(false, 1.0));
+    owner(&mut s).width = WIDTH;
+    let mut rt = Runtime::new(s, view, (WIDTH, 320.0), Env::new(false, 1.0));
     rt.poll = Some(crate::poll);
     for _ in 0..10 {
         rt.frame(0.016);
@@ -408,7 +409,7 @@ fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
         before_rel.abs() <= 4.0,
         "precondition: fragment-long-msg:1 aligned near top of history before toggling rail: before={before:?}, hist={hist_before:?}"
     );
-    // Hide the rail at fixed window width (500px): history widens by 40px and fragment 0 reflows shorter,
+    // Hide the rail at fixed window width: history widens and fragment 0 reflows shorter,
     // yet keep_passage must hold fragment 1 at its reading offset.
     crate::settings::fixture_transcript(&mut rt.state, json!({ "showMessageTimeline": false }));
     for _ in 0..10 {
@@ -435,7 +436,7 @@ fn toggling_rail_at_fixed_width_keeps_inner_passage_anchored() {
         frag0_before[3],
         frag0_after_hide[3]
     );
-    // Show the rail again at fixed window width (500px): history narrows by 40px and fragment 0 reflows taller,
+    // Show the rail again at fixed window width: history narrows and fragment 0 reflows taller,
     // yet keep_passage must keep fragment 1 anchored.
     crate::settings::fixture_transcript(&mut rt.state, json!({ "showMessageTimeline": true }));
     for _ in 0..10 {
