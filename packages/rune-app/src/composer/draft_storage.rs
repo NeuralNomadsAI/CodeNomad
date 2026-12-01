@@ -399,6 +399,32 @@ impl SavedParts {
         }
     }
 
+    pub(crate) fn pasted_payloads(&self) -> impl Iterator<Item = &Arc<str>> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Pasted { text, .. } => Some(text),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn pastes_exhaust_snapshot(&self) -> bool {
+        self.pasted_payloads()
+            .try_fold(crate::workspace::MAX_BYTES, |remaining, text| {
+                if text.len() >= remaining {
+                    return None;
+                }
+                text.bytes()
+                    .try_fold(remaining, |remaining, byte| {
+                        remaining.checked_sub(match byte {
+                            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
+                            0..=31 => 6,
+                            _ => 1,
+                        })
+                    })
+                    .filter(|remaining| *remaining > 0)
+            })
+            .is_none()
+    }
+
     pub(crate) fn discard_pasted_text(&mut self) -> bool {
         let before = self.parts.len();
         self.parts

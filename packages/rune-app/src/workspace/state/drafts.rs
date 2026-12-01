@@ -427,6 +427,48 @@ pub fn window_inline_usage_without_history(
 }
 
 pub fn attachment_draft_admissible(s: &State) -> bool {
+    draft_admissible(s, false)
+}
+
+pub fn pasted_draft_admissible(s: &State) -> bool {
+    draft_admissible(s, true)
+}
+
+fn retained_draft_bytes(s: &State, ui: &Ui) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    let mut bytes = s.composer.draft.retained_bytes(&mut seen);
+    let entries = ui.entries.iter().chain(
+        s.temporary
+            .stashed_for_snapshot()
+            .map(|stashed| &stashed.entry),
+    );
+    for entry in entries.clone() {
+        bytes = bytes.saturating_add(entry.live_drafts_bytes(&mut seen));
+        if let Some(cache) = &entry.cache {
+            bytes = bytes.saturating_add(cache.draft_bytes(&mut seen));
+        }
+    }
+    for saved in entries
+        .filter_map(|entry| match &entry.saved {
+            Tab::Workspace(saved) => Some(saved),
+            Tab::Blank => None,
+        })
+        .chain(&ui.closed)
+    {
+        for text in saved
+            .attachment_parts
+            .values()
+            .flat_map(SavedParts::pasted_payloads)
+        {
+            if seen.insert(std::sync::Arc::as_ptr(text) as *const u8 as usize) {
+                bytes = bytes.saturating_add(text.len());
+            }
+        }
+    }
+    bytes
+}
+
+fn draft_admissible(s: &State, paste: bool) -> bool {
     let mut seen = std::collections::HashSet::new();
     let (mut files, mut bytes) = window_inline_usage_without_history(s, &mut seen, true);
     let (history_files, history_bytes) = s.prompt_history.unique_inline_usage(&mut seen);
@@ -436,7 +478,9 @@ pub fn attachment_draft_admissible(s: &State) -> bool {
         return false;
     }
     let Some(ui) = &s.workspace else { return true };
-    let Some(id) = super::active_session(s) else {
+    let Some(id) = super::active_session(s)
+        .or_else(|| (paste && s.no_session_composer_active()).then_some(NO_SESSION_DRAFT_ID))
+    else {
         return false;
     };
     let Some(Tab::Workspace(active)) = ui.entries.get(ui.active).map(|entry| &entry.saved) else {
@@ -457,6 +501,12 @@ pub fn attachment_draft_admissible(s: &State) -> bool {
     if distinct.len() > super::super::MAX_DRAFTS {
         return false;
     }
+    // Pasted text is kept in the live draft; the startup snapshot may shed it independently.
+    if paste {
+        // Leave room under the window's memory ceiling to expand and serialize a prompt.
+        return retained_draft_bytes(s, ui)
+            <= super::super::memory_budget::Limits::DEFAULT.global_bytes / 2;
+    }
     let mut snapshot = ui.snapshot();
     let Some(Tab::Workspace(saved)) = snapshot.tabs.get_mut(ui.active) else {
         return false;
@@ -473,7 +523,19 @@ pub fn attachment_draft_admissible(s: &State) -> bool {
     if !s.draft.text.is_empty() && !oversized(&s.draft.text) {
         saved.drafts.insert(id.into(), s.draft.text.clone());
     }
-    super::super::encode(&snapshot).is_ok()
+    if super::super::encode(&snapshot).is_ok() {
+        return true;
+    }
+    // Saving can shed pasted text without losing a newly attached file or reference.
+    let mut shed = false;
+    for tab in &mut snapshot.tabs {
+        if let Tab::Workspace(saved) = tab {
+            for parts in saved.attachment_parts.values_mut() {
+                shed |= parts.discard_pasted_text();
+            }
+        }
+    }
+    shed && super::super::encode(&snapshot).is_ok()
 }
 
 pub(super) fn note_unconfirmed_for(

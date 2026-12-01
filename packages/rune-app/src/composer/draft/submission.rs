@@ -150,6 +150,28 @@ impl Draft {
         id: &str,
         delivery: Delivery,
     ) -> Option<(Prompt, Vec<Part>)> {
+        let (prompt, parts) = self.prepare_with(edit, id, delivery, prompt::inline_uri)?;
+        prompt::fits_body(&prompt, 0).then_some((prompt, parts))
+    }
+
+    pub(in crate::composer) fn fits_prompt(&self, edit: &TextEdit, delivery: Delivery) -> bool {
+        // A real generated message ID has 32 hexadecimal digits.
+        const ID: &str = "msg_00000000000000000000000000000000";
+        let mut inline_bytes = 0;
+        self.prepare_with(edit, ID, delivery, |mime, bytes| {
+            inline_bytes += bytes.len().div_ceil(3) * 4;
+            prompt::inline_uri(mime, &[])
+        })
+        .is_some_and(|(prompt, _)| prompt::fits_body(&prompt, inline_bytes))
+    }
+
+    fn prepare_with(
+        &self,
+        edit: &TextEdit,
+        id: &str,
+        delivery: Delivery,
+        mut inline_uri: impl FnMut(&str, &[u8]) -> String,
+    ) -> Option<(Prompt, Vec<Part>)> {
         let (text, pasted) = self.project(&edit.text, literal::ranges(edit))?;
         let mut parts = Vec::new();
         let mut prompt = Prompt {
@@ -185,7 +207,7 @@ impl Draft {
             let (name, uri, mime) = match item {
                 Attachment::Device {
                     name, mime, bytes, ..
-                } => (name, prompt::inline_uri(mime, bytes), mime.as_str()),
+                } => (name, inline_uri(mime, bytes), mime.as_str()),
                 Attachment::Project {
                     name,
                     uri,

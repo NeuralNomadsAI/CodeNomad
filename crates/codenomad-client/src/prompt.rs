@@ -43,6 +43,29 @@ pub(crate) fn encode(input: &Prompt) -> Result<Vec<u8>, EncodeError> {
     encode_limited(input, MAX_BODY_BYTES).map_err(|error| EncodeError(error.to_string()))
 }
 
+/// Count the serialized body without allocating it. `inline_bytes` is the omitted
+/// base64 payload of any data URIs in this projection (base64 needs no JSON escapes).
+pub fn fits_body(input: &Prompt, inline_bytes: usize) -> bool {
+    struct Remaining(usize);
+    impl std::io::Write for Remaining {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(bytes.len())
+                .ok_or(std::io::ErrorKind::FileTooLarge)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    MAX_BODY_BYTES
+        .checked_sub(inline_bytes)
+        .is_some_and(|remaining| serde_json::to_writer(Remaining(remaining), input).is_ok())
+}
+
 fn encode_limited(input: &Prompt, limit: usize) -> crate::history::Result<Vec<u8>> {
     struct Body(Vec<u8>, usize);
     impl std::io::Write for Body {

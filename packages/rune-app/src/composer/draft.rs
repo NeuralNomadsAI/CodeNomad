@@ -9,7 +9,7 @@ pub const MAX_FILES: usize = 10;
 pub const MAX_TOTAL: usize = 20 * 1024 * 1024;
 pub const MAX_PARTS: usize = 64;
 const MAX_PASTE_HISTORY_ENTRIES: usize = 2 * MAX_PARTS;
-const MAX_PASTE_HISTORY_BYTES: usize = 4 * super::long_paste::MAX_BYTES;
+const MAX_PASTE_HISTORY_BYTES: usize = 2 * super::long_paste::MAX_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Attachment {

@@ -1075,7 +1075,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     workspace::capture(s);
 }
 
-fn follow_up_delivery(running: bool, prefer_queue: bool, alternate: bool) -> Delivery {
+pub(super) fn follow_up_delivery(running: bool, prefer_queue: bool, alternate: bool) -> Delivery {
     if running && (prefer_queue != alternate) {
         Delivery::Queue
     } else {

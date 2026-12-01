@@ -5,7 +5,15 @@ use rune::edit::TextEdit;
 use std::ops::Range;
 use std::sync::Arc;
 
-pub(super) const MAX_BYTES: usize = 256 * 1024;
+// This bounds raw UTF-8 allocations. The transport also bounds the full, escaped JSON body.
+pub(super) const MAX_BYTES: usize = codenomad_client::prompt::MAX_BODY_BYTES;
+pub(super) const MAX_INLINE_FALLBACK_BYTES: usize = 32 * 1024;
+
+enum Compact {
+    Attached,
+    Full,
+    TooLarge,
+}
 
 pub(super) fn tokens(text: &str) -> impl Iterator<Item = (Range<usize>, u64)> + '_ {
     let mut offset = 0;
@@ -37,19 +45,33 @@ pub(super) fn paste(s: &mut State, text: &str, tx: &mut Tx) -> bool {
     if text.encode_utf16().nth(150).is_none() && text.split('\n').nth(3).is_none() {
         return false;
     }
-    if !compact(s, text) {
-        super::literal::paste(&mut s.draft, text);
+    let accepted = match compact(s, text) {
+        Compact::Attached => true,
+        Compact::Full if text.len() <= MAX_INLINE_FALLBACK_BYTES => {
+            let prior = s.draft.clone();
+            super::literal::paste(&mut s.draft, text);
+            let accepted = prompt_body_admissible(s);
+            if !accepted {
+                s.draft = prior;
+            }
+            accepted
+        }
+        Compact::Full | Compact::TooLarge => false,
+    };
+    if accepted {
+        super::view::changed(s, tx);
+    } else {
+        crate::layout::announce_polite(tx, crate::strings::t("promptInput.attachFiles.errorTitle"));
     }
-    super::view::changed(s, tx);
     true
 }
 
-fn compact(s: &mut State, text: &str) -> bool {
-    if text.len() > MAX_BYTES {
-        return false;
-    }
+fn compact(s: &mut State, text: &str) -> Compact {
+    let Some(text) = normalize(text) else {
+        return Compact::TooLarge;
+    };
     let largest = tokens(&s.draft.text)
-        .chain(tokens(text))
+        .chain(tokens(&text))
         .map(|(_, id)| id)
         .chain(
             s.composer
@@ -63,16 +85,30 @@ fn compact(s: &mut State, text: &str) -> bool {
         )
         .max()
         .unwrap_or(0);
-    let Some(id) = largest.checked_add(1) else {
-        return false;
+    let id = if let Some(id) = largest.checked_add(1) {
+        id
+    } else {
+        // A literal marker can contain u64::MAX. Allocate a gap without reviving an
+        // existing reference; tokens inside the attachment are never expanded.
+        let taken: std::collections::BTreeSet<_> = tokens(&s.draft.text)
+            .map(|(_, id)| id)
+            .chain(
+                s.composer
+                    .draft
+                    .attachments
+                    .iter()
+                    .filter_map(|part| match part {
+                        Attachment::Pasted { id, .. } => Some(*id),
+                        _ => None,
+                    }),
+            )
+            .collect();
+        let Some(id) = (1..=taken.len() as u64 + 1).find(|id| !taken.contains(id)) else {
+            return Compact::Full;
+        };
+        id
     };
-    let part = Attachment::Pasted {
-        id,
-        text: Arc::from(text.replace("\r\n", "\n").replace('\r', "\n")),
-    };
-    if !s.composer.draft.attach_for(&s.draft, part) {
-        return false;
-    }
+    let part = Attachment::Pasted { id, text };
     let prior = s.draft.clone();
     s.draft.undo_group(|edit| {
         let (start, _) = edit.range();
@@ -92,12 +128,61 @@ fn compact(s: &mut State, text: &str) -> bool {
             edit.set_caret(end);
         }
     });
-    if !workspace::attachment_draft_admissible(s) {
+    if !s.composer.draft.attach_for(&s.draft, part) {
+        s.draft = prior;
+        return Compact::Full;
+    }
+    if !workspace::pasted_draft_admissible(s) {
         s.draft = prior;
         s.composer.draft.attachments.pop();
-        return false;
+        return Compact::Full;
     }
-    true
+    if !prompt_body_admissible(s) {
+        s.draft = prior;
+        s.composer.draft.attachments.pop();
+        return Compact::TooLarge;
+    }
+    Compact::Attached
+}
+
+pub(super) fn prompt_body_admissible(s: &State) -> bool {
+    let text = &s.draft.text;
+    if s.composer.shell_mode
+        || super::btw::parse_btw(text).is_some()
+        || super::slash_builtin::BuiltinKind::parse(text).is_some()
+        || s.composer.picker.selected_command(text).is_some()
+    {
+        return true;
+    }
+    let delivery = super::actions::follow_up_delivery(
+        s.phase.running(),
+        crate::settings::queues_follow_ups(s),
+        false,
+    );
+    s.composer.draft.fits_prompt(&s.draft, delivery)
+}
+
+fn normalize(text: &str) -> Option<Arc<str>> {
+    // CRLF normalization can at most halve the input. Avoid copying anything larger.
+    if text.len() > 2 * MAX_BYTES {
+        return None;
+    }
+    if !text.contains('\r') {
+        return (text.len() <= MAX_BYTES).then(|| Arc::from(text));
+    }
+    let normalized_len = text.len() - text.matches("\r\n").count();
+    if normalized_len > MAX_BYTES {
+        return None;
+    }
+    let mut normalized = String::with_capacity(normalized_len);
+    let mut remaining = text;
+    while let Some((before, after)) = remaining.split_once('\r') {
+        normalized.push_str(before);
+        normalized.push('\n');
+        remaining = after.strip_prefix('\n').unwrap_or(after);
+    }
+    normalized.push_str(remaining);
+    Some(Arc::from(normalized))
 }
 
 pub(super) fn expand(text: String, parts: &[Attachment]) -> Option<(String, Vec<Range<usize>>)> {
@@ -281,15 +366,91 @@ mod tests {
     }
 
     #[test]
+    fn large_paste_keeps_normalized_text_out_of_the_editor_and_in_the_prompt() {
+        let mut s = crate::init();
+        let long = format!(
+            "{}[pasted #18446744073709551615]\r\nlast\ron its own line",
+            "é".repeat(140_000)
+        );
+        assert!(paste(&mut s, &long, &mut Tx::default()));
+        assert_eq!(s.draft.text, "[pasted #1]");
+        let (prompt, _) = s
+            .composer
+            .draft
+            .prepare(
+                &s.draft,
+                "msg-large",
+                codenomad_client::prompt::Delivery::Steer,
+            )
+            .unwrap();
+        assert_eq!(prompt.text, long.replace("\r\n", "\n").replace('\r', "\n"));
+        assert!(prompt.files.is_empty());
+    }
+
+    #[test]
+    fn normalized_byte_budget_is_inclusive_and_oversized_pastes_leave_the_editor_unchanged() {
+        use codenomad_client::prompt::{Delivery, Prompt};
+        let mut s = crate::init();
+        let mut tx = Tx::default();
+        assert!(s.composer.draft.attach(Attachment::Device {
+            name: "image".into(),
+            mime: "image/png".into(),
+            bytes: Arc::from([1, 2, 3, 4]),
+            token: None,
+        }));
+        let id = "msg_00000000000000000000000000000000";
+        let (empty, _) = s
+            .composer
+            .draft
+            .prepare(&s.draft, id, Delivery::Steer)
+            .unwrap();
+        let overhead = serde_json::to_vec(&empty).unwrap().len();
+        let mut input = "x".repeat(MAX_BYTES - overhead - 2);
+        input.push_str("\r\n");
+        assert!(paste(&mut s, &input, &mut tx));
+        assert_eq!(s.draft.text, "[pasted #1]");
+        let (Prompt { text, .. }, _) = s
+            .composer
+            .draft
+            .prepare(&s.draft, id, Delivery::Steer)
+            .unwrap();
+        assert_eq!(text.len(), MAX_BYTES - overhead - 1);
+        assert!(text.ends_with('\n'));
+        assert!(
+            s.composer
+                .draft
+                .prepare(&s.draft, id, Delivery::Queue)
+                .is_none()
+        );
+        assert!(paste(&mut s, &"y".repeat(1024), &mut tx));
+        assert_eq!(s.draft.text, "[pasted #1]");
+        input.push('x');
+        s.draft.set_selection(0, s.draft.text.len());
+        assert!(paste(&mut s, &input, &mut tx));
+        assert_eq!(s.draft.text, "[pasted #1]");
+        assert_eq!(s.composer.draft.attachments.len(), 2);
+    }
+
+    #[test]
+    fn a_paste_exceeding_the_wire_budget_after_escaping_is_refused() {
+        let mut s = crate::init();
+        s.draft = TextEdit::new("/unknown-command ");
+        let input = "\\".repeat(MAX_BYTES / 2);
+        assert!(paste(&mut s, &input, &mut Tx::default()));
+        assert_eq!(s.draft.text, "/unknown-command ");
+        assert!(s.composer.draft.attachments.is_empty());
+    }
+
+    #[test]
     fn compact_paste_at_the_end_of_inline_paste_keeps_its_own_marker() {
         let mut s = crate::init();
-        let large = "x".repeat(MAX_BYTES - 180);
+        let large = "x".repeat(200);
         let inline = format!(" @./literal {}", "y".repeat(180));
         let small = "\nline 1\nline 2\nline 3";
         let mut tx = Tx::default();
-        for text in [&large, &inline, small] {
-            assert!(paste(&mut s, text, &mut tx));
-        }
+        assert!(paste(&mut s, &large, &mut tx));
+        super::super::literal::paste(&mut s.draft, &inline);
+        assert!(paste(&mut s, small, &mut tx));
         assert_eq!(s.draft.text, format!("[pasted #1]{inline}[pasted #2]"));
         assert_eq!(
             active_tokens(&s.draft)
@@ -355,13 +516,22 @@ mod tests {
         }));
         s.draft = rune::TextEdit::new("@./project INSERT @reviewer @project");
         s.draft.set_selection(11, 17);
+        // Exhaust the retained-entry budget without adding tokens to the editor.
+        for id in 2..=128 {
+            assert!(s.composer.draft.attach_for(
+                &s.draft,
+                Attachment::Pasted {
+                    id,
+                    text: Arc::from("unused")
+                }
+            ));
+        }
         let raw = format!(
             "@./project @project @reviewer [pasted #1]\n{}",
-            "x".repeat(MAX_BYTES)
+            "x".repeat(150)
         );
         assert!(paste(&mut s, &raw, &mut Tx::default()));
         assert!(s.draft.text.contains(&raw));
-        assert_eq!(s.composer.draft.attachments.len(), 3);
         let draft = &s.composer.draft;
         let (prompt, _) = draft.prepare(&s.draft, "msg-raw", Delivery::Steer).unwrap();
         let before = format!("./project {raw} ");
@@ -387,10 +557,10 @@ mod tests {
         let mut s = crate::init();
         assert!(s.composer.draft.attach(Attachment::Pasted {
             id: 1,
-            text: Arc::from("x".repeat(MAX_BYTES))
+            text: Arc::from("detached")
         }));
         let raw = "@./literal\n\n\n[ pasted #1 ]";
-        assert!(paste(&mut s, raw, &mut Tx::default()));
+        super::super::literal::paste(&mut s.draft, raw);
         let saved = SavedParts::capture(&s.composer.draft, false, &s.draft)
             .unwrap()
             .encode();

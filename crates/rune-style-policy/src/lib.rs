@@ -243,6 +243,8 @@ impl<'ast> Visit<'ast> for Policy {
             });
         } else if !["cfg", "test", "ignore", "allow", "deny", "forbid", "doc"]
             .contains(&name.as_str())
+            && !node.path().is_ident("link")
+            && !node.path().is_ident("repr")
         {
             self.reject(
                 node.path().segments[0].ident.span(),

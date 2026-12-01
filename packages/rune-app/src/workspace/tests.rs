@@ -51,6 +51,45 @@ fn saving_preserves_valid_siblings_of_an_invalid_tab() {
 }
 
 #[test]
+fn a_live_paste_bigger_than_the_snapshot_keeps_its_incomplete_marker_on_disk() {
+    let key = "ses_large";
+    let mut tab = workspace();
+    tab.active_session_id = Some(key.into());
+    tab.drafts
+        .insert(key.into(), "[pasted #1] @reviewer".into());
+    tab.attachment_drafts.insert(key.into());
+    tab.attachment_parts.insert(
+        key.into(),
+        SavedParts::decode(&json!({
+            "complete": true,
+            "parts": [
+                {"type":"pasted","id":"1","text":"\"".repeat(MAX_BYTES / 2)},
+                {"type":"agent","name":"reviewer"}
+            ]
+        }))
+        .unwrap(),
+    );
+    let live = snapshot(tab);
+    let (bytes, partial) = encode_for_save(&live).unwrap();
+    assert!(partial);
+    let saved = decode(&bytes).unwrap();
+    let ([Tab::Workspace(live)], [Tab::Workspace(saved)]) =
+        (live.tabs.as_slice(), saved.tabs.as_slice())
+    else {
+        panic!("one live workspace");
+    };
+    assert_eq!(saved.drafts[key], live.drafts[key]);
+    assert!(saved.attachment_drafts.contains(key));
+    let (draft, missing) = saved.attachment_parts[key].restore();
+    assert!(missing);
+    assert_eq!(
+        draft.attachments,
+        [crate::composer::draft::Attachment::Agent("reviewer".into())]
+    );
+    assert!(!live.attachment_parts[key].restore().1);
+}
+
+#[test]
 fn byte_budget_keeps_the_active_draft_and_sheds_the_smallest_sufficient_payload() {
     use crate::composer::draft_storage::SavedParts;
     let mut tab = workspace();

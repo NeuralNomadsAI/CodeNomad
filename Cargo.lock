@@ -812,6 +812,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "js-sys",
+ "libc",
  "percent-encoding",
  "reqwest",
  "rune",

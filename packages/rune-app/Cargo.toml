@@ -61,6 +61,9 @@ tokio = { version = "1", features = ["io-util"] }
 codenomad-windows-notifications = { path = "../../crates/codenomad-windows-notifications" }
 codenomad-windows-install = { path = "../../crates/codenomad-windows-install" }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+libc = "0.2"
+
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]
 codenomad-desktop-webview = { path = "../../crates/codenomad-desktop-webview" }
 

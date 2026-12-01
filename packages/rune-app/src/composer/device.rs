@@ -127,7 +127,15 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
                     },
                 ) {
                     Some(Error::Limit)
-                } else if crate::workspace::attachment_draft_admissible(s) {
+                } else if (!super::long_paste::active_tokens(&s.draft).any(|(_, id)| {
+                    s.composer.draft.attachments.iter().any(|part| {
+                        matches!(
+                            part, Attachment::Pasted { id: candidate, .. } if *candidate == id
+                        )
+                    })
+                }) || super::long_paste::prompt_body_admissible(s))
+                    && crate::workspace::attachment_draft_admissible(s)
+                {
                     crate::workspace::draft_changed(s, tx);
                     None
                 } else {

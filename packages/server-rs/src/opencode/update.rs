@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{Shared, shared::fastify};
 
-const RECOMMENDED_VERSION: &str = "2.4.2";
+const RECOMMENDED_VERSION: &str = "2.4.3";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One bounded `execFile`: exit status, spawn or timeout error (`missing` for ENOENT) and output.
@@ -370,6 +370,15 @@ mod tests {
         assert_eq!(compare("0.0.0-beta-9", "0.0.0-beta-10"), Ordering::Less);
         assert_eq!(compare("2.4.2", "2.4.2"), Ordering::Equal);
         assert!(comparable("0.0.0-beta-3") && comparable("2.4.2") && !comparable("2.4.2+x") && !comparable("unknown"));
+    }
+
+    #[test]
+    fn recommendation_does_not_raise_the_minimum() {
+        assert_eq!(RECOMMENDED_VERSION, "2.4.3");
+        assert_eq!(MINIMUM_VERSION, "2.4.2");
+        assert!(admission::below_minimum("2.4.1"));
+        assert!(!admission::below_minimum("2.4.2"));
+        assert!(!admission::below_minimum(RECOMMENDED_VERSION));
     }
 
     #[test]
