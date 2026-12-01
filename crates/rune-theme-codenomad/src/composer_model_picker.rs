@@ -377,11 +377,12 @@ pub fn model_favorite_button<S: 'static>(
 }
 
 /// Left-aligned selectable row inside model, agent, and thinking pickers (`min-h: 40px`,
-/// right-aligned blue checkmark, optional trailing star toggle).
+/// right-aligned blue checkmark, optional inline badge and trailing star toggle).
 #[allow(clippy::too_many_arguments)]
-pub fn model_picker_row_with_trailing<S: 'static>(
+fn model_picker_row_inner<S: 'static>(
     key: String,
     name: &str,
+    badge: Option<&str>,
     subtitle: Option<&str>,
     selected: bool,
     highlighted: bool,
@@ -394,19 +395,54 @@ pub fn model_picker_row_with_trailing<S: 'static>(
     let t = tokens(dark);
     let k = kit(dark);
 
+    let title = if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
+        let badge_style = TextStyle::new(
+            t.number("font-size-xs").px(),
+            t.number("font-weight-medium").px(),
+        )
+        .lh((t.number("font-size-xs").px() * t.number("line-height-normal").px()).ceil());
+        row()
+            .w_full()
+            .min_w(0.0)
+            .items_center()
+            .gap(t.space(Space::Sm).px())
+            .child(
+                text(name)
+                    .font(t.text(TextRole::Body))
+                    .color(t.color("text-primary"))
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0)
+                    .a11y_hidden(),
+            )
+            .child(
+                el().px(6.0)
+                    .py(1.0)
+                    .radius(t.number("pill-radius").px())
+                    .fill(t.color("surface-secondary"))
+                    .border(1.0, t.color("border-base"))
+                    .a11y_hidden()
+                    .child(
+                        text(badge_text)
+                            .font(badge_style)
+                            .color(t.color("text-muted")),
+                    ),
+            )
+    } else {
+        text(name)
+            .font(t.text(TextRole::Body))
+            .color(t.color("text-primary"))
+            .truncate()
+            .a11y_hidden()
+    };
+
     let mut copy = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
         .items_start()
         .gap(2.0)
-        .child(
-            text(name)
-                .font(t.text(TextRole::Body))
-                .color(t.color("text-primary"))
-                .truncate()
-                .a11y_hidden(),
-        );
+        .child(title);
     if let Some(sub) = subtitle.filter(|s| !s.trim().is_empty()) {
         copy = copy.child(
             text(sub)
@@ -434,6 +470,12 @@ pub fn model_picker_row_with_trailing<S: 'static>(
         Color::TRANSPARENT
     };
 
+    let option_label = if let Some(badge_text) = badge.filter(|s| !s.trim().is_empty()) {
+        format!("{name}, {badge_text}")
+    } else {
+        name.to_owned()
+    };
+
     let mut option = row()
         .key(key)
         .grow(1.0)
@@ -450,7 +492,7 @@ pub fn model_picker_row_with_trailing<S: 'static>(
         .items_center()
         .gap(t.space(Space::Sm).px())
         .role("option")
-        .label(name)
+        .label(option_label)
         .focus_selected(selected)
         .disabled(disabled)
         .aria_disabled(disabled)
@@ -497,6 +539,61 @@ pub fn model_picker_row_with_trailing<S: 'static>(
         }
         option
     }
+}
+
+/// Left-aligned selectable row inside model, agent, and thinking pickers (`min-h: 40px`,
+/// right-aligned blue checkmark, optional trailing star toggle).
+#[allow(clippy::too_many_arguments)]
+pub fn model_picker_row_with_trailing<S: 'static>(
+    key: String,
+    name: &str,
+    subtitle: Option<&str>,
+    selected: bool,
+    highlighted: bool,
+    disabled: bool,
+    trailing: Option<El>,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    model_picker_row_inner(
+        key,
+        name,
+        None,
+        subtitle,
+        selected,
+        highlighted,
+        disabled,
+        trailing,
+        on_press,
+        on_hover,
+    )
+}
+
+/// Left-aligned selectable row inside the floating picker with an optional neutral pill badge.
+#[allow(clippy::too_many_arguments)]
+pub fn model_picker_row_with_badge<S: 'static>(
+    key: String,
+    name: &str,
+    badge: Option<&str>,
+    subtitle: Option<&str>,
+    selected: bool,
+    highlighted: bool,
+    disabled: bool,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+    on_hover: impl Fn(&mut S, bool, &mut Tx) + 'static,
+) -> El {
+    model_picker_row_inner(
+        key,
+        name,
+        badge,
+        subtitle,
+        selected,
+        highlighted,
+        disabled,
+        None,
+        on_press,
+        on_hover,
+    )
 }
 
 /// Left-aligned selectable row inside the floating picker (without trailing action).

@@ -1282,10 +1282,7 @@ pub async fn read_json(response: Response) -> Result<Value> {
 pub(crate) async fn read_json_limited(response: Response, limit: usize) -> Result<Value> {
     read_json_typed_limited(response, limit).await
 }
-pub(crate) async fn read_json_typed_limited<T: serde::de::DeserializeOwned>(
-    response: Response,
-    limit: usize,
-) -> Result<T> {
+pub(crate) async fn read_bytes_limited(response: Response, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunks = response.bytes_stream();
     while let Some(chunk) = chunks.next().await {
@@ -1295,6 +1292,13 @@ pub(crate) async fn read_json_typed_limited<T: serde::de::DeserializeOwned>(
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+pub(crate) async fn read_json_typed_limited<T: serde::de::DeserializeOwned>(
+    response: Response,
+    limit: usize,
+) -> Result<T> {
+    let bytes = read_bytes_limited(response, limit).await?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 

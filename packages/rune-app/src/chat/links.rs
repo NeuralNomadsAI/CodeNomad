@@ -10,7 +10,7 @@ pub(crate) const SAMPLE: &str = "[IPv4](http://127.0.0.1:8123/view?a=1#top) · \
     [IPv6](https://[::1]:8123/view?a=1#top) · [Name](http://localhost:8123/view?a=1#top)\n\n\
     Bare http://localhost:8123/bare · [Ordinary](https://127.0.0.1.example.org/)";
 
-pub(super) fn on_open(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
+pub(crate) fn on_open(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
     move |s, href, tx| {
         if s.current_scope(&scope) {
             open(s, href, tx);
@@ -18,7 +18,7 @@ pub(super) fn on_open(scope: Rc<()>) -> impl Fn(&mut State, &str, &mut Tx) {
     }
 }
 
-pub(super) fn on_menu(
+pub(crate) fn on_menu(
     scope: Rc<()>,
     locale: &'static str,
 ) -> impl Fn(&mut State, &str, (f32, f32), &mut Tx) {
@@ -30,7 +30,7 @@ pub(super) fn on_menu(
     }
 }
 
-pub(super) fn help(href: &str) -> Option<String> {
+pub(crate) fn help(href: &str) -> Option<String> {
     help_for_origin(href, crate::platform::web_origin().as_deref())
 }
 

@@ -716,6 +716,8 @@ mod tests {
         };
         assert!(rt.state.composer.pending());
         rt.frame(0.0);
+        rt.update(|_, tx| tx.focus("composer", false));
+        rt.frame(0.0);
         rt.paste("next draft");
         rt.frame(0.0);
         assert_eq!(rt.state.draft.text, "next draft");

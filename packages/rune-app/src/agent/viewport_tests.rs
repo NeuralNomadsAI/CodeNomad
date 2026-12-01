@@ -306,6 +306,7 @@ fn audit_settlement_during_edit(permission: bool) {
                     models: None,
                     current: None,
                     agent: None,
+                    is_child: false,
                     directory: None,
                     session_known: true,
                     root_directory: None,

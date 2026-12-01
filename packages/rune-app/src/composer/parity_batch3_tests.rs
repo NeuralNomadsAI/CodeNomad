@@ -362,6 +362,7 @@ fn m5_agent_switch_applies_agent_model_selections_and_model_pick_persists_recent
         Snapshot {
             current: Some(model),
             agent: Some("build".into()),
+            is_child: false,
             session_known: true,
             models: None,
             directory: None,

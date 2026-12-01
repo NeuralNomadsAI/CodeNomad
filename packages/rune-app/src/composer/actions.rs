@@ -833,6 +833,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             };
             if super::btw::launch(s, &question, tx) {
                 s.draft.clear();
+                s.draft.focused = false;
                 s.composer
                     .draft
                     .attachments
@@ -942,6 +943,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             s.composer.draft_was_empty.set(true);
             super::recall::restore(s);
             s.composer.picker.reset();
+            focus_conversation_after_send(s, tx);
             renew_editor(s, tx);
             workspace::capture(s);
             s.composer.send_error = false;
@@ -1004,6 +1006,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 .retain(|part| !matches!(part, super::draft::Attachment::Pasted { .. }));
             super::recall::restore(s);
             s.composer.picker.reset();
+            focus_conversation_after_send(s, tx);
             renew_editor(s, tx);
             workspace::capture(s);
             s.composer.send_error = false;
@@ -1052,6 +1055,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     s.draft.clear();
     super::recall::restore(s);
     s.composer.picker.reset();
+    focus_conversation_after_send(s, tx);
     renew_editor(s, tx);
     if !queued {
         s.composer.record_optimistic(id.clone());
@@ -1402,6 +1406,13 @@ pub fn reconcile(s: &mut State) {
         .collect();
     for id in confirmed {
         confirm_unconfirmed_id(s, &id);
+    }
+}
+
+fn focus_conversation_after_send(s: &mut State, tx: &mut Tx) {
+    if !s.shell.touch() {
+        s.draft.focused = false;
+        tx.focus("history", false);
     }
 }
 

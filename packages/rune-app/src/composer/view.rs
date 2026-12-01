@@ -340,7 +340,18 @@ fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
             current
                 .and_then(|cur| cur.get("id"))
                 .and_then(|id| id.as_str())
-                .map(str::to_owned)
+                .filter(|id| !id.is_empty())
+                .map(|id| {
+                    if agent.models.is_empty() {
+                        id.to_owned()
+                    } else {
+                        catalogue::format(
+                            locale,
+                            "modelSelector.unavailableModel",
+                            &[("model", id)],
+                        )
+                    }
+                })
         })
         .unwrap_or_else(|| t("modelSelector.none").to_owned());
     let primary = catalogue::format(
@@ -349,15 +360,29 @@ fn current_model_labels(agent: &crate::agent::Ui) -> (String, String, String) {
         &[("model", value.as_str())],
     );
     let aria = match current.and_then(base_model_key) {
-        Some((provider, id)) if !provider.is_empty() && !id.is_empty() => catalogue::format(
-            locale,
-            "modelSelector.trigger.ariaLabel",
-            &[
-                ("model", value.as_str()),
-                ("provider", provider),
-                ("id", id),
-            ],
-        ),
+        Some((provider, id)) if !provider.is_empty() && !id.is_empty() => {
+            let provider_name = agent
+                .provider_names
+                .get(provider)
+                .map(String::as_str)
+                .or_else(|| {
+                    matched
+                        .and_then(|model| model.label.split(" · ").next())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or(provider);
+            let full_id = format!("{provider}/{id}");
+            catalogue::format(
+                locale,
+                "modelSelector.trigger.ariaLabel",
+                &[
+                    ("model", value.as_str()),
+                    ("provider", provider_name),
+                    ("id", full_id.as_str()),
+                ],
+            )
+        }
         _ => primary.clone(),
     };
     (value, aria, primary)
@@ -401,13 +426,13 @@ pub fn view(
         ));
         has_context = true;
 
-        let (model_value, model_aria, model_primary) = current_model_labels(agent);
+        let (model_value, model_aria, _) = current_model_labels(agent);
         let model_prefix = super::selectors::prefix_from_template(
             locale,
             "modelSelector.trigger.primary",
             "model",
         );
-        let model_help = crate::settings::with_shortcut_label(s, &model_primary, "focus-model");
+        let model_help = crate::settings::with_shortcut_label(s, &model_aria, "focus-model");
         context = context.child(theme_composer::context_divider()).child(
             theme_composer::selector_trigger(
                 Selector {
@@ -807,8 +832,10 @@ pub fn view(
             }),
         )
         .child(super::selectors::resize_handle(s));
-    let stacked = theme_composer::aside::stack_above_composer(super::btw::view(s), composer_body);
-    rune_theme_codenomad::live_voice::stack_above_composer(super::live_voice::view(s), stacked)
+    rune_theme_codenomad::live_voice::stack_above_composer(
+        super::live_voice::view(s),
+        composer_body,
+    )
 }
 
 fn editor(
@@ -934,6 +961,7 @@ fn editor(
 
 pub fn overlays(s: &State, layer: &mut Vec<El>) {
     let scope = s.input_scope.clone();
+    super::btw::overlay(s, layer);
     super::selectors::agent_overlay(s, layer);
     super::model_picker::overlay(s, layer);
     if let Some(highlighted) = s.composer.thinking_picker
@@ -1170,6 +1198,18 @@ fn split_display_path(raw: &str, directory: bool) -> (String, Option<String>) {
     (primary, secondary)
 }
 
+pub(crate) fn enter_shell_mode(s: &mut State, tx: &mut Tx) {
+    #[cfg(target_arch = "wasm32")]
+    super::web_bang::clear();
+    s.composer.shell_mode = true;
+    s.composer.agent_picker = None;
+    s.composer.thinking_picker = None;
+    s.composer.mark_edited();
+    s.composer.picker.reset();
+    layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
+    crate::workspace::draft_changed(s, tx);
+}
+
 #[cfg(any(target_arch = "wasm32", test))]
 pub(super) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) -> bool {
     if web_bang
@@ -1182,20 +1222,14 @@ pub(super) fn enter_shell_from_edit(s: &mut State, tx: &mut Tx, web_bang: bool) 
         && s.draft.range() == (1, 1)
     {
         s.draft.clear();
-        s.composer.shell_mode = true;
-        s.composer.agent_picker = None;
-        s.composer.thinking_picker = None;
-        s.composer.mark_edited();
-        s.composer.picker.reset();
         s.composer.draft_was_empty.set(true);
-        layout::announce_polite(tx, t("promptInput.overlay.shellModeActive"));
-        crate::workspace::draft_changed(s, tx);
+        enter_shell_mode(s, tx);
         return true;
     }
     false
 }
 
-pub(super) fn changed(s: &mut State, tx: &mut Tx) {
+pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(read) = &s.composer.device.clipboard {
         read.set(false);
@@ -1365,10 +1399,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if event.mods == rune::Mods::default() && event.key == Key::Escape && s.composer.aside.open {
-        if !tx.key_repeat() {
-            super::btw::close(s, tx);
-        }
+    if super::btw::handle_escape(s, event, tx) {
         return true;
     }
     if event.mods == rune::Mods::default()

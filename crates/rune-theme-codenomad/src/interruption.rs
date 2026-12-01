@@ -283,7 +283,13 @@ pub fn session_surface(layout: SessionLayout) -> El {
     }
 }
 pub fn history(layout: SessionLayout) -> El {
-    let area = rune::col().key("history").w_full().grow(1.0);
+    let area = rune::col()
+        .key("history")
+        .focusable(true)
+        .tab_index(-1)
+        .no_focus_ring()
+        .w_full()
+        .grow(1.0);
     area.min_h(finite_non_negative(layout.history_min).unwrap_or(0.0))
         .scroll(ScrollSpec { stick_bottom: true })
 }

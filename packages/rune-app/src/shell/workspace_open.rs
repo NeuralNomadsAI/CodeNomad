@@ -12,18 +12,23 @@ use std::sync::Arc;
 pub(crate) struct Host {
     owner: Arc<()>,
     generation: u64,
-    out: Sender<(u64, String, String)>,
-    incoming: Receiver<(u64, String, String)>,
+    out: Sender<(u64, Option<String>, String)>,
+    incoming: Receiver<(u64, Option<String>, String)>,
+    copy_out: Sender<(notifications::Category, bool, String)>,
+    copy_incoming: Receiver<(notifications::Category, bool, String)>,
 }
 
 impl Default for Host {
     fn default() -> Self {
         let (out, incoming) = bounded(8);
+        let (copy_out, copy_incoming) = bounded(8);
         Self {
             owner: Arc::new(()),
             generation: 0,
             out,
             incoming,
+            copy_out,
+            copy_incoming,
         }
     }
 }
@@ -33,6 +38,9 @@ impl Host {
         self.owner = Arc::new(());
         self.generation = self.generation.wrapping_add(1);
         while self.incoming.try_recv().is_ok() {}
+        let (copy_out, copy_incoming) = bounded(8);
+        self.copy_out = copy_out;
+        self.copy_incoming = copy_incoming;
     }
 }
 
@@ -40,34 +48,39 @@ pub(crate) fn available() -> bool {
     workspace_open::AVAILABLE
 }
 
-pub(crate) fn can_open(s: &State) -> bool {
+fn local_project_backend(
+    s: &State,
+) -> Option<(crate::backend::Backend, codenomad_client::catalog::Project)> {
     if !available() || !shortcuts::has_project(s) {
-        return false;
+        return None;
     }
-    let Some(project) = s.screen.launcher().and_then(|l| {
-        (l.local_connection() && l.connection.is_some() && !l.authentication_required)
-            .then_some(l.project.as_ref())
-            .flatten()
-    }) else {
-        return false;
-    };
+    let (backend, project) = s.screen.launcher().and_then(|l| {
+        if !l.local_connection() || l.authentication_required {
+            return None;
+        }
+        Some((l.connection.clone()?, l.project.clone()?))
+    })?;
     if s.workspace.is_some()
         && workspace::active_workspace(s).is_none_or(|(_, saved)| saved.backend_id.is_some())
     {
-        return false;
+        return None;
     }
+    Some((backend, project))
+}
+
+pub(crate) fn can_open_worktree(s: &State) -> bool {
+    local_project_backend(s).is_some()
+}
+
+pub(crate) fn can_open(s: &State) -> bool {
+    let Some((_, project)) = local_project_backend(s) else {
+        return false;
+    };
     crate::git::conversation_checkout(s, &project.id, &project.path).is_some()
 }
 
 pub(crate) fn open(s: &mut State, target: WorkspaceTarget) -> bool {
-    if !can_open(s) {
-        return false;
-    }
-    let Some((mut backend, project)) = s
-        .screen
-        .launcher()
-        .and_then(|l| Some((l.connection.clone()?, l.project.clone()?)))
-    else {
+    let Some((mut backend, project)) = local_project_backend(s) else {
         return false;
     };
     let Some((slug, expected_dir)) =
@@ -90,12 +103,56 @@ pub(crate) fn open(s: &mut State, target: WorkspaceTarget) -> bool {
             }
             let title = catalogue::format(&language, "commands.openWorkspace.failed.title", &[]);
             let message = error.localized(&language);
-            if out.try_send((generation, title, message)).is_ok() {
+            if out.try_send((generation, Some(title), message)).is_ok() {
                 wake();
             }
         }
     });
     true
+}
+
+pub(crate) fn open_worktree_folder(s: &mut State, slug: String, expected_dir: String) -> bool {
+    if slug.trim().is_empty() || expected_dir.trim().is_empty() {
+        return false;
+    }
+    let Some((mut backend, project)) = local_project_backend(s) else {
+        return false;
+    };
+    backend.workspace = project.id.clone();
+    let owner = Arc::downgrade(&s.workspace_open.owner);
+    let generation = s.workspace_open.generation;
+    let out = s.workspace_open.out.clone();
+    let wake = s.wake.clone();
+    let language = locale().to_owned();
+    crate::platform::spawn(async move {
+        if workspace_open::open_workspace(
+            backend,
+            slug,
+            Some(expected_dir),
+            WorkspaceTarget::Folder,
+            owner.clone(),
+        )
+        .await
+        .is_err()
+        {
+            if owner.strong_count() == 0 {
+                return;
+            }
+            let message = catalogue::format(
+                &language,
+                "instanceShell.worktree.openInFileManager.error",
+                &[],
+            );
+            if out.try_send((generation, None, message)).is_ok() {
+                wake();
+            }
+        }
+    });
+    true
+}
+
+pub(crate) fn copy_path(s: &State, path: &str, tx: &mut rune::Tx) {
+    workspace_open::copy_path(path, s.workspace_open.copy_out.clone(), s.wake.clone(), tx);
 }
 
 pub(crate) fn poll(s: &mut State) -> bool {
@@ -105,13 +162,11 @@ pub(crate) fn poll(s: &mut State) -> bool {
         if generation != current {
             continue;
         }
-        notifications::emit_outcome(
-            s,
-            notifications::Category::Files,
-            Some(title),
-            message,
-            true,
-        );
+        notifications::emit_outcome(s, notifications::Category::Files, title, message, true);
+        changed = true;
+    }
+    while let Ok((category, copied, message)) = s.workspace_open.copy_incoming.try_recv() {
+        notifications::emit_outcome(s, category, None, message, !copied);
         changed = true;
     }
     changed
@@ -127,7 +182,7 @@ pub(crate) fn inject_error_for_test(
     let _ = s
         .workspace_open
         .out
-        .try_send((generation, title.into(), message.into()));
+        .try_send((generation, Some(title.into()), message.into()));
 }
 
 #[cfg(test)]

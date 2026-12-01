@@ -32,49 +32,81 @@ pub(super) fn prefix_from_template(locale: &str, key: &str, placeholder: &str) -
         .to_owned()
 }
 
-pub(super) fn selectable_agents(agent: &crate::agent::Ui) -> Vec<(String, String, String)> {
-    let mut out: Vec<(String, String, String)> = agent
-        .selectable_agents()
+#[derive(Clone)]
+pub(super) struct SelectableAgent {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub is_subagent: bool,
+}
+
+fn is_child_session(s: &State, agent: &crate::agent::Ui) -> bool {
+    if agent.is_child {
+        return true;
+    }
+    let Some(active_id) = crate::workspace::active_session(s) else {
+        return false;
+    };
+    s.screen
+        .launcher()
+        .and_then(|l| Some((l.connection.as_ref()?, l.project.as_ref()?)))
+        .is_some_and(|(backend, project)| backend.session_parent_id(project, active_id).is_some())
+}
+
+pub(super) fn selectable_agents(s: &State, agent: &crate::agent::Ui) -> Vec<SelectableAgent> {
+    let is_child = is_child_session(s, agent);
+    let mut out: Vec<SelectableAgent> = agent
+        .selectable_agents_for(is_child)
         .into_iter()
         .map(|entry| {
-            let label = if entry.name.trim().is_empty() {
+            let name = if entry.name.trim().is_empty() {
                 capitalize_first(&entry.id)
             } else {
                 entry.name.clone()
             };
-            (
-                entry.id.clone(),
-                label,
-                truncate_description(&entry.description),
-            )
+            SelectableAgent {
+                id: entry.id.clone(),
+                name,
+                description: truncate_description(&entry.description),
+                is_subagent: !entry.primary,
+            }
         })
         .collect();
     if out.is_empty()
         && let Some(current) = agent.current_agent.as_deref()
         && !current.trim().is_empty()
     {
-        out.push((current.to_owned(), capitalize_first(current), String::new()));
+        out.push(SelectableAgent {
+            id: current.to_owned(),
+            name: capitalize_first(current),
+            description: String::new(),
+            is_subagent: false,
+        });
     }
     out
 }
 
-pub(super) fn effective_agent_id(agent: &crate::agent::Ui) -> Option<&str> {
+pub(super) fn effective_agent_id<'a>(s: &State, agent: &'a crate::agent::Ui) -> Option<&'a str> {
+    let is_child = is_child_session(s, agent);
     agent
         .current_agent
         .as_deref()
         .filter(|id| !id.trim().is_empty())
         .or_else(|| {
             agent
-                .selectable_agents()
+                .selectable_agents_for(is_child)
                 .into_iter()
                 .next()
                 .map(|entry| entry.id.as_str())
         })
 }
 
-pub(super) fn current_agent_labels(agent: &crate::agent::Ui) -> (String, String, String) {
+pub(super) fn current_agent_labels(
+    s: &State,
+    agent: &crate::agent::Ui,
+) -> (String, String, String) {
     let locale = crate::strings::locale();
-    let value = effective_agent_id(agent)
+    let value = effective_agent_id(s, agent)
         .and_then(|id| {
             agent
                 .agents
@@ -99,18 +131,18 @@ pub(super) fn current_agent_labels(agent: &crate::agent::Ui) -> (String, String,
     (value, primary, prefix)
 }
 
-fn active_agent_index(agent: &crate::agent::Ui, items: &[(String, String, String)]) -> usize {
-    let current = effective_agent_id(agent);
+fn active_agent_index(s: &State, agent: &crate::agent::Ui, items: &[SelectableAgent]) -> usize {
+    let current = effective_agent_id(s, agent);
     items
         .iter()
-        .position(|(id, _, _)| current == Some(id.as_str()))
+        .position(|item| current == Some(item.id.as_str()))
         .unwrap_or(0)
 }
 
 pub(super) fn agent_can_open(s: &State) -> bool {
     matches!(s.phase, Phase::Ready | Phase::Streaming)
         && s.agent.as_ref().is_some_and(|agent| {
-            !agent.model_locked() && (!selectable_agents(agent).is_empty() || agent.known)
+            !agent.model_locked() && (!selectable_agents(s, agent).is_empty() || agent.known)
         })
 }
 
@@ -120,17 +152,17 @@ pub(super) fn agent_menu_eligible(s: &State) -> bool {
         && s.agent.as_ref().is_some_and(|agent| !agent.picker)
 }
 
-fn filtered_agents(agent: &crate::agent::Ui, query: &str) -> Vec<(String, String, String)> {
+fn filtered_agents(s: &State, agent: &crate::agent::Ui, query: &str) -> Vec<SelectableAgent> {
     let q = query.trim().to_lowercase();
-    let all = selectable_agents(agent);
+    let all = selectable_agents(s, agent);
     if q.is_empty() {
         return all;
     }
     all.into_iter()
-        .filter(|(id, name, desc)| {
-            id.to_lowercase().contains(&q)
-                || name.to_lowercase().contains(&q)
-                || desc.to_lowercase().contains(&q)
+        .filter(|item| {
+            item.id.to_lowercase().contains(&q)
+                || item.name.to_lowercase().contains(&q)
+                || item.description.to_lowercase().contains(&q)
         })
         .collect()
 }
@@ -189,6 +221,10 @@ fn commit_agent_choice(
         if let Some(id) = chosen
             && matches!(s.phase, Phase::Ready | Phase::Streaming)
         {
+            let is_child = s
+                .agent
+                .as_ref()
+                .is_some_and(|agent| is_child_session(s, agent));
             let target_model = s
                 .agent
                 .as_ref()
@@ -197,6 +233,9 @@ fn commit_agent_choice(
             if let Some(agent) = s.agent.as_mut()
                 && !agent.model_locked()
             {
+                if is_child {
+                    agent.is_child = true;
+                }
                 agent.choose_agent_with_model(id, target_model);
             }
         }
@@ -224,15 +263,15 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
     let Some(agent) = s.agent.as_ref() else {
         return false;
     };
-    let items = filtered_agents(agent, &s.composer.agent_search.text);
+    let items = filtered_agents(s, agent, &s.composer.agent_search.text);
     let len = items.len();
     let is_space = matches!(&event.key, Key::Text(ch) if ch == " ");
     match s.composer.agent_picker {
         None => {
             if matches!(event.key, Key::Enter | Key::Down | Key::Up) || is_space {
                 if !tx.key_repeat() {
-                    let all = selectable_agents(agent);
-                    let initial = active_agent_index(agent, &all);
+                    let all = selectable_agents(s, agent);
+                    let initial = active_agent_index(s, agent, &all);
                     s.composer.thinking_picker = None;
                     s.composer.agent_search = TextEdit::new("");
                     s.composer.agent_picker = Some(initial);
@@ -280,8 +319,8 @@ pub(super) fn agent_selector_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -
                     }
                     true
                 }
-                Key::Enter => commit_agent_choice(s, Some(items[current].0.clone()), true, tx),
-                _ if is_space => commit_agent_choice(s, Some(items[current].0.clone()), true, tx),
+                Key::Enter => commit_agent_choice(s, Some(items[current].id.clone()), true, tx),
+                _ if is_space => commit_agent_choice(s, Some(items[current].id.clone()), true, tx),
                 _ => false,
             }
         }
@@ -296,7 +335,7 @@ pub(super) fn agent_trigger(
 ) -> El {
     let scope = s.input_scope.clone();
     let key_scope = scope.clone();
-    let (value, primary, prefix) = current_agent_labels(agent);
+    let (value, primary, prefix) = current_agent_labels(s, agent);
     let help = crate::settings::with_shortcut_label(s, &primary, "open-agent-selector");
     let disabled = !agent_can_open(s);
     let open = s.composer.agent_picker.is_some() && !disabled && !agent.picker;
@@ -321,11 +360,13 @@ pub(super) fn agent_trigger(
             }
             if s.composer.agent_picker.is_some() {
                 close_agent_picker(s, false, false, tx);
-            } else if let Some(agent) = s.agent.as_mut() {
-                agent.request_agents();
-                let items = selectable_agents(agent);
-                let initial = active_agent_index(agent, &items);
-                agent.picker = false;
+            } else if let Some(agent) = s.agent.as_ref() {
+                let items = selectable_agents(s, agent);
+                let initial = active_agent_index(s, agent, &items);
+                if let Some(agent) = s.agent.as_mut() {
+                    agent.request_agents();
+                    agent.picker = false;
+                }
                 s.composer.thinking_picker = None;
                 s.composer.agent_search = TextEdit::new("");
                 s.composer.agent_picker = Some(initial);
@@ -349,21 +390,23 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
     let Some(agent) = s.agent.as_ref() else {
         return;
     };
-    let items = filtered_agents(agent, &s.composer.agent_search.text);
-    let (_, label, _) = current_agent_labels(agent);
-    let current_id = effective_agent_id(agent);
+    let items = filtered_agents(s, agent, &s.composer.agent_search.text);
+    let (_, label, _) = current_agent_labels(s, agent);
+    let current_id = effective_agent_id(s, agent);
     let active = (!items.is_empty()).then(|| highlighted.min(items.len() - 1));
     let mut list = col().key("agent-items").full_width().separate(Space::Xxs);
-    for (idx, (id, name, desc)) in items.iter().enumerate() {
-        let selected = current_id == Some(id.as_str());
+    for (idx, item) in items.iter().enumerate() {
+        let selected = current_id == Some(item.id.as_str());
         let is_highlighted = active == Some(idx);
-        let subtitle = (!desc.trim().is_empty()).then_some(desc.as_str());
-        let chosen_id = id.clone();
+        let subtitle = (!item.description.trim().is_empty()).then_some(item.description.as_str());
+        let badge = item.is_subagent.then(|| t("agentSelector.badge.subagent"));
+        let chosen_id = item.id.clone();
         let press_scope = scope.clone();
         let hover_scope = scope.clone();
-        list = list.child(model_picker::model_picker_row(
-            format!("agent-option-{id}"),
-            name,
+        list = list.child(model_picker::model_picker_row_with_badge(
+            format!("agent-option-{}", item.id),
+            &item.name,
+            badge,
             subtitle,
             selected,
             is_highlighted,
@@ -443,7 +486,7 @@ pub(super) fn agent_overlay(s: &State, layer: &mut Vec<El>) {
                     .composer
                     .agent_picker
                     .map_or(0, |cur| cur.min(key_choices.len() - 1));
-                commit_agent_choice(s, Some(key_choices[idx].0.clone()), true, tx)
+                commit_agent_choice(s, Some(key_choices[idx].id.clone()), true, tx)
             }
             _ => false,
         }
@@ -472,11 +515,13 @@ pub(crate) fn open_agent_selector(s: &mut State, tx: &mut Tx) {
         s.composer.agent_search = TextEdit::new("");
         return;
     }
-    if let Some(agent) = s.agent.as_mut() {
-        agent.request_agents();
-        let items = selectable_agents(agent);
-        let initial = active_agent_index(agent, &items);
-        agent.picker = false;
+    if let Some(agent) = s.agent.as_ref() {
+        let items = selectable_agents(s, agent);
+        let initial = active_agent_index(s, agent, &items);
+        if let Some(agent) = s.agent.as_mut() {
+            agent.request_agents();
+            agent.picker = false;
+        }
         s.composer.thinking_picker = None;
         s.composer.agent_search = TextEdit::new("");
         s.composer.agent_picker = Some(initial);
