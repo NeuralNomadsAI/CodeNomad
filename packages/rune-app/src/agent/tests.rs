@@ -5,6 +5,37 @@ use crate::{
 use serde_json::json;
 
 #[test]
+fn mission_question_reveals_the_exact_session_form_after_the_queue_loads() {
+    let (jobs, _incoming) = super::bounded(4);
+    let (stop, _) = super::bounded(1);
+    let (_out, results) = super::bounded(1);
+    let mut dock = super::Ui::new(super::Handle::test(jobs, stop, results));
+    let form = |id: &str, owner| Form {
+        id: id.into(),
+        title: "Question".into(),
+        fields: vec![],
+        tool: None,
+        infer_websearch: false,
+        owner,
+    };
+    dock.test_apply_forms(vec![form("older", Default::default())]);
+    dock.dock_collapsed = true;
+    let question = codenomad_client::missions::RequestIdentity {
+        session_id: "worker".into(),
+        id: "exact".into(),
+        form: true,
+    };
+    dock.reveal_mission_question(question);
+    assert_eq!(dock.selected, "older");
+    dock.test_apply_forms(vec![
+        form("older", Default::default()),
+        form("exact", Default::default()),
+    ]);
+    assert_eq!(dock.selected, "exact");
+    assert!(!dock.dock_collapsed);
+}
+
+#[test]
 fn notifications_deliver_a_root_question_once_and_wait_for_an_idle_verification() {
     use crate::shell::notifications::{self, Target};
     let (jobs, incoming) = super::bounded(1);

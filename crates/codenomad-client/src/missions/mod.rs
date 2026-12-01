@@ -14,8 +14,11 @@ mod lifecycle;
 mod model;
 mod one_time;
 mod playbooks;
+mod recovery;
 mod task_marks;
-pub use activity::{Activity, Actor, ActorState, Coverage, NativeChild};
+pub use activity::{
+    Activity, Actor, ActorState, Coverage, MissionQuestion, NativeChild, RequestIdentity,
+};
 pub use attention::Attention;
 pub use briefing::{
     BriefingAdmissionOutcome, BriefingSendOutcome, BriefingSendState, BriefingTarget,
@@ -61,4 +64,5 @@ pub use one_time::{
 pub use playbooks::{
     CoordinatorPrompts, PlaybookDetails, PlaybookEntry, PlaybookPrompts, PlaybookRole, RolePrompts,
 };
+pub use recovery::{RecoveryOutcome, RecoveryTarget};
 pub use task_marks::{TaskMark, TaskMarks};

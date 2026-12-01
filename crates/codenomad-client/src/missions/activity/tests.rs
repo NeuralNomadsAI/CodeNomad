@@ -42,8 +42,46 @@ fn positive_partial_request_is_owned_and_distinct_from_execution() {
     assert_eq!(page.actors[0].title, "Léa 🦀");
     assert_eq!(page.actors[0].state, ActorState::Running);
     assert_eq!(page.actors[0].request, Some(ActorState::Form));
+    let question = &page.questions[0];
+    assert_eq!(question.request.id, "form");
+    assert_eq!(question.request.session_id, "child");
+    assert_eq!(question.actor_session_id, "actor");
     assert!(read(observation(), "context").is_err());
     let mut other = observation();
     other["requests"]["items"][0]["request"]["sessionID"] = json!("unowned");
     assert!(read(other, "observed").is_err());
+}
+
+#[test]
+fn wayfinder_form_binds_each_field_to_its_one_decision() {
+    let mut row = observation();
+    row["context"]["coordinatorSessionId"] = json!("actor");
+    row["requests"]["items"][0]["request"]["sessionID"] = json!("actor");
+    row["requests"]["items"][0]["request"]["fields"] = json!([
+        {"description": "First? [decision choose aba0ebb8] "},
+        {"description": "Next? [decision later 60d862ad]"},
+        {"title": "[decision other 01234567]", "description": "Mixed? [decision choose aba0ebb8]"},
+        {"description": "Another mission? [decision choose 01234567]"},
+        {"description": "Not at end [decision choose aba0ebb8] ?"},
+        {"title": "[decision later 60d862ad]", "description": "Only in header"},
+        {"description": "Only in option", "options": ["[decision later 60d862ad]"]}
+    ]);
+    let page = read(row, "observed").unwrap();
+    assert_eq!(page.questions[0].decision_tasks, ["choose", "later"]);
+}
+
+#[test]
+fn descendant_request_preserves_the_direct_child_on_its_owned_path() {
+    let mut row = observation();
+    row["context"]["coordinatorSessionId"] = json!("actor");
+    row["activity"]["family"]["members"].as_array_mut().unwrap().push(
+        json!({"sessionId":"helper","parentSessionId":"child","actorSessionId":"actor","kind":"ordinary"})
+    );
+    row["requests"]["items"][0]["request"]["sessionID"] = json!("helper");
+    let page = read(row, "observed").unwrap();
+    assert_eq!(
+        page.questions[0].coordinator_child.as_deref(),
+        Some("child")
+    );
+    assert_eq!(page.questions[0].request.session_id, "helper");
 }

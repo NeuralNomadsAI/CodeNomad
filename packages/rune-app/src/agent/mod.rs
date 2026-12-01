@@ -454,6 +454,7 @@ pub struct Ui {
     pub drafts: Drafts,
     pub reasons: std::collections::HashMap<String, TextEdit>,
     pub selected: String,
+    mission_question: Option<codenomad_client::missions::RequestIdentity>,
     pub picker: bool,
     pub search: TextEdit,
     pub busy: bool,
@@ -1151,7 +1152,49 @@ impl Ui {
     }
     pub fn select_request(&mut self, id: String) {
         if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
+            self.mission_question = None;
             self.selected = id;
+        }
+    }
+
+    pub(crate) fn reveal_mission_question(
+        &mut self,
+        question: codenomad_client::missions::RequestIdentity,
+    ) {
+        let form = question.form;
+        self.mission_question = Some(question);
+        self.reconcile_mission_question(form, false);
+        if self.mission_question.is_some() {
+            if form {
+                self.refresh_forms();
+            } else {
+                self.refresh_permissions();
+            }
+        }
+    }
+
+    fn reconcile_mission_question(&mut self, form: bool, authoritative: bool) {
+        let Some(question) = self
+            .mission_question
+            .as_ref()
+            .filter(|question| question.form == form)
+        else {
+            return;
+        };
+        let pending = if form {
+            self.forms.iter().any(|entry| {
+                entry.id == question.id
+                    && matches!(entry.owner, codenomad_client::agent_api::FormOwner::Session)
+            })
+        } else {
+            self.permissions.iter().any(|entry| entry.id == question.id)
+        };
+        if pending {
+            self.dock_collapsed = false;
+            self.selected.clone_from(&question.id);
+        }
+        if pending || authoritative {
+            self.mission_question = None;
         }
     }
     pub fn reply_permission(&mut self, id: String, decision: &str) {
@@ -1321,6 +1364,7 @@ impl Ui {
             skip_initial_catalog_refresh: false,
             panel_mounted: std::cell::Cell::new(false),
             dock_collapsed: false,
+            mission_question: None,
         };
         ui.refresh(refresh_catalog);
         ui
@@ -1683,6 +1727,17 @@ impl Ui {
 
     pub(crate) fn resolve_request(&mut self, form: bool, id: &str) {
         self.attention.resolve_request(form, id);
+        self.refresh_settled_request(form, id);
+    }
+
+    pub(crate) fn refresh_settled_request(&mut self, form: bool, id: &str) {
+        if self
+            .mission_question
+            .as_ref()
+            .is_some_and(|question| question.form == form && question.id == id)
+        {
+            self.mission_question = None;
+        }
         if form {
             self.refresh_forms();
         } else {
@@ -1758,6 +1813,7 @@ impl Ui {
             }
         }
         self.reconcile_selected();
+        self.reconcile_mission_question(false, current_requests && self.permissions_lane.known);
     }
 
     fn apply_forms(&mut self, forms: Option<FormsSnapshot>, settled_id: Option<&str>) {
@@ -1805,6 +1861,7 @@ impl Ui {
             }
         }
         self.reconcile_selected();
+        self.reconcile_mission_question(true, current_requests && self.forms_lane.known);
     }
 
     fn handle_act_form_outcome(&mut self, outcome: crate::agent_api::FormReplyOutcome) {

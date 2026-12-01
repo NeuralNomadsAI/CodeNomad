@@ -345,6 +345,14 @@ fn drain_chat(
                     }
                     s.agent = Some(ui);
                 }
+                if let Some((client, ticket, question)) = s.pending_mission_question.take()
+                    && client == backend.client_id
+                    && ticket == s.notifications.navigation_ticket()
+                    && question.session_id == backend.session
+                    && let Some(agent) = &mut s.agent
+                {
+                    agent.reveal_mission_question(question);
+                }
             }
             Event::AgentHint(catalog) => {
                 if catalog {
@@ -517,10 +525,8 @@ fn drain_chat(
                 if let Some(agent) = &mut s.agent {
                     if local_attention {
                         agent.resolve_request(form, &id);
-                    } else if form {
-                        agent.refresh_forms();
                     } else {
-                        agent.refresh_permissions();
+                        agent.refresh_settled_request(form, &id);
                     }
                 }
             }

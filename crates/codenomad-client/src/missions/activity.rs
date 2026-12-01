@@ -10,6 +10,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+mod questions;
+pub use questions::{MissionQuestion, RequestIdentity};
+
 const ACTORS: u64 = 160;
 const MAX: u64 = (1 << 53) - 1;
 
@@ -40,6 +43,7 @@ pub struct Activity {
     pub window: Window,
     pub coverage: Coverage,
     pub requests: Coverage,
+    pub questions: Vec<MissionQuestion>,
     pub actors: Vec<Actor>,
     /// Present only when absence from the complete actor families is established.
     pub family_sessions: Option<HashSet<String>>,
@@ -174,7 +178,7 @@ struct ObservedRequest {
     request: Request,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, Hash, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum RequestKind {
     Form,
@@ -266,7 +270,7 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         .family
         .members
         .iter()
-        .map(|member| (member.session_id.as_str(), member.actor_session_id.as_str()))
+        .map(|member| (member.session_id.as_str(), member))
         .collect();
     if states.len() != row.activity.actors.len()
         || states.keys().any(|id| !roots.contains(id))
@@ -282,12 +286,24 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
     }
     let mut requests = HashMap::new();
     let mut child_requests = HashMap::new();
-    for item in &row.requests.items {
+    let mut identities = HashSet::new();
+    let mut questions = Vec::new();
+    for item in row
+        .requests
+        .items
+        .iter()
+        .filter(|_| row.requests.state != Coverage::Unknown)
+    {
         let id = item.actor_session_id.as_str();
         let session = item.request.session_id.as_str();
         if !roots.contains(id)
-            || (session != id && members.get(session) != Some(&id))
+            || session == "global"
+            || (session != id
+                && members
+                    .get(session)
+                    .is_none_or(|member| member.actor_session_id != id))
             || !item.valid()
+            || !identities.insert((item.kind, item.request.id.as_str(), session))
         {
             return invalid();
         }
@@ -303,6 +319,26 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         if session != id {
             child_requests.entry(session).or_insert(state);
         }
+        let form = item.kind == RequestKind::Form;
+        questions.push(MissionQuestion {
+            request: RequestIdentity {
+                id: item.request.id.clone(),
+                session_id: session.into(),
+                form,
+            },
+            actor_session_id: id.into(),
+            coordinator_child: (id == ctx.coordinator_session_id && session != id)
+                .then(|| direct_child(&members, id, session))
+                .flatten(),
+            decision_tasks: if form && session == ctx.coordinator_session_id {
+                questions::decision_tasks(
+                    mission,
+                    item.request.fields.as_deref().unwrap_or_default(),
+                )
+            } else {
+                Vec::new()
+            },
+        });
     }
     let actors = ctx
         .actors
@@ -347,10 +383,27 @@ fn decode(page: Verified, mission: &str, offset: u64, order: Option<&str>) -> Re
         window,
         coverage: row.coverage,
         requests: row.requests.state,
+        questions,
         actors,
         family_sessions,
         native_children,
     })
+}
+
+fn direct_child(members: &HashMap<&str, &Member>, actor: &str, session: &str) -> Option<String> {
+    let mut member = *members.get(session)?;
+    // The server bounds the family; the decoder also bounds a malformed cycle.
+    for _ in 0..members.len() {
+        let parent = member.parent_session_id.as_deref()?;
+        if parent == actor {
+            return Some(member.session_id.clone());
+        }
+        member = *members.get(parent)?;
+        if member.actor_session_id != actor {
+            return None;
+        }
+    }
+    None
 }
 
 impl ContextActor {

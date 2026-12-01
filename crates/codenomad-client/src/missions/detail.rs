@@ -732,7 +732,7 @@ impl Task {
         self.extra.get("contractGeneration").and_then(Value::as_u64)
     }
 
-    fn missing_report(&self) -> bool {
+    pub(super) fn missing_report(&self) -> bool {
         let identity = |value: Option<&Value>| {
             value
                 .and_then(Value::as_str)
@@ -752,6 +752,10 @@ impl Task {
             && self.late_reports.is_empty()
             && (self.outstanding_execution
                 || matches!(self.status, TaskStatus::Queued | TaskStatus::Dispatching))
+    }
+
+    pub(super) fn extra(&self, key: &str) -> &Value {
+        self.extra.get(key).unwrap_or(&Value::Null)
     }
 }
 

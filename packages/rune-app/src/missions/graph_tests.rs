@@ -510,6 +510,7 @@ fn observation_actor_states_ranks_permission_over_running_over_queued_over_unkno
         },
         coverage: Coverage::Observed,
         requests: Coverage::Observed,
+        questions: Vec::new(),
         family_sessions: None,
         native_children: Vec::new(),
         actors: vec![
@@ -692,6 +693,7 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
                     h.selected_task.clone(),
                     Some(on_select),
                     Some(("ses-coord".to_owned(), h.actor_states.clone())),
+                    Rc::default(),
                 ))
             })
         },
@@ -773,7 +775,7 @@ fn task_rows_ui_mounts_rail_selects_rows_and_virtualizes_large_plans() {
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
-                    .child(rows.view_tasks::<Rc<TaskRows>>(None, None, None))
+                    .child(rows.view::<Rc<TaskRows>>())
             })
         },
         (420.0, 400.0),

@@ -28,6 +28,10 @@ pub(crate) struct MissionKey {
 }
 
 impl Source {
+    pub(super) fn mission_key(&self) -> &MissionKey {
+        &self.mission
+    }
+
     pub fn new(occurrence: &str, backend: &Backend, header: &MapHeader) -> Option<Self> {
         Some(Self {
             occurrence: occurrence.into(),

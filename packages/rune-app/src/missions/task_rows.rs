@@ -144,7 +144,7 @@ impl TaskRows {
 
     #[cfg(test)]
     pub fn view<S: 'static>(self: &Rc<Self>) -> El {
-        self.view_tasks::<S>(None, None, None)
+        self.view_tasks::<S>(None, None, None, Rc::default())
     }
 
     pub fn view_tasks<S: 'static>(
@@ -152,6 +152,7 @@ impl TaskRows {
         selected_task_id: Option<String>,
         on_select: Option<TaskSelect<S>>,
         actor_states: Option<(String, Rc<HashMap<String, ActorState>>)>,
+        asked_tasks: Rc<HashSet<String>>,
     ) -> El {
         let language = locale();
         let rtl = catalogue::direction(language) == "rtl";
@@ -171,6 +172,7 @@ impl TaskRows {
                         on_select.as_ref(),
                         actor_states.as_ref(),
                         rtl,
+                        asked_tasks.contains(&task.id),
                     )
                 });
                 list = list.child(row_el);
@@ -192,6 +194,7 @@ impl TaskRows {
                         on_select.as_ref(),
                         actor_states.as_ref(),
                         rtl,
+                        asked_tasks.contains(&task.id),
                     )
                 })
             },
@@ -208,21 +211,24 @@ impl TaskRows {
         on_select: Option<&TaskSelect<S>>,
         actor_states: Option<&(String, Rc<HashMap<String, ActorState>>)>,
         rtl: bool,
+        asked: bool,
     ) -> El {
         let title = title(task);
         let coordinator = actor_states.map_or("", |(coordinator, _)| coordinator.as_str());
         let activities = actor_states.map(|(_, map)| map.as_ref());
-        // Rune's missions panel does not yet receive workspace question sets from shell/agent;
-        // pass `asked = false` until mission question routing is wired into `Panel`.
-        let node_state = classify_row_state(task, coordinator, activities, false);
+        let node_state = classify_row_state(task, coordinator, activities, asked);
         let meta = node_state.meta();
         let selected = selected_task_id == Some(task.id.as_str());
         let lang = locale();
         let (omitted_deps, omitted_dependents) = self.rail.omitted_counts(index);
-        let description = match omitted_text(lang, omitted_deps, omitted_dependents) {
+        let mut description = match omitted_text(lang, omitted_deps, omitted_dependents) {
             Some(note) => format!("{} · {note}", meta.label),
             None => meta.label.to_owned(),
         };
+        if asked {
+            description.push_str(" · ");
+            description.push_str(t("missionsPanel.task.answer"));
+        }
         let rail = self.rail.row(index).map(|row_rail| {
             mtheme::task_rail_gutter(format!("mission-task-rail-{}", task.id), row_rail, rtl)
         });
@@ -419,6 +425,7 @@ mod tests {
                             s.selected.as_ref().map(|(id, _)| id.clone()),
                             Some(on_select),
                             None,
+                            Rc::default(),
                         ))
                 })
             },

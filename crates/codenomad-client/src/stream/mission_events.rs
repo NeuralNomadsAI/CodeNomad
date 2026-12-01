@@ -1,4 +1,4 @@
-use crate::{history::valid_id, transport::WorkspaceEvent};
+use crate::{history::valid_id, missions::RequestIdentity, transport::WorkspaceEvent};
 use serde_json::Value;
 
 pub(super) fn decode(
@@ -47,9 +47,20 @@ pub(super) fn decode(
             .flatten()
             .filter(|id| *id != "global" && valid_id(id))
             .map(str::to_owned);
+            let settled_request = session_id.as_ref().and_then(|session_id| {
+                match super::notifications::session_attention(event, session_id)? {
+                    WorkspaceEvent::SessionRequestResolved { form, id } => Some(RequestIdentity {
+                        session_id: session_id.clone(),
+                        id,
+                        form,
+                    }),
+                    _ => None,
+                }
+            });
             Some(WorkspaceEvent::MissionActivityChanged {
                 workspace_id: id.into(),
                 session_id,
+                settled_request,
             })
         }
         _ => None,
@@ -87,6 +98,7 @@ mod tests {
             Some(WorkspaceEvent::MissionActivityChanged {
                 workspace_id: "owned".into(),
                 session_id: session_id.map(str::to_owned),
+                settled_request: None,
             })
         };
         assert_eq!(
@@ -148,6 +160,44 @@ mod tests {
             None,
             "conversation streams already forward AgentHint"
         );
+    }
+
+    #[test]
+    fn mission_settlement_carries_the_exact_request_kind_id_and_owner() {
+        let frame = |kind, data| json!({"type":"instance.event","instanceId":"owned","event":{"type":kind,"data":data}});
+        for (kind, form, data) in [
+            (
+                "form.replied",
+                true,
+                json!({"sessionID":"worker","id":"request"}),
+            ),
+            (
+                "permission.replied",
+                false,
+                json!({"sessionID":"worker","requestID":"request"}),
+            ),
+        ] {
+            let event = frame(kind, data);
+            assert!(matches!(
+                decode("owned", true, &event),
+                Some(WorkspaceEvent::MissionActivityChanged { settled_request: Some(request), .. })
+                    if request.form == form && request.session_id == "worker" && request.id == "request"
+            ));
+        }
+        assert!(matches!(
+            decode(
+                "owned",
+                true,
+                &frame(
+                    "form.cancelled",
+                    json!({"sessionID":"global","id":"request"})
+                )
+            ),
+            Some(WorkspaceEvent::MissionActivityChanged {
+                settled_request: None,
+                ..
+            })
+        ));
     }
 
     #[test]
