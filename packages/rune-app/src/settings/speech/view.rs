@@ -620,11 +620,11 @@ impl Speech {
             }
             match speech_playback_support(mode, format, c) {
                 SpeechPlaybackSupport::ProviderStreamingUnavailable => {
-                    Some(t("settings.speech.compatibility.streamingUnavailable"))
+                    Some(t("settings.speech.compatibility.streamingUnavailable").to_owned())
                 }
-                SpeechPlaybackSupport::BrowserStreamingUnavailable => Some(t(
-                    "settings.speech.compatibility.browserStreamingUnavailable",
-                )),
+                SpeechPlaybackSupport::BrowserStreamingUnavailable => {
+                    Some(streaming_format_warning(cfg!(target_os = "android")))
+                }
                 _ => None,
             }
         });
@@ -1045,6 +1045,21 @@ fn format_download_size(bytes: u64) -> String {
     }
 }
 
+fn streaming_format_warning(android: bool) -> String {
+    if android {
+        catalogue::format(
+            crate::strings::locale(),
+            "voice.command.unavailable",
+            &[
+                ("action", t("settings.speech.playbackMode.streaming")),
+                ("reason", t("voice.command.unsupportedFormat")),
+            ],
+        )
+    } else {
+        t("settings.speech.compatibility.browserStreamingUnavailable").to_owned()
+    }
+}
+
 fn card_header(title: &'static str, status: &'static str) -> El {
     chrome::card_header(title, Some(status))
 }
@@ -1226,5 +1241,21 @@ fn dictation_card_renders_device_engine_and_honest_microphone_status() {
             !tree.contains("Hex unavailable on this device"),
             "dark={dark}"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn streaming_format_warning_identifies_streaming_without_browser_wording_on_android() {
+    for locale in ["en", "fr"] {
+        crate::strings::with_locale(locale, || {
+            let android = streaming_format_warning(true);
+            assert!(android.contains(t("settings.speech.playbackMode.streaming")));
+            assert!(android.contains(t("voice.command.unsupportedFormat")));
+            assert_eq!(
+                streaming_format_warning(false),
+                t("settings.speech.compatibility.browserStreamingUnavailable")
+            );
+        });
     }
 }

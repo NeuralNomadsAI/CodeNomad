@@ -6,6 +6,21 @@ plugins {
 
 val runeKotlin = providers.gradleProperty("runeKotlin").get()
 val appLibraries = providers.gradleProperty("appLibraries").get()
+val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
+val appVersionCode = providers.gradleProperty("appVersionCode")
+    .map { raw ->
+        val parsed = requireNotNull(raw.toIntOrNull()) {
+            "appVersionCode must be an integer in 1..2100000000, got: $raw"
+        }
+        require(parsed in 1..2_100_000_000) {
+            "appVersionCode must be in 1..2100000000, got: $parsed"
+        }
+        parsed
+    }
+    .orElse(1)
+    .get()
+
+require(appVersionName.isNotBlank()) { "appVersionName must not be blank" }
 
 layout.buildDirectory = file(providers.gradleProperty("output").get())
 
@@ -17,8 +32,8 @@ android {
         applicationId = "ai.neuralnomads.codenomad.rune"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     sourceSets.getByName("main") {
