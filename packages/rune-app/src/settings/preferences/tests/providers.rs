@@ -137,6 +137,19 @@ fn providers_refresh_the_captured_location_and_revoke_a_stopped_project() {
             };
             read.reply(200, body).await;
         }
+        wait_until(|| {
+            tick(&mut rt);
+            let prefs = root.settings.shared.borrow();
+            !prefs.transport_lost && !prefs.state.refreshing()
+        })
+        .await;
+        let meta = request(&listener).await;
+        assert!(
+            meta.first.starts_with("GET /api/meta "),
+            "a stopped project must not refresh providers: {}",
+            meta.first
+        );
+        meta.reply(200, json!({"capabilities":[]})).await;
         tick(&mut rt);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
