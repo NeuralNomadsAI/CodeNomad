@@ -66,3 +66,7 @@ pub use playbooks::{
 };
 pub use recovery::{RecoveryOutcome, RecoveryTarget};
 pub use task_marks::{TaskMark, TaskMarks};
+mod watched;
+pub use watched::{
+    MAX_WATCHED_CONVERSATIONS, WATCHED_INPUT_LIMIT, WatchedSourcePage, WatchedSourceScope,
+};

@@ -164,6 +164,9 @@ pub(crate) fn panel_body<S: 'static>(
     }
     let mut body = theme::scroll();
     let mut editor_layers = Vec::new();
+    if let Some(brief) = super::briefs_view::view(ui, scoped.clone()) {
+        body = body.child(brief);
+    }
     if let Some(editor_el) =
         super::one_time_view::view(ui, scoped.clone(), on_reader_open, &mut editor_layers)
     {
@@ -915,6 +918,22 @@ fn build_selection_toolbar<S: 'static>(
                 },
             ));
         }
+        let save_id = selected_id.clone();
+        let save_owner = scoped.clone();
+        items.push(mtheme::overflow_menu_item(
+            "mission-menu-save-brief",
+            &mtheme::BOOK_OPEN,
+            t("missions.create.brief.saveAs"),
+            None,
+            form_open || ui.briefs.mode.is_some() || ui.recorded_brief(&save_id).is_none(),
+            move |state, tx| {
+                if let Some(panel) = save_owner.get(state).0 {
+                    panel.save_selected_brief(&save_id);
+                    super::briefs_view::focus_name(tx);
+                    tx.instant();
+                }
+            },
+        ));
         let dismiss_owner = scoped;
         mtheme::overflow_menu(
             "mission-toolbar-more",

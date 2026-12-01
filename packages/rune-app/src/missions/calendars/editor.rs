@@ -311,6 +311,7 @@ fn normalize_branch_ref(value: &str) -> String {
 }
 
 pub(crate) struct CalendarEditor {
+    pub(in crate::missions) brief_library: crate::missions::briefs::DraftLibrary,
     pub(crate) calendar_id: String,
     pub(crate) title: TextEdit,
     pub(crate) objective: TextEdit,
@@ -441,6 +442,7 @@ impl CalendarEditor {
             }
         };
         Self {
+            brief_library: Default::default(),
             calendar_id: view.id.clone(),
             title: TextEdit::new(view.mission.title.as_deref().unwrap_or(&view.title)),
             objective: TextEdit::new(view.mission.objective.as_deref().unwrap_or("")),

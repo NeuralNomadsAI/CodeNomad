@@ -556,6 +556,7 @@ pub(super) fn poll_missions(
         ui.mission_lifecycle.confirmation = None;
         changed = true;
     }
+    let brief_host = crate::settings::bound_backend(s);
     for (index, entry) in ui.entries.iter_mut().enumerate() {
         if index != ui.active {
             if let Some(panel) = &mut entry.missions {
@@ -609,6 +610,7 @@ pub(super) fn poll_missions(
             changed = true;
         }
         if let Some(panel) = &mut entry.missions {
+            panel.bind_brief_host(brief_host.as_ref());
             use codenomad_client::missions::ActorState;
             let mut session_states: std::collections::HashMap<_, _> = entry
                 .idle_markers

@@ -1,22 +1,24 @@
 //! One-time Mission create, edit (`mission.configure`), delete (`mission.delete`),
 //! and cleanup-retry controller owned by `missions::Panel`.
-use super::detail::CancelToken;
+mod followed;
+use super::{briefs::DraftLibrary, detail::CancelToken};
 use crate::platform::{self, reads::Reads};
 use codenomad_client::{
     Receiver, Sender, Wake,
     backend::Backend,
     bounded,
     missions::{
-        Cleanup, ContentOutcome, ContentRefusal, ContentSelector, CreateMissionOutcome,
-        CreateMissionRequest, CreatedMission, CreationReceipt, DeleteMissionOutcome,
-        DeleteMissionRequest, ExecutionProfile, LifecycleAction, LifecycleRequest,
-        MISSION_NOTES_MAX, MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX, MissionPreferencesSnapshot,
-        ModelRef, Profiles, TaskMode, Template, UpdateMissionOutcome, UpdateMissionRequest,
-        request_id,
+        BodyDescriptor, Cleanup, ContentOutcome, ContentRefusal, ContentSelector,
+        CreateMissionOutcome, CreateMissionRequest, CreatedMission, CreationReceipt,
+        DeleteMissionOutcome, DeleteMissionRequest, ExecutionProfile, LifecycleAction,
+        LifecycleRequest, MISSION_NOTES_MAX, MISSION_OBJECTIVE_MAX, MISSION_TITLE_MAX,
+        MissionPreferencesSnapshot, ModelRef, Profiles, TaskMode, Template, UpdateMissionOutcome,
+        UpdateMissionRequest, content_digest, request_id,
     },
     settings::missions::{
-        MissionCatalog, MissionExecution, MissionModelRef, MissionProfiles, MissionTaskMode,
-        MissionTemplate, change_mission_profile, mission_defaults_for, read_mission_catalog,
+        MissionBrief, MissionCatalog, MissionExecution, MissionModelRef, MissionProfiles,
+        MissionTaskMode, MissionTemplate, UserMissionModel, change_mission_profile,
+        mission_defaults_for, read_mission_catalog,
     },
 };
 use rune::edit::TextEdit;
@@ -34,11 +36,13 @@ pub(super) struct CreateDraft {
     pub(super) profiles_open: bool,
     pub(super) start_on_creation: bool,
     pub(super) coordinator_goal: bool,
+    pub(super) followed: followed::Followed,
     pub(super) request_id: String,
     pub(super) last_payload: Option<String>,
     pub(super) uncertain_request: Option<String>,
     pub(super) validation_error: Option<&'static str>,
     pub(super) calendar: Option<Box<super::calendars::NewCalendar>>,
+    pub(super) brief_library: DraftLibrary,
 }
 
 impl CreateDraft {
@@ -61,11 +65,13 @@ impl CreateDraft {
             profiles_open: false,
             start_on_creation: false,
             coordinator_goal: false,
+            followed: Default::default(),
             request_id: request_id().unwrap_or_else(|_| "req-create".into()),
             last_payload: None,
             uncertain_request: None,
             validation_error: None,
             calendar: None,
+            brief_library: Default::default(),
         }
     }
 
@@ -93,6 +99,58 @@ impl CreateDraft {
         }
         if next == Template::Compare {
             self.profiles_open = true;
+        }
+    }
+
+    pub(super) fn apply_brief(
+        &mut self,
+        model: UserMissionModel,
+        prefs: &MissionPreferencesSnapshot,
+    ) {
+        self.title = TextEdit::new(&model.configuration_title());
+        self.objective = TextEdit::new(&model.brief.objective);
+        self.notes = TextEdit::new(&model.brief.notes);
+        self.template = model.brief.template;
+        self.profiles_custom = model.brief.profiles.is_some();
+        self.profiles = model
+            .brief
+            .profiles
+            .as_ref()
+            .map(from_wire_profiles)
+            .or_else(|| {
+                prefs
+                    .defaults_valid
+                    .then(|| {
+                        mission_defaults_for(
+                            &prefs.defaults,
+                            to_settings_template(self.template),
+                            true,
+                        )
+                    })
+                    .flatten()
+            });
+        self.task_mode_custom = model.brief.task_mode.is_some();
+        self.task_mode = model
+            .brief
+            .task_mode
+            .unwrap_or_else(|| default_task_mode(prefs, self.template));
+        self.profiles_open |= self.template == Template::Compare;
+        self.validation_error = None;
+        self.brief_library.use_model(model);
+    }
+
+    pub(super) fn brief(&self) -> MissionBrief {
+        MissionBrief {
+            objective: self.objective.text.clone(),
+            notes: self.notes.text.clone(),
+            template: self.template,
+            profiles: self.profiles_custom.then(|| {
+                self.profiles
+                    .as_ref()
+                    .and_then(|profiles| to_wire_profiles(self.template, profiles))
+                    .unwrap_or_default()
+            }),
+            task_mode: self.task_mode_custom.then_some(self.task_mode),
         }
     }
 
@@ -175,7 +233,31 @@ impl CreateDraft {
             self.profiles_open = true;
             return Err(err);
         }
-        let profiles = self.wire_profiles();
+        if self.followed.exceeds_budget(&objective) {
+            return Err("missions.recurrence.sourceInputTooLong");
+        }
+        let watched_conversation_ids: Vec<_> = self
+            .followed
+            .selected
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        let directory = if watched_conversation_ids.is_empty() {
+            None
+        } else {
+            Some(
+                self.followed
+                    .page
+                    .as_ref()
+                    .ok_or("missions.recurrence.sourceLocationUnavailable")?
+                    .scope
+                    .directory()
+                    .to_owned(),
+            )
+        };
+        let profiles = self
+            .wire_profiles()
+            .or_else(|| self.profiles_custom.then(Profiles::default));
         let payload_key = serde_json::json!({
             "objective": &objective,
             "title": &title,
@@ -184,6 +266,8 @@ impl CreateDraft {
             "profiles": &profiles,
             "taskMode": self.task_mode,
             "coordinatorGoal": self.coordinator_goal,
+            "watchedConversationIDs": &watched_conversation_ids,
+            "directory": &directory,
         })
         .to_string();
         if self.last_payload.as_deref() != Some(payload_key.as_str()) {
@@ -203,6 +287,8 @@ impl CreateDraft {
             profiles,
             task_mode: Some(self.task_mode),
             coordinator_goal: self.coordinator_goal.then_some(true),
+            watched_conversation_ids,
+            directory,
         };
         req.validate()
             .map_err(|_| "missions.control.mutation.error")?;
@@ -231,9 +317,21 @@ pub(super) struct EditDraft {
     pub(super) request_id: String,
     pub(super) last_payload: Option<String>,
     pub(super) validation_error: Option<&'static str>,
+    pub(super) profiles: Option<Profiles>,
+    pub(super) brief_library: DraftLibrary,
 }
 
 impl EditDraft {
+    pub(super) fn brief(&self) -> MissionBrief {
+        MissionBrief {
+            objective: self.objective.text.clone(),
+            notes: self.notes.text.clone(),
+            template: self.template,
+            profiles: self.profiles.clone(),
+            task_mode: Some(self.task_mode),
+        }
+    }
+
     pub(super) fn is_composing(&self) -> bool {
         self.objective.is_composing() || self.notes.is_composing()
     }
@@ -299,7 +397,7 @@ pub(super) enum PollEffect {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReadFieldError {
+pub(super) enum ReadFieldError {
     Failed,
     Changed,
     AuthExpired,
@@ -413,11 +511,11 @@ impl OneTimeController {
     }
 
     pub(super) fn cancel_reads(&mut self) {
-        if let Some(calendar) = self
-            .create_draft_mut()
-            .and_then(|draft| draft.calendar.as_mut())
-        {
-            calendar.coordinator.cancel();
+        if let Some(Mode::Create(draft)) = &mut self.mode {
+            if let Some(calendar) = draft.calendar.as_mut() {
+                calendar.coordinator.cancel();
+            }
+            draft.followed.cancel();
         }
         if let Some(cancel) = self.read_cancel.take() {
             cancel.cancel();
@@ -454,6 +552,11 @@ impl OneTimeController {
         }
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
+                if draft.uncertain_request.is_none()
+                    && let Some(more) = draft.followed.resume_needed()
+                {
+                    draft.followed.load(backend, project_hint, wake, more);
+                }
                 if draft.profiles_open
                     && self.catalog.is_none()
                     && !self.catalog_loading
@@ -509,6 +612,15 @@ impl OneTimeController {
         self.catalog_failed = false;
         self.prefs_loaded = false;
         self.prefs_loading = false;
+    }
+
+    pub(super) fn reset_followed_scope(&mut self) {
+        if !self.busy
+            && let Some(Mode::Create(draft)) = &mut self.mode
+            && draft.uncertain_request.is_none()
+        {
+            draft.followed = Default::default();
+        }
     }
 
     pub(super) fn close(&mut self) {
@@ -622,6 +734,8 @@ impl OneTimeController {
             request_id: request_id().unwrap_or_else(|_| "req-edit".into()),
             last_payload: None,
             validation_error: None,
+            profiles: None,
+            brief_library: Default::default(),
         };
         self.mode = Some(Mode::Edit(Box::new(draft)));
         if loading_bodies {
@@ -853,7 +967,7 @@ impl OneTimeController {
         self.status_note = None;
         match &mut self.mode {
             Some(Mode::Create(draft)) => {
-                if draft.uncertain_request.is_some() {
+                if draft.uncertain_request.is_some() || draft.followed.loading() {
                     return;
                 }
                 draft.validation_error = None;
@@ -1031,10 +1145,13 @@ impl OneTimeController {
     }
 
     pub(super) fn poll(&mut self, backend: &Backend) -> (bool, PollEffect) {
-        let mut changed = self
-            .create_draft_mut()
-            .and_then(|draft| draft.calendar.as_mut())
-            .is_some_and(|calendar| calendar.coordinator.poll());
+        let mut changed = false;
+        if let Some(Mode::Create(draft)) = &mut self.mode {
+            if let Some(calendar) = draft.calendar.as_mut() {
+                changed |= calendar.coordinator.poll();
+            }
+            changed |= draft.followed.poll();
+        }
         let mut effect = PollEffect::None;
         while let Ok(ev) = self.incoming.try_recv() {
             match ev {
@@ -1291,10 +1408,50 @@ async fn read_whole_field(
     field: &str,
     allow_not_found: bool,
 ) -> Result<String, ReadFieldError> {
+    read_field(backend, project, mission, field, allow_not_found, None).await
+}
+
+pub(super) async fn read_brief_field(
+    backend: &Backend,
+    project: &str,
+    mission: &str,
+    field: &str,
+    descriptor: &BodyDescriptor,
+) -> Result<String, ReadFieldError> {
+    if descriptor.characters > MISSION_OBJECTIVE_MAX as u64 {
+        return Err(ReadFieldError::Failed);
+    }
+    let text = if descriptor.characters == 0 {
+        String::new()
+    } else {
+        read_field(
+            backend,
+            project,
+            mission,
+            field,
+            false,
+            Some(&descriptor.digest),
+        )
+        .await?
+    };
+    (text.encode_utf16().count() as u64 == descriptor.characters
+        && content_digest(&text) == descriptor.digest)
+        .then_some(text)
+        .ok_or(ReadFieldError::Changed)
+}
+
+async fn read_field(
+    backend: &Backend,
+    project: &str,
+    mission: &str,
+    field: &str,
+    allow_not_found: bool,
+    digest: Option<&str>,
+) -> Result<String, ReadFieldError> {
     const MAX_SLICES: usize = 64;
     let selector = ContentSelector::mission(field);
     let mut offset = 0u64;
-    let mut expected_digest: Option<String> = None;
+    let mut expected_digest = digest.map(str::to_owned);
     let mut out = String::new();
     for _ in 0..MAX_SLICES {
         match backend
@@ -1377,7 +1534,10 @@ pub(super) fn to_settings_task_mode(mode: TaskMode) -> MissionTaskMode {
     }
 }
 
-fn default_task_mode(prefs: &MissionPreferencesSnapshot, template: Template) -> TaskMode {
+pub(super) fn default_task_mode(
+    prefs: &MissionPreferencesSnapshot,
+    template: Template,
+) -> TaskMode {
     let target = to_settings_template(template);
     let specific = prefs
         .defaults
@@ -1398,29 +1558,44 @@ fn default_task_mode(prefs: &MissionPreferencesSnapshot, template: Template) -> 
     }
 }
 
-fn to_wire_exec(exec: &MissionExecution) -> Option<ExecutionProfile> {
-    if exec.is_empty() {
-        return None;
-    }
-    Some(ExecutionProfile {
+fn to_wire_exec(exec: &MissionExecution) -> ExecutionProfile {
+    ExecutionProfile {
         agent: exec.agent.clone(),
         model: exec.model.as_ref().map(|m| ModelRef {
             provider_id: m.provider_id.clone(),
             id: m.id.clone(),
             variant: m.variant.clone(),
         }),
-    })
+    }
 }
 
-fn to_wire_profiles(template: Template, profiles: &MissionProfiles) -> Option<Profiles> {
-    let coordinator = profiles.coordinator.as_ref().and_then(to_wire_exec);
+fn from_wire_profiles(profiles: &Profiles) -> MissionProfiles {
+    let convert = |execution: &ExecutionProfile| MissionExecution {
+        agent: execution.agent.clone(),
+        model: execution.model.as_ref().map(|model| MissionModelRef {
+            provider_id: model.provider_id.clone(),
+            id: model.id.clone(),
+            variant: model.variant.clone(),
+        }),
+    };
+    MissionProfiles {
+        coordinator: profiles.coordinator.as_ref().map(convert),
+        roles: profiles
+            .roles
+            .iter()
+            .flatten()
+            .map(|(role, execution)| (role.clone(), convert(execution)))
+            .collect(),
+    }
+}
+
+pub(super) fn to_wire_profiles(template: Template, profiles: &MissionProfiles) -> Option<Profiles> {
+    let coordinator = profiles.coordinator.as_ref().map(to_wire_exec);
     let allowed = template.allowed_roles();
     let mut roles = BTreeMap::new();
     for (role, exec) in &profiles.roles {
-        if allowed.contains(&role.as_str())
-            && let Some(wire) = to_wire_exec(exec)
-        {
-            roles.insert(role.clone(), wire);
+        if allowed.contains(&role.as_str()) {
+            roles.insert(role.clone(), to_wire_exec(exec));
         }
     }
     if coordinator.is_none() && roles.is_empty() {

@@ -12,7 +12,7 @@ mod info;
 #[allow(dead_code)]
 pub(crate) mod integrations;
 mod memory;
-mod missions;
+pub(crate) mod missions;
 pub(crate) mod notification_routing;
 mod notification_settings;
 mod opencode;

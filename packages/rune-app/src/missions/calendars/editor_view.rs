@@ -1,7 +1,7 @@
 //! Inline post-#1791 `launch.when` and calendar configuration editor view.
 use super::editor::{CalendarEditor, CriterionDraft, CriterionKind, ScheduleDraft};
 use crate::{
-    missions::view::Scoped,
+    missions::{briefs::Editor as BriefEditor, briefs_view, view::Scoped},
     strings::{locale, t},
 };
 use codenomad_client::missions::{
@@ -26,9 +26,11 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
     let objective_owner = owner.clone();
     let notes_owner = owner.clone();
     let goal_owner = owner.clone();
+    let brief_target = BriefEditor::Calendar(editor.calendar_id.clone());
 
     let title_field = layout::hinted_field(&editor.title, t("missions.create.title"))
         .label(t("missions.create.title"))
+        .disabled(busy)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = title_owner.get(state);
             panel
@@ -40,6 +42,7 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
 
     let objective_field = layout::textarea(&editor.objective)
         .label(t("missions.create.objective"))
+        .disabled(busy)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = objective_owner.get(state);
             panel
@@ -51,6 +54,7 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
 
     let notes_field = layout::hinted_field(&editor.notes, t("missions.control.notes"))
         .label(t("missions.control.notes"))
+        .disabled(busy)
         .on_edit(move |state: &mut S| {
             let (panel, fallback) = notes_owner.get(state);
             panel
@@ -82,6 +86,11 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
         .key("mission-calendar-editor")
         .role("region")
         .label(t("missions.control.edit"))
+        .child(briefs_view::choose_button(
+            brief_target.clone(),
+            busy,
+            owner.clone(),
+        ))
         .child(title_field)
         .child(objective_field)
         .child(notes_field)
@@ -97,9 +106,15 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
     }
 
     let save_owner = owner.clone();
+    let save_brief = briefs_view::save_button(
+        brief_target,
+        busy || editor.objective.text.trim().is_empty(),
+        owner.clone(),
+    );
     let cancel_owner = owner;
     form.child(
         layout::action_row()
+            .child(save_brief)
             .child(
                 theme::button(
                     t("missions.control.save"),
@@ -122,6 +137,7 @@ pub(super) fn editor_view<S: 'static>(editor: &CalendarEditor, busy: bool, owner
                     move |state, tx| {
                         if let Some(panel) = cancel_owner.get(state).0 {
                             panel.calendars.close_editor();
+                            panel.briefs.close();
                             tx.instant();
                         }
                     },

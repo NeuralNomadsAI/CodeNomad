@@ -42,12 +42,27 @@ pub struct CreateMissionRequest {
     pub task_mode: Option<TaskMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinator_goal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+    #[serde(
+        rename = "watchedConversationIDs",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub watched_conversation_ids: Vec<String>,
 }
 
 impl CreateMissionRequest {
     pub fn validate(&self) -> Result<()> {
         if !request_id_valid(&self.request_id) {
             return Err("invalid Mission creation request ID".into());
+        }
+        if !super::watched::valid_watched_ids(&self.watched_conversation_ids) {
+            return Err("invalid watchedConversationIDs".into());
+        }
+        if self.directory.as_deref().is_some_and(|directory| {
+            directory.encode_utf16().count() > 4096 || !crate::absolute_server_path(directory)
+        }) {
+            return Err("invalid Mission creation directory".into());
         }
         let objective = self.objective.trim();
         let obj_len = objective.chars().count();
@@ -214,6 +229,12 @@ pub struct MissionPreferencesSnapshot {
     pub defaults_valid: bool,
 }
 
+impl MissionPreferencesSnapshot {
+    pub fn from_ui_config(body: &Value) -> Self {
+        parse_preferences_snapshot(body)
+    }
+}
+
 fn parse_created_mission(body: &Value) -> Option<CreatedMission> {
     let mission = body.get("mission")?;
     let id = mission.get("id")?.as_str()?.to_owned();
@@ -305,6 +326,7 @@ pub(crate) fn settle_create(status: StatusCode, body: &Value) -> CreateMissionOu
             | "creation-worktree-deleting"
             | "compare-models-required"
             | "compare-models-identical"
+            | "invalid-input"
             | "request-conflict"
             | "revision-conflict"
             | "forbidden",
@@ -538,13 +560,26 @@ impl Backend {
     }
 
     pub async fn read_mission_preferences_snapshot(&self) -> Result<MissionPreferencesSnapshot> {
+        Ok(parse_preferences_snapshot(
+            &self.read_mission_ui_config().await?,
+        ))
+    }
+
+    pub async fn read_mission_ui_config(&self) -> Result<Value> {
         let url = format!("{}api/storage/config/ui", self.base);
         let response = self.client.get(url).timeout(READ_TIMEOUT).send().await?;
         if !response.status().is_success() {
             return Err(format!("UI config HTTP {}", response.status()).into());
         }
         let body = read_json_limited(response, MAX_RESPONSE_BYTES).await?;
-        Ok(parse_preferences_snapshot(&body))
+        if !body.is_object()
+            || body
+                .get("settings")
+                .is_some_and(|settings| !settings.is_object())
+        {
+            return Err("invalid Mission UI configuration".into());
+        }
+        Ok(body)
     }
 }
 
@@ -577,8 +612,17 @@ mod tests {
             profiles: None,
             task_mode: Some(TaskMode::Native),
             coordinator_goal: Some(true),
+            directory: None,
+            watched_conversation_ids: vec!["ses_a".into(), "ses_b".into()],
         };
         req.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&req).unwrap()["watchedConversationIDs"],
+            json!(["ses_a", "ses_b"])
+        );
+        req.watched_conversation_ids.push("ses_a".into());
+        assert!(req.validate().is_err());
+        req.watched_conversation_ids.clear();
 
         req.objective = "   ".into();
         assert!(req.validate().is_err());
