@@ -107,10 +107,11 @@ export const PluginActivationControls: Component<PluginActivationControlsProps> 
       const { control, sources } = integrationDisplayPlugin(snapshot(), entry)
       if (control) byControl.set(control.id, entry)
       for (const source of sources) {
-        byTarget.set(source.target, entry)
         if (control && !control.runtime && controlsById().has(control.id)
           && !source.pluginId && !source.managedBy && !runtimesByTarget().has(source.target)) {
           sourceOwners.set(source, control.id)
+        } else {
+          byTarget.set(source.target, entry)
         }
       }
     }

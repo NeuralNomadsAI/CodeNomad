@@ -700,8 +700,17 @@ test("a disabled catalogue integration keeps the package removal on its single s
 
     await waitLine(page, "inactive", "Not loaded")
     assert.equal(await page.locator('.plugin-control-name').getByText("OpenCode for Blender", { exact: true }).count(), 1)
+    const remaining = page.locator("[data-source-target]").filter({ hasText: source.target })
+    assert.equal(await remaining.count(), 0)
     const toggle = row(page).getByRole("checkbox", { name: /Global/ })
     assert.equal(await toggle.isChecked(), false)
+
+    snapshot.configured.sources.push({ ...source, scope: "other", path: "/ancestor/opencode.jsonc", entryIndex: 0 })
+    await fx(page, "plugins", snapshot)
+    await remaining.getByText(source.target, { exact: true }).waitFor()
+    assert.equal(await remaining.getAttribute("data-integration"), null)
+    assert.equal(await page.locator(".plugin-control-name").getByText("OpenCode for Blender", { exact: true }).count(), 1)
+
     await openMenu(page)
     await page.getByRole("menuitem", { name: "Remove from Global", exact: true }).click()
     const consent = confirmation(page, /Remove from Global.*OpenCode for Blender/)
