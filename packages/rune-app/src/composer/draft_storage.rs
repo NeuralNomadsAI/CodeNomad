@@ -362,7 +362,12 @@ impl SavedParts {
             {
                 let keep = MAX_PARTS.saturating_sub(devices.parts.len());
                 saved.complete = devices.complete && saved.parts.len() <= keep;
-                saved.parts = saved.parts.into_iter().take(keep).chain(devices.parts).collect();
+                saved.parts = saved
+                    .parts
+                    .into_iter()
+                    .take(keep)
+                    .chain(devices.parts)
+                    .collect();
             } else {
                 saved.complete = true;
             }
