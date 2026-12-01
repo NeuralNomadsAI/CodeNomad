@@ -226,6 +226,19 @@ export class CliProcessManager extends EventEmitter {
     clearTimeout(this.processTreeRefresh)
     this.updateStatus({ state: "starting", port: undefined, pid: undefined, url: undefined, error: undefined })
 
+    try {
+      return await this.launchBackend(options)
+    } catch (error) {
+      if (!this.child && this.status.state === "starting" && !this.lifecycle.stopped) {
+        const failure = error instanceof Error ? error : new Error(String(error))
+        this.updateStatus({ state: "error", error: failure.message })
+        this.emit("error", failure)
+      }
+      throw error
+    }
+  }
+
+  private async launchBackend(options: StartOptions): Promise<CliStatus> {
     const listeningMode = this.resolveListeningMode()
     const host = resolveHostForMode(listeningMode)
     const args = this.buildCliArgs(options, host)
