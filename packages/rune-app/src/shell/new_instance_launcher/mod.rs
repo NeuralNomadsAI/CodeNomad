@@ -5,7 +5,7 @@ mod view;
 use crate::{
     State,
     shell::{Panels, directory_browser, shortcuts, temporary},
-    workspace::{self, Tab},
+    workspace,
 };
 use rune::{Key, KeyEvent, Mods, Tx, edit::TextEdit};
 use std::{collections::HashSet, rc::Rc};
@@ -180,38 +180,16 @@ pub(crate) fn close(s: &mut State, tx: &mut Tx) {
     tx.instant();
 }
 
-pub(crate) fn handle_strip_secondary_press(s: &mut State, x: f32, y: f32, tx: &mut Tx) {
-    if is_open(s) || blocked_for_open(s) || s.workspace.is_none() {
-        return;
-    }
-    if tx.focused() == Some(NEW_TAB_KEY) && tx.by_keys() {
-        open_with_return_focus(s, Some(NEW_TAB_KEY.to_owned()), tx);
-        return;
-    }
-    let scope = s.input_scope.clone();
-    tx.element_at(x, y, move |s: &mut State, picked, tx| {
-        if !s.current_scope(&scope) {
-            return;
-        }
-        let hit_new = picked
-            .as_ref()
-            .is_some_and(|el| el.key() == Some(NEW_TAB_KEY) || el.path().contains(NEW_TAB_KEY));
-        if hit_new {
-            open_with_return_focus(s, Some(NEW_TAB_KEY.to_owned()), tx);
-        }
-    });
+pub(crate) fn open_from_strip(s: &mut State, tx: &mut Tx) {
+    open_with_return_focus(s, Some(NEW_TAB_KEY.to_owned()), tx);
 }
 
 pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
     if let Some(ui) = &s.workspace {
-        let snapshot = ui.snapshot();
-        for (index, tab) in snapshot.tabs.iter().enumerate() {
-            if let Tab::Workspace(w) = tab
-                && !w.temporary
-                && !w.folder.trim().is_empty()
-            {
+        for (index, w) in ui.open_recent_workspaces() {
+            if !w.folder.trim().is_empty() {
                 let key = directory_browser::normalize_folder_key(&w.folder);
                 if seen.insert(key) {
                     let label = w
@@ -243,6 +221,9 @@ pub(super) fn all_entries(s: &State) -> Vec<RecentEntry> {
             continue;
         }
         let key = directory_browser::normalize_folder_key(&folder);
+        if crate::workspace::temporary_recent_folder(s, &folder) {
+            continue;
+        }
         if seen.insert(key) {
             let custom_name = launcher.and_then(|l| {
                 l.custom_names
@@ -379,17 +360,16 @@ pub(crate) fn handle_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if !blocked_for_open(s)
             && s.workspace.is_some()
             && tx.focused() == Some(NEW_TAB_KEY)
-            && ((event.key == Key::Down && event.mods == Mods::default())
-                || (event.key == Key::ContextMenu && event.mods == Mods::default())
-                || (event.key == Key::Function(10)
-                    && event.mods.shift
-                    && !event.mods.ctrl
-                    && !event.mods.cmd
-                    && !event.mods.alt
-                    && !event.mods.logo))
+            && event.key == Key::Down
+            && (event.mods == Mods::default()
+                || event.mods
+                    == (Mods {
+                        alt: true,
+                        ..Mods::default()
+                    }))
         {
             if !tx.key_repeat() {
-                open_with_return_focus(s, Some(NEW_TAB_KEY.to_owned()), tx);
+                open_from_strip(s, tx);
             }
             return true;
         }

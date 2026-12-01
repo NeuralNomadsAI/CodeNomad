@@ -11,6 +11,8 @@ export const runeMessages = {
   "rune.prompt": "Mesaj",
   "rune.server": "Sunucu",
   "rune.refresh": "Yenile",
+  "rune.forceRefresh": "Yenilemeye zorla",
+  "rune.quitBlocked": "Diğer CodeNomad pencerelerindeki tercihleri kapatıp tekrar deneyin.",
   "rune.search": "Yüklenen oturumları filtrele",
   "rune.empty_sessions": "Oturum oluştur",
   "rune.more": "Diğer oturumlar",

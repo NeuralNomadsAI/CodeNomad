@@ -13,7 +13,6 @@ pub(crate) struct RecentEntry {
     pub open_tab_key: Option<String>,
     pub open_elsewhere: bool,
     pub project_id: Option<String>,
-    pub temporary: bool,
     pub last_accessed: Option<u64>,
 }
 
@@ -221,18 +220,6 @@ pub(crate) fn now_epoch_ms() -> u64 {
     }
 }
 
-pub(crate) fn temporary_display_name(last_accessed: Option<u64>) -> String {
-    let lang = strings::locale();
-    let stamp = last_accessed
-        .and_then(|ts| crate::shell::status_usage::date::short_local(ts as f64, lang))
-        .unwrap_or_default();
-    if stamp.is_empty() {
-        strings::t("newTab.temporary").to_owned()
-    } else {
-        catalogue::format(lang, "temporaryInstance.name", &[("time", &stamp)])
-    }
-}
-
 pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     let Some(l) = s.screen.launcher() else {
         return Vec::new();
@@ -245,12 +232,7 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     let workspace_recents = crate::workspace::workspace_recent_folders(s);
 
     let mut entries: Vec<RecentEntry> = Vec::new();
-    let resolve_name = |path: &str,
-                        ws_name: Option<&str>,
-                        saved_name: Option<&str>,
-                        temporary: bool,
-                        last_accessed: Option<u64>|
-     -> String {
+    let resolve_name = |path: &str, ws_name: Option<&str>, saved_name: Option<&str>| {
         let local = l
             .custom_names
             .iter()
@@ -264,16 +246,12 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
         if let Some(name) = explicit {
             return name.to_owned();
         }
-        if temporary {
-            return temporary_display_name(last_accessed);
-        }
         project_display_name(path, None)
     };
 
     let mut upsert = |path: &str,
                       ws_name: Option<&str>,
                       saved_name: Option<&str>,
-                      temporary: bool,
                       open_tab_key: Option<String>,
                       project_id: Option<String>,
                       last_accessed: Option<u64>| {
@@ -301,32 +279,20 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             if existing.last_accessed.is_none() {
                 existing.last_accessed = last_accessed;
             }
-            existing.temporary |= temporary;
             existing.open_elsewhere = existing.open_tab_key.is_none() && has_live_project;
             if ws_name.is_some() || saved_name.is_some() {
-                existing.display_name = resolve_name(
-                    &existing.path,
-                    ws_name,
-                    saved_name,
-                    existing.temporary,
-                    existing.last_accessed,
-                );
-            } else if existing.temporary
-                && existing.display_name == split_folder_path(&existing.path).0
-            {
-                existing.display_name = temporary_display_name(existing.last_accessed);
+                existing.display_name = resolve_name(&existing.path, ws_name, saved_name);
             }
             return;
         }
         let open_elsewhere = open_tab_key.is_none() && has_live_project;
         entries.push(RecentEntry {
             path: path.to_owned(),
-            display_name: resolve_name(path, ws_name, saved_name, temporary, last_accessed),
+            display_name: resolve_name(path, ws_name, saved_name),
             display_path: display_path(path),
             open_tab_key,
             open_elsewhere,
             project_id,
-            temporary,
             last_accessed,
         });
     };
@@ -338,13 +304,14 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             .iter()
             .find(|(f, _, _, _)| same_server_path(f, path));
         let ws_name = ws_match.and_then(|(_, name, _, _)| name.as_deref());
-        let ws_temporary = ws_match.is_some_and(|(_, _, temporary, _)| *temporary);
         let project = l.projects.iter().find(|p| same_server_path(&p.path, path));
+        if crate::workspace::temporary_recent_folder(s, path) {
+            continue;
+        }
         upsert(
             path,
             ws_name,
             saved_name.as_deref(),
-            ws_temporary || project.is_some_and(|p| p.temporary),
             open_tab,
             project.map(|p| p.id.clone()),
             *last_accessed,
@@ -352,10 +319,9 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     }
 
     // 2. Open and recently closed workspace tabs in this window.
-    //    Unregistered server instances opened elsewhere are NOT added here (A14/A16);
-    //    they only mark matching saved recents with `open_elsewhere`.
+    //    Server instances opened elsewhere only mark matching saved recents.
     for (folder, name, temporary, open_tab_key) in &workspace_recents {
-        if *temporary && open_tab_key.is_none() {
+        if *temporary || crate::workspace::temporary_recent_folder(s, folder) {
             continue;
         }
         let project_id = l
@@ -367,7 +333,6 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
             folder,
             name.as_deref(),
             None,
-            *temporary,
             open_tab_key.clone(),
             project_id,
             None,

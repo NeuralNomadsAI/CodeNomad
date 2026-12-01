@@ -436,6 +436,43 @@ fn launcher_button_and_shortcut_create_temporary_tabs_with_dedup_and_marker() {
 }
 
 #[test]
+fn keeping_an_inactive_temporary_tab_targets_its_own_workspace() {
+    let server = MockServer::start(vec![MockReply {
+        status: "204 No Content",
+        body: String::new(),
+    }]);
+    let mut rt = connected_runtime(server.backend.clone());
+    open_fixture_tab(
+        &mut rt,
+        "ws-temp-background",
+        "/tmp/background",
+        true,
+        vec![],
+    );
+    let temporary_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    rt.update(workspace::new_tab);
+    let active_key = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+    let (x, y) = rt
+        .find(&format!("t-{temporary_key}"))
+        .expect("temporary tab");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(&mut rt);
+    assert!(rt.popup_menu().unwrap().find("keep").unwrap().is_enabled());
+    rt.resolve_popup(Some("keep")).unwrap();
+    wait_until(&mut rt, |s| {
+        workspace::temporary_tab_info(s, &temporary_key).is_none()
+    });
+    assert_eq!(
+        rt.state.workspace.as_ref().unwrap().active_key(),
+        active_key
+    );
+    assert!(server.requests.lock().unwrap().iter().any(|(path, _)| {
+        path.starts_with("POST /api/workspaces/ws-temp-background/keep HTTP/")
+    }));
+}
+
+#[test]
 fn unavailable_server_degrades_gracefully_and_failed_open_abandons_folder() {
     let server = MockServer::start(vec![
         // 501 on create_temporary_folder -> graceful degradation, active tab untouched

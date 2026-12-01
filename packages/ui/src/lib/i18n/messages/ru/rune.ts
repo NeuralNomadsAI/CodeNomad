@@ -11,6 +11,8 @@ export const runeMessages = {
   "rune.prompt": "Сообщение",
   "rune.server": "Сервер",
   "rune.refresh": "Обновить",
+  "rune.forceRefresh": "Обновить принудительно",
+  "rune.quitBlocked": "Закройте настройки в других окнах CodeNomad и повторите попытку.",
   "rune.search": "Фильтр загруженных сеансов",
   "rune.empty_sessions": "Создать сеанс",
   "rune.more": "Ещё сеансы",

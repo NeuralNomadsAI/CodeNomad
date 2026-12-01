@@ -21,6 +21,35 @@ const CHECK_SLOT_WIDTH: f32 = 16.0;
 pub type MenuAction<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 pub type SubmenuToggle<S> = Rc<dyn Fn(&mut S, bool, &mut Tx)>;
 
+pub fn focused_titlebar_editor(elements: &[rune::ElementInfo]) -> Option<(String, String)> {
+    let field = elements
+        .iter()
+        .find(|el| el.focused && !el.inert && (el.role == "textbox" || el.edit_range.is_some()))?;
+    // Text inputs often share the leaf key `input`; focus the nearest unique
+    // owner whose first focusable control is this exact field.
+    let inside = |path: &str, parent: &str| {
+        path == parent
+            || path
+                .strip_prefix(parent)
+                .is_some_and(|tail| tail.starts_with('/'))
+    };
+    let anchor = elements.iter().rev().find_map(|el| {
+        let key = el.key.as_ref()?;
+        if !inside(&field.path, &el.path)
+            || elements
+                .iter()
+                .any(|other| other.key.as_ref() == Some(key) && other.path != el.path)
+        {
+            return None;
+        }
+        let first = elements
+            .iter()
+            .find(|child| child.focusable && !child.inert && inside(&child.path, &el.path))?;
+        (first.path == field.path).then(|| key.clone())
+    })?;
+    Some((anchor, field.path.clone()))
+}
+
 pub enum TitlebarMenuEntry<S> {
     Item {
         id: &'static str,
@@ -80,6 +109,7 @@ pub fn titlebar_menu_button<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 pub fn titlebar_menu_popover<S: 'static>(
     anchor: &'static str,
+    return_focus: &str,
     label: &str,
     entries: Vec<TitlebarMenuEntry<S>>,
     dismiss: impl Fn(&mut S, &mut Tx) + 'static,
@@ -221,7 +251,7 @@ pub fn titlebar_menu_popover<S: 'static>(
         .focus_group()
         .focusable(true)
         .tab_index(-1)
-        .focus_return(anchor)
+        .focus_return(return_focus)
         .min_w(MENU_MIN_WIDTH)
         .py(t.space(Space::Xxs).px())
         .radius(0.0)

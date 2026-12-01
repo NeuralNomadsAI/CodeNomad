@@ -216,6 +216,17 @@ pub(crate) fn quit_signal(profile: &Path) -> Result<File> {
     Files::lock_file(&profile.join(QUIT_LOCK))
 }
 
+#[cfg(windows)]
+pub(crate) fn preferences_exit_guard(profile: &Path, quit: bool) -> Result<File> {
+    let guard = Files::lock_file(&profile.join("windows-preferences.lock"))?;
+    if quit {
+        guard.try_lock()?;
+    } else {
+        guard.try_lock_shared()?;
+    }
+    Ok(guard)
+}
+
 pub(super) fn main_is_open(profile: &Path) -> Result<bool> {
     let _files = transaction(profile)?;
     others_open(&Files::lock_file(&profile.join("window-main.lock"))?)

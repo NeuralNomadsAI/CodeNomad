@@ -81,6 +81,28 @@ fn a_large_session_catalogue_mounts_only_visible_rows_but_search_reaches_the_tai
     assert!(rt.find("session-catalogue-2099").is_some());
 }
 
+#[cfg(windows)]
+#[test]
+fn edit_menu_routes_select_all_to_the_focused_search_field() {
+    let mut state = init();
+    fixture(&mut state);
+    state.draft.replace_text("composer");
+    let mut rt = Runtime::new(state, english, (1400.0, 900.0), Env::new(false, 1.0));
+    settle(&mut rt);
+    click(&mut rt, "session-search-toggle");
+    click(&mut rt, "session-search");
+    rt.paste("old query");
+    settle(&mut rt);
+
+    click(&mut rt, "window.menu.edit");
+    click(&mut rt, "titlebar-menu-select-all");
+    rt.paste("new query");
+    settle(&mut rt);
+
+    assert_eq!(rt.state.screen.launcher().unwrap().search.text, "new query");
+    assert_eq!(rt.state.draft.text, "composer");
+}
+
 #[test]
 fn fixed_toggles_keep_their_positions_and_drawers_retrace_on_resize() {
     let mut state = init();
@@ -870,7 +892,7 @@ fn ba14_ba12_ba15_ba16_titlebar_menus_dismiss_without_blocking_sessions_and_driv
         "titlebar-menu-open-folder",
         "titlebar-menu-open-terminal",
         "titlebar-menu-open-in",
-        "titlebar-menu-close",
+        "titlebar-menu-quit",
     ] {
         assert!(rt.find(key).is_some(), "BA16 File menu must contain {key}");
     }

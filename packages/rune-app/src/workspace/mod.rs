@@ -60,8 +60,9 @@ pub(crate) use state::{
     schedule_catalogue, schedule_catalogue_refresh, select, select_index, select_relative,
     session_cleanup_protected, session_deleted_hook, stash_for_discard,
     stashed_has_in_memory_state, status, strip, sync_no_session_draft, tab_folder, tab_rename_seed,
-    temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full, unselect_missing,
-    unselect_session, window_inline_usage_without_history, workspace_recent_folders,
+    temporary_recent_folder, temporary_tab_info, toggle_file_wrap, unconfirmed_drafts_full,
+    unselect_missing, unselect_session, window_inline_usage_without_history,
+    workspace_recent_folders,
 };
 pub(crate) use state::{SessionRowStatus, clear_session_badge, session_badge_state};
 pub(crate) use state::{cancel_saved_server_restore, resume_saved_server, waiting_saved_server};

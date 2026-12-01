@@ -34,7 +34,6 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
     let Some(ui) = &s.workspace else {
         return rune::el();
     };
-    let conn = s.screen.launcher().and_then(|l| l.connection.as_ref());
     let sidecars = ui
         .entries
         .iter()
@@ -57,26 +56,7 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
             }
             Tab::Workspace(w) => {
                 let is_temp = w.temporary || e.project.as_ref().is_some_and(|p| p.temporary);
-                let label = w
-                    .project_name
-                    .as_deref()
-                    .filter(|name| !name.trim().is_empty())
-                    .map(str::to_owned)
-                    .or_else(|| {
-                        let pid = e
-                            .project
-                            .as_ref()
-                            .map(|p| p.id.as_str())
-                            .or(w.workspace_id.as_deref())?;
-                        conn?.client.workspace_name(pid)
-                    })
-                    .unwrap_or_else(|| {
-                        if is_temp {
-                            crate::shell::temporary::base_name()
-                        } else {
-                            path_basename(w.folder.as_str()).to_owned()
-                        }
-                    });
+                let label = project_title(e, w);
                 (label, Some(w.folder.as_str()), false, is_temp)
             }
         })
@@ -117,26 +97,22 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         )))
         .chain(crate::shell::remote_control_entry(s, touch, skip_tab));
     let search_visible = crate::timeline::search::available(s);
-    let (new_shadowed, close_shadowed): (&[&str], &[&str]) =
-        if !crate::shell::launcher_replaces_project(s)
-            && s.screen.launcher().is_some_and(|l| l.project.is_some())
-        {
-            if search_visible {
-                (
-                    &["session-search", "session-new"],
-                    &["session-search", "session-new", "new-instance"],
-                )
-            } else {
-                (&["session-new"], &["session-new", "new-instance"])
-            }
+    let close_shadowed: &[&str] = if !crate::shell::launcher_replaces_project(s)
+        && s.screen.launcher().is_some_and(|l| l.project.is_some())
+    {
+        if search_visible {
+            &["session-search", "session-new", "new-instance"]
         } else {
-            (&[], &["new-instance"])
-        };
+            &["session-new", "new-instance"]
+        }
+    } else {
+        &["new-instance"]
+    };
     let new_help = crate::settings::with_shortcut_label_excluding(
         s,
-        strings::t("instanceTabs.new.title"),
+        strings::t("instanceTabs.new.launcherTitle"),
         "new-instance",
-        new_shadowed,
+        &close_shadowed[..close_shadowed.len() - 1],
     );
     let active_close_help = crate::settings::with_shortcut_label_excluding(
         s,
@@ -144,6 +120,13 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         "close-instance",
         close_shadowed,
     );
+    let menu_look = rune_theme_codenomad::layout::popup_menu_look();
+    let project_ids: Vec<_> = ui
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.saved, Tab::Workspace(_)))
+        .map(|entry| entry.key.as_str())
+        .collect();
     let interaction = rune_theme_codenomad::tabs::StripInteraction {
         state: &s.shell.tab_strip,
         state_mut: |s: &mut State| &mut s.shell.tab_strip,
@@ -152,6 +135,15 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         on_move: std::rc::Rc::new(|s: &mut State, tab_id, target_id, after, tx| {
             super::tabs::move_tab(s, tab_id, target_id, after, tx);
         }),
+        on_tab_context: Some((
+            &project_ids,
+            std::rc::Rc::new(move |s, id, point, tx| {
+                strings::with_locale(crate::settings::app_locale(s), || {
+                    tab_context(s, id, point, menu_look.clone(), tx);
+                });
+            }),
+        )),
+        on_new_context: Some(crate::shell::new_instance_launcher::open_from_strip),
     };
     rune_theme_codenomad::tabs::strip_interactive(
         touch,
@@ -167,6 +159,88 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         new_tab,
         actions,
     )
+}
+
+pub(super) fn project_title(entry: &super::Entry, saved: &super::Workspace) -> String {
+    saved
+        .project_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let project_id = entry
+                .project
+                .as_ref()
+                .map(|p| p.id.as_str())
+                .or(saved.workspace_id.as_deref())?;
+            entry.binding.as_ref()?.client.workspace_name(project_id)
+        })
+        .unwrap_or_else(|| {
+            if saved.temporary || entry.project.as_ref().is_some_and(|p| p.temporary) {
+                crate::shell::temporary::base_name()
+            } else {
+                path_basename(&saved.folder).to_owned()
+            }
+        })
+}
+
+fn tab_context(
+    s: &mut State,
+    id: &str,
+    point: (f32, f32),
+    look: rune_theme_codenomad::layout::PopupMenuLook,
+    tx: &mut rune::Tx,
+) {
+    let Some(entry) = s
+        .workspace
+        .as_ref()
+        .and_then(|ui| ui.entries.iter().find(|e| e.key == id))
+    else {
+        return;
+    };
+    let Tab::Workspace(saved) = &entry.saved else {
+        return;
+    };
+    if crate::shell::shortcut_blocked_for_menu(s) {
+        return;
+    }
+    let temporary = saved.temporary || entry.project.as_ref().is_some_and(|p| p.temporary);
+    let rename = strings::t("instanceTab.actions.rename");
+    let keep = temporary.then(|| {
+        (
+            strings::t("instanceTab.actions.keepTemporary"),
+            crate::shell::temporary::can_keep_tab(s, id),
+        )
+    });
+    let scope = s.input_scope.clone();
+    let id = id.to_owned();
+    let return_focus = format!("t-{id}");
+    rune_theme_codenomad::tabs::project_tab_menu(
+        tx,
+        point,
+        look,
+        rename,
+        keep,
+        move |s: &mut State, picked, tx| {
+            if !s.current_scope(&scope) || crate::shell::shortcut_blocked_for_menu(s) {
+                return;
+            }
+            crate::strings::with_locale(crate::settings::app_locale(s), || match picked {
+                Some("rename") => {
+                    crate::shell::tab_rename::open_for_tab_with_return_focus(
+                        s,
+                        &id,
+                        Some(return_focus.clone()),
+                        tx,
+                    );
+                }
+                Some("keep") => {
+                    crate::shell::temporary::keep_tab(s, &id, tx);
+                }
+                _ => {}
+            });
+        },
+    );
 }
 
 #[cfg(test)]

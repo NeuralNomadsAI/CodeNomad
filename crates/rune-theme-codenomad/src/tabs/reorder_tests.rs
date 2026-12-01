@@ -65,6 +65,8 @@ fn view(s: &StripApp, cx: &mut Cx<StripApp>) -> El {
             word("instanceTab.actions.close.ariaLabel"),
             false,
             StripInteraction {
+                on_tab_context: None,
+                on_new_context: None,
                 state: &s.strip,
                 state_mut: |s: &mut StripApp| &mut s.strip,
                 wake: None,

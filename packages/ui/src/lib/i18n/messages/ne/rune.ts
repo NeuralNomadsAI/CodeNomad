@@ -11,6 +11,8 @@ export const runeMessages = {
   "rune.prompt": "सन्देश",
   "rune.server": "सर्भर",
   "rune.refresh": "ताजा गर्नुहोस्",
+  "rune.forceRefresh": "जबरजस्ती ताजा गर्नुहोस्",
+  "rune.quitBlocked": "CodeNomad का अन्य विन्डोहरूमा प्राथमिकताहरू बन्द गरेर फेरि प्रयास गर्नुहोस्।",
   "rune.search": "लोड गरिएका सत्रहरू छान्नुहोस्",
   "rune.empty_sessions": "सत्र सिर्जना गर्नुहोस्",
   "rune.more": "थप सत्रहरू",

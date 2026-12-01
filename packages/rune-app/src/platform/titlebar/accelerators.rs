@@ -1,6 +1,6 @@
 use super::{close_from_menu, minimize, new_window, reload_view, toggle_full_screen};
 use crate::{State, platform::Desktop};
-use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
+use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, Tx};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -15,6 +15,7 @@ pub(super) enum Action {
     Minimize,
     Reload,
     ForceReload,
+    DevTools,
     ResetZoom,
     ZoomIn,
     ZoomOut,
@@ -34,11 +35,9 @@ impl Action {
         use ChordMod::{Alt, Ctrl, Primary, Shift};
         let primary = |c| Chord::new(ChordKey::Char(c)).with(Primary);
         Some(match (desktop, self) {
-            (
-                Desktop::Windows,
-                Self::NewWindow | Self::Reload | Self::ForceReload | Self::Close | Self::Minimize,
-            )
-            | (Desktop::Linux, Self::Minimize) => return None,
+            (Desktop::Windows, Self::Close | Self::Minimize)
+            | (Desktop::Linux, Self::Minimize)
+            | (Desktop::Linux | Desktop::Mac, Self::DevTools) => return None,
             (_, Self::Undo) => primary('z'),
             (Desktop::Mac, Self::Redo) => primary('z').with(Shift),
             (_, Self::Redo) => primary('y'),
@@ -46,13 +45,14 @@ impl Action {
             (_, Self::Copy) => primary('c'),
             (_, Self::Paste) => primary('v'),
             (_, Self::SelectAll) => primary('a'),
-            // Shift+Mod+N is Rune's configurable default for New Conversation.
+            (Desktop::Windows, Self::NewWindow) => primary('n').with(Shift),
             (_, Self::NewWindow) => primary('n').with(Alt),
             // Mod+W remains Close Project Tab.
             (_, Self::Close) => primary('w').with(Alt),
             (_, Self::Minimize) => primary('m'),
             (_, Self::Reload) => primary('r'),
             (_, Self::ForceReload) => primary('r').with(Shift),
+            (_, Self::DevTools) => primary('i').with(Alt),
             (_, Self::ResetZoom) => primary('0'),
             (_, Self::ZoomIn) => primary('+'),
             (_, Self::ZoomOut) => primary('-'),
@@ -64,6 +64,24 @@ impl Action {
     pub(super) fn hint(self, desktop: Desktop) -> Option<String> {
         self.chord(desktop)
             .map(|key| key.label_on(key_platform(desktop)))
+    }
+
+    pub(super) fn edit_key(self, desktop: Desktop) -> Option<KeyEvent> {
+        let mac = desktop == Desktop::Mac;
+        let chord = self.chord(desktop)?;
+        let ChordKey::Char(key) = chord.key() else {
+            return None;
+        };
+        Some(KeyEvent {
+            key: Key::Command(key),
+            mods: Mods {
+                ctrl: !mac,
+                cmd: true,
+                logo: mac,
+                shift: chord.has(ChordMod::Shift),
+                ..Mods::default()
+            },
+        })
     }
 
     fn matches(self, desktop: Desktop, event: &KeyEvent, tx: &Tx) -> bool {
@@ -141,6 +159,7 @@ pub(super) fn dispatch(desktop: Desktop, s: &mut State, event: &KeyEvent, tx: &m
         Action::Minimize,
         Action::Reload,
         Action::ForceReload,
+        Action::DevTools,
         Action::FullScreen,
     ];
     let Some(action) = actions
@@ -156,6 +175,8 @@ pub(super) fn dispatch(desktop: Desktop, s: &mut State, event: &KeyEvent, tx: &m
             Action::Minimize => minimize(s, tx),
             Action::Reload => reload_view(s, false, tx),
             Action::ForceReload => reload_view(s, true, tx),
+            #[cfg(windows)]
+            Action::DevTools => super::devtools::toggle(s, tx),
             Action::FullScreen => toggle_full_screen(tx),
             _ => {}
         }

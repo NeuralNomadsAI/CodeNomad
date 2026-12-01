@@ -11,6 +11,8 @@ export const runeMessages = {
   "rune.prompt": "消息",
   "rune.server": "服务器",
   "rune.refresh": "刷新",
+  "rune.forceRefresh": "强制刷新",
+  "rune.quitBlocked": "请关闭其他 CodeNomad 窗口中的偏好设置，然后重试。",
   "rune.search": "筛选已加载的会话",
   "rune.empty_sessions": "创建会话",
   "rune.more": "更多会话",

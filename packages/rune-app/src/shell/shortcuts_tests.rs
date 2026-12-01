@@ -200,11 +200,15 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
         l.project = Some(project.clone());
         workspace::opened(&mut s, &project);
         let mut rt = project_runtime(s);
+        let session_new = Mods {
+            alt: cfg!(windows),
+            ..primary_mods(!cfg!(windows))
+        };
 
         // Uncertain prior creation blocks session-new.
         rt.state.phase = Phase::Ready;
         rt.state.screen.launcher_mut().unwrap().creation_uncertain = true;
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        send_key(&mut rt, Key::Command('n'), session_new);
         assert!(!rt.state.screen.launcher().unwrap().pending);
         rt.state.screen.launcher_mut().unwrap().creation_uncertain = false;
 
@@ -274,19 +278,19 @@ fn session_new_creates_and_binds_session_immediately_and_honors_guards_and_overr
             cmd_rx.try_recv(),
             Ok(crate::transport::Command::Prompt(_))
         ));
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        send_key(&mut rt, Key::Command('n'), session_new);
         expect_create(&mut rt, &http, "new-0").await;
         rt.state.composer = Default::default();
         rt.state.commands = None;
 
         // Streaming still allows session-new (creates and binds immediately).
         rt.state.phase = Phase::Streaming;
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        send_key(&mut rt, Key::Command('n'), session_new);
         expect_create(&mut rt, &http, "new-1").await;
 
         // Custom override replaces default and creates a new session.
         settings::fixture_shortcuts(&rt.state, json!({"session-new": [{"key": "f7"}]}));
-        send_key(&mut rt, Key::Command('n'), primary_mods(true));
+        send_key(&mut rt, Key::Command('n'), session_new);
         assert!(!rt.state.screen.launcher().unwrap().pending);
         send_key(&mut rt, Key::Function(7), Mods::default());
         expect_create(&mut rt, &http, "new-2").await;

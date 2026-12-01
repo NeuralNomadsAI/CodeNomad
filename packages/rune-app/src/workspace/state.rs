@@ -4,7 +4,8 @@ use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
     new_tab, open_tab_for_folder, remove_closed_recent, rename_folder, rename_tab, select,
-    select_index, select_relative, tab_folder, tab_rename_seed, workspace_recent_folders,
+    select_index, select_relative, tab_folder, tab_rename_seed, temporary_recent_folder,
+    workspace_recent_folders,
 };
 
 mod blank_cleanup;
@@ -86,6 +87,7 @@ pub(super) struct Entry {
     saved: Tab,
     cache: Option<Cache>,
     history_touched: u64,
+    last_selected: u64,
     project: Option<Project>,
     sessions: Vec<Session>,
     listed_sessions: HashSet<String>,
@@ -252,6 +254,7 @@ pub struct Ui {
     entries: Vec<Entry>,
     sidecar_activation: Option<(String, bool)>,
     active: usize,
+    selection_clock: u64,
     next_key: u64,
     revision: u64,
     saved_at: u64,
@@ -492,6 +495,18 @@ impl Ui {
     pub(crate) fn has_tab_key(&self, key: &str) -> bool {
         self.entries.iter().any(|entry| entry.key == key)
     }
+    pub(crate) fn open_recent_workspaces(&self) -> impl Iterator<Item = (usize, &Workspace)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let Tab::Workspace(saved) = &entry.saved else {
+                    return None;
+                };
+                (!saved.temporary && !entry.project.as_ref().is_some_and(|p| p.temporary))
+                    .then_some((index, saved))
+            })
+    }
     #[cfg(test)]
     pub(crate) fn fixture_ready(&mut self) {
         self.ready = true;
@@ -512,15 +527,18 @@ impl Ui {
         self.entries.len()
     }
     pub fn new() -> Self {
+        let mut initial = entry("tab-0".into(), Tab::Blank);
+        initial.last_selected = 1;
         Self {
             openings: Default::default(),
             mission_lifecycle: Default::default(),
             mission_briefing: Default::default(),
             mission_recovery: Default::default(),
             mission_task_seen: None,
-            entries: vec![entry("tab-0".into(), Tab::Blank)],
+            entries: vec![initial],
             sidecar_activation: None,
             active: 0,
+            selection_clock: 1,
             next_key: 1,
             revision: 0,
             saved_at: 0,
@@ -1778,6 +1796,8 @@ impl Ui {
             self.entries.push(entry("tab-0".into(), Tab::Blank));
         }
         self.active = saved.active.unwrap_or(0).min(self.entries.len() - 1);
+        self.selection_clock += 1;
+        self.entries[self.active].last_selected = self.selection_clock;
         self.next_key = self.entries.len() as u64;
         self.revision = saved.revision;
         self.saved_at = saved.saved_at;
@@ -2026,6 +2046,7 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         saved,
         cache: None,
         history_touched: 0,
+        last_selected: 0,
         project: None,
         sessions: Vec::new(),
         listed_sessions: HashSet::new(),

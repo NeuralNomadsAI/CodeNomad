@@ -250,6 +250,8 @@ pub(crate) use shortcuts::{
 pub(crate) use window::gallery;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) use window::open_info;
+#[cfg(windows)]
+pub(crate) use window::request_quit;
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 pub(crate) fn preferences_requested(s: &State) -> Option<&'static str> {
     s.settings.window.as_ref()?;
@@ -631,14 +633,20 @@ pub(crate) fn poll_stats(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     })
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) fn refresh(s: &State) {
+    s.settings.shared.borrow_mut().refresh();
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
-    if s.settings
+    if let Some(exit) = s
+        .settings
         .window
         .as_ref()
-        .is_some_and(|(_, _, request)| request.close_main_now.replace(false))
+        .and_then(|(_, _, request)| request.close_main_now.take())
     {
-        tx.close_window();
+        window::finish_main_exit(s, exit, tx);
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]

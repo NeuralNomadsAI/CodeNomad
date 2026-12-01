@@ -88,21 +88,7 @@ pub(crate) fn has_temporary_tabs(s: &State) -> bool {
 }
 
 fn current_backend_identity(s: &State) -> Option<(Option<String>, Option<String>)> {
-    let l = s.screen.launcher()?;
-    let backend_id = if l.local_connection() {
-        None
-    } else {
-        Some(
-            if cfg!(target_arch = "wasm32") {
-                "web"
-            } else {
-                "external"
-            }
-            .to_owned(),
-        )
-    };
-    let server_id = backend_id.as_ref().and_then(|_| l.server_id.clone());
-    Some((backend_id, server_id))
+    s.screen.launcher().map(super::backend_scope)
 }
 
 fn matches_backend(
@@ -239,11 +225,7 @@ pub(crate) fn stash_for_discard(
         ui.next_key += 1;
         created_blank_key = Some(blank_key);
     }
-    ui.active = if index < ui.active {
-        ui.active - 1
-    } else {
-        ui.active.min(ui.entries.len() - 1)
-    };
+    ui.active = tabs::selection_after_removal(ui, index);
     if was_active {
         activate(s, tx);
     } else {
@@ -478,13 +460,17 @@ pub(crate) fn clear_temporary_mark(
             }
         }
     }
-    if let Some(l) = s.screen.launcher_mut()
-        && let Some(project) = &mut l.project
-        && same_folder(&project.path, folder)
-        && project.temporary
+    if let Some((current_backend, current_server)) = current_backend_identity(s)
+        && current_backend.as_deref() == backend_id
+        && (backend_id.is_none() || current_server.as_deref() == server_id)
+        && let Some(l) = s.screen.launcher_mut()
     {
-        project.temporary = false;
-        changed = true;
+        for project in l.project.iter_mut().chain(&mut l.projects) {
+            if same_folder(&project.path, folder) && project.temporary {
+                project.temporary = false;
+                changed = true;
+            }
+        }
     }
     changed
 }
@@ -560,13 +546,13 @@ pub(crate) fn reconcile_temporary_folders(s: &mut State, folders: &[String]) -> 
             }
         }
     }
-    if let Some(l) = s.screen.launcher_mut()
-        && let Some(project) = &mut l.project
-    {
-        let is_temp = folders.iter().any(|f| same_folder(f, &project.path));
-        if project.temporary != is_temp {
-            project.temporary = is_temp;
-            changed = true;
+    if let Some(l) = s.screen.launcher_mut() {
+        for project in l.project.iter_mut().chain(&mut l.projects) {
+            let is_temp = folders.iter().any(|f| same_folder(f, &project.path));
+            if project.temporary != is_temp {
+                project.temporary = is_temp;
+                changed = true;
+            }
         }
     }
     for tab_key in cleared_tabs {
