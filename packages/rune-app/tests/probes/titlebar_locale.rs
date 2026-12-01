@@ -1,6 +1,6 @@
 use crate::{
     State,
-    platform::titlebar::{sync_locale, view},
+    platform::titlebar::{native_locale_for_test, sync_locale_for_test, view},
 };
 use rune::Cx;
 use rune_theme_codenomad::shell;
@@ -11,7 +11,7 @@ fn confirmed_language_updates_native_labels_without_recreating_state() {
     shell::native_locale("en");
     let fixture = |state: &State, cx: &mut Cx<State>| {
         use rune_theme_codenomad::layout::Layout;
-        let locale = state.native_locale.get().unwrap_or("en");
+        let locale = native_locale_for_test(state).unwrap_or("en");
         crate::strings::with_locale(locale, || {
             rune_theme_codenomad::layout::render(cx, |cx| view(state, cx)).locale_direction(locale)
         })
@@ -22,7 +22,7 @@ fn confirmed_language_updates_native_labels_without_recreating_state() {
     insets.height = 36.0;
     rt.set_chrome_insets(insets);
     rt.update(|state, tx| {
-        assert!(sync_locale(state, "he"));
+        assert!(sync_locale_for_test(state, "he"));
         tx.instant();
     });
     rt.frame(0.02);
@@ -35,8 +35,8 @@ fn confirmed_language_updates_native_labels_without_recreating_state() {
     (insets.leading, insets.trailing) = (insets.trailing, insets.leading);
     rt.set_chrome_insets(insets);
     rt.update(|state, tx| {
-        assert!(!sync_locale(state, "he"));
-        assert!(sync_locale(state, "en"));
+        assert!(!sync_locale_for_test(state, "he"));
+        assert!(sync_locale_for_test(state, "en"));
         tx.instant();
     });
     rt.frame(0.02);

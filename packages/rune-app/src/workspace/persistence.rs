@@ -590,6 +590,7 @@ impl Persistence {
         let failed = ClearOutcome {
             state_ok: false,
             outlines_ok: false,
+            transcripts_ok: false,
             drafts_ok: false,
         };
         let mut changed = false;

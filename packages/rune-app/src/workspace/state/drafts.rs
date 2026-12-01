@@ -451,7 +451,7 @@ fn retained_draft_bytes(s: &State, ui: &Ui) -> usize {
     for saved in entries
         .filter_map(|entry| match &entry.saved {
             Tab::Workspace(saved) => Some(saved),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
         .chain(&ui.closed)
     {
