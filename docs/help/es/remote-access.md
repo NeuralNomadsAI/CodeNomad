@@ -16,6 +16,8 @@ Escuchar en una dirección no crea reglas de cortafuegos, reenvío de puertos, D
 
 ## Activar el acceso directo {#enable-direct-access}
 
+En CodeNomad Rune, activa **Permitir conexiones desde otras IP**, elige **Confirmar**, cierra todas las ventanas de ese perfil y vuelve a abrir Rune. Usa **Crear enlace de emparejamiento HTTPS** en **Control remoto** para conectar otro dispositivo. El acceso HTTPS directo requiere emparejamiento aunque el túnel esté detenido. `CODENOMAD_REMOTE_CONTROL=disabled` desactiva el emparejamiento.
+
 1. En el anfitrión, abre **Configuración → Acceso remoto** y expande **Acceso directo (red local, avanzado)**.
 2. En **Contraseña del servidor**, elige **Configurar contraseña** o **Cambiar contraseña**, introduce **Nueva contraseña** y **Confirmar contraseña** y después **Guardar contraseña**. Las contraseñas proporcionadas en ejecución no pueden cambiarse aquí; consulta [Seguridad](security.md).
 3. Activa **Permitir conexiones desde otras IP** en **Modo de escucha**. Lee la advertencia de reinicio y elige **Reiniciar ahora** solo cuando estés preparado para la interrupción temporal.

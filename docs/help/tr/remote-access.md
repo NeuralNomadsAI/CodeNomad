@@ -16,6 +16,8 @@ Bağlama, güvenlik duvarı kuralları, bağlantı noktası yönlendirme, DNS ve
 
 ## Doğrudan erişimi etkinleştir {#enable-direct-access}
 
+CodeNomad Rune'da **Diğer IP'lerden bağlantılara izin ver** seçeneğini açın, **Onayla**'yı seçin, ardından o profilin tüm pencerelerini kapatıp Rune'u yeniden açın. Başka bir cihazı bağlamak için **Uzaktan Kontrol** bölümünde **HTTPS eşleştirme bağlantısı oluştur**'u seçin. Tünel kapalı olsa da doğrudan HTTPS erişimi eşleştirme gerektirir. `CODENOMAD_REMOTE_CONTROL=disabled` eşleştirmeyi devre dışı bırakır.
+
 1. Ana bilgisayarda **Ayarlar → Uzak Erişim** öğesini açın ve **Doğrudan erişim (yerel ağ, gelişmiş)** öğesini genişletin.
 2. **Sunucu şifresi** altında **Şifre belirle** veya **Şifreyi değiştir** eylemini seçin; **Yeni şifre** ve **Şifreyi onayla** alanlarını doldurup **Şifreyi kaydet** eylemini seçin. Çalışma zamanından sağlanan parola burada değiştirilemez; bkz. [Güvenlik](security.md).
 3. **Dinleme modu** altında **Diğer IP'lerden bağlantılara izin ver** öğesini açın. Yeniden başlatma uyarısını okuyun ve yalnızca geçici kesintiye hazır olduğunuzda **Şimdi yeniden başlat** öğesini seçin.

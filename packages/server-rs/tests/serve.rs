@@ -57,6 +57,7 @@ fn assert_loopback_command(command: &std::process::Command) {
         }
     }
     for arg in &args {
+        assert_ne!(arg, "--host-from-config", "local serve tests must use an explicit loopback host");
         if let Some(host) = arg.strip_prefix("--host=") {
             assert!(
                 is_loopback_host(host),
@@ -761,6 +762,9 @@ fn local_serve_command_guard_rejects_non_loopback_hosts_and_env() {
     }));
     assert!(!ok(&|c| {
         c.args(["serve", "--host=::"]);
+    }));
+    assert!(!ok(&|c| {
+        c.args(["serve", "--host-from-config"]);
     }));
     assert!(!ok(&|c| {
         c.args(["serve", "--host", "127.0.0.1"]).env("CODENOMAD_LOCKED_HOST", "0.0.0.0");

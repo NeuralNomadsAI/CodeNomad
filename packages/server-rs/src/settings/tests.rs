@@ -56,6 +56,13 @@ fn remote_writes_cannot_flip_host_only_settings() {
     assert!(matches!(host_only(&off, &on), Err(Failure::HostOnly)));
     assert!(matches!(host_only(&on, &doc(json!({}))), Err(Failure::HostOnly)));
     assert!(host_only(&on, &doc(json!({"server": {"sidecarsOverDirectHttps": true, "x": 1}}))).is_ok());
+
+    let local = doc(json!({"server": {"listeningMode": "local"}}));
+    let lan = doc(json!({"server": {"listeningMode": "all"}}));
+    for (before, after) in [(&off, &lan), (&local, &lan), (&lan, &local), (&lan, &doc(json!({})))] {
+        assert!(matches!(host_only(before, after), Err(Failure::HostOnly)));
+    }
+    assert!(host_only(&lan, &doc(json!({"server": {"listeningMode": "all", "x": 1}}))).is_ok());
 }
 
 #[test]
