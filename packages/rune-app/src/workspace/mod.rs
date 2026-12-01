@@ -137,6 +137,7 @@ pub(crate) struct ViewState {
     right_panel: RightPanelTab,
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
+    mission_task_seen: crate::missions::TaskSeen,
     pub(crate) seen_interruptions: BTreeMap<String, u64>,
 }
 
@@ -146,6 +147,7 @@ impl Default for ViewState {
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
+            mission_task_seen: Default::default(),
             seen_interruptions: BTreeMap::new(),
         }
     }
@@ -520,6 +522,7 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
         right_panel,
         files_mode: files_mode.or((right_panel == RightPanelTab::Files).then_some("workspace")),
         selected_mission,
+        mission_task_seen: Default::default(),
         seen_interruptions: BTreeMap::new(),
     })
 }

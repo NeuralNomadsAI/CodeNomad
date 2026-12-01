@@ -25,6 +25,8 @@ pub(super) enum Source {
     Mission,
     Tasks,
     Activity,
+    #[serde(rename = "task-marks")]
+    TaskMarks,
 }
 
 #[derive(Debug)]
@@ -68,6 +70,7 @@ struct Envelope {
     part: Option<String>,
     phase: Option<Phase>,
     observed_at: Option<f64>,
+    task_marks_through: Option<f64>,
     page: Page,
 }
 
@@ -110,6 +113,7 @@ struct Identity {
     observed_at: Option<f64>,
     digest: String,
     finish_high_water: Option<u64>,
+    task_marks_through: Option<f64>,
 }
 
 /// One logical directory window. The backend and selector remain fixed across its byte slices.
@@ -146,6 +150,7 @@ pub(super) struct Verified {
     pub observed_at: Option<f64>,
     pub window: Option<Window>,
     pub finish_high_water: Option<u64>,
+    pub task_marks_through: Option<f64>,
     pub rows: Vec<String>,
 }
 
@@ -309,7 +314,10 @@ impl PageRead {
 
     async fn transfer(&self) -> Result<(Value, usize)> {
         let mut request = self.selector.clone();
-        if self.mission.is_none() || self.selector.get("part").is_some() {
+        if self.mission.is_none()
+            || self.selector.get("part").is_some()
+            || self.source == Source::TaskMarks
+        {
             let mut window = json!({ "offset": self.offset });
             if let Some(order) = self.order.as_ref().or_else(|| {
                 self.first
@@ -391,12 +399,17 @@ impl PageRead {
             || envelope.part.as_deref() != self.selector["part"].as_str()
             || envelope.phase != (self.source == Source::Activity).then_some(Phase::Observed)
             || (self.source == Source::Activity) != envelope.observed_at.is_some()
+            || (self.source == Source::TaskMarks) != envelope.task_marks_through.is_some()
+            || envelope
+                .task_marks_through
+                .is_some_and(|time| !time.is_finite() || time < 0.0)
             || envelope
                 .observed_at
                 .is_some_and(|time| !time.is_finite() || time < 0.0)
             || !match (window, &self.mission, envelope.revision) {
                 (Some(window), _, revision)
-                    if (field.is_some() && revision.is_some_and(|r| r <= JS_MAX))
+                    if ((field.is_some() || self.source == Source::TaskMarks)
+                        && revision.is_some_and(|r| r <= JS_MAX))
                         || (self.mission.is_none() && revision.is_none()) =>
                 {
                     digest_id(&window.order)
@@ -409,7 +422,9 @@ impl PageRead {
                             .as_ref()
                             .is_none_or(|order| order == &window.order)
                 }
-                (None, Some(_), Some(revision)) if field.is_none() => {
+                (None, Some(_), Some(revision))
+                    if field.is_none() && self.source != Source::TaskMarks =>
+                {
                     revision <= JS_MAX && page.total == 1 && !page.pieces.is_empty()
                 }
                 _ => false,
@@ -433,6 +448,7 @@ impl PageRead {
                 || first.window != *window
                 || first.digest != page.digest
                 || first.revision != envelope.revision
+                || first.task_marks_through != envelope.task_marks_through
             {
                 return Err(DirectoryChanged.into());
             }
@@ -444,10 +460,11 @@ impl PageRead {
                 observed_at: envelope.observed_at,
                 digest: page.digest.clone(),
                 finish_high_water: envelope.finish_high_water,
+                task_marks_through: envelope.task_marks_through,
             });
         }
         let units_limit: usize = match self.source {
-            Source::Summaries => 256 * 1024,
+            Source::Summaries | Source::TaskMarks => 256 * 1024,
             Source::Mission if field.is_none() => 1024 * 1024,
             Source::Activity => 24 * 1024 * 1024,
             Source::Mission | Source::Cleanups | Source::Tasks => 8 * 1024 * 1024,
@@ -508,6 +525,7 @@ impl PageRead {
             revision: first.revision,
             observed_at: first.observed_at,
             finish_high_water: first.finish_high_water,
+            task_marks_through: first.task_marks_through,
             window: first.window,
             rows: std::mem::take(&mut self.rows),
         }))

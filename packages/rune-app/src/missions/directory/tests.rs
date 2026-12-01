@@ -43,6 +43,175 @@ fn page(project: &str, order: &str, offset: u64, total: u64, rows: Vec<Summary>)
 }
 
 #[test]
+fn completed_mission_chevron_follows_its_children_independent_of_selection_and_fold() {
+    use ActorState::{Background, Form, IdleWithoutReport, Permission, Queued, Running};
+    use SessionBadgeKind::{Idle, Working};
+    use serde_json::json;
+
+    let mut state = panel();
+    let completed = |updated_at, revision| Summary {
+        status: Status::Completed,
+        task_count: Some(2),
+        updated_at,
+        revision,
+        ..summary("m", "Backlog #27")
+    };
+    assert!(state.accept(
+        Kind::Summaries,
+        Read::Refresh,
+        page("project", "first", 0, 1, vec![completed(10.0, 0)]),
+    ));
+    let mut row = completed(20.0, 1);
+    state.summaries[0] = completed(20.0, 1);
+    assert!(task_marks_wanted(&row, state.task_seen.through));
+    assert_eq!(state.child_activity(&row), None);
+
+    let marks = |status| {
+        Arc::new(child_activity::Marks {
+            revision: row.revision,
+            through: row.updated_at,
+            tasks: vec![
+                serde_json::from_value(json!({
+                    "id": "worker", "key": "worker", "status": status, "updatedAt": 18,
+                    "actorSessionId": "ses_worker"
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({
+                    "id": "result", "key": "result", "status": "completed", "updatedAt": 19
+                }))
+                .unwrap(),
+            ],
+            unseen_tail: false,
+            partial: false,
+        })
+    };
+    for (status, worker, expected) in [
+        ("ready", Permission, Some(SessionBadgeKind::Permission)),
+        ("blocked", Form, Some(SessionBadgeKind::Permission)),
+        ("ready", Background, Some(Working)),
+        ("ready", Running, Some(Working)),
+        ("blocked", Running, Some(Idle)),
+        ("queued", Queued, Some(Idle)),
+        ("needs-input", IdleWithoutReport, Some(Idle)),
+        ("completed", Running, Some(Idle)),
+    ] {
+        state.row_activities.insert(
+            row.id.clone(),
+            (
+                row.revision,
+                state.row_activity_epoch,
+                RowObservation {
+                    marks: Some(marks(status)),
+                    actors: Some(HashMap::from([
+                        ("ses_worker".into(), worker),
+                        ("ses_fixture".into(), Permission),
+                    ])),
+                    ..RowObservation::default()
+                },
+            ),
+        );
+        for selected in [None, Some(row.id.clone())] {
+            state.selected = selected;
+            for expanded in [false, true] {
+                state.expanded_missions.clear();
+                if expanded {
+                    state.expanded_missions.insert(row.id.clone());
+                }
+                assert_eq!(
+                    state.child_activity(&row),
+                    expected,
+                    "{status}/{worker:?}, selected={:?}, expanded={expanded}",
+                    state.selected,
+                );
+            }
+        }
+    }
+
+    let through = state.unseen_children_through(&row).unwrap();
+    state.mark_children_read("m", through);
+    assert_eq!(state.child_activity(&row), None);
+    row.revision += 1;
+    assert_eq!(state.child_activity(&row), None);
+}
+
+#[test]
+fn completed_unselected_row_reads_task_marks_without_loading_its_map() {
+    use crate::files::test_http::Http;
+    use codenomad_client::missions::content_digest;
+    use serde_json::json;
+
+    for first_page_unseen in [false, true] {
+        crate::platform::block_on(async {
+            let http = Http::new().await;
+            let mut state = panel();
+            state.backend = http.backend.clone();
+            let mut row = summary("m", "Backlog #27");
+            row.status = Status::Completed;
+            row.task_count = Some(51);
+            row.revision = 3;
+            row.updated_at = 20.0;
+            state.summaries = vec![Summary {
+                status: row.status,
+                task_count: row.task_count,
+                revision: row.revision,
+                updated_at: row.updated_at,
+                ..summary("m", "Backlog #27")
+            }];
+            state.task_seen.seed(10.0);
+            state.visible = true;
+            let server = tokio::spawn(async move {
+                let order = "a".repeat(43);
+                let offsets: &[u64] = if first_page_unseen { &[0] } else { &[0, 50] };
+                for &offset in offsets {
+                    let request = http.accept().await;
+                    let mut selector =
+                        json!({"source":"task-marks","missionID":"m","window":{"offset":offset}});
+                    if offset > 0 {
+                        selector["window"]["order"] = json!(order);
+                    }
+                    assert_eq!(request.body, selector);
+                    let end = (offset + 50).min(51);
+                    let rows: Vec<_> = (offset..end)
+                    .map(|i| {
+                        json!({"id":format!("task-{i}"),"key":format!("task-{i}"),
+                         "status":if i == 50 || first_page_unseen && i == 0 {"completed"} else {"failed"},
+                        "updatedAt":if i < 50 {20} else {19}})
+                        .to_string()
+                    })
+                    .collect();
+                    let pieces: Vec<_> = rows.iter().enumerate().map(|(index, text)| {
+                    json!({"index":index,"offset":0,"characters":text.encode_utf16().count(),"text":text})
+                }).collect();
+                    request.reply(200, json!({
+                    "available":true,"version":1,"projectID":"project","source":"task-marks",
+                     "missionID":"m","revision":4,"taskMarksThrough":20,"discardedEvents":0,
+                    "controlUnavailable":false,"notificationUnavailable":false,"cleanupUnavailable":false,
+                    "window":{"order":order,"offset":offset,"end":end,"total":51},
+                    "page":{"total":rows.len(),"digest":content_digest(&format!("[{}]", rows.join(","))),"pieces":pieces},
+                })).await;
+                }
+            });
+            state.sync_row_activities();
+            tokio::time::timeout(Duration::from_secs(3), server)
+                .await
+                .unwrap()
+                .unwrap();
+            let completion =
+                tokio::time::timeout(Duration::from_secs(3), state.row_activity_in.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert!(state.row_activity_out.try_send(completion).is_ok());
+            state.poll();
+            assert_eq!(state.selected, None);
+            assert!(!state.is_mission_expanded("m"));
+            assert!(state.detail.snapshot.is_none());
+            assert_eq!(state.child_activity(&row), Some(SessionBadgeKind::Idle));
+        });
+    }
+}
+
+#[test]
 fn an_overlapping_event_preserves_the_first_row_display_and_owes_revalidation() {
     let mut state = panel();
     state.visible = true;
@@ -59,6 +228,7 @@ fn an_overlapping_event_preserves_the_first_row_display_and_owes_revalidation() 
             ..RowActivity::default()
         },
         family_sessions: Some(HashSet::from(["ses_fixture".into()])),
+        ..RowObservation::default()
     };
     assert!(
         state
@@ -70,6 +240,34 @@ fn an_overlapping_event_preserves_the_first_row_display_and_owes_revalidation() 
     assert!(state.row_activity(&state.summaries[0]).unwrap().has_working);
     assert!(state.row_activity_due.is_some());
     assert!(state.row_activity_flights.is_empty());
+}
+
+#[test]
+fn a_chevron_read_never_clears_the_coordinators_interrupted_indication() {
+    let mut state = panel();
+    state.summaries = vec![summary("m", "Mission")];
+    let flag = RowActivity {
+        coordinator_state: Some(ActorState::IdleWithoutReport),
+        ..RowActivity::default()
+    };
+    state.fixture_row_activity("m", 0, flag);
+    let epoch = state.row_activity_epoch;
+    let (cancel, _) = CancelToken::new();
+    state
+        .row_chevron_flights
+        .insert("m".into(), (epoch, cancel));
+    let row = RowObservation {
+        actors: Some(HashMap::new()),
+        ..RowObservation::default()
+    };
+    assert!(
+        state
+            .row_activity_out
+            .try_send(("m".into(), 0, epoch, Ok(row)))
+            .is_ok()
+    );
+    state.poll();
+    assert_eq!(state.row_activity(&state.summaries[0]), Some(flag));
 }
 
 #[test]
@@ -119,7 +317,7 @@ fn opening_reads_six_mission_rows_once_despite_unrelated_workspace_activity() {
                         response["page"] = page((0..6).map(|i| json!({
                             "id":format!("m-{i}"),"title":format!("Mission {i}"),"objective":"Demo",
                             "status":"active","runState":"running","coordinatorSessionId":format!("ses_{i}"),
-                            "actorCount":1,"updatedAt":1,"revision":3
+                            "actorCount":1,"taskCount":0,"updatedAt":1,"revision":3
                         })).collect());
                         source.to_owned()
                     }
