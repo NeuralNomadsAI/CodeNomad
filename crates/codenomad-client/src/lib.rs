@@ -26,6 +26,8 @@ pub mod interruption_receipts;
 pub mod live_voice;
 pub mod message_actions;
 pub mod missions;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub mod native_browser;
 pub mod pairing;
 pub mod panel_scripts;
 pub mod permission_mode;

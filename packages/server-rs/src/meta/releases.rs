@@ -193,7 +193,7 @@ fn listed(release: &Value) -> bool {
     release["draft"] != true && !version(tag(release)).is_empty()
 }
 
-fn compare_versions(a: &str, b: &str) -> Ordering {
+pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
     fn parse(input: &str) -> ([i64; 3], Option<&str>) {
         let version = version(input);
         let (core, suffix) = version.split_once('-').map_or((version, None), |(core, suffix)| (core, Some(suffix)));

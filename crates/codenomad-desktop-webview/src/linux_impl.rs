@@ -11,6 +11,7 @@ use crate::{
 };
 use gdkx11::{X11Display, X11Window};
 use gtk::{gdk, gio, glib, prelude::*};
+use javascriptcore::ValueExt;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -97,6 +98,34 @@ fn pump_glib_nonblocking(max_iterations: usize) {
 }
 
 impl PlatformWebView {
+    pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
+        let state = self
+            .inner
+            .try_borrow()
+            .map_err(|_| WebViewError::RuntimeInitFailed)?;
+        if state.disposed || state.restricted || state.last_visible != Some(true) {
+            return Err(WebViewError::RuntimeInitFailed);
+        }
+        drop(state);
+        let view = self
+            .webview
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?;
+        view.run_javascript_in_world(
+            crate::SNAPSHOT_PROGRAM,
+            "codenomad-browser",
+            None::<&gio::Cancellable>,
+            move |value| {
+                let text = value
+                    .ok()
+                    .and_then(|value| value.js_value())
+                    .map(|value| value.to_str().to_string());
+                callback(text.ok_or(WebViewError::RuntimeInitFailed));
+            },
+        );
+        Ok(())
+    }
+
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
         let parent_xid = match config.parent {
             ParentWindow::Wayland => return Err(WebViewError::UnsupportedPlatform),
@@ -444,7 +473,6 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
                             if let Some(origin) = extract_origin(&uri) {
                                 guard.current_origin = Some(origin);
                             }
-                            guard.push_event(WebViewEvent::NavigationStarting(uri));
                             true
                         }
                     }
@@ -522,6 +550,7 @@ fn connect_signals(inner: &Rc<RefCell<Inner>>, web_context: &WebContext, webview
             match event {
                 LoadEvent::Started => {
                     guard.load_failed = false;
+                    guard.push_event(WebViewEvent::NavigationStarting(uri.unwrap_or_default()));
                 }
                 LoadEvent::Committed => {
                     if let Some(uri) = uri {

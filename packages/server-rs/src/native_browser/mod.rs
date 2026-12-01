@@ -1,0 +1,277 @@
+//! Local-view leases for the native OpenCode browser attachment.
+mod attachment;
+mod channel;
+mod tab;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Extension, Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode as Status},
+    routing::put,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::{sync::watch, task::JoinSet, time::Instant};
+use tokio_util::sync::{CancellationToken, DropGuard};
+use uuid::Uuid;
+
+use crate::{Error, Shared, error, host::native_parent, opencode::Endpoint};
+
+pub(crate) const CONTROL_EVENT: &str = "rpc.experimental.browser.control";
+const HOLD: Duration = Duration::from_secs(45);
+const SWEEP: Duration = Duration::from_secs(5);
+const MAX_SESSIONS: usize = 16;
+const UNAVAILABLE: &str = "Browser automation is unavailable in this host";
+
+pub(crate) struct EventSource {
+    endpoint: Arc<Endpoint>,
+    ended: CancellationToken,
+}
+
+#[derive(Default)]
+pub(crate) struct Holds {
+    registry: Mutex<Registry>,
+    source: watch::Sender<Option<Arc<EventSource>>>,
+    connections: Mutex<HashMap<Uuid, Arc<attachment::Controls>>>,
+    #[cfg(test)]
+    fixture_host: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Default)]
+struct Registry {
+    views: HashMap<Uuid, Hold>,
+    sessions: HashMap<String, watch::Sender<Vec<String>>>,
+    workers: JoinSet<()>,
+    closed: bool,
+    sequence: u64,
+}
+
+struct Hold {
+    workspace: String,
+    session: String,
+    expires: Instant,
+    sequence: u64,
+    channel: Option<Arc<channel::Window>>,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if let Some(channel) = &self.channel {
+            channel.retire();
+        }
+    }
+}
+
+impl Registry {
+    fn sync(&mut self, now: Instant) {
+        self.views.retain(|_, hold| hold.expires > now);
+        self.sessions.retain(|session, tx| {
+            let holders = self.views.values().filter(|hold| &hold.session == session).collect::<Vec<_>>();
+            if holders.is_empty() {
+                tx.send_replace(Vec::new());
+                return false;
+            }
+            let mut workspaces = HashMap::new();
+            for hold in holders {
+                let earliest = workspaces.entry(&hold.workspace).or_insert(hold.sequence);
+                *earliest = (*earliest).min(hold.sequence);
+            }
+            let mut workspaces: Vec<_> = workspaces.into_iter().collect();
+            workspaces.sort_unstable_by_key(|(_, sequence)| *sequence);
+            let holders: Vec<_> = workspaces.into_iter().rev().map(|(workspace, _)| workspace.clone()).collect();
+            tx.send_if_modified(|previous| {
+                if *previous == holders {
+                    return false;
+                }
+                *previous = holders;
+                true
+            });
+            true
+        });
+        while self.workers.try_join_next().is_some() {}
+    }
+
+    fn put(&mut self, id: Uuid, body: Target, now: Instant, rune: bool) -> Result<(), &'static str> {
+        if self.closed {
+            return Err(UNAVAILABLE);
+        }
+        self.sync(now);
+        let previous = self.views.get(&id);
+        let replaces_session = previous.is_some_and(|previous| {
+            previous.session != body.session_id
+                && !self.views.iter().any(|(key, hold)| *key != id && hold.session == previous.session)
+        });
+        if self.sessions.len() >= MAX_SESSIONS && !self.sessions.contains_key(&body.session_id) && !replaces_session {
+            return Err("Too many attached browser sessions");
+        }
+        if let Some(previous) = self.views.get_mut(&id)
+            && previous.session == body.session_id
+            && previous.workspace == body.workspace_id
+            && previous.channel.is_some() == rune
+        {
+            previous.expires = now + HOLD;
+            return Ok(());
+        }
+        self.sequence += 1;
+        self.views.insert(
+            id,
+            Hold {
+                workspace: body.workspace_id,
+                session: body.session_id,
+                expires: now + HOLD,
+                sequence: self.sequence,
+                channel: rune.then(|| Arc::new(channel::Window::default())),
+            },
+        );
+        Ok(())
+    }
+}
+
+impl Holds {
+    fn acquire(&self, app: &Shared, id: Uuid, body: Target, rune: bool) -> Result<(), &'static str> {
+        let mut registry = self.registry.lock().unwrap();
+        let now = Instant::now();
+        let session = body.session_id.clone();
+        registry.put(id, body, now, rune)?;
+        if !registry.sessions.contains_key(&session) {
+            let (tx, rx) = watch::channel(Vec::new());
+            registry.sessions.insert(session.clone(), tx);
+            registry.workers.spawn(attachment::run(app.clone(), session, rx, self.source.subscribe()));
+        }
+        registry.sync(now);
+        Ok(())
+    }
+
+    fn channel(&self, id: Uuid) -> Option<Arc<channel::Window>> {
+        let registry = self.registry.lock().unwrap();
+        let hold = registry.views.get(&id)?;
+        (hold.expires > Instant::now()).then_some(())?;
+        hold.channel.clone()
+    }
+
+    fn windows(&self, session: &str, owners: &[String]) -> (Vec<(Uuid, Arc<channel::Window>)>, bool) {
+        let now = Instant::now();
+        let registry = self.registry.lock().unwrap();
+        let mut candidates: Vec<_> = registry
+            .views
+            .iter()
+            .filter(|(_, hold)| hold.expires > now && hold.session == session && owners.contains(&hold.workspace))
+            .collect();
+        candidates.sort_unstable_by_key(|(_, hold)| std::cmp::Reverse(hold.sequence));
+        let legacy = candidates.iter().any(|(_, hold)| hold.channel.is_none());
+        (candidates.into_iter().filter_map(|(id, hold)| Some((*id, hold.channel.clone()?))).collect(), legacy)
+    }
+
+    fn release(&self, id: Uuid) {
+        let mut registry = self.registry.lock().unwrap();
+        registry.views.remove(&id);
+        registry.sync(Instant::now());
+    }
+
+    pub(crate) fn event_source(&self, endpoint: Arc<Endpoint>) -> DropGuard {
+        let ended = CancellationToken::new();
+        self.source.send_replace(Some(Arc::new(EventSource { endpoint, ended: ended.clone() })));
+        ended.drop_guard()
+    }
+
+    pub(crate) fn control(&self, endpoint: &Arc<Endpoint>, data: &Value) {
+        let Some(id) = data["connectionID"].as_str().and_then(|id| Uuid::parse_str(id).ok()) else { return };
+        let entry = self.connections.lock().unwrap().get(&id).cloned();
+        if let Some(entry) = entry.filter(|entry| Arc::ptr_eq(endpoint, &entry.source.endpoint)) {
+            entry.submit(data);
+        }
+    }
+
+    pub(crate) async fn run(app: Shared, shutdown: CancellationToken) {
+        let mut sweep = tokio::time::interval(SWEEP);
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => break,
+                _ = sweep.tick() => app.native_browser.registry.lock().unwrap().sync(Instant::now()),
+            }
+        }
+        let mut workers = {
+            let mut registry = app.native_browser.registry.lock().unwrap();
+            registry.closed = true;
+            registry.views.clear();
+            registry.sync(Instant::now());
+            std::mem::take(&mut registry.workers)
+        };
+        workers.shutdown().await;
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Target {
+    workspace_id: String,
+    session_id: String,
+}
+
+fn hold_id(raw: &str) -> Result<Uuid, Error> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|id| {
+            raw.len() == 36
+                && (id.is_nil()
+                    || id.as_u128() == u128::MAX
+                    || id.get_variant() == uuid::Variant::RFC4122 && (1..=8).contains(&id.get_version_num()))
+        })
+        .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid browser hold"))
+}
+
+pub(crate) const PREFIX: &str = "/api/native-browser/holds/";
+
+pub(crate) fn routes() -> Router<Shared> {
+    Router::new().route("/api/native-browser/holds/{hold_id}", put(acquire).delete(release)).merge(channel::routes())
+}
+
+async fn acquire(
+    State(app): State<Shared>,
+    local: Option<Extension<crate::auth::LocalBrowserHold>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    payload: Result<Json<Target>, JsonRejection>,
+) -> Result<Status, Error> {
+    check_local(local)?;
+    let id = hold_id(&id)?;
+    let Json(body) = payload
+        .ok()
+        .filter(|Json(body)| {
+            [&body.workspace_id, &body.session_id].into_iter().all(|id| (1..=256).contains(&id.encode_utf16().count()))
+        })
+        .ok_or_else(|| error(Status::BAD_REQUEST, "Invalid browser hold"))?;
+    let available = native_parent::available() && !crate::config::native_browser_automation_unavailable();
+    #[cfg(test)]
+    let available = available || app.native_browser.fixture_host.load(std::sync::atomic::Ordering::Relaxed);
+    if !available {
+        return Err(error(Status::CONFLICT, UNAVAILABLE));
+    }
+    let rune = headers.get(channel::HEADER).is_some_and(|header| header == "1");
+    app.native_browser.acquire(&app, id, body, rune).map_err(|why| error(Status::CONFLICT, why))?;
+    Ok(Status::NO_CONTENT)
+}
+
+async fn release(
+    State(app): State<Shared>,
+    local: Option<Extension<crate::auth::LocalBrowserHold>>,
+    Path(id): Path<String>,
+) -> Result<Status, Error> {
+    check_local(local)?;
+    app.native_browser.release(hold_id(&id)?);
+    Ok(Status::NO_CONTENT)
+}
+
+fn check_local(local: Option<Extension<crate::auth::LocalBrowserHold>>) -> Result<(), Error> {
+    local.map(|_| ()).ok_or_else(|| error(Status::FORBIDDEN, "Local views only"))
+}
+
+#[cfg(test)]
+mod tests;

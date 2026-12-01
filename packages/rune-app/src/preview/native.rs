@@ -1,5 +1,6 @@
 //! Desktop native child-webview adapter attached to Rune's window handle
 //! (Windows WebView2, macOS `WKWebView`, Linux `WebKitGTK`).
+use super::native_browser_bridge::Document;
 use crate::backend::Backend;
 use codenomad_desktop_webview::{
     Bounds, CookieSeed, CreateConfig, EmbeddedWebView, ParentWindow, ResolvedStorage, ViewKind,
@@ -13,6 +14,7 @@ pub(super) struct PlatformHost {
     failed_key: Option<(ViewKind, String)>,
     view: Option<EmbeddedWebView>,
     unavailable_key: Option<&'static str>,
+    document: Document,
 }
 
 impl Default for PlatformHost {
@@ -23,6 +25,7 @@ impl Default for PlatformHost {
             failed_key: None,
             view: None,
             unavailable_key: None,
+            document: Document::default(),
         }
     }
 }
@@ -120,6 +123,24 @@ impl PlatformHost {
         self.unavailable_key
     }
 
+    pub(super) fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub(super) fn document_mut(&mut self) -> &mut Document {
+        &mut self.document
+    }
+
+    pub(super) fn snapshot(
+        &self,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.view
+            .as_ref()
+            .ok_or(WebViewError::RuntimeInitFailed)?
+            .snapshot(callback)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn ensure(
         &mut self,
@@ -185,6 +206,7 @@ impl PlatformHost {
         };
         match EmbeddedWebView::create(config, wake) {
             Ok(view) => {
+                self.document = Document::new();
                 self.active_key = Some(key);
                 self.active_restricted = restricted;
                 self.failed_key = None;
@@ -237,6 +259,7 @@ impl PlatformHost {
             return;
         };
         if !visible {
+            self.document.visible = false;
             view.set_visible(false);
             return;
         }
@@ -246,9 +269,10 @@ impl PlatformHost {
         if let Some(rect) = logical_rect
             && let Some(bounds) = Bounds::from_logical(rect, scale)
         {
-            let _ = view.set_bounds(bounds, scale);
-            view.set_visible(true);
+            self.document.visible = view.set_bounds(bounds, scale).is_ok();
+            view.set_visible(self.document.visible);
         } else {
+            self.document.visible = false;
             view.set_visible(false);
         }
     }
@@ -259,6 +283,7 @@ impl PlatformHost {
         };
         let events = view.poll_events();
         for event in &events {
+            self.document.observe(event);
             if let WebViewEvent::InitFailed(err) = event {
                 self.unavailable_key = Some(error_to_i18n_key(*err));
             }
@@ -267,12 +292,14 @@ impl PlatformHost {
     }
 
     pub(super) fn hide(&mut self) {
+        self.document.visible = false;
         if let Some(view) = &mut self.view {
             view.set_visible(false);
         }
     }
 
     pub(super) fn close(&mut self) {
+        self.document = Document::default();
         if let Some(mut view) = self.view.take() {
             view.close();
         }

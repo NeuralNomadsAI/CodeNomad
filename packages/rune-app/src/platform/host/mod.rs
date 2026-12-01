@@ -737,16 +737,28 @@ fn dispatch_developer(
         .name("codenomad-developer-automation".into())
         .spawn(move || {
             let _permit = permit;
-            let is_cancelled = || {
+            let is_cancelled = Arc::new(move || {
                 shutdown.load(Ordering::SeqCst) || authority.load(Ordering::SeqCst) != generation
+            });
+            let run = || {
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                if matches!(method.as_str(), "browser.probe" | "browser.execute") {
+                    return crate::preview::native_browser_bridge::accept(
+                        &method,
+                        params,
+                        expires,
+                        is_cancelled.clone(),
+                    );
+                }
+                crate::platform::automation::handle_native_request(
+                    &method,
+                    &params,
+                    &identity,
+                    expires,
+                    &*is_cancelled,
+                )
             };
-            let response = match crate::platform::automation::handle_native_request(
-                &method,
-                &params,
-                &identity,
-                expires,
-                &is_cancelled,
-            ) {
+            let response = match run() {
                 Ok(result) => protocol::native_ok(&worker_id, result),
                 Err(message) => protocol::native_error(&worker_id, &message),
             };

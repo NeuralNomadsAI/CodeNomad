@@ -749,6 +749,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
             let lanes = Arc::new(Lanes::default());
             let permissions = Arc::new(crate::sessions::permission_mode::RefreshQueue::default());
             let mut connected = false;
+            let mut browser_source = None;
             loop {
                 let next = tokio::select! {
                     biased;
@@ -792,10 +793,15 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                         break;
                     }
                     connected = true;
+                    browser_source = Some(app.native_browser.event_source(endpoint.clone()));
                     status(&app, "connected", None);
                     // Reference: bundled plugins are provisioned on every OpenCode connection.
                     crate::extensions::lifecycle::connected();
                     tokio::spawn(lanes.receipts.clone().run(app.clone(), endpoint.clone(), lanes.failed.clone()));
+                }
+                if kind == crate::native_browser::CONTROL_EVENT {
+                    app.native_browser.control(&endpoint, &event["data"]);
+                    continue;
                 }
                 permissions.enqueue(&app, &endpoint, &lanes.failed, &event);
                 if kind == "server.connected" {
@@ -863,6 +869,7 @@ pub async fn bridge(app: Shared, shutdown: CancellationToken) {
                     break;
                 }
             }
+            drop(browser_source);
             lanes.failed.cancel();
         }
         if shutdown.is_cancelled() {

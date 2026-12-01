@@ -228,7 +228,26 @@ pub struct EmbeddedWebView {
     inner: android_impl::PlatformWebView,
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+type SnapshotCallback = Box<dyn FnOnce(Result<String, WebViewError>)>;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const SNAPSHOT_PROGRAM: &str = concat!(
+    "(() => { const request = '{\"op\":\"tree\"}';",
+    include_str!("../../../packages/server/src/automation/page/webkit/read.generated.js"),
+    "})()"
+);
+
 impl EmbeddedWebView {
+    /// Read the native guest's accessibility tree. The host chooses the fixed reader.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    pub fn snapshot(
+        &self,
+        callback: impl FnOnce(Result<String, WebViewError>) + 'static,
+    ) -> Result<(), WebViewError> {
+        self.inner.snapshot(Box::new(callback))
+    }
+
     pub fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
         if !is_allowed_navigation_url(&config.initial_url) {
             return Err(WebViewError::InvalidUrl);

@@ -78,6 +78,7 @@ struct Inner {
     last_bounds: Option<Bounds>,
     last_visible: Option<bool>,
     current_origin: Option<String>,
+    navigation: Option<u64>,
     events: VecDeque<WebViewEvent>,
     wake: Wake,
 }
@@ -188,6 +189,47 @@ pub(crate) struct PlatformWebView {
 }
 
 impl PlatformWebView {
+    pub(crate) fn snapshot(&self, callback: crate::SnapshotCallback) -> Result<(), WebViewError> {
+        let view = {
+            let state = self
+                .inner
+                .try_borrow()
+                .map_err(|_| WebViewError::RuntimeInitFailed)?;
+            if state.disposed
+                || state.restricted
+                || state.last_visible != Some(true)
+                || state.kind != ViewKind::WebPreview
+            {
+                return Err(WebViewError::RuntimeInitFailed);
+            }
+            state
+                .webview
+                .clone()
+                .ok_or(WebViewError::RuntimeInitFailed)?
+        };
+        let handler = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+            move |result, tree| {
+                callback(
+                    result
+                        .map(|()| tree)
+                        .map_err(|_| WebViewError::RuntimeInitFailed),
+                );
+                Ok(())
+            },
+        ));
+        let method = CoTaskMemPWSTR::from("Accessibility.getFullAXTree");
+        let params = CoTaskMemPWSTR::from("{}");
+        // SAFETY: this fixed read is dispatched on the owning STA, without holding the view borrow.
+        unsafe {
+            view.CallDevToolsProtocolMethod(
+                *method.as_ref().as_pcwstr(),
+                *params.as_ref().as_pcwstr(),
+                &handler,
+            )
+        }
+        .map_err(|_| WebViewError::RuntimeInitFailed)
+    }
+
     pub(crate) fn create(config: CreateConfig, wake: Wake) -> Result<Self, WebViewError> {
         let ParentWindow::Win32(parent_hwnd) = config.parent else {
             return Err(WebViewError::InvalidWindowHandle);
@@ -224,6 +266,7 @@ impl PlatformWebView {
             last_bounds: None,
             last_visible: Some(false),
             current_origin: initial_origin,
+            navigation: None,
             events: VecDeque::new(),
             wake,
         }));
@@ -537,7 +580,14 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
                             if let Some(origin) = extract_origin(&uri) {
                                 guard.current_origin = Some(origin);
                             }
-                            guard.push_event(WebViewEvent::NavigationStarting(uri));
+                            let mut navigation = 0;
+                            // Redirects share the same native ID as the start.
+                            if unsafe { args.NavigationId(&mut navigation) }.is_ok()
+                                && guard.navigation != Some(navigation)
+                            {
+                                guard.navigation = Some(navigation);
+                                guard.push_event(WebViewEvent::NavigationStarting(uri));
+                            }
                             true
                         }
                     }
@@ -572,17 +622,19 @@ fn install_handlers(inner: &Rc<RefCell<Inner>>, webview: &ICoreWebView2) {
 
     let nav_done_inner = Rc::clone(inner);
     let nav_done = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
-        let success = args
-            .and_then(|a| {
-                let mut ok = windows_core::BOOL(0);
-                unsafe { a.IsSuccess(&mut ok) }.ok().map(|()| ok.as_bool())
-            })
-            .unwrap_or(false);
+        let Some(args) = args else { return Ok(()) };
+        let mut navigation = 0;
+        if unsafe { args.NavigationId(&mut navigation) }.is_err() {
+            return Ok(());
+        }
+        let mut succeeded = windows_core::BOOL(0);
+        let success = unsafe { args.IsSuccess(&mut succeeded) }.is_ok() && succeeded.as_bool();
         let (can_go_back, can_go_forward) = sender
             .map(|s| read_history_flags(&s))
             .unwrap_or((false, false));
         if let Ok(mut guard) = nav_done_inner.try_borrow_mut()
             && !guard.disposed
+            && guard.navigation == Some(navigation)
         {
             guard.push_event(WebViewEvent::NavigationCompleted {
                 success,

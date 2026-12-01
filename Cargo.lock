@@ -762,6 +762,7 @@ dependencies = [
  "block2 0.6.2",
  "gdkx11",
  "gtk",
+ "javascriptcore-rs",
  "jni-sys 0.3.1",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

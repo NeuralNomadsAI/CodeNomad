@@ -275,6 +275,9 @@ async fn admit_inner(
     }
     let supplied = h.get(header::ORIGIN).cloned();
     let origin_ok = supplied.as_ref().is_some_and(|v| v == channel.origin.as_str());
+    if path.starts_with(crate::native_browser::PREFIX) {
+        return cors(reply(Status::FORBIDDEN, "Local views only"), supplied.filter(|_| origin_ok));
+    }
     let server = h.get("x-codenomad-server-request").is_some_and(|v| v == "1");
     let direct = channel.ingress || devices::direct_origin(&channel.origin);
     let server_pair = path == "/api/remote-control/server-pair";

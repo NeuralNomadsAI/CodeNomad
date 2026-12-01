@@ -14,6 +14,7 @@ mod host;
 mod integrations;
 mod memory;
 mod meta;
+mod native_browser;
 #[rustfmt::skip] // Frozen while its contract is redesigned: moved, never reformatted.
 mod missions;
 mod opencode;
@@ -193,6 +194,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         .merge(usage::routes())
         .merge(provider_usage::routes())
         .merge(previews::routes())
+        .merge(native_browser::routes())
         .merge(opencode::routes())
         .merge(opencode::install::routes());
 
@@ -210,6 +212,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     let plugins_stop = CancellationToken::new();
     let plugins = extensions::lifecycle::start(&state, plugins_stop.clone())?;
     tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
+    let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
     let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
     let remote_router = routes
@@ -272,6 +275,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     })
     .await;
     shutdown.cancel();
+    browser_holds.await?;
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
     // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).

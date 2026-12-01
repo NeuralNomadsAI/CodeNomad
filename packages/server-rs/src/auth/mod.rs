@@ -77,6 +77,10 @@ const TOKEN_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 pub struct Principal(pub CancellationToken);
+
+/// Marked only on the local HTTP listener after provenance checks.
+#[derive(Clone, Copy)]
+pub(crate) struct LocalBrowserHold;
 impl Principal {
     /// Refuses once the session that admitted the request has ended.
     pub fn live(&self) -> Result<(), Error> {
@@ -442,6 +446,19 @@ pub async fn admit(State(app): State<Shared>, req: Request, next: Next) -> Resul
 
 async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Response, Error> {
     let (key, device) = cookies(req.headers(), app.auth.cookie_name())?;
+    if req.uri().path().starts_with(crate::native_browser::PREFIX) {
+        let loopback = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|peer| peer.0.ip().to_canonical().is_loopback());
+        if !loopback
+            || device.is_some()
+            || ["x-codenomad-server-request", "via"].iter().any(|h| req.headers().contains_key(*h))
+        {
+            return Err(error(Status::FORBIDDEN, "Local views only"));
+        }
+        req.extensions_mut().insert(LocalBrowserHold);
+    }
     let host = req.headers().get(header::HOST).and_then(|x| x.to_str().ok()).unwrap_or("");
     let selected = [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)];
     if !selected.iter().any(|expected| expected == host) || req.headers().get_all(header::HOST).iter().count() != 1 {
