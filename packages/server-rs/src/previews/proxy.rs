@@ -154,7 +154,10 @@ fn response_headers(mut headers: HeaderMap, url: &Url, base: &str, ws: bool, opa
             && target.username().is_empty()
             && target.password().is_none()
             && let Ok(location) = HeaderValue::from_str(&format!(
-                "{base}{}{}{}", target.path(), suffix('?', target.query()), suffix('#', target.fragment())
+                "{base}{}{}{}",
+                target.path(),
+                suffix('?', target.query()),
+                suffix('#', target.fragment())
             ))
         {
             headers.insert(header::LOCATION, location);
