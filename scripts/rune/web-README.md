@@ -95,7 +95,7 @@ $env:RUNE_SERVER_EXE = '<chemin-absolu-vers-codenomad-rs.exe>'
 node scripts/rune/web-fixture.mjs
 ```
 
-`bundle-manifest.json` recense les empreintes SHA-256 des fichiers publics et du module d'entrée, les versions des outils et les tailles brutes, gzip niveau 9 et Brotli qualité 5. Les totaux décrivent les représentations par encodage, hors manifeste. Chaque ressource plus petite en Brotli possède une copie `.br` répertoriée sous `compressed` / `compressedTotals` (empreinte SHA-256 et taille), servie avec `Content-Encoding: br`. Les versions Alpha compilent le module avec `--profile wasm-dist` et utilisent `--brotli-only-wasm` : seul `app_bg.wasm.br` est stocké, en qualité 7, et `codenomad-rs` sert à la même URL les octets bruts en flux pour les clients sans Brotli.
+`bundle-manifest.json` recense les empreintes SHA-256 des fichiers publics et du module d'entrée, les versions des outils et les tailles brutes, gzip niveau 9 et Brotli qualité 5. Les totaux décrivent les représentations par encodage, hors manifeste. Chaque ressource plus petite en Brotli possède une copie `.br` répertoriée sous `compressed` / `compressedTotals` (empreinte SHA-256 et taille), servie avec `Content-Encoding: br`. Les versions Alpha compilent le module avec `--profile wasm-dist` et utilisent `--brotli-only-wasm` : seul `app_bg.wasm.br` est stocké, en qualité 9, et `codenomad-rs` sert à la même URL les octets bruts en flux pour les clients sans Brotli. La page Rune précharge le module pendant le chargement du JavaScript.
 
 ```text
 node scripts/rune/web-smoke.mjs --url http://127.0.0.1:<port-fixture>/

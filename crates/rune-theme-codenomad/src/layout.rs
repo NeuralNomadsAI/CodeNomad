@@ -80,17 +80,8 @@ pub fn button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = Rc::new(press);
-    let press = action.clone();
-    let button = rune_kit::Button::new(label)
-        .disabled(disabled)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit(dark()));
-    if disabled {
-        button
-    } else {
-        button.on_key(enter_action(action))
-    }
+    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
+    build_button(label, rune_kit::ButtonVariant::Neutral, action)
 }
 pub fn primary_button<S: 'static>(
     label: &str,
@@ -104,17 +95,30 @@ pub fn primary_button_tx<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let action = Rc::new(press);
-    let press = action.clone();
-    let button = rune_kit::Button::new(label)
-        .variant(rune_kit::ButtonVariant::Submit)
-        .disabled(disabled)
-        .on_press_tx(move |s, tx| press(s, tx))
-        .build(&kit(dark()));
-    if disabled {
-        button
-    } else {
-        button.on_key(enter_action(action))
+    let action = (!disabled).then(|| Rc::new(press) as ButtonAction<S>);
+    build_button(label, rune_kit::ButtonVariant::Submit, action)
+}
+
+type ButtonAction<S> = Rc<dyn Fn(&mut S, &mut rune::Tx)>;
+
+// Keep the widget construction shared by callers with different action closures.
+#[inline(never)]
+fn build_button<S: 'static>(
+    label: &str,
+    variant: rune_kit::ButtonVariant,
+    action: Option<ButtonAction<S>>,
+) -> El {
+    let button = rune_kit::Button::new(label).variant(variant);
+    let kit = kit(dark());
+    match action {
+        Some(action) => {
+            let press = action.clone();
+            button
+                .on_press_tx(move |s, tx| press(s, tx))
+                .build(&kit)
+                .on_key(enter_action(action))
+        }
+        None => button.disabled(true).build(&kit),
     }
 }
 pub fn clear_focus(tx: &mut rune::Tx) {
@@ -131,7 +135,7 @@ pub fn focusable_disabled_button(label: &str) -> El {
 }
 
 pub(crate) fn enter_action<S: 'static>(
-    action: Rc<impl Fn(&mut S, &mut rune::Tx) + 'static>,
+    action: Rc<impl Fn(&mut S, &mut rune::Tx) + 'static + ?Sized>,
 ) -> impl Fn(&mut S, &rune::KeyEvent, &mut rune::Tx) -> bool + 'static {
     move |s, key, tx| {
         if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {

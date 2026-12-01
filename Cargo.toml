@@ -36,3 +36,7 @@ strip = "symbols"
 
 [profile.wasm-dist]
 inherits = "dist"
+
+# Keep text, layout, rendering and protocol dependencies at -O3.
+[profile.wasm-dist.package.codenomad-rune-app]
+opt-level = "s"
