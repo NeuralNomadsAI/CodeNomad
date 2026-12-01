@@ -736,7 +736,7 @@ pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn current_session_instructions(
+pub(crate) fn current_session_instructions(
     s: &State,
 ) -> codenomad_client::session_instructions::SessionInstructions {
     codenomad_client::session_instructions::SessionInstructions {

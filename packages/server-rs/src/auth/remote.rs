@@ -22,7 +22,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
     ("POST",r"^/api/filesystem/folders$"),
     ("POST",r"^/api/panel-extensions(?:/inspect)?$"),
     ("PATCH DELETE",r"^/api/panel-extensions/[^/]+$"),
-    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|sessions/[^/]+/(?:permission-receipts|automations)))?$"),
+    ("GET",r"^/api/workspaces/[^/]+(?:/(?:background-shells|git-branches|repository-source|worktrees|pending-requests|sessions/[^/]+/(?:permission-receipts|automations|goal)))?$"),
     ("POST",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+/(?:pause|resume)$"),
     ("DELETE",r"^/api/workspaces/[^/]+/sessions/[^/]+/automations/[^/]+$"),
     ("GET PUT",r"^/api/workspaces/[^/]+/sessions/[^/]+/permission-mode$"),

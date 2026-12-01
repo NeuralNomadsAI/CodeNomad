@@ -118,6 +118,7 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
             Event::SessionDeleted => session_deleted = true,
             Event::Workspace(
                 event @ (codenomad_client::transport::WorkspaceEvent::PluginsChanged { .. }
+                | codenomad_client::transport::WorkspaceEvent::SessionGoalChanged { .. }
                 | codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {
                     ..
                 }
@@ -435,6 +436,7 @@ fn drain_chat(
                 event @ (codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {
                     ..
                 }
+                | codenomad_client::transport::WorkspaceEvent::SessionGoalChanged { .. }
                 | codenomad_client::transport::WorkspaceEvent::IntegrationCatalogChanged {
                     ..
                 }),

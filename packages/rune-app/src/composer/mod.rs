@@ -43,7 +43,7 @@ mod web_bang;
 pub(crate) use actions::command_held;
 pub(crate) use actions::{
     Owner, UnconfirmedPrompt, acknowledge, can_send, confirm_unconfirmed_id, confirmed_rows,
-    reconcile, send, settle_pending,
+    current_session_instructions, reconcile, send, settle_pending,
 };
 pub(crate) use auto_session::{
     AutoSession, cancel as cancel_auto_session, poll as poll_auto_session,

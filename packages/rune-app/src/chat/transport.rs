@@ -74,6 +74,8 @@ fn launch(
     placement: Option<HistoryFence>,
     initial_window: Option<InitialWindow>,
 ) {
+    s.status_services.hide_goal();
+    let goal_drain = s.goal_read_drain.clone();
     s.status_usage.attach();
     s.status_permissions.attach(match &startup {
         Startup::Bound(backend) => Some(backend),
@@ -139,6 +141,7 @@ fn launch(
     let wake = s.wake.clone();
     let previous = crate::settings::stop_before_conversation(s);
     crate::platform::spawn(async move {
+        goal_drain.wait().await;
         if let Some(previous) = previous {
             let _ = previous.recv().await;
         }

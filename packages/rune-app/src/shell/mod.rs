@@ -18,6 +18,7 @@ mod sidebar;
 mod sidebar_filters_tests;
 pub(crate) mod status_automations;
 pub(crate) mod status_background_shells;
+pub(crate) mod status_goal;
 pub(crate) mod status_permissions;
 pub(crate) mod status_services;
 pub(crate) mod status_usage;

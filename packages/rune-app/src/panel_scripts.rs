@@ -310,6 +310,14 @@ fn scope(backend: &Backend) -> (&str, &str) {
 }
 
 impl Host {
+    fn active_panel(&self) -> Option<&Running> {
+        self.panels.get(self.active.as_ref()?)
+    }
+
+    pub(crate) fn covers_status(&self) -> bool {
+        self.active_panel().is_some()
+    }
+
     /// The installed packages whose panels run.
     pub(crate) fn enabled(&self) -> impl Iterator<Item = &Package> {
         self.packages
@@ -730,10 +738,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// The active panel, when a script covers the right panel's own tabs.
 pub(crate) fn view(s: &State) -> Option<El> {
-    let running = s
-        .panel_scripts
-        .panels
-        .get(s.panel_scripts.active.as_ref()?)?;
+    let running = s.panel_scripts.active_panel()?;
     Some(
         running
             .panel

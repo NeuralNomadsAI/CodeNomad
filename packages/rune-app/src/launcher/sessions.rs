@@ -745,6 +745,16 @@ fn choose_from_inner(
         crate::shell::blank_cleanup::abort_for_session(s, id);
     }
     crate::timeline::search::cancel_destination(s);
+    // Both cold startup paths wait for the displaced Status request to release its read.
+    if known.is_some() {
+        s.status_services.hide_goal();
+    }
+    let goal_drain = known.is_some().then(|| s.goal_read_drain.clone());
+    let prefetch_done = known.is_some().then(|| {
+        let (done, completion) = bounded(1);
+        s.goal_read_drain.track_prefetch(completion);
+        done
+    });
     if candidates
         .first()
         .is_some_and(|(id, _)| crate::workspace::active_session(s) != Some(id.as_str()))
@@ -783,21 +793,22 @@ fn choose_from_inner(
             let (window_out, reader) = bounded(1);
             let (display_out, display) = bounded(1);
             let current = fence.clone();
+            let goal_drain = goal_drain.clone();
             crate::platform::spawn(async move {
+                if let Some(drain) = goal_drain {
+                    drain.wait().await;
+                }
                 if let Some(Some(page)) = codenomad_client::runtime::until_closed(
                     &window_out,
                     candidate.prefetch_window_for(&current),
                 )
                 .await
                 {
-                    if display_out
-                        .try_send((page.stamp.clone(), page.page.clone()))
-                        .is_ok()
-                    {
-                        wake();
-                    }
+                    let _ = display_out.try_send((page.stamp.clone(), page.page.clone()));
                     let _ = window_out.try_send(page);
                 }
+                drop(prefetch_done);
+                wake();
             });
             WindowPrefetch {
                 display,
@@ -817,6 +828,9 @@ fn choose_from_inner(
         stamp_out
     });
     l.launch_job("sessionList.reload.error", true, async move {
+        if let Some(drain) = goal_drain {
+            drain.wait().await;
+        }
         let mut missing = Vec::new();
         for (id, step) in candidates {
             let started = Instant::now();

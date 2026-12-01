@@ -29,12 +29,7 @@ pub(super) async fn rejected_by_authentication(
     wake: &crate::Wake,
     wire: &stream::State,
 ) -> Option<bool> {
-    let authenticated = backend.authentication_status().await;
-    if matches!(authenticated, Ok(true)) {
-        return None;
-    }
-    close_for_authentication(wire, out).await;
-    let confirmed = matches!(authenticated, Ok(false));
+    let confirmed = check_send_authentication(backend, wire, out).await?;
     // A pre-dispatch middleware 401 proved no native POST left the server regardless of /api/auth/status availability.
     let outcome = if before_dispatch {
         PromptOutcome::Rejected
@@ -51,4 +46,17 @@ pub(super) async fn rejected_by_authentication(
     )
     .await;
     Some(confirmed)
+}
+
+pub(super) async fn check_send_authentication(
+    backend: &Backend,
+    wire: &stream::State,
+    out: &Sender<Event>,
+) -> Option<bool> {
+    let authenticated = backend.authentication_status().await;
+    if matches!(authenticated, Ok(true)) {
+        return None;
+    }
+    close_for_authentication(wire, out).await;
+    Some(matches!(authenticated, Ok(false)))
 }

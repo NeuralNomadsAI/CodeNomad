@@ -79,6 +79,7 @@ pub fn document(
         "opencode-admin",
         "settings-atomic-patches",
         "conversation-permissions",
+        "session-goals",
         "speech",
     ];
     if config::serve() || bench::missions_run() {
@@ -263,12 +264,11 @@ mod tests {
             "history-search",
             "opencode-admin",
             "speech",
+            "session-goals",
         ] {
             assert!(unique.contains(required), "missing capability {required} in {caps:?}");
         }
-        for undeclared in ["force-worktree-delete", "session-goals"] {
-            assert!(!unique.contains(undeclared), "unported/refused capability {undeclared} must remain undeclared");
-        }
+        assert!(!unique.contains("force-worktree-delete"));
 
         // Build the real route tree mounted in `main.rs` with a sentinel 418 fallback so any
         // unmounted route returns 418 while mounted route families execute their real handlers.
@@ -347,6 +347,7 @@ mod tests {
             ("workspace-clone", reqwest::Method::POST, "/api/workspaces/clone"),
             ("history-search", reqwest::Method::POST, "/api/workspaces/missing/session-history/query"),
             ("history-prefetch", reqwest::Method::POST, "/api/workspaces/missing/session-history/window"),
+            ("session-goals", reqwest::Method::GET, "/api/workspaces/missing/sessions/ses_1/goal"),
             ("background-shells", reqwest::Method::GET, "/api/workspaces/missing/background-shells?directory=/x"),
             ("config-files", reqwest::Method::GET, "/api/config-files"),
             ("previews", reqwest::Method::POST, "/api/previews"),
@@ -443,11 +444,12 @@ mod tests {
             .unwrap();
         assert_eq!(save_ok.status(), reqwest::StatusCode::OK);
 
-        // Confirm mounted speech live route responds (not 418) and unported/refused routes stay undeclared.
+        // Confirm the mounted speech and goal handlers run.
         let live_speech = client.get(format!("{base}/api/speech/conversation/live")).send().await.unwrap();
         assert_eq!(live_speech.status(), reqwest::StatusCode::NOT_FOUND);
         let goals = client.get(format!("{base}/api/workspaces/missing/sessions/ses_1/goal")).send().await.unwrap();
-        assert_eq!(goals.status(), reqwest::StatusCode::IM_A_TEAPOT);
+        assert_eq!(goals.status(), reqwest::StatusCode::FORBIDDEN);
+        assert_eq!(goals.headers()["cache-control"], "no-store");
         let force_delete =
             client.delete(format!("{base}/api/workspaces/missing/worktrees/wt-1?force=true")).send().await.unwrap();
         assert_eq!(force_delete.status(), reqwest::StatusCode::BAD_REQUEST);

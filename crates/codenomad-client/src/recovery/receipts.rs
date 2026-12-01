@@ -5,6 +5,7 @@ use crate::prompt::Prompt;
 use crate::{
     Sender, Wake,
     backend::Backend,
+    prompt::PromptError,
     prompt_shell::ShellError,
     stream,
     transport::{Event, PromptOutcome, publish},
@@ -26,6 +27,24 @@ pub(crate) enum PromptReceipt {
     AuthenticationRequired { confirmed: bool },
 }
 
+pub(super) async fn admitted_command<E: From<PromptError>>(
+    backend: &Backend,
+    instructions: Option<&crate::session_instructions::SessionInstructions>,
+    admitted: impl Fn() -> bool,
+    dispatch: impl Future<Output = Result<(), E>>,
+) -> Result<(), E> {
+    if !admitted() {
+        return Err(PromptError::Rejected.into());
+    }
+    if let Some(instructions) = instructions {
+        backend.sync_session_instructions(instructions).await?;
+    }
+    if !admitted() {
+        return Err(PromptError::Rejected.into());
+    }
+    dispatch.await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn slash(
     backend: &Backend,
@@ -38,37 +57,31 @@ pub(crate) async fn slash(
     text: String,
     instructions: Option<&crate::session_instructions::SessionInstructions>,
 ) -> SlashReceipt {
-    use crate::prompt::PromptError;
-    let outcome = if admitted {
-        let result = if let Some(instructions) = instructions {
-            match backend.sync_session_instructions(instructions).await {
-                Ok(()) => backend.prompt_command(&name, &text).await,
-                Err(error) => Err(error),
+    let result = admitted_command(
+        backend,
+        instructions,
+        || admitted,
+        backend.prompt_command(&name, &text),
+    )
+    .await;
+    let outcome = match result {
+        Ok(()) => PromptOutcome::Confirmed(attempt.clone()),
+        Err(PromptError::Rejected) => PromptOutcome::Rejected,
+        Err(PromptError::Unconfirmed) => PromptOutcome::Unconfirmed,
+        Err(PromptError::AuthenticationRequired { before_dispatch }) => {
+            if let Some(confirmed) =
+                rejected_by_authentication(backend, &attempt, before_dispatch, out, wake, wire)
+                    .await
+            {
+                return SlashReceipt::AuthenticationRequired { confirmed };
             }
-        } else {
-            backend.prompt_command(&name, &text).await
-        };
-        match result {
-            Ok(()) => PromptOutcome::Confirmed(attempt.clone()),
-            Err(PromptError::Rejected) => PromptOutcome::Rejected,
-            Err(PromptError::Unconfirmed) => PromptOutcome::Unconfirmed,
-            Err(PromptError::AuthenticationRequired { before_dispatch }) => {
-                if let Some(confirmed) =
-                    rejected_by_authentication(backend, &attempt, before_dispatch, out, wake, wire)
-                        .await
-                {
-                    return SlashReceipt::AuthenticationRequired { confirmed };
-                }
-                if before_dispatch {
-                    PromptOutcome::Rejected
-                } else {
-                    // Without the pre-dispatch marker, a 401 may come from a detached write or upstream after dispatch.
-                    PromptOutcome::Unconfirmed
-                }
+            if before_dispatch {
+                PromptOutcome::Rejected
+            } else {
+                // Without the pre-dispatch marker, a 401 may come from a detached write or upstream after dispatch.
+                PromptOutcome::Unconfirmed
             }
         }
-    } else {
-        PromptOutcome::Rejected
     };
     publish(
         out,

@@ -1481,6 +1481,15 @@ pub(crate) fn settle_discarded_inbox(s: &mut State) -> bool {
 }
 
 pub(crate) fn resume(s: &mut State, tx: &mut Tx) {
+    if s.reader
+        .as_ref()
+        .is_some_and(|reader| reader.hidden && (!reader.installed || s.messages.is_empty()))
+    {
+        s.status_services.hide_goal();
+        if s.goal_read_drain.defer_resume() {
+            return;
+        }
+    }
     let reading_visible = !s.screen.is_launcher()
         && !crate::git::has_preview(s)
         && !crate::files::has_preview(s)

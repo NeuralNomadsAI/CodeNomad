@@ -306,6 +306,32 @@ pub(super) async fn relay(
     }
     if own && value["type"] == "instance.event" {
         match native["type"].as_str() {
+            Some(crate::session_goal::CHANGED_EVENT)
+                if !moved_away
+                    && b.client.supports(crate::session_goal::CAPABILITY)
+                    && crate::session_goal::valid_session(&b.session)
+                    && native["data"]["sessionID"] == b.session =>
+            {
+                let snapshot = if b
+                    .session_directory
+                    .as_ref()
+                    .is_some_and(|dir| native["location"]["directory"] == dir.as_str())
+                    && native["location"].get("workspaceID").is_none()
+                {
+                    crate::session_goal::goal_snapshot(native["data"].get("goal"))
+                } else {
+                    crate::session_goal::Snapshot::Unavailable
+                };
+                out.send(Input::Workspace(
+                    epoch,
+                    WorkspaceEvent::SessionGoalChanged {
+                        workspace_id: b.workspace.clone(),
+                        session_id: b.session.clone(),
+                        snapshot,
+                    },
+                ))
+                .await?;
+            }
             Some("plugin.updated") => {
                 let directory = native["location"]["directory"]
                     .as_str()
