@@ -51,6 +51,7 @@ pub fn text_format(path: &str) -> Format {
     }
 }
 
+pub(crate) mod folding;
 mod source_text;
 #[cfg(test)]
 mod tests {

@@ -99,17 +99,25 @@ pub(crate) struct Viewport {
 
 impl Viewport {
     pub(super) fn saved_scroll(&self, text: &str) -> ScrollPosition {
+        self.saved_projection(text, None)
+    }
+
+    pub(super) fn saved_projection(&self, text: &str, lines: Option<&[usize]>) -> ScrollPosition {
         let mut saved = self.position.get();
         if saved.anchor.is_none() {
             saved.anchor = saved
                 .layout
-                .and_then(|layout| layout.capture(text, saved.offset[1]));
+                .and_then(|layout| capture(layout, text, saved.offset[1], lines));
         }
         saved
     }
 
     pub(super) fn before_text_replacement(&self, text: &str) {
-        let saved = self.saved_scroll(text);
+        self.before_projection(text, None);
+    }
+
+    pub(super) fn before_projection(&self, text: &str, lines: Option<&[usize]>) {
+        let saved = self.saved_projection(text, lines);
         if saved.anchor.is_some() {
             self.position.set(saved);
             self.arm();
@@ -148,7 +156,24 @@ impl Viewport {
         }
     }
 
-    pub(crate) fn restore(&self, key: &str, text: &str, layout: SourceLayout, tx: &mut rune::Tx) {
+    pub(crate) fn prioritize_match(&self, offset: [f32; 2]) {
+        if self.pending.get() {
+            let mut position = self.position.get();
+            position.offset = offset;
+            position.anchor = None;
+            position.layout = None;
+            self.position.set(position);
+        }
+    }
+
+    pub(crate) fn restore_projected(
+        &self,
+        key: &str,
+        text: &str,
+        layout: SourceLayout,
+        lines: Option<&[usize]>,
+        tx: &mut rune::Tx,
+    ) {
         self.mounted.set(true);
         let old = self.position.get();
         let moved = old.layout != Some(layout);
@@ -157,8 +182,12 @@ impl Viewport {
             if let Some(anchor) = old.anchor.or_else(|| {
                 old.layout
                     .filter(|_| moved)
-                    .and_then(|layout| layout.capture(text, y))
+                    .and_then(|layout| capture(layout, text, y, lines))
             }) {
+                let anchor = lines.map_or(anchor, |lines| {
+                    let line = lines.partition_point(|&line| line <= anchor.line());
+                    anchor.at_line(line.saturating_sub(1))
+                });
                 y = layout.restore(text, anchor).unwrap_or(y);
             }
             self.position.set(ScrollPosition {
@@ -171,6 +200,18 @@ impl Viewport {
             tx.live_only();
         }
     }
+}
+
+fn capture(
+    layout: SourceLayout,
+    text: &str,
+    y: f32,
+    lines: Option<&[usize]>,
+) -> Option<LineAnchor> {
+    let anchor = layout.capture(text, y)?;
+    Some(lines.map_or(anchor, |lines| {
+        anchor.at_line(lines.get(anchor.line()).copied().unwrap_or(anchor.line()))
+    }))
 }
 
 #[cfg(test)]

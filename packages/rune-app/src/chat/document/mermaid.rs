@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flowchart_with_500_edges_renders_and_over_1500_items_stays_source() {
+    fn a_flowchart_with_500_edges_renders_and_501_stays_source() {
         let fence = |edges: usize| {
             let mut body = String::from("```mermaid\nflowchart LR\n");
             for i in 0..edges {
@@ -187,7 +187,7 @@ mod tests {
         assert!(within_cap.find("example-code-0-diagram").is_some());
         assert!(within_cap.find("example-code-0-diagram-toggle").is_some());
 
-        let over_cap = render(&fence(750), false);
+        let over_cap = render(&fence(501), false);
         assert!(over_cap.find("example-code-0-diagram").is_none());
         assert!(over_cap.find("example-code-0-copy").is_some());
         assert!(

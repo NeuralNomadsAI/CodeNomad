@@ -158,7 +158,14 @@ fn scroll_to_match(ui: &super::Ui, offset: usize, dark: bool, wrap: bool, tx: &m
         .unwrap_or((0.0, 0.0));
     let scroll_x = if wrap { 0.0 } else { (x - 40.0).max(0.0) };
     let scroll_y = (y - 2.0 * line_px).max(0.0);
-    let scroll_key = if ui.document.editable() {
+    let folded_source = ui
+        .reader
+        .target()
+        .is_some_and(|target| ui.document.folding(&target.path).has_regions());
+    let scroll_key = if ui.document.editable() || folded_source {
+        ui.document
+            .source_viewport()
+            .prioritize_match([scroll_x, scroll_y]);
         format!("file-source-scroll-{}", ui.document.scope())
     } else {
         "file-source-scroll".to_owned()
@@ -173,6 +180,11 @@ pub(super) fn open_search(ui: &mut super::Ui, wrap: bool, tx: &mut rune::Tx) {
     if !ui.presentation.source {
         ui.presentation.source = true;
         ui.pictures.suspend();
+    }
+    if let Some(target) = ui.reader.target() {
+        // Restore the remembered projection first, then reveal all search results.
+        drop(ui.document.folding(&target.path));
+        ui.document.change_folding(None, false);
     }
     let revision = ui.document.revision();
     let offset = {

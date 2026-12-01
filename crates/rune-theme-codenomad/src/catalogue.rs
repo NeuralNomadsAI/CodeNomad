@@ -76,6 +76,78 @@ fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
             .get(key)?
             .as_str();
     }
+    let fold = match key {
+        "filesPanel.fold.line" => Some(0),
+        "filesPanel.unfold.line" => Some(1),
+        "filesPanel.fold.all" => Some(2),
+        "filesPanel.unfold.all" => Some(3),
+        _ => None,
+    };
+    if let Some(i) = fold {
+        let labels = match locale {
+            "de" => [
+                "Zeile {line} einklappen",
+                "Zeile {line} ausklappen",
+                "Alle einklappen",
+                "Alle ausklappen",
+            ],
+            "es" => [
+                "Plegar línea {line}",
+                "Desplegar línea {line}",
+                "Plegar todo",
+                "Desplegar todo",
+            ],
+            "fr" => [
+                "Plier la ligne {line}",
+                "Déplier la ligne {line}",
+                "Tout plier",
+                "Tout déplier",
+            ],
+            "he" => [
+                "כיווץ שורה {line}",
+                "הרחבת שורה {line}",
+                "כיווץ הכול",
+                "הרחבת הכול",
+            ],
+            "ja" => [
+                "{line} 行目を折りたたむ",
+                "{line} 行目を展開",
+                "すべて折りたたむ",
+                "すべて展開",
+            ],
+            "ne" => [
+                "लाइन {line} खुम्च्याउनुहोस्",
+                "लाइन {line} फुकाउनुहोस्",
+                "सबै खुम्च्याउनुहोस्",
+                "सबै फुकाउनुहोस्",
+            ],
+            "ru" => [
+                "Свернуть строку {line}",
+                "Развернуть строку {line}",
+                "Свернуть всё",
+                "Развернуть всё",
+            ],
+            "tr" => [
+                "{line}. satırı katla",
+                "{line}. satırı aç",
+                "Tümünü katla",
+                "Tümünü aç",
+            ],
+            "zh-Hans" => [
+                "折叠第 {line} 行",
+                "展开第 {line} 行",
+                "全部折叠",
+                "全部展开",
+            ],
+            _ => [
+                "Fold line {line}",
+                "Unfold line {line}",
+                "Fold all",
+                "Unfold all",
+            ],
+        };
+        return Some(labels[i]);
+    }
     if key != "settings.info.updates.feed.alpha" {
         return None;
     }

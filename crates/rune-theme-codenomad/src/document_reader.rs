@@ -6,6 +6,7 @@ use rune_kit::{Markdown, MarkdownStyle, syntax};
 
 mod details;
 pub mod editor;
+pub(crate) mod mermaid_limit;
 mod toolbar;
 pub use details::DetailsState;
 pub use toolbar::{PAPERCLIP, attach_button, copy_button, search_bar, search_button, wrap_button};
@@ -404,7 +405,7 @@ pub fn mermaid_error(dark: bool, message: &str, source: &str) -> El {
                 .font(t.text(TextRole::Mono)),
         )
 }
-/// Combined Mermaid element cap (`nodes + edges + subgraphs`) covering Solid's `maxEdges: 500`.
+/// Kit's independent combined layout budget (`nodes + edges + subgraphs`).
 pub(crate) const MERMAID_MAX_ITEMS: usize = 1_500;
 
 fn markdown_style(dark: bool) -> Box<MarkdownStyle> {
@@ -453,7 +454,7 @@ pub fn markdown<S: 'static>(
                 code_header.clone(),
                 image.clone(),
             );
-            Markdown::new(text)
+            Markdown::new(crate::markdown::file_markdown(text).into_owned())
                 .style(*markdown_style(dark))
                 .tasks_read_only()
                 .selectable(true)
@@ -540,6 +541,9 @@ pub fn code_copy<S: 'static>(
 }
 use crate::workspace_tree::icons as workspace_icons;
 pub fn mermaid(dark: bool, text: &str) -> Option<El> {
+    if mermaid_limit::over_limit(text) {
+        return None;
+    }
     let t = tokens(dark);
     rune_kit::mermaid::render(
         text,
@@ -564,38 +568,41 @@ mod mermaid_tests {
     }
 
     #[test]
-    fn mermaid_renders_up_to_1500_items_and_rejects_above() {
+    fn mermaid_renders_500_edges_and_keeps_501_as_source() {
         assert!(mermaid(false, &chain_flowchart(500)).is_some());
-        // 750 nodes + 749 edges = 1,499 items (< 1,500 ceiling).
-        assert!(mermaid(false, &chain_flowchart(749)).is_some());
-        assert!(mermaid(false, &chain_flowchart(750)).is_none());
+        assert!(mermaid(false, &chain_flowchart(501)).is_none());
 
-        let md = format!("```mermaid\n{}```", chain_flowchart(500));
-        let mut rt = rune::Runtime::new(
-            md,
-            |md, _| {
-                markdown(
-                    false,
-                    md,
-                    "Mermaid diagram",
-                    "Details",
-                    DetailsState::default(),
-                    |_: &mut String, _, _| {},
-                    |_, _| false,
-                    |_, _| rune::el(),
-                    |_| None,
-                )
-            },
-            (880.0, 520.0),
-            rune::Env::new(false, 1.0),
-        );
-        rt.frame(0.02);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|el| el.label.as_deref() == Some("Mermaid diagram")),
-            "markdown file reader must render a 500-edge mermaid fence"
-        );
+        for (edges, preview) in [(500, true), (501, false)] {
+            let md = format!("```mermaid\n{}```", chain_flowchart(edges));
+            let mut rt = rune::Runtime::new(
+                md,
+                |md, _| {
+                    markdown(
+                        false,
+                        md,
+                        "Mermaid diagram",
+                        "Details",
+                        DetailsState::default(),
+                        |_: &mut String, _, _| {},
+                        |_, _| false,
+                        |_, _| rune::el(),
+                        |_| None,
+                    )
+                },
+                (880.0, 520.0),
+                rune::Env::new(false, 1.0),
+            );
+            rt.frame(0.02);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .any(|el| el.label.as_deref() == Some("Mermaid diagram")),
+                preview
+            );
+            if !preview {
+                assert!(rt.accessibility_json().to_string().contains("flowchart LR"));
+            }
+        }
     }
 
     #[test]

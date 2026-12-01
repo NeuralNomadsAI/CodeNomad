@@ -1,6 +1,122 @@
 use super::*;
 
 #[test]
+fn bulk_folding_preserves_the_logical_scroll_anchor() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rune_theme_codenomad::document_reader::editor;
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "fold-scroll"));
+        let text = format!(
+            "fn before() {{\n{}}}\n{}",
+            "    line();\n".repeat(20),
+            "after\n".repeat(120)
+        );
+        open(&mut rt, &http, "main.rs", &STANDARD.encode(text)).await;
+        let m = editor::metrics(false);
+        let y = m.padding + 45.0 * m.style.line_px() + 2.0;
+        rt.update(|s, tx| {
+            let scope = s.files.as_ref().unwrap().document.scope();
+            tx.scroll_to_instant(format!("file-source-scroll-{scope}"), 0.0, y);
+        });
+        rt.frame(0.02);
+        let top = |rt: &Runtime<State>| {
+            rt.state
+                .files
+                .as_ref()
+                .unwrap()
+                .document
+                .source_viewport()
+                .captured_scroll()[1]
+        };
+        assert!((top(&rt) - y).abs() < 1.0);
+        click(&mut rt, "file-fold-all");
+        assert!((top(&rt) - (y - 20.0 * m.style.line_px())).abs() < 1.0);
+        click(&mut rt, "file-unfold-all");
+        assert!((top(&rt) - y).abs() < 1.0);
+    });
+}
+
+#[test]
+fn source_folds_reopen_and_reveal_search_without_changing_saved_text() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    crate::platform::block_on(async {
+        let http = http::Http::new().await;
+        let mut rt = runtime(http.ui(Store::default(), "source-folds"));
+        let text = "fn first() {\n    needle();\n}\nfn second() {\n    keep();\n}\n";
+        let encoded = STANDARD.encode(text);
+        open(&mut rt, &http, "main.rs", &encoded).await;
+        let open_line =
+            |rt: &Runtime<State>| {
+                accessible(&rt.accessibility_json(), "file-fold-0")
+                .expect("first fold control")["name"].as_str().unwrap().to_owned()
+            };
+        assert_eq!(open_line(&rt), "Fold line 1");
+        click(&mut rt, "file-fold-0");
+        assert_eq!(open_line(&rt), "Unfold line 1");
+        assert!(rt.find("file-editor").is_none());
+        let visible = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("file-source-text"))
+                .and_then(|el| el.text)
+                .expect("folded source text")
+        };
+        assert!(!visible(&rt).contains("needle"));
+        click(&mut rt, "file-close");
+        open(&mut rt, &http, "main.rs", &encoded).await;
+        assert_eq!(open_line(&rt), "Unfold line 1");
+        click(&mut rt, "file-fold-0");
+        assert!(rt.find("file-editor").is_some());
+
+        click(&mut rt, "file-fold-all");
+        click(&mut rt, "file-search-toggle");
+        assert!(rt.find("file-editor").is_some());
+        rt.paste("needle");
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.files.as_ref().unwrap().presentation.search.count(),
+            1
+        );
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.02);
+
+        let needle = text.find("needle").unwrap();
+        rt.update(|s, _| {
+            let ui = s.files.as_mut().unwrap();
+            let scope = ui.document.scope();
+            let edit = ui.document.input(scope);
+            edit.set_selection(needle, needle + "needle".len());
+        });
+        rt.frame(0.02);
+        click(&mut rt, "file-fold-0");
+        let shown = visible(&rt);
+        let selected = shown.find("keep").unwrap();
+        rt.update(|_, tx| tx.select_text("file-source-text", selected..selected + "keep".len()));
+        rt.frame(0.02);
+        click(&mut rt, "file-fold-edit");
+        assert!(rt.find("file-editor").is_some());
+        let edit = rt.state.files.as_ref().unwrap().document.edit();
+        assert_eq!(edit.selected(), "keep");
+        rt.paste("saved");
+        rt.frame(0.02);
+        click(&mut rt, "file-save");
+        rt.update_if(|s, _| s.files.as_mut().unwrap().poll(20.0));
+        http.request("GET", "main.rs")
+            .await
+            .preview("main.rs", &encoded, Some("v1"))
+            .await;
+        settle(&mut rt).await;
+        let request = http.request("PUT", "main.rs").await;
+        assert_eq!(request.body["contents"], text.replace("keep", "saved"));
+        request.reply(204, serde_json::Value::Null).await;
+    });
+}
+
+#[test]
 fn wrapped_reader_keeps_its_logical_top_line_across_resize_and_reopen() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     crate::platform::block_on(async {

@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 
 mod anchor;
 pub use anchor::{LineAnchor, SourceLayout};
+mod folding;
+pub use folding::{FoldGutter, fold_gutter, projected_source};
 
 // Rune's TextArea keeps the multiline editor; a full-width scroll surface determines wrap.
 pub fn metrics(dark: bool) -> rune_kit::TextAreaMetrics {
@@ -78,13 +80,18 @@ pub fn editor_view(
         None
     };
     let m = metrics(dark);
+    let gutter = gutter_style(dark, text, width, m.style, m.padding).pt(m.padding);
+    source_frame(dark, field, gutter, wrap, anchor_watch)
+}
+
+pub fn source_frame(dark: bool, body: El, gutter: El, wrap: bool, anchor_watch: El) -> El {
     source_view(
         dark,
         rune::row()
             .w_full()
             .literal_direction()
-            .child(gutter_style(dark, text, width, m.style, m.padding).pt(m.padding))
-            .child(field)
+            .child(gutter)
+            .child(body)
             .child(anchor_watch.pin(Some(0.0), Some(0.0), None, None)),
         wrap,
     )
