@@ -16,6 +16,8 @@ Eine Bindung erzeugt keine Firewallregeln, Portweiterleitung, DNS oder VPN. Ver�
 
 ## Direktzugriff aktivieren {#enable-direct-access}
 
+Aktivieren Sie in CodeNomad Rune **Verbindungen von anderen IPs zulassen**, wählen Sie **Bestätigen**, schließen Sie alle Fenster dieses Profils und starten Sie Rune erneut. Wählen Sie unter **Fernsteuerung** die Option **HTTPS-Kopplungslink erstellen**, um ein anderes Gerät zu verbinden. Direktes HTTPS erfordert auch bei gestopptem Tunnel eine Kopplung. `CODENOMAD_REMOTE_CONTROL=disabled` deaktiviert die Kopplung.
+
 1. Öffnen Sie auf dem Host **Einstellungen → Remote-Zugriff** und klappen Sie **Direktzugriff (lokales Netzwerk, erweitert)** auf.
 2. Wählen Sie unter **Server-Passwort** entweder **Passwort festlegen** oder **Passwort ändern**, geben Sie **Neues Passwort** und **Passwort bestätigen** ein und wählen Sie **Passwort speichern**. Zur Laufzeit übergebene Passwörter können hier nicht geändert werden; siehe [Sicherheit](security.md).
 3. Aktivieren Sie **Verbindungen von anderen IPs zulassen** unter **Abhörmodus (Listening mode)**. Lesen Sie die Neustartwarnung und wählen Sie **Jetzt neu starten** erst, wenn Sie für die vorübergehende Unterbrechung bereit sind.

@@ -2,12 +2,19 @@
 //! a flag wins over its `CLI_*`/`CODENOMAD_*` variable, which wins over the default; bare words such
 //! as `serve` are ignored. Options with no ported effect are accepted, or refused when ignoring them
 //! would silently drop what was asked (`--launch`, `--upgrade`).
-use std::{collections::HashMap, env, ffi::OsString, net::IpAddr, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    env,
+    ffi::{OsStr, OsString},
+    net::IpAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use super::{Bind, Launch, ui};
 use crate::{
     auth,
-    settings::document::{Location, destination},
+    settings::document::{self, Location, destination},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -18,8 +25,9 @@ enum Kind {
 }
 use Kind::*;
 
-const OPTIONS: [(&str, Kind, &str); 26] = [
+const OPTIONS: [(&str, Kind, &str); 27] = [
     ("host", Value, "CLI_HOST"),
+    ("host-from-config", Flag, ""),
     ("https", Value, "CLI_HTTPS"),
     ("http", Value, "CLI_HTTP"),
     ("https-port", Value, "CLI_HTTPS_PORT"),
@@ -59,6 +67,10 @@ pub fn serves(args: &[String]) -> bool {
 }
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
+    parse_with_policy(args, super::native_parent::available(), env::var_os("CODENOMAD_LOCKED_HOST").as_deref())
+}
+
+fn parse_with_policy(args: &[String], native_parent: bool, locked: Option<&OsStr>) -> Result<Command, String> {
     let mut given: HashMap<&str, Option<String>> = HashMap::new();
     let mut rest = args.iter().peekable();
     while let Some(arg) = rest.next() {
@@ -103,16 +115,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     if !remote_control.is_empty() && remote_control.trim().to_lowercase() != "disabled" {
         return Err("CODENOMAD_REMOTE_CONTROL accepts only \"disabled\"".into());
     }
-    let locked = match env::var_os("CODENOMAD_LOCKED_HOST") {
-        None => String::new(),
-        Some(raw) => raw.into_string().map_err(|_| "CODENOMAD_LOCKED_HOST must be an address".to_owned())?,
-    };
-    let locked_host = parse_locked_host(&locked)?;
+    let locked = locked.unwrap_or_default().to_str().ok_or("CODENOMAD_LOCKED_HOST must be an address")?;
+    let locked_host = parse_locked_host(locked)?;
     let host_locked = locked_host.is_some();
-    let host = match locked_host {
-        Some(locked) => locked,
-        None => resolve_host(&value("host").unwrap_or_default(), "--host")?,
-    };
     let enabled = |name: &str, default: &str| {
         matches!(
             value(name).unwrap_or(default.into()).trim().to_lowercase().as_str(),
@@ -131,11 +136,20 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let settings = Location::resolve(&value("config").unwrap_or_default());
     let (base, yaml) = (settings.base.clone(), settings.config.clone());
 
+    let host = if let Some(locked) = locked_host {
+        locked
+    } else if let Some(host) = value("host") {
+        resolve_host(&host, "--host")?
+    } else if native_parent && https && given.contains_key("host-from-config") && saved_lan(&yaml) {
+        "0.0.0.0".into()
+    } else {
+        "127.0.0.1".into()
+    };
     let ip: IpAddr =
         host.parse().map_err(|_| format!("--host {host}: the Rust server listens on IP addresses only"))?;
     let loopback = IpAddr::from([127, 0, 0, 1]);
     // `httpBindHost`: loopback unless HTTP is the only, non-desktop listener.
-    let http_ip = if http && !https && !super::native_parent::available() { ip } else { loopback };
+    let http_ip = if http && !https && !native_parent { ip } else { loopback };
     if http_ip != loopback {
         return Err(format!("--host {host}: the Rust server serves HTTP on 127.0.0.1 only"));
     }
@@ -163,7 +177,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         file: Some(yaml.parent().unwrap_or(&base).join("auth.json")),
         cookie: auth::cookie_name(value("auth-cookie-name").as_deref()),
         token: flag("generate-token")?,
-        managed_local: super::native_parent::available(),
+        managed_local: native_parent,
         skip,
         idle: timeout("CODENOMAD_SESSION_IDLE_SECONDS", 86400)?,
         absolute: timeout("CODENOMAD_SESSION_ABSOLUTE_SECONDS", 7 * 86400)?,
@@ -188,6 +202,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ui,
         serve: true,
     })))
+}
+
+fn saved_lan(config: &Path) -> bool {
+    config.is_file()
+        && document::read(config).is_ok_and(|doc| {
+            doc.get("server").and_then(|s| s.get("listeningMode")).and_then(serde_json::Value::as_str) == Some("all")
+        })
 }
 
 /// `network-policy.ts`: empty disables the policy, blank fails, otherwise resolves the locked host.
@@ -335,6 +356,49 @@ mod tests {
         let ipv6_all = launch(&["--host", "::", "--https", "true", "--http", "true"]).unwrap();
         assert_eq!(ipv6_all.http.ip.to_string(), "127.0.0.1");
         assert_eq!(ipv6_all.https.unwrap().bind.ip.to_string(), "::");
+    }
+
+    #[test]
+    fn native_launch_uses_selected_config_only_for_unlocked_https_without_host_override() {
+        let root = crate::shared::test_dir("listen-config");
+        let config = root.join("profile.yml");
+        std::fs::write(root.join("config.yaml"), "server:\n  listeningMode: all\n").unwrap();
+        let launch = |native, locked: Option<&str>, extra: &[&str]| {
+            let args = ["serve", "--host-from-config", "--http", "true", "--config", config.to_str().unwrap()]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let Command::Serve(launch) = parse_with_policy(&args, native, locked.map(OsStr::new)).unwrap() else {
+                panic!("expected server launch");
+            };
+            assert_eq!(launch.http.ip.to_string(), "127.0.0.1");
+            launch
+        };
+        let https_host = |launch: Box<Launch>| launch.https.unwrap().bind.ip.to_string();
+        assert_eq!(https_host(launch(true, None, &[])), "127.0.0.1");
+        std::fs::create_dir(&config).unwrap();
+        assert_eq!(https_host(launch(true, None, &[])), "127.0.0.1");
+        std::fs::remove_dir(&config).unwrap();
+        for (contents, expected) in [
+            ("server:\n  listeningMode: all # LAN\n", "0.0.0.0"),
+            ("server:\n  listeningMode: local\n", "127.0.0.1"),
+            ("server:\n  listeningMode: [all]\n", "127.0.0.1"),
+            ("server:\n  listeningMode: all\nbroken: [\n", "127.0.0.1"),
+            ("server:\n  listeningMode: all\n? [invalid, key]\n: value\n", "127.0.0.1"),
+        ] {
+            std::fs::write(&config, contents).unwrap();
+            assert_eq!(https_host(launch(true, None, &[])), expected, "{contents}");
+        }
+
+        std::fs::write(&config, "server:\n  listeningMode: all\n").unwrap();
+        let locked = launch(true, Some("127.0.0.1"), &["--host", "::"]);
+        assert!(locked.host_locked);
+        assert_eq!(https_host(locked), "127.0.0.1");
+        assert_eq!(https_host(launch(true, None, &["--host", "127.0.0.1"])), "127.0.0.1");
+        assert_eq!(https_host(launch(false, None, &[])), "127.0.0.1");
+        assert!(launch(true, None, &["--https", "false"]).https.is_none());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

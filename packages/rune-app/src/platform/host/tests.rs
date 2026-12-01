@@ -513,7 +513,16 @@ fn trial_launch_has_explicit_isolated_profile_and_no_parent_secrets() {
     );
     assert_ne!(native_binary.file_name().unwrap(), "opencode2");
     assert_ne!(native_binary.file_name().unwrap(), "opencode");
+    fs::write(
+        &config.config_file,
+        serde_json::to_vec(&serde_json::json!({
+            "server": {"opencodeBinary": native_binary, "listeningMode": "all"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let command = config.command("owned-cookie").unwrap();
+    assert_eq!(command.get_args().nth(2).unwrap(), "127.0.0.1");
     let env: std::collections::BTreeMap<_, _> = command
         .get_envs()
         .map(|(k, v)| {
@@ -655,6 +664,8 @@ fn desktop_launch_builds_standard_and_named_profiles_and_sanitizes_env() {
     inherited.insert("CNRS_FIXTURE_URL".into(), "http://127.0.0.1:1/".into());
     inherited.insert("CODENOMAD_SERVER_PASSWORD".into(), "leaked".into());
     inherited.insert("CODENOMAD_SKIP_AUTH".into(), "1".into());
+    inherited.insert("CODENOMAD_LOCKED_HOST".into(), "127.0.0.1".into());
+    inherited.insert("CLI_HOST".into(), "0.0.0.0".into());
     inherited.insert("CLI_LAUNCH".into(), "1".into());
     inherited.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
 
@@ -683,8 +694,7 @@ fn desktop_launch_builds_standard_and_named_profiles_and_sanitizes_env() {
         args,
         vec![
             "serve",
-            "--host",
-            "127.0.0.1",
+            "--host-from-config",
             "--auth-cookie-name",
             "desktop-cookie",
             "--generate-token",
@@ -705,6 +715,7 @@ fn desktop_launch_builds_standard_and_named_profiles_and_sanitizes_env() {
         })
         .collect();
     assert_eq!(env["CODENOMAD_NATIVE_PARENT"].as_deref(), Some("1"));
+    assert_eq!(env["CODENOMAD_LOCKED_HOST"].as_deref(), Some("127.0.0.1"));
     assert_eq!(env["CODENOMAD_PROFILE"].as_deref(), Some("stable"));
     assert_eq!(env["CODENOMAD_UPDATE_CHANNEL"].as_deref(), Some("stable"));
     assert_eq!(
@@ -722,6 +733,7 @@ fn desktop_launch_builds_standard_and_named_profiles_and_sanitizes_env() {
         "CNRS_FIXTURE_URL",
         "CODENOMAD_SERVER_PASSWORD",
         "CODENOMAD_SKIP_AUTH",
+        "CLI_HOST",
         "CLI_LAUNCH",
         "ELECTRON_RUN_AS_NODE",
     ] {

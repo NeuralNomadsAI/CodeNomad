@@ -16,6 +16,8 @@ L’adresse d’écoute ne crée pas de règles de pare-feu, transfert de ports,
 
 ## Activer l’accès direct {#enable-direct-access}
 
+Dans CodeNomad Rune, activez **Autoriser les connexions depuis d'autres IP**, choisissez **Confirmer**, puis fermez toutes les fenêtres de ce profil et relancez Rune. Utilisez **Créer un lien d’appairage HTTPS** dans **Contrôle à distance** pour connecter un autre appareil. L’accès HTTPS direct exige un appairage, même lorsque le tunnel est arrêté. `CODENOMAD_REMOTE_CONTROL=disabled` désactive l’appairage.
+
 1. Sur l’hôte, ouvrez **Paramètres → Accès distant** et développez **Accès direct (réseau local, avancé)**.
 2. Sous **Mot de passe du serveur**, choisissez **Définir le mot de passe** ou **Changer le mot de passe**, saisissez **Nouveau mot de passe** et **Confirmer le mot de passe**, puis **Enregistrer le mot de passe**. Les mots de passe fournis à l’exécution ne se changent pas ici ; voir [Sécurité](security.md).
 3. Activez **Autoriser les connexions depuis d'autres IP** sous **Mode d'écoute**. Lisez l’avertissement et choisissez **Redémarrer maintenant** seulement lorsque vous êtes prêt pour l’interruption temporaire.

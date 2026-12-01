@@ -157,10 +157,14 @@ pub(super) fn sanitize_server(mut server: Doc) -> Doc {
 }
 
 /// `HOST_ONLY_SERVER_KEYS` and `hostOnlyServerCheck`: a non-local request may not flip them.
-const HOST_ONLY: &[&str] = &["sidecarsOverDirectHttps"];
 pub(super) fn host_only(before: &Doc, after: &Doc) -> Result<(), Failure> {
-    let enabled = |doc: &Doc, key: &str| doc.get("server").and_then(|s| s.get(key)) == Some(&json!(true));
-    match HOST_ONLY.iter().all(|key| enabled(before, key) == enabled(after, key)) {
+    let (before, after) = (before.get("server"), after.get("server"));
+    let sidecars = |server: Option<&Value>| {
+        server.and_then(|s| s.get("sidecarsOverDirectHttps")).and_then(Value::as_bool) == Some(true)
+    };
+    match before.and_then(|s| s.get("listeningMode")) == after.and_then(|s| s.get("listeningMode"))
+        && sidecars(before) == sidecars(after)
+    {
         true => Ok(()),
         false => Err(Failure::HostOnly),
     }

@@ -591,11 +591,6 @@ impl DirectAccess {
         let body = col()
             .full_width()
             .separate(Space::Md)
-            .child(
-                text(t("remoteAccess.direct.help"))
-                    .text_role(TextRole::Small)
-                    .wrap(),
-            )
             .child(self.listening_card(shared, available, access))
             .child(self.password_card(shared, available, access, edit))
             .child(self.addresses_card(shared, available, access));
@@ -726,7 +721,7 @@ impl DirectAccess {
                             .role("heading"),
                     )
                     .child(
-                        text(t("remoteAccess.listeningMode.restartConfirm.message"))
+                        text(t("remoteAccess.restart.errorManual"))
                             .text_role(TextRole::Small)
                             .wrap(),
                     )
@@ -734,7 +729,7 @@ impl DirectAccess {
                         layout::action_row()
                             .child(
                                 chrome::primary_action(
-                                    t("remoteAccess.listeningMode.restartConfirm.confirmLabel"),
+                                    t("alertDialog.actions.confirm"),
                                     !available || loading || applying || !self.meta_verified,
                                     move |s: &mut S| {
                                         let Some(state) = access(s) else { return };
@@ -790,19 +785,11 @@ impl DirectAccess {
         access: fn(&mut S) -> Option<&mut Remote>,
         edit: fn(&mut S) -> &mut Remote,
     ) -> El {
-        let mut card = col()
-            .full_width()
-            .separate(Space::Sm)
-            .child(
-                text(t("remoteAccess.sections.serverPassword.label"))
-                    .text_role(TextRole::Title)
-                    .role("heading"),
-            )
-            .child(
-                text(t("remoteAccess.sections.serverPassword.help"))
-                    .text_role(TextRole::Small)
-                    .wrap(),
-            );
+        let mut card = col().full_width().separate(Space::Sm).child(
+            text(t("remoteAccess.sections.serverPassword.label"))
+                .text_role(TextRole::Title)
+                .role("heading"),
+        );
 
         let Some(auth) = self.auth.as_ref().filter(|a| a.authenticated) else {
             let message = self
@@ -821,21 +808,14 @@ impl DirectAccess {
         };
 
         let username = auth.username.as_deref().unwrap_or("codenomad");
-        let status_key = if auth.password_user_provided {
-            "remoteAccess.password.status.set"
-        } else {
-            "remoteAccess.password.status.unset"
-        };
         let saving = self.password_flight.is_some();
         let mutating = self.mutating(&shared.borrow());
         let local_request = self.meta.as_ref().is_some_and(|m| m.local_request);
-        card = card
-            .child(
-                text(t("remoteAccess.username").replace("{username}", username))
-                    .text_role(TextRole::Small)
-                    .wrap(),
-            )
-            .child(text(t(status_key)).text_role(TextRole::Small).wrap());
+        card = card.child(
+            text(t("remoteAccess.username").replace("{username}", username))
+                .text_role(TextRole::Small)
+                .wrap(),
+        );
 
         if local_request {
             let toggle_label = t(if self.password_form_open {

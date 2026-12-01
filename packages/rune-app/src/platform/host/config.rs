@@ -287,10 +287,14 @@ impl LaunchConfig {
             .env_clear()
             .envs(&self.environment)
             .current_dir(&self.working_directory)
+            .arg("serve");
+        if self.desktop_lock.is_none() {
+            command.args(["--host", "127.0.0.1"]);
+        } else {
+            command.arg("--host-from-config");
+        }
+        command
             .args([
-                "serve",
-                "--host",
-                "127.0.0.1",
                 "--auth-cookie-name",
                 cookie,
                 "--generate-token",
@@ -315,6 +319,7 @@ impl LaunchConfig {
         Ok(command)
     }
 }
+
 pub(crate) fn profile_name(raw: &str) -> io::Result<String> {
     codenomad_desktop_webview::parse_profile_name(raw).map_err(io::Error::other)
 }
@@ -451,7 +456,6 @@ fn desktop_environment(inherited: &BTreeMap<OsString, OsString>) -> BTreeMap<OsS
                         | "CODENOMAD_AUTH_COOKIE_NAME"
                         | "CODENOMAD_GENERATE_TOKEN"
                         | "CODENOMAD_BOOTSTRAP_TOKEN"
-                        | "CODENOMAD_LOCKED_HOST"
                         | "CODENOMAD_DEV"
                         | "ELECTRON_RUN_AS_NODE"
                         | "ELECTRON_NO_ASAR"
