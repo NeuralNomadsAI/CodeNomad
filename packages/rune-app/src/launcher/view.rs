@@ -589,11 +589,6 @@ pub fn view(s: &State) -> El {
                 Some(id) => format!("project-{id}"),
                 None => recent::recent_row_key(&entry.path),
             };
-            let glyph = if entry.temporary {
-                &icons::HOURGLASS
-            } else {
-                &theme::FOLDER
-            };
             let rel = entry
                 .last_accessed
                 .map(|ts| recent::format_relative_time(ts, now_ms));
@@ -624,7 +619,7 @@ pub fn view(s: &State) -> El {
             let open_tab = entry.open_tab_key.clone();
             list = list.child(theme::recent_row(
                 &primary_key,
-                glyph,
+                &theme::FOLDER,
                 &entry.display_name,
                 Some(&local_source_prefix),
                 &entry.display_path,

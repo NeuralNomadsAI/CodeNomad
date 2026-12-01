@@ -127,7 +127,8 @@ fn workspace_runtime(with_temporary_capability: bool) -> Runtime<State> {
         serde_json::json!({
             "locale": "en",
             "recentFolders": [
-                { "path": "/repos/gamma", "lastAccessed": 1_700_000_000_000u64 }
+                { "path": "/repos/gamma", "lastAccessed": 1_700_000_000_000u64 },
+                { "path": "/tmp/temp-session", "lastAccessed": 1_700_000_000_001u64 }
             ]
         }),
     );
@@ -161,15 +162,30 @@ fn workspace_runtime(with_temporary_capability: bool) -> Runtime<State> {
 fn secondary_click_and_keyboard_on_new_tab_button_open_menu_and_restore_focus() {
     let mut rt = workspace_runtime(false);
 
-    // Secondary click on an ordinary tab does not open NewInstanceLauncher.
+    // Secondary click on an ordinary tab opens that tab's menu.
     let (tx_tab, ty_tab) = rt.find("t-tab-0").expect("tab 0");
     rt.secondary_down(tx_tab, ty_tab);
     rt.secondary_up(tx_tab, ty_tab);
     settle(&mut rt);
     assert!(!is_open(&rt.state));
+    let menu = rt.popup_menu().expect("project tab context menu");
+    assert!(menu.find("rename").is_some());
+    assert!(menu.find("keep").is_none());
+    rt.resolve_popup(Some("rename")).unwrap();
+    settle(&mut rt);
+    assert!(crate::shell::tab_rename::is_open(&rt.state));
+    send_key(&mut rt, Key::Escape, Mods::default());
 
     // Secondary click on the `+` button opens NewInstanceLauncher.
     let (x, y) = rt.find(NEW_TAB_KEY).expect("new tab button");
+    let expected_shortcut = crate::settings::shortcut_label(&rt.state, "new-instance");
+    assert!(rt.elements().iter().any(|el| {
+        el.key.as_deref() == Some(NEW_TAB_KEY)
+            && el
+                .help
+                .as_ref()
+                .is_some_and(|help| help.ends_with(&format!("({expected_shortcut})")))
+    }));
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     settle(&mut rt);

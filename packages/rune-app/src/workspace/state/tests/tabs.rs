@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn closing_uses_visit_order_after_reordering_and_skips_removed_tabs() {
+    let mut rt = runtime(draft_state());
+    rt.update(|s, tx| {
+        for _ in 0..3 {
+            new_tab(s, tx);
+        }
+        select(s, "tab-0", tx);
+        select(s, "tab-3", tx);
+        select(s, "tab-1", tx);
+        super::super::tabs::move_tab(s, "tab-3", "tab-0", false, tx);
+        close(s, "tab-0", tx);
+        assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-1");
+        close(s, "tab-1", tx);
+        assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-3");
+        close(s, "tab-3", tx);
+        assert_eq!(s.workspace.as_ref().unwrap().active_key(), "tab-2");
+    });
+}
+
+#[test]
 fn two_tabs_with_the_same_sidecar_have_independent_activation() {
     let mut s = draft_state();
     let ui = s.workspace.as_mut().unwrap();

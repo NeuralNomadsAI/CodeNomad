@@ -222,12 +222,37 @@ struct TabDragWiring<S> {
     on_drag: Option<Rc<dyn Fn(&mut S, &mut rune::Drag, &mut Tx)>>,
 }
 
+pub type TabContext<S> = Rc<dyn Fn(&mut S, &str, (f32, f32), &mut Tx)>;
+
+pub fn project_tab_menu<S: 'static>(
+    tx: &mut Tx,
+    point: (f32, f32),
+    look: layout::PopupMenuLook,
+    rename: &str,
+    keep: Option<(&str, bool)>,
+    on_pick: impl FnOnce(&mut S, Option<&str>, &mut Tx) + 'static,
+) {
+    let mut menu = rune::PopupMenu::new()
+        .style(look.into_style())
+        .item(rune::PopupItem::new("rename", rename).symbol("pencil"));
+    if let Some((label, enabled)) = keep {
+        menu = menu.item(
+            rune::PopupItem::new("keep", label)
+                .symbol("checkmark.folder")
+                .enabled(enabled),
+        );
+    }
+    tx.popup_menu(menu, point, on_pick);
+}
+
 pub struct StripInteraction<'a, S> {
     pub state: &'a scroll::TabStripState,
     pub state_mut: fn(&mut S) -> &mut scroll::TabStripState,
     pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
     pub can_reorder: bool,
     pub on_move: Rc<dyn Fn(&mut S, &str, &str, bool, &mut Tx)>,
+    pub on_tab_context: Option<(&'a [&'a str], TabContext<S>)>,
+    pub on_new_context: Option<fn(&mut S, &mut Tx)>,
 }
 
 pub fn tab<S: 'static>(
@@ -240,7 +265,7 @@ pub fn tab<S: 'static>(
 ) -> El {
     let close_help = catalogue::message(locale, "instanceTab.actions.close.ariaLabel").unwrap();
     tab_with_help(
-        locale, tab, selected, first, close_help, false, None, on_select, on_close,
+        locale, tab, selected, first, close_help, false, None, None, on_select, on_close,
     )
 }
 
@@ -253,6 +278,7 @@ fn tab_with_help<S: 'static>(
     close_help: &str,
     skip_tab: bool,
     drag: Option<TabDragWiring<S>>,
+    on_context: Option<TabContext<S>>,
     on_select: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_close: impl Fn(&mut S, &str, &mut Tx) + 'static,
 ) -> El {
@@ -337,6 +363,9 @@ fn tab_with_help<S: 'static>(
             select_button.help(catalogue::message(locale, "instanceTab.temporary.title").unwrap());
     } else if let Some(help) = tab.help {
         select_button = select_button.help(help);
+    }
+    if on_context.is_some() {
+        select_button = select_button.has_popup(rune::HasPopup::Menu);
     }
     let temporary_aria = tab
         .temporary
@@ -480,6 +509,12 @@ fn tab_with_help<S: 'static>(
         }
         slot = slot.child(focus_layers(close_button, &close_key, "tabCloseFocus"));
     }
+    if let Some(on_context) = on_context {
+        let id = tab.id.to_owned();
+        slot = slot.on_secondary_press(move |s, point, tx| {
+            on_context(s, &id, (point.x, point.y), tx);
+        });
+    }
     if let Some(wiring) = drag {
         slot = slot.drawn_rect_into(&wiring.tab_rect);
         if wiring.dragging {
@@ -603,7 +638,7 @@ fn strip_inner<S: 'static>(
     } else {
         t.length(Length::TouchCompact).px()
     };
-    let new = bar_button(
+    let mut new = bar_button(
         &PLUS,
         word("instanceTabs.new.ariaLabel"),
         new_help,
@@ -612,6 +647,11 @@ fn strip_inner<S: 'static>(
     )
     .key("project-tabs-new")
     .tab_index(if skip_tab { -1 } else { 0 });
+    if let Some(on_context) = interaction.as_ref().and_then(|ix| ix.on_new_context) {
+        new = new
+            .has_popup(rune::HasPopup::Dialog)
+            .on_secondary_press(move |s, _, tx| on_context(s, tx));
+    }
     let raw_select = Rc::new(on_select);
     let select: Rc<dyn Fn(&mut S, &str, &mut Tx)> = if let Some(ref ix) = interaction {
         let state_mut = ix.state_mut;
@@ -683,6 +723,10 @@ fn strip_inner<S: 'static>(
             },
             skip_tab,
             drag_wiring,
+            interaction.as_ref().and_then(|ix| {
+                let (ids, open) = ix.on_tab_context.as_ref()?;
+                ids.contains(&descriptor.id).then(|| open.clone())
+            }),
             move |s, id, tx| select(s, id, tx),
             move |s, id, tx| close(s, id, tx),
         ));

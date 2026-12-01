@@ -368,6 +368,22 @@ pub(crate) fn keep_active(s: &mut State, tx: &mut Tx) -> bool {
     start_keep(s, info, false, tx)
 }
 
+pub(crate) fn can_keep_tab(s: &State, id: &str) -> bool {
+    !s.temporary.in_flight()
+        && !blocked_by_higher_modal(s)
+        && workspace::temporary_tab_info(s, id).is_some()
+}
+
+pub(crate) fn keep_tab(s: &mut State, id: &str, tx: &mut Tx) -> bool {
+    if s.temporary.in_flight() || blocked_by_higher_modal(s) {
+        return false;
+    }
+    let Some(info) = workspace::temporary_tab_info(s, id) else {
+        return false;
+    };
+    start_keep(s, info, false, tx)
+}
+
 pub(crate) fn request_close(s: &mut State, tab_key: &str, tx: &mut Tx) {
     if s.temporary.in_flight() || blocked_by_higher_modal(s) {
         return;

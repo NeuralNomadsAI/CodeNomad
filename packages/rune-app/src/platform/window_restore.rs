@@ -17,6 +17,8 @@ struct Current {
     suppress_initial_focus: bool,
     quit_profile: bool,
     quit_watch: Option<mpsc::Sender<()>>,
+    #[cfg(windows)]
+    quit_guard: Option<std::fs::File>,
 }
 
 static CURRENT: Mutex<Option<Current>> = Mutex::new(None);
@@ -104,6 +106,8 @@ pub(crate) fn enter() -> bool {
             suppress_initial_focus,
             quit_profile: false,
             quit_watch: None,
+            #[cfg(windows)]
+            quit_guard: None,
         });
     }
     true
@@ -237,6 +241,32 @@ pub(super) fn focus_changed(focused: bool) {
 
 pub(crate) fn profile_directory() -> Option<PathBuf> {
     Some(CURRENT.lock().ok()?.as_ref()?.window.profile.clone())
+}
+
+#[cfg(windows)]
+pub(crate) fn guard_preferences() -> crate::history::Result<Option<std::fs::File>> {
+    profile_directory()
+        .map(|profile| super::storage::windows::preferences_exit_guard(&profile, false))
+        .transpose()
+}
+
+#[cfg(windows)]
+pub(crate) fn guard_profile_quit() -> bool {
+    let Ok(mut current) = CURRENT.lock() else {
+        return false;
+    };
+    let Some(current) = current.as_mut() else {
+        return true;
+    };
+    if current.quit_guard.is_some() {
+        return true;
+    }
+    let Ok(guard) = super::storage::windows::preferences_exit_guard(&current.window.profile, true)
+    else {
+        return false;
+    };
+    current.quit_guard = Some(guard);
+    true
 }
 
 pub(crate) fn window_storage(directory: &Path) -> Option<(PathBuf, PathBuf, bool, bool)> {

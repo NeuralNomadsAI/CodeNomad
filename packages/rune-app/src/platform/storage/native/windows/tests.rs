@@ -1,6 +1,23 @@
 use super::*;
 use crate::platform::{block_on, storage::Store};
 
+#[cfg(windows)]
+#[test]
+fn profile_quit_requires_other_preferences_to_close_and_blocks_new_ones() {
+    let profile = Profile::new();
+    let _window = profile.open(Start::Ordinary);
+    let first = preferences_exit_guard(&profile.0, false).unwrap();
+    let second = preferences_exit_guard(&profile.0, false).unwrap();
+    drop(first);
+    assert!(preferences_exit_guard(&profile.0, true).is_err());
+    drop(second);
+
+    let quit = preferences_exit_guard(&profile.0, true).unwrap();
+    assert!(preferences_exit_guard(&profile.0, false).is_err());
+    drop(quit);
+    assert!(preferences_exit_guard(&profile.0, false).is_ok());
+}
+
 struct Profile(PathBuf);
 
 impl Profile {

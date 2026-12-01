@@ -80,7 +80,9 @@ pub(super) fn activate(s: &mut State, tx: &mut Tx) {
     let Some(ui) = &mut s.workspace else {
         return;
     };
+    ui.selection_clock += 1;
     let item = &mut ui.entries[ui.active];
+    item.last_selected = ui.selection_clock;
     if sidecar_changed {
         ui.sidecar_activation = match &item.saved {
             Tab::SideCar(_) => Some((item.key.clone(), false)),
@@ -494,24 +496,23 @@ pub fn tab_rename_seed(s: &State, tab_key: &str) -> Option<String> {
     let Tab::Workspace(saved) = &entry.saved else {
         return None;
     };
-    Some(
-        saved
-            .project_name
-            .as_deref()
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| path_basename(&saved.folder))
-            .to_owned(),
-    )
+    Some(super::strip::project_title(entry, saved))
 }
 
 pub fn tab_folder(s: &State, tab_key: &str) -> Option<String> {
     let ui = s.workspace.as_ref()?;
+    let (backend_id, server_id) = current_backend_scope(s);
     ui.entries
         .iter()
         .find(|entry| entry.key == tab_key)
         .and_then(|entry| match &entry.saved {
-            Tab::Workspace(w) => Some(w.folder.clone()),
-            Tab::Blank | Tab::SideCar(_) => None,
+            Tab::Workspace(w)
+                if w.backend_id == backend_id
+                    && (backend_id.is_none() || w.server_id == server_id) =>
+            {
+                Some(w.folder.clone())
+            }
+            _ => None,
         })
 }
 
@@ -608,7 +609,7 @@ pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool,
             rows.push((
                 w.folder.clone(),
                 w.project_name.clone(),
-                w.temporary,
+                w.temporary || entry.project.as_ref().is_some_and(|p| p.temporary),
                 Some(entry.key.clone()),
             ));
         }
@@ -619,6 +620,25 @@ pub fn workspace_recent_folders(s: &State) -> Vec<(String, Option<String>, bool,
         }
     }
     rows
+}
+
+pub fn temporary_recent_folder(s: &State, folder: &str) -> bool {
+    let (backend_id, server_id) = current_backend_scope(s);
+    let matches = |w: &Workspace| {
+        w.backend_id == backend_id
+            && (backend_id.is_none() || w.server_id == server_id)
+            && super::same_folder(&w.folder, folder)
+    };
+    s.workspace.as_ref().is_some_and(|ui| {
+        ui.entries.iter().any(|e| {
+            matches!(&e.saved, Tab::Workspace(w) if matches(w)
+                && (w.temporary || e.project.as_ref().is_some_and(|p| p.temporary)))
+        }) || ui.closed.iter().any(|w| w.temporary && matches(w))
+    }) || s.screen.launcher().is_some_and(|l| {
+        l.projects
+            .iter()
+            .any(|p| p.temporary && super::same_folder(&p.path, folder))
+    })
 }
 
 pub fn rename_folder(s: &mut State, folder: &str, raw_name: &str) -> bool {
@@ -848,11 +868,7 @@ fn detach_entry(
     }
     let removed_binding = removed.binding.take();
     let removed_project = removed.project.take();
-    let next_active = if index < ui.active {
-        ui.active - 1
-    } else {
-        ui.active.min(ui.entries.len().saturating_sub(1))
-    };
+    let next_active = selection_after_removal(ui, index);
     s.notifications.forget_tab(id);
     let (propagate_to_active, propagate_locks) =
         if let Tab::Workspace(saved) = std::mem::replace(&mut removed.saved, Tab::Blank) {
@@ -871,11 +887,7 @@ fn detach_entry(
             .push(entry(format!("tab-{}", ui.next_key), Tab::Blank));
         ui.next_key += 1;
     }
-    ui.active = if index < ui.active {
-        ui.active - 1
-    } else {
-        ui.active.min(ui.entries.len() - 1)
-    };
+    ui.active = next_active;
     ui.changed();
     if let Some((backend, project)) = release_target {
         crate::shell::blank_cleanup::abort_for_project(s, &project.id);
@@ -896,6 +908,20 @@ fn detach_entry(
     }
     super::history_budget::enforce(s);
     capture(s);
+}
+
+pub(super) fn selection_after_removal(ui: &Ui, index: usize) -> usize {
+    match index.cmp(&ui.active) {
+        std::cmp::Ordering::Less => ui.active - 1,
+        std::cmp::Ordering::Greater => ui.active,
+        std::cmp::Ordering::Equal => ui
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.last_selected > 0)
+            .max_by_key(|(_, entry)| entry.last_selected)
+            .map_or_else(|| index.saturating_sub(1), |(index, _)| index),
+    }
 }
 
 pub(super) fn normalize_closed_parallel_vecs(ui: &mut Ui) {

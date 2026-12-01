@@ -139,6 +139,13 @@ pub(super) fn launch_preferences(
     request: Rc<view::CloseRequest>,
     editor: Option<memory::editor::Editor>,
 ) {
+    #[cfg(windows)]
+    if request.preferences_guard.borrow().is_none() {
+        let Ok(guard) = crate::platform::window_restore::guard_preferences() else {
+            return;
+        };
+        *request.preferences_guard.borrow_mut() = guard;
+    }
     let host = &s.settings;
     let token = Rc::new(Cell::new(false));
     let mut state = view::Window::new(host.shared.clone(), token.clone())
@@ -175,18 +182,57 @@ pub(crate) fn close_request(
     _tx: &mut rune::Tx,
 ) -> rune_theme_codenomad::shell::CloseResponse {
     #[cfg(not(target_arch = "wasm32"))]
+    if defer_main_exit(s, view::MainExit::Close) {
+        return rune_theme_codenomad::shell::CloseResponse::Defer;
+    }
+    let _ = s;
+    rune_theme_codenomad::shell::CloseResponse::Close
+}
+
+#[cfg(windows)]
+pub(crate) fn request_quit(s: &mut State, tx: &mut rune::Tx) {
+    if !defer_main_exit(s, view::MainExit::Quit) {
+        finish_main_exit(s, view::MainExit::Quit, tx);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn finish_main_exit(_s: &State, exit: view::MainExit, tx: &mut rune::Tx) {
+    match exit {
+        view::MainExit::Close => tx.close_window(),
+        #[cfg(windows)]
+        view::MainExit::Quit => {
+            if crate::platform::window_restore::guard_profile_quit() {
+                tx.quit();
+            } else {
+                crate::platform::preferences_save_warning(
+                    super::app_locale(_s),
+                    view::quit_blocked,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn defer_main_exit(s: &mut State, exit: view::MainExit) -> bool {
     if let Some((window, token, request)) = &s.settings.window {
         let alive = Rc::strong_count(token) > 1;
         let has_reopen = request.reopen.borrow().is_some()
             || request.config_reopen.borrow().is_some()
             || request.palette_reopen.borrow().is_some();
-        if (alive && request.guard_close.get()) || has_reopen {
+        let must_close = match exit {
+            view::MainExit::Close => request.guard_close.get(),
+            #[cfg(windows)]
+            view::MainExit::Quit => true,
+        };
+        if (alive && must_close) || has_reopen {
             if rune_theme_codenomad::automation::refuse_native_activation(
                 "Close requires a decision in the separate Preferences window",
             ) {
-                return rune_theme_codenomad::shell::CloseResponse::Defer;
+                return true;
             }
-            request.close_main_after.set(true);
+            request.close_main_after.set(Some(exit));
             request.requested.set(true);
             if alive {
                 window.focus();
@@ -198,12 +244,10 @@ pub(crate) fn close_request(
                 let editor = request.reopen.borrow_mut().take();
                 launch_preferences(s, request, editor);
             }
-            return rune_theme_codenomad::shell::CloseResponse::Defer;
+            return true;
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = s;
-    rune_theme_codenomad::shell::CloseResponse::Close
+    false
 }
 
 pub(crate) fn close(s: &mut State) {

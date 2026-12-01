@@ -2,6 +2,8 @@ mod general;
 mod lifecycle;
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 pub(super) use lifecycle::gallery_spec;
+#[cfg(windows)]
+pub(super) use lifecycle::quit_blocked;
 pub(super) use lifecycle::{closed, focus, save_warning, spec};
 #[cfg(test)]
 mod tests;
@@ -93,13 +95,22 @@ pub(crate) fn automation_window_fixture() -> rune::Runtime<Window> {
 
 #[derive(Default)]
 pub(super) struct CloseRequest {
+    #[cfg(windows)]
+    pub preferences_guard: RefCell<Option<std::fs::File>>,
     pub requested: Cell<bool>,
     pub guard_close: Cell<bool>,
-    pub close_main_after: Cell<bool>,
-    pub close_main_now: Cell<bool>,
+    pub close_main_after: Cell<Option<MainExit>>,
+    pub close_main_now: Cell<Option<MainExit>>,
     pub reopen: RefCell<Option<super::memory::editor::Editor>>,
     pub config_reopen: RefCell<Option<super::config_files::Editor>>,
     pub palette_reopen: RefCell<Option<super::general::Controls>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MainExit {
+    Close,
+    #[cfg(windows)]
+    Quit,
 }
 
 impl Window {
@@ -428,14 +439,6 @@ impl Window {
             self.confirm_close = Some(CloseConfirm::Memory);
         } else {
             self.closing = true;
-            if let Some(request) = &self.close_request
-                && request.close_main_after.replace(false)
-            {
-                request.close_main_now.set(true);
-                if let Some(wake) = &self.shared.borrow().main_wake {
-                    wake();
-                }
-            }
             use crate::platform::automation::{SETTINGS_WINDOW_ID, close_secondary};
             close_secondary(SETTINGS_WINDOW_ID);
             tx.close_window();
@@ -450,7 +453,7 @@ impl Window {
 
     pub(super) fn cancel_close_main(&self) {
         if let Some(request) = &self.close_request {
-            request.close_main_after.set(false);
+            request.close_main_after.take();
         }
         #[cfg(not(target_arch = "wasm32"))]
         crate::platform::updater::cancel_pending_install();

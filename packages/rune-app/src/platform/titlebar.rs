@@ -14,9 +14,13 @@ use std::rc::Rc;
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod accelerators;
+#[cfg(windows)]
+mod devtools;
 
 #[derive(Default)]
 pub(crate) struct MenuState {
+    #[cfg(windows)]
+    devtools: Option<devtools::Window>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     native_locale: std::cell::Cell<Option<&'static str>>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -26,12 +30,26 @@ pub(crate) struct MenuState {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     open_in_submenu: bool,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    composer_focused: bool,
+    edit_target: Option<EditTarget>,
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     scope: Option<Rc<()>>,
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Clone)]
+struct EditTarget {
+    anchor: String,
+    path: String,
+}
+
 impl MenuState {
+    #[cfg(windows)]
+    pub(crate) fn close_devtools(&mut self) {
+        if let Some((window, _)) = self.devtools.take() {
+            window.close();
+        }
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
@@ -48,7 +66,7 @@ impl MenuState {
         {
             let was_open = self.open.take().is_some();
             self.open_in_submenu = false;
-            self.composer_focused = false;
+            self.edit_target = None;
             self.scope = None;
             was_open
         }
@@ -261,14 +279,35 @@ pub(crate) fn native_locale_for_test(state: &State) -> Option<&'static str> {
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn open_menu(s: &mut State, menu: Menu, tx: &mut Tx) {
-    let composer_focused = tx.focus_within("composer");
-    crate::shell::Panels::dismiss_outside(s, tx);
     s.titlebar_menu.open = Some(menu);
     s.titlebar_menu.open_in_submenu = false;
-    s.titlebar_menu.composer_focused = composer_focused;
     s.titlebar_menu.scope = Some(s.input_scope.clone());
-    tx.focus("titlebar-menu-popover", false);
+    tx.read_elements(|s: &mut State, elements, tx| {
+        if s.titlebar_menu.is_open() {
+            s.titlebar_menu.edit_target = shell::focused_titlebar_editor(elements)
+                .map(|(anchor, path)| EditTarget { anchor, path });
+            tx.focus_when_shown("titlebar-menu-popover", false);
+        }
+    });
     tx.instant();
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn send_edit_key(s: &mut State, target: EditTarget, key: rune::KeyEvent, tx: &mut Tx) {
+    let scope = s.input_scope.clone();
+    tx.focus(target.anchor, false);
+    tx.read_elements(move |_: &mut State, _, tx| {
+        // The menu's focus return and the editor's focus must settle before routing the key.
+        tx.read_elements(move |s: &mut State, elements, tx| {
+            if s.current_scope(&scope)
+                && elements
+                    .iter()
+                    .any(|el| el.path == target.path && el.focused)
+            {
+                tx.send_key(key);
+            }
+        });
+    });
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -307,27 +346,45 @@ fn menus(s: &State, skip_tab: bool) -> El {
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn can_reload_view(s: &State) -> bool {
+    workspace::active_session(s).is_some()
+        || s.screen.launcher().is_some_and(|l| l.connection.is_some())
+        || s.commands.is_some()
+        || s.phase == crate::Phase::Failed
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn reload_view(s: &mut State, force: bool, tx: &mut Tx) {
-    if force {
+    if !can_reload_view(s) {
+        return;
+    }
+    if force && s.screen.launcher().is_some_and(|l| l.connection.is_some()) {
         s.revision = s.revision.wrapping_add(1);
+        crate::settings::refresh(s);
         if let Some(a) = s.agent.as_mut() {
             a.refresh_controls();
         }
     }
     if let Some(id) = workspace::active_session(s).map(str::to_owned) {
         crate::launcher::reload_session(s, id, tx);
+        crate::launcher::refresh_projects(s);
     } else if s.commands.is_some() || s.phase == crate::Phase::Failed {
         crate::retry_connection(s, tx);
     } else {
+        crate::launcher::list(s, false);
+        crate::launcher::refresh_projects(s);
         tx.instant();
     }
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn new_window(_: &mut State, _: &mut Tx) {
-    if rune_theme_codenomad::automation::refuse_native_activation(
-        "Automation cannot open a separate native window",
-    ) {
+    if cfg!(test)
+        || shell::is_headless()
+        || rune_theme_codenomad::automation::refuse_native_activation(
+            "Automation cannot open a separate native window",
+        )
+    {
         return;
     }
     if let Err(error) = crate::platform::launch::spawn_window("--new-window", true, None) {
@@ -379,6 +436,10 @@ fn build_overlay(s: &State, desktop: Desktop, layer: &mut Vec<El>) {
     let label = t(anchor);
     shell::titlebar_menu_popover(
         anchor,
+        s.titlebar_menu
+            .edit_target
+            .as_ref()
+            .map_or(anchor, |target| target.anchor.as_str()),
         label,
         entries(s, menu, desktop),
         |s: &mut State, tx| {
@@ -404,7 +465,8 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
     match menu {
         Menu::File => {
             let can_open = crate::shell::workspace_open::can_open(s);
-            let can_browse = !crate::shell::shortcut_blocked_for_menu(s);
+            let can_browse =
+                desktop != Desktop::Windows && !crate::shell::shortcut_blocked_for_menu(s);
             let editor_items = Editor::ALL
                 .into_iter()
                 .map(|editor| {
@@ -433,10 +495,10 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     can_open || can_browse,
                     None,
                     None,
-                    |s, tx| {
+                    move |s, tx| {
                         if crate::shell::workspace_open::can_open(s) {
                             crate::shell::workspace_open::open(s, WorkspaceTarget::Folder);
-                        } else {
+                        } else if can_browse {
                             crate::launcher::browse(s, tx);
                         }
                     },
@@ -466,8 +528,16 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                 },
                 TitlebarMenuEntry::Separator,
                 menu_item(
-                    "titlebar-menu-close",
-                    t("window.menu.native.closeWindow"),
+                    if desktop == Desktop::Windows {
+                        "titlebar-menu-quit"
+                    } else {
+                        "titlebar-menu-close"
+                    },
+                    t(if desktop == Desktop::Windows {
+                        "window.menu.native.quit"
+                    } else {
+                        "window.menu.native.closeWindow"
+                    }),
                     true,
                     None,
                     if desktop == Desktop::Mac {
@@ -475,73 +545,82 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     } else {
                         None
                     },
-                    close_from_menu,
+                    move |s, tx| {
+                        if desktop == Desktop::Windows {
+                            #[cfg(windows)]
+                            if !rune_theme_codenomad::automation::refuse_native_activation(
+                                "Automation cannot quit CodeNomad from its menu",
+                            ) {
+                                crate::settings::request_quit(s, tx);
+                            }
+                        } else {
+                            close_from_menu(s, tx);
+                        }
+                    },
                 ),
             ]
         }
         Menu::Edit => {
-            let composer_focused = s.titlebar_menu.composer_focused
-                && s.composer_active()
-                && !s.composer_editing_locked();
-            let (undo_len, redo_len) = s.draft.history_len();
-            let has_selection = composer_focused && !s.draft.selected().is_empty();
-            let has_text = composer_focused && !s.draft.text.is_empty();
-            let edit_action = |action: &'static str| {
+            let has_editor = s.titlebar_menu.edit_target.is_some();
+            let edit_action = |action: Action| {
+                let target = s.titlebar_menu.edit_target.clone();
+                let event = action.edit_key(desktop);
                 move |s: &mut State, tx: &mut Tx| {
-                    tx.focus("composer", false);
-                    crate::composer::clipboard::apply_edit_action(s, action, tx);
+                    if let (Some(target), Some(event)) = (target.clone(), event.clone()) {
+                        send_edit_key(s, target, event, tx);
+                    }
                 }
             };
             vec![
                 menu_item(
                     "titlebar-menu-undo",
                     t("window.menu.native.undo"),
-                    composer_focused && undo_len > 0,
+                    has_editor,
                     None,
                     hint(Action::Undo),
-                    edit_action("undo"),
+                    edit_action(Action::Undo),
                 ),
                 menu_item(
                     "titlebar-menu-redo",
                     t("window.menu.native.redo"),
-                    composer_focused && redo_len > 0,
+                    has_editor,
                     None,
                     hint(Action::Redo),
-                    edit_action("redo"),
+                    edit_action(Action::Redo),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
                     "titlebar-menu-cut",
                     t("window.menu.native.cut"),
-                    has_selection,
+                    has_editor,
                     None,
                     hint(Action::Cut),
-                    edit_action("cut"),
+                    edit_action(Action::Cut),
                 ),
                 menu_item(
                     "titlebar-menu-copy",
                     t("window.menu.native.copy"),
-                    has_selection,
+                    has_editor,
                     None,
                     hint(Action::Copy),
-                    edit_action("copy"),
+                    edit_action(Action::Copy),
                 ),
                 menu_item(
                     "titlebar-menu-paste",
                     t("window.menu.native.paste"),
-                    composer_focused,
+                    has_editor,
                     None,
                     hint(Action::Paste),
-                    edit_action("paste"),
+                    edit_action(Action::Paste),
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
                     "titlebar-menu-select-all",
                     t("window.menu.native.selectAll"),
-                    has_text,
+                    has_editor,
                     None,
                     hint(Action::SelectAll),
-                    edit_action("select-all"),
+                    edit_action(Action::SelectAll),
                 ),
             ]
         }
@@ -565,6 +644,7 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                     None,
                     |s, tx| crate::shell::toggle_panel(s, 1, tx),
                 ),
+                TitlebarMenuEntry::Separator,
                 menu_item(
                     "titlebar-menu-timeline",
                     t("window.menu.timeline"),
@@ -578,16 +658,24 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                 TitlebarMenuEntry::Separator,
                 menu_item(
                     "titlebar-menu-reload",
-                    t("window.menu.native.reload"),
-                    true,
+                    t(if desktop == Desktop::Windows {
+                        "rune.refresh"
+                    } else {
+                        "window.menu.native.reload"
+                    }),
+                    can_reload_view(s),
                     None,
                     hint(Action::Reload),
                     |s, tx| reload_view(s, false, tx),
                 ),
                 menu_item(
                     "titlebar-menu-force-reload",
-                    t("window.menu.native.forceReload"),
-                    true,
+                    t(if desktop == Desktop::Windows {
+                        "rune.forceRefresh"
+                    } else {
+                        "window.menu.native.forceReload"
+                    }),
+                    can_reload_view(s),
                     None,
                     hint(Action::ForceReload),
                     |s, tx| reload_view(s, true, tx),
@@ -595,10 +683,15 @@ fn entries(s: &State, menu: Menu, desktop: Desktop) -> Vec<TitlebarMenuEntry<Sta
                 menu_item(
                     "titlebar-menu-devtools",
                     t("window.menu.native.devTools"),
-                    false,
+                    desktop == Desktop::Windows,
                     None,
-                    None,
-                    |_, _| {},
+                    hint(Action::DevTools),
+                    |s, tx| {
+                        #[cfg(windows)]
+                        devtools::toggle(s, tx);
+                        #[cfg(not(windows))]
+                        let _ = (s, tx);
+                    },
                 ),
                 TitlebarMenuEntry::Separator,
                 menu_item(
@@ -742,7 +835,6 @@ fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             None,
             crate::shell::open_sponsor_page,
         ),
-        TitlebarMenuEntry::Separator,
         menu_item(
             "titlebar-menu-get-updates",
             t("window.menu.native.getUpdates"),
@@ -751,6 +843,7 @@ fn help_entries() -> Vec<TitlebarMenuEntry<State>> {
             None,
             crate::launcher::trigger_desktop_update_check,
         ),
+        TitlebarMenuEntry::Separator,
         menu_item(
             "titlebar-menu-about",
             t("commands.openAbout.label"),
@@ -777,7 +870,14 @@ mod tests {
         use rune_theme_codenomad::catalogue;
         let state = crate::init();
         for (desktop, new_window, reload, redo, fullscreen, maximize) in [
-            (Desktop::Windows, None, None, "Ctrl+Y", "F11", "maximize"),
+            (
+                Desktop::Windows,
+                Some("Ctrl+Shift+N"),
+                Some("Ctrl+R"),
+                "Ctrl+Y",
+                "F11",
+                "maximize",
+            ),
             (Desktop::Mac, Some("⌥⌘N"), Some("⌘R"), "⇧⌘Z", "⌃⌘F", "zoom"),
             (
                 Desktop::Linux,
@@ -813,7 +913,11 @@ mod tests {
                         ),
                         (Menu::Edit, "titlebar-menu-redo", "redo", Some(redo)),
                     ] {
-                        let label_key = format!("window.menu.native.{key}");
+                        let label_key = if desktop == Desktop::Windows && key == "reload" {
+                            "rune.refresh".to_owned()
+                        } else {
+                            format!("window.menu.native.{key}")
+                        };
                         let translated = catalogue::message(language, &label_key).unwrap();
                         assert!(entries(&state, menu, desktop).iter().any(|entry| matches!(
                             entry,

@@ -41,10 +41,10 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                 .locale()
                 .unwrap_or_else(crate::strings::locale);
             crate::strings::with_locale(locale, || {
-                let close_requested = s
-                    .close_request
-                    .as_ref()
-                    .is_some_and(|request| request.requested.replace(false));
+                let close_requested = !s.config_files.busy()
+                    && s.close_request
+                        .as_ref()
+                        .is_some_and(|request| request.requested.replace(false));
                 if close_requested {
                     s.request_close(tx);
                     return true;
@@ -429,10 +429,29 @@ pub(in crate::settings) fn closed(s: &mut Window, _: &mut rune::Tx) {
     s.speech.close();
     if !s.retain_editor_on_native_close() {
         s.close(crate::settings::warn_save_failed);
+        if let Some(request) = &s.close_request {
+            #[cfg(windows)]
+            request.preferences_guard.borrow_mut().take();
+            if let Some(exit) = request.close_main_after.take() {
+                request.close_main_now.set(Some(exit));
+                if let Some(wake) = &s.shared.borrow().main_wake {
+                    wake();
+                }
+            }
+        }
     }
 }
 
 pub(in crate::settings) fn save_warning(locale: &&'static str, cx: &mut Cx<&'static str>) -> El {
+    settings_warning(locale, cx, "settings.preferenceSaveFailed")
+}
+
+#[cfg(windows)]
+pub(in crate::settings) fn quit_blocked(locale: &&'static str, cx: &mut Cx<&'static str>) -> El {
+    settings_warning(locale, cx, "rune.quitBlocked")
+}
+
+fn settings_warning(locale: &&'static str, cx: &mut Cx<&'static str>, key: &str) -> El {
     use rune_theme_codenomad::Space;
     crate::strings::with_locale(locale, || {
         layout::render(cx, |_| {
@@ -442,7 +461,7 @@ pub(in crate::settings) fn save_warning(locale: &&'static str, cx: &mut Cx<&'sta
                 .reading_surface()
                 .pad(Space::Lg)
                 .separate(Space::Md)
-                .child(text(t("settings.preferenceSaveFailed")).role("alert"))
+                .child(text(t(key)).role("alert"))
                 .child(layout::button_tx(
                     t("alertDialog.actions.ok"),
                     false,

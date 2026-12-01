@@ -123,7 +123,7 @@ fn recent_menu_a17_keeps_long_french_label_on_one_line_with_bottom_padding() {
 }
 
 #[test]
-fn recents_a10_a14_a16_deduplicate_open_elsewhere_inline_badge_and_temporary_name() {
+fn recents_deduplicate_open_elsewhere_and_exclude_temporary_projects() {
     strings::with_locale("fr", || {
         let mut s = base_home_state();
         let alpha = Project {
@@ -170,7 +170,7 @@ fn recents_a10_a14_a16_deduplicate_open_elsewhere_inline_badge_and_temporary_nam
         let entries = recent::collect_recent_entries(&s);
         // A14: unregistered server project ("synthetic") must NOT appear in recents.
         // A16: duplicate "beta" entries / server instances must collapse into one row.
-        assert_eq!(entries.len(), 3, "entries={entries:?}");
+        assert_eq!(entries.len(), 2, "entries={entries:?}");
         assert!(
             !entries.iter().any(|e| e.path.contains("synthetic")),
             "unregistered server project must not pollute recents"
@@ -187,16 +187,10 @@ fn recents_a10_a14_a16_deduplicate_open_elsewhere_inline_badge_and_temporary_nam
             "beta open on server outside current window must be marked open_elsewhere"
         );
 
-        let temp_entry = entries.iter().find(|e| e.temporary).unwrap();
         assert!(
-            temp_entry.display_name.starts_with("Temporaire"),
-            "unnamed temporary recent must format as Temporaire · <date>, got {:?}",
-            temp_entry.display_name
-        );
-        assert!(
-            !temp_entry.display_name.contains("20261121-195300"),
-            "temporary recent must not leak raw directory slug: {:?}",
-            temp_entry.display_name
+            !entries
+                .iter()
+                .any(|e| e.path.contains("temporary-workspaces"))
         );
 
         let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), Env::new(false, 1.0));

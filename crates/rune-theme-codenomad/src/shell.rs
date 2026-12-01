@@ -23,7 +23,9 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SidebarRow, WindowTitlebar,
 };
 use std::rc::Rc;
-pub use titlebar_menu::{TitlebarMenuEntry, titlebar_menu_button, titlebar_menu_popover};
+pub use titlebar_menu::{
+    TitlebarMenuEntry, focused_titlebar_editor, titlebar_menu_button, titlebar_menu_popover,
+};
 
 // Solid's shell/storage.ts and instance-shell2.tsx own these layout breakpoints.
 pub const CENTER_MIN: f32 = 390.0;

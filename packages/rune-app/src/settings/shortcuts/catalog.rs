@@ -141,6 +141,17 @@ fn resolve_def(
 ) -> Vec<Chord> {
     let mut chords = Vec::new();
     let source = overrides.filter(|rules| rules.len() <= 8 && rules.iter().all(is_valid_rule));
+    if cfg!(windows)
+        && platform == KeyPlatform::Windows
+        && source.is_none()
+        && def["id"] == "session-new"
+    {
+        return vec![
+            Chord::new(rune::ChordKey::Char('n'))
+                .with(rune::ChordMod::Primary)
+                .with(rune::ChordMod::Alt),
+        ];
+    }
     let iter: &[Value] = match source {
         Some(rules) => rules,
         None => def["defaults"][index].as_array().map_or(&[], Vec::as_slice),

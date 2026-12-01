@@ -117,11 +117,7 @@ pub fn view(
     }
     if let Some(ui) = &s.workspace {
         root = root.child(
-            workspace::strip(s, touch, skip_tab)
-                .on_background_press_tx(Panels::dismiss_outside)
-                .on_secondary_press(|s: &mut State, point, tx| {
-                    new_instance_launcher::handle_strip_secondary_press(s, point.x, point.y, tx);
-                }),
+            workspace::strip(s, touch, skip_tab).on_background_press_tx(Panels::dismiss_outside),
         );
         let primary = workspace::status(s);
         let secondary = workspace::file_draft_status(s).filter(|&draft| primary != Some(draft));
@@ -466,12 +462,17 @@ pub fn keys(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if crate::timeline::search::open_key(s, event, tx) {
         return true;
     }
+    #[cfg(windows)]
+    if crate::platform::titlebar::handle_key(s, event, tx) {
+        return true;
+    }
     if shortcuts::dispatch(s, event, tx) {
         return true;
     }
     if handle_zoom_key(s, event, tx) {
         return true;
     }
+    #[cfg(not(windows))]
     if crate::platform::titlebar::handle_key(s, event, tx) {
         return true;
     }

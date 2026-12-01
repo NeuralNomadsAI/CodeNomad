@@ -11,6 +11,8 @@ export const runeMessages = {
   "rune.prompt": "הודעה",
   "rune.server": "שרת",
   "rune.refresh": "רענן",
+  "rune.forceRefresh": "רענון כפוי",
+  "rune.quitBlocked": "יש לסגור את ההעדפות בשאר החלונות של CodeNomad ולנסות שוב.",
   "rune.search": "סנן הפעלות שנטענו",
   "rune.empty_sessions": "צור הפעלה",
   "rune.more": "הפעלות נוספות",
