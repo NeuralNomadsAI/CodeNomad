@@ -309,6 +309,6 @@ pub fn popover<S: 'static>(
         elevated,
         anchor,
         Placement::TopStart,
-        4.0,
+        t.popover_gap(),
     ));
 }

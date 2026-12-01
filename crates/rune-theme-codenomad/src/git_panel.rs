@@ -556,6 +556,11 @@ pub fn header_icon_button<S: 'static>(
     let border = t.metric("gitContext", "borderBottomWidth").px();
     let focus_width = t.metric("windowIconFocus", "outlineWidth").px();
     let is_active = active == Some(true) && !disabled;
+    let (fill, hover) = if is_active {
+        t.icon_toggle_active_fills()
+    } else {
+        (t.color("surface-canvas"), t.color("surface-hover"))
+    };
     let name = name.into();
     let mut button = row()
         .size(side, side)
@@ -565,11 +570,7 @@ pub fn header_icon_button<S: 'static>(
         .help(name)
         .focusable(!disabled)
         .disabled(disabled)
-        .fill(t.color(if is_active {
-            "icon-toggle-active-bg"
-        } else {
-            "surface-canvas"
-        }))
+        .fill(fill)
         .border(border, t.color("border-base"))
         .border_layout()
         .focus_ring(
@@ -595,11 +596,7 @@ pub fn header_icon_button<S: 'static>(
         let press = Rc::new(press);
         let key_press = press.clone();
         button
-            .hover(t.color(if is_active {
-                "icon-toggle-active-bg"
-            } else {
-                "surface-hover"
-            }))
+            .hover(hover)
             .on_press_tx(move |s, tx| press(s, tx))
             .on_key(move |s: &mut S, key, tx| {
                 if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {

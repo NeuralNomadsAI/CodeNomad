@@ -94,7 +94,7 @@ pub fn picture_hover(image: &rune::Image, label: &str, anchor: &str) -> Option<E
         body,
         anchor,
         rune_kit::Placement::TopStart,
-        theme.space(Space::Sm).px(),
+        theme.popover_panel_gap(),
     ))
 }
 

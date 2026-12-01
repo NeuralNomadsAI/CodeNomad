@@ -8,7 +8,7 @@ use crate::{
 use rune::{Color, Direction, El, Icon, KeyEvent, TextStyle, Tx, col, row, text};
 use std::rc::Rc;
 
-const DESKTOP_ROW_MIN_HEIGHT: f32 = 29.0;
+pub(crate) const DESKTOP_ROW_MIN_HEIGHT: f32 = 36.0;
 const COMPACT_ROW_MIN_HEIGHT: f32 = 52.0;
 const INLINE_ACTION_TARGET: f32 = 20.0;
 const INLINE_ACTION_GLYPH: f32 = 12.0;
@@ -972,7 +972,7 @@ pub fn session_row<S: 'static>(
     let pad_y = if comfortable {
         t.space(Space::Sm).px()
     } else {
-        t.space(Space::Xxs).px()
+        t.space(Space::Xs).px()
     };
     let pad_x = t.space(Space::Sm).px();
     let indent = pad_x + (slots.depth as f32) * TREE_STEP_PX;

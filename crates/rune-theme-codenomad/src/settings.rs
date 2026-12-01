@@ -680,7 +680,7 @@ pub fn compact_bar<S: 'static>(
             popover,
             "settings-section-picker-trigger",
             rune_kit::Placement::BottomStart,
-            4.0,
+            t.popover_gap(),
         ));
     }
 
@@ -1102,7 +1102,7 @@ pub fn transcript_popup<S: 'static>(
         body,
         trigger,
         rune_kit::Placement::BottomEnd,
-        6.0,
+        theme.popover_panel_gap(),
     )
 }
 
@@ -1944,7 +1944,7 @@ pub fn build_language_picker<S: 'static>(
             popover,
             &trigger_key,
             rune_kit::Placement::BottomStart,
-            4.0,
+            t.popover_gap(),
         ));
     }
     trigger

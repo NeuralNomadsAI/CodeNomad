@@ -524,7 +524,7 @@ impl SettingsPicker for SettingsSelect {
                 popover,
                 &trigger_key,
                 Placement::BottomStart,
-                2.0,
+                t.popover_gap(),
             ));
         }
 

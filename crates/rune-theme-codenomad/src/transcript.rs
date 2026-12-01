@@ -422,21 +422,25 @@ pub fn icon_toggle<S: 'static>(
     let t = tokens(dark);
     let mut k = kit(dark).clone();
     k.elevation.button_neutral = Vec::new();
-    if active && !disabled {
-        let tint = t.color("icon-toggle-active-bg");
-        k.c.hover = tint;
-        k.c.pressed = tint;
+    let active_on = active && !disabled;
+    let active_fill = if active_on {
+        let (pressed, hover) = t.icon_toggle_active_fills();
+        k.c.hover = hover;
+        k.c.pressed = pressed;
         k.c.icon_muted = t.color("text-primary");
+        k.c.icon_base = t.color("text-primary");
+        Some(pressed)
     } else {
         k.c.icon_muted = t
             .color("icon-button-color")
             .alpha(t.number("icon-button-idle-opacity").px());
         k.c.icon_base = t.color("icon-button-hover-color");
         k.c.hover = t.color("surface-hover");
-    }
+        None
+    };
     let action = Rc::new(press);
     let on_press = action.clone();
-    let button = IconButton::new(glyph)
+    let mut button = IconButton::new(glyph)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label(label)
@@ -444,14 +448,15 @@ pub fn icon_toggle<S: 'static>(
         .disabled(disabled)
         .state(if disabled {
             State::Disabled
-        } else if active {
-            State::Pressed
         } else {
             State::Rest
         })
         .on_press_tx(move |s, tx| on_press(s, tx))
         .build(&k)
         .checked(active);
+    if let Some(fill) = active_fill {
+        button = button.fill(fill);
+    }
     if disabled {
         button
     } else {

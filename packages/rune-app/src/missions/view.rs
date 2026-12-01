@@ -436,6 +436,7 @@ fn build_selection_toolbar<S: 'static>(
                 }
             },
         )
+        .checked(active_eye)
         .key("mission-toolbar-overview");
 
         let worker_session = ui
@@ -723,6 +724,7 @@ fn build_selection_toolbar<S: 'static>(
             }
         },
     )
+    .checked(active_eye)
     .key("mission-toolbar-overview");
 
     // 4. Open conversation (ArrowUpRight, matching Solid)

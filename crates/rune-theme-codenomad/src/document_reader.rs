@@ -126,30 +126,38 @@ pub fn eye<S: 'static>(
 ) -> El {
     let k = &*kit(dark);
     let mut selected;
-    let k = if active && !disabled {
+    let active_on = active && !disabled;
+    let (k, active_fill) = if active_on {
         selected = k.clone();
-        let tint = tokens(dark).color("icon-toggle-active-bg");
-        selected.c.hover = tint;
-        selected.c.pressed = tint;
-        &selected
+        let t = tokens(dark);
+        let (pressed, hover) = t.icon_toggle_active_fills();
+        selected.c.hover = hover;
+        selected.c.pressed = pressed;
+        selected.c.icon_base = t.color("text-primary");
+        selected.c.icon_muted = t.color("text-primary");
+        selected.c.text_base = t.color("text-primary");
+        selected.c.text_muted = t.color("text-primary");
+        (&selected, Some(pressed))
     } else {
-        k
+        (k, None)
     };
-    rune_kit::IconButton::new(k.glyph.eye)
+    let mut built = rune_kit::IconButton::new(k.glyph.eye)
         .label(label)
         .help(label)
         .disabled(disabled)
         .variant(rune_kit::IconButtonVariant::Ghost)
-        .state(if active && !disabled {
-            rune_kit::State::Pressed
-        } else if disabled {
+        .state(if disabled {
             rune_kit::State::Disabled
         } else {
             rune_kit::State::Rest
         })
         .on_press_tx(press)
         .build(k)
-        .checked(active)
+        .checked(active);
+    if let Some(fill) = active_fill {
+        built = built.fill(fill);
+    }
+    built
 }
 pub fn viewport(content: El, wrap: bool) -> El {
     let view = rune::col().w_full().grow(1.0).min_h(0.0);

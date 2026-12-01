@@ -16,11 +16,33 @@ fn toolbar_icon_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
+    toolbar_icon_button_state(key, glyph, label, disabled, None, press)
+}
+
+fn toolbar_icon_button_state<S: 'static>(
+    key: &'static str,
+    glyph: &'static Icon,
+    label: &str,
+    disabled: bool,
+    active: Option<bool>,
+    press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
     let dark = layout::dark();
     let t = tokens(dark);
     let side = t.space(Space::Lg).px() * 2.0;
     let outline = t.metric("windowIconFocus", "outlineWidth").px();
-    let button = row()
+    let active_on = active == Some(true) && !disabled;
+    let (fill, hover) = if active_on {
+        t.icon_toggle_active_fills()
+    } else {
+        (t.color("surface-control"), t.color("surface-hover"))
+    };
+    let ink = t.color(if active_on {
+        "text-primary"
+    } else {
+        "icon-button-color"
+    });
+    let mut button = row()
         .key(key)
         .size(side, side)
         .center()
@@ -29,7 +51,7 @@ fn toolbar_icon_button<S: 'static>(
         .help(label)
         .focusable(!disabled)
         .disabled(disabled)
-        .fill(t.color("surface-control"))
+        .fill(fill)
         .border(outline, t.color("border-base"))
         .border_layout()
         .focus_ring(
@@ -39,16 +61,19 @@ fn toolbar_icon_button<S: 'static>(
         )
         .child(
             icon(glyph, t.space(Space::Lg).px())
-                .color(t.color("icon-button-color"))
+                .color(ink)
                 .a11y_hidden(),
         );
+    if let Some(checked) = active {
+        button = button.checked(checked);
+    }
     if disabled {
         button.opacity(0.55)
     } else {
         let press = Rc::new(press);
         let enter = press.clone();
         button
-            .hover(t.color("surface-hover"))
+            .hover(hover)
             .on_key(move |s: &mut S, event, tx| {
                 if event.key != rune::Key::Enter || event.mods != rune::Mods::default() {
                     return false;
@@ -255,13 +280,14 @@ pub fn comment_button<S: 'static>(
     disabled: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let button = toolbar_icon_button("web-preview-comment", &PENCIL, label, disabled, press)
-        .checked(enabled);
-    if enabled {
-        button.fill(tokens(layout::dark()).color("icon-toggle-active-bg"))
-    } else {
-        button
-    }
+    toolbar_icon_button_state(
+        "web-preview-comment",
+        &PENCIL,
+        label,
+        disabled,
+        Some(enabled),
+        press,
+    )
 }
 
 fn toolbar_row(title: &str) -> El {

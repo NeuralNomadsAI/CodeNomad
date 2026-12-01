@@ -3680,8 +3680,8 @@ mod visual_parity_tests {
             let star_r = rect_of(&format!("session-favorite-pin-{id}"));
 
             assert!(
-                row_r[3] <= 34.0,
-                "SH14 compact single-line row height for {id} must be <= 34px, got {} (row={row_r:?})",
+                (36.0..=40.0).contains(&row_r[3]),
+                "single-line desktop row height for {id} must match Solid 36px min-height, got {} (row={row_r:?})",
                 row_r[3]
             );
             let title_cy = title_r[1] + title_r[3] * 0.5;
@@ -3967,15 +3967,15 @@ mod visual_parity_tests {
             false
         };
 
-        // 4. Verify single-line compact geometry (~29px, <= 34px) and zero horizontal shift on hover
+        // 4. Verify single-line desktop geometry (36px min-height) and zero horizontal shift on hover
         //    for BOTH favorite badged rows (`rune-android`, `m12`) and non-favorite badged rows (`other`).
         for (id, is_favorite) in [("rune-android", true), ("m12", true), ("other", false)] {
             let row_before = rect_of(&rt, &format!("session-row-{id}"));
             let title_before = rect_of(&rt, &format!("session-{id}"));
             let badge_before = rect_of(&rt, &format!("session-status-{id}"));
             assert!(
-                row_before[3] <= 34.0,
-                "SH14/SH17 compact single-line height for {id} must be <= 34px, got {}",
+                (36.0..=40.0).contains(&row_before[3]),
+                "single-line desktop height for {id} must match Solid 36px min-height, got {}",
                 row_before[3]
             );
             if is_favorite {

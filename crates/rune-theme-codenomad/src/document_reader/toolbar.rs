@@ -57,11 +57,11 @@ fn header_icon_button<S: 'static>(
     let side = t.length(Length::IconButton).px();
     let outline = t.metric("windowIconFocus", "outlineWidth").px();
     let pressed = active == Some(true) && !disabled;
-    let fill = t.color(if pressed {
-        "icon-toggle-active-bg"
+    let (fill, hover) = if pressed {
+        t.icon_toggle_active_fills()
     } else {
-        "surface-canvas"
-    });
+        (t.color("surface-canvas"), t.color("surface-hover"))
+    };
     let ink = t.color(if let Some(role) = ink_role {
         role
     } else if pressed {
@@ -99,11 +99,7 @@ fn header_icon_button<S: 'static>(
         let press = Rc::new(press);
         let enter = press.clone();
         button
-            .hover(t.color(if pressed {
-                "icon-toggle-active-bg"
-            } else {
-                "surface-hover"
-            }))
+            .hover(hover)
             .on_key(move |s: &mut S, key, tx| {
                 if key.key != rune::Key::Enter || key.mods != rune::Mods::default() {
                     return false;

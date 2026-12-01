@@ -287,7 +287,7 @@ pub fn view<S: 'static>(
         surface,
         &trigger_key,
         Placement::BottomEnd,
-        t.metric("actionMenu", "gutter").px(),
+        t.popover_gap(),
     )
     .transition(rune::Transition::identity())
     .on_key({

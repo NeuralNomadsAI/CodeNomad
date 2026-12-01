@@ -104,8 +104,14 @@ fn searchable_picker_popover<S: 'static>(
     layer.push(scrim_tx(scrim_key, on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);
     layer.push(
-        popover::anchored(&k, elevated, anchor, Placement::TopStart, 4.0)
-            .transition(rune::Transition::none()),
+        popover::anchored(
+            &k,
+            elevated,
+            anchor,
+            Placement::TopStart,
+            crate::tokens::POPOVER_ATTACHED_GAP,
+        )
+        .transition(rune::Transition::none()),
     );
 }
 
@@ -333,8 +339,14 @@ pub fn thinking_picker_popover<S: 'static>(
     layer.push(scrim_tx("composer-thinking-menu-scrim", on_dismiss));
     let elevated = k.elevate(surface, &k.elevation.md);
     layer.push(
-        popover::anchored(&k, elevated, anchor, Placement::TopStart, 4.0)
-            .transition(rune::Transition::none()),
+        popover::anchored(
+            &k,
+            elevated,
+            anchor,
+            Placement::TopStart,
+            crate::tokens::POPOVER_ATTACHED_GAP,
+        )
+        .transition(rune::Transition::none()),
     );
 }
 

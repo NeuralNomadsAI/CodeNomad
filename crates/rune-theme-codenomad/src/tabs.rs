@@ -152,7 +152,11 @@ fn bar_button_state<S: 'static>(
         .on_key(layout::enter_action(invoke))
         .child(
             rune::icon(icon, t.length(Length::Icon).px())
-                .color(t.color("new-tab-text"))
+                .color(t.color(if active {
+                    "text-primary"
+                } else {
+                    "new-tab-text"
+                }))
                 .a11y_hidden(),
         )
 }

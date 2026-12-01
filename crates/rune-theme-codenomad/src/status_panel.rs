@@ -248,17 +248,7 @@ pub fn customize_trigger<S: 'static>(
     touch: bool,
     press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    let dark = layout::dark();
-    let t = tokens(dark);
-    let mut k = kit(dark).clone();
-    if open {
-        let tint = t
-            .color("accent-primary")
-            .mix(t.color("text-on-accent"), 0.2)
-            .mix(t.color("surface-base"), 0.1);
-        k.c.pressed = tint.alpha(0.44);
-        k.c.hover = tint.alpha(0.56);
-    }
+    let k = crate::shell::icon_toggle_kit(layout::dark(), open);
     let action = Rc::new(press);
     let on_press = action.clone();
     IconButton::new(&SETTINGS_2)
@@ -294,6 +284,7 @@ pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, t
             t.space(Space::Sm).px()
         }
     };
+    let action_h = t.number("panel-header-action-center").px() * 2.0;
     let border = t.metric("tabActive", "borderBottomWidth").px();
     let edge = t.color("tab-border");
     row()
@@ -302,14 +293,13 @@ pub fn right_panel_header(left: bool, right: bool, touch: bool, customize: El, t
         .items_end()
         .fill(t.color("surface-shade-light"))
         .child(
-            row()
+            col()
                 .h_full()
                 .pl(inset(left))
                 .pr(t.space(Space::Xs).px())
-                .items_center()
                 .border_sides([0.0, 0.0, border, 0.0], edge)
                 .border_layout()
-                .child(customize),
+                .child(row().h(action_h).items_center().child(customize)),
         )
         .child(tabs)
         .child(
@@ -515,15 +505,13 @@ pub fn customization_popover<S: 'static>(
         .child(reset_btn)
         .children(extensions)
         .instant_changes();
-    // The room the popover may take, down to the panel's bottom edge: it is as tall as its
-    // content until that passes the frame, then it shrinks to the frame and scrolls.
+    // Anchor directly below the customize trigger on the shared header action line (44 px),
+    // matching Solid `.right-panel-customization-popover`, and shrink to scroll before the bottom edge.
+    let top = t.number("panel-header-action-center").px()
+        + t.length(Length::IconButton).px() / 2.0
+        + t.popover_gap();
     col()
-        .pin(
-            Some(sm),
-            Some(t.length(Length::PanelHeader).px() + t.space(Space::Xs).px()),
-            None,
-            Some(sm),
-        )
+        .pin(Some(sm), Some(top), None, Some(sm))
         .w(CUSTOMIZE_WIDTH.min(panel_width - 2.0 * sm).max(0.0))
         .child(popover)
 }
