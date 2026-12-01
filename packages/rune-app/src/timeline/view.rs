@@ -32,7 +32,6 @@ pub(super) struct Scroll {
     #[cfg(test)]
     pub last_rail_wheel_taken: bool,
     pub at: timeline::ScrollPosition,
-    rail_overflowing: bool,
     pub(super) viewport: timeline::ScrollPosition,
     in_edge_return: bool,
     edge: Option<HistoryEdge>,
@@ -44,9 +43,6 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     let mut position = scroll.get();
     let edge = position.edge.take();
     let direction = position.direction.take();
-    let rail_overflowing = position.at.max[1] > 0.0;
-    let rail_overflow_changed = position.rail_overflowing != rail_overflowing;
-    position.rail_overflowing = rail_overflowing;
     scroll.set(position);
     let msg_count = s.messages.len();
     let prev_seen = s.transcript_display.timeline.scroll_seen_messages;
@@ -74,7 +70,7 @@ pub(crate) fn poll_edge(s: &mut State, tx: &mut rune::Tx) -> bool {
     {
         crate::chat::reader::announce_paging(tx);
     }
-    rail_overflow_changed || edges_changed || s.paging != was_paging
+    edges_changed || s.paging != was_paging
 }
 
 fn turn_page_gesture(s: &mut State, direction: HistoryEdge) {
@@ -277,7 +273,6 @@ fn rail_scroll(s: &State, el: El) -> El {
     let rail_bounds = s.transcript_display.timeline.rail_bounds.0.clone();
     let wake = s.wake.clone();
     let scope = s.input_scope.clone();
-    let overflowing = scroll.get().rail_overflowing;
     let viewport = el.on_scroll_offset(move |at| {
         let mut gesture = scroll.get();
         let moved = gesture.at != at;
@@ -318,7 +313,7 @@ fn rail_scroll(s: &State, el: El) -> El {
         }
     });
     // The thumb and the viewport share the same wheel and hover owner.
-    timeline::rail_scrollbar(viewport, overflowing)
+    timeline::rail_scrollbar(viewport)
         .drawn_rect_into(&rail_bounds)
         .on_wheel(move |s: &mut State, event, tx| {
             if s.current_scope(&scope) {

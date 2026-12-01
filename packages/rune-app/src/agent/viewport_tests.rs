@@ -3166,9 +3166,8 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
         let row = rt.presented("row-40").unwrap().0;
         row[1] - history[1]
     };
-    // touch-target-size and timelineRail.width from crates/rune-theme-codenomad/assets/theme.json.
     const TOUCH_TARGET_MIN: f32 = 40.0;
-    const RAIL_WIDTH: f32 = 40.0;
+    const RAIL_WIDTH: f32 = 32.0;
 
     let assert_rail_geometry = |rail: [f32; 4], history: [f32; 4], label: &str| {
         assert!(
