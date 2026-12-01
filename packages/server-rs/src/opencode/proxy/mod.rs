@@ -216,6 +216,11 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         && session.is_some_and(|s| {
             route.strip_prefix("/api/session/").and_then(|rest| rest.strip_suffix("/message")) == Some(s)
         });
+    let permission_summary = head.method == Method::GET
+        && session.is_some_and(|s| {
+            route.strip_prefix("/api/session/").and_then(|rest| rest.strip_suffix("/permission")) == Some(s)
+        })
+        && head.headers.get("x-codenomad-permission-diff").is_some_and(|value| value == "summary-v1");
     let account_route = is_account_no_store_route(route, &head.method);
     let resolved_location_route = account_route || is_workspace_location_mutation(route, &head.method);
     let list_deadline = tokio::time::Instant::now() + super::PROXY_IDLE;
@@ -401,7 +406,8 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                     .and_then(|r| r.split_once("/inbox/"))
                     .is_some_and(|(sid, item)| !sid.is_empty() && !item.is_empty() && !item.contains('/')))
             || (head.method == Method::POST && route.ends_with("/background")));
-    let allow_subfolder = send_input || message_list || inbox_or_background;
+    let permission_source = head.method == Method::GET && route.contains("/permission/");
+    let allow_subfolder = send_input || message_list || inbox_or_background || permission_summary || permission_source;
     let input_proof_error =
         |err: Error| if send_input && err.0.is_server_error() { super::pre_dispatch_unavailable() } else { err };
     // TS checks every client-supplied directory and ambient context before session lookup or relay
@@ -1061,6 +1067,8 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 | "x-codenomad-human-answer"
                 | "x-codenomad-media"
                 | "x-codenomad-pending-reconciliation"
+                | "x-codenomad-permission-diff"
+                | "x-codenomad-permission-review"
                 | "x-codenomad-session-directory"
                 | "x-codenomad-session-placement"
         ) || lower.starts_with("x-opencode-")
@@ -1145,6 +1153,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         input_authority,
         media_authority,
         message_list,
+        permission_summary,
         account_route,
         fork,
         actual,

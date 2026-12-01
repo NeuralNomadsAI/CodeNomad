@@ -114,11 +114,7 @@ pub fn run() {
     {
         let a = rt.state.agent.as_mut().unwrap();
         assert!(!a.online);
-        a.act(crate::agent_api::Action::Permission(
-            "per_once".into(),
-            "once".into(),
-            "must not send".into(),
-        ));
+        assert!(!a.reply_permission("per_once".into(), "once"));
         assert!(!a.busy);
     }
     out.send_blocking(crate::transport::Event::Sync(crate::history::Page {

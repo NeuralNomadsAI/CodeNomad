@@ -33,6 +33,7 @@ pub(super) struct DispatchContext {
     pub input_authority: Vec<crate::worktrees::ownership::DirectoryAuthority>,
     pub media_authority: Option<crate::worktrees::ownership::DirectoryAuthority>,
     pub message_list: bool,
+    pub permission_summary: bool,
     pub account_route: bool,
     pub fork: bool,
     pub actual: Option<Value>,
@@ -66,6 +67,7 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
         input_authority,
         media_authority,
         message_list,
+        permission_summary,
         account_route,
         fork,
         actual,
@@ -190,6 +192,49 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                     Err(_) => return Err(upstream_error()),
                 },
             };
+            let permission_source =
+                if method == "GET" { route.split_once("/permission/").map(|(_, id)| id) } else { None };
+            if let Some(session) = session.as_deref()
+                && (permission_summary || permission_source.is_some())
+            {
+                if !response.status().is_success() {
+                    return Err(error(response.status(), "Unable to read pending permission"));
+                }
+                let pending = async {
+                    if let Some(request) = permission_source {
+                        let source = crate::opencode::controls::permission_source(response, session, request).await?;
+                        Ok(([("content-type", "application/json")], source).into_response())
+                    } else {
+                        let summary =
+                            crate::opencode::controls::summarize_pending_permissions(response, session).await?;
+                        Ok::<_, Error>(Json(summary).into_response())
+                    }
+                };
+                let summary = tokio::select! {
+                    biased;
+                    _ = principal.0.cancelled() => return Err(crate::auth::unauthorized()),
+                    _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
+                    summary = tokio::time::timeout(crate::opencode::PROXY_IDLE, pending) => {
+                        summary.map_err(|_| upstream_error())??
+                    }
+                };
+                let placement = InputRecheck {
+                    app: &app,
+                    workspace: &workspace,
+                    endpoint: &endpoint,
+                    principal: &principal,
+                    session: Some(session),
+                    directory: &directory,
+                    native_directory: actual.as_ref().and_then(|row| row["location"]["directory"].as_str()),
+                    bound_directory: bound_directory.as_deref(),
+                    message_list: false,
+                    actual: &actual,
+                    initial_identity: &initial_identity,
+                    input_checkout: &input_checkout,
+                };
+                Box::pin(placement.verify()).await?;
+                return Ok(summary);
+            }
             if (message_list || account_route) && matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 drop(response);
                 app.native.invalidate(&endpoint);

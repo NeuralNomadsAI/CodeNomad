@@ -143,6 +143,7 @@ fn permissions_keep_actions_visible_and_reason_reachable_across_viewports() {
             ui.selected = "permission-fixture".into();
             ui.permissions.push(Permission {
                 tool: None,
+                diff: None,
                 id: ui.selected.clone(),
                 action: "read".into(),
                 resources: (0..40)
@@ -267,6 +268,7 @@ fn audit_settlement_during_edit(permission: bool) {
     if permission {
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: ui.selected.clone(),
             action: "read".into(),
             resources: vec!["/synthetic".into()],
@@ -348,6 +350,7 @@ fn late_editor_event_cannot_change_a_replacement_session_with_the_same_request_i
     ui.selected = "reused-request".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: ui.selected.clone(),
         action: "read".into(),
         resources: vec![],
@@ -443,6 +446,7 @@ fn keyboard_viewport_matrix_preserves_reading_draft_and_actions() {
                 ui.selected = "perm-1".into();
                 ui.permissions.push(Permission {
                     tool: None,
+                    diff: None,
                     id: "perm-1".into(),
                     action: "edit".into(),
                     resources: (0..18).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
@@ -579,6 +583,7 @@ fn multiple_pending_requests_show_navigation_controls() {
     for id in ["perm-a", "perm-b"] {
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: id.into(),
             action: "read".into(),
             resources: vec!["/synthetic/a".into()],
@@ -993,6 +998,7 @@ fn ultra_short_touch_drag_cases_1_to_5() {
     ui.selected = "perm-1".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-1".into(),
         action: "edit".into(),
         resources: (0..12).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
@@ -1281,6 +1287,7 @@ fn ultra_short_touch_drag_cases_6_to_9() {
     ui.selected = "perm-short".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-short".into(),
         action: "edit".into(),
         resources: (0..12).map(|i| format!("/synthetic/file-{i}.rs")).collect(),
@@ -1586,6 +1593,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
     ui.selected = "perm-err".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-err".into(),
         action: "edit".into(),
         resources: (0..12).map(|i| format!("/synthetic/err-{i}.rs")).collect(),
@@ -1733,6 +1741,7 @@ fn ultra_short_touch_drag_cases_14_to_17() {
     ui.selected = "perm-wrap".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-wrap".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/wrap.rs".into()],
@@ -1865,6 +1874,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
         ui.selected = "perm-live".into();
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: "perm-live".into(),
             action: "edit".into(),
             resources: (0..4).map(|i| format!("/synthetic/live-{i}.rs")).collect(),
@@ -1960,6 +1970,7 @@ fn focused_interruption_and_composer_caret_follow_viewport_changes() {
     ui.selected = "perm-ultra-caret".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-ultra-caret".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/ultra.rs".into()],
@@ -2255,6 +2266,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         ui.selected = "perm-22b".into();
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: "perm-22b".into(),
             action: "edit".into(),
             resources: vec!["/synthetic/22b.rs".into()],
@@ -2327,6 +2339,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     ui.selected = "perm-r2b3-1".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-r2b3-1".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/r2b3.rs".into()],
@@ -2358,6 +2371,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
         let ui = s.agent.as_mut().unwrap();
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: "perm-r2b3-2".into(),
             action: "bash".into(),
             resources: vec!["/synthetic/r2b3-2.rs".into()],
@@ -2394,6 +2408,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     ui.selected = "perm-24".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-24".into(),
         action: "edit".into(),
         resources: vec![],
@@ -2464,6 +2479,7 @@ fn wheel_after_bottom_clamped_resize_cases_22_to_25() {
     ui.selected = "perm-r1m3".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-r1m3".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/r1m3.rs".into()],
@@ -2583,6 +2599,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     ui.selected = "perm-27a".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-27a".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/27a.rs".into()],
@@ -2591,6 +2608,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     });
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-27b".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/27b.rs".into()],
@@ -2679,6 +2697,7 @@ fn wheel_after_bottom_clamped_resize_cases_26_to_30() {
     ui.selected = "perm-29".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-29".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/perm-29.rs".into()],
@@ -2764,6 +2783,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     ui.selected = "perm-31".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-31".into(),
         action: "edit".into(),
         resources: (0..8)
@@ -2948,6 +2968,7 @@ fn wheel_after_bottom_clamped_resize_cases_31_to_34() {
     ui.selected = "perm-34".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-34".into(),
         action: "edit".into(),
         resources: vec!["/synthetic/footer-focus.rs".into()],
@@ -3030,6 +3051,7 @@ fn expanded_dock_with_timeline_banner_case(reduced_motion: bool) {
         ui.selected = "perm-banner".into();
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: "perm-banner".into(),
             action: "edit".into(),
             resources: vec!["/synthetic/banner.rs".into()],

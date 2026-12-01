@@ -3,6 +3,7 @@ pub(crate) mod form_view;
 #[cfg(test)]
 mod form_view_tests;
 pub(crate) mod forms;
+mod permission_diff;
 #[cfg(test)]
 mod shortcut_tests;
 mod string_constraints;
@@ -14,7 +15,7 @@ mod viewport_tests;
 #[cfg(test)]
 mod visual_parity_tests;
 use crate::{
-    agent_api::{Action, Form, FormsSnapshot, Model, Permission, Snapshot},
+    agent_api::{Action, Form, FormsSnapshot, Model, Permission, PermissionDiff, Snapshot},
     agent_forms::{self, Drafts},
     backend::Backend,
 };
@@ -29,6 +30,7 @@ pub(crate) enum Job {
 enum PendingJob {
     Read(u64),
     Act(Action, u64),
+    PermissionDetail(String, u64),
 }
 enum CatalogJob {
     Models(String, u64),
@@ -40,6 +42,7 @@ enum Result {
     Read(Snapshot, bool, u64),
     Session(Snapshot, Option<String>, bool, u64),
     Permissions(Option<Vec<Permission>>, u64),
+    PermissionDetail(String, u64, Option<Permission>),
     Forms(Option<FormsSnapshot>, u64),
     Catalog(Option<Vec<Model>>, String, u64),
     AgentCatalog(
@@ -385,6 +388,7 @@ pub struct Handle {
     workspace_id: Option<String>,
     jobs: Sender<Job>,
     permissions: Sender<PendingJob>,
+    permission_mutations: Option<Sender<PendingJob>>,
     forms: Sender<PendingJob>,
     catalog: Sender<CatalogJob>,
     stop: Sender<()>,
@@ -423,6 +427,7 @@ impl Handle {
             workspace_id: None,
             jobs,
             permissions,
+            permission_mutations: None,
             forms,
             catalog,
             stop,
@@ -450,6 +455,10 @@ pub struct Ui {
     model_generation: u64,
     confirmed_model_generation: u64,
     pub permissions: Vec<Permission>,
+    permission_reviews: std::collections::HashMap<String, permission_diff::Review>,
+    permission_detail_job: Option<(String, u64)>,
+    permission_detail_loaded: Option<String>,
+    permission_detail_failed: Option<String>,
     pub forms: Vec<Form>,
     pub drafts: Drafts,
     pub reasons: std::collections::HashMap<String, TextEdit>,
@@ -611,6 +620,7 @@ fn start_with_catalog(
 ) -> Handle {
     let (jobs, rx) = bounded(1);
     let (permissions, prx) = bounded(1);
+    let (permission_mutations, mutations) = bounded(1);
     let (forms, frx) = bounded(1);
     let (stop, srx) = bounded(1);
     let (out, results) = bounded(16);
@@ -635,16 +645,47 @@ fn start_with_catalog(
     let o = out.clone();
     crate::platform::spawn(async move {
         while let Ok(job) = prx.recv().await {
-            let result = match job {
+            match job {
+                PendingJob::PermissionDetail(id, generation) => {
+                    let (b, o, w) = (b.clone(), o.clone(), w.clone());
+                    crate::platform::spawn(async move {
+                        let detail = b.permission_detail(&id).await.ok();
+                        let _ = o
+                            .send(Result::PermissionDetail(id, generation, detail))
+                            .await;
+                        w();
+                    });
+                }
                 PendingJob::Read(generation) => {
-                    Result::Permissions(b.permissions_snapshot().await, generation)
+                    if o.send(Result::Permissions(
+                        b.permissions_snapshot().await,
+                        generation,
+                    ))
+                    .await
+                    .is_err()
+                    {
+                        break;
+                    }
+                    w();
                 }
-                PendingJob::Act(action, generation) => {
-                    let ok = b.agent_action(&action).await.is_ok();
-                    Result::ActPermission(ok, b.permissions_snapshot().await, generation)
-                }
-            };
-            if o.send(result).await.is_err() {
+                PendingJob::Act(..) => continue,
+            }
+        }
+    });
+    let b = backend.clone();
+    let w = wake.clone();
+    let o = out.clone();
+    crate::platform::spawn(async move {
+        while let Ok(PendingJob::Act(action, generation)) = mutations.recv().await {
+            let ok = b.agent_action(&action).await.is_ok();
+            if o.send(Result::ActPermission(
+                ok,
+                b.permissions_snapshot().await,
+                generation,
+            ))
+            .await
+            .is_err()
+            {
                 break;
             }
             w();
@@ -656,6 +697,7 @@ fn start_with_catalog(
     crate::platform::spawn(async move {
         while let Ok(job) = frx.recv().await {
             match job {
+                PendingJob::PermissionDetail(..) => continue,
                 PendingJob::Read(generation) => {
                     if o.send(Result::Forms(b.forms_snapshot().await, generation))
                         .await
@@ -791,6 +833,7 @@ fn start_with_catalog(
         workspace_id,
         jobs,
         permissions,
+        permission_mutations: Some(permission_mutations),
         forms,
         catalog,
         stop,
@@ -840,6 +883,10 @@ impl Ui {
     }
 
     pub(crate) fn mark_scope_missing(&mut self) {
+        self.permission_reviews.clear();
+        self.permission_detail_job = None;
+        self.permission_detail_loaded = None;
+        self.permission_detail_failed = None;
         self.model_pick = false;
         self.departed_model_pick = false;
         self.scope_missing = true;
@@ -898,6 +945,10 @@ impl Ui {
     }
 
     pub fn rebind(&mut self, handle: Handle) {
+        self.permission_reviews.clear();
+        self.permission_detail_job = None;
+        self.permission_detail_loaded = None;
+        self.permission_detail_failed = None;
         self.handle = handle;
         self.reused_catalog_results = None;
         self.skip_initial_catalog_refresh = false;
@@ -1150,24 +1201,83 @@ impl Ui {
         }
     }
     pub fn select_request(&mut self, id: String) {
-        if self.permissions.iter().any(|p| p.id == id) || self.forms.iter().any(|f| f.id == id) {
+        if self.selected != id
+            && (self.permissions.iter().any(|p| p.id == id)
+                || self.forms.iter().any(|f| f.id == id))
+        {
+            if let Some(loaded) = self.permission_detail_loaded.take()
+                && let Some(previous) = self.permissions.iter_mut().find(|p| p.id == loaded)
+            {
+                previous.diff = Some(PermissionDiff::Deferred);
+            }
             self.selected = id;
+            self.permission_detail_failed = None;
+            self.request_permission_detail();
         }
     }
-    pub fn reply_permission(&mut self, id: String, decision: &str) {
-        if !self
-            .permissions
-            .iter()
-            .any(|p| p.id == id && (p.supported || decision == "reject"))
-        {
-            return;
+    fn can_reply_permission(&self, permission: &Permission, decision: &str) -> bool {
+        match decision {
+            "reject" => self.can_reject_permission(),
+            "once" | "always" => {
+                !self.permissions_locked()
+                    && permission.supported
+                    && match &permission.diff {
+                        None => true,
+                        Some(PermissionDiff::Source { .. }) => self
+                            .permission_reviews
+                            .get(&permission.id)
+                            .is_some_and(permission_diff::Review::can_approve),
+                        Some(PermissionDiff::Unavailable | PermissionDiff::Deferred) => false,
+                    }
+            }
+            _ => false,
         }
+    }
+
+    fn can_reject_permission(&self) -> bool {
+        !self.scope_missing
+            && self.online
+            && !self.permissions_lane.busy
+            && !self.permissions_lane.reconciling
+    }
+
+    pub fn reply_permission(&mut self, id: String, decision: &str) -> bool {
+        let Some(permission) = self.permissions.iter().find(|p| p.id == id) else {
+            return false;
+        };
+        if !self.can_reply_permission(permission, decision) {
+            return false;
+        }
+        let diff = if decision == "reject" {
+            None
+        } else {
+            permission.diff.clone()
+        };
         let message = self
             .reasons
             .get(&id)
             .map(|v| v.text.clone())
             .unwrap_or_default();
-        self.act(Action::Permission(id, decision.into(), message))
+        let action = Action::Permission(id, decision.into(), message, diff);
+        let generation = self.permissions_lane.generation.wrapping_add(1);
+        let sender = self
+            .handle
+            .permission_mutations
+            .as_ref()
+            .unwrap_or(&self.handle.permissions);
+        if sender
+            .try_send(PendingJob::Act(action, generation))
+            .is_err()
+        {
+            return false;
+        }
+        self.permissions_lane.generation = generation;
+        self.attention.invalidate_kind(0);
+        self.permissions_lane.busy = true;
+        self.permissions_lane.hint_during_job = false;
+        self.permissions_lane.error = false;
+        self.sync_error();
+        true
     }
     pub fn answer_form(&mut self, id: &str) {
         self.reconcile_custom_focus();
@@ -1276,6 +1386,10 @@ impl Ui {
             model_generation: 0,
             confirmed_model_generation: 0,
             permissions: vec![],
+            permission_reviews: Default::default(),
+            permission_detail_job: None,
+            permission_detail_loaded: None,
+            permission_detail_failed: None,
             forms: vec![],
             drafts: Default::default(),
             reasons: Default::default(),
@@ -1571,29 +1685,12 @@ impl Ui {
         true
     }
 
-    pub fn act(&mut self, action: Action) {
+    fn act(&mut self, action: Action) {
         match action {
             Action::Model(_) | Action::Agent(_) | Action::AgentModel(_, _) => {
                 self.dispatch_session_job(Job::Act(action, self.model_generation));
             }
-            Action::Permission(_, _, _) => {
-                if self.permissions_locked() {
-                    return;
-                }
-                let generation = self.permissions_lane.bump();
-                if self
-                    .handle
-                    .permissions
-                    .try_send(PendingJob::Act(action, generation))
-                    .is_ok()
-                {
-                    self.attention.invalidate_kind(0);
-                    self.permissions_lane.busy = true;
-                    self.permissions_lane.hint_during_job = false;
-                    self.permissions_lane.error = false;
-                    self.sync_error();
-                }
-            }
+            Action::Permission(..) => {}
             Action::Answer(_, _, _, _) | Action::Cancel(_, _) => {
                 if self.forms_locked() {
                     return;
@@ -1686,6 +1783,7 @@ impl Ui {
         if form {
             self.refresh_forms();
         } else {
+            self.permission_reviews.remove(id);
             self.refresh_permissions();
         }
     }
@@ -1748,6 +1846,9 @@ impl Ui {
                     current_requests,
                 );
             }
+            permission_diff::reconcile(&mut self.permission_reviews, &permissions);
+            self.permission_detail_loaded = None;
+            self.permission_detail_failed = None;
             self.permissions = permissions;
             self.reasons
                 .retain(|k, _| self.permissions.iter().any(|p| p.id == *k));
@@ -1758,6 +1859,61 @@ impl Ui {
             }
         }
         self.reconcile_selected();
+    }
+
+    fn request_permission_detail(&mut self) {
+        if self.permissions_locked()
+            || self.permission_detail_job.is_some()
+            || self.permission_detail_failed.as_deref() == Some(self.selected.as_str())
+        {
+            return;
+        }
+        let Some(row) = self.permissions.iter().find(|row| row.id == self.selected) else {
+            return;
+        };
+        if row.diff != Some(PermissionDiff::Deferred) {
+            return;
+        }
+        let generation = self.permissions_lane.generation;
+        let id = row.id.clone();
+        if self
+            .handle
+            .permissions
+            .try_send(PendingJob::PermissionDetail(id.clone(), generation))
+            .is_ok()
+        {
+            self.permission_detail_job = Some((id, generation));
+        }
+    }
+
+    fn apply_permission_detail(&mut self, id: String, generation: u64, detail: Option<Permission>) {
+        if self.permission_detail_job.as_ref() != Some(&(id.clone(), generation)) {
+            return;
+        }
+        self.permission_detail_job = None;
+        if !self.permissions_lane.known
+            || self.selected != id
+            || self.permissions_lane.generation != generation
+        {
+            return;
+        }
+        if let Some(row) = self
+            .permissions
+            .iter_mut()
+            .find(|row| row.id == id && row.diff == Some(PermissionDiff::Deferred))
+        {
+            let Some(mut detail) = detail else {
+                self.permission_detail_failed = Some(id);
+                return;
+            };
+            detail.supported &= row.supported;
+            if detail.diff == Some(PermissionDiff::Deferred) {
+                detail.diff = Some(PermissionDiff::Unavailable);
+            }
+            *row = detail;
+            self.permission_detail_loaded = Some(id);
+            permission_diff::reconcile(&mut self.permission_reviews, &self.permissions);
+        }
     }
 
     fn apply_forms(&mut self, forms: Option<FormsSnapshot>, settled_id: Option<&str>) {
@@ -1956,6 +2112,9 @@ impl Ui {
                         self.apply_permissions(permissions);
                     }
                 }
+                Result::PermissionDetail(id, generation, detail) => {
+                    self.apply_permission_detail(id, generation, detail);
+                }
                 Result::Forms(forms, generation) => {
                     self.forms_lane.reading = false;
                     if !self.scope_missing && generation == self.forms_lane.generation {
@@ -2101,6 +2260,7 @@ impl Ui {
             changed |= rune_theme_codenomad::form_controls::clamp_form_text_edit(&mut draft.edit);
             changed |= rune_theme_codenomad::form_controls::clamp_form_text_edit(&mut draft.custom);
         }
+        self.request_permission_detail();
         changed
     }
 }

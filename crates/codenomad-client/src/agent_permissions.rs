@@ -1,6 +1,6 @@
 //! Streaming, zero-`Value` deserializer for `/session/{id}/permission` responses.
 use crate::{
-    agent_api::{Permission, ToolSource},
+    agent_api::{Permission, PermissionDiff, PermissionDiffPath, ToolSource},
     history::{Result, valid_id},
 };
 use futures_lite::StreamExt;
@@ -8,16 +8,21 @@ use reqwest::Response;
 use serde::de::{
     DeserializeSeed, Deserializer, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
 };
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use std::{collections::HashMap, fmt};
+
+mod native_patch;
+use native_patch::{files_patch, json_string, nonempty};
 
 const MAX_PERMISSIONS: usize = 128;
 const MAX_FIELD_BYTES: usize = 4096;
 const MAX_RESOURCES: usize = 64;
+const MAX_RETAINED_DIFF_BYTES: usize = 32 * 1024 * 1024;
+// Keep at least one display page per pending request, even after the large-patch budget.
+const SINGLE_PAGE_BYTES: usize = 3 * PermissionDiff::PAGE_UNITS;
 #[cfg(not(target_arch = "wasm32"))]
 const INLINE_BYTES: usize = 256 * 1024;
-// Hard wire ceiling for streaming native reads (O(1) RAM; prevents infinite hostile streams).
-#[cfg(not(target_arch = "wasm32"))]
+// Hard wire ceiling for streaming native reads, independent of the retained queue budget.
 const STREAM_MAX_BYTES: usize = 128 * 1024 * 1024;
 // Buffered wire ceiling on wasm32 where bytes_stream cannot drive synchronous from_reader.
 #[cfg(target_arch = "wasm32")]
@@ -70,6 +75,10 @@ async fn read_permissions_buffered(
     session: &str,
     max_bytes: usize,
 ) -> Result<Vec<Permission>> {
+    parse_slice(&read_body(response, max_bytes).await?, session)
+}
+
+async fn read_body(response: Response, max_bytes: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunks = response.bytes_stream();
     while let Some(chunk) = chunks.next().await {
@@ -79,7 +88,24 @@ async fn read_permissions_buffered(
         }
         bytes.extend_from_slice(&chunk);
     }
-    parse_slice(&bytes, session)
+    Ok(bytes)
+}
+
+pub(crate) async fn read_detail(response: Response, session: &str, id: &str) -> Result<Permission> {
+    // A selected patch may exceed the legacy Web queue budget, but Web holds one source only.
+    let limit = if cfg!(target_arch = "wasm32") {
+        24 * 1024 * 1024
+    } else {
+        STREAM_MAX_BYTES
+    };
+    let bytes = read_body(response, limit).await?;
+    let mut de = serde_json::Deserializer::from_slice(&bytes);
+    let row = DetailEnvelope { session }.deserialize(&mut de)?;
+    de.end()?;
+    match row {
+        RowOutcome::Entry(row) if row.id == id => Ok(row),
+        _ => Err("unexpected permission detail".into()),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -274,9 +300,11 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
     ) -> std::result::Result<Self::Value, A::Error> {
         let mut out: Vec<Permission> = Vec::new();
         let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut diff_budget = MAX_RETAINED_DIFF_BYTES;
         while let Some(outcome) = seq.next_element_seed(PermissionRowSeed {
             session: self.session,
             cap_reached: out.len() >= MAX_PERMISSIONS,
+            diff_budget: diff_budget.max(SINGLE_PAGE_BYTES),
         })? {
             match outcome {
                 RowOutcome::Skip => {}
@@ -293,6 +321,9 @@ impl<'de, 'a> Visitor<'de> for PermissionListVisitor<'a> {
                     if out.len() >= MAX_PERMISSIONS {
                         continue;
                     }
+                    if let Some(PermissionDiff::Source { text, .. }) = &permission.diff {
+                        diff_budget = diff_budget.saturating_sub(text.len());
+                    }
                     seen.insert(permission.id.clone(), out.len());
                     out.push(permission);
                 }
@@ -306,6 +337,39 @@ enum RowOutcome {
     Skip,
     IdOnly(String),
     Entry(Permission),
+}
+
+struct DetailEnvelope<'a> {
+    session: &'a str,
+}
+
+impl<'de> DeserializeSeed<'de> for DetailEnvelope<'_> {
+    type Value = RowOutcome;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<RowOutcome, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for DetailEnvelope<'_> {
+    type Value = RowOutcome;
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("pending permission envelope")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<RowOutcome, A::Error> {
+        let mut row = None;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "data" && row.is_none() {
+                row = Some(map.next_value_seed(PermissionRowSeed {
+                    session: self.session,
+                    cap_reached: false,
+                    diff_budget: STREAM_MAX_BYTES,
+                })?);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        row.ok_or_else(|| DeError::custom("missing permission data"))
+    }
 }
 
 enum KeyIdField {
@@ -326,6 +390,7 @@ impl KeyIdField {
 struct PermissionRowSeed<'a> {
     session: &'a str,
     cap_reached: bool,
+    diff_budget: usize,
 }
 
 impl<'de, 'a> DeserializeSeed<'de> for PermissionRowSeed<'a> {
@@ -338,6 +403,7 @@ impl<'de, 'a> DeserializeSeed<'de> for PermissionRowSeed<'a> {
         deserializer.deserialize_any(PermissionRowVisitor {
             session: self.session,
             cap_reached: self.cap_reached,
+            diff_budget: self.diff_budget,
         })
     }
 }
@@ -345,6 +411,7 @@ impl<'de, 'a> DeserializeSeed<'de> for PermissionRowSeed<'a> {
 struct PermissionRowVisitor<'a> {
     session: &'a str,
     cap_reached: bool,
+    diff_budget: usize,
 }
 
 impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
@@ -388,7 +455,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
         let mut message: Option<(String, bool)> = None;
         let mut part_id_upper = KeyIdField::Absent;
         let mut part_id_camel = KeyIdField::Absent;
-        let mut metadata = MetadataIds::default();
+        let mut metadata = Metadata::default();
         let mut source = SourceFields::default();
 
         while let Some(key) = map.next_key::<String>()? {
@@ -416,7 +483,7 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
                 "message" => message = Some(map.next_value_seed(OptionalMessageSeed)?),
                 "partID" => part_id_upper = map.next_value_seed(KeyIdSeed)?,
                 "partId" => part_id_camel = map.next_value_seed(KeyIdSeed)?,
-                "metadata" => metadata = map.next_value_seed(MetadataSeed)?,
+                "metadata" => metadata = map.next_value_seed(MetadataSeed(self.diff_budget))?,
                 "source" => source = map.next_value_seed(SourceSeed)?,
                 _ => {
                     map.next_value::<IgnoredAny>()?;
@@ -487,13 +554,26 @@ impl<'de, 'a> Visitor<'de> for PermissionRowVisitor<'a> {
             None
         };
 
+        let diff = match (metadata.diff, metadata.file_path.or(metadata.path)) {
+            (Some(PermissionDiff::Source { .. }), Some(Err(()))) => {
+                Some(PermissionDiff::Unavailable)
+            }
+            (Some(PermissionDiff::Source { text, path: file }), path) => {
+                Some(PermissionDiff::Source {
+                    text,
+                    path: file.or_else(|| path.and_then(|path| path.ok())),
+                })
+            }
+            (diff, _) => diff,
+        };
         Ok(RowOutcome::Entry(Permission {
             id,
             action,
             resources,
             message,
-            supported: !bounded,
+            supported: !bounded && diff != Some(PermissionDiff::Unavailable),
             tool: explicit_tool.or(fallback_tool),
+            diff,
         }))
     }
 }
@@ -669,28 +749,22 @@ impl<'de> Visitor<'de> for TruncatedStringVisitor {
     }
 }
 
-struct ResourceItemSeed;
+struct OptionalStringSeed<F>(F);
 
-impl<'de> DeserializeSeed<'de> for ResourceItemSeed {
-    type Value = Option<(String, bool)>;
-    fn deserialize<D: Deserializer<'de>>(
-        self,
-        d: D,
-    ) -> std::result::Result<Option<(String, bool)>, D::Error> {
-        d.deserialize_any(ResourceItemVisitor)
+impl<'de, F: FnOnce(&str) -> T, T> DeserializeSeed<'de> for OptionalStringSeed<F> {
+    type Value = Option<T>;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<Self::Value, D::Error> {
+        d.deserialize_any(self)
     }
 }
 
-struct ResourceItemVisitor;
-
-impl<'de> Visitor<'de> for ResourceItemVisitor {
-    type Value = Option<(String, bool)>;
+impl<'de, F: FnOnce(&str) -> T, T> Visitor<'de> for OptionalStringSeed<F> {
+    type Value = Option<T>;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("resource item")
+        f.write_str("optional bounded string")
     }
     fn visit_str<E: DeError>(self, v: &str) -> std::result::Result<Self::Value, E> {
-        let (text, truncated) = truncate_utf8(v, MAX_FIELD_BYTES);
-        Ok(Some((text.to_owned(), truncated)))
+        Ok(Some(self.0(v)))
     }
     fn visit_bool<E: DeError>(self, _: bool) -> std::result::Result<Self::Value, E> {
         Ok(None)
@@ -744,7 +818,11 @@ impl<'de> Visitor<'de> for ResourcesVisitor {
         let mut bounded = false;
         let mut count = 0usize;
         while count < MAX_RESOURCES {
-            let Some(item) = seq.next_element_seed(ResourceItemSeed)? else {
+            let Some(item) = seq.next_element_seed(OptionalStringSeed(|text: &str| {
+                let (text, bounded) = truncate_utf8(text, MAX_FIELD_BYTES);
+                (text.to_owned(), bounded)
+            }))?
+            else {
                 return Ok((items, bounded));
             };
             count += 1;
@@ -785,33 +863,76 @@ impl<'de> Visitor<'de> for ResourcesVisitor {
     }
 }
 
-struct MetadataIds {
+struct Metadata {
     part_id_upper: KeyIdField,
     part_id_camel: KeyIdField,
+    diff: Option<PermissionDiff>,
+    file_path: Option<std::result::Result<PermissionDiffPath, ()>>,
+    path: Option<std::result::Result<PermissionDiffPath, ()>>,
 }
 
-impl Default for MetadataIds {
+impl Default for Metadata {
     fn default() -> Self {
         Self {
             part_id_upper: KeyIdField::Absent,
             part_id_camel: KeyIdField::Absent,
+            diff: None,
+            file_path: None,
+            path: None,
         }
     }
 }
 
-struct MetadataSeed;
+struct MetadataSeed(usize);
+
+#[test]
+fn native_file_patches_keep_single_file_identity_and_all_multi_file_source() {
+    let rows = br#"{"data":[
+        {"sessionID":"s","id":"p1","action":"edit","resources":[],"metadata":{"files":[{"file":"a.rs","patch":"+one\n"}]}},
+        {"sessionID":"s","id":"p2","action":"edit","resources":[],"metadata":{"files":[{"file":"a.rs","patch":"+one\n"},{"file":"b.rs","patch":"+two\n"}]}}
+    ]}"#;
+    let permissions = parse_slice(rows, "s").unwrap();
+    assert_eq!(
+        permissions[0].diff,
+        Some(PermissionDiff::Source {
+            text: "+one\n".into(),
+            path: Some("a.rs".into())
+        })
+    );
+    assert_eq!(
+        permissions[1].diff,
+        Some(PermissionDiff::Source {
+            text: "Index: \"a.rs\"\n+one\n\nIndex: \"b.rs\"\n+two\n\n".into(),
+            path: None
+        })
+    );
+}
+
+#[test]
+fn malformed_patch_unicode_keeps_the_request_and_its_siblings_visible() {
+    let rows = br#"{"data":[
+        {"sessionID":"s","id":"p1","action":"edit","resources":[],"metadata":{"diff":"\uD800"}},
+        {"sessionID":"s","id":"p2","action":"edit","resources":[],"metadata":{"diff":"+ok","path":"\uDC00"}},
+        {"sessionID":"s","id":"p3","action":"edit","resources":[],"metadata":{"diff":"+valid"}}
+    ]}"#;
+    let permissions = parse_slice(rows, "s").unwrap();
+    assert_eq!(permissions.len(), 3);
+    for row in &permissions[..2] {
+        assert_eq!(row.diff, Some(PermissionDiff::Unavailable));
+        assert!(!row.supported);
+    }
+    assert!(permissions[2].supported);
+}
 
 impl<'de> DeserializeSeed<'de> for MetadataSeed {
-    type Value = MetadataIds;
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<MetadataIds, D::Error> {
-        d.deserialize_any(MetadataVisitor)
+    type Value = Metadata;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<Metadata, D::Error> {
+        d.deserialize_any(self)
     }
 }
 
-struct MetadataVisitor;
-
-impl<'de> Visitor<'de> for MetadataVisitor {
-    type Value = MetadataIds;
+impl<'de> Visitor<'de> for MetadataSeed {
+    type Value = Metadata;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("permission metadata")
     }
@@ -819,39 +940,93 @@ impl<'de> Visitor<'de> for MetadataVisitor {
         self,
         mut map: A,
     ) -> std::result::Result<Self::Value, A::Error> {
-        let mut out = MetadataIds::default();
+        let mut out = Metadata::default();
+        let mut files = None;
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
                 "partID" => out.part_id_upper = map.next_value_seed(KeyIdSeed)?,
                 "partId" => out.part_id_camel = map.next_value_seed(KeyIdSeed)?,
+                "diff" => {
+                    let value = map.next_value::<Box<RawValue>>()?;
+                    out.diff = json_string(&value).and_then(|text| {
+                        let Ok(text) = text else {
+                            return Some(PermissionDiff::Unavailable);
+                        };
+                        nonempty(&text).then(|| {
+                            if text.len() <= self.0 {
+                                PermissionDiff::Source {
+                                    text: text.as_ref().into(),
+                                    path: None,
+                                }
+                            } else {
+                                PermissionDiff::Deferred
+                            }
+                        })
+                    });
+                }
+                "files" => files = Some(map.next_value::<Box<RawValue>>()?),
+                "codenomadPatchDeferred" => {
+                    if map.next_value::<Value>()? == true {
+                        out.diff = Some(PermissionDiff::Deferred);
+                    }
+                }
+                "filePath" | "path" => {
+                    let value = map.next_value::<Box<RawValue>>()?;
+                    let path = json_string(&value).map(|text| {
+                        text.map(|text| PermissionDiffPath::from(text.as_ref()))
+                            .map_err(|_| ())
+                    });
+                    if key == "filePath" {
+                        out.file_path = path;
+                    } else {
+                        out.path = path;
+                    }
+                }
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
             }
         }
+        if out.diff.is_none()
+            && let Some(files) = &files
+        {
+            match files_patch(files) {
+                Ok(Some((text, path))) if text.len() <= self.0 => {
+                    out.file_path = None;
+                    out.path = None;
+                    out.diff = Some(PermissionDiff::Source {
+                        text: text.as_ref().into(),
+                        path: path.map(|path| PermissionDiffPath::from(path.as_ref())),
+                    });
+                }
+                Ok(Some(_)) => out.diff = Some(PermissionDiff::Deferred),
+                Err(_) => out.diff = Some(PermissionDiff::Unavailable),
+                Ok(None) => {}
+            }
+        }
         Ok(out)
     }
     fn visit_bool<E: DeError>(self, _: bool) -> std::result::Result<Self::Value, E> {
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
     fn visit_i64<E: DeError>(self, _: i64) -> std::result::Result<Self::Value, E> {
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
     fn visit_u64<E: DeError>(self, _: u64) -> std::result::Result<Self::Value, E> {
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
     fn visit_f64<E: DeError>(self, _: f64) -> std::result::Result<Self::Value, E> {
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
     fn visit_str<E: DeError>(self, _: &str) -> std::result::Result<Self::Value, E> {
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
     fn visit_unit<E: DeError>(self) -> std::result::Result<Self::Value, E> {
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> std::result::Result<Self::Value, A::Error> {
         drain_seq(seq)?;
-        Ok(MetadataIds::default())
+        Ok(Metadata::default())
     }
 }
 
