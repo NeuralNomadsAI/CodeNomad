@@ -1012,7 +1012,7 @@ fn normalize<'a>(
 ) -> Cow<'a, str> {
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    let html_rewritten = html_presentation::rewrite(source, options);
+    let html_rewritten = html_presentation::rewrite(source, options, prose);
     let normalized = if prose {
         match html_rewritten {
             Cow::Borrowed(source) => crate::markdown_math::rewrite(source),

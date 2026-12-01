@@ -132,3 +132,13 @@ fn decoded_code_entities_cannot_break_out_into_markdown() {
         && text.text.contains("[link](https://example.org)"))
     );
 }
+
+#[test]
+fn file_previews_suppress_active_html_without_removing_neighboring_text() {
+    let source =
+        "before\n\n<script>\nconst s = '<script>';\n</script>\nafter <iframe>frame</iframe> end";
+    let value = file_markdown(source);
+    assert_eq!(plain(&events(&value)), "beforeafter  end");
+    let broken = file_markdown("<script>unclosed");
+    assert_eq!(plain(&events(&broken)), "<script>unclosed");
+}

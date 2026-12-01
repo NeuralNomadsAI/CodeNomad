@@ -321,7 +321,7 @@ fn replacement(text: &str, at: &mut usize, block: bool) -> Option<String> {
     }
 }
 
-pub(super) fn rewrite(source: &str, options: Options) -> Cow<'_, str> {
+pub(super) fn rewrite(source: &str, options: Options, keep_dangerous: bool) -> Cow<'_, str> {
     if !source.contains('<') {
         return Cow::Borrowed(source);
     }
@@ -367,6 +367,21 @@ pub(super) fn rewrite(source: &str, options: Options) -> Cow<'_, str> {
             let Some(fragment) = source.get(start..end) else {
                 break;
             };
+            if !keep_dangerous
+                && token(fragment).is_some_and(|tag| {
+                    !tag.close
+                        && ["script", "style", "iframe", "object", "embed"]
+                            .iter()
+                            .any(|name| tag.name.eq_ignore_ascii_case(name))
+                })
+                && let Some(used) = literal_end(&source[start..container_end])
+            {
+                // A file preview suppresses active HTML; transcript prose keeps it literal.
+                out.push_str(&source[written..start]);
+                written = start + used;
+                skipped = skipped.max(written);
+                break;
+            }
             let mut used = 0;
             if let Some(rendered) = replacement(fragment, &mut used, block) {
                 out.push_str(&source[written..start]);
@@ -384,7 +399,12 @@ pub(super) fn rewrite(source: &str, options: Options) -> Cow<'_, str> {
                 // Escape the entire rejected inline fragment, including Markdown in its body.
                 // The conversion budget never limits how much rejected input is kept literal.
                 let literal = &source[start..container_end];
-                let literal_end = literal_end(literal).max(range.end - start);
+                let tag_len = range.end - start;
+                let literal_end = if token(literal).is_some() {
+                    literal_end(literal).unwrap_or(literal.len()).max(tag_len)
+                } else {
+                    tag_len
+                };
                 out.push_str(&source[written..start]);
                 push_literal(&mut out, &literal[..literal_end]);
                 written = start + literal_end;
@@ -406,27 +426,35 @@ pub(super) fn rewrite(source: &str, options: Options) -> Cow<'_, str> {
     }
 }
 
-fn literal_end(fragment: &str) -> usize {
-    let Some(open) = token(fragment).filter(|tag| !tag.close && !tag.empty) else {
-        return 0;
+fn literal_end(fragment: &str) -> Option<usize> {
+    let open = token(fragment)?;
+    if open.close || open.empty {
+        return Some(open.end);
     };
     if matches!(
         open.name.to_ascii_lowercase().as_str(),
         "img" | "input" | "hr" | "embed" | "wbr"
     ) {
-        return open.end;
+        return Some(open.end);
     }
+    let raw_text = ["script", "style", "iframe"]
+        .iter()
+        .any(|name| open.name.eq_ignore_ascii_case(name));
     let mut depth = 1;
     let mut at = open.end;
     while let Some(next) = fragment[at..].find('<') {
         at += next;
+        if raw_text && !fragment[at..].starts_with("</") {
+            at += 1;
+            continue;
+        }
         if let Some(tag) = token(&fragment[at..]) {
             at += tag.end;
             if tag.name.eq_ignore_ascii_case(open.name) && !tag.empty {
                 if tag.close {
                     depth -= 1;
                     if depth == 0 {
-                        return at;
+                        return Some(at);
                     }
                 } else {
                     depth += 1;
@@ -436,7 +464,7 @@ fn literal_end(fragment: &str) -> usize {
             at += 1;
         }
     }
-    fragment.len()
+    None
 }
 
 #[cfg(test)]
