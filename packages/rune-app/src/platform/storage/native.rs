@@ -597,12 +597,14 @@ impl Store {
         &self,
         bytes: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
-        self.start_save_outlines_with(move || bytes)
+        let write = self.start_save_outlines_with(move || bytes);
+        async move { write.await.map(|_| ()) }
     }
+    // Returns false when the startup-state gate skips the write.
     pub fn start_save_outlines_with(
         &self,
         encode: impl FnOnce() -> Vec<u8> + Send + 'static,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
         // Capture generation synchronously at admission so a task polled after Clear cannot pass,
         // while keeping outline serialization and hashing off the UI thread.
         let generation = self.gate.lock().ok().and_then(|g| g.admit());
@@ -611,7 +613,7 @@ impl Store {
         let gate = self.gate.clone();
         async move {
             let Some(generation) = generation else {
-                return Ok(());
+                return Ok(false);
             };
             tokio::task::spawn_blocking(move || {
                 if !gate
@@ -619,7 +621,7 @@ impl Store {
                     .map_err(|_| "state store unavailable")?
                     .allows(generation)
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let bytes = encode();
                 let _guard = state_lock.lock().map_err(|_| "state store unavailable")?;
@@ -628,9 +630,11 @@ impl Store {
                     .map_err(|_| "state store unavailable")?
                     .allows(generation)
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
-                files.save_file("outlines-v1.json", OUTLINE_BYTES, &bytes)
+                files
+                    .save_file("outlines-v1.json", OUTLINE_BYTES, &bytes)
+                    .map(|()| true)
             })
             .await?
         }
