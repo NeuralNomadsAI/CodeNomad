@@ -430,6 +430,7 @@ impl Store {
                     } else {
                         retry = PendingSeen::default();
                     }
+                    drop(files);
                     let _ = done.send(outcome);
                     retry
                 })

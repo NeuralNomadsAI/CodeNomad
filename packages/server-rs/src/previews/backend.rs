@@ -908,6 +908,7 @@ mod tests {
             .send()
             .await
             .unwrap();
+        assert_eq!(bound.status(), Status::OK);
         assert_eq!(bound.headers()["x-codenomad-history-placement"], "fixture");
         assert_eq!(bound.json::<Value>().await.unwrap()["data"]["id"], "ses_1");
         let refused_admin =
@@ -1102,6 +1103,17 @@ fn transport_failure(error: reqwest::Error) -> ssh::Error {
     if is_tls_error(&error) { ssh::Error::Certificate } else { ssh::Error::Network }
 }
 
+// hyper-util returns a drained HTTP/1.1 keep-alive connection to its idle pool asynchronously
+// (`Connection` -> `on_idle` -> `Pool::put`). On an `attach_once` SSH client whose one-shot
+// listener is already closed, starting the next request before `on_idle` runs makes
+// `select(checkout, connect)` fail immediately on the removed socket.
+pub(super) async fn settle_reused_connection() {
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::sleep(Duration::from_millis(2)).await;
+}
+
 async fn login(
     client: &Client,
     origin: &Url,
@@ -1118,7 +1130,12 @@ async fn login(
     let response = request.send().await.map_err(transport_failure)?;
     match response.status() {
         Status::UNAUTHORIZED | Status::FORBIDDEN => Err(ssh::Error::Credentials),
-        status if status.is_success() => session_cookie(response.headers()).ok_or(ssh::Error::Network),
+        status if status.is_success() => {
+            let cookie = session_cookie(response.headers());
+            let _ = crate::opencode::read_bytes(response, 64 * 1024).await;
+            settle_reused_connection().await;
+            cookie.ok_or(ssh::Error::Network)
+        }
         _ => Err(ssh::Error::Network),
     }
 }
@@ -1129,14 +1146,16 @@ async fn auth_status(client: &Client, dest: &Destination, credential: &Credentia
             .await?;
     let status = response.status();
     if status == Status::UNAUTHORIZED {
+        let _ = crate::opencode::read_bytes(response, 4096).await;
+        settle_reused_connection().await;
         return Ok(false);
     }
     if status != Status::OK {
         return Err(ssh::Error::Network);
     }
-    crate::opencode::read_json(response, 4096).await.map_err(|_| ssh::Error::Network)?["authenticated"]
-        .as_bool()
-        .ok_or(ssh::Error::Network)
+    let body = crate::opencode::read_json(response, 4096).await.map_err(|_| ssh::Error::Network)?;
+    settle_reused_connection().await;
+    body["authenticated"].as_bool().ok_or(ssh::Error::Network)
 }
 
 async fn remote_metadata(
@@ -1147,8 +1166,16 @@ async fn remote_metadata(
 ) -> Result<Value, ssh::Error> {
     let response = upstream_request(client, &dest.origin, credential, cookie, Method::GET, "/api/meta", None).await?;
     match response.status() {
-        Status::OK => crate::opencode::read_json(response, 64 * 1024).await.map_err(|_| ssh::Error::Identity),
-        Status::UNAUTHORIZED | Status::FORBIDDEN => Err(ssh::Error::Credentials),
+        Status::OK => {
+            let body = crate::opencode::read_json(response, 64 * 1024).await.map_err(|_| ssh::Error::Identity)?;
+            settle_reused_connection().await;
+            Ok(body)
+        }
+        Status::UNAUTHORIZED | Status::FORBIDDEN => {
+            let _ = crate::opencode::read_bytes(response, 4096).await;
+            settle_reused_connection().await;
+            Err(ssh::Error::Credentials)
+        }
         _ => Err(ssh::Error::Network),
     }
 }
@@ -1174,9 +1201,11 @@ async fn attest_before_credentials(client: &Client, dest: &Destination, expected
             return Err(ssh::Error::Identity);
         }
         crate::opencode::read_json(status, 4096).await.map_err(|_| ssh::Error::Identity)?;
+        settle_reused_connection().await;
         return Ok(());
     }
     let _ = crate::opencode::read_json(status, 4096).await;
+    settle_reused_connection().await;
     let anonymous = Credential {
         origin: dest.scope(),
         skip_tls_verify: dest.skip,
@@ -1654,6 +1683,7 @@ async fn connect(State(app): State<Shared>, Path(id): Path<String>, request: Req
                     return Some(endpoint_error(Status::CONFLICT, code));
                 }
                 let receipt = crate::opencode::read_json(response, 16 * 1024).await.ok()?;
+                settle_reused_connection().await;
                 let cookie = receipt["credential"].as_str().filter(|s| sound_proof(s))?;
                 Secret::Device { cookie: format!("{}={cookie}", crate::auth::devices::COOKIE) }
             }

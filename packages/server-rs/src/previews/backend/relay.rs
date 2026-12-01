@@ -239,6 +239,7 @@ pub(super) async fn browse(State(app): State<Shared>, Path(id): Path<String>, re
             return None;
         }
         let listing = crate::opencode::read_json(listing, 1024 * 1024).await.ok()?;
+        settle_reused_connection().await;
         let ui =
             control_request(&client, origin, &credential, &cookie, Method::GET, "/api/storage/state/ui", None).await?;
         if ui.status() != Status::OK {

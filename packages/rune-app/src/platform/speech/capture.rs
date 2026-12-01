@@ -3,10 +3,12 @@
 use codenomad_client::{Receiver, Wake};
 
 #[cfg(all(target_os = "macos", not(test)))]
+#[allow(unsafe_code)]
 mod macos;
 #[cfg(any(test, unix))]
 mod pcm;
 #[cfg(all(unix, not(target_os = "macos"), not(test)))]
+#[allow(unsafe_code)]
 pub(crate) mod unix;
 
 #[cfg(all(target_os = "macos", not(test)))]

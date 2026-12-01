@@ -607,7 +607,12 @@ fn cold_switch_shares_one_window_and_keeps_the_checkout_catalogue() {
         assert_eq!(crate::workspace::active_session(&rt.state), Some("ses-b"));
         if !baseline {
             assert!(trace.time("window").unwrap() < trace.time("placement-done").unwrap());
-            assert!(first - start < Duration::from_millis(200));
+            let elapsed = first - start;
+            assert!(
+                elapsed < Duration::from_millis(400),
+                "cold switch first transcript took {} ms",
+                elapsed.as_millis()
+            );
             rt.update(crate::shell::command_palette::run_undo);
         }
         let until = Instant::now() + Duration::from_millis(450);

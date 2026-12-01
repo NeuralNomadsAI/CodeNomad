@@ -1179,14 +1179,53 @@ fn tr27_returning_to_visited_session_keeps_cached_messages_gauge_and_connected_i
         "limit": { "context": 1_000_000 }
     });
     let mut s = project_state(model);
-    let attested = crate::platform::block_on(async {
+    let (attested, _server_hold) = crate::platform::block_on(async {
         let http = crate::files::test_http::Http::new().await;
         let backend = http.backend.clone();
+        let (hold, live) = codenomad_client::bounded::<()>(1);
         crate::platform::spawn(async move {
-            http.accept().await.reply(200, json!({"apiContract":1,"serverId":"header-cache","capabilities":["history-prefetch"]})).await;
+            while let Some(mut req) =
+                codenomad_client::runtime::until_closed(&hold, http.accept()).await
+            {
+                let hold = hold.clone();
+                crate::platform::spawn(async move {
+                    let path = req
+                        .header
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .and_then(|raw| raw.split('?').next())
+                        .unwrap_or("");
+                    if path == "/api/meta" {
+                        let _ = req
+                            .try_reply(
+                                200,
+                                json!({"apiContract":1,"serverId":"header-cache","capabilities":["history-prefetch"]}),
+                            )
+                            .await;
+                    } else if path == "/api/events" {
+                        req.send_open(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                            b"data: {\"type\":\"instance.eventStatus\",\"instanceId\":\"owned\",\"status\":\"connected\"}\n\n",
+                        )
+                        .await;
+                        codenomad_client::runtime::until_closed(
+                            &hold,
+                            std::future::pending::<()>(),
+                        )
+                        .await;
+                    } else {
+                        codenomad_client::runtime::until_closed(
+                            &hold,
+                            std::future::pending::<()>(),
+                        )
+                        .await;
+                    }
+                });
+            }
         });
         backend.attest_server().await.unwrap();
-        backend
+        (backend, live)
     });
     let backend_a = crate::backend::Backend {
         workspace: "header-windows".into(),
