@@ -1,4 +1,7 @@
 mod actions;
+pub(crate) mod behavior;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod behavior_tests;
 mod commands;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod p0_tests;
@@ -256,7 +259,9 @@ fn dispatch_item(s: &mut State, id: &'static str, target: Option<String>, tx: &m
         }
     } else if id == "delete-worktree" {
         let return_target = Some(target.clone().unwrap_or_else(|| theme::TRIGGER.to_owned()));
-        if !super::worktree_dialogs::open_delete(s, None, return_target, tx) {
+        if !super::worktree_dialogs::deletable_current(s)
+            .is_some_and(|slug| super::worktree_dialogs::open_delete(s, slug, return_target, tx))
+        {
             restore_focus(target, tx);
         }
     } else if id == "remove-session-tools-and-reasoning" {

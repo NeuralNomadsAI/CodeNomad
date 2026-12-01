@@ -227,6 +227,7 @@ enum Action {
     RemoveSessionTechnicalParts,
     UndoLastMessage,
     RedoLastMessage,
+    QuickPreference(settings::quick_preferences::QuickPreference),
     OpenHelp,
     OpenSponsor,
     OpenAbout,
@@ -387,6 +388,9 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 return Some(Action::RedoLastMessage);
             }
         }
+        if let Some(preference) = super::command_palette::behavior::matching_shortcut(s, matches) {
+            return Some(Action::QuickPreference(preference));
+        }
         if matches("open-help") {
             return Some(Action::OpenHelp);
         }
@@ -480,6 +484,7 @@ pub(super) fn dispatch(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Action::UndoLastMessage => super::command_palette::run_undo(s, tx),
         Action::RedoLastMessage => super::command_palette::run_redo(s, tx),
+        Action::QuickPreference(preference) => preference.apply(s),
         Action::OpenHelp => open_help_page(s, tx, HelpPage::Home),
         Action::OpenSponsor => open_help_page(s, tx, HelpPage::Sponsor),
         Action::OpenAbout => open_about(s),

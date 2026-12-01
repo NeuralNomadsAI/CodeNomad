@@ -41,6 +41,10 @@ impl Filters {
     pub(super) fn close_preset_menu(&self) {
         self.preset_open.set(false);
     }
+
+    pub(super) fn preset_is_open(&self, scope: &Rc<()>) -> bool {
+        self.is_open(scope) && self.preset_open.get()
+    }
 }
 
 pub(crate) fn available(_s: &State) -> bool {
@@ -59,6 +63,10 @@ pub(crate) fn open(s: &mut State) {
         scope: Some(Rc::downgrade(&s.input_scope)),
         ..Filters::default()
     };
+    s.settings
+        .shared
+        .borrow_mut()
+        .revalidate_transcript_on_open();
 }
 
 pub(crate) fn close(s: &mut State) {
@@ -243,22 +251,58 @@ pub(crate) fn overlay_anchored(
         anchor,
         bounds,
         label,
+        t("transcriptFilters.description"),
         top,
         rows,
         &filters.sweep.viewport,
         popup_width,
         s.window_size[1],
-        |s: &mut State, _| close(s),
+        screen::action_tx(&s.input_scope, |s, _| close(s)),
     ));
     overlay.extend(selects);
 }
 
+pub(crate) fn dismiss_on_escape(s: &State, cx: &rune::Cx<State>, body: El) -> El {
+    if !is_open(s) {
+        return body;
+    }
+    let anchor = if cx.layout(TRIGGER).is_some() {
+        TRIGGER
+    } else {
+        crate::shell::HEADER_MENU_TRIGGER
+    };
+    body.on_key_preview(move |s: &mut State, event, tx| {
+        if !handle_escape(s, event, tx) {
+            return false;
+        }
+        tx.focus(anchor, true);
+        true
+    })
+}
+
+pub(crate) fn handle_escape(s: &mut State, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if event.key != rune::Key::Escape
+        || event.mods != rune::Mods::default()
+        || tx.key_repeat()
+        || !is_open(s)
+        || s.settings.transcript_filters.preset_open.get()
+    {
+        return false;
+    }
+    close(s);
+    true
+}
+
 fn row_icon(row: TranscriptRow) -> RowIcon {
     match row {
-        TranscriptRow::Thinking => RowIcon::Thinking,
+        TranscriptRow::Thinking
+        | TranscriptRow::ThinkingVisible
+        | TranscriptRow::ThinkingDefault => RowIcon::Thinking,
         TranscriptRow::Diagnostics => RowIcon::Diagnostics,
         TranscriptRow::Inputs => RowIcon::Inputs,
-        TranscriptRow::Usage => RowIcon::Usage,
+        TranscriptRow::Usage | TranscriptRow::UsageVisible | TranscriptRow::UsageDefault => {
+            RowIcon::Usage
+        }
         TranscriptRow::System => RowIcon::System,
         TranscriptRow::Groups => RowIcon::Groups,
         TranscriptRow::Tool("bash") => RowIcon::Bash,
@@ -279,6 +323,78 @@ fn row_icon(row: TranscriptRow) -> RowIcon {
 
 fn action_name(key: &str, name: &str) -> String {
     catalogue::format(locale(), key, &[("name", name)])
+}
+
+#[test]
+#[cfg(test)]
+fn message_content_is_a_named_non_modal_popover() {
+    use rune::{Env, Runtime};
+
+    let mut rt = Runtime::new(
+        crate::init(),
+        |s, cx| {
+            let mut layers = Vec::new();
+            crate::strings::with_locale("en", || {
+                overlay(s, &mut layers, false, 0.0);
+                let anchor = rune::row()
+                    .child(trigger(s, false).unwrap())
+                    .child(rune::el().remaining());
+                let body = layout::with_overlays(
+                    layout::with_overlays(
+                        layout::button("Outside", false, |s: &mut State| {
+                            s.draft.replace_text("clicked");
+                        })
+                        .full_width()
+                        .full_height()
+                        .key("outside"),
+                        vec![anchor],
+                    ),
+                    layers,
+                );
+                dismiss_on_escape(s, cx, body)
+            })
+        },
+        (960.0, 760.0),
+        Env::new(false, 1.0),
+    );
+    rt.on_key = Some(crate::shell::keys);
+    rt.frame(0.02);
+    let click = |rt: &mut Runtime<State>, key| {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    };
+    click(&mut rt, TRIGGER);
+    let tree = rt.accessibility_json().to_string();
+    let label = catalogue::message("en", "transcriptFilters.title").unwrap();
+    let description = catalogue::message("en", "transcriptFilters.description").unwrap();
+    assert!(tree.contains(description));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| { el.role == "heading" && el.text.as_deref() == Some(label) })
+    );
+    assert!(tree.contains("Outside"), "background must stay accessible");
+    click(&mut rt, "transcript-filters-title");
+    assert!(is_open(&rt.state));
+    assert!(
+        rt.state.draft.text.is_empty(),
+        "click must stay on the popover"
+    );
+    rt.update(|_, tx| layout::clear_focus(tx));
+    let escape = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    };
+    rt.key(escape.clone());
+    rt.key_up(escape);
+    rt.frame(0.02);
+    assert!(!is_open(&rt.state));
+    click(&mut rt, TRIGGER);
+    click(&mut rt, "outside");
+    assert!(!is_open(&rt.state));
+    assert_eq!(rt.state.draft.text, "clicked");
 }
 
 #[cfg(test)]

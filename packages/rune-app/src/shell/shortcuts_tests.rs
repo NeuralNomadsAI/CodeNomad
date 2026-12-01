@@ -401,14 +401,8 @@ fn close_session_preserves_project_files_git_and_draft_and_honors_guards() {
     assert!(rt.state.command_receipts.has_for_state(&rt.state));
     assert!(crate::launcher::can_change_session(&rt.state));
 
-    // Streaming blocks close-session.
+    // Closing a streaming session only unselects it; the draft and admitted writes stay owned.
     rt.state.phase = Phase::Streaming;
-    send_key(&mut rt, Key::Command('w'), primary_mods(true));
-    assert!(!rt.state.screen.is_launcher());
-    assert_eq!(workspace::active_session(&rt.state), Some("session"));
-
-    // Ready closes the active session while preserving Files tree expansion, Git commit draft, session draft, and unconfirmed locks.
-    rt.state.phase = Phase::Ready;
     send_key(&mut rt, Key::Command('w'), primary_mods(true));
     assert!(rt.state.screen.is_launcher());
     assert!(rt.state.screen.launcher().unwrap().project.is_some());

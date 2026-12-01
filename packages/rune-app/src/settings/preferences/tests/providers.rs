@@ -126,6 +126,18 @@ fn providers_refresh_the_captured_location_and_revoke_a_stopped_project() {
         provider_stopped(&root, "captured");
         crate::settings::connection_event(&root, &crate::transport::Event::AgentHint(true), true);
         tick(&mut rt);
+        for _ in 0..2 {
+            let read = request(&listener).await;
+            let body = match read.first.as_str() {
+                "GET /api/storage/config/ui?authoritative=1 HTTP/1.1" => {
+                    json!({"settings":{"locale":"en"}})
+                }
+                "GET /api/storage/state/ui?authoritative=1 HTTP/1.1" => json!({}),
+                other => panic!("a stopped project must not refresh providers: {other}"),
+            };
+            read.reply(200, body).await;
+        }
+        tick(&mut rt);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await

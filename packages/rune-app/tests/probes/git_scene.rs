@@ -95,6 +95,7 @@ fn setup_with(
             _ => Repository::Git,
         },
         default_directory: None,
+        non_removable: Default::default(),
         trees: vec![
             Worktree {
                 slug: "root".into(),

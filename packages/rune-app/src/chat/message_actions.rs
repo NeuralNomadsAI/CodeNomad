@@ -30,8 +30,13 @@ pub(super) enum PruneConfirmation {
 pub(crate) struct Actions {
     backend: Option<Backend>,
     boundary: Option<String>,
+    boundary_confirmed: bool,
     refresh_boundary: bool,
-    read: Option<Receiver<codenomad_client::history::Result<Option<String>>>>,
+    retried_boundary: bool,
+    read: Option<(
+        codenomad_client::backend::HistoryFence,
+        Receiver<codenomad_client::history::Result<Option<String>>>,
+    )>,
     job: Option<Job>,
     confirmation: Option<(Weak<()>, PruneConfirmation)>,
     pub(super) error: Option<&'static str>,
@@ -97,18 +102,35 @@ impl Actions {
         self.suspend();
         self.read = None;
         self.refresh_boundary = false;
+        self.boundary_confirmed = false;
     }
 
-    pub(super) fn invalidate_boundary(&mut self) {
+    pub(crate) fn invalidate_boundary(&mut self) {
+        self.boundary_confirmed = false;
         self.refresh_boundary = true;
+        self.retried_boundary = false;
     }
 
-    fn can_restore(&self) -> bool {
-        self.boundary.is_some() && !self.refresh_boundary && self.read.is_none()
+    pub(crate) fn can_restore(&self) -> bool {
+        self.confirmed_revert().is_some()
+    }
+
+    pub(crate) fn confirmed_revert(&self) -> Option<&str> {
+        self.boundary.as_deref().filter(|_| self.boundary_confirmed)
     }
 
     pub(super) fn has_restore(&self) -> bool {
         self.boundary.is_some()
+    }
+
+    pub(crate) fn confirm_revert(&mut self, boundary: Option<String>) {
+        if self.backend.is_some() {
+            // A native event or another writer can overtake the HTTP receipt.
+            self.invalidate_boundary();
+        } else {
+            self.boundary = boundary;
+            self.boundary_confirmed = true;
+        }
     }
 
     pub(crate) fn backend(&self) -> Option<&Backend> {
@@ -187,6 +209,7 @@ impl Actions {
     #[cfg(test)]
     pub(in crate::chat) fn fixture_set_boundary(&mut self, id: Option<&str>) {
         self.boundary = id.map(str::to_owned);
+        self.boundary_confirmed = true;
     }
 }
 
@@ -428,13 +451,20 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let owner = &mut s.transcript_display.messages;
-    if let Some(read) = &owner.read {
+    if let Some((fence, read)) = &owner.read {
         if let Ok(result) = read.try_recv() {
+            let current = fence.is_current();
             owner.read = None;
-            if let Ok(boundary) = result
+            if !current && !owner.refresh_boundary && !owner.retried_boundary {
+                owner.refresh_boundary = true;
+                owner.retried_boundary = true;
+            }
+            if current
+                && let Ok(boundary) = result
                 && !owner.refresh_boundary
             {
                 owner.boundary = boundary;
+                owner.boundary_confirmed = true;
                 s.revision += 1;
             }
             changed = true;
@@ -448,9 +478,13 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && owner.refresh_boundary
         && let Some(backend) = owner.backend.clone()
     {
+        let fence = backend.history_fence();
+        if !fence.is_current() {
+            return changed;
+        }
         owner.refresh_boundary = false;
         let (done, read) = bounded(1);
-        owner.read = Some(read);
+        owner.read = Some((fence, read));
         let wake = s.wake.clone();
         platform::spawn(async move {
             let _ = done.send(backend.staged_revert().await).await;

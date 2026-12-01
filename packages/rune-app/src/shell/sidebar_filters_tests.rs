@@ -79,6 +79,7 @@ fn filter_fixture() -> (State, Backend, Project) {
         Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees: vec![
                 Worktree {
                     slug: "root".into(),
@@ -285,6 +286,7 @@ fn sh49_worktree_filter_matches_root_service_directory_and_falls_back_when_stale
             Worktrees {
                 repository: Repository::Git,
                 default_directory: None,
+                non_removable: Default::default(),
                 trees: vec![Worktree {
                     slug: "zeta-wt".into(),
                     label: None,

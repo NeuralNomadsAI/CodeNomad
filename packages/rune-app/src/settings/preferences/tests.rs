@@ -15,6 +15,7 @@ mod missions_regressions_lifecycle;
 mod notifications;
 mod opencode;
 mod providers;
+mod quick_recovery;
 mod shortcuts;
 mod speech;
 mod tab_shortcuts;

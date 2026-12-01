@@ -171,6 +171,7 @@ pub(super) fn make_state(
         Value::Worktrees(Worktrees {
             repository: Repository::Git,
             default_directory: None,
+            non_removable: Default::default(),
             trees: vec![Worktree {
                 slug: "root".into(),
                 label: None,

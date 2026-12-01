@@ -392,7 +392,10 @@ impl Preferences {
             if !old_dropped && !new_dropped && newly_unhealthy {
                 self.mark_transport_lost();
             }
-            if (old_dropped || new_dropped)
+            let recovered = clients.iter().any(|(id, healthy)| {
+                *healthy && !previous.iter().any(|(old, healthy)| old == id && *healthy)
+            });
+            if (old_dropped || new_dropped || self.transport_lost && recovered)
                 && (self.has_healthy_watch_stream() || clients.iter().any(|(_, healthy)| *healthy))
             {
                 self.revalidate_transport();
@@ -834,6 +837,12 @@ impl Preferences {
             Some("settings.preferenceSaveFailed")
         } else {
             None
+        }
+    }
+
+    pub(super) fn revalidate_transcript_on_open(&mut self) {
+        if self.transport_lost || self.config.read_failed() {
+            self.revalidate_transport();
         }
     }
 
@@ -1330,6 +1339,9 @@ impl Preferences {
             }
             if sidecars_changed {
                 self.revision += 1;
+            }
+            if sidecars_reconnect && self.transport_lost {
+                self.revalidate_transport();
             }
         }
         if disconnected {

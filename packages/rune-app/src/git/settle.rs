@@ -55,6 +55,7 @@ impl Ui {
                 let previous = self.tree().cloned();
                 let repository = self.repository();
                 self.inventory = Some(inventory);
+                self.inventory_revision = self.inventory_revision.wrapping_add(1);
                 if self.session_checkout_removed() {
                     self.close_preview();
                 }

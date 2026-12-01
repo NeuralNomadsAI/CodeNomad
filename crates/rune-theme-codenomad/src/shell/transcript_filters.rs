@@ -279,6 +279,7 @@ pub fn popup<S: 'static>(
     anchor: &str,
     bounds: Option<&str>,
     label: &str,
+    description: &str,
     top: El,
     rows: El,
     viewport: &DrawnRect,
@@ -300,15 +301,39 @@ pub fn popup<S: 'static>(
         .border_sides([0.0, 0.0, 1.0, 0.0], t.color("border-base").alpha(0.5))
         .child(
             text(label)
+                .role("heading")
+                .key("transcript-filters-title")
                 .font(t.text(TextRole::Label))
                 .color(t.color("text-secondary")),
         );
+    let trigger = anchor.to_owned();
+    let dismiss = Rc::new(dismiss);
     let body = col()
         .key("transcript-filters")
         .role("dialog")
         .label(label)
-        .focus_return(anchor)
-        .modal_tx(true, dismiss)
+        .description(description)
+        // The surface occludes controls beneath its padding and non-interactive text.
+        .preserve_focus_on_press(true)
+        .on_background_press_tx(|_: &mut S, tx| tx.live_only())
+        .on_secondary_press(|_: &mut S, _, tx| tx.live_only())
+        .on_any_press(move |_: &mut S, _, point, tx| {
+            if (0.0..point.w).contains(&point.x) && (0.0..point.h).contains(&point.y) {
+                tx.live_only();
+                return;
+            }
+            let dismiss = dismiss.clone();
+            tx.element_at_in(
+                &trigger,
+                point.window_x,
+                point.window_y,
+                move |s: &mut S, hit, tx| {
+                    if hit.is_none() {
+                        dismiss(s, tx);
+                    }
+                },
+            );
+        })
         .w(popup_width)
         .min_h(0.0)
         .fill(t.color("surface-overlay"))

@@ -1,4 +1,5 @@
 mod header_menu;
+pub(crate) use header_menu::TRIGGER as HEADER_MENU_TRIGGER;
 
 use super::{connection, panel_keys, right_panel, sidebar};
 use crate::{State, strings};

@@ -7,9 +7,13 @@ pub(super) const PRESETS_WITH_CUSTOM: [&str; 5] =
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Row {
     Thinking,
+    ThinkingVisible,
+    ThinkingDefault,
     Diagnostics,
     Inputs,
     Usage,
+    UsageVisible,
+    UsageDefault,
     System,
     Groups,
     Tool(&'static str),
@@ -55,10 +59,12 @@ impl Row {
 
     fn key(self) -> &'static str {
         match self {
-            Self::Thinking => "showThinkingBlocks",
+            Self::Thinking | Self::ThinkingVisible => "showThinkingBlocks",
+            Self::ThinkingDefault => "thinkingBlocksExpansion",
             Self::Diagnostics => "diagnosticsExpansion",
             Self::Inputs => "toolInputsVisibility",
-            Self::Usage => "showUsageMetrics",
+            Self::Usage | Self::UsageVisible => "showUsageMetrics",
+            Self::UsageDefault => "usageMetricsExpansion",
             Self::System => "systemMessagesVisibility",
             Self::Groups => "toolGroupVisibility",
             Self::Tool(id) => id,
@@ -98,6 +104,21 @@ impl Row {
             },
             Self::Groups => groups_default(preset),
             Self::Tool(id) => tool_default(preset, id),
+            Self::ThinkingDefault => {
+                if preset == "everything" {
+                    "expanded"
+                } else {
+                    "collapsed"
+                }
+            }
+            Self::ThinkingVisible | Self::UsageVisible => {
+                if preset == "everything" {
+                    "visible"
+                } else {
+                    "hidden"
+                }
+            }
+            Self::UsageDefault => usage_default(preset),
         }
     }
 
@@ -105,6 +126,15 @@ impl Row {
         let preset = saved_preset(settings);
         let defaults = &settings["toolCallExpansionDefaults"];
         match self {
+            Self::ThinkingVisible | Self::UsageVisible => {
+                if settings[self.key()] == true {
+                    "visible"
+                } else {
+                    "hidden"
+                }
+            }
+            Self::ThinkingDefault => expansion(&settings[self.key()]).unwrap_or("collapsed"),
+            Self::UsageDefault => usage_expansion(settings),
             Self::Thinking if settings[self.key()] == true => thinking(settings),
             Self::Usage if settings[self.key()] == true => usage_expansion(settings),
             Self::Thinking | Self::Usage => "hidden",
@@ -130,12 +160,23 @@ impl Row {
     }
 
     pub(super) fn needs_fresh_snapshot(self, mode: &str) -> bool {
-        matches!(self, Self::Thinking | Self::Tool(_)) || (self == Self::Usage && mode == "hidden")
+        matches!(self, Self::Thinking | Self::ThinkingDefault | Self::Tool(_))
+            || (self == Self::Usage && mode == "hidden")
+    }
+
+    pub(super) fn is_quick_choice(self) -> bool {
+        matches!(
+            self,
+            Self::ThinkingVisible | Self::ThinkingDefault | Self::UsageVisible
+        )
     }
 
     pub(super) fn put(self, patch: &mut Value, saved: &Value, mode: &'static str, atomic: bool) {
         let preset = saved_preset(saved);
         match self {
+            Self::ThinkingVisible | Self::UsageVisible => {
+                patch[self.key()] = json!(mode == "visible");
+            }
             Self::Usage => {
                 // On atomic servers, hiding leaves usageMetricsExpansion untouched so concurrent
                 // updates survive; legacy servers without server-side preservation need the
@@ -147,11 +188,13 @@ impl Row {
                     patch["usageMetricsExpansion"] = json!(usage_default(preset));
                 }
             }
-            Self::Thinking => {
+            Self::Thinking | Self::ThinkingDefault => {
                 if !atomic {
                     materialize_legacy_custom_defaults(patch, saved, preset, None);
                 }
-                patch["showThinkingBlocks"] = json!(mode != "hidden");
+                if self == Self::Thinking {
+                    patch["showThinkingBlocks"] = json!(mode != "hidden");
+                }
                 patch["toolCallExpansionDefaults"]["preset"] = json!("custom");
                 if mode != "hidden" {
                     patch["toolCallExpansionDefaults"]["thinking"] = json!(mode);
@@ -177,6 +220,14 @@ impl Row {
             return false;
         }
         match self {
+            Self::ThinkingVisible | Self::UsageVisible => {
+                settings[self.key()] == (mode == "visible")
+            }
+            Self::ThinkingDefault => {
+                settings["toolCallExpansionDefaults"]["preset"] == "custom"
+                    && expansion(&settings["toolCallExpansionDefaults"]["thinking"]) == Some(mode)
+                    && expansion(&settings[self.key()]) == Some(mode)
+            }
             Self::Usage => {
                 if mode == "hidden" {
                     settings["showUsageMetrics"] == false

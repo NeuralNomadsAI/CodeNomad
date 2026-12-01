@@ -79,7 +79,8 @@ pub(in crate::settings) fn active(id: &str) -> bool {
             | "open-command-palette"
             | "instance-rename"
             | FILE_SAVE
-    ) || (id == "browse-folder" && crate::platform::folder_picker_available())
+    ) || crate::shell::command_palette::behavior::shortcut_ids().any(|key| key == id)
+        || (id == "browse-folder" && crate::platform::folder_picker_available())
         || (matches!(
             id,
             "open-workspace-folder"
@@ -261,7 +262,7 @@ fn solid_catalog_keeps_every_action_and_decodes_every_default() {
     assert_eq!(keys.len(), 75);
     assert_eq!(
         keys.iter().filter(|id| active(id)).count(),
-        52 + usize::from(crate::platform::folder_picker_available())
+        61 + usize::from(crate::platform::folder_picker_available())
             + 6 * usize::from(crate::platform::workspace_open::AVAILABLE)
     );
     for def in defs {

@@ -59,6 +59,7 @@ fn draft_sig(edit: &rune::TextEdit) -> DraftSig {
 
 pub(crate) struct Preferences {
     mode: DiffMode,
+    confirmed_mode: Option<DiffMode>,
     compact: bool,
     layout_epoch: u64,
     history_size: [f32; 2],
@@ -93,6 +94,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             mode: DiffMode::Split,
+            confirmed_mode: None,
             compact: false,
             layout_epoch: 0,
             history_size: [0.0; 2],
@@ -126,7 +128,7 @@ impl Default for Preferences {
 }
 
 impl Preferences {
-    fn effective_mode(&self, compact_split: bool) -> DiffMode {
+    pub(crate) fn effective_mode(&self, compact_split: bool) -> DiffMode {
         match (self.compact, compact_split) {
             (true, true) => DiffMode::Split,
             (true, false) => DiffMode::Unified,
@@ -150,6 +152,29 @@ impl Preferences {
         let p = &s.tool_diff_preferences;
         s.transcript_display
             .sync_diff_modes(p.layout_epoch, |split| p.effective_mode(split));
+    }
+
+    pub(crate) fn sync_default(s: &mut State, split: Option<bool>) -> bool {
+        let mode = split.map(|split| {
+            if split {
+                DiffMode::Split
+            } else {
+                DiffMode::Unified
+            }
+        });
+        let preferences = &mut s.tool_diff_preferences;
+        if preferences.confirmed_mode == mode {
+            return false;
+        }
+        preferences.confirmed_mode = mode;
+        let mode = mode.unwrap_or(DiffMode::Split);
+        if preferences.mode == mode {
+            return false;
+        }
+        preferences.mode = mode;
+        Self::sync(s);
+        s.revision += 1;
+        true
     }
 
     pub(crate) fn history_width(&self) -> f32 {
@@ -1088,7 +1113,9 @@ fn view(s: &State, key: &str, entry: &Entry, path: Option<&str>) -> El {
             } else {
                 DiffMode::Split
             };
-            s.tool_diff_preferences.mode = mode;
+            if !crate::settings::quick_preferences::set_tool_diff_mode(s, !split) {
+                s.tool_diff_preferences.mode = mode;
+            }
             if s.tool_diff_preferences.compact {
                 s.transcript_display.set_compact_split(
                     s.tool_diff_preferences.layout_epoch,

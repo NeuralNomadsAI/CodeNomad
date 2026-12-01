@@ -37,6 +37,17 @@ pub struct Worktrees {
     pub repository: Repository,
     pub trees: Vec<Worktree>,
     pub default_directory: Option<String>,
+    pub non_removable: HashSet<String>,
+}
+
+impl Worktrees {
+    pub fn removable(&self) -> impl Iterator<Item = &Worktree> {
+        self.trees.iter().filter(|tree| {
+            self.repository == Repository::Git
+                && tree.slug != "root"
+                && !self.non_removable.contains(&tree.slug)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -302,6 +313,7 @@ impl Backend {
             _ => Repository::Unknown,
         };
         let mut seen = HashSet::new();
+        let mut non_removable = HashSet::new();
         let trees = rows(&data["worktrees"], 4096)?
             .iter()
             .map(|row| {
@@ -324,6 +336,9 @@ impl Backend {
                 if let Some(head) = &head {
                     sha(head, GitError::UnexpectedResponse)?;
                 }
+                if row["removable"].as_bool() == Some(false) {
+                    non_removable.insert(slug.clone());
+                }
                 Ok(Worktree {
                     slug,
                     label: optional(row, "label")?,
@@ -344,6 +359,7 @@ impl Backend {
             repository,
             trees,
             default_directory,
+            non_removable,
         })
     }
 

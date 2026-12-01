@@ -2469,6 +2469,7 @@ mod tests {
             codenomad_client::git::Worktrees {
                 repository: codenomad_client::git::Repository::Git,
                 default_directory: Some("/repo/.codenomad/worktrees".into()),
+                non_removable: Default::default(),
                 trees: vec![codenomad_client::git::Worktree {
                     slug: "root".into(),
                     label: None,

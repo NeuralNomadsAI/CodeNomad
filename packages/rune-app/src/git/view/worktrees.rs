@@ -187,9 +187,9 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
         let mut owned_entries: Vec<(String, String, String, String, bool, bool)> = ui
             .inventory
             .iter()
-            .flat_map(|list| &list.trees)
-            .filter(|tree| !tree.missing)
-            .map(|tree| {
+            .flat_map(|list| list.trees.iter().map(move |tree| (list, tree)))
+            .filter(|(_, tree)| !tree.missing)
+            .map(|(list, tree)| {
                 let label = if tree.slug == "root" {
                     workspace_label.to_owned()
                 } else {
@@ -202,7 +202,8 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 };
                 let display_path = relative_worktree_path(repo_root, &tree.directory);
                 let selected = tree.slug == ui.session_slug;
-                let removable = tree.slug != "root" && can_delete;
+                let removable =
+                    tree.slug != "root" && can_delete && !list.non_removable.contains(&tree.slug);
                 (
                     tree.slug.clone(),
                     label,
@@ -358,7 +359,7 @@ pub(crate) fn session_worktree(s: &State, overlays: &mut Vec<El>) -> El {
                 }
                 let _ = crate::shell::worktree_dialogs::open_delete(
                     s,
-                    Some(slug),
+                    slug,
                     Some(rune_theme_codenomad::composer::WORKTREE_TRIGGER.to_owned()),
                     tx,
                 );

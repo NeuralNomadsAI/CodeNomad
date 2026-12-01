@@ -296,11 +296,17 @@ pub(crate) fn connection_event(
         Event::AgentHint(true) => {
             if affects_preferences {
                 let mut prefs = s.settings.shared.borrow_mut();
+                prefs.revalidate_transport();
                 prefs.clear_native_stream_state();
                 prefs.memory.transport(true);
                 drop(prefs);
                 provider_transport(s, true);
             }
+        }
+        Event::Sync(_) | Event::ReaderSync { .. } | Event::GuardedReaderSync { .. }
+            if affects_preferences && !s.conversation_stream_connected =>
+        {
+            s.settings.shared.borrow_mut().revalidate_transport();
         }
         Event::ConnectionLost => {
             if affects_preferences {

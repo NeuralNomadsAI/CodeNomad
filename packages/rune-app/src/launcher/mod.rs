@@ -81,7 +81,7 @@ use sessions::{
     bind, bind_created, dismiss_origin_panel, retire_session, retry_mission_conversation,
 };
 pub(crate) use sessions::{
-    bind_search, can_rebind_session, choose_child_ticket, choose_destination,
+    bind_search, can_close_session, can_rebind_session, choose_child_ticket, choose_destination,
     choose_mission_conversation, protected_session_ids,
 };
 pub use sessions::{
