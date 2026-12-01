@@ -21130,7 +21130,7 @@
     "packages/ui/src/lib/backend-consumer-lifetime.test.ts": "4a1c1da170b3bcd712f65442fdd79c64e70e1b28ece5f57bd0d890eecd84a357",
     "packages/ui/src/lib/backend-event-authority.test.ts": "45881235df0e5dfccef6881d6e750807ae6dc05a51364140b1dd9976b1f1a200",
     "packages/ui/src/lib/backend-event-lifecycle.test.ts": "017f93473ab96a0e697657a0e0f5e1b408a0f3561421091b3d6c1c8259f14c49",
-    "packages/ui/src/lib/backend-events.test.ts": "d34256cdd37400f8931983e6fd77426433d98e4d4dc5214b2c345c2ab8acea01",
+    "packages/ui/src/lib/backend-events.test.ts": "c56420a3813fef651eadb216a3b0d88fefebaa4ba2d3c9f9c5defb6c548d53ba",
     "packages/ui/src/lib/backend-events.ts": "ef5ea50894d1329b69b52bae33c94d84c2f271e7a11f0bf09e0684a2024c29ec",
     "packages/ui/src/lib/backend-files-routing.test.ts": "9a87ce7d26399dc9bd8e573428c9ca79b36324ef56695de823cb2a513de7fc75",
     "packages/ui/src/lib/backend-identity.test.ts": "452d6ce661ec40f66608b7bc7bf136418673641d355c5dde488cd3da1ae9f0cc",
@@ -24791,7 +24791,7 @@
     {
       "source": "packages/ui/src/components/provider-auth/provider-accounts.tsx",
       "sheet": "target/rune-inventory/components__provider-auth__provider-accounts.json",
-      "sheetSha256": "96c12c6246a94956d310095bf3da09a83136bec32bf7597f9188fc084787da20",
+      "sheetSha256": "4da28fb0202461e8c1f03ac4d35896eb236ee915484c02476df2fea801c53d4a",
       "components": [
         {
           "id": "packages/ui/src/components/provider-auth/provider-accounts.tsx#ProviderAccounts",

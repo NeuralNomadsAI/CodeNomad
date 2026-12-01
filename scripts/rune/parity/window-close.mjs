@@ -91,9 +91,10 @@ try {
       const env={...process.env,CODENOMAD_PROFILE:'trial-rune-parity',RUNE_LOCALE:'en'}
       for(const key of Object.keys(env))if(key.startsWith('RUNE_')&&key!=='RUNE_LOCALE')delete env[key]
       env.RUNE_STATE_DIR=path.join(out,'rune-state')
+      // Match the browser viewport so keyboard help can sit below the button before cropping.
       const output=await new Promise((resolve,reject)=>{
         const child=spawn(values.binary,['--gallery-window-close','--script',script,'--theme',theme,
-          '--tree',tree,'--snap',snap,'--size','24x24','--scale','1','--at','0.5'],
+          '--tree',tree,'--snap',snap,'--size','100x100','--scale','1','--at','0.5'],
           {cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']})
         let log='';const timer=setTimeout(()=>{child.kill();reject(Error('native capture timeout'))},60000)
         for(const stream of [child.stdout,child.stderr])stream.on('data',v=>log+=v)
@@ -111,6 +112,10 @@ try {
       assert(node.actions.includes('click')&&node.actions.includes('focus'))
       assert.equal(Boolean(node.states?.includes('focused')),state==='focus')
       assert.equal(nodes.filter(n=>n.role==='button').length,1)
+      if(state==='focus'){
+        assert.equal(actual.tooltip?.text,'Close')
+        assert(actual.tooltip.rect[1]>=node.bounds[3],'Keyboard help must stay below the button crop')
+      }
       record.rune=snap;record.accessibility=node
     }
   }
