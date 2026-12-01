@@ -1,8 +1,8 @@
 //! Shared UI messages, lazily decoded one locale at a time with Solid's English fallback.
 use crate::generated_catalogues::SOURCES;
 pub use crate::generated_catalogues::{LANGUAGE_NAMES, SUPPORTED_LOCALES};
-use serde_json::{Map, Value};
 use std::sync::OnceLock;
+include!(concat!(env!("OUT_DIR"), "/catalogue_keys.rs"));
 thread_local! { static RENDER_LOCALE: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
 pub fn render_locale(default: impl FnOnce() -> &'static str) -> &'static str {
     RENDER_LOCALE.get().unwrap_or_else(default)
@@ -41,10 +41,14 @@ fn index(locale: &str) -> usize {
                 .expect("English catalogue")
         })
 }
-fn messages(i: usize) -> &'static Map<String, Value> {
-    static CATALOGUES: [OnceLock<Map<String, Value>>; SOURCES.len()] =
+fn messages(i: usize) -> &'static [Option<String>] {
+    static CATALOGUES: [OnceLock<Vec<Option<String>>>; SOURCES.len()] =
         [const { OnceLock::new() }; SOURCES.len()];
-    CATALOGUES[i].get_or_init(|| serde_json::from_str(SOURCES[i].1).expect("generated messages"))
+    CATALOGUES[i].get_or_init(|| {
+        let json = miniz_oxide::inflate::decompress_to_vec(SOURCES[i].1)
+            .expect("compressed generated messages");
+        serde_json::from_slice(&json).expect("generated messages")
+    })
 }
 pub fn direction(locale: &str) -> &'static str {
     if SOURCES[index(locale)].2 {
@@ -76,11 +80,10 @@ fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
 
 pub fn message(locale: &str, key: &str) -> Option<&'static str> {
     let idx = index(locale);
-    messages(idx)
-        .get(key)
-        .and_then(Value::as_str)
+    let slot = KEYS.binary_search(&key).ok();
+    slot.and_then(|slot| messages(idx)[slot].as_deref())
         .or_else(|| rune_overlay(SOURCES[idx].0, key))
-        .or_else(|| messages(index("en")).get(key).and_then(Value::as_str))
+        .or_else(|| slot.and_then(|slot| messages(index("en"))[slot].as_deref()))
 }
 /// `{word}` placeholders match the Solid catalogue; absent supplied values become empty text.
 pub fn format(locale: &str, key: &str, params: &[(&str, &str)]) -> String {
@@ -115,6 +118,28 @@ pub fn format(locale: &str, key: &str, params: &[(&str, &str)]) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn packed_catalogues_preserve_values_and_missing_translations() {
+        for (i, (locale, _, _)) in SOURCES.iter().enumerate() {
+            let path = format!(
+                "{}/assets/catalogues/{locale}.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let expected: std::collections::BTreeMap<String, String> =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let values = messages(i);
+            assert_eq!(values.len(), KEYS.len());
+            assert_eq!(values.iter().flatten().count(), expected.len());
+            for (key, value) in expected {
+                assert_eq!(
+                    message(locale, &key),
+                    Some(value.as_str()),
+                    "{locale}: {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn shared_catalogues_keep_locale_direction_and_fallback() {
         assert_eq!(SUPPORTED_LOCALES.len(), 10);
         assert_eq!(direction("he"), "rtl");
@@ -125,7 +150,7 @@ mod tests {
         );
         assert_eq!(
             message("ja", "settings.servers.remove.tabs.one"),
-            message("en", "settings.servers.remove.tabs.one")
+            Some("closing {count} open tab")
         );
         assert_eq!(
             message("unknown", "interruption.next"),
