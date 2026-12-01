@@ -242,6 +242,7 @@ jobs:
         shell: pwsh
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}\target
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
           cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
@@ -438,6 +439,7 @@ jobs:
         shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
           set -euo pipefail
           cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app
@@ -610,6 +612,7 @@ jobs:
         shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CODENOMAD_RUNE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
           set -euo pipefail
           cargo build --locked --target wasm32-unknown-unknown --profile wasm-dist --no-default-features -p codenomad-rune-app

@@ -166,7 +166,13 @@ pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delive
     let profile = crate::platform::data_profiles::active().ok()?;
     let key = (profile.key != codenomad_desktop_webview::DEFAULT_PROFILE_KEY)
         .then_some(profile.key.as_str());
-    crate::platform::notifications::Delivery::for_rune_profile(key).ok()
+    match crate::platform::notifications::Delivery::for_rune_profile(key) {
+        Ok(delivery) => Some(delivery),
+        Err(error) => {
+            eprintln!("Windows notification initialization failed: {error}");
+            None
+        }
+    }
 }
 
 impl Host {

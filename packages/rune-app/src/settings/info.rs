@@ -409,7 +409,9 @@ impl Info {
             .filter(|_| self.check_matches(value) || self.updater_install.is_some());
         let version =
             value_text(&value["serverVersion"]).or_else(|| value_text(&value["ui"]["version"]));
-        let ui = value_text(&value["ui"]["version"]).filter(|ui| Some(*ui) != version);
+        let ui = value_text(&value["ui"]["version"]);
+        #[cfg(not(target_arch = "wasm32"))]
+        let ui = ui.or_else(|| Some(platform::updater::current_app_version()));
         let ui_source = value_text(&value["ui"]["source"]).filter(|source| *source != "missing");
         let client = platform::diagnostics::Client::snapshot();
         let mut about_rows = vec![row("settings.info.version.app", version)];
@@ -425,7 +427,11 @@ impl Info {
             "settings.info.runtime.os",
             Some(&self.diagnostics.os()),
         ));
-        let about = card("settings.section.info.title").child(chrome::divided_rows(about_rows));
+        let about = card_with_heading(chrome::card_title_with_icon(
+            t("settings.section.info.title"),
+            chrome::INFO_CARD_ICON,
+        ))
+        .child(chrome::divided_rows(about_rows));
 
         let update = shared.clone();
         let mut update_actions = layout::action_row();
@@ -614,21 +620,24 @@ impl Info {
                 },
             )));
 
-        let connectivity = card("settings.info.connectivity.title")
-            .children(self.failed.then(|| {
-                text(t("settings.info.connectivity.loadFailed"))
-                    .role("alert")
-                    .wrap()
-            }))
-            .children(
-                self.flight
-                    .is_some()
-                    .then(|| text(t("remoteAccess.addresses.loading")).role("status")),
-            )
-            .children(value.as_object().map(|_| connectivity(value)))
-            .children(remote.map(|open| {
-                layout::action_row().child(layout::button(t("settings.nav.remote"), false, open))
-            }));
+        let connectivity = card_with_heading(chrome::card_title_with_icon(
+            t("settings.info.connectivity.title"),
+            chrome::CONNECTIVITY_CARD_ICON,
+        ))
+        .children(self.failed.then(|| {
+            text(t("settings.info.connectivity.loadFailed"))
+                .role("alert")
+                .wrap()
+        }))
+        .children(
+            self.flight
+                .is_some()
+                .then(|| text(t("remoteAccess.addresses.loading")).role("status")),
+        )
+        .children(value.as_object().map(|_| connectivity(value)))
+        .children(remote.map(|open| {
+            layout::action_row().child(layout::button(t("settings.nav.remote"), false, open))
+        }));
         col()
             .full_width()
             .children([about, updates, support].map(chrome::card))
@@ -641,10 +650,11 @@ impl Info {
 }
 
 fn card(title: &str) -> El {
-    col()
-        .full_width()
-        .separate(Space::Sm)
-        .child(chrome::card_title(t(title)))
+    card_with_heading(chrome::card_title(t(title)))
+}
+
+fn card_with_heading(heading: El) -> El {
+    col().full_width().separate(Space::Sm).child(heading)
 }
 
 fn row(label: &str, value: Option<&str>) -> El {

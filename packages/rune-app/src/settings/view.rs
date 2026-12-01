@@ -532,15 +532,39 @@ fn refuse_automation_close() -> bool {
     rune_theme_codenomad::automation::refuse_native_activation("Automation cannot close Settings")
 }
 
+#[cfg(target_os = "windows")]
+fn with_native_caption(frame: El, cx: &mut Cx<Window>, prefs: &Preferences) -> El {
+    let locale = prefs.locale().unwrap_or_else(crate::strings::locale);
+    match chrome::caption::bar(
+        cx,
+        locale,
+        t("settings.title"),
+        [
+            t("window.controls.minimize"),
+            t("window.controls.maximize"),
+            t("window.controls.close"),
+        ],
+        Window::request_close_from_input,
+    ) {
+        Some(caption) => chrome::with_caption(caption, frame),
+        None => frame,
+    }
+}
+
 pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     s.general.commit_palette(&s.shared, cx.system_dark());
     let prefs = s.shared.borrow();
     s.sync_close_guard(&prefs);
-    if prefs.awaiting_appearance() {
-        return rune::el().key("preferences-bootstrap");
-    }
     let system_dark = cx.system_dark();
     let system_more = cx.system_increased_contrast();
+    if prefs.awaiting_appearance() {
+        let frame = rune::el().key("preferences-bootstrap");
+        #[cfg(target_os = "windows")]
+        let frame = render_with(cx, &prefs, system_more, false, |cx| {
+            with_native_caption(frame, cx, &prefs)
+        });
+        return frame;
+    }
     s.general
         .close_palette_on_slot_change(prefs.dark(system_dark));
     render_with(cx, &prefs, system_more, true, |cx| {
@@ -983,6 +1007,8 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         }
         .key("preferences-frame")
         .on_layout_tx(|s: &mut Window, [_, _, width, _], tx| s.measure_viewport(width, tx));
+        #[cfg(target_os = "windows")]
+        let frame = with_native_caption(frame, cx, &prefs);
         // On Android this window is a page of the phone's one window: clear of its bars and
         // keyboard, as the shell is.
         #[cfg(target_os = "android")]

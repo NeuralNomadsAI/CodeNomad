@@ -94,6 +94,8 @@ try {
   await writeFile(path.join(staging, 'theme.css'), css)
   await writeFile(path.join(staging, 'shell.css'), pageStyle)
   await writeFile(path.join(staging, 'index.html'), shell(messages.fr, index.directions.fr))
+  const uiVersion = process.env.CODENOMAD_RUNE_VERSION?.trim()
+  if (uiVersion) await writeFile(path.join(staging, 'ui-version.json'), JSON.stringify({uiVersion}) + '\n')
   const pair = await readFile(new URL('./web-pair.mjs', import.meta.url), 'utf8')
   assert.equal(pair.split('__RUNE_WEB_PAIR_MESSAGES__').length, 2)
   await writeFile(path.join(staging, 'remote-pair.html'), pairShell(pairing.en, css + pageStyle,

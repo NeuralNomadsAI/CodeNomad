@@ -1,4 +1,5 @@
 //! `GET /api/meta`: the server identity, its listeners and capabilities.
+mod os_name;
 pub(crate) mod releases;
 use std::path::Path;
 
@@ -94,6 +95,9 @@ pub fn document(
             "arch": if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH } },
         "serverVersion": config::VERSION, "ui": ui
     });
+    if let Some(name) = os_name::read() {
+        meta["system"]["name"] = json!(name);
+    }
     if let Some(server_id) = server_id {
         meta["serverId"] = json!(server_id);
     }
@@ -209,6 +213,16 @@ mod tests {
         let id = Uuid::new_v4();
         let with = document(Some(id), 9899, &root, None, json!({}), false).unwrap();
         assert_eq!(with["serverId"], json!(id));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn document_contains_the_windows_product_and_build() {
+        let doc = document(None, 9899, &std::env::temp_dir(), None, json!({}), false).unwrap();
+        let name = doc["system"]["name"].as_str().expect("Windows name");
+        let (product, version) = name.strip_suffix(')').and_then(|s| s.rsplit_once(" (")).unwrap();
+        assert!(product.starts_with("Windows"), "{name}");
+        assert_eq!(version.split('.').filter(|part| part.parse::<u32>().is_ok()).count(), 3, "{name}");
     }
 
     #[test]

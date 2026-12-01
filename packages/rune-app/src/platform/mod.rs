@@ -510,6 +510,8 @@ pub fn preferences_window<S: 'static>(
         })
         .on_close(close)
         .on_focus(focus);
+    #[cfg(target_os = "windows")]
+    let spec = spec.titlebar(rune_theme_codenomad::settings::caption::spec());
     preferences_placement::open(spec, owner)
 }
 

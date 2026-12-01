@@ -1,4 +1,6 @@
 //! Preferences geometry follows settings-screen.css and the native Preferences bounds.
+#[cfg(target_os = "windows")]
+pub mod caption;
 pub mod palette;
 pub mod picker;
 pub mod qr;
@@ -1365,6 +1367,33 @@ pub fn card_title(title: &str) -> El {
         .wrap()
 }
 
+#[cfg(target_os = "windows")]
+pub fn with_caption(caption: El, frame: El) -> El {
+    col()
+        .full_width()
+        .full_height()
+        .child(caption)
+        .child(el().full_width().remaining().child(frame))
+}
+
+pub fn card_title_with_icon(title: &str, icon: &'static rune::Icon) -> El {
+    let t = tokens(layout::dark());
+    row()
+        .full_width()
+        .min_w(0.0)
+        .center_y()
+        .separate(Space::Sm)
+        .child(
+            rune::icon(icon, t.length(Length::Icon).px())
+                .color(t.color("text-muted"))
+                .a11y_hidden(),
+        )
+        .child(card_title(title))
+}
+
+pub const INFO_CARD_ICON: &rune::Icon = &icons::INFO;
+pub const CONNECTIVITY_CARD_ICON: &rune::Icon = &icons::NETWORK;
+
 /// Full-width medium-weight status line placed below a section/card heading (Solid `.settings-toggle-title`).
 pub fn setting_status_title(status: &str) -> El {
     let t = tokens(layout::dark());
@@ -1458,12 +1487,19 @@ pub fn card_header_control(title: &str, control: El) -> El {
 }
 
 pub fn trailing_action_row() -> El {
-    let row = layout::action_row().motion(rune::Spring::NONE);
     if stacked_controls() {
-        row.justify_start()
+        layout::action_row()
+            .motion(rune::Spring::NONE)
+            .justify_start()
     } else {
-        row.justify_end()
+        end_aligned_actions()
     }
+}
+
+pub fn end_aligned_actions() -> El {
+    layout::action_row()
+        .motion(rune::Spring::NONE)
+        .justify_end()
 }
 
 pub fn binary_list(items: impl IntoIterator<Item = El>) -> El {
@@ -4095,6 +4131,12 @@ fn content_icon(key: &str) -> &'static rune::Icon {
 
 mod icons {
     use rune::Icon;
+
+    pub static NETWORK: Icon = Icon {
+        name: "lucide-network",
+        view: 24.0,
+        body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3m-7-4V8"/></g>"#,
+    };
 
     pub static CHEVRON_UP: Icon = Icon {
         name: "lucide-chevron-up",
