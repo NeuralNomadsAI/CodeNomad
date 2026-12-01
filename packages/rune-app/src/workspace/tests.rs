@@ -228,6 +228,7 @@ fn right_panel_defaults_to_files_workspace_and_honors_explicit_tabs() {
     assert_eq!(
         ViewState::default(),
         ViewState {
+            restore_parent_session: None,
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
@@ -1294,7 +1295,7 @@ fn project_names_drop_before_drafts_and_never_block_restore_or_save() {
         .iter()
         .map(|tab| match tab {
             Tab::Workspace(w) => w.drafts.len(),
-            Tab::Blank => 0,
+            Tab::Blank | Tab::SideCar(_) => 0,
         })
         .sum();
     assert_eq!(

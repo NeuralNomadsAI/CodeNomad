@@ -1,8 +1,8 @@
 //! Persistent side-panel width storage (FI4), independent of session-restore toggling.
 //!
 //! Reads/writes `panel-layout.json` inside the active Rune profile directory on desktop and
-//! `localStorage` under Solid's layout keys on Web. When a standard desktop profile has no saved
-//! width for a side yet, seeds once (read-only) from the newest Solid `client-state.json`.
+//! `localStorage` under Solid's layout keys on Web. The first desktop workspace import
+//! supplies the selected profile's Solid widths through the Rune snapshot.
 use super::{MAX_PANEL_WIDTH, PANEL_WIDTH_KEYS};
 use rune_theme_codenomad::shell::PANEL_MIN;
 use serde_json::Value;
@@ -54,7 +54,7 @@ fn parse_width_value(value: Option<&Value>, side: usize) -> Option<u16> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn widths_from_layout_map(layout: &Map<String, Value>) -> [Option<u16>; 2] {
+pub(super) fn widths_from_layout_map(layout: &Map<String, Value>) -> [Option<u16>; 2] {
     [
         parse_width_value(layout.get(PANEL_WIDTH_KEYS[0]), 0),
         parse_width_value(layout.get(PANEL_WIDTH_KEYS[1]), 1),
@@ -104,44 +104,10 @@ pub(crate) fn extract_layout_value(bytes: &[u8], key: &str) -> Option<Value> {
     None
 }
 
-/// Extract left/right panel widths from either a v1/layout-only JSON file (`layout.*`) or
-/// a Solid v3 `client-state.json` (`windows[activeWindowId].snapshot.layout.*`).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_panel_widths(bytes: &[u8]) -> [Option<u16>; 2] {
-    let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
-        return [None; 2];
-    };
-    if let Some(layout) = root.get("layout").and_then(Value::as_object) {
-        return widths_from_layout_map(layout);
-    }
-    let Some(windows) = root.get("windows").and_then(Value::as_object) else {
-        return [None; 2];
-    };
-    if let Some(active_id) = root.get("activeWindowId").and_then(Value::as_str)
-        && let Some(layout) = windows
-            .get(active_id)
-            .and_then(|win| win.get("snapshot").unwrap_or(win).get("layout"))
-            .and_then(Value::as_object)
-    {
-        let widths = widths_from_layout_map(layout);
-        if widths.iter().any(Option::is_some) {
-            return widths;
-        }
-    }
-    for win in windows.values() {
-        if let Some(layout) = win
-            .get("snapshot")
-            .unwrap_or(win)
-            .get("layout")
-            .and_then(Value::as_object)
-        {
-            let widths = widths_from_layout_map(layout);
-            if widths.iter().any(Option::is_some) {
-                return widths;
-            }
-        }
-    }
-    [None; 2]
+fn parse_panel_widths(bytes: &[u8]) -> Option<[Option<u16>; 2]> {
+    let root: Value = serde_json::from_slice(bytes).ok()?;
+    root["layout"].as_object().map(widths_from_layout_map)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,39 +179,6 @@ fn default_solid_client_state_paths() -> Vec<PathBuf> {
         paths.push(root.join("client-state.json"));
     }
     paths
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn read_solid_panel_widths_in(scopes_root: &Path) -> [Option<u16>; 2] {
-    let Ok(entries) = fs::read_dir(scopes_root) else {
-        return [None; 2];
-    };
-    let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str.starts_with("trial-") || name_str.starts_with("compare-") {
-            continue;
-        }
-        let path = entry.path().join("client-state").join("client-state.json");
-        if let Ok(meta) = fs::symlink_metadata(&path)
-            && meta.is_file()
-            && meta.len() <= MAX_SOLID_CLIENT_STATE_BYTES as u64
-        {
-            let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            candidates.push((mtime, path));
-        }
-    }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, path) in candidates.into_iter().take(16) {
-        if let Some(bytes) = read_bounded(&path, MAX_SOLID_CLIENT_STATE_BYTES) {
-            let widths = parse_panel_widths(&bytes);
-            if widths.iter().any(Option::is_some) {
-                return widths;
-            }
-        }
-    }
-    [None; 2]
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -393,11 +326,8 @@ pub(crate) fn read_solid_layout_value(key: &str) -> Option<(SystemTime, Value)> 
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
 fn allow_solid_seed() -> bool {
-    if cfg!(test) {
-        return false;
-    }
     crate::platform::data_profiles::active()
         .is_ok_and(|p| !p.key.starts_with("trial-") && !p.key.starts_with("compare-"))
 }
@@ -413,28 +343,9 @@ pub(crate) fn load_native_with_fallback(
     snapshot_fallback: [Option<u16>; 2],
 ) -> [Option<u16>; 2] {
     let own = read_bounded(&directory.join(PANEL_LAYOUT_FILE), MAX_LAYOUT_BYTES)
-        .map(|bytes| parse_panel_widths(&bytes))
+        .and_then(|bytes| parse_panel_widths(&bytes))
         .unwrap_or([None; 2]);
-    let mut merged = merge_widths(own, snapshot_fallback);
-    if merged[0].is_some() && merged[1].is_some() {
-        return merged;
-    }
-    if allow_solid_seed() {
-        if let Some(scopes_root) = solid_scopes_root() {
-            merged = merge_widths(merged, read_solid_panel_widths_in(&scopes_root));
-        }
-        if merged[0].is_none() || merged[1].is_none() {
-            for path in default_solid_client_state_paths() {
-                if let Some(bytes) = read_bounded(&path, MAX_SOLID_CLIENT_STATE_BYTES) {
-                    merged = merge_widths(merged, parse_panel_widths(&bytes));
-                    if merged[0].is_some() && merged[1].is_some() {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    merged
+    merge_widths(own, snapshot_fallback)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -512,31 +423,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_solid_v3_and_v1_panel_widths_with_bounds() {
-        let solid_v3 = br#"{
-            "version": 3,
-            "activeWindowId": "win-2",
-            "windows": {
-                "win-1": { "snapshot": { "layout": { "opencode-session-right-drawer-width-v1": "320" } } },
-                "win-2": { "snapshot": { "layout": {
-                    "opencode-session-sidebar-width-v8": "433",
-                    "opencode-session-right-drawer-width-v1": "582",
-                    "other-solid-key": "ignored"
-                } } }
-            }
-        }"#;
-        assert_eq!(parse_panel_widths(solid_v3), [Some(433), Some(582)]);
-
+    fn parses_saved_panel_widths_with_bounds() {
         let encoded = encode_panel_widths([Some(360), Some(582)]);
-        assert_eq!(parse_panel_widths(&encoded), [Some(360), Some(582)]);
+        assert_eq!(parse_panel_widths(&encoded), Some([Some(360), Some(582)]));
 
         let out_of_bounds = br#"{"layout":{"opencode-session-sidebar-width-v8":"50","opencode-session-right-drawer-width-v1":"99999"}}"#;
-        assert_eq!(parse_panel_widths(out_of_bounds), [None, None]);
+        assert_eq!(parse_panel_widths(out_of_bounds), Some([None, None]));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn native_panel_layout_round_trips_and_merges_solid_seed() {
+    fn native_panel_layout_round_trips() {
         let root = std::env::temp_dir().join(format!(
             "codenomad-fi4-test-{}",
             std::time::SystemTime::now()
@@ -545,18 +442,6 @@ mod tests {
                 .as_nanos()
         ));
         let rune_dir = root.join("rune");
-        let scopes_dir = root.join("scopes");
-        let scope_a = scopes_dir.join("dev-abc").join("client-state");
-        fs::create_dir_all(&scope_a).unwrap();
-        fs::write(
-            scope_a.join("client-state.json"),
-            br#"{"version":3,"activeWindowId":"w1","windows":{"w1":{"snapshot":{"layout":{"opencode-session-sidebar-width-v8":"410","opencode-session-right-drawer-width-v1":"582"}}}}}"#,
-        )
-        .unwrap();
-
-        let seeded = read_solid_panel_widths_in(&scopes_dir);
-        assert_eq!(seeded, [Some(410), Some(582)]);
-
         save_native(&rune_dir, [Some(320), Some(582)]);
         let loaded = load_native(&rune_dir);
         assert_eq!(loaded, [Some(320), Some(582)]);

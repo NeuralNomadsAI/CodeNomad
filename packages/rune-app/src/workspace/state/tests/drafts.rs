@@ -1105,7 +1105,7 @@ fn cross_tab_recovery_preserves_closed_pending_and_independent_drafts_without_uu
         .iter()
         .flat_map(|e| match &e.saved {
             Tab::Workspace(w) => w.drafts.keys().cloned().collect::<Vec<_>>(),
-            Tab::Blank => Vec::new(),
+            Tab::Blank | Tab::SideCar(_) => Vec::new(),
         })
         .filter(|id| is_recovered_draft_id(id))
         .collect();

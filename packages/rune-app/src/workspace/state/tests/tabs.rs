@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn two_tabs_with_the_same_sidecar_have_independent_activation() {
+    let mut s = draft_state();
+    let ui = s.workspace.as_mut().unwrap();
+    ui.entries = vec![
+        entry("tab-0".into(), Tab::SideCar("sidecar".into())),
+        entry("tab-1".into(), Tab::SideCar("sidecar".into())),
+    ];
+    ui.sidecar_activation = Some(("tab-0".into(), true));
+    let mut rt = runtime(s);
+    rt.update(|s, tx| select(s, "tab-1", tx));
+    let ui = rt.state.workspace.as_ref().unwrap();
+    assert_eq!(ui.active_key(), "tab-1");
+    assert_eq!(ui.sidecar_activation, Some(("tab-1".into(), false)));
+}
+
+#[test]
 #[cfg(not(target_arch = "wasm32"))]
 fn a_recorded_notification_click_returns_to_its_own_project_and_conversation_once() {
     use crate::files::test_http::{Http as Fixture, wait};
@@ -717,7 +733,7 @@ fn move_tab_persists_order_preserves_active_and_aligns_index_shortcuts() {
             .iter()
             .filter_map(|t| match t {
                 Tab::Workspace(w) => Some(w.folder.as_str()),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .collect();
         assert_eq!(folders, ["/beta", "/gamma", "/alpha"]);

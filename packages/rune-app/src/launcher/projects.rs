@@ -177,22 +177,32 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
     l.job("rune.restore_error", async move {
         let opening = pending.create(&saved.folder).await?;
         let rows = backend.sessions(&opening.project, None).await?;
-        let bound = if let Some(id) = &saved.active_session_id {
+        let mut bound = Restored::Empty;
+        for id in saved
+            .active_session_id
+            .iter()
+            .chain(&saved.view.restore_parent_session)
+        {
             match backend
                 .bind_session_placed(&opening.project, id, false)
                 .await
             {
-                Ok((bound, session, slug)) => Restored::Bound(bound, session.title, slug),
-                Err(err) if err.is::<SessionMissing>() => Restored::Missing(
-                    id.clone(),
-                    err.downcast_ref::<SessionMissing>()
-                        .is_some_and(|reason| reason.is_deleted()),
-                ),
+                Ok((session_backend, session, slug)) => {
+                    bound = Restored::Bound(session_backend, session.title, slug);
+                    break;
+                }
+                Err(err) if err.is::<SessionMissing>() => {
+                    if matches!(bound, Restored::Empty) {
+                        bound = Restored::Missing(
+                            id.clone(),
+                            err.downcast_ref::<SessionMissing>()
+                                .is_some_and(|reason| reason.is_deleted()),
+                        );
+                    }
+                }
                 Err(err) => return Err(err),
             }
-        } else {
-            Restored::Empty
-        };
+        }
         Ok(Reply::Opened(opening, rows, bound))
     });
     l.pending_restore_intent = Some(intent);

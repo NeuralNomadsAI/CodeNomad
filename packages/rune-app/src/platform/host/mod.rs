@@ -7,6 +7,8 @@ mod service_start;
 use codenomad_client::backend::Backend;
 use codenomad_host_process::OwnedProcess;
 pub use config::LaunchConfig;
+#[cfg(all(not(test), not(target_os = "android")))]
+pub(crate) use config::tauri_client_state_sources;
 pub(crate) use config::{discover_sibling_server, profile_name, standalone_state_directory};
 pub(crate) use lease::desktop_scope_in_use;
 #[cfg(not(target_os = "android"))]

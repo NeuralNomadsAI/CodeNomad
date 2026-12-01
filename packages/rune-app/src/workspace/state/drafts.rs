@@ -594,7 +594,7 @@ pub fn pending_prompt_ids(s: &State) -> Vec<String> {
         .iter()
         .filter_map(|entry| match &entry.saved {
             Tab::Workspace(workspace) => Some(workspace),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
         .chain(ui.closed.iter())
         .filter(|workspace| same_backend(workspace, saved))
@@ -617,7 +617,7 @@ pub fn prompt_receipts_full(s: &State) -> bool {
         .iter()
         .filter_map(|entry| match &entry.saved {
             Tab::Workspace(workspace) => Some(workspace),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
         .chain(ui.closed.iter())
         .chain(
@@ -625,7 +625,7 @@ pub fn prompt_receipts_full(s: &State) -> bool {
                 .stashed_for_snapshot()
                 .and_then(|stashed| match &stashed.entry.saved {
                     Tab::Workspace(workspace) => Some(workspace),
-                    Tab::Blank => None,
+                    Tab::Blank | Tab::SideCar(_) => None,
                 }),
         )
         .map(|workspace| {
@@ -709,7 +709,7 @@ pub fn reconcile_saved_shells(s: &mut State) {
         .iter()
         .filter_map(|entry| match &entry.saved {
             Tab::Workspace(saved) => Some(saved),
-            Tab::Blank => None,
+            Tab::Blank | Tab::SideCar(_) => None,
         })
         .chain(ui.closed.iter())
         .filter(|saved| same_backend(owner, saved))
@@ -992,7 +992,7 @@ pub fn capture(s: &mut State) {
                 item.clear_authority.get(key).cloned(),
             ))
         }
-        Tab::Blank => None,
+        Tab::Blank | Tab::SideCar(_) => None,
     });
     let captured = ui
         .entries
@@ -1384,7 +1384,7 @@ pub(super) fn poll_outgoing_prompts(s: &mut State, ui: &mut Ui) -> bool {
                     .iter()
                     .filter_map(|entry| match &entry.saved {
                         Tab::Workspace(saved) => Some(saved),
-                        Tab::Blank => None,
+                        Tab::Blank | Tab::SideCar(_) => None,
                     })
                     .chain(ui.closed.iter())
                     .find(|saved| prompt.scope.matches(saved))
@@ -1531,7 +1531,7 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         Tab::Workspace(saved) => ui
             .closed_unconfirmed_entry(saved, &backend.session)
             .cloned(),
-        Tab::Blank => None,
+        Tab::Blank | Tab::SideCar(_) => None,
     };
     let item = &mut ui.entries[ui.active];
     item.binding = Some(backend.clone());
@@ -1549,6 +1549,7 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         item.derived_from.remove(&backend.session);
     }
     saved.active_session_id = Some(backend.session.clone());
+    saved.view.restore_parent_session = None;
     if reloading_inflight {
         ui.changed();
         return s.draft.text.clone();
@@ -3873,7 +3874,7 @@ mod tests {
             .saved
         {
             Tab::Workspace(w) => w.clone(),
-            Tab::Blank => panic!("expected workspace tab C"),
+            _ => panic!("expected workspace tab C"),
         };
 
         // Late confirmation arrives: must erase ONLY Tab A's closed copy (index 1), keep Tab B's
@@ -4045,7 +4046,7 @@ mod tests {
                 );
                 w.clone()
             }
-            Tab::Blank => panic!("expected workspace tab"),
+            _ => panic!("expected workspace tab"),
         };
         let mut ui2 = rt2.state.workspace.take().unwrap();
         confirm_unconfirmed_for(
@@ -4084,7 +4085,7 @@ mod tests {
         let _ = bound(&mut s, &backend);
         let saved_ws = match &s.workspace.as_ref().unwrap().entries[0].saved {
             Tab::Workspace(w) => w.clone(),
-            Tab::Blank => panic!("expected workspace"),
+            _ => panic!("expected workspace"),
         };
         {
             let ui = s.workspace.as_mut().unwrap();
@@ -4195,7 +4196,7 @@ mod tests {
             .iter()
             .filter_map(|e| match &e.saved {
                 Tab::Workspace(w) => Some(w),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .chain(ui.closed.iter())
             .any(|w| w.drafts.values().any(|text| text == "already sent"));
@@ -4244,7 +4245,7 @@ mod tests {
             .iter()
             .filter_map(|e| match &e.saved {
                 Tab::Workspace(w) => Some(w),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .chain(ui.closed.iter())
             .any(|w| {
@@ -5242,7 +5243,7 @@ mod tests {
             .iter()
             .filter_map(|tab| match tab {
                 Tab::Workspace(w) => w.drafts.get("ses-del").map(String::as_str),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .collect();
         persisted_texts.sort_unstable();
@@ -5272,7 +5273,7 @@ mod tests {
             .iter()
             .filter_map(|tab| match tab {
                 Tab::Workspace(w) => w.drafts.get("ses-del").map(String::as_str),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .collect();
         assert_eq!(
@@ -5294,7 +5295,7 @@ mod tests {
             .iter()
             .filter_map(|tab| match tab {
                 Tab::Workspace(w) => w.drafts.get("ses-del").map(String::as_str),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .collect();
         assert_eq!(
@@ -5590,7 +5591,7 @@ mod tests {
             .iter()
             .filter_map(|tab| match tab {
                 Tab::Workspace(w) => w.drafts.get("ses-del").map(String::as_str),
-                Tab::Blank => None,
+                Tab::Blank | Tab::SideCar(_) => None,
             })
             .collect();
         persisted.sort_unstable();

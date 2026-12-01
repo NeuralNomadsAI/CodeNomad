@@ -35,11 +35,26 @@ pub fn strip(s: &State, touch: bool, skip_tab: bool) -> El {
         return rune::el();
     };
     let conn = s.screen.launcher().and_then(|l| l.connection.as_ref());
+    let sidecars = ui
+        .entries
+        .iter()
+        .any(|e| matches!(e.saved, Tab::SideCar(_)))
+        .then(|| crate::settings::sidecars_snapshot(s));
     let titles: Vec<(String, Option<&str>, bool, bool)> = ui
         .entries
         .iter()
         .map(|e| match &e.saved {
             Tab::Blank => (strings::t("newTab.title").to_owned(), None, true, false),
+            Tab::SideCar(id) => {
+                let name = sidecars
+                    .as_ref()
+                    .and_then(|sidecars| sidecars.iter().find(|sidecar| sidecar.id == *id))
+                    .map_or_else(
+                        || strings::t("settings.nav.sidecars").to_owned(),
+                        |sidecar| sidecar.name.clone(),
+                    );
+                (name, Some(id.as_str()), false, false)
+            }
             Tab::Workspace(w) => {
                 let is_temp = w.temporary || e.project.as_ref().is_some_and(|p| p.temporary);
                 let label = w

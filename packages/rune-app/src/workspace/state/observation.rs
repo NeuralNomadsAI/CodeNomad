@@ -50,7 +50,7 @@ pub(super) fn poll_cached(
                             item.clear_authority.get(id).cloned(),
                         )
                     }),
-                    super::Tab::Blank => None,
+                    super::Tab::Blank | super::Tab::SideCar(_) => None,
                 };
                 let captured = drafts::capture_draft(item, s);
                 let auth_changed = before
@@ -66,7 +66,7 @@ pub(super) fn poll_cached(
             if session_deleted
                 && let Some(id) = match &item.saved {
                     super::Tab::Workspace(saved) => saved.active_session_id.clone(),
-                    super::Tab::Blank => None,
+                    super::Tab::Blank | super::Tab::SideCar(_) => None,
                 }
             {
                 capture_here(item, s);
@@ -182,7 +182,7 @@ pub(super) fn drain_inactive_for_close(s: &mut State, index: usize) -> bool {
                         item.clear_authority.get(id).cloned(),
                     )
                 }),
-                super::Tab::Blank => None,
+                super::Tab::Blank | super::Tab::SideCar(_) => None,
             };
             let captured = drafts::capture_draft(item, s);
             let auth_changed = before

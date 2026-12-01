@@ -555,6 +555,25 @@ fn desktop_state_directory(
     (root, state_dir, lock_path, attach_lock_path)
 }
 
+#[cfg(all(not(test), not(target_os = "android")))]
+pub(crate) fn tauri_client_state_sources(directory: &Path) -> Vec<PathBuf> {
+    let Ok(profile) = crate::platform::data_profiles::active() else {
+        return Vec::new();
+    };
+    let (_, desktop, _, _) = desktop_state_directory(
+        &std::env::vars_os().collect(),
+        &profile.home,
+        &profile.key,
+        profile.config_identity(),
+        profile.default_identity(),
+    );
+    if directory == desktop {
+        profile.tauri_client_state_sources()
+    } else {
+        Vec::new()
+    }
+}
+
 fn ensure_state_parent(root: &Path, state_dir: &Path) -> io::Result<()> {
     let parent = state_dir
         .parent()

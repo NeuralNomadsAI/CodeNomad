@@ -449,7 +449,7 @@ fn fit_parts(snapshot: &mut Snapshot) -> Result<Vec<u8>, Error> {
         for index in super::project_name_drop_order(snapshot) {
             let changed = match &mut snapshot.tabs[index] {
                 Tab::Workspace(saved) => saved.project_name.take().is_some(),
-                Tab::Blank => false,
+                Tab::Blank | Tab::SideCar(_) => false,
             };
             if changed {
                 bytes = snapshot_bytes(snapshot)?;

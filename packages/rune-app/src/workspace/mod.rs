@@ -10,6 +10,8 @@ mod persistence;
 mod save_snapshot;
 mod snapshot_budget;
 mod state;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod tauri_import;
 pub(crate) use memory_budget::enforce as enforce_memory_budget;
 pub(crate) use persistence::finish;
 pub(crate) use state::active_workspace;
@@ -117,6 +119,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tab {
     Blank,
+    SideCar(String),
     Workspace(Workspace),
 }
 
@@ -138,6 +141,7 @@ pub struct Workspace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ViewState {
+    pub(crate) restore_parent_session: Option<String>,
     right_panel: RightPanelTab,
     files_mode: Option<&'static str>,
     selected_mission: Option<String>,
@@ -166,6 +170,7 @@ pub(crate) struct SavedCommand {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            restore_parent_session: None,
             right_panel: RightPanelTab::Files,
             files_mode: Some("workspace"),
             selected_mission: None,
@@ -235,7 +240,7 @@ pub enum Error {
 }
 
 // Text-only v1 subset of stores/client-state-codec.ts and local-draft-ids.ts.
-// An alpha-owned store rejects unsupported data instead of importing a partial Tauri state.
+// The Rune-owned store accepts only the fields Rune persists.
 pub fn decode(bytes: &[u8]) -> Result<Snapshot, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::Limit);
@@ -322,6 +327,7 @@ fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
         .iter()
         .map(|tab| match tab {
             Tab::Blank => json!({"kind": "blank"}),
+            Tab::SideCar(id) => json!({"kind": "sidecar", "sidecarId": id}),
             Tab::Workspace(workspace) => {
                 let mut value = json!({
                     "kind": "workspace", "folder": workspace.folder,
@@ -335,6 +341,10 @@ fn snapshot_bytes(snapshot: &Snapshot) -> Result<Vec<u8>, Error> {
                     ("projectName", &workspace.project_name),
                     ("workspaceId", &workspace.workspace_id),
                     ("activeSessionId", &workspace.active_session_id),
+                    (
+                        "activeParentSessionId",
+                        &workspace.view.restore_parent_session,
+                    ),
                 ] {
                     if let Some(entry) = entry {
                         value[key] = Value::String(entry.clone());
@@ -439,6 +449,12 @@ fn tab(value: &Value) -> Result<Tab, Error> {
             fields(value, &["kind"])?;
             Ok(Tab::Blank)
         }
+        Some("sidecar") => {
+            fields(value, &["kind", "sidecarId"])?;
+            Ok(Tab::SideCar(
+                optional_string(value, "sidecarId")?.ok_or(Error::Malformed)?,
+            ))
+        }
         Some("workspace") => {
             fields(
                 value,
@@ -452,6 +468,7 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                     "occurrence",
                     "workspaceId",
                     "activeSessionId",
+                    "activeParentSessionId",
                     "drafts",
                     "attachments",
                     "attachmentDrafts",
@@ -559,6 +576,7 @@ fn tab(value: &Value) -> Result<Tab, Error> {
                 },
                 view: {
                     let mut view = view_state(value.get("viewState"))?;
+                    view.restore_parent_session = optional_string(value, "activeParentSessionId")?;
                     view.seen_interruptions = seen_interruptions;
                     if let Some(archived) = value.get("archivedForPromptReceipts") {
                         view.archived_for_prompt_receipts =
@@ -681,6 +699,7 @@ fn view_state(value: Option<&Value>) -> Result<ViewState, Error> {
         }
     };
     Ok(ViewState {
+        restore_parent_session: None,
         right_panel,
         files_mode: files_mode.or((right_panel == RightPanelTab::Files).then_some("workspace")),
         selected_mission,
@@ -725,7 +744,7 @@ pub(super) fn drop_excess_project_names(snapshot: &mut Snapshot) -> Result<(), E
     for index in project_name_drop_order(snapshot) {
         let changed = match &mut snapshot.tabs[index] {
             Tab::Workspace(saved) => saved.project_name.take().is_some(),
-            Tab::Blank => false,
+            Tab::Blank | Tab::SideCar(_) => false,
         };
         if changed && snapshot_string_units(snapshot)? <= MAX_STRINGS {
             break;
@@ -779,6 +798,12 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
     let mut remaining = usize::MAX;
     let mut pending_prompts = 0;
     for tab in &snapshot.tabs {
+        if let Tab::SideCar(id) = tab {
+            take(id, 512, false, &mut remaining)?;
+            if !safe_key(id) || id.chars().any(char::is_control) {
+                return Err(Error::Malformed);
+            }
+        }
         let Tab::Workspace(workspace) = tab else {
             continue;
         };
@@ -812,6 +837,7 @@ fn snapshot_string_units(snapshot: &Snapshot) -> Result<usize, Error> {
             &workspace.server_id,
             &workspace.workspace_id,
             &workspace.active_session_id,
+            &workspace.view.restore_parent_session,
         ]
         .into_iter()
         .flatten()
