@@ -478,7 +478,7 @@ fn extension_section(s: &State) -> Vec<El> {
         ),
     ];
     // Shown with the section closed too: a tab's checkbox above may be what failed.
-    if host.failed {
+    if host.failed() {
         out.push(status_panel::extension_note(
             "panel-extension-error",
             t("panelExtensions.error"),

@@ -14,6 +14,18 @@ pub struct SearchHighlights<'a> {
     pub active: Option<usize>,
 }
 
+pub fn hold_source(key: &str, version: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
+    rune::memo(
+        key,
+        (
+            crate::layout::appearance_key(),
+            rune::text::font_epoch(),
+            version,
+        ),
+        build,
+    )
+}
+
 pub fn surface(dark: bool) -> El {
     rune::col()
         .w_full()

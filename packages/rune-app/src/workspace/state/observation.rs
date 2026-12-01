@@ -6,22 +6,29 @@ pub(super) fn poll_cached(
     now: Option<f64>,
     tx: &mut Tx,
 ) -> (bool, Vec<(usize, String)>) {
-    let active = Cache::take(s);
-    let active_has_healthy_stream = active.has_healthy_conversation_stream();
+    let active = ui
+        .entries
+        .iter()
+        .any(|entry| entry.cache.is_some())
+        .then(|| Cache::take(s));
+    let active_has_healthy_stream = active
+        .as_ref()
+        .is_some_and(Cache::has_healthy_conversation_stream);
     let mut changed = false;
     let mut drafts_changed = false;
     let mut projection_sync: Vec<(super::ProjectScope, String)> = Vec::new();
     let mut deleted_by_tab: Vec<(usize, String)> = Vec::new();
     let mut unconfirmed_updates = Vec::new();
     for index in 0..ui.entries.len() {
-        let other_healthy_stream = active_has_healthy_stream
-            || ui.entries.iter().enumerate().any(|(other_index, other)| {
-                other_index != index
-                    && other
-                        .cache
-                        .as_ref()
-                        .is_some_and(Cache::has_healthy_conversation_stream)
-            });
+        let other_healthy_stream = ui.entries[index].cache.is_some()
+            && (active_has_healthy_stream
+                || ui.entries.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index
+                        && other
+                            .cache
+                            .as_ref()
+                            .is_some_and(Cache::has_healthy_conversation_stream)
+                }));
         let item = &mut ui.entries[index];
         if index != ui.active {
             let checked = item.visits.poll_checks();
@@ -111,7 +118,9 @@ pub(super) fn poll_cached(
             item.cache = Some(Cache::take(s));
         }
     }
-    active.apply(s);
+    if let Some(active) = active {
+        active.apply(s);
+    }
     for (scope, id) in projection_sync {
         drafts::sync_pending_closed_projections(ui, &scope, &id);
     }

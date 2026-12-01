@@ -73,12 +73,6 @@ pub(super) fn reasoning_body_visible(s: &State, row: usize, part: usize) -> bool
             .is_none()
 }
 
-#[derive(Clone, Copy)]
-enum RowSource {
-    Committed(usize),
-    Pending(usize),
-}
-
 pub fn rows(s: &State, touch: bool) -> El {
     let locale = locale();
     let groups = Groups::project(s);
@@ -88,34 +82,38 @@ pub fn rows(s: &State, touch: bool) -> El {
     } else {
         s.transcript_display.queue.items()
     };
-    let mut order = Vec::with_capacity(visible.len() + pending.len());
-    for index in 0..visible.len() {
-        order.push(RowSource::Committed(index));
-    }
-    for (index, item) in pending.iter().enumerate() {
-        if !visible.iter().any(|row| row.id == item.id) {
-            order.push(RowSource::Pending(index));
-        }
-    }
-    let keys = std::rc::Rc::new(order);
-    let rows = keys.clone();
+    let queued: Vec<_> = pending
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| (!visible.iter().any(|row| row.id == item.id)).then_some(i))
+        .collect();
+    let committed = visible.len();
+    let count = committed + queued.len();
+    let queued = (!queued.is_empty()).then(|| std::rc::Rc::new(queued));
+    let queued_index = move |i| queued.as_deref().map_or(&[][..], Vec::as_slice)[i - committed];
+    let queued_row = queued_index.clone();
     layout::transcript_rows(
-        keys.len(),
-        move |s: &State, i| match keys[i] {
-            RowSource::Committed(index) => s.messages[index].id.clone().into(),
-            RowSource::Pending(index) => {
-                s.transcript_display.queue.items()[index].id.clone().into()
+        count,
+        move |s: &State, i| {
+            if i < committed {
+                s.messages[i].id.as_str().into()
+            } else {
+                s.transcript_display.queue.items()[queued_index(i)]
+                    .id
+                    .as_str()
+                    .into()
             }
         },
         move |s: &State, i| {
-            crate::strings::with_locale(locale, || match rows[i] {
-                RowSource::Committed(index) => super::reading::row(
-                    s,
-                    s.messages[index].id.clone(),
-                    message_with_groups(s, index, &groups, touch),
-                ),
-                RowSource::Pending(index) => {
-                    let item = &s.transcript_display.queue.items()[index];
+            crate::strings::with_locale(locale, || {
+                if i < committed {
+                    super::reading::row(
+                        s,
+                        s.messages[i].id.clone(),
+                        message_with_groups(s, i, &groups, touch),
+                    )
+                } else {
+                    let item = &s.transcript_display.queue.items()[queued_row(i)];
                     super::reading::row(s, item.id.clone(), super::queue::message(s, item, touch))
                 }
             })
