@@ -7,8 +7,309 @@ use axum::{
     Json,
     http::{Method, StatusCode as Status},
 };
-use serde_json::{Value, json};
-use std::time::Duration;
+use futures_util::TryStreamExt;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer},
+};
+use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
+use std::{
+    fmt,
+    io::{self, BufReader, Read},
+    marker::PhantomData,
+    time::Duration,
+};
+use tokio_util::io::{StreamReader, SyncIoBridge};
+
+mod denial;
+// This module follows the client workspace's rustfmt settings.
+#[rustfmt::skip]
+#[path = "../../../../crates/codenomad-client/src/agent_permissions/native_patch.rs"]
+mod native_patch;
+use native_patch::{files_patch, json_string, nonempty};
+
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "M: Deserialize<'de>"))]
+struct PendingPermission<M> {
+    #[serde(rename = "_tag", default)]
+    tag: Value,
+    data: Option<JsonObject<PermissionReceiptFields<M>>>,
+}
+
+struct JsonObject<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
+struct ObjectVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+    type Value = JsonObject<T>;
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("a JSON object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(JsonObject)
+    }
+}
+
+fn optional_object<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Optional<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Optional<T> {
+        type Value = Option<T>;
+        fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+            out.write_str("optional permission metadata")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map)).map(Some)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+    }
+    d.deserialize_any(Optional(PhantomData))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PermissionReceiptFields<M> {
+    #[serde(default)]
+    id: Value,
+    #[serde(rename = "sessionID", default)]
+    session_id: Value,
+    #[serde(default)]
+    action: Value,
+    #[serde(default)]
+    message: Value,
+    #[serde(default)]
+    resources: Value,
+    #[serde(default)]
+    source: Value,
+    #[serde(skip_serializing)]
+    metadata: Option<M>,
+}
+
+const PERMISSION_BYTES: usize = 128 * 1024 * 1024;
+const PERMISSION_QUEUE_BYTES: u64 = 256 * 1024 * 1024;
+
+async fn read_control_json<T: DeserializeOwned + Send + 'static>(
+    response: reqwest::Response,
+    limit: u64,
+) -> Result<T, Error> {
+    let response = StreamReader::new(Box::pin(response.bytes_stream().map_err(io::Error::other)));
+    let mut body = BufReader::new(SyncIoBridge::new(response).take(limit + 1));
+    tokio::task::spawn_blocking(move || {
+        let output = serde_json::from_reader(&mut body).map_err(|_| upstream_error())?;
+        if body.get_ref().limit() == 0 {
+            return Err(upstream_error());
+        }
+        Ok(output)
+    })
+    .await
+    .map_err(|_| upstream_error())?
+}
+
+async fn read_pending_permission<M: DeserializeOwned + Send + 'static>(
+    response: reqwest::Response,
+    request: &str,
+    session: &str,
+    expected: Option<&str>,
+    fingerprint: fn(&M) -> Option<String>,
+) -> Result<Value, Error> {
+    let status = response.status();
+    let wire_limit = if expected.is_some() { PERMISSION_BYTES as u64 } else { 2 * 1024 * 1024 };
+    let JsonObject(permission) = read_control_json::<JsonObject<PendingPermission<M>>>(response, wire_limit).await?;
+    let missing = || permission_missing(request);
+    if status == Status::NOT_FOUND && permission.tag == "PermissionNotFoundError" {
+        return Err(missing());
+    }
+    if !status.is_success() {
+        return Err(upstream_error());
+    }
+    let JsonObject(row) = permission.data.ok_or_else(upstream_error)?;
+    if row.id != request || row.session_id != session {
+        return Err(missing());
+    }
+    if let Some(expected) = expected {
+        let current = row
+            .metadata
+            .as_ref()
+            .map_or_else(|| Some("none".into()), fingerprint)
+            .map(|patch| format!("{:x}", Sha256::digest(format!("{session}\0{request}\0{patch}"))));
+        if current.as_deref() != Some(expected) {
+            return Err((Status::CONFLICT, Json(json!({"error":"permission_diff_changed"}))));
+        }
+    }
+    Ok(json!(row))
+}
+
+fn permission_missing(request: &str) -> Error {
+    (
+        Status::NOT_FOUND,
+        Json(json!({"_tag":"PermissionNotFoundError","requestID":request,
+        "message":"Permission is no longer pending for this session"})),
+    )
+}
+
+async fn read_denial(response: reqwest::Response, request: &str, session: &str) -> Result<Value, Error> {
+    let response = StreamReader::new(Box::pin(response.bytes_stream().map_err(io::Error::other)));
+    let body = BufReader::new(SyncIoBridge::new(response).take(PERMISSION_QUEUE_BYTES));
+    let row = tokio::task::spawn_blocking(move || denial::decode(body))
+        .await
+        .map_err(|_| upstream_error())?
+        .map_err(|_| upstream_error())?;
+    if row["id"] != request || row["sessionID"] != session {
+        return Err(permission_missing(request));
+    }
+    Ok(row)
+}
+
+pub(super) async fn permission_source(
+    response: reqwest::Response,
+    session: &str,
+    request: &str,
+) -> Result<Vec<u8>, Error> {
+    let bytes = super::read_bytes(response, PERMISSION_BYTES).await.map_err(|_| upstream_error())?;
+    let (row, bytes) = tokio::task::spawn_blocking(move || {
+        let JsonObject(body) = serde_json::from_slice::<JsonObject<PendingPermission<IgnoredAny>>>(&bytes)
+            .map_err(|_| upstream_error())?;
+        Ok::<_, Error>((body.data, bytes))
+    })
+    .await
+    .map_err(|_| upstream_error())??;
+    let JsonObject(row) = row.ok_or_else(upstream_error)?;
+    if row.session_id != session || row.id != request {
+        return Err(permission_missing(request));
+    }
+    Ok(bytes)
+}
+
+fn present_value<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+#[derive(Serialize, Deserialize)]
+struct PermissionSummary {
+    #[serde(default)]
+    id: Value,
+    #[serde(rename = "sessionID", default)]
+    session: Value,
+    #[serde(default)]
+    action: Value,
+    #[serde(default)]
+    message: Value,
+    #[serde(default)]
+    resources: Value,
+    #[serde(default)]
+    source: Value,
+    #[serde(rename = "partID", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    part_id_upper: Option<Value>,
+    #[serde(rename = "partId", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    part_id_camel: Option<Value>,
+    #[serde(default, deserialize_with = "optional_object")]
+    metadata: Option<PatchSummary>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PatchSummary {
+    #[serde(rename = "partID", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    part_id_upper: Option<Value>,
+    #[serde(rename = "partId", default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    part_id_camel: Option<Value>,
+    #[serde(skip_serializing)]
+    diff: Option<IgnoredAny>,
+    #[serde(skip_serializing)]
+    files: Option<IgnoredAny>,
+    #[serde(rename = "codenomadPatchDeferred", skip_deserializing)]
+    deferred: bool,
+}
+
+pub(super) async fn summarize_pending_permissions(response: reqwest::Response, session: &str) -> Result<Value, Error> {
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct SummaryRow(#[serde(deserialize_with = "optional_object")] Option<PermissionSummary>);
+    #[derive(Deserialize)]
+    struct List {
+        data: Vec<SummaryRow>,
+    }
+    let JsonObject(list) = read_control_json::<JsonObject<List>>(response, PERMISSION_QUEUE_BYTES).await?;
+    let mut rows = Vec::new();
+    for SummaryRow(row) in list.data {
+        let Some(mut row) = row else { continue };
+        if row.session != session {
+            return Err(upstream_error());
+        }
+        if let Some(metadata) = &mut row.metadata {
+            metadata.deferred = metadata.diff.is_some() || metadata.files.is_some();
+        }
+        rows.push(row);
+    }
+    Ok(json!({"data": rows}))
+}
+
+#[derive(Deserialize)]
+struct PatchFields {
+    diff: Option<Box<RawValue>>,
+    files: Option<Box<RawValue>>,
+    #[serde(rename = "filePath")]
+    file_path: Option<Box<RawValue>>,
+    path: Option<Box<RawValue>>,
+}
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct PatchProof(#[serde(deserialize_with = "optional_object")] Option<PatchFields>);
+
+impl PatchProof {
+    fn fingerprint(&self) -> Option<String> {
+        let Some(fields) = self.0.as_ref() else { return Some("none".into()) };
+        let diff = fields.diff.as_deref().and_then(json_string).transpose().ok()?.filter(|text| nonempty(text));
+        let (text, path) = if let Some(text) = diff {
+            let path = fields
+                .file_path
+                .as_deref()
+                .and_then(json_string)
+                .or_else(|| fields.path.as_deref().and_then(json_string))
+                .transpose()
+                .ok()?;
+            (text, path)
+        } else if let Some(files) = &fields.files {
+            let Some(patch) = files_patch(files).ok()? else { return Some("none".into()) };
+            patch
+        } else {
+            return Some("none".into());
+        };
+        let path = path.map_or_else(|| "-".into(), |path| format!("{:x}", Sha256::digest(path.as_bytes())));
+        Some(format!("{:x}:{path}", Sha256::digest(text.as_bytes())))
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Control<'a> {
@@ -89,25 +390,18 @@ impl Control<'_> {
         Ok(())
     }
 
-    pub(super) async fn pending(self, app: &App, endpoint: &Endpoint, session: &str) -> Result<Option<Value>, Error> {
-        let permission = matches!(self, Self::Permission(_));
+    pub(super) async fn pending(
+        self,
+        app: &App,
+        endpoint: &Endpoint,
+        session: &str,
+        expected_diff: Option<&str>,
+        compact_rejection: bool,
+    ) -> Result<Option<Value>, Error> {
         let (kind, request) = match self {
             Self::Interrupt => return Ok(None),
             Self::Permission(id) => ("permission", id),
             Self::FormReply(id) | Self::FormCancel(id) => ("form", id),
-        };
-        let (tag, missing) = if permission {
-            (
-                "PermissionNotFoundError",
-                json!({"_tag":"PermissionNotFoundError","requestID":request,
-                "message":"Permission is no longer pending for this session"}),
-            )
-        } else {
-            (
-                "FormNotFoundError",
-                json!({"_tag":"FormNotFoundError","id":request,
-                "message":"Question is no longer pending for this session"}),
-            )
         };
         let mut url = endpoint.url.clone();
         url.path_segments_mut()
@@ -124,8 +418,22 @@ impl Control<'_> {
             .await
             .map_err(|_| upstream_error())?;
         let status = response.status();
+        if matches!(self, Self::Permission(_)) {
+            if compact_rejection && status.is_success() {
+                return read_denial(response, request, session).await.map(Some);
+            }
+            return if let Some(expected) = expected_diff {
+                read_pending_permission(response, request, session, Some(expected), PatchProof::fingerprint)
+                    .await
+                    .map(Some)
+            } else {
+                read_pending_permission::<IgnoredAny>(response, request, session, None, |_| None).await.map(Some)
+            };
+        }
+        let missing = json!({"_tag":"FormNotFoundError","id":request,
+            "message":"Question is no longer pending for this session"});
         let value = read_json(response, 2 * 1024 * 1024).await.map_err(|_| upstream_error())?;
-        if status == Status::NOT_FOUND && value["_tag"] == tag {
+        if status == Status::NOT_FOUND && value["_tag"] == "FormNotFoundError" {
             return Err((Status::NOT_FOUND, Json(missing)));
         }
         if !status.is_success() {
@@ -138,9 +446,6 @@ impl Control<'_> {
         if row["id"] != request || row["sessionID"] != session {
             return Err((Status::NOT_FOUND, Json(missing)));
         }
-        if permission {
-            return Ok(Some(row.clone()));
-        }
         if row.get("state").is_none_or(Value::is_null) {
             return Err(upstream_error());
         }
@@ -152,6 +457,21 @@ impl Control<'_> {
             ));
         }
         Ok(None)
+    }
+}
+
+#[test]
+fn a_missing_diff_has_no_path_identity() {
+    let proof: PatchProof = serde_json::from_str(r#"{"diff":"","path":"\uD800"}"#).unwrap();
+    assert_eq!(proof.fingerprint().as_deref(), Some("none"));
+    let proof: PatchProof = serde_json::from_str(r#"{"diff":"+new","path":"\uD800"}"#).unwrap();
+    assert!(proof.fingerprint().is_none());
+}
+
+#[test]
+fn permission_admission_requires_objects_at_both_levels() {
+    for malformed in [r#"[null,{"id":"p","sessionID":"s"}]"#, r#"{"data":["p","s"]}"#] {
+        assert!(serde_json::from_str::<JsonObject<PendingPermission<IgnoredAny>>>(malformed).is_err());
     }
 }
 

@@ -602,7 +602,26 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
     let permission_snapshot = if let Some(control) = control
         && let Some(session_id) = session
     {
-        control.pending(app, endpoint, session_id).await?
+        let expected = if matches!(control, crate::opencode::controls::Control::Permission(_))
+            && input.as_ref().is_some_and(|input| input["decision"] != "reject")
+        {
+            let expected = head
+                .headers
+                .get("x-codenomad-permission-diff")
+                .map(|value| {
+                    value.to_str().map_err(|_| crate::opencode::controls::invalid("Invalid permission diff identity"))
+                })
+                .transpose()?;
+            if expected.is_none() && head.headers.get("x-codenomad-permission-review").is_some_and(|v| v == "v1") {
+                return Err(crate::opencode::controls::invalid("Missing reviewed permission diff identity"));
+            }
+            expected
+        } else {
+            None
+        };
+        let compact_rejection = head.headers.get("x-codenomad-permission-review").is_some_and(|v| v == "v1")
+            && input.as_ref().is_some_and(|input| input["decision"] == "reject");
+        control.pending(app, endpoint, session_id, expected, compact_rejection).await?
     } else {
         None
     };

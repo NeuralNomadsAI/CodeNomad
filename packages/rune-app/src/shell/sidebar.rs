@@ -2380,6 +2380,7 @@ mod visual_parity_tests {
         let mut agent = ready_agent(&perm, &project_id, "session");
         agent.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: "perm-1".into(),
             action: "bash".into(),
             resources: vec![],

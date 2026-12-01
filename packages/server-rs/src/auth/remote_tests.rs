@@ -84,6 +84,48 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
         }))
         .into_response(),
         (Method::POST, "/api/session/ses_owned/permission/per_1/reply") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/session/ses_owned/permission") => Json(json!({
+            "data": [
+                null,
+                true,
+                {"id":"per_large","sessionID":"ses_owned","action":"edit","resources":["large.rs"],
+                 "metadata":{"diff":"a".repeat(17 * 1024 * 1024)}},
+                {"id":"per_other","sessionID":"ses_owned","action":"edit","resources":["other.rs"],
+                 "metadata":{"files":[{"file":"other.rs","patch":"b".repeat(31_000)}]}}
+            ]
+        }))
+        .into_response(),
+        (Method::GET, "/api/session/ses_owned/permission/per_large") => Json(json!({
+            "data": {
+                "id": "per_large",
+                "sessionID": "ses_owned",
+                "action": "edit",
+                "resources": ["large.rs"],
+                "metadata": {"diff": "a".repeat(17 * 1024 * 1024)}
+            }
+        }))
+        .into_response(),
+        (Method::POST, "/api/session/ses_owned/permission/per_large/reply") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/session/ses_owned/permission/per_stalled") => {
+            let prefix =
+                br#"{"data":{"id":"per_stalled","sessionID":"ses_owned","action":"edit","resources":["a"],"metadata":"#;
+            let stream = futures_util::stream::once(async {
+                Ok::<_, std::convert::Infallible>(bytes::Bytes::from_static(prefix))
+            });
+            let stream = futures_util::StreamExt::chain(stream, futures_util::stream::pending());
+            ([("content-type", "application/json")], axum::body::Body::from_stream(stream)).into_response()
+        }
+        (Method::POST, "/api/session/ses_owned/permission/per_stalled/reply") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/session/ses_owned/permission/per_other") => Json(json!({
+            "data": {"id":"per_other","sessionID":"ses_owned","action":"edit","resources":["other.rs"],
+                     "metadata":{"files":[{"file":"other.rs","patch":"b".repeat(31_000)}]}}
+        }))
+        .into_response(),
+        (Method::POST, "/api/session/ses_owned/permission/per_other/reply") => Status::NO_CONTENT.into_response(),
+        (Method::GET, "/api/session/ses_owned/permission/per_wrong") => Json(json!({
+            "data": {"id":"per_wrong","sessionID":"ses_foreign","metadata":{"diff":"outside scope"}}
+        }))
+        .into_response(),
         (Method::GET, "/api/session/ses_owned/form/frm_1") => Json(json!({
             "data": {
                 "id": "frm_1",
@@ -368,13 +410,12 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
 
     let prefix = format!("{base}/workspaces/{ws_id}/instance/api/session/ses_owned");
     for (label, is_server, cookie) in [("browser", false, &browser_cookie), ("server-device", true, &server_cookie)] {
+        let request = |method: Method, url: String| {
+            let req = client.request(method, url).header(header::HOST, host).header(header::COOKIE, cookie);
+            if is_server { req.header("x-codenomad-server-request", "1") } else { req.header(header::ORIGIN, &origin) }
+        };
         let send = |method: Method, url: String, body: Option<Value>| {
-            let mut req = client.request(method, url).header(header::HOST, host).header(header::COOKIE, cookie);
-            if is_server {
-                req = req.header("x-codenomad-server-request", "1");
-            } else {
-                req = req.header(header::ORIGIN, &origin);
-            }
+            let mut req = request(method, url);
             if let Some(body) = body {
                 req = req.json(&body);
             }
@@ -386,6 +427,80 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             .await
             .unwrap();
         assert_eq!(perm.status(), Status::NO_CONTENT, "{label} permission reply");
+        let summary: Value = request(Method::GET, format!("{prefix}/permission"))
+            .header("x-codenomad-permission-diff", "summary-v1")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let rows = summary["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["metadata"]["codenomadPatchDeferred"], true);
+            assert!(row["metadata"].get("diff").is_none());
+        }
+        let other: Value = request(Method::GET, format!("{prefix}/permission/per_other"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(other["data"]["metadata"]["files"][0]["patch"], "b".repeat(31_000));
+        let foreign = request(Method::GET, format!("{prefix}/permission/per_wrong")).send().await.unwrap();
+        assert_eq!(foreign.status(), Status::NOT_FOUND);
+        let other_url = format!("{prefix}/permission/per_other/reply");
+        let no_proof = request(Method::POST, other_url.clone())
+            .header("x-codenomad-permission-review", "v1")
+            .json(&json!({"decision":"once"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_proof.status(), Status::BAD_REQUEST, "{label} Rune approval requires review proof");
+        let changed = request(Method::POST, other_url.clone())
+            .header("x-codenomad-permission-review", "v1")
+            .header("x-codenomad-permission-diff", "none")
+            .json(&json!({"decision":"once"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(changed.status(), Status::CONFLICT, "{label} did not approve the replaced patch");
+        use sha2::{Digest, Sha256};
+        let patch = format!("{:x}:{:x}", Sha256::digest("b".repeat(31_000)), Sha256::digest(b"other.rs"));
+        let seen = format!("{:x}", Sha256::digest(format!("ses_owned\0per_other\0{patch}")));
+        let unchanged = request(Method::POST, other_url)
+            .header("x-codenomad-permission-review", "v1")
+            .header("x-codenomad-permission-diff", seen)
+            .json(&json!({"decision":"once"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unchanged.status(), Status::NO_CONTENT, "{label} approved the reviewed patch");
+        let historical =
+            send(Method::POST, format!("{prefix}/permission/per_large/reply"), Some(json!({"decision": "once"})))
+                .await
+                .unwrap();
+        assert_eq!(historical.status(), Status::BAD_GATEWAY, "{label} legacy approval retains its read bound");
+        let large_rejection = request(Method::POST, format!("{prefix}/permission/per_large/reply"))
+            .header("x-codenomad-permission-review", "v1")
+            .json(&json!({"decision": "reject"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(large_rejection.status(), Status::NO_CONTENT, "{label} can reject a large patch");
+        let stalled_rejection = request(Method::POST, format!("{prefix}/permission/per_stalled/reply"))
+            .header("x-codenomad-permission-review", "v1")
+            .json(&json!({"decision":"reject"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stalled_rejection.status(), Status::NO_CONTENT, "{label} denial does not consume the patch body");
 
         // Question reply and reject (form cancel)
         let form_reply =

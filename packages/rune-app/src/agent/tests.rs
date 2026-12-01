@@ -197,6 +197,7 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         workspace_id: None,
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -245,11 +246,12 @@ fn settled_requests_and_removed_models_reject_late_actions_before_dispatch() {
         message: String::new(),
         supported: true,
         tool: None,
+        diff: None,
     });
     ui.reply_permission("live_perm".into(), "once");
     assert!(matches!(
         perm_incoming.try_recv(),
-        Ok(super::PendingJob::Act(agent_api::Action::Permission(id, decision, _), 2))
+        Ok(super::PendingJob::Act(agent_api::Action::Permission(id, decision, _, _), 2))
             if id == "live_perm" && decision == "once"
     ));
     assert!(ui.permissions_lane.busy);
@@ -460,6 +462,7 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
         message: String::new(),
         supported: true,
         tool: None,
+        diff: None,
     };
 
     // Order A: permissions succeed while forms fail BEFORE root session arrives.
@@ -607,6 +610,7 @@ fn notification_qualification_is_order_independent_and_never_replays_cached_requ
             workspace_id: None,
             jobs,
             permissions,
+            permission_mutations: None,
             forms,
             catalog,
             stop,
@@ -1671,6 +1675,7 @@ fn permission_events_never_invalidate_or_starve_in_flight_forms_read() {
         workspace_id: None,
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -1775,6 +1780,7 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
         workspace_id: None,
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -1814,6 +1820,7 @@ fn same_tick_http_result_and_sse_resolution_cancels_notification_before_delivery
             message: String::new(),
             supported: true,
             tool: None,
+            diff: None,
         };
         // Case 1: Pre-resolution HTTP snapshot AND SSE resolution wait in the SAME tick.
         out.try_send(super::Result::Permissions(
@@ -1878,6 +1885,7 @@ fn stale_catalog_response_for_previous_directory_or_generation_is_discarded() {
         workspace_id: None,
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -1942,6 +1950,7 @@ fn directory_change_via_session_or_action_clears_old_models_and_fetches_new_cata
         workspace_id: None,
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -2081,6 +2090,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
         workspace_id: None,
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -2100,6 +2110,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
             message: String::new(),
             supported: true,
             tool: None,
+            diff: None,
         }]),
         initial_perm_gen,
     ))
@@ -2122,6 +2133,7 @@ fn composer_stays_blocked_until_reconciliation_read_after_superseded_pending_rep
             message: String::new(),
             supported: true,
             tool: None,
+            diff: None,
         }]),
         passive_gen,
     ))
@@ -2200,6 +2212,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
         workspace_id: Some("ws_dead".into()),
         jobs,
         permissions,
+        permission_mutations: None,
         forms,
         catalog,
         stop,
@@ -2220,6 +2233,7 @@ fn uncertain_reply_failure_without_sse_keeps_lock_until_read_and_unblocks_on_mis
             message: String::new(),
             supported: true,
             tool: None,
+            diff: None,
         }]),
         perm_gen,
     ))
@@ -2391,6 +2405,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
         workspace_id: None,
         jobs: jobs_tx,
         permissions: perm_tx,
+        permission_mutations: None,
         forms: forms_tx,
         catalog: cat_tx,
         stop: stop_tx,
@@ -2409,6 +2424,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
             message: String::new(),
             supported: false,
             tool: None,
+            diff: None,
         },
         super::Permission {
             id: "perm_ok".into(),
@@ -2417,6 +2433,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
             message: String::new(),
             supported: true,
             tool: None,
+            diff: None,
         },
     ];
     ui.selected = "perm_over".into();
@@ -2456,7 +2473,7 @@ fn bounded_permission_keeps_reject_active_while_disabling_approvals() {
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
     match perm_rx.try_recv() {
-        Ok(super::PendingJob::Act(super::Action::Permission(id, decision, msg), _)) => {
+        Ok(super::PendingJob::Act(super::Action::Permission(id, decision, msg, _), _)) => {
             assert_eq!(id, "perm_over");
             assert_eq!(decision, "reject");
             assert_eq!(msg, "not safe");

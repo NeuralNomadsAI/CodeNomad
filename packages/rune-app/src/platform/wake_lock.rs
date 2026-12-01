@@ -164,6 +164,7 @@ mod tests {
                 message: String::new(),
                 supported: true,
                 tool: None,
+                diff: None,
             });
         }
         if form {

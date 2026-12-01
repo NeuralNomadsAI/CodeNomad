@@ -5,7 +5,8 @@ use crate::{
 };
 use futures_lite::StreamExt;
 use serde_json::{Value, json};
-use std::time::Duration;
+use sha2::{Digest, Sha256};
+use std::{sync::Arc, time::Duration};
 
 const CONTROL_READ_BUDGET: Duration = Duration::from_secs(15);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -42,6 +43,59 @@ pub struct Permission {
     pub message: String,
     pub supported: bool,
     pub tool: Option<ToolSource>,
+    pub diff: Option<PermissionDiff>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PermissionDiff {
+    Source {
+        text: Arc<str>,
+        path: Option<PermissionDiffPath>,
+    },
+    Deferred,
+    Unavailable,
+}
+impl PermissionDiff {
+    pub const PAGE_UNITS: usize = 10_000;
+
+    pub fn fingerprint(diff: Option<&Self>) -> Result<String> {
+        match diff {
+            None => Ok("none".into()),
+            Some(Self::Source { text, path }) => {
+                let path = path.as_ref().map_or_else(
+                    || "-".to_owned(),
+                    |path| {
+                        path.fingerprint
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect()
+                    },
+                );
+                Ok(format!("{:x}:{path}", Sha256::digest(text.as_bytes())))
+            }
+            Some(Self::Deferred | Self::Unavailable) => Err("permission diff unavailable".into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionDiffPath {
+    pub label: String,
+    fingerprint: [u8; 32],
+}
+
+impl From<&str> for PermissionDiffPath {
+    fn from(path: &str) -> Self {
+        let name = path
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty());
+        Self {
+            label: crate::agent_permissions::truncate_utf8(name.unwrap_or(path), 4096)
+                .0
+                .into(),
+            fingerprint: Sha256::digest(path.as_bytes()).into(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormLocation {
@@ -243,7 +297,7 @@ pub enum Action {
     Model(Value),
     Agent(String),
     AgentModel(String, Value),
-    Permission(String, String, String),
+    Permission(String, String, String, Option<PermissionDiff>),
     Answer(String, Value, Vec<Value>, FormOwner),
     Cancel(String, FormOwner),
 }
@@ -345,6 +399,7 @@ impl Backend {
         crate::agent_permissions::read_permissions(
             self.client
                 .get(self.control_url(path))
+                .header("x-codenomad-permission-diff", "summary-v1")
                 .timeout(timeout)
                 .send()
                 .await?
@@ -556,6 +611,20 @@ impl Backend {
         )
         .await
         .ok()
+    }
+
+    pub async fn permission_detail(&self, id: &str) -> Result<Permission> {
+        if !valid_id(id) {
+            return Err("invalid permission id".into());
+        }
+        let response = self
+            .client
+            .get(self.control_url(&format!("session/{}/permission/{id}", self.session)))
+            .timeout(CONTROL_READ_BUDGET)
+            .send()
+            .await?
+            .error_for_status()?;
+        crate::agent_permissions::read_detail(response, &self.session, id).await
     }
     pub async fn forms_snapshot(&self) -> Option<FormsSnapshot> {
         let deadline = crate::runtime::Instant::now() + CONTROL_READ_BUDGET;
@@ -1036,27 +1105,61 @@ impl Backend {
                 .apply_agent_and_model(agent, reference)
                 .await
                 .map(|_| ()),
-            Action::Permission(id, decision, message) => {
-                let pending = self
-                    .control_get_permissions_within(
-                        &format!("{path}/permission"),
-                        CONTROL_READ_BUDGET,
-                    )
-                    .await?;
-                let Some(permission) = pending.iter().find(|p| p.id == *id) else {
-                    return Err("permission is no longer pending".into());
-                };
+            Action::Permission(id, decision, message, expected_diff) => {
                 if !matches!(decision.as_str(), "once" | "always" | "reject")
-                    || (!permission.supported && decision != "reject")
+                    || !valid_id(id)
                     || message.encode_utf16().count() > 4096
                 {
                     return Err("invalid permission reply".into());
                 }
-                self.control_post(
-                    &format!("{path}/permission/{id}/reply"),
-                    json!({"decision":decision,"message":message}),
-                )
-                .await
+                if decision != "reject" {
+                    let pending = self
+                        .control_get_permissions_within(
+                            &format!("{path}/permission"),
+                            CONTROL_READ_BUDGET,
+                        )
+                        .await?;
+                    let Some(permission) = pending.iter().find(|p| p.id == *id) else {
+                        return Err("permission is no longer pending".into());
+                    };
+                    if !permission.supported {
+                        return Err("invalid permission reply".into());
+                    }
+                    let current = if permission.diff == Some(PermissionDiff::Deferred) {
+                        let detail = self.permission_detail(id).await?;
+                        if !detail.supported {
+                            return Err("invalid permission reply".into());
+                        }
+                        detail.diff
+                    } else {
+                        permission.diff.clone()
+                    };
+                    if current != *expected_diff {
+                        return Err("permission diff changed".into());
+                    }
+                }
+                // Denial only needs the relay's exact pending-request check.
+                let mut reply = self
+                    .client
+                    .post(self.control_url(&format!("{path}/permission/{id}/reply")))
+                    .header("x-codenomad-permission-review", "v1");
+                if decision != "reject" {
+                    let patch = PermissionDiff::fingerprint(expected_diff.as_ref())?;
+                    reply = reply.header(
+                        "x-codenomad-permission-diff",
+                        format!(
+                            "{:x}",
+                            Sha256::digest(format!("{}\0{id}\0{patch}", self.session))
+                        ),
+                    );
+                }
+                reply
+                    .json(&json!({"decision":decision,"message":message}))
+                    .timeout(Duration::from_secs(10))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                Ok(())
             }
             Action::Answer(id, answer, fields, owner) => {
                 let pending = self.pending_forms_for_owner(owner).await?;
@@ -1864,6 +1967,184 @@ mod tests {
     }
 
     #[test]
+    fn permission_metadata_keeps_the_exact_patch_and_prefers_file_path() {
+        let patch = " @@ -1 +1 @@\r\n-old\r\n+🦀\r\n";
+        let parse = |metadata| {
+            permissions(
+                &json!({"data": [{
+                    "id": "p_edit", "sessionID": "ses_1", "action": "edit",
+                    "resources": ["example.rs"], "metadata": metadata
+                }]}),
+                "ses_1",
+            )
+            .unwrap()
+            .remove(0)
+        };
+        for (file_path, expected) in [(json!("a/b.rs"), "a/b.rs"), (json!(false), "b/c.rs")] {
+            let request = parse(json!({"diff": patch, "filePath": file_path, "path": "b/c.rs"}));
+            assert_eq!(
+                request.diff,
+                Some(PermissionDiff::Source {
+                    text: patch.into(),
+                    path: Some(expected.into())
+                })
+            );
+            assert!(request.supported);
+        }
+        for diff in [json!({"patch": patch}), json!(" \t\r\n\u{feff}")] {
+            let request = parse(json!({"diff": diff}));
+            assert_eq!(request.diff, None);
+            assert!(request.supported);
+        }
+    }
+
+    #[test]
+    fn permission_queue_retains_small_patches_after_the_large_patch_budget() {
+        let short = "変".repeat(PermissionDiff::PAGE_UNITS);
+        let long_path = format!("{}/same.rs", "d".repeat(5000));
+        let row = |id, patch, path| {
+            json!({
+                "id": id, "sessionID": "ses_limit", "action": "edit",
+                "resources": ["same.rs"], "metadata": {"diff": patch, "filePath": path}
+            })
+        };
+        let rows = json!({"data": [
+            row("p_large", "x".repeat(32 * 1024 * 1024), ""),
+            row("p_unavailable", "y".repeat(31_000), ""),
+            row("p_short", short.clone(), long_path.as_str())
+        ]});
+        let requests = permissions(&rows, "ses_limit").unwrap();
+        assert_eq!(requests[1].diff, Some(PermissionDiff::Deferred));
+        assert!(requests[1].supported);
+        assert!(requests[2].supported);
+        assert_eq!(
+            requests[2].diff,
+            Some(PermissionDiff::Source {
+                text: short.into(),
+                path: Some(long_path.as_str().into()),
+            }),
+        );
+        let p = PermissionDiffPath::from(long_path.as_str());
+        assert_eq!(p.label, "same.rs");
+        assert_ne!(p, PermissionDiffPath::from("other/same.rs"));
+    }
+
+    #[test]
+    fn approving_revalidates_the_patch_before_post_but_rejecting_does_not_require_a_match() {
+        let posts = Arc::new(Mutex::new(Vec::new()));
+        let captured = posts.clone();
+        let source = json!({"data": [{
+            "id": "p_edit", "sessionID": "ses_1", "action": "edit",
+            "resources": ["a.rs"], "metadata": {"diff": "-old\n+new\n", "path": "a.rs"}
+        }]})
+        .to_string();
+        let server = TestServer::spawn(move |line, _| {
+            if line.starts_with("POST ") {
+                captured.lock().unwrap().push(line);
+                r#"{"ok":true}"#.into()
+            } else {
+                source.clone()
+            }
+        });
+        let backend = test_backend(server.addr, "ses_1");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reply = |decision: &str, diff| {
+            rt.block_on(backend.agent_action(&Action::Permission(
+                "p_edit".into(),
+                decision.into(),
+                String::new(),
+                diff,
+            )))
+        };
+        let changed = Some(PermissionDiff::Source {
+            text: "-old\n+other\n".into(),
+            path: Some("a.rs".into()),
+        });
+        assert!(reply("once", None).is_err());
+        assert!(reply("always", changed.clone()).is_err());
+        assert!(posts.lock().unwrap().is_empty());
+        reply("reject", changed).unwrap();
+        let current = rt
+            .block_on(backend.permissions_snapshot())
+            .unwrap()
+            .remove(0);
+        reply("once", current.diff).unwrap();
+        assert_eq!(posts.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn deferred_patches_load_by_request_and_denial_uses_the_compact_queue() {
+        let paths = Arc::new(Mutex::new(Vec::new()));
+        let captured = paths.clone();
+        let patch = "-old\n+new\n".repeat(3_100);
+        let summary = json!({"data": [
+            {"id":"p_large","sessionID":"s","action":"edit","resources":["large.rs"],
+             "metadata":{"codenomadPatchDeferred":true}},
+            {"id":"p_next","sessionID":"s","action":"edit","resources":["next.rs"],
+             "metadata":{"codenomadPatchDeferred":true}},
+        ]})
+        .to_string();
+        let detail = json!({"data": {
+            "id":"p_next","sessionID":"s","action":"edit","resources":["next.rs"],
+            "metadata":{"diff":patch}
+        }})
+        .to_string();
+        let server = TestServer::spawn(move |line, _| {
+            captured.lock().unwrap().push(line.clone());
+            if line.starts_with("POST ") {
+                r#"{"ok":true}"#.into()
+            } else if line.contains("/permission/p_next ") {
+                detail.clone()
+            } else {
+                summary.clone()
+            }
+        });
+        let backend = test_backend(server.addr, "s");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rows = rt.block_on(backend.permissions_snapshot()).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|row| row.diff == Some(PermissionDiff::Deferred))
+        );
+        rt.block_on(backend.agent_action(&Action::Permission(
+            "p_large".into(),
+            "reject".into(),
+            String::new(),
+            None,
+        )))
+        .unwrap();
+        assert!(
+            !paths
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("/permission/p_large "))
+        );
+        let exact = rt.block_on(backend.permission_detail("p_next")).unwrap();
+        assert_eq!(
+            exact.diff,
+            Some(PermissionDiff::Source {
+                text: patch.into(),
+                path: None
+            })
+        );
+        rt.block_on(backend.agent_action(&Action::Permission(
+            "p_next".into(),
+            "once".into(),
+            String::new(),
+            exact.diff,
+        )))
+        .unwrap();
+    }
+
+    #[test]
     fn large_permission_response_above_16mib_streams_and_remains_rejectable() {
         let posts = Arc::new(Mutex::new(Vec::<String>::new()));
         let posts_srv = posts.clone();
@@ -1919,6 +2200,7 @@ mod tests {
             "perm_huge_meta".into(),
             "reject".into(),
             "too large".into(),
+            None,
         )))
         .expect("reject must succeed on > 16 MiB permission response");
         assert_eq!(posts.lock().unwrap().len(), 1);
@@ -2062,6 +2344,7 @@ mod tests {
                 "perm_over".into(),
                 "once".into(),
                 String::new(),
+                None,
             )))
             .is_err()
         );
@@ -2070,6 +2353,7 @@ mod tests {
                 "perm_over".into(),
                 "always".into(),
                 String::new(),
+                None,
             )))
             .is_err()
         );
@@ -2080,6 +2364,7 @@ mod tests {
             "perm_over".into(),
             "reject".into(),
             "too large".into(),
+            None,
         )))
         .expect("reject on bounded permission must succeed");
 
@@ -2088,6 +2373,7 @@ mod tests {
             "perm_valid".into(),
             "once".into(),
             String::new(),
+            None,
         )))
         .expect("valid sibling permission must remain actionable");
 

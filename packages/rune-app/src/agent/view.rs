@@ -76,11 +76,7 @@ fn handle_dock_preview_key(
     if a.picker {
         return false;
     }
-    let selected_permission = a
-        .permissions
-        .iter()
-        .find(|p| p.id == a.selected)
-        .map(|p| (p.id.clone(), p.supported));
+    let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
     let selected_form = a.forms.iter().find(|f| f.id == a.selected).map(|f| {
         (
             f.id.clone(),
@@ -98,14 +94,12 @@ fn handle_dock_preview_key(
         && !event.mods.logo
         && event.key == Key::Enter
     {
-        if let Some((id, supported)) = selected_permission {
-            if !a.permissions_locked() && supported {
-                if let Some(a) = s.agent.as_mut() {
-                    a.reply_permission(id, "once");
-                }
-                return true;
-            }
-            return false;
+        if let Some(permission) = selected_permission {
+            let id = permission.id.clone();
+            return s
+                .agent
+                .as_mut()
+                .is_some_and(|a| a.reply_permission(id, "once"));
         }
         if let Some((id, valid)) = selected_form {
             if !a.forms_locked() && valid {
@@ -149,11 +143,7 @@ fn handle_dock_key(s: &mut State, scope: &std::rc::Rc<()>, event: &KeyEvent, tx:
     if a.picker {
         return false;
     }
-    let selected_permission = a
-        .permissions
-        .iter()
-        .find(|p| p.id == a.selected)
-        .map(|p| (p.id.clone(), p.supported));
+    let selected_permission = a.permissions.iter().find(|p| p.id == a.selected);
     let selected_form = a
         .forms
         .iter()
@@ -176,24 +166,20 @@ fn handle_dock_key(s: &mut State, scope: &std::rc::Rc<()>, event: &KeyEvent, tx:
         }
     }
 
-    if let Some((id, supported)) = selected_permission {
-        if a.permissions_locked() {
-            return false;
-        }
+    if let Some(permission) = selected_permission {
         let decision = match &event.key {
-            Key::Text(ch) if !event.mods.shift && (ch == "y" || ch == "a") && supported => {
-                Some("once")
-            }
-            Key::Text(ch) if event.mods.shift && ch == "A" && supported => Some("always"),
+            Key::Text(ch) if !event.mods.shift && (ch == "y" || ch == "a") => Some("once"),
+            Key::Text(ch) if event.mods.shift && ch == "A" => Some("always"),
             Key::Text(ch) if !event.mods.shift && (ch == "n" || ch == "d") => Some("reject"),
             Key::Escape if !event.mods.shift => Some("reject"),
             _ => None,
         };
         if let Some(decision) = decision {
-            if let Some(a) = s.agent.as_mut() {
-                a.reply_permission(id, decision);
-            }
-            return true;
+            let id = permission.id.clone();
+            return s
+                .agent
+                .as_mut()
+                .is_some_and(|a| a.reply_permission(id, decision));
         }
         return false;
     }
@@ -391,6 +377,9 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                             .key("permission-message"),
                     );
                 }
+                if let Some(diff) = super::permission_diff::view(a, &scope, p) {
+                    panel = panel.child(diff);
+                }
                 let id = p.id.clone();
                 panel = panel
                     .child(form_controls::field_heading(t("rune.reason"), false).a11y_hidden())
@@ -411,14 +400,14 @@ pub fn view(s: &State, cx: &Cx<State>, layout_viewport_height: Option<f32>) -> E
                     ("reject", "rune.reject", "reject"),
                 ] {
                     let id = p.id.clone();
-                    let disabled = a.permissions_locked() || (!p.supported && decision != "reject");
+                    let disabled = !a.can_reply_permission(p, decision);
                     actions = actions.child(button(
                         key,
                         t(label),
                         disabled,
                         crate::screen::action(&scope, move |s: &mut State| {
                             if let Some(a) = s.agent.as_mut() {
-                                a.reply_permission(id.clone(), decision)
+                                a.reply_permission(id.clone(), decision);
                             }
                         }),
                     ));

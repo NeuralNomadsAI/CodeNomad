@@ -61,6 +61,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
         ui.selected = "perm-1".into();
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: "perm-1".into(),
             action: "edit".into(),
             resources: vec![
@@ -113,6 +114,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
     ui.selected = "perm-unsupported".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-unsupported".into(),
         action: String::new(),
         resources: vec![],
@@ -149,6 +151,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
     ui.selected = "perm-pre".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-pre".into(),
         action: "read".into(),
         resources: vec![],
@@ -165,6 +168,7 @@ fn permission_dock_renders_structured_header_inset_resources_alert_and_offline_n
     ui.selected = "perm-offline".into();
     ui.permissions.push(Permission {
         tool: None,
+        diff: None,
         id: "perm-offline".into(),
         action: "read".into(),
         resources: vec!["README.md".into()],
@@ -191,6 +195,7 @@ fn multi_request_navigation_uses_compact_icon_buttons_and_updates_polite_positio
     for (id, action) in [("perm-a", "read"), ("perm-b", "edit")] {
         ui.permissions.push(Permission {
             tool: None,
+            diff: None,
             id: id.into(),
             action: action.into(),
             resources: vec![format!("/repo/{id}.rs")],

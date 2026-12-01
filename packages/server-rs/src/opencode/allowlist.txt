@@ -28,6 +28,7 @@ POST ^/api/experimental/session/import$
 GET ^/api/session/[^/]+(?:/message(?:/[^/]+)?)?$
 GET ^/api/session/[^/]+/inbox$
 GET ^/api/session/[^/]+/(?:permission|form)$
+GET ^/api/session/[^/]+/permission/[A-Za-z0-9._-]{1,256}$
 DELETE ^/api/session/[^/]+$
 DELETE ^/api/session/[^/]+/inbox/[^/]+$
 PATCH ^/api/session/[^/]+$
