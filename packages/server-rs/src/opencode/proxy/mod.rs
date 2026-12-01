@@ -402,10 +402,16 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                     .is_some_and(|(sid, item)| !sid.is_empty() && !item.is_empty() && !item.contains('/')))
             || (head.method == Method::POST && route.ends_with("/background")));
     let allow_subfolder = send_input || message_list || inbox_or_background;
+    let input_proof_error =
+        |err: Error| if send_input && err.0.is_server_error() { super::pre_dispatch_unavailable() } else { err };
     // TS checks every client-supplied directory and ambient context before session lookup or relay
     // (`http-server.ts:1248-1269`).
     let mut requested_checkout = None;
-    let mut verified_media_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let mut verified_media_dirs: Vec<(
+        String,
+        std::path::PathBuf,
+        Option<crate::worktrees::ownership::DirectoryAuthority>,
+    )> = Vec::new();
     let mut extra_mutation_dirs: Vec<(
         String,
         std::path::PathBuf,
@@ -445,7 +451,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 else {
                     return Err(foreign());
                 };
-                let _proof = crate::worktrees::ownership::media_directory_with_slot(
+                let proof = crate::worktrees::ownership::media_directory_with_slot(
                     &app,
                     &workspace,
                     &endpoint,
@@ -454,11 +460,9 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                     false,
                     list_admission_slot.clone(),
                 )
-                .await
-                .ok()
-                .flatten()
+                .await?
                 .ok_or_else(foreign)?;
-                verified_media_dirs.push((req.clone(), resolved));
+                verified_media_dirs.push((req.clone(), resolved, proof.authority));
             } else if send_input || inbox_or_background {
                 let Some((resolved, physical, dir_id)) = guards::directory_identity(&app.scope, Some(req), false)
                 else {
@@ -470,6 +474,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 let proof =
                     crate::worktrees::ownership::capture_directory_with_refresh(&app, &workspace, &physical, true)
                         .await
+                        .map_err(input_proof_error)?
                         .ok_or_else(foreign)?;
                 if inbox_or_background {
                     extra_mutation_dirs.push((req.clone(), physical, dir_id, proof));
@@ -481,7 +486,9 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
             }
         }
         if message_list && let Some(ctx_dir) = parsed_location_context.as_ref().and_then(|v| v["directory"].as_str()) {
-            let ctx_resolved = if let Some((_, resolved)) = verified_media_dirs.iter().find(|(raw, _)| raw == ctx_dir) {
+            let ctx_resolved = if let Some((_, resolved, _)) =
+                verified_media_dirs.iter().find(|(raw, _, _)| raw == ctx_dir)
+            {
                 resolved.clone()
             } else {
                 let Some((resolved, anchor)) =
@@ -489,7 +496,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 else {
                     return Err(foreign());
                 };
-                let _proof = crate::worktrees::ownership::media_directory_with_slot(
+                let proof = crate::worktrees::ownership::media_directory_with_slot(
                     &app,
                     &workspace,
                     &endpoint,
@@ -498,18 +505,16 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                     false,
                     list_admission_slot.clone(),
                 )
-                .await
-                .ok()
-                .flatten()
+                .await?
                 .ok_or_else(foreign)?;
-                verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone()));
+                verified_media_dirs.push((ctx_dir.to_owned(), resolved.clone(), proof.authority));
                 resolved
             };
             if requested_dirs.iter().any(|req| {
                 verified_media_dirs
                     .iter()
-                    .find(|(raw, _)| raw == req)
-                    .is_none_or(|(_, resolved)| *resolved != ctx_resolved)
+                    .find(|(raw, _, _)| raw == req)
+                    .is_none_or(|(_, resolved, _)| *resolved != ctx_resolved)
             }) {
                 return Err(error(Status::BAD_REQUEST, "Conflicting location context"));
             }
@@ -654,7 +659,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                         false,
                         list_admission_slot.clone(),
                     ),
-                ) => proof.map_err(|_| upstream_error())?.ok().flatten(),
+                ) => proof.map_err(|_| upstream_error())??,
             }
         } else {
             None
@@ -668,7 +673,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
             _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
             _ = workspace_closed() => return Err(not_found()),
             proof = crate::worktrees::ownership::capture_directory_with_refresh(&app, &workspace, physical, true) => {
-                proof
+                proof.map_err(input_proof_error)?
             }
         }
     } else {
@@ -676,10 +681,12 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     };
     // TS checks the session's own location first and names a proven
     // departure, so the UI can drop a conversation moved out of the project.
-    // For `message_list`, reuse the already-verified `input_checkout` instead of
-    // running a second worktree inventory (`list_slug` is only used on session GET).
+    // A verified directory-only subfolder location already proves ownership.
+    // Exact placement is still required for session GET and for a possible departure.
     let verified_placement = match &actual {
-        Some(record) if message_list && input_checkout.is_some() && record["location"].get("workspaceID").is_none() => {
+        Some(record)
+            if allow_subfolder && input_checkout.is_some() && record["location"].get("workspaceID").is_none() =>
+        {
             None
         }
         Some(record) => {
@@ -749,8 +756,8 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 let translated = if matches!(k.as_ref(), "directory" | "location[directory]") {
                     verified_media_dirs
                         .iter()
-                        .find(|(raw, _)| raw == v.as_ref())
-                        .map(|(_, resolved)| {
+                        .find(|(raw, _, _)| raw == v.as_ref())
+                        .map(|(_, resolved, _)| {
                             if *resolved == workspace.path {
                                 opened.to_owned()
                             } else {
@@ -800,7 +807,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
                 _ = app.native.wait_retired(&endpoint) => return Err(upstream_error()),
                 _ = workspace_closed() => return Err(not_found()),
                 proof = crate::worktrees::ownership::capture_directory_with_refresh(&app, &workspace, &physical, true) => {
-                    proof.ok_or_else(foreign)?
+                    proof.map_err(input_proof_error)?.ok_or_else(foreign)?
                 }
             };
             if extra_mutation_dirs.iter().any(|(_, req_phys, _, _)| *req_phys != physical) {
@@ -987,6 +994,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         fork,
         root_permissions,
         input,
+        mut input_authority,
         rules_lock,
         mutation,
         account_manual,
@@ -1073,7 +1081,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     }
     if send_input {
         if command && let Some(Value::Object(input)) = &input {
-            Box::pin(super::prompt::validate(&app, &workspace, input)).await?;
+            input_authority.extend(Box::pin(super::prompt::validate(&app, &workspace, input)).await?);
         }
         match Box::pin(recheck.verify()).await {
             Ok(_) => {}
@@ -1085,6 +1093,15 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
     }
     if !app.native.current(&endpoint) || !crate::sessions::permission_mode::workspace_current(&app, &workspace) {
         return Err(if send_input { super::pre_dispatch_unavailable() } else { upstream_error() });
+    }
+    let mut media_authority = None;
+    for (_, _, authority) in verified_media_dirs {
+        if let Some(authority) = authority {
+            if !authority.current(&app) {
+                return Err(upstream_error());
+            }
+            media_authority = Some(authority);
+        }
     }
     if let Some(session) = defer_media {
         return Box::pin(defer_media::stream_deferred_message_list(defer_media::DeferContext {
@@ -1098,6 +1115,7 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
             native_directory,
             initial_identity: &initial_identity,
             input_checkout: &input_checkout,
+            media_authority,
             upstream,
         }))
         .await
@@ -1124,6 +1142,8 @@ async fn prepare_relay(app: Shared, request: Request, send_input_hint: bool) -> 
         bound_directory,
         initial_identity,
         input_checkout,
+        input_authority,
+        media_authority,
         message_list,
         account_route,
         fork,

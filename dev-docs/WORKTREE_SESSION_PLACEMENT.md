@@ -43,6 +43,10 @@ Implementation:
 - Prompt location selectors are resolved again before admission, including
   paths whose subfolders have yet to be created. Worktree creation holds a
   shared deletion permit while session moves in the same repository can proceed.
+- Rust prompt admission and transcript lists try a scoped, registered-only
+  snapshot before requesting discovery. This read shares invalidation with
+  discovery and uses a separate flight from native `worktree.refresh`.
+  A changed registration or layout revokes the captured inventory proof before forwarding.
 - Rust root-session mutations verify the opened folder's native project, physical
   checkout, common Git directory and current filesystem identity through a bounded
   point read. Sibling checkout enumeration belongs to the worktree inventory and
@@ -276,5 +280,5 @@ authorized workspace spelling before changing UI state.
 - Worktree inventory snapshots live in `workspaces/worktree-inventory.ts`: display reads serve cached data and lazily revalidate, directory authorization uses validated reads, and family transactions force fresh reads. Invalidation retains display data and fences pending scans; `workspace.worktreesChanged` refreshes UI consumers after a changed snapshot is published. Keep selector opening independent of refresh completion and suppress duplicate selection events during inventory reconciliation.
   Strict directory-cache and native-inventory reads permit two automatic restarts, then one fresh read; another invalidation rejects that demand and permits a later retry. Ordinary readers keep trailing reloads until a current scan settles. Pending strict demands have their own retry budget while sharing native single-scan work and validated snapshots with ordinary readers.
 - Worktree branch/HEAD annotations use one NUL-delimited Git worktree snapshot, intersected with native inventory and verified Git identities; effective checkout roots must respect Git configuration as well as administrative backlinks. Pending move targets belong to the store's instance/family request identity and survive selector navigation/remounts until native reconciliation settles.
-  Root verification snapshots shared config before Git reads it and checks both shared and enabled per-worktree config files again before publishing. A changed file rejects the scan. Existing per-worktree config, shared root overrides and conditional includes use Git to resolve the effective root. Ordinary includes use one final expanded-config read for the whole scan. Queued per-checkout probes yield to authority commands with bounded overtaking.
+  Rust validates ordinary linked checkouts with bounded filesystem reads. Shared root overrides and conditional includes use Git for each candidate; the worktree-config extension requires Git in checkouts with a `config.worktree`. Layout and config fingerprints, including absent files and expanded shared configuration, are checked again before publication. A changed configuration rejects the scan. Queued per-checkout probes yield to authority commands with bounded overtaking.
   After successful creation and branch attachment, a config change permits one retry of the result inventory only.

@@ -1350,8 +1350,13 @@ mod tests {
             None,
         ));
         let target = Tree::test_stub(target_dir.clone(), main_dir.join(".git"), "worktree-feature", Some("feature"));
-        let cat =
-            Catalogue { project: "prj_00".into(), trees: vec![target.clone()], parent: dir.clone(), main: main_dir };
+        let cat = Catalogue {
+            project: "prj_00".into(),
+            trees: vec![target.clone()],
+            parent: dir.clone(),
+            main: main_dir,
+            observation: 0,
+        };
 
         // 1. 110 locations, 40 projects, 560 sessions with no blockers -> Ok(())
         no_blockers(&app, &target, &cat, false).await.unwrap();

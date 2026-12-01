@@ -24,6 +24,7 @@ pub(super) struct DeferContext<'a> {
     pub native_directory: Option<&'a str>,
     pub initial_identity: &'a Option<(PathBuf, PathBuf, String)>,
     pub input_checkout: &'a Option<crate::worktrees::ownership::DirectoryProof>,
+    pub media_authority: Option<crate::worktrees::ownership::DirectoryAuthority>,
     pub upstream: reqwest::RequestBuilder,
 }
 
@@ -39,6 +40,7 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
         native_directory,
         initial_identity,
         input_checkout,
+        media_authority,
         upstream,
     } = ctx;
     let workspace_closed = || async {
@@ -121,6 +123,11 @@ pub(super) async fn stream_deferred_message_list(ctx: DeferContext<'_>) -> Resul
     } else {
         slot
     };
+    if !input_checkout.as_ref().is_some_and(|proof| proof.current(app))
+        || media_authority.is_some_and(|authority| !authority.current(app))
+    {
+        return Err(upstream_error());
+    }
     // Once dispatched, TS (`proxy.ts:37-115`, `http-server.ts:261-273`) binds `message.list`
     // only to client disconnect (principal revocation) and OpenCode connection retirement.
     let mut response = tokio::select! {

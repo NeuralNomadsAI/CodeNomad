@@ -167,58 +167,58 @@ fn physical(scope: &Path, candidate: &str) -> Option<PathBuf> {
     dunce::canonicalize(candidate).ok().filter(|target| target.starts_with(scope))
 }
 
-async fn owns_physical(app: &App, workspace: &Workspace, target: &Path) -> bool {
+async fn owns_physical(app: &App, workspace: &Workspace, target: &Path) -> Result<bool, Error> {
     Box::pin(owns_physical_inner(app, workspace, target)).await
 }
 
-async fn owns_physical_inner(app: &App, workspace: &Workspace, target: &Path) -> bool {
+async fn owns_physical_inner(app: &App, workspace: &Workspace, target: &Path) -> Result<bool, Error> {
+    use crate::worktrees::linked::{ReadMode, http_read};
     if target.starts_with(&workspace.path) {
-        return dunce::canonicalize(&workspace.path).ok().as_ref() == Some(&workspace.path);
+        return Ok(dunce::canonicalize(&workspace.path).ok().as_ref() == Some(&workspace.path));
     }
-    let Ok(hit) =
-        crate::worktrees::linked::http_read(app, workspace, crate::worktrees::linked::ReadMode::Validated).await
-    else {
-        return false;
-    };
-    let Some(catalogue) = hit.snapshot.catalogue() else {
-        return false;
-    };
-    let (owned, root_live) = {
-        let cat = std::sync::Arc::clone(&catalogue);
+    let read =
+        |mode| async move { http_read(app, workspace, mode).await.map_err(|_| super::pre_dispatch_unavailable()) };
+    let prove = |catalogue: std::sync::Arc<crate::worktrees::linked::Catalogue>| {
         let opened = workspace.path.clone();
-        let target_owned = target.to_path_buf();
-        let check_root = hit.from_cache;
+        let target = target.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            let root_live = !check_root || cat.root_live_for(&opened);
-            let owned = root_live && cat.trees.iter().any(|tree| tree.contains_live(&target_owned));
-            (owned, root_live)
+            let root_live = catalogue.root_live_for(&opened);
+            (root_live && catalogue.trees.iter().any(|tree| tree.contains_live(&target)), root_live)
         })
-        .await
-        .unwrap_or((false, false))
     };
-    if owned {
-        return true;
+    for mode in [ReadMode::Registered, ReadMode::Validated] {
+        let hit = read(mode).await?;
+        let Some(catalogue) = hit.snapshot.catalogue() else { return Ok(false) };
+        let (owned, root_live) = prove(catalogue).await.map_err(|_| super::pre_dispatch_unavailable())?;
+        if owned {
+            return Ok(true);
+        }
+        if !hit.registered_only {
+            if !hit.from_cache || (root_live && hit.refreshed_on_miss) {
+                return Ok(false);
+            }
+            let retry = if root_live { ReadMode::RefreshOnMiss(hit.generation) } else { ReadMode::Fresh };
+            if let Some(catalogue) = read(retry).await?.snapshot.catalogue() {
+                return prove(catalogue).await.map(|(owned, _)| owned).map_err(|_| super::pre_dispatch_unavailable());
+            }
+        }
     }
-    if hit.from_cache && (!root_live || !hit.refreshed_on_miss) {
-        let retry_mode = if root_live {
-            crate::worktrees::linked::ReadMode::RefreshOnMiss(hit.generation)
-        } else {
-            crate::worktrees::linked::ReadMode::Fresh
-        };
-        return crate::worktrees::linked::http_read(app, workspace, retry_mode)
-            .await
-            .ok()
-            .and_then(|fresh| fresh.snapshot.catalogue())
-            .is_some_and(|catalogue| catalogue.trees.iter().any(|tree| tree.contains_live(target)));
-    }
-    false
+    Ok(false)
 }
 
-#[derive(PartialEq, Eq)]
 pub(super) struct Location {
     pub directory: String,
     pub checkout: PathBuf,
+    pub authority: Option<crate::worktrees::ownership::DirectoryAuthority>,
 }
+
+impl PartialEq for Location {
+    fn eq(&self, other: &Self) -> bool {
+        self.directory == other.directory && self.checkout == other.checkout
+    }
+}
+
+impl Eq for Location {}
 
 impl Location {
     /// TS's non-strict request inventory keeps a resolved prospective path
@@ -259,15 +259,16 @@ pub(super) async fn observe_directory(
         .ok_or_else(foreign)?;
     let live = crate::worktrees::fence::capture_display(&crate::worktrees::fence::identity(&target));
     let directory = target.to_str().ok_or_else(foreign)?.to_owned();
-    let checkout = crate::worktrees::ownership::resolve(app, workspace, &directory)
+    let (owner, authority) = crate::worktrees::ownership::resolve_prompt(app, workspace, &directory)
         .await
-        .filter(|owned| owned.directory == directory)
-        .ok_or_else(foreign)?
-        .checkout;
+        .map_err(|_| super::pre_dispatch_unavailable())?
+        .filter(|(owned, _)| owned.directory == directory)
+        .ok_or_else(foreign)?;
     let observed = tokio::time::Instant::now();
     #[cfg(test)]
     crate::worktrees::fence_test_trace::after_prompt_resolve().await;
-    Ok((Location { directory, checkout }, live, observed))
+    let authority = (target != workspace.path).then_some(authority);
+    Ok((Location { directory, checkout: owner.checkout, authority }, live, observed))
 }
 
 pub(super) fn translate(body: &mut Value, directories: &BTreeMap<String, String>) {
@@ -286,8 +287,12 @@ pub(super) fn translate(body: &mut Value, directories: &BTreeMap<String, String>
     }
 }
 
-pub async fn validate(app: &App, workspace: &Workspace, body: &serde_json::Map<String, Value>) -> Result<(), Error> {
-    let Some(files) = body.get("files") else { return Ok(()) };
+pub async fn validate(
+    app: &App,
+    workspace: &Workspace,
+    body: &serde_json::Map<String, Value>,
+) -> Result<Option<crate::worktrees::ownership::DirectoryAuthority>, Error> {
+    let Some(files) = body.get("files") else { return Ok(None) };
     let files = files.as_array().ok_or_else(invalid_file)?;
     let paths = files
         .iter()
@@ -301,13 +306,24 @@ pub async fn validate(app: &App, workspace: &Workspace, body: &serde_json::Map<S
             file_path(uri)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    for path in paths.iter().flatten() {
-        let target = physical(&app.scope, path);
-        if target.is_none() || !owns_physical(app, workspace, target.as_deref().ok_or_else(invalid_file)?).await {
-            return Err(error(Status::FORBIDDEN, "Prompt file does not belong to workspace"));
+    let foreign = || error(Status::FORBIDDEN, "Prompt file does not belong to workspace");
+    for _ in 0..4 {
+        let authority = crate::worktrees::ownership::DirectoryAuthority::capture(app, workspace);
+        let mut used_inventory = false;
+        let mut owned = true;
+        for path in paths.iter().flatten() {
+            let target = physical(&app.scope, path).ok_or_else(foreign)?;
+            used_inventory |= !target.starts_with(&workspace.path);
+            if !owns_physical(app, workspace, &target).await? {
+                owned = false;
+                break;
+            }
+        }
+        if !used_inventory || authority.current(app) {
+            return if owned { Ok(used_inventory.then_some(authority)) } else { Err(foreign()) };
         }
     }
-    Ok(())
+    Err(super::pre_dispatch_unavailable())
 }
 
 #[cfg(test)]

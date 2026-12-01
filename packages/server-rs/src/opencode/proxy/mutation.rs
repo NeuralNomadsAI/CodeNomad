@@ -14,12 +14,14 @@ use super::guards::{
 };
 use crate::missions::human_answer;
 use crate::opencode::{Endpoint, controls, upstream_error};
+use crate::worktrees::ownership::DirectoryAuthority;
 use crate::{Error, Shared, Workspace, error, not_found, unavailable};
 
 pub(super) struct PreparedMutation {
     pub fork: bool,
     pub root_permissions: Option<Value>,
     pub input: Option<Value>,
+    pub input_authority: Vec<DirectoryAuthority>,
     pub rules_lock: Option<tokio::sync::OwnedMutexGuard<()>>,
     pub mutation: Option<crate::worktrees::fence::Entered>,
     pub account_manual: Option<crate::provider_usage::selection::ManualGuard>,
@@ -59,15 +61,15 @@ impl InputRecheck<'_> {
             && crate::sessions::permission_mode::workspace_current(self.app, self.workspace)
     }
 
-    pub(super) async fn verify(&self) -> Result<Value, Error> {
+    pub(super) async fn verify(&self) -> Result<(Value, crate::worktrees::ownership::DirectoryProof), Error> {
         let (_, physical, _) = self.initial_identity.as_ref().ok_or_else(foreign)?;
         let admitted = self.input_checkout.as_ref().ok_or_else(foreign)?;
-        if !crate::worktrees::ownership::capture_directory(self.app, self.workspace, physical)
-            .await
-            .is_some_and(|current| admitted.same_checkout(&current))
-        {
-            return Err(foreign());
-        }
+        let current =
+            crate::worktrees::ownership::capture_directory_with_refresh(self.app, self.workspace, physical, false)
+                .await
+                .map_err(|err| if err.0.is_server_error() { crate::opencode::pre_dispatch_unavailable() } else { err })?
+                .filter(|current| admitted.same_checkout(current))
+                .ok_or_else(foreign)?;
         let fresh = crate::opencode::session_record_at(
             self.app,
             self.endpoint,
@@ -95,10 +97,10 @@ impl InputRecheck<'_> {
             return Err(carrier_denied());
         }
         self.principal.live()?;
-        if !self.app.native.current(self.endpoint) {
+        if !self.app.native.current(self.endpoint) || !current.current(self.app) {
             return Err(crate::opencode::pre_dispatch_unavailable());
         }
-        Ok(fresh)
+        Ok((fresh, current))
     }
 }
 
@@ -176,6 +178,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         && route.strip_prefix("/api/session/").is_some_and(|r| !r.contains('/'));
     let mut root_permissions = None;
     let mut input = None;
+    let mut input_authority = Vec::new();
     let mut account_verified_locs: Vec<VerifiedAccountLocation> = Vec::new();
     let mut account_query_resolved: Option<String> = None;
     let mut account_body_resolved: Option<String> = None;
@@ -331,7 +334,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(error(Status::BAD_REQUEST, "Invalid inbox delivery"));
             }
             if send_input && !shell {
-                crate::opencode::prompt::validate(app, workspace, &data).await?;
+                input_authority.extend(crate::opencode::prompt::validate(app, workspace, &data).await?);
             }
             if create {
                 if !crate::worktrees::exact_root_supported(app, workspace).await? {
@@ -414,7 +417,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             let recheck_live = fence::capture_display(&key);
             match crate::opencode::prompt::directory(app, workspace, raw).await {
                 Ok(current) if &current == initial => {
-                    live_rechecks.push((raw.as_str(), initial, recheck_live));
+                    live_rechecks.push((raw.as_str(), initial, recheck_live, current.authority));
                 }
                 _ if fence::is_blocked(&key) => {
                     return Err(error(Status::CONFLICT, "Worktree deletion is in progress"));
@@ -424,6 +427,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 {
                     prospective_fallback.push((raw.as_str(), initial, initial_live, *observed));
                 }
+                Err(error) if error.0.is_server_error() => return Err(error),
                 _ => return Err(foreign()),
             }
             checkouts.push(key);
@@ -449,13 +453,17 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(foreign());
             }
         }
-        for (raw, initial, recheck_live) in live_rechecks {
-            if !recheck_live.load(std::sync::atomic::Ordering::Relaxed) {
+        for (raw, initial, recheck_live, mut authority) in live_rechecks {
+            if !recheck_live.load(std::sync::atomic::Ordering::Relaxed)
+                || authority.is_some_and(|authority| !authority.current(app))
+            {
                 match crate::opencode::prompt::directory(app, workspace, raw).await {
-                    Ok(current) if &current == initial => {}
+                    Ok(current) if &current == initial => authority = current.authority,
+                    Err(error) if error.0.is_server_error() => return Err(error),
                     _ => return Err(foreign()),
                 }
             }
+            input_authority.extend(authority);
         }
         if create && !crate::worktrees::owns(app, workspace, directory).await {
             return Err(foreign());
@@ -483,7 +491,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         let unavailable = crate::opencode::session_environment::unavailable;
         let variables = crate::opencode::session_environment::snapshot(app.settings.location.config.clone()).await?;
         if command && let Some(Value::Object(input)) = &input {
-            crate::opencode::prompt::validate(app, workspace, input).await?;
+            input_authority.extend(crate::opencode::prompt::validate(app, workspace, input).await?);
         }
         match recheck.verify().await {
             Ok(_) => {}
@@ -496,6 +504,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             crate::worktrees::ownership::resolve_directory(raw).as_deref() != Some(std::path::Path::new(&p.directory))
         }) {
             return Err(foreign());
+        }
+        if input_authority.iter().any(|authority| !authority.current(app)) {
+            return Err(crate::opencode::pre_dispatch_unavailable());
         }
         let response = app
             .native
@@ -525,8 +536,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 Err(e) => return Err(e),
             }
         }
-        let fresh = match recheck.verify().await {
-            Ok(fresh) => fresh,
+        let (fresh, permission_proof) = match recheck.verify().await {
+            Ok(proof) => proof,
             Err(e) if e.0 == Status::UNAUTHORIZED => {
                 return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
             }
@@ -535,7 +546,10 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "waiting for send refresh");
         match crate::sessions::permission_mode::refresh_before_send(app, endpoint, &fresh, || {
-            principal.live().is_ok() && app.native.current(endpoint) && recheck.location_live()
+            principal.live().is_ok()
+                && app.native.current(endpoint)
+                && recheck.location_live()
+                && permission_proof.current(app)
         })
         .await
         {
@@ -652,8 +666,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             }
             let fresh_dir = fresh["location"]["directory"].as_str().ok_or_else(foreign)?;
             if let (Some((_, physical, _)), Some(admitted)) = (recheck.initial_identity, recheck.input_checkout) {
-                if !crate::worktrees::ownership::capture_directory(app, workspace, physical)
-                    .await
+                if !crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, physical, false)
+                    .await?
                     .is_some_and(|current| admitted.same_checkout(&current))
                 {
                     return Err(foreign());
@@ -662,8 +676,8 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(foreign());
             }
             for (_raw, physical, _initial_id, proof) in extra_mutation_dirs {
-                if !crate::worktrees::ownership::capture_directory(app, workspace, physical)
-                    .await
+                if !crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, physical, false)
+                    .await?
                     .is_some_and(|current| proof.same_checkout(&current))
                 {
                     return Err(foreign());
@@ -703,6 +717,7 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
         fork,
         root_permissions,
         input,
+        input_authority,
         rules_lock,
         mutation,
         account_manual,
