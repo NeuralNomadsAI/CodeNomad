@@ -483,6 +483,7 @@ function runPrimary(firstIntent: LaunchIntent, nativeIdentity: string, artifact:
   })
   setupCliIPC(cli, {
     resolveLocal: (sender) => registry.resolve(sender), resolvePreferences: (sender) => preferencesWindows.resolve(sender), getAllowedOrigins,
+    getLoadingUrl,
     resolveRemote: (sender) => remoteWindows.resolve(sender), resolveDictation: remoteDictation.requireDialog,
     openRemoteWindow, newWindow: () => intentQueue.enqueue({ newWindow: true, folders: [] }),
     // Only the unavailable-server document the host loaded may ask for these: the server's own pages never can.
