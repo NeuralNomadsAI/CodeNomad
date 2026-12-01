@@ -82,6 +82,7 @@ impl Policy {
                 "Waker",
                 "WindowHandle",
                 "WindowSpec",
+                "Taskbar",
                 "open_window",
                 "Env",
                 "Runtime",
@@ -351,7 +352,11 @@ impl<'ast> Visit<'ast> for Policy {
         let pin = path == ["std", "pin", "pin"] || path == ["core", "pin", "pin"];
         // The Android entry point: it exports a function that calls the named one.
         let entry = path == ["rune", "android_main"];
-        if !allowed.contains(&name.as_str()) && !pin && !entry {
+        // Native notification delegates use Objective-C registration and a retained thread-local.
+        let native = path == ["objc2", "declare_class"]
+            || path == ["objc2", "msg_send_id"]
+            || path == ["std", "thread_local"];
+        if !allowed.contains(&name.as_str()) && !pin && !entry && !native {
             self.reject(
                 node.path.segments[0].ident.span(),
                 &format!("unreviewed macro {name}"),
@@ -520,6 +525,24 @@ mod tests {
             "android_main!(main); fn main() {}",
             "other::android_main!(main); fn main() {}",
             "rune::android_main!(element.padding(8.)); fn main() {}",
+        ] {
+            assert!(!check(source).unwrap().is_empty(), "accepted {source}");
+        }
+    }
+    #[test]
+    fn native_notification_apis_keep_the_style_boundary() {
+        for source in [
+            "fn f() { rune::Taskbar::new().badge(2, description); }",
+            "objc2::declare_class!(struct Delegate;);",
+            "fn f() { objc2::msg_send_id![super(delegate), init]; }",
+            "std::thread_local!(static DELEGATE: OnceCell<Delegate> = OnceCell::new(););",
+        ] {
+            assert!(check(source).unwrap().is_empty(), "{source}");
+        }
+        for source in [
+            "other::declare_class!(struct Delegate;);",
+            "fn f() { objc2::msg_send_id![element.padding(8.), init]; }",
+            "std::thread_local!(static DELEGATE: _ = element.fill(colour););",
         ] {
             assert!(!check(source).unwrap().is_empty(), "accepted {source}");
         }

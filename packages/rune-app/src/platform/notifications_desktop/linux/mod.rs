@@ -1,0 +1,408 @@
+use super::{Presented, RETAINED, WeakAction, activate};
+use crate::platform::notification_permission::Permission;
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, watch};
+use zbus::zvariant::Value;
+use zbus::{Connection, MatchRule, Message, MessageStream, connection::Builder, message::Type};
+
+mod badge;
+
+const DESKTOP_ID: &str = "codenomad-rune";
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+const TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(crate) fn desktop_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        std::env::var_os("GIO_LAUNCHED_DESKTOP_FILE")
+            .as_deref()
+            .and_then(launcher_desktop_id)
+            .unwrap_or(DESKTOP_ID)
+            .to_owned()
+    })
+}
+
+fn launcher_desktop_id(path: &std::ffi::OsStr) -> Option<&str> {
+    // AppImage integration may prefix the desktop filename. Ignore unrelated inherited entries.
+    let name = Path::new(path)
+        .file_name()?
+        .to_str()?
+        .strip_suffix(".desktop")?;
+    (name.len() <= 180
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && (name == DESKTOP_ID
+            || name.ends_with("-codenomad-rune")
+            || name == "codenomad_rune"
+            || name.ends_with("_codenomad_rune")))
+    .then_some(name)
+}
+
+struct Notice {
+    app_name: &'static str,
+    title: String,
+    body: String,
+    route: WeakAction,
+}
+
+pub(crate) struct Delivery {
+    notices: mpsc::Sender<Notice>,
+    badge: watch::Sender<u32>,
+}
+
+impl Delivery {
+    pub(crate) fn new() -> Option<Self> {
+        let (notices, receive) = mpsc::channel(RETAINED);
+        let (badge, counts) = watch::channel(0);
+        crate::platform::spawn(run(receive));
+        crate::platform::spawn(badge::run(counts));
+        Some(Self { notices, badge })
+    }
+
+    pub(crate) fn observe_permission(wake: rune::Waker) -> watch::Receiver<Permission> {
+        let (send, receive) = watch::channel(Permission::Checking);
+        crate::platform::spawn(async move {
+            let observation = std::pin::pin!(observe_permission(&send, &wake));
+            let closed = std::pin::pin!(send.closed());
+            if matches!(select(observation, closed).await, Either::Left(_)) {
+                let _ = send.send(Permission::Unsupported);
+                wake();
+            }
+        });
+        receive
+    }
+
+    pub(crate) fn show(
+        &self,
+        title: &str,
+        body: &str,
+        action: impl FnOnce(Option<String>) + Send + 'static,
+    ) -> Option<Presented> {
+        let presented = Presented::new(action);
+        self.notices
+            .try_send(Notice {
+                app_name: crate::strings::t("window.title.main"),
+                title: title.into(),
+                body: body.into(),
+                route: presented.route(),
+            })
+            .ok()?;
+        Some(presented)
+    }
+
+    pub(crate) fn set_badge(&self, count: u32) {
+        self.badge.send_replace(count);
+    }
+}
+
+fn bus_permission(result: zbus::Result<Vec<String>>) -> Permission {
+    match result {
+        Ok(_) => Permission::Granted,
+        Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.freedesktop.DBus.Error.AccessDenied" =>
+        {
+            Permission::Denied
+        }
+        Err(_) => Permission::Unsupported,
+    }
+}
+
+async fn connect() -> zbus::Result<Connection> {
+    tokio::time::timeout(TIMEOUT, Builder::session()?.method_timeout(TIMEOUT).build())
+        .await
+        .unwrap_or_else(|_| Err(zbus::Error::Failure("D-Bus connection timed out".into())))
+}
+
+async fn capabilities(connection: &Connection) -> zbus::Result<Vec<String>> {
+    connection
+        .call_method(
+            Some(NOTIFICATIONS),
+            PATH,
+            Some(NOTIFICATIONS),
+            "GetCapabilities",
+            &(),
+        )
+        .await?
+        .body()
+        .deserialize()
+}
+
+async fn observe_permission(
+    send: &watch::Sender<Permission>,
+    wake: &rune::Waker,
+) -> zbus::Result<()> {
+    let connection = connect().await?;
+    let daemon = zbus::fdo::DBusProxy::new(&connection).await?;
+    let mut changes = daemon
+        .receive_name_owner_changed_with_args(&[(0, NOTIFICATIONS)])
+        .await?;
+    let mut permission = bus_permission(capabilities(&connection).await);
+    while send.send(permission).is_ok() {
+        wake();
+        let Some(change) = changes.next().await else {
+            break;
+        };
+        // The initial capability query can itself activate the service. Only a new
+        // owner requires re-reading capabilities; disappearance clears the state.
+        permission = if change.args()?.new_owner().is_some() {
+            bus_permission(capabilities(&connection).await)
+        } else {
+            Permission::Unsupported
+        };
+    }
+    Ok(())
+}
+
+struct Route {
+    owner: String,
+    id: u32,
+    action: WeakAction,
+    token: Option<String>,
+}
+
+struct Bus {
+    connection: Connection,
+    signals: Option<MessageStream>,
+    routes: VecDeque<Route>,
+    capabilities: Option<(Instant, Vec<String>)>,
+}
+
+impl Bus {
+    async fn connect() -> zbus::Result<Self> {
+        let connection = connect().await?;
+        // The sender is verified against the Notify reply (which names the current daemon).
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .interface(NOTIFICATIONS)?
+            .path(PATH)?
+            .build();
+        let signals = MessageStream::for_match_rule(rule, &connection, Some(RETAINED))
+            .await
+            .ok();
+        Ok(Self {
+            connection,
+            signals,
+            routes: VecDeque::new(),
+            capabilities: None,
+        })
+    }
+
+    async fn show(&mut self, notice: Notice) -> zbus::Result<()> {
+        if self
+            .capabilities
+            .as_ref()
+            .is_none_or(|(checked, _)| checked.elapsed() >= Duration::from_secs(30))
+        {
+            self.capabilities = Some((Instant::now(), capabilities(&self.connection).await?));
+        }
+        if notice.route.strong_count() == 0 {
+            return Ok(());
+        }
+        let (_, supported) = self.capabilities.as_ref().unwrap();
+        let clickable = self.signals.is_some() && supported.iter().any(|value| value == "actions");
+        let actions: &[&str] = if clickable { &["default", ""] } else { &[] };
+        let body = if supported.iter().any(|value| value == "body-markup") {
+            Cow::Owned(
+                notice
+                    .body
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;"),
+            )
+        } else {
+            Cow::Borrowed(notice.body.as_str())
+        };
+        let hints = HashMap::from([("desktop-entry", Value::from(desktop_id()))]);
+        let reply = self
+            .connection
+            .call_method(
+                Some(NOTIFICATIONS),
+                PATH,
+                Some(NOTIFICATIONS),
+                "Notify",
+                &(
+                    notice.app_name,
+                    0u32,
+                    DESKTOP_ID,
+                    &notice.title,
+                    body.as_ref(),
+                    actions,
+                    hints,
+                    -1i32,
+                ),
+            )
+            .await?;
+        let id = reply.body().deserialize::<u32>()?;
+        if let Some(owner) = reply.header().sender().filter(|_| clickable) {
+            self.routes.retain(|route| {
+                route.action.strong_count() > 0 && (route.owner != owner.as_str() || route.id != id)
+            });
+            if self.routes.len() == RETAINED {
+                self.routes.pop_front();
+            }
+            self.routes.push_back(Route {
+                owner: owner.to_string(),
+                id,
+                action: notice.route,
+                token: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn consume_signal(routes: &mut VecDeque<Route>, message: &Message) {
+    let header = message.header();
+    let (Some(owner), Some(member)) = (header.sender(), header.member()) else {
+        return;
+    };
+    let body = message.body();
+    let (id, token) = match member.as_str() {
+        "ActivationToken" => {
+            let Ok((id, token)) = body.deserialize::<(u32, String)>() else {
+                return;
+            };
+            if token.is_empty() || token.len() > 4096 {
+                return;
+            }
+            (id, Some(token))
+        }
+        "ActionInvoked" => {
+            let Ok((id, "default")) = body.deserialize::<(u32, &str)>() else {
+                return;
+            };
+            (id, None)
+        }
+        "NotificationClosed" => {
+            let Ok((id, _)) = body.deserialize::<(u32, u32)>() else {
+                return;
+            };
+            (id, None)
+        }
+        _ => return,
+    };
+    let Some(index) = routes
+        .iter()
+        .position(|route| route.id == id && route.owner == owner.as_str())
+    else {
+        return;
+    };
+    if let Some(token) = token {
+        routes[index].token = Some(token);
+    } else if let Some(route) = routes.remove(index)
+        && member.as_str() == "ActionInvoked"
+    {
+        activate(route.action, route.token);
+    }
+}
+
+async fn next_signal(bus: &mut Option<Bus>) -> Option<zbus::Result<Message>> {
+    match bus.as_mut().and_then(|bus| bus.signals.as_mut()) {
+        Some(stream) => stream.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn run(mut notices: mpsc::Receiver<Notice>) {
+    let mut bus = None;
+    // Keep signal handling on the same worker as Notify so a fast click is ordered after its ID.
+    loop {
+        let event = {
+            let signals = std::pin::pin!(next_signal(&mut bus));
+            let incoming = std::pin::pin!(notices.recv());
+            match select(signals, incoming).await {
+                Either::Left((signal, _)) => Either::Left(signal),
+                Either::Right((notice, _)) => Either::Right(notice),
+            }
+        };
+        match event {
+            Either::Right(notice) => {
+                let Some(notice) = notice else { break };
+                if bus.is_none() {
+                    bus = Bus::connect().await.ok();
+                }
+                if let Some(active) = &mut bus
+                    && active.show(notice).await.is_err()
+                {
+                    active.capabilities = None;
+                }
+            }
+            Either::Left(signal) => match signal {
+                Some(Ok(signal)) => {
+                    if let Some(active) = &mut bus {
+                        consume_signal(&mut active.routes, &signal);
+                    }
+                }
+                _ => bus = None,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn daemon_capabilities_enable_settings_even_without_optional_actions() {
+    assert_eq!(bus_permission(Ok(vec![])), Permission::Granted);
+    assert_eq!(
+        bus_permission(Err(zbus::Error::Failure("unavailable".into()))),
+        Permission::Unsupported
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_entries_follow_the_launchers_known_appimage_identity() {
+    use std::ffi::OsStr;
+    assert_eq!(
+        launcher_desktop_id(OsStr::new("appimagekit-hash-codenomad-rune.desktop")),
+        Some("appimagekit-hash-codenomad-rune")
+    );
+    assert_eq!(launcher_desktop_id(OsStr::new("other.desktop")), None);
+    assert_eq!(
+        launcher_desktop_id(OsStr::new("codenomad_rune.desktop")),
+        Some("codenomad_rune")
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn only_the_matching_daemons_default_action_can_activate_the_retained_notice() {
+    let (clicked, got) = std::sync::mpsc::channel();
+    let notice = Presented::new(move |token| clicked.send(token).unwrap());
+    let mut routes = VecDeque::from([Route {
+        owner: ":1.1".into(),
+        id: 7,
+        action: notice.route(),
+        token: None,
+    }]);
+    for (member, sender, id, action) in [
+        ("ActionInvoked", ":1.2", 7u32, "default"),
+        ("ActionInvoked", ":1.1", 6, "default"),
+        ("ActionInvoked", ":1.1", 7, "other"),
+        ("ActivationToken", ":1.1", 7, "token"),
+        ("ActionInvoked", ":1.1", 7, "default"),
+        ("ActionInvoked", ":1.1", 7, "default"),
+    ] {
+        let signal = Message::signal(PATH, NOTIFICATIONS, member)
+            .unwrap()
+            .sender(sender)
+            .unwrap()
+            .build(&(id, action))
+            .unwrap();
+        consume_signal(&mut routes, &signal);
+    }
+    assert_eq!(got.try_iter().collect::<Vec<_>>(), [Some("token".into())]);
+    assert!(routes.is_empty());
+}

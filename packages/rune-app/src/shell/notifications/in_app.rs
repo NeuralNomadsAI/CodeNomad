@@ -278,7 +278,7 @@ impl Inbox {
         self.bubbles.retain(|(record, _)| keep(record));
     }
 
-    fn unread(&self) -> usize {
+    pub(super) fn unread(&self) -> usize {
         self.history.iter().filter(|(_, read)| !read).count()
     }
 
@@ -403,6 +403,9 @@ pub(crate) fn tick(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let changed = seeded || prior != (inbox.history.len(), inbox.bubbles.len());
     s.notifications.in_app = inbox;
+    if seeded {
+        s.notifications.sync_badge();
+    }
     changed
 }
 
@@ -519,10 +522,12 @@ pub(crate) fn layers(s: &State, output: &mut Vec<El>) {
                     .history
                     .iter_mut()
                     .for_each(|(_, read)| *read = true);
+                s.notifications.sync_badge();
                 tx.instant();
             },
             |s: &mut State, tx| {
                 s.notifications.in_app.history.clear();
+                s.notifications.sync_badge();
                 s.notifications.in_app.filter = theme::Filter::All;
                 tx.instant();
             },
@@ -630,6 +635,7 @@ pub(super) fn invoke_update(s: &mut State, id: Option<u64>, action: &RecordActio
     }
     if let Some(id) = id {
         s.notifications.in_app.read(id);
+        s.notifications.sync_badge();
         s.notifications
             .in_app
             .bubbles
@@ -726,6 +732,7 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
                             close(s, tx);
                         }
                         s.notifications.in_app.read(id);
+                        s.notifications.sync_badge();
                         s.notifications
                             .in_app
                             .bubbles
@@ -750,6 +757,7 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
         action,
         move |s: &mut State, tx| {
             s.notifications.in_app.read(id);
+            s.notifications.sync_badge();
             tx.instant();
         },
         move |s: &mut State, tx| {
@@ -757,6 +765,7 @@ fn history_card(s: &State, record: &Record, read: bool, time: &str, reveal_delet
                 .in_app
                 .history
                 .retain(|(record, _)| record.id != id);
+            s.notifications.sync_badge();
             tx.instant();
         },
     )
@@ -789,6 +798,7 @@ fn bubble_card(s: &State, record: &Record, height: f32) -> El {
         toolbar = toolbar.child(
             layout::button_tx(t(label), false, move |s: &mut State, _| {
                 s.notifications.in_app.read(id);
+                s.notifications.sync_badge();
                 s.notifications
                     .in_app
                     .bubbles

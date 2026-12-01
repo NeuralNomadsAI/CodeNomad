@@ -1,4 +1,9 @@
-use crate::{State, settings::notification_routing};
+#[cfg(any(
+    target_os = "macos",
+    all(unix, not(target_os = "macos"), not(target_os = "android"))
+))]
+use crate::platform::notifications_desktop;
+use crate::{State, platform::notification_badge, settings::notification_routing};
 pub(crate) use notification_routing::Category;
 use rune::Tx;
 #[cfg(test)]
@@ -79,12 +84,20 @@ pub(crate) struct Host {
     click_wait: Option<Click>,
     navigation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     next_id: u64,
-    clicks: codenomad_client::Receiver<(u64, u64)>,
-    send_click: codenomad_client::Sender<(u64, u64)>,
-    #[cfg(target_os = "windows")]
-    pub(crate) window: Option<rune::WindowHandle>,
+    clicks: codenomad_client::Receiver<SystemClick>,
+    send_click: codenomad_client::Sender<SystemClick>,
+    badge: notification_badge::Count,
+    #[cfg(target_arch = "wasm32")]
+    favicon: notification_badge::Favicon,
+    #[cfg(not(target_arch = "wasm32"))]
+    window: Option<rune::WindowHandle>,
     #[cfg(target_os = "windows")]
     pub(crate) native: Option<crate::platform::notifications::Delivery>,
+    #[cfg(any(
+        target_os = "macos",
+        all(unix, not(target_os = "macos"), not(target_os = "android"))
+    ))]
+    pub(crate) native: Option<notifications_desktop::Delivery>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) background: Option<rune_theme_codenomad::shell::WindowFeed<State>>,
     #[cfg(test)]
@@ -104,7 +117,12 @@ impl Host {
 struct Click {
     target: Target,
     ticket: u64,
-    system: bool,
+}
+
+struct SystemClick {
+    id: u64,
+    ticket: u64,
+    token: Option<String>,
 }
 
 struct Notice {
@@ -120,8 +138,15 @@ enum Presented {
     Native {
         _presented: crate::platform::notifications::Presented,
     },
+    #[cfg(any(
+        target_os = "macos",
+        all(unix, not(target_os = "macos"), not(target_os = "android"))
+    ))]
+    Desktop {
+        _presented: notifications_desktop::Presented,
+    },
     #[cfg(test)]
-    Recorded(Option<Box<dyn FnOnce() + Send>>),
+    Recorded(Option<Box<dyn FnOnce(Option<String>) + Send>>),
 }
 
 impl Default for Host {
@@ -146,9 +171,16 @@ impl Default for Host {
             next_id: 0,
             clicks,
             send_click,
-            #[cfg(target_os = "windows")]
+            badge: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            favicon: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             window: None,
-            #[cfg(target_os = "windows")]
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                all(unix, not(target_os = "macos"), not(target_os = "android"))
+            ))]
             native: None,
             #[cfg(target_arch = "wasm32")]
             background: None,
@@ -176,6 +208,51 @@ pub(crate) fn native_delivery() -> Option<crate::platform::notifications::Delive
 }
 
 impl Host {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn attach_window(&mut self, window: rune::WindowHandle) {
+        #[cfg(any(
+            target_os = "macos",
+            all(unix, not(target_os = "macos"), not(target_os = "android"))
+        ))]
+        if !rune_theme_codenomad::shell::is_headless() && !cfg!(any(test, feature = "test-support"))
+        {
+            self.native = notifications_desktop::Delivery::new();
+        }
+        self.window = Some(window);
+        if self.badge != notification_badge::Count::default() {
+            self.publish_badge();
+        }
+    }
+
+    fn sync_badge(&mut self) {
+        if self.badge.update(self.in_app.unread()) {
+            self.publish_badge();
+        }
+    }
+
+    pub(crate) fn clear_badge(&mut self) {
+        if self.badge.update(0) {
+            self.publish_badge();
+        }
+    }
+
+    fn publish_badge(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.favicon.set(self.badge.get() > 0);
+        #[cfg(target_os = "windows")]
+        if let Some(window) = &self.window {
+            window.set_taskbar(self.badge.taskbar());
+        }
+        #[cfg(target_os = "macos")]
+        if self.window.is_some() && !rune_theme_codenomad::shell::is_headless() {
+            notifications_desktop::set_badge(self.badge.label().as_deref());
+        }
+        #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+        if let Some(delivery) = &self.native {
+            delivery.set_badge(self.badge.get());
+        }
+    }
+
     pub(crate) fn supersede_navigation(&mut self) {
         self.navigation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -223,11 +300,11 @@ impl Host {
         self.next_id += 1;
         let clicks = self.send_click.clone();
         let navigation = self.navigation.clone();
-        let action = move || {
+        let action = move |token| {
             let ticket = navigation
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                 .wrapping_add(1);
-            if clicks.try_send((id, ticket)).is_ok() {
+            if clicks.try_send(SystemClick { id, ticket, token }).is_ok() {
                 wake();
             }
         };
@@ -244,7 +321,7 @@ impl Host {
         id: u64,
         title: &str,
         body: &str,
-        action: impl FnOnce() + Clone + Send + 'static,
+        action: impl FnOnce(Option<String>) + Clone + Send + 'static,
     ) -> Option<Presented> {
         #[cfg(not(test))]
         let _ = id;
@@ -260,13 +337,27 @@ impl Host {
             return self
                 .native
                 .as_ref()?
-                .show(title, body, action)
+                .show(title, body, move || action(None))
                 .ok()
                 .flatten()
                 .map(|_presented| Presented::Native { _presented });
             #[cfg(target_arch = "wasm32")]
-            return web::present(title, body, action);
-            #[cfg(not(any(target_os = "windows", target_arch = "wasm32")))]
+            return web::present(title, body, move || action(None));
+            #[cfg(any(
+                target_os = "macos",
+                all(unix, not(target_os = "macos"), not(target_os = "android"))
+            ))]
+            return self
+                .native
+                .as_ref()?
+                .show(title, body, action)
+                .map(|_presented| Presented::Desktop { _presented });
+            #[cfg(not(any(
+                target_os = "windows",
+                target_os = "macos",
+                all(unix, not(target_os = "macos"), not(target_os = "android")),
+                target_arch = "wasm32"
+            )))]
             {
                 let _ = (title, body, action);
                 None
@@ -274,11 +365,17 @@ impl Host {
         })
     }
 
-    fn focus(&self) {
-        #[cfg(target_os = "windows")]
+    fn focus(&self, token: Option<String>) {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(window) = &self.window {
-            window.focus();
+            if let Some(token) = token {
+                window.activate(token);
+            } else {
+                window.open();
+            }
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = token;
     }
 
     #[cfg(test)]
@@ -297,14 +394,14 @@ impl Host {
             self.routes.iter_mut().find(|(entry, _, _)| *entry == id)
             && let Some(action) = action.take()
         {
-            action();
+            action(None);
         } else if let Some((_, Presented::Recorded(action), _)) = self
             .system_messages
             .iter_mut()
             .find(|(entry, _, _)| *entry == id)
             && let Some(action) = action.take()
         {
-            action();
+            action(None);
         }
     }
 }
@@ -312,16 +409,8 @@ impl Host {
 fn activate_notice(s: &mut State, target: Target) {
     s.notifications.supersede_navigation();
     let ticket = s.notifications.navigation_ticket();
-    s.notifications.click_check = crate::workspace::check_notification(s, &target).map(|check| {
-        (
-            Click {
-                target,
-                ticket,
-                system: false,
-            },
-            check,
-        )
-    });
+    s.notifications.click_check = crate::workspace::check_notification(s, &target)
+        .map(|check| (Click { target, ticket }, check));
     (s.wake)();
 }
 
@@ -403,6 +492,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     let mut app_changed = s.notifications.in_app.take_change();
+    s.notifications.sync_badge();
     if s.notifications.routes.is_empty()
         && s.notifications.activation.is_none()
         && s.notifications.click_check.is_none()
@@ -415,7 +505,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     routes.retain(|(_, target, _)| crate::workspace::owns_notification(s, target));
     s.notifications.routes = routes;
     let mut target = s.notifications.activation.take();
-    while let Ok((id, ticket)) = s.notifications.clicks.try_recv() {
+    while let Ok(SystemClick { id, ticket, token }) = s.notifications.clicks.try_recv() {
         if let Some(index) = s
             .notifications
             .system_messages
@@ -423,7 +513,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .position(|(entry, _, _)| *entry == id)
         {
             if let Some((_, _, Some(action))) = s.notifications.system_messages.remove(index) {
-                s.notifications.focus();
+                s.notifications.focus(token);
                 in_app::invoke_update(s, None, &action, tx);
                 app_changed = true;
             }
@@ -441,6 +531,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         if ticket != s.notifications.navigation_ticket() {
             continue;
         }
+        // The click can restore its locally owned window while the conversation is revalidated.
+        // Doing so immediately also preserves short-lived compositor tokens.
+        s.notifications.focus(token);
         target = None;
         s.notifications.click_wait = None;
         s.notifications.click_check =
@@ -449,7 +542,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     Click {
                         target: clicked,
                         ticket,
-                        system: true,
                     },
                     check,
                 )
@@ -472,9 +564,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     {
         match check.try_recv() {
             Ok(true) if crate::workspace::can_switch_for_notification(s, &clicked.target) => {
-                if clicked.system {
-                    s.notifications.focus();
-                }
                 target = Some((clicked, false));
             }
             Ok(true) => s.notifications.click_wait = Some(clicked),

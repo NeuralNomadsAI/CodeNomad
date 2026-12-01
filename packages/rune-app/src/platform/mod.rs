@@ -13,6 +13,14 @@ pub(crate) mod diagnostics;
 pub(crate) mod launch;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) mod window_restore;
+pub(crate) mod notification_badge;
+pub(crate) mod notification_permission;
+#[cfg(any(
+    target_os = "macos",
+    all(unix, not(target_os = "macos"), not(target_os = "android")),
+    test
+))]
+pub(crate) mod notifications_desktop;
 #[cfg(target_os = "windows")]
 pub(crate) use codenomad_windows_notifications as notifications;
 #[cfg(target_arch = "wasm32")]

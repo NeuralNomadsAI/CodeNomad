@@ -2,6 +2,7 @@ use super::{
     Preferences,
     notification_routing::{Category, Destination},
 };
+pub(super) use crate::platform::notification_permission::Permission;
 use crate::strings::t;
 use rune::{El, col, text};
 use rune_theme_codenomad::{
@@ -11,35 +12,10 @@ use rune_theme_codenomad::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Permission {
-    Unsupported,
-    Ask,
-    Denied,
-    Granted,
-}
-
-impl Default for Permission {
-    fn default() -> Self {
-        Self::Unsupported
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn native_permission(_state: &crate::State) -> Permission {
-    #[cfg(target_os = "windows")]
-    if let Some(delivery) = &_state.notifications.native {
-        return match delivery.enabled() {
-            Ok(true) => Permission::Granted,
-            Ok(false) => Permission::Denied,
-            Err(error) => {
-                eprintln!("Windows notification settings query failed: {error}");
-                Permission::Unsupported
-            }
-        };
-    }
-    Permission::Unsupported
-}
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use native::NativePermission;
 
 #[cfg(target_arch = "wasm32")]
 pub(super) fn web_permission() -> Permission {
@@ -72,7 +48,10 @@ pub(super) fn view<S: 'static>(
             destination.key()
         ))
     };
-    let supported = permission != Permission::Unsupported;
+    let supported = matches!(
+        permission,
+        Permission::Ask | Permission::Denied | Permission::Granted
+    );
     let heading = chrome::card_title;
     let mut table = col()
         .role("table")

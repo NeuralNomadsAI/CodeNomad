@@ -72,7 +72,7 @@ pub(crate) struct Window {
     environment: super::advanced::environment::Editor,
     advanced_help: Option<super::advanced::Toggle>,
     notification_info: Option<super::notification_routing::Destination>,
-    notification_permission: notification_settings::Permission,
+    notification_permission: notification_settings::NativePermission,
     pub(super) focused: Rc<Cell<bool>>,
     #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
     gallery_mode: bool,
@@ -105,7 +105,7 @@ pub(super) struct CloseRequest {
 impl Window {
     pub(super) fn with_notification_permission(
         mut self,
-        permission: notification_settings::Permission,
+        permission: notification_settings::NativePermission,
     ) -> Self {
         self.notification_permission = permission;
         self
@@ -704,13 +704,16 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     "notifications",
                     notification_settings::view(
                         &s.shared,
-                        s.notification_permission,
+                        s.notification_permission.value,
                         s.notification_info,
                         |s: &mut Window, dest| {
                             s.notification_info =
                                 (s.notification_info != Some(dest)).then_some(dest);
                         },
-                        |_: &mut Window| {},
+                        |s: &mut Window| {
+                            let wake = s.shared.borrow().window_wake.clone();
+                            s.notification_permission.request(wake.as_ref());
+                        },
                     ),
                 ),
                 Section::Voice => (

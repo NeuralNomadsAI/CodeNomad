@@ -224,8 +224,8 @@ fn stats_tab_mounts_without_opening_a_project() {
 
 #[test]
 fn notifications_tab_mounts_the_routing_table_and_the_focused_switch() {
-    let state =
-        Window::default().with_notification_permission(notification_settings::Permission::Granted);
+    let mut state = Window::default();
+    state.notification_permission.value = notification_settings::Permission::Granted;
     {
         let mut prefs = state.shared.borrow_mut();
         prefs.fixture();

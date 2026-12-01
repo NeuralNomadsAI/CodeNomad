@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 mod agent;
 pub(crate) use agent::{form_view as agent_form_view, forms as agent_forms, view as agent_view};
 pub(crate) use codenomad_client::{agent_api, backend, catalog, content, history};
@@ -607,6 +607,7 @@ fn run_app() {
             ..layout::app_spec(platform::desktop_window_title(), init, view)
         },
         |s, tx| {
+            s.notifications.clear_badge();
             #[cfg(not(target_arch = "wasm32"))]
             platform::window_placement::save();
             #[cfg(not(target_arch = "wasm32"))]

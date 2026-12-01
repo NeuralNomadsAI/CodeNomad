@@ -715,6 +715,7 @@ jobs:
           Name=CodeNomad Rune
           Exec=codenomad-rune
           Icon=codenomad-rune
+          StartupWMClass=codenomad-rune
           Type=Application
           Categories=Development;
           StartupNotify=true

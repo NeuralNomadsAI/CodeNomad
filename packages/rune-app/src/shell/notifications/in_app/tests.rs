@@ -657,6 +657,8 @@ fn filtering_mark_read_delete_clear_escape_and_settings_action_work_end_to_end()
     let mut s = crate::init();
     crate::settings::notification_fixture(&s);
     seed_filled_inbox(&mut s);
+    s.notifications.sync_badge();
+    assert_eq!(s.notifications.badge.get(), 3);
 
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
@@ -680,15 +682,18 @@ fn filtering_mark_read_delete_clear_escape_and_settings_action_work_end_to_end()
     assert!(rt.find("notification-history-empty-filter").is_none());
     assert_eq!(rt.state.notifications.in_app.history.len(), 4);
     assert_eq!(rt.state.notifications.in_app.unread(), 2);
+    assert_eq!(rt.state.notifications.badge.get(), 2);
 
     // Mark single item read -> unread drops from 2 to 1.
     click_key(&mut rt, "notification-read-1");
     assert_eq!(rt.state.notifications.in_app.unread(), 1);
+    assert_eq!(rt.state.notifications.badge.get(), 1);
     assert!(rt.find("notification-unread-dot-1").is_none());
 
     // Mark all read -> unread drops to 0 and unread badges disappear.
     click_key(&mut rt, "notification-mark-all-read");
     assert_eq!(rt.state.notifications.in_app.unread(), 0);
+    assert_eq!(rt.state.notifications.badge.get(), 0);
     assert!(rt.find("notification-history-unread-badge").is_none());
     assert!(rt.find("notification-bell-badge").is_none());
 
