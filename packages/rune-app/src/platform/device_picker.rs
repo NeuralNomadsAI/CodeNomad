@@ -154,15 +154,21 @@ use wasm_bindgen::{JsCast, closure::Closure};
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn pathless_document_keeps_its_name_and_respects_the_remaining_budget() {
+    #[test]
+    fn pathless_document_keeps_its_name_and_respects_the_remaining_budget() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let offer = document_offer(rune::file_dialog::FileHandle::from_bytes(
             "note.txt", b"abc",
         ));
         assert_eq!(offer.name, "note.txt");
         assert_eq!(offer.mime, "text/plain");
-        assert!(matches!(read(&offer.source, 2).await, Err(Error::Limit)));
-        assert_eq!(&*read(&offer.source, 3).await.unwrap(), b"abc");
+        assert!(matches!(
+            runtime.block_on(read(&offer.source, 2)),
+            Err(Error::Limit)
+        ));
+        assert_eq!(&*runtime.block_on(read(&offer.source, 3)).unwrap(), b"abc");
     }
 }
 
