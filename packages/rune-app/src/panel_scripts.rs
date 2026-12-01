@@ -366,12 +366,20 @@ fn scope(backend: &Backend) -> (&str, &str) {
 }
 
 impl Host {
+    #[cfg(not(target_arch = "wasm32"))]
     fn active_panel(&self) -> Option<&Running> {
         self.panels.get(self.active.as_ref()?)
     }
 
     pub(crate) fn covers_status(&self) -> bool {
-        self.active_panel().is_some()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.active_panel().is_some()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
     }
 
     /// The installed packages whose panels run.
