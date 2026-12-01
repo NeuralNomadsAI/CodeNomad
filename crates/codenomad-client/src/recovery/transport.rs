@@ -37,7 +37,25 @@ async fn reject_command(command: Command, out: &Sender<Event>, wake: &crate::Wak
     }
 }
 
-async fn settle_on_close(input: Input, out: &Sender<Event>, wake: &crate::Wake) {
+fn inbox_delta(kind: &str, native: &serde_json::Value) -> Option<crate::inbox::InboxDelta> {
+    use crate::inbox::{self, InboxDelta};
+    match kind {
+        "session.inbox.enqueued" => inbox::decode_enqueued(native).map(InboxDelta::Upsert),
+        "session.inbox.delivery.changed" => inbox::decode_delivery_changed(native)
+            .map(|(id, delivery)| InboxDelta::Delivery { id, delivery }),
+        "session.inbox.delivered" | "session.inbox.cancelled" => {
+            inbox::decode_inbox_id(native).map(|id| InboxDelta::Removed(id.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+async fn settle_on_close(
+    input: Input,
+    out: &Sender<Event>,
+    wake: &crate::Wake,
+    scope: (&str, u64),
+) {
     match input {
         Input::Command(command) => reject_command(command, out, wake).await,
         Input::ShellSettled(_, attempted, settlement) => {
@@ -46,6 +64,14 @@ async fn settle_on_close(input: Input, out: &Sender<Event>, wake: &crate::Wake) 
                 | receipts::ShellSettlement::AuthExpired { outcome } => outcome,
             };
             publish(out, wake, Event::PromptAcknowledged { attempted, outcome }).await;
+        }
+        Input::Native(epoch, _, _, native)
+            if epoch == scope.1 && native["data"]["sessionID"] == scope.0 =>
+        {
+            // An enqueue can already be in the SSE queue while its HTTP receipt is pending.
+            if let Some(delta) = inbox_delta(native["type"].as_str().unwrap_or_default(), &native) {
+                publish(out, wake, Event::InboxDelta(delta)).await;
+            }
         }
         _ => {}
     }
@@ -57,25 +83,64 @@ async fn close_and_reject_queued(
     forward_done: &Receiver<()>,
     out: &Sender<Event>,
     wake: &crate::Wake,
+    scope: (&str, u64),
 ) {
     // Close admission before draining so no caller can enqueue after revocation starts.
     commands.close();
     loop {
         while let Ok(queued) = rx.try_recv() {
-            settle_on_close(queued, out, wake).await;
+            settle_on_close(queued, out, wake, scope).await;
         }
         if forward_done.is_closed() {
             break;
         }
         if let Some(queued) = runtime::recv_timeout(rx, Duration::from_millis(5)).await {
-            settle_on_close(queued, out, wake).await;
+            settle_on_close(queued, out, wake, scope).await;
         }
     }
     while let Ok(queued) = rx.try_recv() {
-        settle_on_close(queued, out, wake).await;
+        settle_on_close(queued, out, wake, scope).await;
     }
     while let Ok(command) = commands.try_recv() {
         reject_command(command, out, wake).await;
+    }
+}
+
+async fn settle_departing_transport(
+    rx: &Receiver<Input>,
+    producers_done: impl std::future::Future<Output = ()>,
+    mut pending_shells: std::collections::HashSet<String>,
+    out: &Sender<Event>,
+    wake: &crate::Wake,
+    scope: (&str, u64),
+) {
+    futures_lite::pin!(producers_done);
+    let mut producers_stopped = false;
+    loop {
+        let input = match rx.try_recv() {
+            Ok(input) => Some(Ok(input)),
+            Err(_) if producers_stopped && pending_shells.is_empty() => break,
+            Err(_) if producers_stopped => Some(rx.recv().await),
+            Err(_) => {
+                futures_lite::future::or(async { Some(rx.recv().await) }, async {
+                    producers_done.as_mut().await;
+                    None
+                })
+                .await
+            }
+        };
+        let input = match input {
+            Some(Ok(input)) => input,
+            Some(Err(_)) => break,
+            None => {
+                producers_stopped = true;
+                continue;
+            }
+        };
+        if let Input::ShellSettled(_, id, _) = &input {
+            pending_shells.remove(id);
+        }
+        settle_on_close(input, out, wake, scope).await;
     }
 }
 
@@ -85,10 +150,29 @@ async fn finish_authentication_required(
     forward_done: &Receiver<()>,
     out: &Sender<Event>,
     wake: &crate::Wake,
-    backend: &Backend,
+    (backend, epoch): (&Backend, u64),
     confirmed: bool,
+    pending_shells: std::collections::HashSet<String>,
 ) {
-    close_and_reject_queued(commands, rx, forward_done, out, wake).await;
+    commands.close();
+    let drain = settle_departing_transport(
+        rx,
+        async {
+            let _ = forward_done.recv().await;
+        },
+        pending_shells,
+        out,
+        wake,
+        (&backend.session, epoch),
+    );
+    let _ = runtime::timeout(
+        Duration::from_secs(120),
+        futures_lite::future::or(drain, out.closed()),
+    )
+    .await;
+    while let Ok(command) = commands.try_recv() {
+        reject_command(command, out, wake).await;
+    }
     publish(
         out,
         wake,
@@ -264,6 +348,7 @@ pub(crate) async fn run_with_reading_fenced(
     let mut reader = Reader::new();
     let (inbox_tx, inbox_rx) = crate::bounded::<InboxReply>(8);
     let mut rx_burst = 0u8;
+    let mut pending_shells = std::collections::HashSet::new();
     loop {
         reader.demand(reading);
         let deadline = [
@@ -297,7 +382,19 @@ pub(crate) async fn run_with_reading_fenced(
             match reader.finish_inbox_read(&lane, epoch, reply).await? {
                 Turn::Process => {}
                 Turn::Next => continue,
-                Turn::Stop => return Ok(()),
+                Turn::Stop => {
+                    wire.cancel();
+                    close_and_reject_queued(
+                        &pending_commands,
+                        &rx,
+                        &forward_done,
+                        &out,
+                        &wake,
+                        (&backend.session, epoch),
+                    )
+                    .await;
+                    return Ok(());
+                }
                 Turn::AuthenticationExpired => {
                     finish_authentication_required(
                         &pending_commands,
@@ -305,8 +402,9 @@ pub(crate) async fn run_with_reading_fenced(
                         &forward_done,
                         &out,
                         &wake,
-                        &backend,
+                        (&backend, epoch),
                         true,
+                        pending_shells,
                     )
                     .await;
                     return Ok(());
@@ -334,14 +432,44 @@ pub(crate) async fn run_with_reading_fenced(
                     wire.close_placement();
                     wire.cancel();
                     ReadingLane::invalidate_connection(reading);
-                    close_and_reject_queued(&pending_commands, &rx, &forward_done, &out, &wake)
-                        .await;
+                    close_and_reject_queued(
+                        &pending_commands,
+                        &rx,
+                        &forward_done,
+                        &out,
+                        &wake,
+                        (&backend.session, epoch),
+                    )
+                    .await;
                     publish(&out, &wake, Event::Failed).await;
                     return Ok(());
                 }
             }
             Some(Input::Command(Command::Close)) => {
                 wire.cancel();
+                pending_commands.close();
+                let drain = async {
+                    settle_departing_transport(
+                        &rx,
+                        async {
+                            wire.wait_stopped().await;
+                            let _ = forward_done.recv().await;
+                        },
+                        pending_shells,
+                        &out,
+                        &wake,
+                        (&backend.session, epoch),
+                    )
+                    .await;
+                    while let Ok(command) = pending_commands.try_recv() {
+                        reject_command(command, &out, &wake).await;
+                    }
+                };
+                let _ = runtime::timeout(
+                    Duration::from_secs(120),
+                    futures_lite::future::or(drain, out.closed()),
+                )
+                .await;
                 return Ok(());
             }
             Some(Input::Opened(e)) if e == epoch => {
@@ -350,8 +478,15 @@ pub(crate) async fn run_with_reading_fenced(
                     .is_some_and(|fence| !fence.placement_current())
                 {
                     wire.cancel();
-                    close_and_reject_queued(&pending_commands, &rx, &forward_done, &out, &wake)
-                        .await;
+                    close_and_reject_queued(
+                        &pending_commands,
+                        &rx,
+                        &forward_done,
+                        &out,
+                        &wake,
+                        (&backend.session, epoch),
+                    )
+                    .await;
                     publish(
                         &out,
                         &wake,
@@ -398,8 +533,9 @@ pub(crate) async fn run_with_reading_fenced(
                     &forward_done,
                     &out,
                     &wake,
-                    &backend,
+                    (&backend, epoch),
                     false,
+                    pending_shells,
                 )
                 .await;
                 return Ok(());
@@ -509,8 +645,9 @@ pub(crate) async fn run_with_reading_fenced(
                                 &forward_done,
                                 &out,
                                 &wake,
-                                &backend,
+                                (&backend, epoch),
                                 true,
+                                pending_shells,
                             )
                             .await;
                             return Ok(());
@@ -526,7 +663,19 @@ pub(crate) async fn run_with_reading_fenced(
                 {
                     Turn::Process => {}
                     Turn::Next => continue,
-                    Turn::Stop => return Ok(()),
+                    Turn::Stop => {
+                        wire.cancel();
+                        close_and_reject_queued(
+                            &pending_commands,
+                            &rx,
+                            &forward_done,
+                            &out,
+                            &wake,
+                            (&backend.session, epoch),
+                        )
+                        .await;
+                        return Ok(());
+                    }
                     Turn::AuthenticationExpired => {
                         finish_authentication_required(
                             &pending_commands,
@@ -534,8 +683,9 @@ pub(crate) async fn run_with_reading_fenced(
                             &forward_done,
                             &out,
                             &wake,
-                            &backend,
+                            (&backend, epoch),
                             true,
+                            pending_shells,
                         )
                         .await;
                         return Ok(());
@@ -586,8 +736,9 @@ pub(crate) async fn run_with_reading_fenced(
                         &forward_done,
                         &out,
                         &wake,
-                        &backend,
+                        (&backend, epoch),
                         confirmed,
+                        pending_shells,
                     )
                     .await;
                     return Ok(());
@@ -614,6 +765,7 @@ pub(crate) async fn run_with_reading_fenced(
                 let dispatch_epoch = epoch;
                 let backend = backend.clone();
                 let done = tx.clone();
+                pending_shells.insert(attempt.clone());
                 runtime::spawn(async move {
                     if let Some(settlement) = runtime::until_closed(
                         &done,
@@ -628,6 +780,7 @@ pub(crate) async fn run_with_reading_fenced(
                 });
             }
             Some(Input::ShellSettled(dispatch_epoch, attempt, settlement)) => {
+                pending_shells.remove(&attempt);
                 let (outcome, auth_expired) = match settlement {
                     receipts::ShellSettlement::Outcome(outcome) => (outcome, false),
                     receipts::ShellSettlement::AuthExpired { outcome } => (outcome, true),
@@ -649,8 +802,9 @@ pub(crate) async fn run_with_reading_fenced(
                         &forward_done,
                         &out,
                         &wake,
-                        &backend,
+                        (&backend, epoch),
                         true,
+                        pending_shells,
                     )
                     .await;
                     return Ok(());
@@ -705,8 +859,9 @@ pub(crate) async fn run_with_reading_fenced(
                                     &forward_done,
                                     &out,
                                     &wake,
-                                    &backend,
+                                    (&backend, epoch),
                                     confirmed,
+                                    pending_shells,
                                 )
                                 .await;
                                 return Ok(());
@@ -762,8 +917,15 @@ pub(crate) async fn run_with_reading_fenced(
                         continue;
                     }
                     wire.cancel();
-                    close_and_reject_queued(&pending_commands, &rx, &forward_done, &out, &wake)
-                        .await;
+                    close_and_reject_queued(
+                        &pending_commands,
+                        &rx,
+                        &forward_done,
+                        &out,
+                        &wake,
+                        (&backend.session, epoch),
+                    )
+                    .await;
                     publish(
                         &out,
                         &wake,
@@ -824,8 +986,15 @@ pub(crate) async fn run_with_reading_fenced(
                 if kind == "session.deleted" {
                     backend.clear_session_errors();
                     wire.cancel();
-                    close_and_reject_queued(&pending_commands, &rx, &forward_done, &out, &wake)
-                        .await;
+                    close_and_reject_queued(
+                        &pending_commands,
+                        &rx,
+                        &forward_done,
+                        &out,
+                        &wake,
+                        (&backend.session, epoch),
+                    )
+                    .await;
                     publish(&out, &wake, Event::SessionDeleted).await;
                     return Err("session scope changed".into());
                 }
@@ -986,47 +1155,8 @@ pub(crate) async fn run_with_reading_fenced(
                                 reader.schedule_inbox_sync(Duration::from_millis(100));
                             }
                         }
-                    } else {
-                        match kind {
-                            "session.inbox.enqueued" => {
-                                if let Some(item) = crate::inbox::decode_enqueued(&native) {
-                                    publish(
-                                        &out,
-                                        &wake,
-                                        Event::InboxDelta(crate::inbox::InboxDelta::Upsert(item)),
-                                    )
-                                    .await;
-                                }
-                            }
-                            "session.inbox.delivery.changed" => {
-                                if let Some((inbox_id, delivery)) =
-                                    crate::inbox::decode_delivery_changed(&native)
-                                {
-                                    publish(
-                                        &out,
-                                        &wake,
-                                        Event::InboxDelta(crate::inbox::InboxDelta::Delivery {
-                                            id: inbox_id,
-                                            delivery,
-                                        }),
-                                    )
-                                    .await;
-                                }
-                            }
-                            "session.inbox.delivered" | "session.inbox.cancelled" => {
-                                if let Some(inbox_id) = crate::inbox::decode_inbox_id(&native) {
-                                    publish(
-                                        &out,
-                                        &wake,
-                                        Event::InboxDelta(crate::inbox::InboxDelta::Removed(
-                                            inbox_id.to_owned(),
-                                        )),
-                                    )
-                                    .await;
-                                }
-                            }
-                            _ => {}
-                        }
+                    } else if let Some(delta) = inbox_delta(kind, &native) {
+                        publish(&out, &wake, Event::InboxDelta(delta)).await;
                     }
                     continue;
                 }
@@ -1483,7 +1613,19 @@ pub(crate) async fn run_with_reading_fenced(
             wake: &wake,
         };
         match reader.sync(&lane, opened, &mut connection_lost).await? {
-            Turn::Stop => return Ok(()),
+            Turn::Stop => {
+                wire.cancel();
+                close_and_reject_queued(
+                    &pending_commands,
+                    &rx,
+                    &forward_done,
+                    &out,
+                    &wake,
+                    (&backend.session, epoch),
+                )
+                .await;
+                return Ok(());
+            }
             Turn::AuthenticationExpired => {
                 finish_authentication_required(
                     &pending_commands,
@@ -1491,8 +1633,9 @@ pub(crate) async fn run_with_reading_fenced(
                     &forward_done,
                     &out,
                     &wake,
-                    &backend,
+                    (&backend, epoch),
                     true,
+                    pending_shells,
                 )
                 .await;
                 return Ok(());
@@ -1511,4 +1654,159 @@ pub(crate) async fn run_with_reading_fenced(
         }
         reader.maybe_start_inbox(epoch, &backend, reading, &wire, opened, &inbox_tx);
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn ba106_reader_stop_refuses_commands_on_both_admission_queues() {
+    let (commands_tx, commands) = crate::bounded(2);
+    let (forward_tx, forward_rx) = crate::bounded(2);
+    let (finished, forward_done) = crate::bounded(1);
+    let (out, events) = crate::bounded(4);
+    let wake: crate::Wake = Arc::new(|| {});
+    let prompt = |id: &str| {
+        Command::Prompt(crate::prompt::Prompt {
+            id: Some(id.to_owned()),
+            text: "not yet sent".into(),
+            ..Default::default()
+        })
+    };
+    forward_tx
+        .try_send(Input::Command(prompt("forwarded")))
+        .unwrap();
+    commands_tx.try_send(prompt("queued")).unwrap();
+    drop(finished);
+    futures_lite::future::block_on(close_and_reject_queued(
+        &commands,
+        &forward_rx,
+        &forward_done,
+        &out,
+        &wake,
+        ("ses_active", 1),
+    ));
+    for id in ["forwarded", "queued"] {
+        assert!(matches!(events.try_recv().unwrap(),
+            Event::PromptAcknowledged { attempted, outcome: PromptOutcome::Rejected } if attempted == id
+        ));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn ba106_close_drains_inbox_and_waits_for_an_admitted_shell_receipt() {
+    futures_lite::future::block_on(async {
+        let (tx, rx) = crate::bounded(2);
+        let (out, events) = crate::bounded(4);
+        let wake: crate::Wake = Arc::new(|| {});
+        tx.try_send(Input::Native(
+            1,
+            0,
+            0,
+            serde_json::json!({
+                "type":"session.inbox.cancelled",
+                "data":{"sessionID":"ses_active","inboxID":"msg_prompt"},
+            }),
+        ))
+        .unwrap();
+        futures_lite::future::zip(
+            settle_departing_transport(
+                &rx,
+                std::future::ready(()),
+                ["msg_shell".into()].into(),
+                &out,
+                &wake,
+                ("ses_active", 1),
+            ),
+            async {
+                assert!(matches!(events.recv().await.unwrap(),
+                    Event::InboxDelta(crate::inbox::InboxDelta::Removed(id)) if id == "msg_prompt"
+                ));
+                tx.send(Input::ShellSettled(
+                    1,
+                    "msg_shell".into(),
+                    receipts::ShellSettlement::Outcome(PromptOutcome::Confirmed(
+                        "msg_shell".into(),
+                    )),
+                ))
+                .await
+                .unwrap();
+            },
+        )
+        .await;
+        assert!(matches!(events.try_recv().unwrap(),
+            Event::PromptAcknowledged { attempted, outcome: PromptOutcome::Confirmed(_) }
+            if attempted == "msg_shell"
+        ));
+    });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn ba106_auth_close_preserves_inbox_evidence_for_the_current_session_and_epoch() {
+    let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    backend.session = "ses_active".into();
+    let (_command, commands) = crate::bounded(1);
+    let (tx, rx) = crate::bounded(4);
+    let (finished, forward_done) = crate::bounded(1);
+    let (out, events) = crate::bounded(4);
+    let wake: crate::Wake = Arc::new(|| {});
+    for (epoch, session, id) in [
+        (1, "ses_active", "msg_stale"),
+        (2, "ses_other", "msg_foreign"),
+        (2, "ses_active", "msg_accepted"),
+    ] {
+        tx.try_send(Input::Native(
+            epoch,
+            1,
+            0,
+            serde_json::json!({
+                "type": "session.inbox.cancelled",
+                "data": {"sessionID":session, "inboxID":id},
+            }),
+        ))
+        .unwrap();
+    }
+    drop(finished);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            futures_lite::future::zip(
+            finish_authentication_required(
+                &commands,
+                &rx,
+                &forward_done,
+                &out,
+                &wake,
+                (&backend, 2),
+                true,
+                ["msg_shell".into()].into(),
+            ),
+            async {
+                assert!(matches!(events.recv().await.unwrap(),
+                    Event::InboxDelta(crate::inbox::InboxDelta::Removed(id)) if id == "msg_accepted"
+                ));
+                tx.send(Input::ShellSettled(
+                    2,
+                    "msg_shell".into(),
+                    receipts::ShellSettlement::AuthExpired {
+                        outcome: PromptOutcome::Rejected,
+                    },
+                ))
+                .await
+                .unwrap();
+            },
+        )
+        .await;
+        });
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::PromptAcknowledged { attempted, outcome: PromptOutcome::Rejected } if attempted == "msg_shell"
+    ));
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        Event::AuthenticationRequired(_)
+    ));
+    assert!(events.is_empty());
 }

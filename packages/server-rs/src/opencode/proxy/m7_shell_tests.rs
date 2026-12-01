@@ -122,7 +122,7 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
             }
         }
         (Method::POST, p)
-            if (p.starts_with("/api/session/") && p.ends_with("/shell"))
+            if (p.starts_with("/api/session/") && (p.ends_with("/shell") || p.ends_with("/prompt")))
                 || (p.starts_with("/api/experimental/mcp/")
                     && (p.ends_with("/connect") || p.ends_with("/disconnect")))
                 || matches!(p, "/api/plugin/check" | "/api/plugin/update") =>
@@ -143,6 +143,9 @@ async fn fake_native(State(f): State<Arc<FakeNative>>, request: Request) -> Resp
                 body,
             });
             if let Some((status, payload)) = f.upstream_error.lock().unwrap().clone() {
+                if p.ends_with("/prompt") {
+                    return (status, [("x-codenomad-before-dispatch", "1")], Json(payload)).into_response();
+                }
                 return (status, Json(payload)).into_response();
             }
             if p.ends_with("/shell") { Status::NO_CONTENT.into_response() } else { ok(json!({"ok": true})) }
@@ -333,6 +336,47 @@ impl Harness {
 fn enc(path: &Path) -> String {
     percent_encoding::utf8_percent_encode(path.to_string_lossy().as_ref(), percent_encoding::NON_ALPHANUMERIC)
         .to_string()
+}
+
+#[tokio::test]
+async fn ba106_connect_error_after_prompt_dispatch_gate_is_unmarked() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("ba106-prompt-dispatch").await;
+    let path = "/api/session/ses_shell_owned/prompt";
+    let request = h.post_req(path, None, Some("application/json"), Some(br#"{"text":"hello"}"#.to_vec()), None);
+    let super::PreparedRelay::Dispatch(mut dispatch) =
+        Box::pin(super::prepare_relay(h.app.clone(), request, true)).await.unwrap()
+    else {
+        panic!("prompt preflight did not reach dispatch");
+    };
+    // Keep the preflight daemon live but fail the input's connection at the send boundary.
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    drop(socket);
+    dispatch.upstream = reqwest::Client::builder().no_proxy().build().unwrap().post(format!("http://{address}{path}"));
+    let response = Box::pin(super::dispatch::dispatch_upstream(*dispatch)).await.into_response();
+    assert_eq!(response.status(), Status::BAD_GATEWAY);
+    assert!(!response.headers().contains_key("x-codenomad-before-dispatch"));
+}
+
+#[tokio::test]
+async fn ba106_forwarded_prompt_errors_cannot_claim_pre_dispatch() {
+    let _git = crate::git::test_git_serial().await;
+    let h = Harness::new("ba106-prompt-native-error").await;
+    let path = "/api/session/ses_shell_owned/prompt";
+    for status in [Status::BAD_REQUEST, Status::from_u16(499).unwrap(), Status::BAD_GATEWAY] {
+        h.clear_calls();
+        *h.native.upstream_error.lock().unwrap() = Some((status, json!({"error":"opencode_unavailable_before_send"})));
+        let response = proxy::relay(
+            State(h.app.clone()),
+            h.post_req(path, None, Some("application/json"), Some(br#"{"text":"hello"}"#.to_vec()), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), status);
+        assert!(!response.headers().contains_key("x-codenomad-before-dispatch"));
+        assert_eq!(h.calls().iter().filter(|call| call.path == path).count(), 1);
+    }
 }
 
 #[tokio::test]

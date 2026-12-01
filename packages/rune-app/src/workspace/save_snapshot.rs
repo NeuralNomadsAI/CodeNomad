@@ -18,6 +18,7 @@ pub(super) fn encode_for_save(snapshot: &Snapshot) -> Result<(Vec<u8>, bool), Er
             .as_deref()
             .and_then(super::normalize_project_name);
         let mut shell = saved.clone();
+        shell.view.archived_for_prompt_receipts = false;
         shell.drafts.clear();
         shell.attachment_drafts.clear();
         shell.attachment_parts.clear();

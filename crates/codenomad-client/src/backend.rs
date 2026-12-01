@@ -97,7 +97,25 @@ pub(crate) async fn send_prompt_with_idle_timeout(
         )
         .await
         {
-            Step::Done(result) => return result.map_err(|error| send_transport_error(&error)),
+            Step::Done(result) => {
+                return result.map_err(|error| {
+                    // The dedicated prompt client has no proxy, redirects or retry policy,
+                    // and this streamed body cannot be replayed. A refused dial has no HTTP peer.
+                    use std::error::Error;
+                    let mut cause = error.source();
+                    while let Some(source) = cause {
+                        if error.is_connect()
+                            && source.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                                io.kind() == std::io::ErrorKind::ConnectionRefused
+                            })
+                        {
+                            return crate::prompt::PromptError::Rejected;
+                        }
+                        cause = source.source();
+                    }
+                    send_transport_error(&error)
+                });
+            }
             Step::Progress => {
                 sleep
                     .as_mut()
@@ -108,89 +126,32 @@ pub(crate) async fn send_prompt_with_idle_timeout(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn send_transport_error(error: &reqwest::Error) -> crate::prompt::PromptError {
-    #[cfg(not(target_arch = "wasm32"))]
-    if error.is_connect() || error.is_builder() {
-        return crate::prompt::PromptError::Rejected;
-    }
-    #[cfg(target_arch = "wasm32")]
+    // A connection error describes the failed connection, not the dispatch history of the POST.
     if error.is_builder() {
         return crate::prompt::PromptError::Rejected;
     }
     crate::prompt::PromptError::Unconfirmed
 }
 
-async fn read_error_body(response: reqwest::Response) -> Result<Value> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        tokio::time::timeout(
-            crate::http::REQUEST_TIMEOUT,
-            crate::prompt_receipt::read_with_idle_timeout(response, None),
-        )
-        .await
-        .map_err(|_| crate::prompt::PromptError::Unconfirmed)?
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        crate::prompt_receipt::read(response).await
-    }
+pub(crate) const PRE_DISPATCH_HEADER: &str = "x-codenomad-before-dispatch";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn before_dispatch(response: &reqwest::Response) -> bool {
+    let mut values = response.headers().get_all(PRE_DISPATCH_HEADER).iter();
+    values.next().is_some_and(|value| value == "1") && values.next().is_none()
 }
 
-pub(crate) async fn classify_http_error(response: reqwest::Response) -> crate::prompt::PromptError {
-    let status = response.status();
-    let before_dispatch = response
-        .headers()
-        .get("x-codenomad-before-dispatch")
-        .and_then(|value| value.to_str().ok())
-        == Some("1");
-    if status == reqwest::StatusCode::UNAUTHORIZED {
+pub(crate) fn classify_http_error(
+    status: u16,
+    before_dispatch: bool,
+) -> crate::prompt::PromptError {
+    if status == 401 {
         return crate::prompt::PromptError::AuthenticationRequired { before_dispatch };
     }
-    if !before_dispatch {
-        return crate::prompt::PromptError::Unconfirmed;
-    }
-    if status.is_client_error() {
+    if before_dispatch && (400..600).contains(&status) {
         return crate::prompt::PromptError::Rejected;
-    }
-    match status {
-        reqwest::StatusCode::NOT_IMPLEMENTED => {
-            if let Ok(body) = read_error_body(response).await
-                && body["error"].as_str() == Some("Route not implemented in this prototype")
-            {
-                return crate::prompt::PromptError::Rejected;
-            }
-        }
-        reqwest::StatusCode::BAD_GATEWAY => {
-            if let Ok(body) = read_error_body(response).await
-                && matches!(
-                    body["error"].as_str(),
-                    Some(
-                        "session_environment_failed"
-                            | "opencode_unavailable_before_send"
-                            | "OpenCode service is not ready"
-                            | "PROVIDER_ACCOUNT_SELECTION_FAILED"
-                    )
-                )
-            {
-                return crate::prompt::PromptError::Rejected;
-            }
-        }
-        reqwest::StatusCode::SERVICE_UNAVAILABLE => {
-            if let Ok(body) = read_error_body(response).await
-                && matches!(
-                    body["error"].as_str(),
-                    Some(
-                        "Mission schedule carrier ownership could not be verified"
-                            | "Conversation permissions unavailable"
-                            | "Git ownership could not be verified"
-                            | "Session mutation transport is unavailable"
-                    )
-                )
-            {
-                return crate::prompt::PromptError::Rejected;
-            }
-        }
-        _ => {}
     }
     crate::prompt::PromptError::Unconfirmed
 }
@@ -654,12 +615,12 @@ impl Backend {
         ) {
             self.record_message_created_if_absent(id, now);
         }
-        let url = format!(
-            "{}workspaces/{}/instance/api/session/{}/prompt",
-            self.base, self.workspace, self.session
-        );
         #[cfg(not(target_arch = "wasm32"))]
-        let (response, idle_timeout) = {
+        let response = {
+            let url = format!(
+                "{}workspaces/{}/instance/api/session/{}/prompt",
+                self.base, self.workspace, self.session
+            );
             let idle_timeout = self.client.prompt_idle_timeout();
             let progress = std::sync::Arc::new(tokio::sync::Notify::new());
             let length = body.len();
@@ -680,33 +641,31 @@ impl Backend {
                 );
             }
             let response = send_prompt_with_idle_timeout(request, idle_timeout, progress).await?;
-            (response, Some(idle_timeout))
+            if !response.status().is_success() {
+                return Err(classify_http_error(
+                    response.status().as_u16(),
+                    before_dispatch(&response),
+                )
+                .into());
+            }
+            crate::prompt_receipt::read_with_idle_timeout(response, idle_timeout).await
         };
         #[cfg(target_arch = "wasm32")]
-        let (response, idle_timeout) = {
-            let mut request = self
-                .client
-                .post_prompt(url)
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(body);
-            if let Some(directory) = &self.session_directory {
-                request = request.query(&[("directory", directory.as_str())]).header(
-                    "x-codenomad-session-directory",
-                    percent_encode_header(directory),
-                );
+        let response = {
+            let idle_timeout = crate::http::PROMPT_IDLE_TIMEOUT;
+            // Fetch exposes no upload progress for a byte-array request. Bound the
+            // response body by idle time without imposing a wall clock on the upload.
+            let receipt = crate::prompt_browser::post(self, "prompt", &body, None).await?;
+            if !receipt.response.ok() {
+                return Err(classify_http_error(
+                    receipt.response.status(),
+                    receipt.before_dispatch(),
+                )
+                .into());
             }
-            let response = request
-                .send()
-                .await
-                .map_err(|error| send_transport_error(&error))?;
-            (response, None)
+            crate::prompt_receipt::read_browser(&receipt.response, idle_timeout).await
         };
-        if !response.status().is_success() {
-            return Err(classify_http_error(response).await.into());
-        }
-        let response = crate::prompt_receipt::read_with_idle_timeout(response, idle_timeout)
-            .await
-            .map_err(|_| crate::prompt::PromptError::Unconfirmed)?;
+        let response = response.map_err(|_| crate::prompt::PromptError::Unconfirmed)?;
         let native = response.get("data").unwrap_or(&response);
         if !native.is_object() {
             return Err("invalid prompt acknowledgement".into());
@@ -718,9 +677,13 @@ impl Backend {
             return Err("prompt acknowledgement belongs to another session".into());
         }
         let id = match native.get("id") {
-            None | Some(Value::Null) => attempted_id,
-            Some(Value::String(id)) if id.is_empty() => attempted_id,
-            Some(id) => id.as_str(),
+            Some(Value::String(id)) if !id.is_empty() => Some(id.as_str()),
+            None | Some(Value::Null) | Some(Value::String(_))
+                if native["sessionID"] == self.session =>
+            {
+                attempted_id
+            }
+            _ => None,
         }
         .filter(|id| history::valid_id(id))
         .ok_or("prompt acknowledgement has no valid identity")?;

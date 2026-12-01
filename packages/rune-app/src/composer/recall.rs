@@ -278,6 +278,14 @@ impl Recall {
         self.missing = false;
     }
 
+    pub(super) fn clear_shell_draft(&mut self) {
+        self.edit.clear();
+        self.draft
+            .attachments
+            .retain(|part| !matches!(part, Attachment::Pasted { .. }));
+        self.fresh_shell_cleared = true;
+    }
+
     pub(crate) fn id(&self) -> i64 {
         self.id
     }
@@ -310,8 +318,38 @@ pub(super) fn record(s: &mut State, resolved: String, slash: bool) -> bool {
         s,
         resolved,
         slash,
+        true,
         crate::workspace::memory_budget::Limits::DEFAULT,
     )
+}
+
+pub(super) fn record_prompt_attempt(s: &mut State, id: &str, resolved: String) -> bool {
+    let recoverable = s.workspace.as_ref().is_some_and(|ui| ui.restore_enabled());
+    if !recoverable {
+        persistence::defer_until_receipt(s, id, &resolved);
+    }
+    record_with_limits(
+        s,
+        resolved,
+        false,
+        recoverable,
+        crate::workspace::memory_budget::Limits::DEFAULT,
+    )
+}
+
+pub(super) fn record_command_attempt(s: &mut State, id: &str, resolved: String) -> bool {
+    persistence::defer_until_receipt(s, id, &resolved);
+    record_with_limits(
+        s,
+        resolved,
+        true,
+        false,
+        crate::workspace::memory_budget::Limits::DEFAULT,
+    )
+}
+
+pub(crate) fn settle_recall(s: &mut State, id: &str) {
+    persistence::settle_recall(s, id);
 }
 
 #[cfg(test)]
@@ -321,13 +359,14 @@ pub(crate) fn fixture_record(
     slash: bool,
     limits: crate::workspace::memory_budget::Limits,
 ) -> bool {
-    record_with_limits(s, resolved, slash, limits)
+    record_with_limits(s, resolved, slash, true, limits)
 }
 
 fn record_with_limits(
     s: &mut State,
     resolved: String,
     slash: bool,
+    durable: bool,
     limits: crate::workspace::memory_budget::Limits,
 ) -> bool {
     let Some((project, tab, session)) = scope(s) else {
@@ -379,10 +418,14 @@ fn record_with_limits(
         || new_inline_total > MAX_INLINE_BYTES
         || new_inline_files > workspace::MAX_WINDOW_DEVICE_FILES
     {
-        persistence::append(s, &resolved);
+        if durable {
+            persistence::append(s, &resolved);
+        }
         return false;
     }
-    persistence::append(s, &resolved);
+    if durable {
+        persistence::append(s, &resolved);
+    }
     let history = &mut s.prompt_history;
     if history.count(&project) >= MAX_ENTRIES
         && let Some(index) = history
@@ -471,12 +514,7 @@ pub(super) fn clear_fresh_shell(s: &mut State, expected_command: &str) -> bool {
         if recall.draft.resolve_shell(&recall.edit).as_deref() != Some(expected_command) {
             return false;
         }
-        recall.edit.clear();
-        recall
-            .draft
-            .attachments
-            .retain(|part| !matches!(part, Attachment::Pasted { .. }));
-        recall.fresh_shell_cleared = true;
+        recall.clear_shell_draft();
         return true;
     }
     if s.composer.draft.resolve_shell(&s.draft).as_deref() != Some(expected_command) {

@@ -32,6 +32,8 @@ pub mod permission_mode;
 pub mod plugins;
 pub mod previews;
 pub mod prompt;
+#[cfg(target_arch = "wasm32")]
+mod prompt_browser;
 pub mod prompt_catalogue;
 mod prompt_command;
 pub mod prompt_history;

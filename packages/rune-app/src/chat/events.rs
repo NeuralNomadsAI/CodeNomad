@@ -6,6 +6,40 @@ use crate::{
     workspace,
 };
 
+pub(crate) fn confirms_prompt(event: &Event, id: &str, role: &str) -> bool {
+    use codenomad_client::inbox::InboxDelta;
+    let matches_row = |row: &crate::Message| row.id == id && row.role == role;
+    match event {
+        Event::Message(row) => matches_row(row),
+        Event::History(rows) => rows.iter().any(|row| matches_row(row)),
+        Event::Sync(page) | Event::ReaderSync { page, .. } => {
+            page.rows.iter().any(|row| matches_row(row))
+        }
+        Event::Inbox {
+            items,
+            authoritative: true,
+            fence,
+        } if role == "user" => {
+            fence.as_ref().is_none_or(|fence| fence.is_valid())
+                && items.iter().any(|item| item.id == id)
+        }
+        Event::InboxDelta(InboxDelta::Upsert(item)) if role == "user" => item.id == id,
+        Event::InboxDelta(
+            InboxDelta::Delivery { id: native, .. } | InboxDelta::Removed(native),
+        ) if role == "user" => native == id,
+        _ => false,
+    }
+}
+
+fn defer_prompt_receipt(s: &State, attempted: &str, outcome: &transport::PromptOutcome) -> bool {
+    s.composer.pending_prompt_id() == Some(attempted)
+        && match outcome {
+            transport::PromptOutcome::Rejected => true,
+            transport::PromptOutcome::Confirmed(id) => id != attempted,
+            transport::PromptOutcome::Unconfirmed => false,
+        }
+}
+
 pub(crate) fn poll_chat(s: &mut State, limit: usize) -> bool {
     let (changed, deleted) = drain_chat(s, limit, true, true, false, None);
     if deleted {
@@ -48,6 +82,14 @@ pub(crate) fn drain_active_incoming_deleted(s: &mut State) -> bool {
 pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
     let _ = chat::reader::settle_discarded_inbox(s);
     let mut session_deleted = false;
+    let mut receipt = s.composer.deferred_prompt_receipt.take();
+    let shell_id = s
+        .composer
+        .outgoing_attempt()
+        .and_then(|(id, role)| (role == "shell").then_some(id))
+        .or_else(|| s.composer.restored_shell_receipt_id())
+        .map(str::to_owned);
+    let mut shell_seen = false;
     for _ in 0..1024 {
         let observation = s.incoming.as_ref().and_then(|r| r.try_recv().ok());
         let event = observation.or_else(|| {
@@ -60,6 +102,9 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
             })
         });
         let Some(event) = event else { break };
+        shell_seen |= shell_id
+            .as_ref()
+            .is_some_and(|id| confirms_prompt(&event, id, "shell"));
         match event {
             Event::SessionDeleted => session_deleted = true,
             Event::InboxDelta(delta) => match &delta {
@@ -81,7 +126,13 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
                 }
             }
             Event::PromptAcknowledged { attempted, outcome } => {
-                composer::acknowledge(s, &attempted, outcome);
+                if shell_id.as_ref() == Some(&attempted)
+                    || defer_prompt_receipt(s, &attempted, &outcome)
+                {
+                    receipt = Some((attempted, outcome));
+                } else {
+                    composer::acknowledge(s, &attempted, outcome);
+                }
             }
             Event::Message(m) => {
                 if m.role == "user" {
@@ -106,6 +157,11 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
         }
     }
     let _ = chat::reader::settle_discarded_inbox(s);
+    if shell_seen && let Some(id) = shell_id {
+        composer::acknowledge(s, &id, transport::PromptOutcome::Confirmed(id.clone()));
+    } else if let Some((attempted, outcome)) = receipt {
+        composer::acknowledge(s, &attempted, outcome);
+    }
     session_deleted
 }
 
@@ -135,6 +191,7 @@ fn drain_chat(
             Phase::Ready
         };
     }
+    let mut drained = false;
     for _ in 0..limit {
         let observation = s.incoming.as_ref().and_then(|r| r.try_recv().ok());
         let content = observation.is_none();
@@ -153,7 +210,13 @@ fn drain_chat(
                 )
             })
         });
-        let Some(event) = event else { break };
+        let Some(event) = event else {
+            drained = !s
+                .reader
+                .as_ref()
+                .is_some_and(chat::reader::Reader::has_deferred_sync);
+            break;
+        };
         crate::timeline::observe(s, &event);
         let stale_activity = matches!(&event, Event::ReaderSync { version, .. }
             if s.reader.as_ref().is_some_and(|reader| reader.activity_after(*version)));
@@ -927,9 +990,20 @@ fn drain_chat(
                 s.transcript_display.queue.failed();
             }
             Event::PromptAcknowledged { attempted, outcome } => {
-                composer::acknowledge(s, &attempted, outcome);
-                if s.workspace.is_some() && std::mem::take(&mut s.composer.restored) {
-                    workspace::capture(s);
+                let pending = s
+                    .composer
+                    .outgoing_attempt()
+                    .is_some_and(|(id, _)| id == attempted);
+                if defer_prompt_receipt(s, &attempted, &outcome) {
+                    // Settle after the reader lane has applied any already-available proof.
+                    s.composer.deferred_prompt_receipt = Some((attempted, outcome));
+                } else {
+                    composer::acknowledge(s, &attempted, outcome);
+                    if s.workspace.is_some()
+                        && (std::mem::take(&mut s.composer.restored) || pending)
+                    {
+                        workspace::capture(s);
+                    }
                 }
             }
             Event::Text(id, event) => {
@@ -1203,14 +1277,11 @@ fn drain_chat(
                     if !settings::conversation_authentication(s, auth) {
                         continue;
                     }
-                    // A pending prompt/slash without a prior receipt was queued before the transport exited on 401,
-                    // whereas an already-spawned shell POST runs asynchronously and its receipt is uncertain.
-                    let outcome = if s.composer.pending_shell() {
-                        transport::PromptOutcome::Unconfirmed
-                    } else {
-                        transport::PromptOutcome::Rejected
-                    };
-                    composer::settle_pending(s, outcome);
+                    // The transport emits exact refusals for undispatched commands before auth expires.
+                    // Any attempt still pending has no receipt.
+                    if s.composer.deferred_prompt_receipt.is_none() {
+                        composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
+                    }
                 }
                 s.composer.picker.set_attachments_supported(false);
                 s.status_permissions.online(false);
@@ -1228,6 +1299,13 @@ fn drain_chat(
                 }
             }
         }
+        s.revision += 1;
+        changed = true;
+    }
+    if drained && let Some((attempted, outcome)) = s.composer.deferred_prompt_receipt.take() {
+        composer::acknowledge(s, &attempted, outcome);
+        std::mem::take(&mut s.composer.restored);
+        workspace::capture(s);
         s.revision += 1;
         changed = true;
     }
@@ -1253,7 +1331,7 @@ fn drain_chat(
         if needs_transition {
             s.stream_offline = true;
             s.transcript_display.tool_clock.pause();
-            if s.composer.pending() {
+            if s.composer.pending() && s.composer.deferred_prompt_receipt.is_none() {
                 composer::settle_pending(s, transport::PromptOutcome::Unconfirmed);
             }
             s.composer.picker.set_attachments_supported(false);

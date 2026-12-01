@@ -12,7 +12,6 @@ use std::{
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(not(target_arch = "wasm32"))]
 pub const PROMPT_CONNECT_TIMEOUT: Duration = REQUEST_TIMEOUT;
-#[cfg(not(target_arch = "wasm32"))]
 pub const PROMPT_IDLE_TIMEOUT: Duration = Duration::from_secs(330);
 const MAX_TRACKED_DROPS: usize = 64;
 const MAX_TRACKED_TIMESTAMPS: usize = 4096;
@@ -323,6 +322,7 @@ impl Http {
         let mut builder = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .cookie_provider(cookies)
             .connect_timeout(connect_timeout);
         if let Some(headers) = default_headers {
@@ -1358,15 +1358,9 @@ impl Http {
     pub fn post(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
         self.request(reqwest::Method::POST, url)
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn post_prompt(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.6.prompt.client.post(url)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.0.post(url).fetch_credentials_same_origin()
-        }
+        self.6.prompt.client.post(url)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prompt_idle_timeout(&self) -> Duration {

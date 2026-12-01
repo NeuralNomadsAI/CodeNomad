@@ -1,41 +1,24 @@
 use crate::{history::Result, prompt::PromptError};
+#[cfg(not(target_arch = "wasm32"))]
 use futures_lite::StreamExt;
 use serde_json::Value;
+use std::time::Duration;
 
 const MAX_WIRE: usize = 64 * 1024 * 1024;
 const MAX_RECEIPT: usize = 64 * 1024;
 
-pub(crate) async fn read(response: reqwest::Response) -> Result<Value> {
-    #[cfg(not(target_arch = "wasm32"))]
-    let idle = Some(crate::http::REQUEST_TIMEOUT);
-    #[cfg(target_arch = "wasm32")]
-    let idle = None;
-    read_with_idle_timeout(response, idle).await
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn read_with_idle_timeout(
     response: reqwest::Response,
-    idle_timeout: Option<std::time::Duration>,
+    idle_timeout: Duration,
 ) -> Result<Value> {
     let mut projection = Projection::default();
     let mut chunks = response.bytes_stream();
     let mut wire = 0;
-    loop {
-        #[cfg(not(target_arch = "wasm32"))]
-        let next = match idle_timeout {
-            Some(limit) => tokio::time::timeout(limit, chunks.next())
-                .await
-                .map_err(|_| PromptError::Unconfirmed)?,
-            None => chunks.next().await,
-        };
-        #[cfg(target_arch = "wasm32")]
-        let next = {
-            let _ = idle_timeout;
-            chunks.next().await
-        };
-        let Some(chunk) = next else {
-            break;
-        };
+    while let Some(chunk) = tokio::time::timeout(idle_timeout, chunks.next())
+        .await
+        .map_err(|_| PromptError::Unconfirmed)?
+    {
         let chunk = chunk?;
         wire += chunk.len();
         if wire > MAX_WIRE {
@@ -44,6 +27,45 @@ pub(crate) async fn read_with_idle_timeout(
         projection.push(&chunk)?;
     }
     projection.finish()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn read_browser(
+    response: &web_sys::Response,
+    idle_timeout: Duration,
+) -> Result<Value> {
+    use js_sys::{Reflect, Uint8Array};
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    let stream = response.body().ok_or(PromptError::Unconfirmed)?;
+    let reader = stream
+        .get_reader()
+        .dyn_into::<web_sys::ReadableStreamDefaultReader>()
+        .map_err(|_| PromptError::Unconfirmed)?;
+    let mut projection = Projection::default();
+    let mut wire = 0usize;
+    loop {
+        let chunk = crate::runtime::timeout(idle_timeout, JsFuture::from(reader.read()))
+            .await
+            .ok_or(PromptError::Unconfirmed)?
+            .map_err(|_| PromptError::Unconfirmed)?;
+        if Reflect::get(&chunk, &"done".into())
+            .ok()
+            .and_then(|done| done.as_bool())
+            == Some(true)
+        {
+            return projection.finish();
+        }
+        let bytes = Reflect::get(&chunk, &"value".into())
+            .and_then(JsCast::dyn_into::<Uint8Array>)
+            .map_err(|_| PromptError::Unconfirmed)?;
+        wire += bytes.length() as usize;
+        if wire > MAX_WIRE {
+            return Err(PromptError::Unconfirmed.into());
+        }
+        projection.push(&bytes.to_vec())?;
+    }
 }
 
 #[derive(Default)]

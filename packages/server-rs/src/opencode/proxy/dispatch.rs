@@ -169,13 +169,9 @@ pub(super) async fn dispatch_upstream(ctx: DispatchContext) -> Result<Response, 
                 _ = ws_closed_headers, if !dispatched_mutation && !message_list => return Err(not_found()),
                 response = tokio::time::timeout(crate::opencode::PROXY_IDLE, upstream.send()) => match response {
                     Ok(Ok(response)) => response,
-                    Ok(Err(err)) => {
+                    Ok(Err(_)) => {
                         app.native.invalidate(&endpoint);
-                        return if send_input && err.is_connect() {
-                            Ok(super::before_dispatch_error(pre_dispatch_unavailable()))
-                        } else {
-                            Err(upstream_error())
-                        };
+                        return Err(upstream_error());
                     }
                     Err(_) => return Err(upstream_error()),
                 },

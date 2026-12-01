@@ -342,9 +342,7 @@ fn clearing_or_sending_an_inherited_draft_retires_older_closed_text() {
             s.phase = Phase::Ready;
             let mut rt = runtime(s);
             rt.update(crate::send);
-            assert!(
-                matches!(input.try_recv(), Ok(crate::transport::Command::Prompt(body)) if body.text == "Old Alpha")
-            );
+            confirm_inherited_prompt(&mut rt.state, &input);
             s = rt.state;
         }
         s.phase = Phase::Ready;
@@ -361,6 +359,23 @@ fn clearing_or_sending_an_inherited_draft_retires_older_closed_text() {
         assert_eq!(bound(&mut rt.state, &backend("alpha")), "");
         assert_eq!(bound(&mut rt.state, &backend("beta")), "Beta");
     }
+}
+
+fn confirm_inherited_prompt(
+    s: &mut State,
+    input: &codenomad_client::Receiver<crate::transport::Command>,
+) {
+    let crate::transport::Command::Prompt(prompt) = input.try_recv().unwrap() else {
+        panic!("expected prompt");
+    };
+    assert_eq!(prompt.text, "Old Alpha");
+    let id = prompt.id.unwrap();
+    crate::composer::acknowledge(
+        s,
+        &id,
+        crate::transport::PromptOutcome::Confirmed(id.clone()),
+    );
+    capture(s);
 }
 
 #[test]
@@ -412,9 +427,7 @@ fn snapshot_preserves_needed_clear_authority_and_untouched_sibling_absence() {
             s.phase = Phase::Ready;
             let mut rt = runtime(s);
             rt.update(crate::send);
-            assert!(
-                matches!(input.try_recv(), Ok(crate::transport::Command::Prompt(body)) if body.text == "Old Alpha")
-            );
+            confirm_inherited_prompt(&mut rt.state, &input);
             s = rt.state;
         } else {
             s.draft = TextEdit::new("");
@@ -464,9 +477,7 @@ fn delivered_bundles_follow_live_edits_and_sends_without_retiring_other_sessions
                 rt.state.commands = Some(commands);
                 rt.state.phase = Phase::Ready;
                 rt.update(crate::send);
-                assert!(
-                    matches!(input.try_recv(), Ok(crate::transport::Command::Prompt(body)) if body.text == "Old Alpha")
-                );
+                confirm_inherited_prompt(&mut rt.state, &input);
             } else {
                 rt.state.draft = TextEdit::new(if mode == "edited" { "New Alpha" } else { "" });
                 capture(&mut rt.state);

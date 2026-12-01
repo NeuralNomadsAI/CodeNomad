@@ -186,7 +186,8 @@ pub(super) async fn prompt_encoded(
         };
     }
     let outcome = match backend.send_encoded_prompt(Some(id), body).await {
-        Ok(ack) => PromptOutcome::Confirmed(ack.id),
+        Ok(ack) if ack.id == id => PromptOutcome::Confirmed(ack.id),
+        Ok(_) => PromptOutcome::Unconfirmed,
         Err(error)
             if matches!(
                 error.downcast_ref::<crate::prompt::PromptError>(),

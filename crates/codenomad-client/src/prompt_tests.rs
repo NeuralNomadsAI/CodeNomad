@@ -267,6 +267,37 @@ fn fresh_session_uses_the_same_projected_history_after_admission() {
 }
 
 #[test]
+fn ba106_a_different_http_receipt_cannot_settle_an_exact_prompt_attempt() {
+    use crate::{recovery::receipts, transport::PromptOutcome};
+    run(async {
+        let server = Server::new(vec![
+            json!({"data":{"id":"msg_other","sessionID":"session"}}),
+        ]);
+        let (out, _events) = crate::bounded(1);
+        let wake: crate::Wake = Arc::new(|| {});
+        let result = receipts::prompt(
+            &server.backend,
+            &out,
+            &wake,
+            &crate::stream::State::default(),
+            true,
+            "msg_attempted",
+            &Prompt {
+                id: Some("msg_attempted".into()),
+                text: "hello".into(),
+                ..Prompt::default()
+            },
+        )
+        .await;
+        assert!(matches!(
+            result,
+            receipts::PromptReceipt::Outcome(PromptOutcome::Unconfirmed)
+        ));
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+    });
+}
+
+#[test]
 fn prompt_keeps_native_fields_and_acknowledges_identical_text_by_identity() {
     run(async {
         let server = Server::new(vec![
@@ -275,6 +306,7 @@ fn prompt_keeps_native_fields_and_acknowledges_identical_text_by_identity() {
             json!({"id":"foreign","sessionID":"another"}),
             json!({"id":"invalid/id","sessionID":"session"}),
             json!({"sessionID":"session"}),
+            json!({}),
         ]);
         let text = "🦀 @reviewer";
         let mention = Mention {
@@ -349,8 +381,16 @@ fn prompt_keeps_native_fields_and_acknowledges_identical_text_by_identity() {
                 .to_string()
                 .contains("valid identity")
         );
+        assert!(
+            backend
+                .prompt(&second)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("valid identity")
+        );
         let requests = server.requests.lock().unwrap();
-        assert_eq!(requests.len(), 5);
+        assert_eq!(requests.len(), 6);
         assert!(requests.iter().all(|(line, body)| {
             line == "POST /workspaces/workspace/instance/api/session/session/prompt HTTP/1.1"
                 && body.get("parts").is_none()

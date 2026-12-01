@@ -44,6 +44,15 @@ impl DraftCopy {
     }
 }
 
+pub(super) fn saved_draft_fingerprint(saved: &super::Workspace, session: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    saved.drafts.get(session).hash(&mut hasher);
+    saved.attachment_parts.get(session).hash(&mut hasher);
+    saved.attachment_drafts.contains(session).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ClearAuthority {
     /// Hydrated from an explicit persisted `""` tombstone in a v1 snapshot.
@@ -187,6 +196,7 @@ pub(super) struct LiveDraft {
     text: Option<String>,
     parts: Option<(Draft, bool)>,
     unconfirmed: Option<crate::composer::UnconfirmedPrompt>,
+    restored_command: Option<(crate::composer::UnconfirmedPrompt, bool)>,
 }
 
 impl LiveDraft {
@@ -201,7 +211,38 @@ impl LiveDraft {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.text.is_none() && self.parts.is_none() && self.unconfirmed.is_none()
+        self.text.is_none()
+            && self.parts.is_none()
+            && self.unconfirmed.is_none()
+            && self.restored_command.is_none()
+    }
+
+    fn clear_confirmed_command(&mut self, id: &str) -> bool {
+        if !self
+            .restored_command
+            .as_ref()
+            .is_some_and(|(restore, _)| restore.id() == id)
+        {
+            return false;
+        }
+        let Some((restore, _)) = self.restored_command.take() else {
+            return false;
+        };
+        let Some(text) = &self.text else { return false };
+        let Some((draft, missing)) = self.parts.as_mut() else {
+            return false;
+        };
+        let mut edit = rune::edit::TextEdit::new(text);
+        crate::composer::literal::restore(&mut edit, &draft.literal_spans);
+        if !restore.matches_live(&edit, draft, *missing) {
+            return false;
+        }
+        self.text = Some(String::new());
+        draft
+            .attachments
+            .retain(|part| !matches!(part, crate::composer::draft::Attachment::Pasted { .. }));
+        draft.literal_spans.clear();
+        true
     }
 
     pub(super) fn clear_unconfirmed_matching(
@@ -218,7 +259,9 @@ impl LiveDraft {
             return false;
         };
         let matches = if let Some((draft, missing)) = self.parts.as_ref() {
-            let edit = rune::edit::TextEdit::new(self.text.as_deref().or(saved_text).unwrap_or(""));
+            let mut edit =
+                rune::edit::TextEdit::new(self.text.as_deref().or(saved_text).unwrap_or(""));
+            crate::composer::literal::restore(&mut edit, &draft.literal_spans);
             send.matches_live(&edit, draft, *missing || saved_has_attachment_draft)
         } else {
             send.matches_saved(
@@ -512,6 +555,13 @@ pub fn has_unconfirmed(s: &State) -> bool {
     if ui.closed_unconfirmed_id(saved, key).is_some() {
         return true;
     }
+    if ui
+        .closed
+        .iter()
+        .any(|other| same_project(other, saved) && other.view.pending_prompts.contains_key(key))
+    {
+        return true;
+    }
     ui.entries.iter().enumerate().any(|(index, entry)| {
         index != ui.active
             && matches!(&entry.saved, Tab::Workspace(other) if same_backend(other, saved))
@@ -525,8 +575,244 @@ pub fn has_unconfirmed(s: &State) -> bool {
                 || entry
                     .live_drafts
                     .get(key)
-                    .is_some_and(|live| live.unconfirmed_id().is_some()))
+                    .is_some_and(|live| live.unconfirmed_id().is_some())
+                || matches!(&entry.saved, Tab::Workspace(other) if other.view.pending_prompts.contains_key(key)))
     })
+}
+
+pub fn pending_prompt_ids(s: &State) -> Vec<String> {
+    let Some(ui) = s.workspace.as_ref() else {
+        return Vec::new();
+    };
+    let Tab::Workspace(saved) = &ui.entries[ui.active].saved else {
+        return Vec::new();
+    };
+    let Some(key) = saved.active_session_id.as_deref() else {
+        return Vec::new();
+    };
+    ui.entries
+        .iter()
+        .filter_map(|entry| match &entry.saved {
+            Tab::Workspace(workspace) => Some(workspace),
+            Tab::Blank => None,
+        })
+        .chain(ui.closed.iter())
+        .filter(|workspace| same_backend(workspace, saved))
+        .filter_map(|workspace| {
+            workspace
+                .view
+                .pending_prompts
+                .get(key)
+                .map(|p| p.id.clone())
+        })
+        .chain(ui.closed_unconfirmed_id(saved, key).map(str::to_owned))
+        .collect()
+}
+
+pub fn prompt_receipts_full(s: &State) -> bool {
+    let Some(ui) = s.workspace.as_ref() else {
+        return false;
+    };
+    ui.entries
+        .iter()
+        .filter_map(|entry| match &entry.saved {
+            Tab::Workspace(workspace) => Some(workspace),
+            Tab::Blank => None,
+        })
+        .chain(ui.closed.iter())
+        .chain(
+            s.temporary
+                .stashed_for_snapshot()
+                .and_then(|stashed| match &stashed.entry.saved {
+                    Tab::Workspace(workspace) => Some(workspace),
+                    Tab::Blank => None,
+                }),
+        )
+        .map(|workspace| {
+            workspace.view.pending_prompts.len() + workspace.view.pending_commands.len()
+        })
+        .sum::<usize>()
+        >= super::MAX_UNCONFIRMED_LOCKS
+}
+
+pub fn matches_saved_command(s: &State, fingerprint: &str) -> bool {
+    let Some(ui) = s.workspace.as_ref() else {
+        return false;
+    };
+    let Tab::Workspace(owner) = &ui.entries[ui.active].saved else {
+        return false;
+    };
+    let Some(session) = owner.active_session_id.as_deref() else {
+        return false;
+    };
+    let matches = |workspace: &super::Workspace| {
+        same_backend(workspace, owner)
+            && workspace
+                .view
+                .pending_commands
+                .values()
+                .any(|receipt| receipt.session == session && receipt.fingerprint == fingerprint)
+    };
+    ui.entries
+        .iter()
+        .any(|entry| matches!(&entry.saved, Tab::Workspace(saved) if matches(saved)))
+        || ui.closed.iter().any(matches)
+        || s.temporary.stashed_for_snapshot().is_some_and(
+            |stashed| matches!(&stashed.entry.saved, Tab::Workspace(saved) if matches(saved)),
+        )
+}
+
+fn settle_saved_command(saved: &mut super::Workspace, id: &str, accepted: bool) -> bool {
+    let Some(command) = saved.view.pending_commands.remove(id) else {
+        return false;
+    };
+    if accepted
+        && command
+            .draft_fingerprint
+            .as_ref()
+            .is_some_and(|digest| *digest == saved_draft_fingerprint(saved, &command.session))
+    {
+        saved.drafts.remove(&command.session);
+        if saved
+            .attachment_parts
+            .get_mut(&command.session)
+            .is_some_and(SavedParts::clear_shell_text)
+        {
+            saved.attachment_drafts.remove(&command.session);
+            saved.attachment_parts.remove(&command.session);
+        }
+        saved.view.shell_drafts.remove(&command.session);
+    }
+    true
+}
+
+pub fn finish_saved_command(s: &mut State, id: &str, accepted: bool) {
+    let Some(ui) = s.workspace.as_mut() else {
+        return;
+    };
+    finish_saved_command_for(s.temporary.stashed_for_snapshot_mut(), ui, id, accepted);
+}
+
+pub fn reconcile_saved_shells(s: &mut State) {
+    let Some(ui) = s.workspace.as_ref() else {
+        return;
+    };
+    let Tab::Workspace(owner) = &ui.entries[ui.active].saved else {
+        return;
+    };
+    let Some(session) = owner.active_session_id.as_deref() else {
+        return;
+    };
+    let ids: std::collections::BTreeSet<_> = ui
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.saved {
+            Tab::Workspace(saved) => Some(saved),
+            Tab::Blank => None,
+        })
+        .chain(ui.closed.iter())
+        .filter(|saved| same_backend(owner, saved))
+        .flat_map(|saved| saved.view.pending_commands.iter())
+        .filter(|(id, receipt)| {
+            receipt.session == session
+                && s.messages
+                    .iter()
+                    .any(|row| row.role == "shell" && row.id.as_str() == id.as_str())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in ids {
+        crate::composer::recall::settle_recall(s, &id);
+        s.composer.mark_shell_received(&id);
+        finish_saved_command(s, &id, true);
+        s.composer.clear_confirmed_command_draft(&mut s.draft, &id);
+    }
+}
+
+fn finish_saved_command_for(
+    stashed: Option<&mut super::StashedTemporary>,
+    ui: &mut Ui,
+    id: &str,
+    accepted: bool,
+) {
+    let mut changed = false;
+    let mut resync = Vec::new();
+    for entry in &mut ui.entries {
+        if let Tab::Workspace(saved) = &mut entry.saved {
+            if accepted
+                && let Some(receipt) = saved.view.pending_commands.get(id)
+                && let Some(live) = entry.live_drafts.get_mut(&receipt.session)
+                && live.clear_confirmed_command(id)
+            {
+                saved.view.shell_drafts.remove(&receipt.session);
+                let parts = live.parts.as_ref().and_then(|(draft, missing)| {
+                    SavedParts::capture(draft, *missing, &rune::edit::TextEdit::default())
+                });
+                saved.drafts.remove(&receipt.session);
+                if let Some(parts) = parts {
+                    saved.attachment_drafts.insert(receipt.session.clone());
+                    saved
+                        .attachment_parts
+                        .insert(receipt.session.clone(), parts);
+                } else {
+                    saved.attachment_drafts.remove(&receipt.session);
+                    saved.attachment_parts.remove(&receipt.session);
+                }
+                changed = true;
+            }
+            changed |= settle_saved_command(saved, id, accepted);
+        }
+        if let Some(cache) = &mut entry.cache {
+            if accepted {
+                changed |= cache.clear_confirmed_command_draft(id);
+            } else {
+                cache.reject_restored_command(id);
+            }
+        }
+    }
+    for saved in &mut ui.closed {
+        let session = saved
+            .view
+            .pending_commands
+            .get(id)
+            .map(|command| command.session.clone());
+        changed |= settle_saved_command(saved, id, accepted);
+        if accepted && let Some(session) = session {
+            resync.push((super::ProjectScope::from_workspace(saved), session));
+        }
+    }
+    if let Some(stashed) = stashed
+        && let Tab::Workspace(saved) = &mut stashed.entry.saved
+    {
+        changed |= settle_saved_command(saved, id, accepted);
+        if let Some(cache) = &mut stashed.entry.cache {
+            if accepted {
+                changed |= cache.clear_confirmed_command_draft(id);
+            } else {
+                cache.reject_restored_command(id);
+            }
+        }
+    }
+    for (scope, session) in resync {
+        sync_pending_closed_projections(ui, &scope, &session);
+    }
+    if changed {
+        ui.changed();
+    }
+}
+
+fn settle_saved_prompt(saved: &mut super::Workspace, key: &str, attempt_id: &str) -> Option<bool> {
+    let prompt = saved
+        .view
+        .pending_prompts
+        .get(key)
+        .filter(|prompt| prompt.id == attempt_id)?;
+    let owns = prompt
+        .draft_fingerprint
+        .as_ref()
+        .is_some_and(|digest| *digest == saved_draft_fingerprint(saved, key));
+    saved.view.pending_prompts.remove(key);
+    Some(owns)
 }
 
 pub(super) fn confirm_unconfirmed_for(
@@ -577,6 +863,7 @@ pub(super) fn confirm_unconfirmed_for(
             let mut cleared_draft = false;
             if index == ui.active {
                 if same_active_session {
+                    s.composer.mark_prompt_received(attempt_id);
                     cleared_draft |= s
                         .composer
                         .confirm_unconfirmed_matching(&mut s.draft, attempt_id);
@@ -603,7 +890,12 @@ pub(super) fn confirm_unconfirmed_for(
             if entry.live_drafts.get(key).is_some_and(LiveDraft::is_empty) {
                 entry.live_drafts.remove(key);
             }
-            if cleared_draft && let Tab::Workspace(current) = &mut entry.saved {
+            if let Tab::Workspace(current) = &mut entry.saved {
+                let saved_confirmation = settle_saved_prompt(current, key, attempt_id);
+                persisted_changed |= saved_confirmation.is_some();
+                if !cleared_draft && saved_confirmation != Some(true) {
+                    continue;
+                }
                 let mut removed_any = current.drafts.remove(key).is_some();
                 removed_any |= current.attachment_drafts.remove(key);
                 removed_any |= current.attachment_parts.remove(key).is_some();
@@ -611,30 +903,33 @@ pub(super) fn confirm_unconfirmed_for(
                     entry.cleared.insert(key.into());
                     entry.restored_drafts.remove(key);
                     entry.superseded_on_delete.remove(key);
-                    let auth = match entry.derived_from.remove(key) {
-                        Some(origin) => ClearAuthority::Copy(origin),
-                        None => ClearAuthority::LocalOnly,
-                    };
-                    entry.clear_authority.insert(key.into(), auth);
+                    entry.derived_from.remove(key);
+                    entry
+                        .clear_authority
+                        .insert(key.into(), ClearAuthority::LocalOnly);
                     persisted_changed = true;
                 }
             }
         }
     }
-    if let Some(unconfirmed) = matched.as_ref() {
-        for (closed_idx, closed) in ui.closed.iter_mut().enumerate() {
+    for (closed_idx, closed) in ui.closed.iter_mut().enumerate() {
+        if same_project(closed, saved) {
+            let saved_confirmation = settle_saved_prompt(closed, key, attempt_id);
+            persisted_changed |= saved_confirmation.is_some();
             let owns_attempt = ui
                 .closed_unconfirmed_attempts
                 .get(closed_idx)
                 .and_then(|attempts| attempts.get(key))
                 .is_some_and(|recorded| recorded == attempt_id);
-            if owns_attempt
-                && same_project(closed, saved)
-                && unconfirmed.matches_saved(
-                    closed.drafts.get(key).map(String::as_str),
-                    closed.attachment_parts.get(key),
-                    closed.attachment_drafts.contains(key),
-                )
+            if saved_confirmation == Some(true)
+                || (owns_attempt
+                    && matched.as_ref().is_some_and(|unconfirmed| {
+                        unconfirmed.matches_saved(
+                            closed.drafts.get(key).map(String::as_str),
+                            closed.attachment_parts.get(key),
+                            closed.attachment_drafts.contains(key),
+                        )
+                    }))
             {
                 let mut removed_closed = closed.drafts.remove(key).is_some();
                 removed_closed |= closed.attachment_drafts.remove(key);
@@ -804,6 +1099,16 @@ pub fn unconfirmed_drafts_full(s: &State) -> bool {
 
 pub(super) fn capture_draft(item: &mut super::Entry, s: &State) -> bool {
     let (edit, draft, missing) = crate::composer::recall::fresh(s);
+    let shell_in_flight = s
+        .composer
+        .outgoing_attempt()
+        .is_some_and(|(_, role)| role == "shell");
+    let pending_draft =
+        (edit.text.is_empty() && (draft.attachments.is_empty() || shell_in_flight) && !missing)
+            .then(|| s.composer.pending_input_draft())
+            .flatten();
+    let (edit, draft, missing) =
+        pending_draft.map_or((edit, draft, missing), |(edit, draft)| (edit, draft, false));
     let text = &edit.text;
     let mut changed = false;
     let no_session_capture = s.no_session_composer_active() && s.composer.no_session_bound;
@@ -817,9 +1122,74 @@ pub(super) fn capture_draft(item: &mut super::Entry, s: &State) -> bool {
         }
     {
         let key = key.as_str();
+        if key != NO_SESSION_DRAFT_ID {
+            if let Some((id, accepted)) = s.composer.settled_command() {
+                changed |= settle_saved_command(saved, id, accepted);
+            }
+            if let Some((id, fingerprint, shell)) = s.composer.pending_command_receipt()
+                && !saved.view.pending_commands.contains_key(id)
+            {
+                saved.view.pending_commands.insert(
+                    id.to_owned(),
+                    super::super::SavedCommand {
+                        session: key.to_owned(),
+                        fingerprint,
+                        draft_fingerprint: None,
+                        shell,
+                    },
+                );
+                changed = true;
+            }
+        }
         let too_long = oversized(text);
         let has_device_parts = draft.inline_usage().0 != 0;
+        if !text.is_empty()
+            && (s.composer.shell_mode && saved.view.shell_drafts.contains(key)
+                || s.composer.holds_shell_draft(edit, draft, missing)
+                || pending_draft.is_some()
+                    && s.composer
+                        .outgoing_attempt()
+                        .is_some_and(|(_, role)| role == "shell"))
+            && (saved.view.shell_drafts.contains(key)
+                || saved.view.shell_drafts.len() < super::super::MAX_DRAFTS)
+        {
+            changed |= saved.view.shell_drafts.insert(key.to_owned());
+        } else {
+            changed |= saved.view.shell_drafts.remove(key);
+        }
         let unconfirmed = s.composer.clone_unconfirmed();
+        let update_prompt = |saved: &mut super::Workspace| {
+            if key == NO_SESSION_DRAFT_ID {
+                return false;
+            }
+            let next = s
+                .composer
+                .unconfirmed_state()
+                .filter(|send| saved.view.pending_prompts.contains_key(key) || !send.is_edited())
+                .map(|send| super::super::SavedPrompt {
+                    id: send.id().to_owned(),
+                    draft_fingerprint: (!too_long && send.matches_live(edit, draft, missing))
+                        .then(|| saved_draft_fingerprint(saved, key)),
+                })
+                .or_else(|| {
+                    s.composer
+                        .pending_prompt_id()
+                        .map(|id| super::super::SavedPrompt {
+                            id: id.to_owned(),
+                            draft_fingerprint: (pending_draft.is_some() && !too_long)
+                                .then(|| saved_draft_fingerprint(saved, key)),
+                        })
+                });
+            if saved.view.pending_prompts.get(key) == next.as_ref() {
+                return false;
+            }
+            if let Some(prompt) = next {
+                saved.view.pending_prompts.insert(key.into(), prompt);
+            } else {
+                saved.view.pending_prompts.remove(key);
+            }
+            true
+        };
         if too_long || has_device_parts || unconfirmed.is_some() {
             let live = item.live_drafts.entry(key.into()).or_default();
             live.text = too_long.then(|| text.clone());
@@ -829,6 +1199,9 @@ pub(super) fn capture_draft(item: &mut super::Entry, s: &State) -> bool {
                 (draft, missing)
             });
             live.unconfirmed = unconfirmed;
+            live.restored_command = too_long
+                .then(|| s.composer.restored_command_state())
+                .flatten();
         } else {
             item.live_drafts.remove(key);
         }
@@ -837,7 +1210,7 @@ pub(super) fn capture_draft(item: &mut super::Entry, s: &State) -> bool {
             item.superseded_on_delete.remove(key);
             item.cleared.remove(key);
             item.clear_authority.remove(key);
-            return false;
+            return update_prompt(saved) || changed;
         }
         let restored_before = item.restored_drafts.get(key).cloned();
         let parts = SavedParts::capture(draft, missing, edit);
@@ -866,6 +1239,31 @@ pub(super) fn capture_draft(item: &mut super::Entry, s: &State) -> bool {
             false
         };
         changed |= text_changed;
+        if saved
+            .view
+            .pending_commands
+            .values()
+            .any(|receipt| receipt.session == key)
+        {
+            let fingerprint = saved_draft_fingerprint(saved, key);
+            for (id, receipt) in &mut saved.view.pending_commands {
+                if receipt.session == key {
+                    let next = (s
+                        .composer
+                        .restored_command_matches(id, edit, draft, missing)
+                        || pending_draft.is_some()
+                            && s.composer
+                                .outgoing_attempt()
+                                .is_some_and(|(attempt, _)| attempt == id))
+                    .then(|| fingerprint.clone());
+                    if receipt.draft_fingerprint != next {
+                        receipt.draft_fingerprint = next;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed |= update_prompt(saved);
         let still_restored = !has_device_parts
             && restored_before
                 .as_ref()
@@ -899,6 +1297,177 @@ pub fn draft_changed(s: &mut State, _: &mut Tx) {
     capture(s);
 }
 
+pub(super) struct OutgoingPrompt {
+    scope: super::ProjectScope,
+    session: String,
+    id: String,
+    role: &'static str,
+    incoming: codenomad_client::Receiver<crate::transport::Event>,
+    reader: Option<crate::chat::reader::Reader>,
+    outcome: Option<crate::transport::PromptOutcome>,
+}
+
+pub(super) fn settle_outgoing_prompt(s: &mut State) {
+    let attempt = s
+        .composer
+        .outgoing_attempt()
+        .or_else(|| {
+            s.composer
+                .restored_shell_receipt_id()
+                .map(|id| (id, "shell"))
+        })
+        .or_else(|| s.composer.unconfirmed_id().map(|id| (id, "user")));
+    if let Some((id, role)) = attempt
+        && let Some(ui) = s.workspace.as_mut()
+        && let Tab::Workspace(saved) = &ui.entries[ui.active].saved
+        && let Some(session) = saved.active_session_id.clone()
+        && ui.entries[ui.active]
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.session == session)
+        && ui.outgoing_prompts.len() < super::MAX_UNCONFIRMED_LOCKS
+        && let Some(incoming) = s.incoming.take()
+    {
+        let mut reader = s.reader.take();
+        if let Some(reader) = &mut reader {
+            reader.retire_for_prompt_receipt();
+        }
+        ui.outgoing_prompts.push(OutgoingPrompt {
+            scope: super::ProjectScope::from_workspace(saved),
+            session,
+            id: id.to_owned(),
+            role,
+            incoming,
+            reader,
+            outcome: None,
+        });
+    }
+    crate::composer::settle_pending(s, crate::transport::PromptOutcome::Unconfirmed);
+}
+
+pub(super) fn poll_outgoing_prompts(s: &mut State, ui: &mut Ui) -> bool {
+    use crate::transport::{Event, PromptOutcome};
+
+    let mut pending = std::mem::take(&mut ui.outgoing_prompts);
+    let mut changed = false;
+    pending.retain_mut(|prompt| {
+        let mut confirmed = prompt
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.take_departed_prompt_evidence(&prompt.id, prompt.role));
+        let mut rejected = false;
+        while let Ok(event) = prompt.incoming.try_recv() {
+            confirmed |= crate::chat::events::confirms_prompt(&event, &prompt.id, prompt.role);
+            match event {
+                Event::PromptAcknowledged { attempted, outcome } if attempted == prompt.id => {
+                    confirmed |= matches!(outcome, PromptOutcome::Confirmed(_));
+                    rejected |= matches!(outcome, PromptOutcome::Rejected);
+                }
+                _ => {}
+            }
+        }
+        confirmed |= prompt
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.take_departed_prompt_evidence(&prompt.id, prompt.role));
+        if confirmed {
+            prompt.outcome = Some(PromptOutcome::Confirmed(prompt.id.clone()));
+        } else if rejected && prompt.outcome.is_none() {
+            prompt.outcome = Some(PromptOutcome::Rejected);
+        }
+        if let Some(outcome) = prompt.outcome.take() {
+            crate::composer::recall::settle_recall(s, &prompt.id);
+            if prompt.role == "user" {
+                let saved = ui
+                    .entries
+                    .iter()
+                    .filter_map(|entry| match &entry.saved {
+                        Tab::Workspace(saved) => Some(saved),
+                        Tab::Blank => None,
+                    })
+                    .chain(ui.closed.iter())
+                    .find(|saved| prompt.scope.matches(saved))
+                    .cloned();
+                if let Some(saved) = saved {
+                    if matches!(outcome, PromptOutcome::Confirmed(_)) {
+                        confirm_unconfirmed_for(s, ui, &saved, &prompt.session, &prompt.id);
+                    } else {
+                        reject_unconfirmed_for(s, ui, &saved, &prompt.session, &prompt.id);
+                    }
+                } else if s.temporary.stashed_for_snapshot().is_some_and(|stashed| {
+                    matches!(&stashed.entry.saved, Tab::Workspace(saved) if prompt.scope.matches(saved))
+                }) {
+                    prompt.outcome = Some(outcome);
+                    return true;
+                }
+            } else {
+                finish_saved_command_for(
+                    s.temporary.stashed_for_snapshot_mut(), ui, &prompt.id,
+                    matches!(outcome, PromptOutcome::Confirmed(_)),
+                );
+                crate::composer::acknowledge(s, &prompt.id, outcome);
+            }
+            changed = true;
+            return false;
+        }
+        !prompt.incoming.is_closed() || !prompt.incoming.is_empty()
+    });
+    ui.outgoing_prompts = pending;
+    changed
+}
+
+fn reject_unconfirmed_for(
+    s: &mut State,
+    ui: &mut Ui,
+    saved: &super::Workspace,
+    session: &str,
+    id: &str,
+) {
+    ui.forget_closed_unconfirmed(saved, session, id);
+    for (index, entry) in ui.entries.iter_mut().enumerate() {
+        let Tab::Workspace(current) = &mut entry.saved else {
+            continue;
+        };
+        if !same_backend(current, saved) {
+            continue;
+        }
+        if current
+            .view
+            .pending_prompts
+            .get(session)
+            .is_some_and(|prompt| prompt.id == id)
+        {
+            current.view.pending_prompts.remove(session);
+        }
+        if let Some(live) = entry.live_drafts.get_mut(session)
+            && live.unconfirmed_id() == Some(id)
+        {
+            live.unconfirmed = None;
+        }
+        if current.active_session_id.as_deref() == Some(session) {
+            if index == ui.active {
+                s.composer.reject_unconfirmed(id);
+            } else if let Some(cache) = &mut entry.cache {
+                cache.reject_unconfirmed(id);
+            }
+        }
+    }
+    for workspace in &mut ui.closed {
+        if same_backend(workspace, saved)
+            && workspace
+                .view
+                .pending_prompts
+                .get(session)
+                .is_some_and(|prompt| prompt.id == id)
+        {
+            workspace.view.pending_prompts.remove(session);
+        }
+    }
+    let scope = super::ProjectScope::from_workspace(saved);
+    sync_pending_closed_projections(ui, &scope, session);
+    ui.changed();
+}
+
 pub fn bound(s: &mut State, backend: &Backend) -> String {
     bound_with_adopt(s, backend, false)
 }
@@ -909,11 +1478,15 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
     let previous = super::active_session(s).map(str::to_owned);
     let same_session =
         !s.screen.is_launcher() && previous.as_deref() == Some(backend.session.as_str());
-    let stream_deleted = if !same_session && previous.is_some() {
+    let reloading_inflight = same_session && s.composer.pending();
+    let stream_deleted = if previous.is_some() && (!same_session || reloading_inflight) {
         crate::chat::events::drain_outgoing_incoming_deleted(s)
     } else {
         false
     };
+    if !same_session || reloading_inflight {
+        settle_outgoing_prompt(s);
+    }
     capture(s);
     let outgoing_deleted = if !same_session {
         drain_window_deleted_sessions(s);
@@ -975,11 +1548,17 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         item.derived_from.remove(&backend.session);
     }
     saved.active_session_id = Some(backend.session.clone());
+    if reloading_inflight {
+        ui.changed();
+        return s.draft.text.clone();
+    }
     let live = item.live_drafts.get(&backend.session);
     if !same_session {
         if let Some(unconfirmed) = live.and_then(|draft| draft.unconfirmed.as_ref()) {
             s.composer.restore_unconfirmed(unconfirmed.clone());
-        } else if let Some(unconfirmed) = closed_unconfirmed {
+        } else if !saved.view.pending_prompts.contains_key(&backend.session)
+            && let Some(unconfirmed) = closed_unconfirmed
+        {
             // Preserve the erasable unconfirmed payload ONLY when this tab actually received the
             // closed tab that owned that attempt; otherwise restore an anti-replay lock only so
             // late confirmation cannot erase an independent draft with identical text.
@@ -1009,6 +1588,47 @@ pub fn bound_with_adopt(s: &mut State, backend: &Backend, adopt_recovered: bool)
         .or_else(|| saved.drafts.get(&backend.session))
         .cloned()
         .unwrap_or_default();
+    if !same_session
+        && s.composer.unconfirmed_id().is_none()
+        && let Some(prompt) = saved.view.pending_prompts.get(&backend.session)
+    {
+        let restored = if prompt
+            .draft_fingerprint
+            .as_ref()
+            .is_some_and(|digest| *digest == saved_draft_fingerprint(saved, &backend.session))
+        {
+            crate::composer::UnconfirmedPrompt::with_restored_draft(
+                prompt.id.clone(),
+                rune::edit::TextEdit::new(&draft),
+                s.composer.draft.clone(),
+            )
+        } else {
+            crate::composer::UnconfirmedPrompt::locked(prompt.id.clone())
+        };
+        s.composer.restore_unconfirmed(restored);
+    }
+    if let Some((id, receipt)) = saved.view.pending_commands.iter().find(|(_, receipt)| {
+        receipt.session == backend.session
+            && receipt
+                .draft_fingerprint
+                .as_ref()
+                .is_some_and(|digest| *digest == saved_draft_fingerprint(saved, &backend.session))
+    }) {
+        s.composer.restore_owned_command_draft(
+            id.clone(),
+            rune::edit::TextEdit::new(&draft),
+            receipt.shell,
+        );
+    } else if let Some((restore, shell)) = live.and_then(|live| live.restored_command.as_ref()) {
+        s.composer.restore_owned_command_draft(
+            restore.id().to_owned(),
+            rune::edit::TextEdit::new(&draft),
+            *shell,
+        );
+    }
+    if !same_session && saved.view.shell_drafts.contains(&backend.session) {
+        s.composer.shell_mode = true;
+    }
     ui.changed();
     draft
 }
@@ -1101,6 +1721,38 @@ fn deliver_draft(ui: &mut Ui, id: &str) -> DeliveredClosed {
             None => DeliveredClosed::Independent,
         },
     };
+    if let Some(index) = delivered_closed_idx
+        && let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
+        && !saved.view.pending_prompts.contains_key(id)
+        && let Some(prompt) = ui.closed[index].view.pending_prompts.remove(id)
+    {
+        saved.view.pending_prompts.insert(id.to_owned(), prompt);
+    }
+    if let Some(index) = delivered_closed_idx
+        && let Tab::Workspace(saved) = &mut ui.entries[ui.active].saved
+    {
+        let archived = &mut ui.closed[index];
+        if archived.view.shell_drafts.remove(id)
+            && saved.view.shell_drafts.len() < super::super::MAX_DRAFTS
+        {
+            saved.view.shell_drafts.insert(id.to_owned());
+        }
+        let fingerprint = saved_draft_fingerprint(archived, id);
+        let ids: Vec<_> = archived
+            .view
+            .pending_commands
+            .iter()
+            .filter(|(_, receipt)| {
+                receipt.session == id && receipt.draft_fingerprint.as_ref() == Some(&fingerprint)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Some(receipt) = archived.view.pending_commands.remove(&id) {
+                saved.view.pending_commands.insert(id, receipt);
+            }
+        }
+    }
     let last_tombstone_idx = ui.closed.iter().enumerate().rev().find_map(|(idx, w)| {
         (same_project(&scope, w)
             && w.drafts.get(id).is_some_and(String::is_empty)
@@ -1368,6 +2020,7 @@ fn insert_moved_draft(
                 text: live.text.filter(|t| !t.is_empty()),
                 parts: live.parts,
                 unconfirmed: None,
+                restored_command: None,
             },
         );
     }
@@ -1955,6 +2608,14 @@ fn recover_missing_session_draft_with_uuid_impl(
             let Tab::Workspace(mut saved) = std::mem::replace(&mut entry.saved, Tab::Blank) else {
                 continue;
             };
+            mutated |= saved.view.pending_prompts.remove(session_id).is_some();
+            mutated |= saved.view.shell_drafts.remove(session_id);
+            let before = saved.view.pending_commands.len();
+            saved
+                .view
+                .pending_commands
+                .retain(|_, command| command.session != session_id);
+            mutated |= before != saved.view.pending_commands.len();
             if saved.active_session_id.as_deref() == Some(session_id) {
                 saved.active_session_id = None;
                 if let Some(binding) = entry.binding.as_mut()
@@ -2027,6 +2688,18 @@ fn recover_missing_session_draft_with_uuid_impl(
             ui.closed_pending_deleted
                 .retain(|(c_scope, c_id)| !(c_scope.matches(&scope) && c_id == session_id));
             ui.forget_closed_unconfirmed_session(&scope, session_id);
+            for closed in &mut ui.closed {
+                if same_project(closed, &scope) {
+                    mutated |= closed.view.pending_prompts.remove(session_id).is_some();
+                    mutated |= closed.view.shell_drafts.remove(session_id);
+                    let before = closed.view.pending_commands.len();
+                    closed
+                        .view
+                        .pending_commands
+                        .retain(|_, command| command.session != session_id);
+                    mutated |= before != closed.view.pending_commands.len();
+                }
+            }
         }
 
         if mutated {
@@ -3582,6 +4255,614 @@ mod tests {
             !any_inactive_resurrected,
             "queued confirmation on inactive cached tab must clear prompt before session.deleted recovery"
         );
+    }
+
+    #[test]
+    fn ba106_full_receipt_budget_keeps_other_drafts_and_refuses_new_prompts() {
+        let mut ui = Ui::new();
+        let mut saved = super::super::Workspace {
+            backend_id: None,
+            server_id: None,
+            folder: "/repo".into(),
+            project_name: None,
+            temporary: false,
+            occurrence: 0,
+            workspace_id: None,
+            active_session_id: Some("ses_next".into()),
+            drafts: Default::default(),
+            attachment_drafts: Default::default(),
+            attachment_parts: Default::default(),
+            view: Default::default(),
+        };
+        saved.drafts.insert("ses_next".into(), "fresh draft".into());
+        for index in 0..super::super::MAX_UNCONFIRMED_LOCKS {
+            saved.view.pending_prompts.insert(
+                format!("ses_{index}"),
+                super::super::super::SavedPrompt {
+                    id: format!("msg_{index}"),
+                    draft_fingerprint: None,
+                },
+            );
+        }
+        ui.entries[0].saved = Tab::Workspace(saved);
+        ui.fixture_ready();
+        let mut state = crate::init();
+        state.workspace = Some(ui);
+        state.phase = crate::Phase::Ready;
+        state.draft = rune::edit::TextEdit::new("fresh draft");
+        let (sender, commands) = codenomad_client::bounded(1);
+        state.commands = Some(sender);
+        assert!(prompt_receipts_full(&state));
+        assert!(!crate::composer::can_send(&state));
+        assert!(commands.is_empty());
+        let snapshot = state.workspace.as_ref().unwrap().snapshot();
+        let bytes = super::super::super::encode(&snapshot).unwrap();
+        let restored = super::super::super::decode(&bytes).unwrap();
+        let Tab::Workspace(saved) = &restored.tabs[0] else {
+            panic!("workspace removed");
+        };
+        assert_eq!(saved.drafts["ses_next"], "fresh draft");
+        assert_eq!(
+            saved.view.pending_prompts.len(),
+            super::super::MAX_UNCONFIRMED_LOCKS
+        );
+    }
+
+    #[test]
+    fn ba106_snapshot_and_closed_prompt_reconciliation_preserve_an_independent_twin() {
+        use crate::transport::{Command, Event};
+        let mut rt = rune::Runtime::new(
+            crate::init(),
+            crate::view,
+            (800.0, 600.0),
+            rune::Env::new(false, 1.0),
+        );
+        let mut ui = Ui::new();
+        ui.fixture_ready();
+        rt.state.workspace = Some(ui);
+        rt.state.screen = crate::Screen::Launcher(Box::new(crate::launcher::Launcher::fixture()));
+        let project = crate::catalog::Project {
+            id: "ws".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses_same".into();
+        rt.state.screen.launcher_mut().unwrap().project = Some(project.clone());
+        crate::workspace::opened(&mut rt.state, &project);
+        bound(&mut rt.state, &backend);
+        let (cmd_tx, cmd_rx) = codenomad_client::bounded(1);
+        rt.state.commands = Some(cmd_tx);
+        rt.state.phase = crate::Phase::Ready;
+        rt.state.draft = rune::edit::TextEdit::new("same text");
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        let Command::Prompt(prompt) = cmd_rx.try_recv().unwrap() else {
+            panic!("expected prompt");
+        };
+        let id = prompt.id.unwrap();
+        let inflight = rt.state.workspace.as_ref().unwrap().snapshot();
+        let encoded = super::super::super::encode(&inflight).unwrap();
+        let inflight = super::super::super::decode(&encoded).unwrap();
+        let Tab::Workspace(owner) = &inflight.tabs[inflight.active.unwrap()] else {
+            panic!("expected owner");
+        };
+        assert_eq!(owner.drafts["ses_same"], "same text");
+        assert_eq!(owner.view.pending_prompts["ses_same"].id, id);
+
+        let mut twin = owner.clone();
+        twin.occurrence = 1;
+        twin.view.pending_prompts.clear();
+        let mut closed = owner.clone();
+        closed.view.archived_for_prompt_receipts = true;
+        let archived = super::super::super::Snapshot {
+            tabs: vec![Tab::Workspace(twin), Tab::Workspace(closed)],
+            active: Some(0),
+            ..inflight
+        };
+        let archived =
+            super::super::super::decode(&super::super::super::encode(&archived).unwrap()).unwrap();
+        let mut restored = Ui::new();
+        restored.hydrate(archived);
+        restored.fixture_ready();
+        let mut second = crate::init();
+        second.workspace = Some(restored);
+        second.draft = rune::edit::TextEdit::new("same text");
+        let ui = second.workspace.as_mut().unwrap();
+        ui.entries[0].binding = Some(backend);
+        let (out, incoming) = codenomad_client::bounded(1);
+        second.incoming = Some(incoming);
+        assert!(has_unconfirmed(&second));
+        out.try_send(Event::Message(crate::Message {
+            id: id.clone(),
+            role: "user".into(),
+            body: "same text".into(),
+            completed: true,
+            usage: None,
+            parts: vec![],
+        }))
+        .unwrap();
+        crate::chat::events::poll_chat(&mut second, 64);
+        assert!(!has_unconfirmed(&second));
+        assert_eq!(second.draft.text, "same text");
+        let snapshot = second.workspace.as_ref().unwrap().snapshot();
+        assert_eq!(snapshot.tabs.len(), 1);
+        let Tab::Workspace(twin) = &snapshot.tabs[0] else {
+            panic!("expected twin")
+        };
+        assert_eq!(twin.drafts["ses_same"], "same text");
+
+        let (out, incoming) = codenomad_client::bounded(1);
+        rt.state.incoming = Some(incoming);
+        out.try_send(Event::PromptAcknowledged {
+            attempted: id,
+            outcome: crate::transport::PromptOutcome::Rejected,
+        })
+        .unwrap();
+        super::super::settle_prompt_receipts_for_finish(&mut rt.state);
+        capture(&mut rt.state);
+        let snapshot = rt.state.workspace.as_ref().unwrap().snapshot();
+        let Tab::Workspace(saved) = &snapshot.tabs[0] else {
+            panic!("expected workspace")
+        };
+        assert!(saved.view.pending_prompts.is_empty());
+        assert_eq!(saved.drafts["ses_same"], "same text");
+    }
+
+    #[test]
+    fn ba106_settled_receipt_does_not_remove_other_archived_drafts_on_reload() {
+        let mut snapshot = store_snapshot_with_pending_prompt();
+        let Tab::Workspace(owner) = &mut snapshot.tabs[1] else {
+            panic!("expected archive");
+        };
+        owner
+            .drafts
+            .insert("ses_other".into(), "independent draft".into());
+        let owner = owner.clone();
+        let mut ui = Ui::new();
+        ui.hydrate(snapshot);
+        let mut s = crate::init();
+        reject_unconfirmed_for(&mut s, &mut ui, &owner, "ses_pending", "msg_pending");
+        let mut reloaded = Ui::new();
+        reloaded.hydrate(
+            crate::workspace::decode(&crate::workspace::encode(&ui.snapshot()).unwrap()).unwrap(),
+        );
+        assert_eq!(reloaded.closed[0].drafts["ses_pending"], "submitted");
+        assert_eq!(reloaded.closed[0].drafts["ses_other"], "independent draft");
+        assert!(reloaded.closed[0].view.pending_prompts.is_empty());
+    }
+
+    #[test]
+    fn ba106_same_session_rebind_keeps_the_old_receipt_channel() {
+        use crate::transport::{Command, Event, PromptOutcome};
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let project = crate::catalog::Project {
+            id: "ws".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        s.screen.launcher_mut().unwrap().project = Some(project.clone());
+        crate::workspace::opened(&mut s, &project);
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses_same".into();
+        bound(&mut s, &backend);
+        s.show_chat();
+        let (sender, commands) = codenomad_client::bounded(1);
+        let (out, incoming) = codenomad_client::bounded(1);
+        s.phase = crate::Phase::Ready;
+        s.commands = Some(sender);
+        s.incoming = Some(incoming);
+        s.draft = rune::edit::TextEdit::new("waiting on receipt");
+        let mut rt = rune::Runtime::new(s, crate::view, (800.0, 600.0), rune::Env::new(false, 1.0));
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        let Command::Prompt(prompt) = commands.try_recv().unwrap() else {
+            panic!("expected prompt");
+        };
+        let id = prompt.id.unwrap();
+        let draft = bound(&mut rt.state, &backend);
+        rt.state.draft = rune::edit::TextEdit::new(draft);
+        assert!(!rt.state.composer.pending());
+        assert_eq!(rt.state.composer.unconfirmed_id(), Some(id.as_str()));
+        out.try_send(Event::PromptAcknowledged {
+            attempted: id,
+            outcome: PromptOutcome::Rejected,
+        })
+        .unwrap();
+        rt.update(|s, tx| {
+            crate::workspace::poll(s, 0.0, tx);
+        });
+        assert!(rt.state.composer.unconfirmed_id().is_none());
+        assert_eq!(rt.state.draft.text, "waiting on receipt");
+        assert!(rt.state.composer.send_error);
+    }
+
+    #[test]
+    fn ba106_sibling_confirmation_survives_the_original_tabs_lost_receipt() {
+        use crate::transport::{Command, PromptOutcome};
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let project = crate::catalog::Project {
+            id: "ws".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        s.screen.launcher_mut().unwrap().project = Some(project.clone());
+        crate::workspace::opened(&mut s, &project);
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses_same".into();
+        bound(&mut s, &backend);
+        let (sender, commands) = codenomad_client::bounded(1);
+        s.commands = Some(sender);
+        s.phase = crate::Phase::Ready;
+        s.draft = rune::edit::TextEdit::new("confirmed in sibling");
+        let mut rt = rune::Runtime::new(s, crate::view, (800.0, 600.0), rune::Env::new(false, 1.0));
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        let Command::Prompt(prompt) = commands.try_recv().unwrap() else {
+            panic!("expected prompt");
+        };
+        let id = prompt.id.unwrap();
+        let first = rt.state.workspace.as_ref().unwrap().active_key().to_owned();
+        rt.update(crate::workspace::new_tab);
+        rt.state.screen.launcher_mut().unwrap().project = Some(project.clone());
+        crate::workspace::opened(&mut rt.state, &project);
+        bound(&mut rt.state, &backend);
+        confirm_unconfirmed(&mut rt.state, &id);
+        rt.update(|s, tx| crate::workspace::select(s, &first, tx));
+        crate::composer::acknowledge(&mut rt.state, &id, PromptOutcome::Unconfirmed);
+        assert!(rt.state.composer.unconfirmed_id().is_none());
+        assert!(rt.state.draft.text.is_empty());
+    }
+
+    #[test]
+    fn ba106_confirmed_departed_command_clears_its_own_draft_only() {
+        let mut snapshot = store_snapshot_with_pending_prompt();
+        let Tab::Workspace(owner) = &mut snapshot.tabs[1] else {
+            panic!("expected archive");
+        };
+        owner.view.pending_prompts.clear();
+        owner.view.pending_commands.insert(
+            "msg_command".into(),
+            super::super::super::SavedCommand {
+                session: "ses_pending".into(),
+                fingerprint: codenomad_client::speech::sha256_bytes_hex(b"review\0first"),
+                draft_fingerprint: Some(saved_draft_fingerprint(owner, "ses_pending")),
+                shell: false,
+            },
+        );
+        let mut twin = owner.clone();
+        twin.view.pending_commands.clear();
+        twin.view.archived_for_prompt_receipts = false;
+        snapshot.tabs[0] = Tab::Workspace(twin);
+        let mut ui = Ui::new();
+        ui.hydrate(snapshot);
+        finish_saved_command_for(None, &mut ui, "msg_command", true);
+        assert!(!ui.closed[0].drafts.contains_key("ses_pending"));
+        let Tab::Workspace(twin) = &ui.entries[0].saved else {
+            panic!("expected twin");
+        };
+        assert_eq!(twin.drafts["ses_pending"], "submitted");
+    }
+
+    #[test]
+    fn ba106_restored_slash_receipt_holds_only_the_exact_command() {
+        let fingerprint = codenomad_client::speech::sha256_bytes_hex(b"review\0first");
+        let mut snapshot = store_snapshot_with_pending_prompt();
+        let Tab::Workspace(saved) = &mut snapshot.tabs[1] else {
+            panic!("expected archive");
+        };
+        saved.view.pending_commands.insert(
+            "msg_slash".into(),
+            super::super::super::SavedCommand {
+                session: "ses_pending".into(),
+                fingerprint: fingerprint.clone(),
+                draft_fingerprint: None,
+                shell: false,
+            },
+        );
+        saved.view.pending_prompts.clear();
+        let mut active = saved.clone();
+        active.view = Default::default();
+        active.drafts.clear();
+        active.active_session_id = Some("ses_pending".into());
+        snapshot.tabs[0] = Tab::Workspace(active);
+        let mut ui = Ui::new();
+        ui.hydrate(
+            crate::workspace::decode(&crate::workspace::encode(&snapshot).unwrap()).unwrap(),
+        );
+        let mut state = crate::init();
+        state.workspace = Some(ui);
+        state.draft = rune::edit::TextEdit::new("/review first");
+        assert!(super::super::matches_saved_command(&state, &fingerprint));
+        assert!(!super::super::matches_saved_command(
+            &state,
+            &codenomad_client::speech::sha256_bytes_hex(b"review\0second"),
+        ));
+        let ui = state.workspace.as_mut().unwrap();
+        ui.closed[0].view.pending_commands.insert(
+            "msg_shell".into(),
+            super::super::super::SavedCommand {
+                session: "ses_pending".into(),
+                fingerprint: codenomad_client::speech::sha256_bytes_hex(b"\0dir"),
+                draft_fingerprint: None,
+                shell: true,
+            },
+        );
+        let mut reloaded = Ui::new();
+        reloaded.hydrate(
+            crate::workspace::decode(&crate::workspace::encode(&ui.snapshot()).unwrap()).unwrap(),
+        );
+        state.workspace = Some(reloaded);
+        state.composer.shell_mode = true;
+        state.draft = rune::edit::TextEdit::new("dir");
+        assert!(crate::composer::command_held(&state));
+        state.messages.push(
+            crate::Message {
+                id: "msg_shell".into(),
+                role: "shell".into(),
+                body: "dir".into(),
+                completed: true,
+                usage: None,
+                parts: vec![],
+            }
+            .into(),
+        );
+        crate::composer::reconcile(&mut state);
+        assert!(!crate::composer::command_held(&state));
+        assert_eq!(state.draft.text, "dir");
+    }
+
+    #[test]
+    fn ba106_shell_confirmation_prevents_capture_from_recreating_the_receipt() {
+        use crate::transport::{Command, Event, PromptOutcome};
+        let mut s = crate::init();
+        crate::gallery::shell::fixture(&mut s);
+        let mut ui = Ui::new();
+        ui.fixture_ready();
+        s.workspace = Some(ui);
+        let project = crate::catalog::Project {
+            id: "ws".into(),
+            path: "/repo".into(),
+            temporary: false,
+        };
+        s.screen.launcher_mut().unwrap().project = Some(project.clone());
+        crate::workspace::opened(&mut s, &project);
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.workspace = "ws".into();
+        backend.session = "ses_same".into();
+        bound(&mut s, &backend);
+        s.show_chat();
+        let (sender, commands) = codenomad_client::bounded(1);
+        s.phase = crate::Phase::Ready;
+        s.commands = Some(sender);
+        s.composer.shell_mode = true;
+        s.draft = rune::edit::TextEdit::new("dir");
+        s.composer
+            .draft
+            .attach(crate::composer::draft::Attachment::Skill {
+                id: "review".into(),
+                name: "Review".into(),
+            });
+        let mut rt = rune::Runtime::new(s, crate::view, (800.0, 600.0), rune::Env::new(false, 1.0));
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        let Command::Shell { attempt, .. } = commands.try_recv().unwrap() else {
+            panic!("expected shell");
+        };
+        let snapshot = rt.state.workspace.as_ref().unwrap().snapshot();
+        let Tab::Workspace(owner) = &snapshot.tabs[0] else {
+            panic!("expected workspace");
+        };
+        assert_eq!(owner.drafts["ses_same"], "dir");
+        assert!(owner.view.shell_drafts.contains("ses_same"));
+        assert!(owner.attachment_drafts.contains("ses_same"));
+
+        rt.state.messages.push(
+            crate::Message {
+                id: attempt.clone(),
+                role: "shell".into(),
+                body: "dir".into(),
+                completed: true,
+                usage: None,
+                parts: vec![],
+            }
+            .into(),
+        );
+        crate::composer::reconcile(&mut rt.state);
+        rt.state.draft = rune::edit::TextEdit::new("new draft");
+        capture(&mut rt.state);
+        crate::composer::acknowledge(&mut rt.state, &attempt, PromptOutcome::Unconfirmed);
+        let snapshot = rt.state.workspace.as_ref().unwrap().snapshot();
+        let Tab::Workspace(owner) = &snapshot.tabs[0] else {
+            panic!("expected workspace");
+        };
+        assert!(owner.view.pending_commands.is_empty());
+        assert_eq!(owner.drafts["ses_same"], "new draft");
+
+        rt.state.composer.shell_mode = true;
+        rt.state.draft = rune::edit::TextEdit::new("x".repeat(33 * 1024));
+        let (out, incoming) = codenomad_client::bounded(2);
+        rt.state.incoming = Some(incoming);
+        rt.update(|s, tx| crate::composer::send(s, tx, false));
+        let Command::Shell { attempt, .. } = commands.try_recv().unwrap() else {
+            panic!("expected shell");
+        };
+        let mut other = backend.clone();
+        other.session = "ses_other".into();
+        let draft = bound(&mut rt.state, &other);
+        rt.state.draft = rune::edit::TextEdit::new(draft);
+        out.try_send(Event::PromptAcknowledged {
+            attempted: attempt.clone(),
+            outcome: PromptOutcome::Confirmed(attempt),
+        })
+        .unwrap();
+        rt.update(|s, tx| {
+            crate::workspace::poll(s, 0.0, tx);
+        });
+        assert_eq!(bound(&mut rt.state, &backend), "");
+        assert!(!rt.state.composer.shell_mode);
+        assert_eq!(rt.state.composer.draft.attachments.len(), 1);
+    }
+
+    #[test]
+    fn ba106_accepted_commands_keep_parked_attachments_when_settled_offscreen() {
+        for shell in [true, false] {
+            let mut snapshot = store_snapshot_with_pending_prompt();
+            let Tab::Workspace(owner) = &mut snapshot.tabs[1] else {
+                panic!("expected archive");
+            };
+            let edit = rune::edit::TextEdit::new("submitted");
+            let mut draft = Draft::default();
+            draft.attach(crate::composer::draft::Attachment::Skill {
+                id: "review".into(),
+                name: "Review".into(),
+            });
+            owner.attachment_parts.insert(
+                "ses_pending".into(),
+                SavedParts::capture(&draft, false, &edit).unwrap(),
+            );
+            owner.attachment_drafts.insert("ses_pending".into());
+            owner.view.shell_drafts.insert("ses_pending".into());
+            let fingerprint = saved_draft_fingerprint(owner, "ses_pending");
+            owner.view.pending_commands.insert(
+                "msg_shell".into(),
+                super::super::super::SavedCommand {
+                    session: "ses_pending".into(),
+                    fingerprint: codenomad_client::speech::sha256_bytes_hex(b"\0submitted"),
+                    draft_fingerprint: Some(fingerprint),
+                    shell,
+                },
+            );
+            let mut open = owner.clone();
+            open.view = Default::default();
+            open.drafts.clear();
+            open.attachment_drafts.clear();
+            open.attachment_parts.clear();
+            snapshot.tabs[0] = Tab::Workspace(open);
+            let mut ui = Ui::new();
+            ui.hydrate(snapshot);
+            let scope = super::super::ProjectScope::from_workspace(&ui.closed[0]);
+            sync_pending_closed_projections(&mut ui, &scope, "ses_pending");
+            let Tab::Workspace(projected) = &ui.entries[0].saved else {
+                panic!("expected projection");
+            };
+            assert_eq!(projected.drafts["ses_pending"], "submitted");
+            finish_saved_command_for(None, &mut ui, "msg_shell", true);
+            let owner = &ui.closed[0];
+            assert!(!owner.drafts.contains_key("ses_pending"));
+            assert!(!owner.view.shell_drafts.contains("ses_pending"));
+            let (remaining, _) = owner.attachment_parts["ses_pending"].restore();
+            assert_eq!(remaining.attachments, draft.attachments);
+            let Tab::Workspace(projected) = &ui.entries[0].saved else {
+                panic!("expected projection");
+            };
+            assert!(!projected.drafts.contains_key("ses_pending"));
+        }
+    }
+
+    #[test]
+    fn ba106_closed_prompt_moves_once_and_forgetting_recents_keeps_its_receipt() {
+        let mut archived = store_snapshot_with_pending_prompt();
+        let mut ui = Ui::new();
+        ui.hydrate(archived.clone());
+        ui.fixture_ready();
+        let mut s = crate::init();
+        s.workspace = Some(ui);
+        assert!(super::super::remove_closed_recent(&mut s, "/repo"));
+        assert!(super::super::workspace_recent_folders(&s).is_empty());
+        archived = s.workspace.as_ref().unwrap().snapshot();
+        let encoded = crate::workspace::encode(&archived).unwrap();
+        let mut restored = Ui::new();
+        restored.hydrate(crate::workspace::decode(&encoded).unwrap());
+        assert!(restored.closed[0].view.hidden_from_recents);
+        let mut current = restored.closed[0].clone();
+        current.view = Default::default();
+        current.drafts.clear();
+        restored.entries[0] = super::super::entry("tab-0".into(), Tab::Workspace(current));
+        restored.entries[0]
+            .pending_drafts
+            .insert("ses_pending".into());
+        let scope = super::super::ProjectScope::from_workspace(&restored.closed[0]);
+        sync_pending_closed_projections(&mut restored, &scope, "ses_pending");
+        let snapshot = restored.snapshot();
+        let Tab::Workspace(reopened) = &snapshot.tabs[0] else {
+            panic!("expected workspace")
+        };
+        assert!(!reopened.drafts.contains_key("ses_pending"));
+        let mut reloaded = Ui::new();
+        reloaded.hydrate(
+            crate::workspace::decode(&crate::workspace::encode(&snapshot).unwrap()).unwrap(),
+        );
+        assert!(reloaded.entries[0].pending_drafts.contains("ses_pending"));
+        let mut restored = reloaded;
+        deliver_draft(&mut restored, "ses_pending");
+        let Tab::Workspace(current) = &restored.entries[0].saved else {
+            panic!("workspace removed");
+        };
+        assert_eq!(current.drafts["ses_pending"], "submitted");
+        assert_eq!(
+            current.view.pending_prompts["ses_pending"].id,
+            "msg_pending"
+        );
+        assert!(restored.closed[0].view.pending_prompts.is_empty());
+        assert!(crate::workspace::encode(&restored.snapshot()).is_ok());
+    }
+
+    #[test]
+    fn ba106_reload_does_not_infer_archive_provenance_from_equal_drafts() {
+        let mut snapshot = store_snapshot_with_pending_prompt();
+        let Tab::Workspace(last) = &snapshot.tabs[1] else {
+            panic!("expected archive");
+        };
+        let mut twin = last.clone();
+        twin.occurrence = 1;
+        twin.view.pending_prompts = [(
+            "ses_other".into(),
+            super::super::super::SavedPrompt {
+                id: "msg_other".into(),
+                draft_fingerprint: None,
+            },
+        )]
+        .into();
+        let mut opened = last.clone();
+        opened.view = Default::default();
+        opened.drafts.clear();
+        snapshot.tabs[0] = Tab::Workspace(opened);
+        snapshot.tabs.insert(1, Tab::Workspace(twin));
+        let mut ui = Ui::new();
+        ui.hydrate(
+            crate::workspace::decode(&crate::workspace::encode(&snapshot).unwrap()).unwrap(),
+        );
+        deliver_draft(&mut ui, "ses_pending");
+        assert_eq!(ui.closed[0].drafts["ses_pending"], "submitted");
+        let mut state = crate::init();
+        let Tab::Workspace(opened) = &ui.entries[0].saved else {
+            panic!("expected workspace");
+        };
+        let opened = opened.clone();
+        confirm_unconfirmed_for(&mut state, &mut ui, &opened, "ses_pending", "msg_pending");
+        assert_eq!(ui.closed[0].drafts["ses_pending"], "submitted");
+    }
+
+    fn store_snapshot_with_pending_prompt() -> crate::workspace::Snapshot {
+        crate::workspace::decode(
+            br#"{
+          "version":1,"revision":0,"savedAt":0,"layout":{},
+          "session":{"activeTabIndex":0,"tabs":[
+            {"kind":"blank"},
+            {"kind":"workspace","folder":"/repo","drafts":{"ses_pending":"submitted"},
+             "archivedForPromptReceipts":true,"pendingPrompts":{"ses_pending":{"id":"msg_pending"}}}
+          ]}
+        }"#,
+        )
+        .unwrap()
     }
 
     #[test]

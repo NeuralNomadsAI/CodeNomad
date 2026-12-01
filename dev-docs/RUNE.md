@@ -254,7 +254,7 @@ The window keeps a bounded history of attempted prompts and commands by backend 
 
 Passive prompt recall loads on composer focus after the visible transcript installs its window. Instance-document changes are separate from transcript recovery and keep its in-flight window valid.
 
-An SSE disconnect keeps the bound conversation's HTTP send authority and attachment capability. A click refused in the current conversation leaves the draft intact and shows the send error. A submission without a confirmed result stays on hold for receipt or history reconciliation; reconnect never dispatches it again.
+An SSE disconnect keeps the bound conversation's HTTP send authority and attachment capability. A refusal before dispatch leaves the draft available and shows the send error. An uncertain submission stays on hold for receipt, inbox or history reconciliation; another send gesture leaves that hold in place. Exact native confirmation takes precedence over the HTTP receipt. Startup state carries the prompt ID and its draft ownership across a reload, including after closing its project tab.
 
 Leaving a tab ends browsing and retains its fresh draft; only the window history keeps inactive recall payloads. A lost slash-command receipt holds the exact resolved input in its original conversation. Other command receipts cannot settle that hold. A matching recall shows **Delivery unconfirmed** and keeps Send disabled. Native slash commands return an empty acknowledgement and expose no exact attempt lookup.
 

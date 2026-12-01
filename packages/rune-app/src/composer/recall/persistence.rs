@@ -78,6 +78,7 @@ pub(super) struct Storage {
     loading: Vec<Project>,
     loaded: Vec<Project>,
     agent_models: HashMap<Project, AgentModelMap>,
+    pending_receipts: VecDeque<(String, Backend, Project, String)>,
 }
 
 impl Storage {
@@ -156,6 +157,42 @@ pub(super) fn append(s: &mut State, text: &str) {
             Job::Append(backend.clone(), project, text.into()),
             s.wake.clone(),
         );
+    }
+}
+
+pub(super) fn defer_until_receipt(s: &mut State, id: &str, text: &str) {
+    if text.is_empty() || text.len() > prompt_history::MAX_WRITE_BYTES {
+        return;
+    }
+    let Some((project, _, _)) = scope(s) else {
+        return;
+    };
+    let Some(backend) = s
+        .composer
+        .picker
+        .backend()
+        .filter(|backend| backend.session_directory.is_some())
+    else {
+        return;
+    };
+    let pending = &mut s.prompt_history.persistence.pending_receipts;
+    if pending.len() >= 24 {
+        pending.pop_front();
+    }
+    pending.push_back((id.to_owned(), backend.clone(), project, text.to_owned()));
+}
+
+pub(super) fn settle_recall(s: &mut State, id: &str) {
+    let storage = &mut s.prompt_history.persistence;
+    let Some(index) = storage
+        .pending_receipts
+        .iter()
+        .position(|(attempt, ..)| attempt == id)
+    else {
+        return;
+    };
+    if let Some((_, backend, project, text)) = storage.pending_receipts.remove(index) {
+        storage.enqueue(Job::Append(backend, project, text), s.wake.clone());
     }
 }
 
@@ -294,6 +331,27 @@ pub(crate) fn poll(s: &mut State) -> bool {
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+
+    #[test]
+    fn ba106_settled_recall_uses_the_original_project_even_after_leaving_it() {
+        let mut s = crate::init();
+        let mut backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        backend.session_directory = Some("/original".into());
+        s.composer.picker.bind(backend);
+        let (jobs, worker) = bounded(1);
+        let (_results, read) = bounded(1);
+        s.prompt_history.persistence.pipe = Some((jobs, read));
+        defer_until_receipt(&mut s, "msg_attempt", "/review changes");
+        assert!(worker.is_empty());
+        s.composer.picker = Default::default();
+        settle_recall(&mut s, "msg_attempt");
+        assert!(
+            matches!(worker.try_recv(), Ok(Job::Append(backend, _, text))
+            if backend.session_directory.as_deref() == Some("/original") && text == "/review changes")
+        );
+        settle_recall(&mut s, "msg_attempt");
+        assert!(worker.is_empty());
+    }
 
     #[test]
     fn a_failed_put_keeps_the_modified_document_for_the_next_submission() {
