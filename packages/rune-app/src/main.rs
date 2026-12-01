@@ -90,6 +90,8 @@ struct State {
     workspace_open: Box<shell::workspace_open::Host>,
     status_permissions: Box<shell::status_permissions::Permissions>,
     status_services: Box<shell::status_services::Services>,
+    goal_commands: shell::status_goal::Commands,
+    goal_read_drain: shell::status_goal::ReadDrain,
     status_usage: Box<shell::status_usage::Panel>,
     #[cfg(not(target_arch = "wasm32"))]
     panel_scripts: Box<panel_scripts::Host>,
@@ -192,6 +194,8 @@ fn init() -> State {
         workspace_open: Default::default(),
         status_permissions: Default::default(),
         status_services: Default::default(),
+        goal_commands: Default::default(),
+        goal_read_drain: Default::default(),
         status_usage: Default::default(),
         #[cfg(not(target_arch = "wasm32"))]
         panel_scripts: Default::default(),
@@ -418,6 +422,10 @@ fn poll_window(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= shell::poll(s, tx);
     shell::sync(s);
     changed |= workspace::poll(s, now, tx);
+    if s.goal_read_drain.poll_resume() {
+        chat::resume(s, tx);
+        changed = true;
+    }
     let transcript_revision = s.revision;
     changed |= settings::poll(s, tx) | settings::poll_window_actions(s, tx);
     if matches!(s.phase, Phase::Ready | Phase::Streaming)

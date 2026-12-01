@@ -22,6 +22,11 @@ async fn reject_command(command: Command, out: &Sender<Event>, wake: &crate::Wak
     let attempted = match command {
         Command::Prompt(prompt) => prompt.id,
         Command::Slash { attempt, .. } | Command::Shell { attempt, .. } => Some(attempt),
+        Command::Goal { settled, .. } => {
+            let _ = settled.try_send(Err(crate::prompt::PromptError::Rejected.into()));
+            wake();
+            None
+        }
         _ => None,
     };
     if let Some(attempted) = attempted {
@@ -816,6 +821,48 @@ pub(crate) async fn run_with_reading_fenced(
                         instructions.as_ref(),
                     )
                     .await
+                {
+                    finish_authentication_required(
+                        &pending_commands,
+                        &rx,
+                        &forward_done,
+                        &out,
+                        &wake,
+                        (&backend, epoch),
+                        confirmed,
+                        pending_shells,
+                    )
+                    .await;
+                    return Ok(());
+                }
+            }
+            Some(Input::Command(Command::Goal {
+                action,
+                instructions,
+                settled,
+            })) => {
+                let result = receipts::admitted_command(
+                    &backend,
+                    Some(&instructions),
+                    || {
+                        !pending_commands.is_closed()
+                            && can_admit_send(&backend, &wire, reading, &reader, ever_opened, &out)
+                    },
+                    backend.session_goal_command(action),
+                )
+                .await;
+                let auth_required = result.as_ref().is_err_and(|error| {
+                    matches!(
+                        error.kind,
+                        crate::prompt::PromptError::AuthenticationRequired { .. }
+                    )
+                });
+                let _ = settled.try_send(result);
+                wake();
+                if auth_required
+                    && let Some(confirmed) =
+                        super::authentication::check_send_authentication(&backend, &wire, &out)
+                            .await
                 {
                     finish_authentication_required(
                         &pending_commands,

@@ -46,6 +46,7 @@ pub mod search;
 mod server_path;
 pub mod session_actions;
 pub mod session_cleanup;
+pub mod session_goal;
 pub mod session_instructions;
 pub mod settings;
 pub mod sidecars;

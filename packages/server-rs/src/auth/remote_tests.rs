@@ -55,6 +55,37 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
         (Method::POST, "/api/rpc/codenomad.missions/scheduleCarrierRead") => {
             Json(json!({"output": {"owned": false}})).into_response()
         }
+        (Method::GET, "/api/plugin") if query_dir.as_deref() == state.root.to_str() => Json(
+            json!({"location":{"directory":state.root},"data":[{"id":"opencode.goal","state":{"status":"active"}}]}),
+        )
+        .into_response(),
+        (Method::POST, "/api/rpc/opencode.goal/get") if query_dir.as_deref() == state.root.to_str() => {
+            let body = axum::body::to_bytes(req.into_body(), 4096).await.ok();
+            let body: Option<Value> = body.and_then(|b| serde_json::from_slice(&b).ok());
+            if body == Some(json!({"input":{"sessionID":"ses_goal_moved"}})) {
+                return Json(json!({"output":null})).into_response();
+            }
+            if body != Some(json!({"input":{"sessionID":"ses_owned"}})) {
+                return Status::BAD_REQUEST.into_response();
+            }
+            Json(json!({"output":{"id":"g1","objective":"Ship it","status":"paused","rounds":3,"maxRounds":12,
+                "updatedAt":10,"privateBookkeeping":true}}))
+            .into_response()
+        }
+        (Method::PUT, "/api/session/ses_owned/environment") => Status::NO_CONTENT.into_response(),
+        (Method::POST, "/api/session/ses_owned/command") => {
+            let body = axum::body::to_bytes(req.into_body(), 4096).await.ok();
+            let body: Option<Value> = body.and_then(|b| serde_json::from_slice(&b).ok());
+            if body.is_some_and(|body| {
+                body["name"] == "goal"
+                    && body["delivery"] == "steer"
+                    && matches!(body["text"].as_str(), Some("pause" | "resume" | "clear"))
+            }) {
+                Status::NO_CONTENT.into_response()
+            } else {
+                Status::BAD_REQUEST.into_response()
+            }
+        }
         (Method::GET, "/api/session/ses_owned") => Json(json!({
             "data": {
                 "id": "ses_owned",
@@ -73,6 +104,13 @@ async fn fake_native(State(state): State<Arc<NativeState>>, req: Request) -> Res
             }
         }))
         .into_response(),
+        (Method::GET, "/api/session/ses_goal_moved") => {
+            let reads =
+                state.calls.lock().unwrap().iter().filter(|call| *call == "GET /api/session/ses_goal_moved").count();
+            Json(json!({"data":{"id":"ses_goal_moved","projectID":"prj_remote_test",
+                "location":{"directory": if reads <= 2 { &state.root } else { &state.foreign }}}}))
+            .into_response()
+        }
         (Method::GET, "/api/session/ses_owned/permission/per_1") => Json(json!({
             "data": {
                 "id": "per_1",
@@ -396,6 +434,7 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
     app.inner.lock().unwrap().workspaces.push(ws.clone());
 
     let router = auth::remote_routes()
+        .merge(crate::sessions::routes(CancellationToken::new()))
         .route("/workspaces/{id}/instance/{*route}", any(opencode::proxy::relay))
         .layer(from_fn_with_state((app.clone(), None), admit))
         .layer(from_fn(per_request_channel(origin.clone(), Arc::from(origins), false)))
@@ -421,6 +460,36 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
             }
             req.send()
         };
+
+        let goals = format!("{base}/api/workspaces/{ws_id}/sessions");
+        let goal = send(Method::GET, format!("{goals}/ses_owned/goal"), None).await.unwrap();
+        assert_eq!(goal.status(), Status::OK, "{label} goal");
+        assert_eq!(goal.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            goal.json::<Value>().await.unwrap(),
+            json!({"status":"goal","goal":{
+                "id":"g1","objective":"Ship it","status":"paused","rounds":3,"maxRounds":12,"updatedAt":10
+            }})
+        );
+        let foreign = send(Method::GET, format!("{goals}/ses_foreign/goal"), None).await.unwrap();
+        assert_eq!(foreign.status(), Status::FORBIDDEN, "{label} foreign goal");
+        let invalid = send(Method::GET, format!("{goals}/not_a_session/goal"), None).await.unwrap();
+        assert_eq!(invalid.status(), Status::BAD_REQUEST);
+        let overlong = send(Method::GET, format!("{goals}/ses_{}/goal", "a".repeat(97)), None).await.unwrap();
+        assert_eq!(overlong.status(), Status::NOT_FOUND);
+        for text in ["pause", "resume", "clear"] {
+            let body = json!({"name":"goal","text":text,"delivery":"steer"});
+            let command = send(Method::POST, format!("{prefix}/command"), Some(body.clone())).await.unwrap();
+            assert_eq!(command.status(), Status::NO_CONTENT, "{label} goal {text}");
+            let foreign = send(
+                Method::POST,
+                format!("{base}/workspaces/{ws_id}/instance/api/session/ses_foreign/command"),
+                Some(body),
+            )
+            .await
+            .unwrap();
+            assert_eq!(foreign.status(), Status::FORBIDDEN, "{label} foreign goal {text}");
+        }
 
         // Permission reply (B1 headline scenario)
         let perm = send(Method::POST, format!("{prefix}/permission/per_1/reply"), Some(json!({"decision": "once"})))
@@ -654,6 +723,21 @@ async fn paired_browser_and_server_device_admit_session_controls_and_reject_out_
         .await
         .unwrap();
     assert_eq!(unpaired.status(), Status::UNAUTHORIZED);
+    let unpaired_goal = client
+        .get(format!("{base}/api/workspaces/{ws_id}/sessions/ses_owned/goal"))
+        .header(header::HOST, host)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unpaired_goal.status(), Status::UNAUTHORIZED);
+    let moved = client
+        .get(format!("{base}/api/workspaces/{ws_id}/sessions/ses_goal_moved/goal"))
+        .header(header::HOST, host)
+        .header(header::COOKIE, &browser_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(moved.json::<Value>().await.unwrap(), json!({"status":"unavailable"}));
 
     server_task.abort();
     native_task.abort();

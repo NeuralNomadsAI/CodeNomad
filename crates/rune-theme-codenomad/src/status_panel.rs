@@ -16,6 +16,8 @@ use std::rc::Rc;
 
 pub(crate) mod overlays;
 pub use overlays::{Hints, collect_overlays, info_tip};
+mod goal;
+pub use goal::{GoalLine, goal_line};
 mod section_drag;
 
 const COMPACT_ICON_BTN: f32 = 24.0;
@@ -1199,6 +1201,17 @@ pub enum AutomationBadgeTone {
     Failed,
 }
 
+impl AutomationBadgeTone {
+    fn colors(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Active => ("badge-neutral-bg", "badge-neutral-text"),
+            Self::Failed => ("status-error-bg", "status-error-fg"),
+            Self::Paused => ("status-starting-bg", "status-starting-fg"),
+            Self::Done => ("status-ready-bg", "status-ready-fg"),
+        }
+    }
+}
+
 /// ST1: Container block above the Status sections (matching `status-automations.css`).
 pub fn automations_block(label: &str, children: impl IntoIterator<Item = El>) -> El {
     let t = tokens(layout::dark());
@@ -1230,14 +1243,7 @@ pub fn automation_row<S: 'static>(
     on_delete: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let t = tokens(layout::dark());
-    let (badge_bg, badge_fg) = match tone {
-        AutomationBadgeTone::Active => (t.color("badge-neutral-bg"), t.color("badge-neutral-text")),
-        AutomationBadgeTone::Failed => (t.color("status-error-bg"), t.color("status-error-fg")),
-        AutomationBadgeTone::Paused => {
-            (t.color("status-starting-bg"), t.color("status-starting-fg"))
-        }
-        AutomationBadgeTone::Done => (t.color("status-ready-bg"), t.color("status-ready-fg")),
-    };
+    let (badge_bg, badge_fg) = tone.colors();
     let badge_font = TextStyle::new(10.0, t.number("font-weight-medium").px());
     let badge = row()
         .key(format!("automation-badge-{id}"))
@@ -1245,8 +1251,8 @@ pub fn automation_row<S: 'static>(
         .px(t.space(Space::Xs).px() + 2.0)
         .py(2.0)
         .radius(t.length(Length::ChipRadius).px())
-        .fill(badge_bg)
-        .child(text(status_label).font(badge_font).color(badge_fg));
+        .fill(t.color(badge_bg))
+        .child(text(status_label).font(badge_font).color(t.color(badge_fg)));
 
     let detail_action = Rc::new(on_detail);
     let detail_press = detail_action.clone();

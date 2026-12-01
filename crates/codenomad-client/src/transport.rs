@@ -6,7 +6,7 @@ pub struct DirectoryChange {
     pub directory: String,
     pub path: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceEvent {
     StatsChanged {
         workspace_id: String,
@@ -42,6 +42,11 @@ pub enum WorkspaceEvent {
     PluginsChanged {
         workspace_id: Option<String>,
         directory: Option<String>,
+    },
+    SessionGoalChanged {
+        workspace_id: String,
+        session_id: String,
+        snapshot: crate::session_goal::Snapshot,
     },
     McpStatusChanged {
         workspace_id: Option<String>,
@@ -121,6 +126,11 @@ pub enum Command {
         name: String,
         text: String,
         instructions: Option<crate::session_instructions::SessionInstructions>,
+    },
+    Goal {
+        action: crate::session_goal::Action,
+        instructions: crate::session_instructions::SessionInstructions,
+        settled: Sender<Result<(), crate::session_goal::CommandError>>,
     },
     Shell {
         attempt: String,

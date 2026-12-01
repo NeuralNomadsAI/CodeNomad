@@ -166,6 +166,60 @@ fn commands_use_the_native_route_not_the_prompt_route() {
 }
 
 #[test]
+fn session_goal_reads_bounded_snapshots_and_sends_only_fixed_steering_commands() {
+    use crate::session_goal::{Action, GoalStatus, Snapshot};
+
+    run(async {
+        let goal = json!({"status":"goal","goal":{
+            "id":"g1","objective":"Ship it","status":"paused","rounds":3.0,"maxRounds":12,"updatedAt":10
+        }});
+        let mut server = Server::new(vec![
+            goal,
+            json!({"status":"goal","goal":null}),
+            json!({"status":"goal"}),
+            json!({"status":"unsupported"}),
+            json!({"status":"goal","goal":{"objective":"x".repeat(513 * 1024)}}),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+        ]);
+        server.backend.session = "ses_goal".into();
+        let Snapshot::Goal(Some(goal)) = server.backend.session_goal().await else {
+            panic!("expected goal snapshot");
+        };
+        assert_eq!(goal.status, GoalStatus::Paused);
+        assert_eq!(goal.rounds, 3.0);
+        assert_eq!(server.backend.session_goal().await, Snapshot::Goal(None));
+        assert_eq!(server.backend.session_goal().await, Snapshot::Unavailable);
+        assert_eq!(server.backend.session_goal().await, Snapshot::Unsupported);
+        assert_eq!(server.backend.session_goal().await, Snapshot::Unavailable);
+        let actions = [
+            (Action::Pause, "pause"),
+            (Action::Resume, "resume"),
+            (Action::Clear, "clear"),
+        ];
+        for (action, _) in actions {
+            server.backend.session_goal_command(action).await.unwrap();
+        }
+        let requests = server.requests.lock().unwrap();
+        for (line, body) in &requests[..5] {
+            assert_eq!(
+                line,
+                "GET /api/workspaces/workspace/sessions/ses_goal/goal HTTP/1.1"
+            );
+            assert_eq!(body, &Value::Null);
+        }
+        for ((line, body), (_, text)) in requests[5..].iter().zip(actions) {
+            assert_eq!(
+                line,
+                "POST /workspaces/workspace/instance/api/session/ses_goal/command HTTP/1.1"
+            );
+            assert_eq!(body, &json!({"name":"goal","text":text,"delivery":"steer"}));
+        }
+    });
+}
+
+#[test]
 fn a_paginated_restore_requires_the_file_marker_on_each_window() {
     run(async {
         let mut first = window(vec![]);

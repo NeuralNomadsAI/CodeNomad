@@ -46,9 +46,17 @@ pub(super) async fn await_plugin_with(
     deadline: tokio::time::Instant,
     request: impl Fn() -> Option<reqwest::RequestBuilder>,
 ) -> Result<(), PluginWait> {
-    let ready = tokio::time::Instant::now() + READINESS_WAIT;
+    poll_plugin_until(plugin, directory, deadline.min(tokio::time::Instant::now() + READINESS_WAIT), request).await
+}
+
+pub(super) async fn poll_plugin_until(
+    plugin: &str,
+    directory: &str,
+    deadline: tokio::time::Instant,
+    request: impl Fn() -> Option<reqwest::RequestBuilder>,
+) -> Result<(), PluginWait> {
     loop {
-        let left = ready.min(deadline).saturating_duration_since(tokio::time::Instant::now());
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
             return Err(PluginWait::TimedOut);
         }

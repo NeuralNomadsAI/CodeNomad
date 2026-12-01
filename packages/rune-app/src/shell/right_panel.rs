@@ -368,6 +368,7 @@ pub fn view(s: &State, width: f32, touch: bool, floating: bool) -> El {
                         .on_scroll_offset(move |at| {
                             status_scroll.set((at.offset[1], at.max[1]));
                         })
+                        .children(super::status_goal::view(s))
                         .children(super::status_automations::view(s))
                         .child(col().full_width().children(ordered.into_iter().filter_map(
                             |wanted| {

@@ -30,6 +30,40 @@ impl Receipt {
             .as_deref()
             == Some("1")
     }
+
+    pub(crate) async fn read_json_limited(&self, limit: usize) -> Option<serde_json::Value> {
+        use js_sys::{Reflect, Uint8Array};
+        use web_sys::ReadableStreamDefaultReader;
+
+        let reader = self
+            .response
+            .body()?
+            .get_reader()
+            .dyn_into::<ReadableStreamDefaultReader>()
+            .ok()?;
+        crate::runtime::timeout(Duration::from_secs(2), async {
+            let mut out = Vec::new();
+            loop {
+                let chunk = JsFuture::from(reader.read()).await.ok()?;
+                if Reflect::get(&chunk, &"done".into()).ok()?.as_bool()? {
+                    return serde_json::from_slice(&out).ok();
+                }
+                let bytes = Reflect::get(&chunk, &"value".into())
+                    .ok()?
+                    .dyn_into::<Uint8Array>()
+                    .ok()?;
+                let len = bytes.length() as usize;
+                let start = out.len();
+                if len > limit.saturating_sub(start) {
+                    return None;
+                }
+                out.resize(start + len, 0);
+                bytes.copy_to(&mut out[start..]);
+            }
+        })
+        .await
+        .flatten()
+    }
 }
 
 pub(crate) async fn post(

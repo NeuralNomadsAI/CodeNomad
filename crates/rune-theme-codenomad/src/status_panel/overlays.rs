@@ -225,6 +225,27 @@ fn scroll_key(scroll: Option<&str>, event: &rune::KeyEvent, tx: &mut Tx) -> bool
     true
 }
 
+pub(super) fn passive_summary<S: 'static>(key: &str, trigger: El, body: &str, reason: &str) -> El {
+    let Some(hints) = current_hints() else {
+        let trigger = trigger.help(body);
+        return if reason.is_empty() {
+            trigger
+        } else {
+            trigger.help_row(reason)
+        };
+    };
+    let paragraphs = [("", body), ("", reason)];
+    let count = if reason.is_empty() { 1 } else { 2 };
+    let (trigger, scroll) = hint(
+        key,
+        trigger,
+        &hints,
+        &paragraphs[..count],
+        HintKind::Summary,
+    );
+    trigger.on_key(move |_: &mut S, event, tx| scroll_key(scroll.as_deref(), event, tx))
+}
+
 /// A rich description for a row whose primary action already opens its own detail view.
 pub(crate) fn row_hint<S: 'static>(
     key: &str,
