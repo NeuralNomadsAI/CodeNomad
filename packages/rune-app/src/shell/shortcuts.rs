@@ -162,9 +162,7 @@ pub(crate) fn confirm_escape_abort(s: &mut State, tx: &mut Tx) {
         && now.duration_since(first) <= ESCAPE_DEBOUNCE
     {
         s.composer.escape_abort_at = None;
-        if let Some(agent) = s.agent.as_mut() {
-            agent.stop();
-        }
+        crate::composer::interrupt(s, tx);
     } else {
         s.composer.escape_abort_at = Some(now);
         rune_theme_codenomad::layout::announce_polite(

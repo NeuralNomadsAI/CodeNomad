@@ -180,9 +180,24 @@ pub(super) fn guarded(route: &str, method: &Method) -> bool {
                 .strip_prefix("/api/session/")
                 .and_then(|r| r.strip_suffix("/revert"))
                 .is_some_and(|r| !r.contains('/')))
-        || (matches!(*method, Method::PUT | Method::DELETE)
-            && route.starts_with("/api/experimental/session/")
-            && route.contains("/instructions/entries/"))
+        || is_instruction_entry(route, method)
+}
+
+pub(super) fn is_instruction_entry(route: &str, method: &Method) -> bool {
+    matches!(*method, Method::PUT | Method::DELETE)
+        && route
+            .strip_prefix("/api/experimental/session/")
+            .and_then(|r| r.split_once("/instructions/entries/"))
+            .is_some_and(|(session, key)| {
+                !session.is_empty() && !session.contains('/') && !key.is_empty() && !key.contains('/')
+            })
+}
+
+pub(super) fn same_directory(scope: &std::path::Path, native: &str, supplied: &str) -> bool {
+    native == supplied
+        || crate::files::paths::canonical(scope, native)
+            .zip(crate::files::paths::canonical(scope, supplied))
+            .is_some_and(|(a, b)| a == b)
 }
 
 pub(super) fn foreign() -> Error {

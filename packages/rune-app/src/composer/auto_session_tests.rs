@@ -541,6 +541,22 @@ fn failed_auto_session_creation_preserves_draft_and_shows_error() {
         send_err["name"].as_str(),
         Some(t("promptInput.send.errorTitle"))
     );
+    let accessibility = rt.accessibility_tree();
+    let (alert_id, _) = accessibility
+        .nodes
+        .iter()
+        .find(|(_, node)| {
+            node.label() == Some(t("promptInput.send.errorTitle"))
+                && node.live() == Some(rune::accesskit::Live::Assertive)
+        })
+        .expect("the composer error must be announced assertively");
+    assert_ne!(*alert_id, accessibility.focus);
+    let web: Vec<serde_json::Value> = serde_json::from_str(&rt.a11y_json()).unwrap();
+    assert!(web.iter().any(|node| {
+        node["t"] == t("promptInput.send.errorTitle")
+            && node["o"] == "alert"
+            && node["lv"] == "assertive"
+    }));
     let snap = rt.state.workspace.as_ref().unwrap().snapshot();
     let Tab::Workspace(tab) = &snap.tabs[0] else {
         panic!("expected workspace tab");
@@ -549,6 +565,11 @@ fn failed_auto_session_creation_preserves_draft_and_shows_error() {
         tab.drafts.get(NO_SESSION_DRAFT_ID).map(String::as_str),
         Some("Keep this draft")
     );
+    rt.update(workspace::new_tab);
+    rt.frame(now + 0.1);
+    let tree = rt.accessibility_json();
+    assert!(find_node(&tree, "composer-send-error").is_none());
+    assert!(!tree.to_string().contains(t("promptInput.send.errorTitle")));
 }
 
 #[test]

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::guards::{
     carrier_denied, directory_identity, foreign, is_account_mutation, is_account_no_store_route, is_json_content_type,
-    is_mcp_toggle, is_workspace_location_mutation, marker, one_location, same_target, schedule_input,
+    is_mcp_toggle, is_workspace_location_mutation, marker, one_location, same_directory, same_target, schedule_input,
 };
 use crate::missions::human_answer;
 use crate::opencode::{Endpoint, controls, upstream_error};
@@ -78,14 +78,9 @@ impl InputRecheck<'_> {
         .await
         .map_err(|e| if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e })?;
         let fresh_dir = fresh["location"]["directory"].as_str();
-        let bound_ok = self.bound_directory.is_none_or(|bound| {
-            fresh_dir.is_some_and(|native| {
-                native == bound
-                    || crate::files::paths::canonical(&self.app.scope, native)
-                        .zip(crate::files::paths::canonical(&self.app.scope, bound))
-                        .is_some_and(|(a, b)| a == b)
-            })
-        });
+        let bound_ok = self
+            .bound_directory
+            .is_none_or(|bound| fresh_dir.is_some_and(|native| same_directory(&self.app.scope, native, bound)));
         if !self.actual.as_ref().is_some_and(|initial| same_target(initial, &fresh))
             || fresh_dir != Some(self.directory)
             || !bound_ok
@@ -489,7 +484,10 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             "environment",
         ]);
         let unavailable = crate::opencode::session_environment::unavailable;
-        let variables = crate::opencode::session_environment::snapshot(app.settings.location.config.clone()).await?;
+        let variables =
+            crate::opencode::session_environment::snapshot(app.settings.location.config.clone()).await.inspect_err(
+                |_| eprintln!("Session input refused before dispatch: profile environment snapshot unavailable"),
+            )?;
         if command && let Some(Value::Object(input)) = &input {
             input_authority.extend(crate::opencode::prompt::validate(app, workspace, input).await?);
         }
@@ -517,8 +515,18 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|_| unavailable())?;
+            .map_err(|error| {
+                eprintln!(
+                    "Session input refused before dispatch: OpenCode environment PUT failed (timeout={})",
+                    error.is_timeout()
+                );
+                unavailable()
+            })?;
         if !response.status().is_success() {
+            eprintln!(
+                "Session input refused before dispatch: OpenCode environment PUT HTTP {}",
+                response.status().as_u16()
+            );
             return Err(unavailable());
         }
         if !shell {
@@ -533,7 +541,10 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 Err(e) if e.0 == Status::UNAUTHORIZED => {
                     return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    eprintln!("Session input refused before dispatch: account selection HTTP {}", e.0.as_u16());
+                    return Err(e);
+                }
             }
         }
         let (fresh, permission_proof) = match recheck.verify().await {
@@ -557,8 +568,10 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
             Err(_) if principal.0.is_cancelled() => {
                 return Ok(MutationOutcome::Early(crate::auth::unauthorized_before_dispatch()));
             }
-            Err(e) if e.0 == Status::BAD_GATEWAY => return Err(crate::opencode::pre_dispatch_unavailable()),
-            Err(e) => return Err(e),
+            Err(e) => {
+                eprintln!("Session input refused before dispatch: permission refresh HTTP {}", e.0.as_u16());
+                return Err(if e.0 == Status::BAD_GATEWAY { crate::opencode::pre_dispatch_unavailable() } else { e });
+            }
         }
         #[cfg(test)]
         crate::worktrees::fence_test_trace::record("permission rules", "send refresh finished");
@@ -684,6 +697,9 @@ pub(super) async fn prepare_mutation(ctx: MutationContext<'_>) -> Result<Mutatio
                 return Err(carrier_denied());
             }
             let fresh_dir = fresh["location"]["directory"].as_str().ok_or_else(foreign)?;
+            if recheck.bound_directory.is_some_and(|bound| !same_directory(&app.scope, fresh_dir, bound)) {
+                return Err(foreign());
+            }
             if let (Some((_, physical, _)), Some(admitted)) = (recheck.initial_identity, recheck.input_checkout) {
                 if !crate::worktrees::ownership::capture_directory_with_refresh(app, workspace, physical, false)
                     .await?

@@ -60,23 +60,15 @@ pub(crate) fn can_send_no_session(s: &State) -> bool {
     }
 }
 
-pub(crate) fn start(s: &mut State, tx: &mut Tx, alternate: bool) {
+pub(crate) fn start(s: &mut State, alternate: bool) {
     if s.pending_auto_session.is_some() {
         return;
     }
     if !can_send_no_session(s) {
-        let has_payload = if s.composer.shell_mode {
-            s.composer.draft.can_send_shell(&s.draft)
-        } else {
-            s.composer.draft.can_send(&s.draft)
-        };
-        if has_payload {
-            super::actions::refuse_send(s, tx);
-        }
         return;
     }
     let Some(project_id) = current_project_id(s).map(str::to_owned) else {
-        super::actions::refuse_send(s, tx);
+        super::actions::refuse_send(s);
         return;
     };
     s.composer.no_session_bound = true;
@@ -87,11 +79,10 @@ pub(crate) fn start(s: &mut State, tx: &mut Tx, alternate: bool) {
     let tab_key = current_tab_key(s);
     crate::launcher::create_blank(s);
     if !s.screen.launcher().is_some_and(|l| l.pending) {
-        super::actions::refuse_send(s, tx);
+        super::actions::refuse_send(s);
         return;
     }
     s.composer.send_error = false;
-    s.composer.announce_send_error = false;
     s.pending_auto_session = Some(Box::new(AutoSession {
         stage: Stage::Creating,
         tab_key,
@@ -149,7 +140,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             s.composer.no_session_bound = true;
             workspace::capture(s);
-            super::actions::refuse_send(s, tx);
+            super::actions::refuse_send(s);
             true
         }
         Stage::AwaitingReady { .. } => settle_ready(s, tx),
@@ -167,7 +158,7 @@ fn settle_ready(s: &mut State, tx: &mut Tx) -> bool {
         || (!session_id.is_empty() && workspace::active_session(s) != Some(session_id.as_str()))
     {
         s.pending_auto_session = None;
-        super::actions::refuse_send(s, tx);
+        super::actions::refuse_send(s);
         return true;
     }
     let failed = s.phase == Phase::Failed || {
@@ -182,7 +173,7 @@ fn settle_ready(s: &mut State, tx: &mut Tx) -> bool {
     };
     if failed {
         s.pending_auto_session = None;
-        super::actions::refuse_send(s, tx);
+        super::actions::refuse_send(s);
         return true;
     }
     let stream_disconnected =
@@ -197,6 +188,8 @@ fn settle_ready(s: &mut State, tx: &mut Tx) -> bool {
             .is_some_and(crate::launcher::Launcher::blocks_prompt)
         || s.status_permissions.settling()
         || crate::git::placement_unconfirmed(s)
+        || s.transcript_display.messages.pending()
+        || s.composer.device.busy()
         || s.reader
             .as_ref()
             .is_some_and(|reader| reader.blocks_send_while(s.stream_offline))
@@ -218,7 +211,7 @@ fn settle_ready(s: &mut State, tx: &mut Tx) -> bool {
     if super::actions::can_send(s) {
         super::actions::send(s, tx, pending.alternate);
     } else {
-        super::actions::refuse_send(s, tx);
+        super::actions::refuse_send(s);
     }
     true
 }

@@ -42,8 +42,9 @@ mod web_bang;
 #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "test-support")))]
 pub(crate) use actions::command_held;
 pub(crate) use actions::{
-    Owner, UnconfirmedPrompt, acknowledge, can_send, confirm_shell, confirm_unconfirmed_id,
-    confirmed_rows, current_session_instructions, observe_shell, reconcile, send, settle_pending,
+    Owner, UnconfirmedPrompt, acknowledge, can_send, cancel_queued_input, confirm_shell,
+    confirm_unconfirmed_id, confirmed_rows, current_session_instructions, interrupt, observe_shell,
+    poll_queued_input, reconcile, send, settle_pending,
 };
 pub(crate) use auto_session::{
     AutoSession, cancel as cancel_auto_session, poll as poll_auto_session,

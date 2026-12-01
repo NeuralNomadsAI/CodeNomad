@@ -579,6 +579,44 @@ fn six_tabs_leave_only_the_fresh_draft_when_a_large_recall_is_suspended() {
 }
 
 #[test]
+fn a_follow_up_waiting_for_the_pipe_stays_with_its_hidden_tab() {
+    use crate::transport::Command;
+    let mut s = init();
+    let mut ui = Ui::new();
+    ui.ready = true;
+    ui.entries[0] = entry("origin".into(), Tab::Workspace(workspace("ses_origin", "")));
+    ui.entries[0].binding = Some(backend("ses_origin"));
+    s.workspace = Some(ui);
+    s.phase = Phase::Streaming;
+    s.draft = TextEdit::new("Follow-up for the origin");
+    let (commands, requests) = bounded(1);
+    commands.try_send(Command::SyncInbox(1)).unwrap();
+    s.commands = Some(commands);
+    let mut rt = runtime(s);
+    rt.update(|s, tx| crate::composer::send(s, tx, false));
+    rt.update(new_tab);
+    assert!(matches!(requests.try_recv(), Ok(Command::SyncInbox(1))));
+
+    rt.update(|s, tx| {
+        crate::workspace::poll(s, 0.1, tx);
+    });
+    let Command::Prompt(prompt) = requests.try_recv().unwrap() else {
+        panic!("hidden conversation must submit its own follow-up");
+    };
+    assert_eq!(prompt.text, "Follow-up for the origin");
+    assert!(requests.is_empty());
+    assert!(!rt.state.composer.pending());
+    let snapshot = rt.state.workspace.as_ref().unwrap().snapshot();
+    let Tab::Workspace(origin) = &snapshot.tabs[0] else {
+        panic!("missing origin")
+    };
+    assert_eq!(
+        Some(&origin.view.pending_prompts["ses_origin"].id),
+        prompt.id.as_ref()
+    );
+}
+
+#[test]
 fn hidden_tab_drains_events_without_changing_active_conversation() {
     let mut s = init();
     s.phase = Phase::Ready;

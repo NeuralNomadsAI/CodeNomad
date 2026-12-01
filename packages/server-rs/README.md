@@ -73,7 +73,7 @@ Prompt forwarding keeps native fields (`text`, `files`, `agents`, `skills`, `met
 
 Slash commands retain native `name`, `text`, delivery and attachment fields inside the 1 MiB mutation bound. Sends read the profile environment at admission, preserve native session ownership and use the same validated connection for the environment and input writes. `bench/compare.mjs command-admission` exercises these checks without a model or OpenCode process.
 
-Prompt and command sends accept sessions in existing subfolders of the opened workspace or a live linked checkout. The proxy verifies the physical directory and native checkout registration before updating the environment and forwarding the input.
+Prompt and command sends and session instruction writes accept sessions in existing subfolders of the opened workspace or a live linked checkout. The proxy verifies the physical directory and native checkout registration before writing. A directory selector on an instruction write must resolve to the native session directory.
 
 The proxy reserves `x-codenomad-before-dispatch: 1` for refusals before dispatch. Once the dispatch gate opens, transport failures leave delivery unconfirmed; relayed responses retain only the allowlisted native headers.
 

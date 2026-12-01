@@ -113,6 +113,9 @@ pub(crate) async fn send_prompt_with_idle_timeout(
                                 io.kind() == std::io::ErrorKind::ConnectionRefused
                             })
                         {
+                            eprintln!(
+                                "Session input POST refused before dispatch: connection refused"
+                            );
                             return crate::prompt::PromptError::Rejected;
                         }
                         cause = source.source();
@@ -125,7 +128,10 @@ pub(crate) async fn send_prompt_with_idle_timeout(
                     .as_mut()
                     .reset(tokio::time::Instant::now() + idle_timeout);
             }
-            Step::Idle => return Err(crate::prompt::PromptError::Unconfirmed),
+            Step::Idle => {
+                eprintln!("Session input POST acknowledgement stalled for {idle_timeout:?}");
+                return Err(crate::prompt::PromptError::Unconfirmed);
+            }
         }
     }
 }
@@ -158,6 +164,11 @@ pub(crate) fn classify_http_error(
         return crate::prompt::PromptError::Rejected;
     }
     crate::prompt::PromptError::Unconfirmed
+}
+
+fn prompt_http_error(status: u16, before_dispatch: bool) -> crate::prompt::PromptError {
+    eprintln!("Prompt POST failed: HTTP {status} (before_dispatch={before_dispatch})");
+    classify_http_error(status, before_dispatch)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -656,7 +667,7 @@ impl Backend {
             }
             let response = send_prompt_with_idle_timeout(request, idle_timeout, progress).await?;
             if !response.status().is_success() {
-                return Err(classify_http_error(
+                return Err(prompt_http_error(
                     response.status().as_u16(),
                     before_dispatch(&response),
                 )
@@ -671,7 +682,7 @@ impl Backend {
             // response body by idle time without imposing a wall clock on the upload.
             let receipt = crate::prompt_browser::post(self, "prompt", &body, None).await?;
             if !receipt.response.ok() {
-                return Err(classify_http_error(
+                return Err(prompt_http_error(
                     receipt.response.status(),
                     receipt.before_dispatch(),
                 )

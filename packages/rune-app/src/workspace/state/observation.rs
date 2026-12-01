@@ -48,7 +48,8 @@ pub(super) fn poll_cached(
                 .map(|(id, accepted)| (id.to_owned(), accepted));
             let (hidden_changed, session_deleted) =
                 crate::chat::events::poll_hidden_chat(s, 8, other_healthy_stream);
-            changed |= hidden_changed;
+            let input_changed = !session_deleted && crate::composer::poll_queued_input(s, tx);
+            changed |= hidden_changed || input_changed;
             let mut capture_here = |item: &mut super::Entry, s: &State| {
                 let before = match &item.saved {
                     super::Tab::Workspace(w) => w.active_session_id.as_ref().map(|id| {
@@ -106,7 +107,11 @@ pub(super) fn poll_cached(
             if command_changed && let Some((id, accepted)) = s.composer.settled_command() {
                 command_updates.push((id.to_owned(), accepted));
             }
-            if awaiting_prompt && !s.composer.pending() || unconfirmed_cleared || command_changed {
+            if input_changed
+                || awaiting_prompt && !s.composer.pending()
+                || unconfirmed_cleared
+                || command_changed
+            {
                 capture_here(item, s);
             }
             if let Some(now) = now {

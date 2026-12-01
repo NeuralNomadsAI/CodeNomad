@@ -31,8 +31,8 @@ pub struct Owner {
     pub(super) resize_viewport_height: std::cell::Cell<f32>,
     pub(super) draft_was_empty: std::cell::Cell<bool>,
     sending: Option<PendingSend>,
+    queued_input: Option<(codenomad_client::Sender<Command>, Command)>,
     pub send_error: bool,
-    pub(crate) announce_send_error: bool,
     pub(crate) deferred_prompt_receipt: Option<(String, PromptOutcome)>,
     settled_slash: Option<(String, bool)>,
     pub(crate) announce_unconfirmed: bool,
@@ -67,8 +67,8 @@ impl Default for Owner {
             resize_viewport_height: std::cell::Cell::new(640.0),
             draft_was_empty: std::cell::Cell::new(true),
             sending: None,
+            queued_input: None,
             send_error: false,
-            announce_send_error: false,
             deferred_prompt_receipt: None,
             settled_slash: None,
             announce_unconfirmed: false,
@@ -87,10 +87,13 @@ impl Owner {
     pub fn pending(&self) -> bool {
         self.sending.is_some()
     }
+    pub(crate) fn input_waiting(&self) -> bool {
+        self.queued_input.is_some()
+    }
     pub(crate) fn pending_prompt_id(&self) -> Option<&str> {
         self.sending
             .as_ref()
-            .filter(|send| send.command.is_none() && !send.received)
+            .filter(|send| self.queued_input.is_none() && send.command.is_none() && !send.received)
             .map(|send| send.id.as_str())
     }
     pub(crate) fn outgoing_attempt(&self) -> Option<(&str, &'static str)> {
@@ -111,7 +114,7 @@ impl Owner {
     }
     pub(crate) fn pending_command_receipt(&self) -> Option<(&str, String, bool)> {
         let send = self.sending.as_ref()?;
-        if send.received {
+        if self.queued_input.is_some() || send.received {
             return None;
         }
         match &send.command.as_ref()?.kind {
@@ -170,7 +173,6 @@ impl Owner {
         }
         self.announce_unconfirmed = false;
         self.send_error = true;
-        self.announce_send_error = true;
     }
     pub(crate) fn restored_command_state(&self) -> Option<(UnconfirmedPrompt, bool)> {
         self.restored_command.clone()
@@ -362,7 +364,6 @@ impl Owner {
         if self.unconfirmed_id() == Some(id) {
             self.unconfirmed = None;
             self.send_error = true;
-            self.announce_send_error = true;
             self.announce_unconfirmed = false;
         }
     }
@@ -378,7 +379,6 @@ impl Owner {
             return false;
         };
         self.send_error = false;
-        self.announce_send_error = false;
         self.announce_unconfirmed = false;
         if let Some(recall) = &mut self.recall {
             if send.matches_live(recall.edit(), recall.draft(), false) {
@@ -396,6 +396,7 @@ impl Owner {
         false
     }
     pub(crate) fn mark_edited(&mut self) {
+        self.send_error = false;
         if let Some(send) = &mut self.sending {
             send.clear_retained();
         }
@@ -706,7 +707,8 @@ pub fn can_send(s: &State) -> bool {
             .is_none_or(|a| !a.blocks_prompt(stream_disconnected))
 }
 
-pub(crate) fn refuse_send(s: &mut State, tx: &mut Tx) {
+#[track_caller]
+pub(crate) fn refuse_send(s: &mut State) {
     if s.composer.pending()
         || s.composer.unconfirmed.is_some()
         || workspace::has_unconfirmed(s)
@@ -716,21 +718,68 @@ pub(crate) fn refuse_send(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.composer.send_error = true;
-    s.composer.announce_send_error = false;
-    crate::strings::with_locale(crate::settings::app_locale(s), || {
-        rune_theme_codenomad::layout::announce_alert(
-            tx,
-            crate::strings::t("promptInput.send.errorTitle"),
-        );
-    });
+    eprintln!(
+        "Composer submission failed locally at {}",
+        std::panic::Location::caller()
+    );
 }
 
 pub(crate) fn send_button(s: &mut State, tx: &mut Tx) {
     if can_send(s) {
         send(s, tx, false);
-    } else {
-        // An enabled control can deliver its click after the frame's poll revoked admission.
-        refuse_send(s, tx);
+    }
+}
+
+fn enqueue_input(s: &mut State, command: Command) -> bool {
+    let Some(pipe) = &s.commands else {
+        return false;
+    };
+    match pipe.try_send(command) {
+        Ok(()) => true,
+        Err(error) if error.is_full() => {
+            // Only one composer submission can wait; refreshes share the bounded command pipe.
+            s.composer.queued_input = Some((pipe.clone(), error.into_inner()));
+            (s.wake)();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+pub(crate) fn poll_queued_input(s: &mut State, tx: &mut Tx) -> bool {
+    let Some((pipe, command)) = s.composer.queued_input.take() else {
+        return false;
+    };
+    if s.commands
+        .as_ref()
+        .is_some_and(|active| active.same_channel(&pipe))
+    {
+        match pipe.try_send(command) {
+            Ok(()) => return true,
+            Err(error) if error.is_full() => {
+                s.composer.queued_input = Some((pipe, error.into_inner()));
+                tx.wake_after(std::time::Duration::from_millis(16));
+                return false;
+            }
+            Err(_) => {}
+        }
+    }
+    settle_pending(s, PromptOutcome::Rejected);
+    true
+}
+
+pub(crate) fn cancel_queued_input(s: &mut State) {
+    if s.composer.input_waiting() {
+        settle_pending(s, PromptOutcome::Rejected);
+        s.composer.send_error = false;
+        workspace::capture(s);
+    }
+}
+
+pub(crate) fn interrupt(s: &mut State, _: &mut Tx) {
+    if let Some(agent) = &mut s.agent {
+        agent.stop();
+        cancel_queued_input(s);
     }
 }
 
@@ -767,9 +816,6 @@ pub(crate) fn send_voice_prompt(
     {
         return Err("This conversation cannot accept a message now.");
     }
-    let Some(pipe) = s.commands.as_ref().filter(|tx| !tx.is_closed()) else {
-        return Err("This conversation cannot accept a message now.");
-    };
     let Ok(id) = message_id() else {
         return Err("Failed to allocate message identifier.");
     };
@@ -782,11 +828,15 @@ pub(crate) fn send_voice_prompt(
         instructions: Some(current_session_instructions(s)),
         ..Default::default()
     };
-    if pipe.try_send(Command::Prompt(prompt)).is_err() {
+    // Voice tools have no editable draft to restore if local admission is revoked.
+    if !s
+        .commands
+        .as_ref()
+        .is_some_and(|pipe| pipe.try_send(Command::Prompt(prompt)).is_ok())
+    {
         return Err("This conversation cannot accept a message now.");
     }
     s.composer.send_error = false;
-    s.composer.announce_send_error = false;
     s.composer.sending = Some(PendingSend {
         id,
         edit: TextEdit::default(),
@@ -814,7 +864,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
         agent.picker = false;
     }
     if s.no_session_composer_active() {
-        super::auto_session::start(s, tx, alternate);
+        super::auto_session::start(s, alternate);
         return;
     }
     if !s.composer.shell_mode {
@@ -826,7 +876,7 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 String::new()
             } else {
                 let Some(resolved) = s.composer.draft.resolve_args(&s.draft, raw_args) else {
-                    refuse_send(s, tx);
+                    refuse_send(s);
                     return;
                 };
                 resolved
@@ -843,7 +893,6 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 renew_editor(s, tx);
                 workspace::capture(s);
                 s.composer.send_error = false;
-                s.composer.announce_send_error = false;
                 s.composer.builtin_slash.notice = None;
             }
             return;
@@ -871,32 +920,24 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
                 renew_editor(s, tx);
                 workspace::capture(s);
                 s.composer.send_error = false;
-                s.composer.announce_send_error = false;
             }
             return;
         }
     }
     if !can_send(s) {
-        if if s.composer.shell_mode {
-            s.composer.draft.can_send_shell(&s.draft)
-        } else {
-            s.composer.draft.can_send(&s.draft)
-        } {
-            refuse_send(s, tx);
-        }
         return;
     }
     let Ok(id) = message_id() else {
-        refuse_send(s, tx);
+        refuse_send(s);
         return;
     };
     if s.composer.shell_mode {
         let Some(command_text) = s.composer.draft.resolve_shell(&s.draft) else {
-            refuse_send(s, tx);
+            refuse_send(s);
             return;
         };
         let Some(target) = super::recall::command_target(s) else {
-            refuse_send(s, tx);
+            refuse_send(s);
             return;
         };
         let attempt = CommandAttempt {
@@ -914,13 +955,10 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             .command_receipts
             .reserve_shell(id.clone(), attempt.clone())
         {
-            refuse_send(s, tx);
+            refuse_send(s);
             return;
         }
-        if s.commands
-            .as_ref()
-            .is_some_and(|pipe| pipe.try_send(command).is_ok())
-        {
+        if enqueue_input(s, command) {
             let recallable = super::recall::record_command_attempt(s, &id, command_text);
             s.composer.sending = Some(PendingSend {
                 id,
@@ -945,21 +983,20 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             renew_editor(s, tx);
             workspace::capture(s);
             s.composer.send_error = false;
-            s.composer.announce_send_error = false;
         } else {
             s.command_receipts.release_in_flight(&id);
-            refuse_send(s, tx);
+            refuse_send(s);
         }
         return;
     }
     if let Some((name, text)) = s.composer.picker.selected_command(&s.draft.text) {
         let name = name.to_owned();
         let Some(text) = s.composer.draft.resolve_args(&s.draft, text) else {
-            refuse_send(s, tx);
+            refuse_send(s);
             return;
         };
         let Some(target) = super::recall::command_target(s) else {
-            refuse_send(s, tx);
+            refuse_send(s);
             return;
         };
         let slash = CommandAttempt {
@@ -976,13 +1013,10 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             instructions: Some(current_session_instructions(s)),
         };
         if !s.command_receipts.reserve(id.clone()) {
-            refuse_send(s, tx);
+            refuse_send(s);
             return;
         }
-        if s.commands
-            .as_ref()
-            .is_some_and(|pipe| pipe.try_send(command).is_ok())
-        {
+        if enqueue_input(s, command) {
             let recallable =
                 super::recall::record_command_attempt(s, &id, format!("/{name} {text}"));
             s.composer.picker.remember_command(&name);
@@ -1007,10 +1041,9 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
             renew_editor(s, tx);
             workspace::capture(s);
             s.composer.send_error = false;
-            s.composer.announce_send_error = false;
         } else {
             s.command_receipts.release_in_flight(&id);
-            refuse_send(s, tx);
+            refuse_send(s);
         }
         return;
     }
@@ -1022,21 +1055,16 @@ pub fn send(s: &mut State, tx: &mut Tx, alternate: bool) {
     );
     let queued = delivery == Delivery::Queue;
     let Some((mut prompt, parts)) = s.composer.draft.prepare(&s.draft, &id, delivery) else {
-        refuse_send(s, tx);
+        refuse_send(s);
         return;
     };
     prompt.instructions = Some(current_session_instructions(s));
     let body = prompt.text.clone();
-    if !s
-        .commands
-        .as_ref()
-        .is_some_and(|pipe| pipe.try_send(Command::Prompt(prompt)).is_ok())
-    {
-        refuse_send(s, tx);
+    if !enqueue_input(s, Command::Prompt(prompt)) {
+        refuse_send(s);
         return;
     }
     s.composer.send_error = false;
-    s.composer.announce_send_error = false;
     let recallable = super::recall::record_prompt_attempt(s, &id, body.clone());
     s.composer.sending = Some(PendingSend {
         id: id.clone(),
@@ -1174,7 +1202,6 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         super::recall::settle_recall(s, attempted);
         s.composer.clear_optimistic(Some(attempted));
         s.composer.send_error = false;
-        s.composer.announce_send_error = false;
         s.composer.announce_unconfirmed = false;
         if send.command.is_none() && s.workspace.is_some() {
             workspace::confirm_unconfirmed(s, attempted);
@@ -1209,7 +1236,6 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
             s.command_receipts.hold(send.id, command);
             s.composer.announce_unconfirmed = true;
             s.composer.send_error = false;
-            s.composer.announce_send_error = false;
             return;
         }
         if matches!(
@@ -1230,12 +1256,10 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         }
         let rejected = matches!(outcome, PromptOutcome::Rejected);
         s.composer.send_error = rejected;
-        s.composer.announce_send_error = rejected;
         return;
     }
     if matches!(outcome, PromptOutcome::Unconfirmed) {
         s.composer.send_error = false;
-        s.composer.announce_send_error = false;
         let unconfirmed = if may_restore && s.composer.draft.attachments.is_empty() {
             let unconfirmed = UnconfirmedPrompt::from_send(&send);
             super::recall::replace_edit(s, send.edit);
@@ -1258,7 +1282,6 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
     }
     if let PromptOutcome::Confirmed(confirmed) = outcome {
         s.composer.send_error = false;
-        s.composer.announce_send_error = false;
         if confirmed != attempted {
             crate::chat::reader::settle_bookmark(s, attempted, Some(&confirmed));
         }
@@ -1294,7 +1317,6 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
         s.messages.remove(index);
     }
     s.composer.send_error = true;
-    s.composer.announce_send_error = true;
     if may_restore && s.composer.draft.attachments.is_empty() {
         super::recall::replace_edit(s, send.edit);
         s.composer.draft = send.draft;
@@ -1306,6 +1328,11 @@ pub fn acknowledge(s: &mut State, attempted: &str, outcome: PromptOutcome) {
 }
 
 pub fn settle_pending(s: &mut State, outcome: PromptOutcome) {
+    let outcome = if s.composer.queued_input.take().is_some() {
+        PromptOutcome::Rejected
+    } else {
+        outcome
+    };
     if let Some(id) = s.composer.sending.as_ref().map(|send| send.id.clone()) {
         acknowledge(s, &id, outcome);
         if s.workspace.is_some() && std::mem::take(&mut s.composer.restored) {
@@ -1460,6 +1487,116 @@ mod tests {
     }
 
     #[test]
+    fn streaming_follow_up_survives_backpressure_and_sends_the_paste_once() {
+        let pasted = "one\r\ntwo\r\nthree\r\nfour 🦀";
+        for alternate in [false, true] {
+            let (sender, receiver) = codenomad_client::bounded(1);
+            let mut s = crate::init();
+            s.phase = Phase::Streaming;
+            sender.try_send(Command::SyncInbox(1)).unwrap();
+            s.commands = Some(sender);
+            let mut rt = Runtime::new(s, crate::view, (600.0, 600.0), Env::new(false, 1.0));
+            rt.update(|s, tx| {
+                assert!(super::super::long_paste::paste(s, pasted, tx));
+                assert_eq!(s.draft.text, "[pasted #1]");
+                assert!(can_send(s));
+                send(s, tx, alternate);
+            });
+            for now in [0.1, 60.0, 180.0] {
+                rt.frame(now);
+                rt.update(|s, tx| {
+                    assert!(!poll_queued_input(s, tx));
+                    send(s, tx, alternate);
+                });
+                assert!(rt.state.composer.pending());
+                assert!(!rt.state.composer.send_error);
+                assert!(rt.state.composer.pending_prompt_id().is_none());
+            }
+            assert!(matches!(receiver.try_recv(), Ok(Command::SyncInbox(1))));
+            rt.update(|s, tx| assert!(poll_queued_input(s, tx)));
+            let Command::Prompt(prompt) = receiver.try_recv().unwrap() else {
+                panic!("expected prompt");
+            };
+            assert_eq!(prompt.text, pasted.replace("\r\n", "\n"));
+            assert!(prompt.files.is_empty());
+            assert_eq!(
+                prompt.delivery,
+                Some(follow_up_delivery(true, false, alternate))
+            );
+            let id = prompt.id.unwrap();
+            assert_eq!(rt.state.composer.pending_prompt_id(), Some(id.as_str()));
+            acknowledge(&mut rt.state, &id, PromptOutcome::Confirmed(id.clone()));
+            rt.update(|s, tx| assert!(!poll_queued_input(s, tx)));
+            assert!(receiver.is_empty());
+            assert!(rt.state.draft.text.is_empty());
+            assert!(matches!(rt.state.phase, Phase::Streaming));
+        }
+    }
+
+    #[test]
+    fn a_replaced_command_pipe_restores_the_unsubmitted_draft_without_a_receipt_hold() {
+        let (sender, old) = codenomad_client::bounded(1);
+        sender.try_send(Command::SyncInbox(1)).unwrap();
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.commands = Some(sender);
+        s.draft = TextEdit::new("keep this");
+        let mut rt = Runtime::new(s, crate::view, (600.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| send(s, tx, false));
+        let (sender, new) = codenomad_client::bounded(1);
+        rt.update(|s, tx| {
+            s.commands = Some(sender);
+            assert!(poll_queued_input(s, tx));
+        });
+        assert!(matches!(old.try_recv(), Ok(Command::SyncInbox(1))));
+        assert!(old.is_empty() && new.is_empty());
+        assert!(rt.state.composer.unconfirmed_id().is_none());
+        assert!(rt.state.composer.send_error);
+        assert_eq!(rt.state.draft.text, "keep this");
+        rt.update(|s, tx| super::super::view::changed(s, tx));
+        assert!(!rt.state.composer.send_error);
+    }
+
+    #[test]
+    fn cancelling_a_waiting_send_restores_the_draft_without_a_failure_notice() {
+        let (sender, receiver) = codenomad_client::bounded(1);
+        sender.try_send(Command::SyncInbox(1)).unwrap();
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.commands = Some(sender);
+        s.draft = TextEdit::new("one follow-up");
+        let mut tx = Tx::default();
+        send(&mut s, &mut tx, false);
+        assert!(s.composer.input_waiting());
+        cancel_queued_input(&mut s);
+        assert_eq!(s.draft.text, "one follow-up");
+        assert!(!s.composer.pending());
+        assert!(!s.composer.send_error);
+        assert!(matches!(receiver.try_recv(), Ok(Command::SyncInbox(1))));
+        assert!(!poll_queued_input(&mut s, &mut tx));
+        assert!(receiver.is_empty());
+    }
+
+    #[test]
+    fn send_controls_do_not_report_a_failure_when_the_device_is_still_reading() {
+        let (sender, receiver) = codenomad_client::bounded(1);
+        let mut s = crate::init();
+        s.phase = Phase::Streaming;
+        s.commands = Some(sender);
+        s.draft = TextEdit::new("keep this");
+        let mut rt = Runtime::new(s, crate::view, (600.0, 600.0), Env::new(false, 1.0));
+        rt.update(|s, tx| {
+            assert!(can_send(s));
+            s.composer.device.choosing = true;
+            send_button(s, tx);
+            send(s, tx, false);
+        });
+        assert!(receiver.is_empty());
+        assert!(!rt.state.composer.send_error);
+        assert_eq!(rt.state.draft.text, "keep this");
+    }
+
+    #[test]
     fn queue_has_no_echo_and_a_failed_send_preserves_newer_text() {
         let (sender, receiver) = codenomad_client::bounded(1);
         let mut s = crate::init();
@@ -1532,7 +1669,6 @@ mod tests {
             .unwrap();
             crate::chat::events::poll_chat(&mut rt.state, 64);
             assert!(!rt.state.composer.send_error);
-            assert!(!rt.state.composer.announce_send_error);
             assert!(!rt.state.composer.pending());
             assert!(rt.state.composer.unconfirmed_id().is_none());
             assert!(rt.state.draft.text.is_empty());
@@ -2160,7 +2296,6 @@ mod tests {
         assert!(!can_send(&rt.state));
         // Origin Tab A browses Recall while holding the restored unconfirmed draft and an error flag.
         rt.state.composer.send_error = true;
-        rt.state.composer.announce_send_error = true;
         rt.update(|s, tx| {
             assert!(crate::composer::recall::step(s, true, true, tx));
         });
@@ -2188,7 +2323,6 @@ mod tests {
         rt.update(|s, tx| workspace::select(s, &tab_a, tx));
         assert!(rt.state.composer.unconfirmed_id().is_none());
         assert!(!rt.state.composer.send_error);
-        assert!(!rt.state.composer.announce_send_error);
         assert!(!rt.state.composer.announce_unconfirmed);
         crate::composer::recall::restore(&mut rt.state);
         assert!(rt.state.draft.text.is_empty());

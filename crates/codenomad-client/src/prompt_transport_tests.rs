@@ -205,9 +205,19 @@ fn send_encoded_prompt_outlives_connect_timeout_and_preserves_content_length() {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let id = "msg_00000000000000000000000000000106";
-            // Exceeds PROMPT_UPLOAD_CHUNK (64 KiB) to exercise multi-chunk UploadChunks.
-            let payload = format!(r#"{{"id":"{id}","text":"{}"}}"#, "b".repeat(160 * 1024));
-            let expected_len = payload.len();
+            let input = crate::prompt::Prompt {
+                id: Some(id.into()),
+                text: "Screenshot".into(),
+                delivery: Some(crate::prompt::Delivery::Queue),
+                resume: Some(false),
+                files: vec![crate::prompt::File {
+                    name: Some("clipboard.png".into()),
+                    uri: crate::prompt::inline_uri("image/png", &vec![0; 354_952]),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let expected = crate::prompt::encode(&input).unwrap();
 
             let server = tokio::spawn(async move {
                 let (socket, _) = listener.accept().await.unwrap();
@@ -220,9 +230,11 @@ fn send_encoded_prompt_outlives_connect_timeout_and_preserves_content_length() {
                     .1
                     .parse()
                     .unwrap();
-                assert_eq!(declared, expected_len);
+                assert_eq!(declared, expected.len());
+                assert!(!headers.iter().any(|(key, _)| key == "transfer-encoding"));
                 let mut buf = vec![0u8; declared];
                 req.read_exact(&mut buf).await.unwrap();
+                assert_eq!(buf, expected);
                 // Delay beyond connect_timeout while staying below idle_timeout.
                 tokio::time::sleep(Duration::from_millis(220)).await;
                 let ack = format!(r#"{{"id":"{id}","sessionID":"session"}}"#);
@@ -239,7 +251,7 @@ fn send_encoded_prompt_outlives_connect_timeout_and_preserves_content_length() {
             let backend = backend_with_client(client, addr);
             let started = Instant::now();
             let ack = backend
-                .send_encoded_prompt(Some(id), payload.into_bytes())
+                .prompt(&input)
                 .await
                 .expect("prompt send exceeding connect_timeout must succeed under idle_timeout");
             assert_eq!(ack.id, id);
