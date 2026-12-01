@@ -49,6 +49,11 @@ pub(crate) async fn post(
     headers
         .set("Content-Type", "application/json")
         .map_err(|_| PromptError::Rejected)?;
+    if let Some(proof) = backend.client.relay_authority(&url) {
+        headers
+            .set("x-codenomad-backend-authority", proof)
+            .map_err(|_| PromptError::Rejected)?;
+    }
     if let Some(directory) = &backend.session_directory {
         url.query_pairs_mut().append_pair("directory", directory);
         headers

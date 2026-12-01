@@ -14,6 +14,17 @@ use rune_theme_codenomad::{
     layout::{self, Layout},
     settings as chrome,
 };
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
+
+pub(super) struct OpenRequest {
+    pub(super) profile: RemoteServerProfile,
+    pub(super) binding: u64,
+    pub(super) allow_secrets: bool,
+    pub(super) receipt: Weak<Cell<Option<bool>>>,
+}
 
 #[derive(Clone, Default)]
 struct ServerEditorDraft {
@@ -27,6 +38,9 @@ struct ServerEditorDraft {
     error: Option<&'static str>,
     url_help_open: bool,
     ssh_help_open: bool,
+    ssh_aliases: layout::ComboboxState,
+    aliases: Vec<layout::ComboboxOption>,
+    alias_read: Option<(u64, Receiver<Vec<String>>)>,
     tls_help_open: bool,
 }
 
@@ -61,12 +75,18 @@ pub(super) struct Servers {
     editor: ServerEditorDraft,
     confirm_remove: Option<RemoteServerProfile>,
     flight: Option<Receiver<FlightResult>>,
+    opening: Option<Rc<Cell<Option<bool>>>>,
+    opened: bool,
     #[cfg(any(test, feature = "test-support"))]
     fixture_manageable: bool,
 }
 
 impl Servers {
     pub(super) fn dismiss_overlay(&mut self) -> bool {
+        if self.editor.ssh_aliases.is_open() {
+            self.editor.ssh_aliases.close();
+            return true;
+        }
         if self.confirm_remove.take().is_some() {
             return true;
         }
@@ -88,6 +108,39 @@ impl Servers {
         self.tls_failed_for = None;
         self.add_skip_tls = false;
         self.row_error = None;
+        self.opening = None;
+        self.opened = false;
+    }
+
+    fn can_open(prefs: &Preferences, interactive: bool) -> bool {
+        interactive
+            && prefs.multi_backend()
+            && prefs.can_retry()
+            && !prefs.transport_lost()
+            && prefs.main_wake.is_some()
+    }
+
+    fn open(&mut self, prefs: &mut Preferences, profile: RemoteServerProfile, allow_secrets: bool) {
+        if !Self::can_open(prefs, true)
+            || !prefs
+                .remote_servers()
+                .iter()
+                .any(|saved| servers::same_destination(saved, &profile))
+        {
+            return;
+        }
+        let receipt = Rc::new(Cell::new(None));
+        self.row_error = None;
+        prefs.server_open = Some(OpenRequest {
+            profile,
+            binding: prefs.binding_epoch(),
+            allow_secrets,
+            receipt: Rc::downgrade(&receipt),
+        });
+        self.opening = Some(receipt);
+        if let Some(wake) = &prefs.main_wake {
+            wake();
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -102,6 +155,29 @@ impl Servers {
 
     pub(super) fn poll(&mut self, prefs: &mut Preferences, active: bool) -> bool {
         let mut changed = false;
+        if let Some(result) = self.opening.as_ref().and_then(|receipt| receipt.get()) {
+            self.opening = None;
+            if active && !result {
+                self.row_error = Some(ServerError::Unreachable.error_key());
+            }
+            self.opened = active && result;
+            changed = true;
+        }
+        if let Some((binding, rx)) = &self.editor.alias_read {
+            match rx.try_recv() {
+                Ok(hosts) if active && *binding == prefs.binding_epoch() => {
+                    self.editor.aliases = hosts
+                        .into_iter()
+                        .map(|host| layout::ComboboxOption::new(host.clone(), host))
+                        .collect();
+                    self.editor.alias_read = None;
+                    changed = true;
+                }
+                Err(codenomad_client::TryRecvError::Empty)
+                    if active && *binding == prefs.binding_epoch() => {}
+                _ => self.editor.alias_read = None,
+            }
+        }
         if let Some(rx) = &self.flight {
             match rx.try_recv() {
                 Ok(result) => {
@@ -190,7 +266,12 @@ impl Servers {
         changed
     }
 
-    fn open_editor(&mut self, initial: Option<&RemoteServerProfile>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn take_opened(&mut self) -> bool {
+        std::mem::take(&mut self.opened)
+    }
+
+    fn open_editor(&mut self, initial: Option<&RemoteServerProfile>, prefs: &Preferences) {
         self.confirm_remove = None;
         self.editor = match initial {
             Some(profile) => ServerEditorDraft {
@@ -208,6 +289,25 @@ impl Servers {
             },
         };
         self.editor_open = true;
+        if let Some(backend) = prefs.backend.clone() {
+            let (out, rx) = bounded(1);
+            self.editor.alias_read = Some((prefs.binding_epoch(), rx));
+            let wake = prefs
+                .window_wake
+                .clone()
+                .or_else(|| prefs.main_wake.clone());
+            platform::spawn(async move {
+                if let Some(hosts) =
+                    codenomad_client::runtime::until_closed(&out, servers::list_ssh_hosts(&backend))
+                        .await
+                {
+                    let _ = out.send(hosts).await;
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                }
+            });
+        }
     }
 
     fn submit_inline(
@@ -368,7 +468,9 @@ impl Servers {
                 };
                 let mut snapshot = snapshot;
                 if let Some(entry_url) = pairing_entry.as_deref() {
-                    if let Err(err) = servers::connect(&backend, &saved_id, Some(entry_url)).await {
+                    if let Err(err) =
+                        connect_saved_pairing(&backend, &snapshot, &saved_id, entry_url).await
+                    {
                         return FlightResult::InlineFailed {
                             error: err,
                             tls_url: None,
@@ -601,7 +703,9 @@ impl Servers {
                 };
                 let mut snapshot = snapshot;
                 if let Some(entry_url) = pairing_entry.as_deref() {
-                    if let Err(err) = servers::connect(&backend, &saved_id, Some(entry_url)).await {
+                    if let Err(err) =
+                        connect_saved_pairing(&backend, &snapshot, &saved_id, entry_url).await
+                    {
                         return FlightResult::EditorFailed {
                             error: err,
                             snapshot: Some(snapshot),
@@ -670,6 +774,7 @@ impl Servers {
         usable: bool,
         manageable: bool,
         secret_entry_allowed: bool,
+        selection_available: bool,
         interactive: bool,
         layers: &mut Vec<El>,
         access: fn(&mut S) -> &mut Self,
@@ -684,6 +789,9 @@ impl Servers {
         let prefs = shared.borrow();
         let wake = prefs.window_wake.clone();
         let state_loaded = prefs.saved(Owner::State).is_some();
+        #[cfg(any(test, feature = "test-support"))]
+        let selection_available = selection_available || self.fixture_manageable;
+        let can_open = selection_available && Self::can_open(&prefs, interactive);
         let list = prefs.remote_servers();
         drop(prefs);
 
@@ -697,6 +805,7 @@ impl Servers {
 
         if manageable {
             let add_shared = shared.clone();
+            let ssh_shared = shared.clone();
             let add_wake = wake.clone();
             let can_mutate = interactive && state_loaded && !self.busy;
             let can_submit = can_mutate && !self.add_input.text.trim().is_empty();
@@ -732,7 +841,7 @@ impl Servers {
                             if !interactive {
                                 return;
                             }
-                            access(s).open_editor(None);
+                            access(s).open_editor(None, &ssh_shared.borrow());
                         },
                     )
                     .key("servers-add-ssh"),
@@ -829,14 +938,22 @@ impl Servers {
             for server in &list {
                 let title = display_name(server, &list);
                 let open_label = format!("{}: {title}", t("settings.servers.open"));
-                // Shortcut: Rune does not yet expose a host remote-window/server-selection
-                // command; keep Open honestly disabled until `requestServerSelection` is wired.
+                let open_shared = shared.clone();
+                let open_profile = server.clone();
                 let mut actions = vec![
                     chrome::server_action_icon_button(
                         "external-link",
                         &open_label,
-                        true,
-                        |_: &mut S| {},
+                        !can_open,
+                        move |s: &mut S| {
+                            if can_open {
+                                access(s).open(
+                                    &mut open_shared.borrow_mut(),
+                                    open_profile.clone(),
+                                    secret_entry_allowed,
+                                );
+                            }
+                        },
                     )
                     .key(format!("server-open-{}", server.id)),
                 ];
@@ -844,6 +961,7 @@ impl Servers {
                     let edit_label =
                         format!("{}: {title}", t("folderSelection.remoteProject.edit"));
                     let edit_profile = server.clone();
+                    let edit_shared = shared.clone();
                     actions.push(
                         chrome::server_action_icon_button(
                             "pencil",
@@ -853,7 +971,7 @@ impl Servers {
                                 if !interactive {
                                     return;
                                 }
-                                access(s).open_editor(Some(&edit_profile));
+                                access(s).open_editor(Some(&edit_profile), &edit_shared.borrow());
                             },
                         )
                         .key(format!("server-edit-{}", server.id)),
@@ -897,6 +1015,27 @@ impl Servers {
             });
             let save_shared = shared.clone();
             let save_wake = wake.clone();
+            let mut ssh_layers = Vec::new();
+            let aliases = (!editor.aliases.is_empty()).then(|| {
+                layout::combobox(
+                    "server-editor-ssh-aliases",
+                    t("rune.servers.sshAliases"),
+                    t("rune.servers.sshAliases"),
+                    &editor.ssh_aliases,
+                    &editor.aliases,
+                    move |s: &mut S| &mut access(s).editor.ssh_aliases,
+                )
+                .disabled(!interactive || self.busy)
+                .on_choose(move |s, host, tx| {
+                    let editor = &mut access(s).editor;
+                    editor.ssh_host = TextEdit::new(host);
+                    editor.confirm_change = false;
+                    editor.error = None;
+                    editor.skip_tls_verify = false;
+                    tx.focus("server-editor-ssh", true);
+                })
+                .build(&rune_theme_codenomad::kit(layout::dark()), &mut ssh_layers)
+            });
             let mut body = col()
                 .full_width()
                 .separate(Space::Sm)
@@ -972,7 +1111,8 @@ impl Servers {
                             true,
                             !interactive || self.busy,
                             move |s: &mut S| &mut access(s).editor.ssh_host,
-                        )),
+                        ))
+                        .children(aliases),
                 )
                 .child(chrome::label_with_info(
                     chrome::checkbox_leading(
@@ -1071,10 +1211,32 @@ impl Servers {
                     access(s).dismiss_overlay();
                 },
             ));
+            layers.extend(ssh_layers);
         }
 
         chrome::card(content)
     }
+}
+
+async fn connect_saved_pairing(
+    backend: &crate::backend::Backend,
+    snapshot: &serde_json::Value,
+    id: &str,
+    link: &str,
+) -> Result<(), ServerError> {
+    let profile = servers::parse_profiles(snapshot)
+        .into_iter()
+        .find(|profile| profile.id == id)
+        .ok_or(ServerError::Save)?;
+    if backend.client.supports("saved-profile-open") {
+        return servers::open_profile(backend, &profile, None, Some(link), None)
+            .await
+            .map(|_| ());
+    }
+    if profile.ssh.is_some() {
+        return Err(ServerError::Unreachable);
+    }
+    servers::connect(backend, id, Some(link)).await
 }
 
 fn current_epoch_ms() -> u64 {

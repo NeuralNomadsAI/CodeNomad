@@ -169,6 +169,25 @@ pub(crate) fn recent_folders(s: &crate::State) -> Vec<(String, Option<u64>, Opti
     s.settings.shared.borrow().recent_folders()
 }
 
+pub(crate) fn decode_recent_folders(
+    rows: Vec<serde_json::Value>,
+) -> Vec<(String, Option<u64>, Option<String>)> {
+    rows.iter()
+        .filter_map(|row| {
+            let path = row["path"].as_str()?.trim();
+            if path.is_empty() {
+                return None;
+            }
+            let name = row["projectName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+            Some((path.to_owned(), row["lastAccessed"].as_u64(), name))
+        })
+        .collect()
+}
+
 pub(crate) fn recent_folders_raw(s: &crate::State) -> Option<Vec<serde_json::Value>> {
     s.settings.shared.borrow().recent_folders_raw()
 }
@@ -400,6 +419,8 @@ pub(crate) struct Host {
     shared: Rc<RefCell<Preferences>>,
     #[cfg(not(target_arch = "wasm32"))]
     window: Option<(rune::WindowHandle, Rc<Cell<bool>>, Rc<view::CloseRequest>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    opener: Option<rune::WindowHandle>,
     #[cfg(target_arch = "wasm32")]
     web: web::Panel,
     #[cfg(target_arch = "wasm32")]
@@ -499,7 +520,27 @@ pub(crate) fn has_window(s: &State) -> bool {
 }
 
 pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
-    let changed = memory::cleanup::poll(s, tx);
+    let policy_changed = s
+        .screen
+        .launcher()
+        .and_then(|l| l.saved_server.as_ref())
+        .is_some_and(|selected| {
+            let prefs = s.settings.shared.borrow();
+            prefs
+                .saved(codenomad_client::settings::Owner::State)
+                .is_some()
+                && (!prefs.multi_backend()
+                    || !prefs.remote_servers().iter().any(|profile| {
+                        codenomad_client::settings::servers::same_destination(
+                            profile,
+                            &selected.profile,
+                        )
+                    }))
+        });
+    let changed = (policy_changed && crate::launcher::saved_server::invalidate_selection(s, tx))
+        | memory::cleanup::poll(s, tx)
+        | poll_server_open(s, tx)
+        | restore_saved_server(s);
     #[cfg(target_arch = "wasm32")]
     return changed
         | s.settings.web.poll_window_actions(
@@ -510,6 +551,71 @@ pub(crate) fn poll_window_actions(s: &mut State, tx: &mut rune::Tx) -> bool {
         );
     #[cfg(not(target_arch = "wasm32"))]
     changed
+}
+
+fn restore_saved_server(s: &mut State) -> bool {
+    let Some((id, server)) = crate::workspace::waiting_saved_server(s) else {
+        return false;
+    };
+    let server = server.to_owned();
+    let (profile, allow_secrets) = {
+        let prefs = s.settings.shared.borrow();
+        if !prefs.multi_backend() || !prefs.can_retry() || prefs.transport_lost() {
+            return false;
+        }
+        let profile = prefs
+            .remote_servers()
+            .into_iter()
+            .find(|profile| profile.id == id);
+        let allow_secrets = prefs.backend.as_ref().is_some_and(|host| {
+            codenomad_client::http::is_loopback_http_url(&host.base)
+                || host.base.starts_with("https://")
+        });
+        (profile, allow_secrets)
+    };
+    profile.is_some_and(|profile| {
+        crate::launcher::saved_server::restore(s, profile, server, allow_secrets)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn register_opener(s: &mut State, handle: rune::WindowHandle) {
+    s.settings.opener = Some(handle);
+}
+
+fn poll_server_open(s: &mut State, tx: &mut rune::Tx) -> bool {
+    let (intent, eligible, wake) = {
+        let mut prefs = s.settings.shared.borrow_mut();
+        let Some(intent) = prefs.server_open.take() else {
+            return false;
+        };
+        let eligible = prefs.binding_epoch() == intent.binding
+            && prefs.multi_backend()
+            && prefs.can_retry()
+            && !prefs.transport_lost()
+            && prefs.remote_servers().iter().any(|profile| {
+                codenomad_client::settings::servers::same_destination(profile, &intent.profile)
+            });
+        (intent, eligible, prefs.window_wake.clone())
+    };
+    let Some(receipt) = intent.receipt.upgrade() else {
+        return false;
+    };
+    let accepted = eligible
+        && crate::launcher::saved_server::select(s, intent.profile, intent.allow_secrets, tx);
+    receipt.set(Some(accepted));
+    if let Some(wake) = wake {
+        wake();
+    }
+    if accepted {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(opener) = &s.settings.opener {
+            opener.focus();
+        }
+        #[cfg(target_arch = "wasm32")]
+        web::finish_server_open(s);
+    }
+    true
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -552,10 +658,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             s.settings.contrast = web_contrast::Watch::new(s.wake.clone());
         }
     }
-    let bound = s
-        .screen
-        .launcher()
-        .is_some_and(|launcher| shared.bind(launcher.connection.clone()));
+    let bound = s.screen.launcher().is_some_and(|launcher| {
+        shared.bind(crate::launcher::saved_server::host(launcher).cloned())
+    });
     let expired = shared.observe_authentication();
     let mut renewing = false;
     if expired {

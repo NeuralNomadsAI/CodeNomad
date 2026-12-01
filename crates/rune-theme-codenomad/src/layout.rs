@@ -168,6 +168,8 @@ pub fn textarea(edit: &TextEdit) -> rune_kit::TextArea {
 pub fn dialog(key: &str, title: &str, close_label: &str) -> rune_kit::Dialog {
     rune_kit::Dialog::new(key, title).close_label(close_label)
 }
+pub use rune_kit::{ComboboxOption, ComboboxState};
+
 pub fn combobox<S: 'static>(
     key: &str,
     label: &str,

@@ -1,0 +1,261 @@
+use super::*;
+use axum::body::Body;
+use futures_util::StreamExt;
+
+const AUTHORITY_QUERY: &str = "__codenomad_authority";
+
+pub(super) fn allowed(method: &Method, path: &str) -> bool {
+    if path.contains('\\') || !crate::auth::remote::in_catalog(method, path) {
+        return false;
+    }
+    if !path.contains('%') {
+        return true;
+    }
+    // The target's instance-storage route accepts one encoded owned directory as its key.
+    let Some(segment) = path.strip_prefix("/api/storage/instances/") else { return false };
+    !segment.contains('/') && crate::shared::decode_component(segment).is_some()
+}
+
+pub(crate) fn has_event_proof(req: &Request) -> bool {
+    event_proof(req).is_some()
+}
+
+fn event_proof(req: &Request) -> Option<String> {
+    if *req.method() != Method::GET
+        || !req
+            .uri()
+            .path()
+            .strip_prefix("/api/backends/")
+            .is_some_and(|tail| tail.split_once('/').is_some_and(|(id, path)| id_ok(id) && path == "api/events"))
+    {
+        return None;
+    }
+    let mut fields = req.uri().query()?.split('&').filter_map(|field| field.strip_prefix("__codenomad_authority="));
+    let raw = fields.next()?;
+    (sound_proof(raw) && fields.next().is_none()).then(|| raw.to_owned())
+}
+
+pub(super) async fn business(
+    State(app): State<Shared>,
+    Path((id, _)): Path<(String, String)>,
+    req: Request,
+) -> Response {
+    let tail = req.uri().path().strip_prefix("/api/backends/").and_then(|part| part.split_once('/'));
+    let Some((raw_id, path)) = tail.filter(|(raw_id, _)| *raw_id == id) else { return refused() };
+    let path = format!("/{path}");
+    if !id_ok(raw_id) || !allowed(req.method(), &path) || req.headers().contains_key(header::UPGRADE) {
+        return refused();
+    }
+    let Some(principal) = req.extensions().get::<Principal>().map(|p| p.0.clone()) else { return deny() };
+    // A native caller carries the exact proof header; EventSource uses the same-origin query.
+    let event = event_proof(&req);
+    let header_proof = proof(req.headers());
+    if !guard(&app, &req) {
+        return deny();
+    }
+    if req.headers().contains_key(PROOF) && event.is_some() {
+        return refused();
+    }
+    let request_proof = if req.headers().contains_key(PROOF) { header_proof } else { event.as_deref() };
+    let Some(g) = request_proof.and_then(|proof| app.previews.owners.exact(&app, &id, proof)) else { return refused() };
+    let Some((_, credential)) = profile(&app, &id) else { return refused() };
+    let query = req.uri().query().map(|query| {
+        if event.is_none() {
+            return query.to_owned();
+        }
+        query.split('&').filter(|field| !field.starts_with("__codenomad_authority=")).collect::<Vec<_>>().join("&")
+    });
+    let Ok(mut target) = g.origin.join(&path) else { return refused() };
+    if target.path() != path || target.origin() != g.origin.origin() {
+        return refused();
+    }
+    target.set_query(query.as_deref().filter(|q| !q.is_empty()));
+    if target.query_pairs().any(|(key, _)| key == AUTHORITY_QUERY) {
+        return refused();
+    }
+    let (parts, body) = req.into_parts();
+    let method = parts.method;
+    let call = async {
+        let client = g.credential_client(&app, false).await.ok()?;
+        if !g.current(&app) || principal.is_cancelled() {
+            return None;
+        }
+        let mut request = client.request(method.clone(), target).header(EXPECTED_SERVER, &g.server);
+        for name in [
+            "accept",
+            "content-type",
+            "range",
+            "if-none-match",
+            "if-modified-since",
+            "last-event-id",
+            "x-codenomad-client-id",
+            "x-codenomad-location",
+            "x-codenomad-media",
+            "x-codenomad-history-placement",
+            "x-codenomad-session-placement",
+            "x-codenomad-session-directory",
+            "x-codenomad-user-files",
+        ] {
+            if let Some(value) = parts.headers.get(name) {
+                request = request.header(name, value);
+            }
+        }
+        if let Some(cookie) = g.cookie.lock().unwrap().clone() {
+            request = request.header(header::COOKIE, cookie);
+        }
+        if matches!(credential.secret, Secret::Device { .. }) {
+            request = request.header("x-codenomad-server-request", "1");
+        } else if !matches!(method, Method::GET | Method::HEAD) {
+            request = request.header(header::ORIGIN, g.origin.origin().ascii_serialization());
+        }
+        if !matches!(method, Method::GET | Method::HEAD) {
+            request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
+        }
+        request.send().await.ok()
+    };
+    let response = tokio::select! {
+        biased;
+        _ = principal.cancelled() => return deny(),
+        _ = g.signal.cancelled() => return refused(),
+        result = tokio::time::timeout(Duration::from_secs(30), call) => match result {
+            Ok(Some(res)) if g.current(&app) => res,
+            _ => return endpoint_error(Status::BAD_GATEWAY, "unreachable"),
+        },
+    };
+    let status = response.status();
+    let mut headers = HeaderMap::new();
+    for name in [
+        "content-type",
+        "content-encoding",
+        "content-disposition",
+        "content-range",
+        "accept-ranges",
+        "etag",
+        "last-modified",
+        "retry-after",
+        "x-codenomad-before-dispatch",
+        "x-codenomad-pre-dispatch",
+        "x-codenomad-history-placement",
+        "x-codenomad-session-placement",
+        "x-codenomad-session-directory",
+    ] {
+        if let Some(value) = response.headers().get(name) {
+            headers.insert(name, value.clone());
+        }
+    }
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".parse().unwrap());
+    headers.insert("x-content-type-options", "nosniff".parse().unwrap());
+    let body = response.bytes_stream().take_until(async move {
+        tokio::select! { _ = principal.cancelled() => {}, _ = g.signal.cancelled() => {} }
+    });
+    super::super::proxy::make(status, headers, Body::from_stream(body))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Browse {
+    path: Option<String>,
+}
+
+pub(super) async fn browse(State(app): State<Shared>, Path(id): Path<String>, req: Request) -> Response {
+    if !guard(&app, &req) {
+        return deny();
+    }
+    let principal = req.extensions().get::<Principal>().unwrap().0.clone();
+    if !id_ok(&id) || !enabled(&app) {
+        return refused();
+    }
+    let Some(dest) = saved_origin(&app, &id) else { return refused() };
+    let lane = app.previews.owners.lane(&id);
+    let Some(admitted) = lane.admit(&dest) else { return refused() };
+    let action = async {
+        let body = axum::body::to_bytes(req.into_body(), 24 * 1024).await.ok()?;
+        let body: Browse = serde_json::from_slice(&body).ok()?;
+        let _serialized = lane.serial.lock().await;
+        let (observed, credential) = profile(&app, &id)?;
+        if observed != dest || admitted.is_cancelled() || !enabled(&app) {
+            return None;
+        }
+        if credential.unbound_ssh(&dest) {
+            return Some(ssh_failure(ssh::Error::Credentials));
+        }
+        let forward = match app.previews.owners.forward(&id, &dest) {
+            Ok(forward) => forward,
+            Err(error) => return Some(ssh_failure(error)),
+        };
+        let mut trial = app.previews.owners.trial(&id, &forward);
+        let known = app
+            .previews
+            .owners
+            .generations
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned()
+            .filter(|generation| generation.current(&app));
+        let expected = known.as_ref().map(|generation| generation.server.as_str()).or(credential.server_id.as_deref());
+        let client = match verified_destination(&app, &dest, forward.as_deref(), expected, &credential, true).await {
+            Ok(client) => client,
+            Err(error) => return Some(ssh_failure(error)),
+        };
+        let current = || {
+            !admitted.is_cancelled()
+                && !app.previews.owners.closed.is_cancelled()
+                && enabled(&app)
+                && profile(&app, &id).is_some_and(|(new, saved)| new == dest && saved.digest() == credential.digest())
+                && forward.as_ref().is_none_or(|forward| !forward.failed())
+        };
+        if !current() {
+            return None;
+        }
+        if let Err(error) = verify_forward(&app, &id, &dest, &credential, &forward).await {
+            return Some(ssh_failure(error));
+        }
+        if !current() {
+            return None;
+        }
+        let origin = &dest.origin;
+        let cookie = credential.cookie();
+        match auth_status(&client, &dest, &credential).await {
+            Ok(true) => {}
+            Ok(false) => return Some(ssh_failure(ssh::Error::Credentials)),
+            Err(error) => return Some(ssh_failure(error)),
+        }
+        let mut path = origin.join("/api/filesystem").ok()?;
+        let named = body.path.is_some();
+        if let Some(dir) = body.path {
+            path.query_pairs_mut().append_pair("path", &dir);
+        }
+        let path = path.query().map_or_else(|| "/api/filesystem".to_owned(), |q| format!("/api/filesystem?{q}"));
+        if !current() {
+            return None;
+        }
+        let listing = control_request(&client, origin, &credential, &cookie, Method::GET, &path, None).await?;
+        if named && listing.status() == Status::BAD_REQUEST {
+            return Some(endpoint_error(Status::BAD_GATEWAY, "path_unavailable"));
+        }
+        if listing.status() != Status::OK || !current() {
+            return None;
+        }
+        let listing = crate::opencode::read_json(listing, 1024 * 1024).await.ok()?;
+        let ui =
+            control_request(&client, origin, &credential, &cookie, Method::GET, "/api/storage/state/ui", None).await?;
+        if ui.status() != Status::OK {
+            return None;
+        }
+        let ui = crate::opencode::read_json(ui, 1024 * 1024).await.ok()?;
+        let recents =
+            ui["recentFolders"].as_array().map(|values| values.iter().take(2000).cloned().collect::<Vec<_>>());
+        current().then(|| {
+            trial.keep();
+            Json(json!({"listing":listing,"recents":recents.unwrap_or_default()})).into_response()
+        })
+    };
+    tokio::select! {
+        biased;
+        _ = principal.cancelled() => deny(),
+        _ = admitted.cancelled() => refused(),
+        r = tokio::time::timeout(Duration::from_secs(45),action) => r.ok().flatten().unwrap_or_else(refused),
+    }
+}

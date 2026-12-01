@@ -15,7 +15,11 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/meta", get(read))
 }
 
-async fn read(State(app): State<Shared>, channel: Option<Extension<tls::Channel>>) -> Json<Value> {
+async fn read(
+    State(app): State<Shared>,
+    channel: Option<Extension<tls::Channel>>,
+    browser: Option<Extension<crate::auth::remote::BrowserDevice>>,
+) -> Json<Value> {
     let mut meta = app.meta.clone();
     app.releases.update_feed(&app.settings);
     let (feed, update, latest_stable) = app.releases.snapshot();
@@ -37,10 +41,10 @@ async fn read(State(app): State<Shared>, channel: Option<Extension<tls::Channel>
         caps.push(json!("temporary-workspaces"));
     }
     if channel.is_some() {
-        // SideCar content and remote-server management stay host-local in server-rs.
         (meta["localRequest"], meta["sidecarsAllowed"]) = (json!(false), json!(false));
+        let servers = browser.is_some() && crate::previews::backend::enabled(&app);
         (meta["serversUsable"], meta["serversManageable"], meta["secretEntryAllowed"]) =
-            (json!(false), json!(false), json!(false));
+            (json!(servers), json!(servers), json!(servers));
         if app.devices.as_ref().is_none_or(|devices| !devices.lock().unwrap().previews_allowed_for_remote()) {
             meta["previewsUnavailable"] = json!(true);
         }
@@ -76,6 +80,7 @@ pub fn document(
         "websearch-settings",
         "image-settings",
         "remote-control",
+        "saved-profile-open",
         "opencode-admin",
         "settings-atomic-patches",
         "conversation-permissions",
@@ -166,6 +171,7 @@ mod tests {
         "previews",
         "sidecars",
         "remote-control",
+        "saved-profile-open",
         "opencode-admin",
         "config-files",
         "settings-atomic-patches",
@@ -358,6 +364,7 @@ mod tests {
             ("websearch-settings", reqwest::Method::GET, "/api/workspaces/missing/websearch-settings"),
             ("image-settings", reqwest::Method::GET, "/api/workspaces/missing/image-settings"),
             ("remote-control", reqwest::Method::GET, "/api/remote-control/devices"),
+            ("saved-profile-open", reqwest::Method::POST, "/api/remote-servers/missing/connect"),
             ("opencode-admin", reqwest::Method::POST, "/api/opencode/service"),
             ("settings-atomic-patches", reqwest::Method::GET, "/api/storage/config/ui"),
             (

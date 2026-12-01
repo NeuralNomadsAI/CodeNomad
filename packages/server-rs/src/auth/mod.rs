@@ -441,6 +441,9 @@ pub async fn admit(State(app): State<Shared>, req: Request, next: Next) -> Resul
 }
 
 async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Response, Error> {
+    if !crate::previews::backend::matches_expected_server(&app, req.headers()) {
+        return Err(error(Status::NOT_FOUND, "Not found"));
+    }
     let (key, device) = cookies(req.headers(), app.auth.cookie_name())?;
     let host = req.headers().get(header::HOST).and_then(|x| x.to_str().ok()).unwrap_or("");
     let selected = [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)];
@@ -478,14 +481,19 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
     {
         return Err(error(Status::FORBIDDEN, "Unsupported authority"));
     }
-    if req.uri().query().is_some_and(|query| {
-        reqwest::Url::parse(&format!("http://127.0.0.1/?{query}"))
-            .ok()
-            .is_some_and(|url| url.query_pairs().any(|(k, _)| k == "__codenomad_authority"))
-    }) {
+    if !crate::previews::backend::has_event_proof(&req)
+        && req.uri().query().is_some_and(|query| {
+            reqwest::Url::parse(&format!("http://127.0.0.1/?{query}"))
+                .ok()
+                .is_some_and(|url| url.query_pairs().any(|(k, _)| k == "__codenomad_authority"))
+        })
+    {
         return Err(error(Status::FORBIDDEN, "Unsupported authority"));
     }
     let path = req.uri().path().to_owned();
+    let challenge = (path == "/api/auth/status" && *req.method() == Method::GET)
+        .then(|| crate::previews::backend::challenge_answer(&app, req.headers()))
+        .flatten();
     if device.is_some() || req.headers().contains_key("x-codenomad-server-request") {
         return Ok((
             Status::UNAUTHORIZED,
@@ -509,7 +517,7 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
         return Err(error(Status::FORBIDDEN, "Server pairing request rejected"));
     }
     let origin = req.headers().get(header::ORIGIN).cloned();
-    let response = if req.method() == Method::OPTIONS && origin.is_some() {
+    let mut response = if req.method() == Method::OPTIONS && origin.is_some() {
         if req.headers().get(header::ACCESS_CONTROL_REQUEST_METHOD).is_none_or(|h| h.is_empty()) {
             (Status::BAD_REQUEST, "Invalid Preflight Request").into_response()
         } else {
@@ -556,6 +564,7 @@ async fn admit_inner(app: Shared, mut req: Request, next: Next) -> Result<Respon
             next.run(req).await
         }
     };
+    crate::previews::backend::confirm_expected_server(&mut response, challenge);
     if response.status() == Status::SWITCHING_PROTOCOLS {
         return Ok(response);
     }

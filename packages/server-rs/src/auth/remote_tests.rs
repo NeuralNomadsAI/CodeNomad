@@ -1274,7 +1274,6 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             (Method::POST, "/api/auth/login"),
             (Method::GET, "/login"),
             (Method::GET, "/auth/token"),
-            (Method::GET, "/api/remote-servers/ssh-hosts"),
             (Method::GET, "/sidecars/sc_1"),
             (Method::POST, "/api/push/register"),
         ] {
@@ -1282,6 +1281,19 @@ async fn paired_browser_reaches_mounted_non_host_routes_while_host_only_and_serv
             assert_eq!(b_res.status(), Status::NOT_FOUND, "{mode} browser host-only {method} {path}");
             let s_res = server_req(method.clone(), path.into(), None, true).await.unwrap();
             assert_eq!(s_res.status(), Status::NOT_FOUND, "{mode} server host-only {method} {path}");
+        }
+        let aliases = "/api/remote-servers/ssh-hosts";
+        assert_eq!(
+            browser_req(Method::GET, aliases.into(), None).await.unwrap().status(),
+            Status::OK,
+            "{mode} paired browser may use the saved server catalog"
+        );
+        for with_header in [true, false] {
+            assert_eq!(
+                server_req(Method::GET, aliases.into(), None, with_header).await.unwrap().status(),
+                Status::NOT_FOUND,
+                "{mode} explicit server devices cannot use the saved server catalog"
+            );
         }
 
         server_task.abort();

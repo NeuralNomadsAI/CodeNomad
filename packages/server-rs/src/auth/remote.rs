@@ -80,7 +80,7 @@ static CATALOG: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 ].into_iter().map(|(method,path)|(method,Regex::new(path).unwrap())).collect()
 });
 
-fn in_catalog(method: &Method, path: &str) -> bool {
+pub(crate) fn in_catalog(method: &Method, path: &str) -> bool {
     let effective = if *method == Method::HEAD { "GET" } else { method.as_str() };
     CATALOG.iter().any(|(methods, pat)| methods.split(' ').any(|m| m == effective) && pat.is_match(path))
 }
@@ -246,6 +246,12 @@ async fn admit_inner(
     let Some(mut channel) = tls::https_only(&req).cloned() else { return reply(Status::FORBIDDEN, "TLS required") };
     let Some(path) = route_path(req.uri()) else { return reply(Status::BAD_REQUEST, "Invalid request path") };
     let h = req.headers();
+    if !crate::previews::backend::matches_expected_server(&app, h) {
+        return reply(Status::NOT_FOUND, "Not found");
+    }
+    let challenge = (path == "/api/auth/status" && *req.method() == Method::GET)
+        .then(|| crate::previews::backend::challenge_answer(&app, h))
+        .flatten();
     let only = |name: axum::http::HeaderName| h.get_all(name).iter().count() <= 1;
     let matched = h
         .get(header::HOST)
@@ -378,8 +384,9 @@ async fn admit_inner(
         return cors(reply(Status::UNAUTHORIZED, "This device is not paired"), supplied);
     }
     let multi_backend = !has_server_header && owner.is_some() && crate::previews::backend::enabled(&app);
-    let preview_ui = multi_backend && preview_control(&path, &method);
-    let memory_ui = multi_backend && memory_route;
+    let preview_ui =
+        multi_backend && (preview_control(&path, &method) || crate::previews::backend::remote_route(&path, &method));
+    let memory_ui = multi_backend && memory_route && crate::previews::backend::explicitly_enabled(&app);
     let catalog_ok = in_catalog(&method, &path);
     if (is_host_only_path(&path, &method) && !preview_ui) || (memory_path && !memory_ui && !server_memory) {
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
@@ -390,7 +397,9 @@ async fn admit_inner(
         return cors(reply(Status::NOT_FOUND, "Not found"), supplied);
     }
     if path == "/api/auth/status" && owner.is_none() {
-        return cors(status(false), supplied);
+        let mut response = status(false);
+        crate::previews::backend::confirm_expected_server(&mut response, challenge);
+        return cors(response, supplied);
     }
     if owner.is_none()
         && let Some((bundle, asset)) = ui
@@ -457,7 +466,9 @@ async fn admit_inner(
         }
     }
     if path == "/api/auth/status" {
-        return cors(status(!principal.is_cancelled()), supplied);
+        let mut response = status(!principal.is_cancelled());
+        crate::previews::backend::confirm_expected_server(&mut response, challenge);
+        return cors(response, supplied);
     }
     for name in super::AUTHORITY_HEADERS {
         if !preview_ui || name != crate::previews::backend::PROOF {

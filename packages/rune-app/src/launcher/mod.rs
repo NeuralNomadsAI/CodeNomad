@@ -28,6 +28,7 @@ mod projects;
 pub(crate) mod recent;
 #[cfg(target_arch = "wasm32")]
 mod reopen;
+pub(crate) mod saved_server;
 pub(crate) mod search;
 pub(crate) mod server_add;
 mod sessions;
@@ -59,7 +60,12 @@ pub(crate) use connection::{open_url, qr_scan_available, show_password_field, st
 
 /// Browse: this machine's folder picker where it has one, else the connected server's folders.
 pub fn browse(s: &mut State, tx: &mut Tx) {
-    if crate::platform::folder_picker_available() {
+    if s.screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_some())
+    {
+        folders::toggle(s);
+    } else if crate::platform::folder_picker_available() {
         crate::platform::browse(s, tx);
     } else {
         folders::toggle(s);
@@ -206,6 +212,9 @@ impl VersionMeta {
 }
 
 pub struct Launcher {
+    pub(crate) saved_server: Option<saved_server::Selection>,
+    saved_server_connecting: bool,
+    home_server: Option<saved_server::Connection>,
     pub address: TextEdit,
     pub password: TextEdit,
     pub folder: TextEdit,
@@ -297,6 +306,13 @@ pub struct Launcher {
 }
 enum Reply {
     Connected(Backend, Vec<Project>, String),
+    SavedServerConnected(
+        Backend,
+        Vec<Project>,
+        String,
+        Option<Vec<serde_json::Value>>,
+    ),
+    SavedServerForgotten,
     ConnectFailed {
         error: &'static str,
         password_required: bool,
@@ -404,7 +420,7 @@ impl Launcher {
     pub fn local_connection(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.host.is_some()
+            self.host.is_some() && self.saved_server.is_none()
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -474,6 +490,9 @@ impl Launcher {
     ) -> Self {
         let starting = boot.is_some();
         Self {
+            saved_server: None,
+            saved_server_connecting: false,
+            home_server: None,
             address: TextEdit::new(crate::platform::default_backend()),
             password: TextEdit::new(crate::platform::setting("RUNE_PASSWORD").unwrap_or_default()),
             folder: TextEdit::new(""),
@@ -872,11 +891,14 @@ pub(crate) fn dismiss_recent_menu(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
-    s.screen
-        .launcher()
-        .and_then(|l| l.last_patched_recents.clone())
-        .or_else(|| crate::settings::recent_folders_raw(s))
+pub(super) fn current_recent_rows(s: &State) -> Option<Vec<serde_json::Value>> {
+    let l = s.screen.launcher()?;
+    l.last_patched_recents
+        .clone()
+        .or_else(|| match &l.saved_server {
+            Some(server) => server.recent_folders.clone(),
+            None => crate::settings::recent_folders_raw(s),
+        })
 }
 
 fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) {
@@ -887,14 +909,33 @@ fn spawn_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
         return;
     };
     let generation = l.connection_generation;
+    let remote_rows = l
+        .saved_server
+        .as_ref()
+        .and_then(|server| server.recent_folders.clone());
     let wake = l.wake.clone();
     let (tx, rx) = bounded(1);
     l.recent_save_job = Some((generation, rx));
     let patch = serde_json::json!({ "recentFolders": next_rows });
     crate::platform::spawn(async move {
-        let outcome = codenomad_client::settings::Owner::State
-            .patch(&backend, &patch, false)
-            .await;
+        let owner = codenomad_client::settings::Owner::State;
+        let outcome = if let Some(expected) = remote_rows {
+            match owner.read(&backend).await {
+                Ok(current)
+                    if current["recentFolders"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        != expected =>
+                {
+                    codenomad_client::settings::PatchOutcome::Applied(current)
+                }
+                Ok(_) => owner.patch(&backend, &patch, false).await,
+                Err(_) => codenomad_client::settings::PatchOutcome::Uncertain,
+            }
+        } else {
+            owner.patch(&backend, &patch, false).await
+        };
         let _ = tx.send(outcome).await;
         wake();
     });
@@ -917,7 +958,11 @@ fn queue_recent_folders_patch(s: &mut State, next_rows: Vec<serde_json::Value>) 
 
 pub(crate) fn persist_recent_name(s: &mut State, folder: &str, custom_name: Option<&str>) {
     let trimmed = custom_name.map(str::trim).filter(|n| !n.is_empty());
-    if folder.trim().is_empty() {
+    if folder.trim().is_empty()
+        || s.screen
+            .launcher()
+            .is_some_and(saved_server::saving_recents)
+    {
         return;
     }
     if let Some(l) = s.screen.launcher_mut() {
@@ -968,6 +1013,12 @@ pub(crate) fn rename_recent(s: &mut State, folder: &str, raw_name: &str) {
 }
 
 pub(crate) fn remove_recent(s: &mut State, folder: &str, tx: &mut Tx) {
+    if s.screen
+        .launcher()
+        .is_some_and(saved_server::saving_recents)
+    {
+        return;
+    }
     dismiss_recent_menu(s, tx);
     if let Some(l) = s.screen.launcher_mut() {
         l.custom_names
@@ -1030,6 +1081,18 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(outcome) = save_outcome {
         match outcome {
             codenomad_client::settings::PatchOutcome::Applied(value) => {
+                if let Some(server) = s
+                    .screen
+                    .launcher_mut()
+                    .and_then(|l| l.saved_server.as_mut())
+                {
+                    server.recent_folders = Some(
+                        value["recentFolders"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
                 let next_queued = s
                     .screen
                     .launcher_mut()
@@ -1042,7 +1105,12 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         l.removed_recents.clear();
                         l.last_patched_recents = None;
                     }
-                    crate::settings::apply_recent_folders_snapshot(s, &value);
+                    if s.screen
+                        .launcher()
+                        .is_some_and(|l| l.saved_server.is_none())
+                    {
+                        crate::settings::apply_recent_folders_snapshot(s, &value);
+                    }
                 }
             }
             codenomad_client::settings::PatchOutcome::Rejected
@@ -1052,8 +1120,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     l.last_patched_recents = None;
                     l.custom_names.clear();
                     l.removed_recents.clear();
+                    if let Some(server) = &mut l.saved_server {
+                        server.recent_folders = None;
+                    }
                 }
-                crate::settings::invalidate_state_snapshot(s);
+                if s.screen
+                    .launcher()
+                    .is_some_and(|l| l.saved_server.is_none())
+                {
+                    crate::settings::invalidate_state_snapshot(s);
+                }
                 let loc = crate::settings::app_locale(s);
                 crate::strings::with_locale(loc, || {
                     crate::shell::notifications::emit_outcome(
@@ -1208,12 +1284,18 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             relayed |= crate::workspace::deliver_detached_events(s, &stopped);
         }
-        if let Some(folders) = temporary_folders {
+        let relayed_server = s
+            .screen
+            .launcher()
+            .is_some_and(|l| l.saved_server.is_some());
+        if let Some(folders) = temporary_folders
+            && !relayed_server
+        {
             crate::shell::temporary::bump_reconcile_epoch(s);
             relayed |= crate::workspace::reconcile_temporary_folders(s, &folders);
         }
         #[cfg(target_arch = "wasm32")]
-        if disconnected && !crate::platform::pairing::required(s) {
+        if disconnected && !relayed_server && !crate::platform::pairing::required(s) {
             crate::platform::pairing::observe(s);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1246,7 +1328,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 overflow_reconcile = true;
             }
         }
-        if reconcile_temporary {
+        if reconcile_temporary && !relayed_server {
             crate::shell::temporary::trigger_reconnect_reconcile(s);
         }
         if let Some(reconcile_generation) = start_reconcile
@@ -1461,6 +1543,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     l.result = None;
     l.pending = false;
     l.listing = false;
+    l.saved_server_connecting = false;
     l.pending_restore_intent = None;
     let temporary_cleanup = l.pending_temporary_cleanup.take();
     let stale_connection = l.pending_connection_generation != l.connection_generation;
@@ -1495,6 +1578,21 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Ok(Reply::Connected(b, projects, server_id)) => {
             if !stale_connection {
                 apply_connected(s, b, Some(projects), server_id, selected, tx);
+            }
+        }
+        Ok(Reply::SavedServerConnected(backend, projects, server_id, recents)) => {
+            if !stale_connection && let Some(server) = &mut l.saved_server {
+                server.recent_folders = recents;
+                apply_connected(s, backend, Some(projects), server_id, selected, tx);
+            }
+        }
+        Ok(Reply::SavedServerForgotten) => {
+            if !stale_connection && l.saved_server.is_some() && l.project.is_none() {
+                l.connection = None;
+                l.server_id = None;
+                l.catalogue_watch = None;
+                l.authentication_required = false;
+                saved_server::connect(l);
             }
         }
         Ok(Reply::ConnectFailed {
@@ -2163,6 +2261,8 @@ fn apply_connected(
         l.projects_stale = false;
     }
     l.password = TextEdit::new("");
+    saved_server::selected(l, tx);
+    let selected_profile = l.saved_server.is_some();
     if reauthenticated {
         connection::watch_catalogue(l);
     }
@@ -2174,6 +2274,9 @@ fn apply_connected(
         dismiss_recent_menu(s, tx);
     }
     crate::workspace::connected(s);
+    if selected_profile && !has_project {
+        crate::workspace::resume_saved_server(s);
+    }
     if reauthenticated {
         crate::workspace::renew_connection(s);
         if let Some(live_ids) = &live_ids {
@@ -2224,11 +2327,11 @@ fn apply_connected(
                 if let Some(l) = s.screen.launcher_mut() {
                     l.resume_after_job = true;
                 }
-            } else {
+            } else if !selected_profile {
                 crate::workspace::resume(s, tx);
             }
         }
-    } else {
+    } else if !selected_profile {
         crate::workspace::resume(s, tx);
     }
 }

@@ -26,6 +26,7 @@ pub(crate) use state::native_window_store;
 pub(crate) use state::poll_cached_notifications;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use state::revoke_cached_sessions;
+pub(crate) use state::server_browse_slot;
 #[cfg(any(test, all(feature = "test-support", not(target_arch = "wasm32"))))]
 pub(crate) use state::set_files_tab;
 pub(crate) use state::{
@@ -57,6 +58,7 @@ pub(crate) use state::{
     window_inline_usage_without_history, workspace_recent_folders,
 };
 pub(crate) use state::{SessionRowStatus, clear_session_badge, session_badge_state};
+pub(crate) use state::{cancel_saved_server_restore, resume_saved_server, waiting_saved_server};
 pub(crate) use state::{
     close_mission_reader, deliver_detached_events, detached_workspace_ids, event_workspace_id,
     has_detached_panels, has_unopened_detached_panels, mission_confirmation, mission_event,

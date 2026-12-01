@@ -97,13 +97,13 @@ impl Previews {
         drop(guard);
         previous.cancel();
     }
-    pub fn close(&self) {
+    pub async fn close(&self) -> bool {
         self.disconnect_remote_streams();
         self.remote.close();
-        self.owners.close();
         for preview in self.live.lock().unwrap().values() {
             preview.until.cancel();
         }
+        self.owners.close().await
     }
     pub fn revoke_devices(&self) {
         self.disconnect_remote_streams();
@@ -154,10 +154,10 @@ impl Previews {
 pub(crate) async fn test_pinned_client(app: &Shared, target: &Url) -> Result<reqwest::Client, Status> {
     proxy::pinned_client(app, target, false, false).await
 }
-pub async fn sweep(app: Shared, stop: CancellationToken) {
+pub async fn sweep(app: Shared, stop: CancellationToken) -> bool {
     loop {
         tokio::select! {
-            _ = stop.cancelled() => { app.previews.close(); return; }
+            _ = stop.cancelled() => return app.previews.close().await,
             _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
                 app.previews.owners.reconcile(&app);
                 if !device_allowed(&app) { app.previews.revoke_devices(); }
@@ -516,3 +516,4 @@ mod tests {
         assert!(!safe_request(&request(origin, true), origin));
     }
 }
+mod ssh;

@@ -768,6 +768,23 @@ pub(crate) fn event_workspace_id(event: &WorkspaceEvent) -> Option<&str> {
     }
 }
 
+fn catalogue_scope(s: &State) -> Option<(String, Option<String>)> {
+    let launcher = s.screen.launcher()?;
+    let selected = launcher.saved_server.as_ref()?;
+    Some((selected.profile.id.clone(), launcher.server_id.clone()))
+}
+
+fn same_catalogue(entry: &super::Entry, scope: &Option<(String, Option<String>)>) -> bool {
+    match (entry.selected_server.as_ref(), scope) {
+        (None, None) => true,
+        (Some(selected), Some((id, server))) => {
+            &selected.profile.id == id
+                && matches!(&entry.saved, super::Tab::Workspace(saved) if &saved.server_id == server)
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) -> bool {
     if events.is_empty() {
         return false;
@@ -836,9 +853,10 @@ pub(crate) fn deliver_detached_events(s: &mut State, events: &[WorkspaceEvent]) 
             }
         }
     }
+    let scope = catalogue_scope(s);
     if let Some(ui) = &mut s.workspace {
         for (index, entry) in ui.entries.iter_mut().enumerate() {
-            if index == ui.active {
+            if index == ui.active || !same_catalogue(entry, &scope) {
                 continue;
             }
             let Some(cache) = entry.cache.as_mut() else {
@@ -858,10 +876,12 @@ pub(crate) fn has_detached_panels(s: &State) -> bool {
         && (s.git.owner.is_some()
             || s.files.is_some()
             || s.status_services.workspace_id().is_some());
+    let scope = catalogue_scope(s);
     active
         || s.workspace.as_ref().is_some_and(|ui| {
             ui.entries.iter().enumerate().any(|(index, entry)| {
                 index != ui.active
+                    && same_catalogue(entry, &scope)
                     && entry
                         .cache
                         .as_ref()
@@ -883,9 +903,10 @@ pub(crate) fn detached_workspace_ids(s: &State) -> std::collections::HashSet<Str
             ids.insert(id.to_owned());
         }
     }
+    let scope = catalogue_scope(s);
     if let Some(ui) = &s.workspace {
         for (index, entry) in ui.entries.iter().enumerate() {
-            if index == ui.active {
+            if index == ui.active || !same_catalogue(entry, &scope) {
                 continue;
             }
             if let Some(cache) = entry.cache.as_ref() {
@@ -950,9 +971,10 @@ pub(crate) fn stop_unlisted_detached(
             changed = true;
         }
     }
+    let scope = catalogue_scope(s);
     if let Some(ui) = &mut s.workspace {
         for (index, entry) in ui.entries.iter_mut().enumerate() {
-            if index == ui.active {
+            if index == ui.active || !same_catalogue(entry, &scope) {
                 continue;
             }
             if let Some(cache) = entry.cache.as_mut() {
@@ -1052,9 +1074,10 @@ pub(crate) fn reconcile_detached_online(
             }
         }
     }
+    let scope = catalogue_scope(s);
     if let Some(ui) = &mut s.workspace {
         for (index, entry) in ui.entries.iter_mut().enumerate() {
-            if index == ui.active {
+            if index == ui.active || !same_catalogue(entry, &scope) {
                 continue;
             }
             if let Some(cache) = entry.cache.as_mut() {
@@ -1082,9 +1105,10 @@ pub(crate) fn set_detached_online(s: &mut State, online: bool) -> bool {
             changed = true;
         }
     }
+    let scope = catalogue_scope(s);
     if let Some(ui) = &mut s.workspace {
         for (index, entry) in ui.entries.iter_mut().enumerate() {
-            if index == ui.active {
+            if index == ui.active || !same_catalogue(entry, &scope) {
                 continue;
             }
             if let Some(cache) = entry.cache.as_mut() {

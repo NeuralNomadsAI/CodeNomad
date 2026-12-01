@@ -1,6 +1,128 @@
 use super::*;
 
 #[test]
+fn servers_open_uses_the_exact_saved_policy_in_its_opener() {
+    let mut main = crate::init();
+    let mut launcher = crate::launcher::Launcher::fixture();
+    let host = crate::backend::Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+    launcher.connection = Some(host.clone());
+    launcher.server_id = Some("host".into());
+    launcher.project = Some(crate::catalog::Project {
+        id: "local-project".into(),
+        path: "/existing".into(),
+        temporary: false,
+    });
+    let project = launcher.project.clone().unwrap();
+    main.screen = crate::screen::Screen::Launcher(Box::new(launcher));
+    let mut tabs = crate::workspace::Ui::new();
+    tabs.fixture_ready();
+    main.workspace = Some(tabs);
+    crate::workspace::opened(&mut main, &project);
+
+    let mut window = Window {
+        shared: main.settings.shared.clone(),
+        section: Section::Servers,
+        ..Window::default()
+    };
+    window.servers.fixture();
+    {
+        let mut prefs = window.shared.borrow_mut();
+        prefs.fixture_servers("en");
+        prefs.backend = Some(host);
+    }
+    let mut prefs_window = Runtime::new(window, view, chrome::WINDOW_SIZE, Env::new(true, 1.0));
+    let key = "server-open-srv-build";
+    prefs_window.frame(0.0);
+    let tree = prefs_window.accessibility_json();
+    assert!(
+        node(&tree, key).unwrap()["states"]
+            .to_string()
+            .contains("disabled")
+    );
+    let mut main = Runtime::new(main, crate::view, (1280.0, 800.0), Env::new(true, 1.0));
+    main.update(crate::workspace::new_tab);
+    main.update(|s, tx| crate::workspace::select(s, "tab-0", tx));
+
+    prefs_window.update(|s, _| {
+        s.shared.borrow_mut().main_wake = Some(std::sync::Arc::new(|| {}));
+    });
+    prefs_window.frame(0.02);
+    let tree = prefs_window.accessibility_json();
+    assert!(
+        !node(&tree, key).unwrap()["states"]
+            .to_string()
+            .contains("disabled")
+    );
+    let (x, y) = prefs_window.find(key).unwrap();
+    prefs_window.pointer_down(x, y);
+    prefs_window.pointer_up(x, y);
+    prefs_window.frame(0.02);
+    assert!(prefs_window.state.shared.borrow().server_open.is_some());
+    main.update(|s, tx| assert!(crate::settings::poll_window_actions(s, tx)));
+
+    let tabs = main.state.workspace.as_ref().unwrap();
+    assert_eq!(tabs.tab_count(), 2);
+    assert_eq!(tabs.active_key(), "tab-1");
+    let selected = &main
+        .state
+        .screen
+        .launcher()
+        .unwrap()
+        .saved_server
+        .as_ref()
+        .unwrap()
+        .profile;
+    assert_eq!(selected.id, "srv-build");
+    assert_eq!(selected.base_url, "http://127.0.0.1:9899");
+    assert_eq!(selected.ssh.as_ref().unwrap().host, "build.lan");
+    let mut snapshot = prefs_window
+        .state
+        .shared
+        .borrow()
+        .saved(Owner::State)
+        .unwrap()
+        .clone();
+    snapshot["recentFolders"] = serde_json::json!([{"path": "/only-on-host"}]);
+    crate::settings::fixture_state(&mut main.state, snapshot);
+    assert!(
+        crate::launcher::recent::collect_recent_entries(&main.state)
+            .iter()
+            .all(|row| row.path != "/only-on-host")
+    );
+
+    {
+        let mut prefs = prefs_window.state.shared.borrow_mut();
+        assert!(prefs_window.state.servers.poll(&mut prefs, true));
+    }
+    assert!(prefs_window.state.servers.take_opened());
+
+    let other = prefs_window
+        .state
+        .shared
+        .borrow()
+        .remote_servers()
+        .into_iter()
+        .find(|profile| profile.id == "srv-studio")
+        .unwrap();
+    main.update(|s, tx| {
+        assert!(crate::launcher::saved_server::select(s, other, true, tx));
+        assert_eq!(
+            s.screen
+                .launcher()
+                .unwrap()
+                .saved_server
+                .as_ref()
+                .unwrap()
+                .profile
+                .id,
+            "srv-studio"
+        );
+        crate::launcher::saved_server::back(s, tx);
+        assert!(s.screen.launcher().unwrap().saved_server.is_none());
+    });
+}
+
+#[test]
 fn pr1_servers_section_follows_solid_order_and_omits_integrations() {
     let mut state = Window::default();
     state.shared.borrow_mut().fixture_servers("fr");
@@ -226,6 +348,24 @@ fn all_pr1_pr5_i18n_keys_resolve_in_catalog() {
                 assert!(!crate::strings::t(err.error_key()).is_empty());
             }
         });
+    }
+}
+
+#[test]
+fn ssh_aliases_and_failures_are_localized_in_every_locale() {
+    use codenomad_client::settings::servers::ServerError;
+    for locale in rune_theme_codenomad::catalogue::SUPPORTED_LOCALES {
+        for key in [
+            "rune.servers.sshAliases",
+            ServerError::SshUnavailable.error_key(),
+            ServerError::SshHostKey.error_key(),
+            ServerError::SshAuth.error_key(),
+        ] {
+            assert!(
+                rune_theme_codenomad::catalogue::message(locale, key)
+                    .is_some_and(|text| !text.is_empty())
+            );
+        }
     }
 }
 

@@ -198,15 +198,15 @@ async fn address(app: &Shared, host: &str, port: u16) -> Result<Vec<SocketAddr>,
     if answers.is_empty() {
         return Err(Status::BAD_GATEWAY);
     }
-    // A checked origin cannot be rebound after DNS. Reserve server ports (including the non-loopback
-    // TLS bind) and block any loopback/unspecified resolution targeting the loopback-only ingress port.
-    if backend_port(app, port)
-        || ingress_port(app, port)
-            && answers.iter().any(|addr| {
-                let ip = addr.ip().to_canonical();
-                ip.is_loopback() || ip.is_unspecified()
-            })
-    {
+    let remote_port = app.meta["remotePort"].as_u64() == Some(u64::from(port));
+    let local_interfaces = if remote_port { crate::host::addresses::host_interface_ips() } else { Vec::new() };
+    // Keep the checked answers pinned, and reject an origin when any answer reaches this listener.
+    let own = |ip: IpAddr| {
+        let ip = ip.to_canonical();
+        (backend_port(app, port) || ingress_port(app, port)) && (ip.is_loopback() || ip.is_unspecified())
+            || (remote_port && local_interfaces.iter().any(|interface| interface.ip.to_canonical() == ip))
+    };
+    if answers.iter().any(|addr| own(addr.ip())) {
         return Err(Status::NOT_FOUND);
     }
     Ok(answers)
@@ -215,11 +215,15 @@ pub(super) async fn pinned_client(app: &Shared, target: &Url, skip_tls: bool, de
     let host = target.host_str().ok_or(Status::BAD_GATEWAY)?;
     let port = target.port_or_known_default().ok_or(Status::BAD_GATEWAY)?;
     let addresses = address(app, host, port).await?;
+    client_builder(skip_tls, decode).await.resolve_to_addrs(host, &addresses).build().map_err(|_| Status::BAD_GATEWAY)
+}
+
+pub(super) async fn client_builder(skip_tls: bool, decode: bool) -> reqwest::ClientBuilder {
     let mut client = Client::builder()
         .redirect(Policy::none())
+        .retry(reqwest::retry::never())
         .no_proxy()
         .http1_only()
-        .resolve_to_addrs(host, &addresses)
         .connect_timeout(Duration::from_secs(10))
         .danger_accept_invalid_certs(skip_tls);
     if !decode {
@@ -233,7 +237,7 @@ pub(super) async fn pinned_client(app: &Shared, target: &Url, skip_tls: bool, de
             client = client.add_root_certificate(cert);
         }
     }
-    client.build().map_err(|_| Status::BAD_GATEWAY)
+    client
 }
 
 pub async fn relay(app: &Shared, mut request: Request, preview: Preview, path: &str, base: &str) -> Response {

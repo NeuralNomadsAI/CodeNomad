@@ -9,6 +9,7 @@ struct Capabilities {
     config_files: bool,
     servers_usable: bool,
     servers_manageable: bool,
+    saved_profile_open: bool,
     secret_entry_allowed: bool,
 }
 
@@ -76,6 +77,13 @@ impl HostSupport {
                                     .get("serversManageable")
                                     .and_then(serde_json::Value::as_bool)
                                     .unwrap_or(local),
+                                saved_profile_open: meta["capabilities"].as_array().is_some_and(
+                                    |items| {
+                                        items
+                                            .iter()
+                                            .any(|capability| capability == "saved-profile-open")
+                                    },
+                                ),
                                 secret_entry_allowed: meta
                                     .get("secretEntryAllowed")
                                     .and_then(serde_json::Value::as_bool)
@@ -173,6 +181,10 @@ impl HostSupport {
 
     pub fn servers_manageable(&self, prefs: &Preferences) -> bool {
         self.servers_usable(prefs) && self.capabilities.servers_manageable
+    }
+
+    pub fn saved_profile_open(&self, prefs: &Preferences) -> bool {
+        self.servers_usable(prefs) && self.capabilities.saved_profile_open
     }
 
     pub fn secret_entry_allowed(&self, prefs: &Preferences) -> bool {

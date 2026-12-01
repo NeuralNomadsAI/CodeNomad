@@ -5,7 +5,10 @@ use tokio::process::{Child, Command};
 /// Before `spawn`: suspended (Windows) or leading a new process group (POSIX).
 pub fn prepare(command: &mut Command) {
     #[cfg(windows)]
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED | 0x0800_0000);
+    {
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    }
     #[cfg(unix)]
     command.process_group(0);
 }
