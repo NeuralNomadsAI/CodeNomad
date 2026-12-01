@@ -1153,8 +1153,11 @@ fn bind_at(
     s.transcript_display.bind(&b.base, &b.workspace, &b.session);
     crate::timeline::restore_rebind_state(s, timeline_rebind);
     s.chat_title = title;
-    if !same_session || changed_placement {
+    // Seed the new reader's reading position only within the same conversation occurrence.
+    if !same_session || !same_workspace {
         s.reader = None;
+    }
+    if !same_session || changed_placement {
         if same_checkout {
             if let Some(files) = &mut s.files {
                 files.switch_session(&b);
