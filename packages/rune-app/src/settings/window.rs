@@ -72,7 +72,7 @@ pub(crate) fn open_opencode(s: &mut State) {
     web::open_opencode(s);
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) fn open_info(s: &mut State) {
     open_window(s, Some(Section::Info));
 }
