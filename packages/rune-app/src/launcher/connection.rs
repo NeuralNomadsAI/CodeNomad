@@ -489,6 +489,10 @@ pub fn connect(s: &mut State, _: &mut Tx) {
     if l.pending || l.managed_renewal.is_some() || l.is_qr_scan_pending() {
         return;
     }
+    if l.saved_server.is_some() {
+        super::saved_server::connect(l);
+        return;
+    }
     let expected_server = l
         .authentication_required
         .then(|| {

@@ -49,6 +49,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         }
     };
     let folder = l.folder.text.trim().to_string();
+    l.saved_server_connecting = l.saved_server.is_some() && l.project.is_none();
     l.job("rune.open_error", async move {
         let opening = pending.create(&folder).await?;
         let rows = b.sessions(&opening.project, None).await?;
@@ -151,7 +152,11 @@ pub fn restore(s: &mut State, saved: crate::workspace::Workspace) {
         return;
     }
     let local = l.local_connection();
-    let identity = if local {
+    let identity = if let Some(selected) = &l.saved_server {
+        saved.backend_id.as_deref() == Some(&selected.profile.id)
+            && saved.server_id.is_some()
+            && saved.server_id == l.server_id
+    } else if local {
         saved.backend_id.is_none()
     } else {
         saved.backend_id.as_deref()

@@ -211,7 +211,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     };
     let plugins_stop = CancellationToken::new();
     let plugins = extensions::lifecycle::start(&state, plugins_stop.clone())?;
-    tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
+    let previews = tokio::spawn(previews::sweep(state.clone(), shutdown.clone()));
     let browser_holds = tokio::spawn(native_browser::Holds::run(state.clone(), shutdown.clone()));
     tokio::spawn(files::watch::run(state.clone(), watch_rx, shutdown.clone()));
     let remote_url = tls.as_ref().map(|tls| tls.origin.clone());
@@ -279,7 +279,7 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
     // Wait for local HTTP, HTTPS, Remote Control tunnel/ingress, and automation bridge handlers
     // to finish within their own contractual deadlines before tearing down plugin leases and
     // removing the bridge registration (TS `http-server.ts:243-273`, `index.ts:753-768`, `shutdown.ts:130-146`).
-    let (remote, _, bridge_ok) = tokio::join!(
+    let (remote, _, bridge_ok, previews_ok) = tokio::join!(
         async {
             match remote {
                 Some(task) => task.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())),
@@ -292,7 +292,8 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
                 Some(task) => matches!(task.await, Ok(Ok(()))),
                 None => true,
             }
-        }
+        },
+        async { matches!(previews.await, Ok(true)) }
     );
     // Drain local, remote, and automation bridge HTTP listeners before tearing down plugin leases
     // and removing the bridge registration (TS `index.ts:753-767`, `shutdown.ts:130-147`). Each
@@ -346,7 +347,10 @@ async fn run(launch: host::Launch) -> Result<bool, Box<dyn std::error::Error>> {
         if !plugins_ok {
             return Err("plugin lease disposal failed".into());
         }
+        if !previews_ok {
+            return Err("Saved-server forwards did not close in time".into());
+        }
         return Ok(true);
     }
-    Ok(served.is_ok() && remote.is_ok() && bridge_ok && plugins_ok)
+    Ok(served.is_ok() && remote.is_ok() && bridge_ok && plugins_ok && previews_ok)
 }

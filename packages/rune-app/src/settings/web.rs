@@ -473,6 +473,10 @@ fn close(s: &mut State) {
     request_close_panel(panel, &mut prefs);
 }
 
+pub(super) fn finish_server_open(s: &mut State) {
+    close(s);
+}
+
 fn request_close_panel(panel: &mut Panel, prefs: &mut Preferences) {
     if panel.config_files.busy() || panel.memory_editor.busy() {
         return;
@@ -682,6 +686,7 @@ pub(super) fn view(
             prefs.multi_backend() && panel.scope.servers_usable(prefs),
             panel.scope.servers_manageable(prefs),
             panel.scope.secret_entry_allowed(prefs),
+            panel.scope.saved_profile_open(prefs),
             !crate::platform::pairing::required(s)
                 && panel.shown
                 && panel.section == Section::Servers,

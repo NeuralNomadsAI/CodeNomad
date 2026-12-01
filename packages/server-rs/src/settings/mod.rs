@@ -560,8 +560,9 @@ async fn read_state(State(app): State<Shared>, Query(query): Query<Vec<(String, 
     Ok(Json(remote_project_history::OrderedStateOwner(&doc, &order)).into_response())
 }
 async fn patch_state(State(app): State<Shared>, request: axum::extract::Request) -> Result<Response, Error> {
-    let allow_profiles = crate::auth::tls::https_only(&request).is_none()
-        && request.extensions().get::<crate::auth::Principal>().is_some_and(|p| !p.0.is_cancelled());
+    let local = crate::auth::tls::https_only(&request).is_none();
+    let browser = request.extensions().get::<crate::auth::remote::BrowserDevice>().is_some();
+    let principal = request.extensions().get::<crate::auth::Principal>().map(|p| p.0.clone());
     let (head, body) = request.into_parts();
     let bytes = axum::body::to_bytes(body, 1024 * 1024)
         .await
@@ -573,7 +574,12 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
         Some(fastify::Body::Text(text)) => Value::String(text),
     };
     let profiles = patch.get("remoteServers").is_some();
-    if patch.as_object().is_some_and(|ui| SERVER_PROFILES.iter().any(|key| ui.contains_key(*key))) && !allow_profiles {
+    let allow_profiles = || {
+        principal.as_ref().is_some_and(|p| !p.is_cancelled())
+            && (local || browser && crate::previews::backend::enabled(&app))
+    };
+    if patch.as_object().is_some_and(|ui| SERVER_PROFILES.iter().any(|key| ui.contains_key(*key))) && !allow_profiles()
+    {
         return Ok(unavailable());
     }
     let history_order = remote_project_history::json_history_key_order(&bytes);
@@ -584,11 +590,17 @@ async fn patch_state(State(app): State<Shared>, request: axum::extract::Request)
             "ui",
             &patch,
             &history_order,
-            |_, _| Ok(()),
+            |before, after| {
+                let profiles = |doc: &Doc| doc.get("ui").and_then(|ui| ui.get("remoteServers")).cloned();
+                if profiles(before) != profiles(after) && !allow_profiles() {
+                    return Err(Failure::HostOnly);
+                }
+                Ok(())
+            },
             |saved, order| publish_with_order(&app, Kind::State, "ui", saved.clone(), order),
         )
         .map_err(Failure::response)?;
-    if profiles {
+    if profiles || !patch.is_object() {
         app.previews.owners.reconcile(&app);
     }
     Ok(match saved.as_object() {

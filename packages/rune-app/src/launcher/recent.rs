@@ -237,7 +237,11 @@ pub(crate) fn collect_recent_entries(s: &State) -> Vec<RecentEntry> {
     let Some(l) = s.screen.launcher() else {
         return Vec::new();
     };
-    let settings_recents = crate::settings::recent_folders(s);
+    let settings_recents = if l.saved_server.is_some() {
+        crate::settings::decode_recent_folders(super::current_recent_rows(s).unwrap_or_default())
+    } else {
+        crate::settings::recent_folders(s)
+    };
     let workspace_recents = crate::workspace::workspace_recent_folders(s);
 
     let mut entries: Vec<RecentEntry> = Vec::new();

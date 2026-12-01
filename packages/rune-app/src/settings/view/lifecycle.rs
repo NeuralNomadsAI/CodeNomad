@@ -222,6 +222,9 @@ pub(in crate::settings) fn spec() -> AppSpec<Window> {
                     s.section == Section::SideCars && s.confirm_close.is_none() && !s.closing,
                 );
                 drop(prefs);
+                if s.servers.take_opened() {
+                    s.request_close(tx);
+                }
                 let providers_changed =
                     if s.section == Section::Providers && s.confirm_close.is_none() && !s.closing {
                         let prefs = s.shared.borrow();

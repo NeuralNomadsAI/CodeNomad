@@ -480,7 +480,7 @@ async fn content(app: &Shared, mut req: Request, key: Uuid, r: Arc<Record>, orig
     let on_upgrade = websocket.then(|| hyper::upgrade::on(&mut req));
     let (head, body) = req.into_parts();
     let send = async {
-        let client = proxy::pinned_client(app, &target, r.generation.skip_tls, false).await.ok()?;
+        let client = r.generation.client(app, false).await.ok()?;
         if !r.current(app) {
             return None;
         }

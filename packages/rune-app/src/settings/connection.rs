@@ -48,6 +48,18 @@ pub(crate) fn authentication_required(s: &mut State, expired: &crate::backend::B
         if !current.client.same_connection(&expired.client) {
             return false;
         }
+        if expired.client.relayed() {
+            drop(prefs);
+            if let Some(launcher) = s.screen.launcher_mut() {
+                launcher.authentication_required = true;
+                launcher.password_required = true;
+                launcher.error = Some("remoteBrowse.connectionRequired");
+            }
+            s.workspace_open.cancel();
+            s.show_launcher();
+            crate::workspace::suspend_missions(s);
+            return true;
+        }
         prefs.require_authentication();
         let renewing = s.screen.launcher_mut().is_some_and(|launcher| {
             launcher.authentication_required = true;

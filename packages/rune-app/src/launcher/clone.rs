@@ -197,6 +197,7 @@ pub(crate) fn suggest_clone_destination(parent: Option<&str>, repository_url: &s
 pub(crate) fn host_supports_clone(s: &State) -> bool {
     s.screen
         .launcher()
+        .filter(|l| l.saved_server.is_none())
         .and_then(|l| l.connection.as_ref())
         .is_some_and(|backend| backend.client.supports("workspace-clone"))
 }

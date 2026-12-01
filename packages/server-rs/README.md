@@ -46,7 +46,7 @@ UI (Solid) ──HTTP + SSE──▶ codenomad-rs ──HTTP, basic auth, loopba
 | `src/sidecars/` | SideCars: `config.yaml` records, port probe and events; HTTP and WebSocket proxy (loopback listener only) |
 | `src/usage.rs` | Settings › Stats: the service's native aggregate and its display cache in `state.yaml` |
 | `src/provider_usage/` | Conversation Status usage: native session ownership, cached built-in quota readers, and bounded location-scoped plugin RPC |
-| `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; direct HTTP(S) relay generations, isolated loopback origins and paired-device path capabilities |
+| `src/previews/` | Preview tokens, cookie-free HTTP/WS proxy and bounded document rewriting; saved-profile HTTP(S) and SSH relay generations, isolated loopback origins and paired-device path capabilities |
 | `src/missions/` | One-time and recurring Mission HTTP admission and observation, exact receipts, family controls; the bundled OpenCode plugin owns the journal and calendar execution. |
 | `src/automation/` | Plugin bridge `/api/opencode-plugin/automation` and its `automation-bridges/` registration; browser and window requests forwarded to the desktop host; the server's own diagnostics ([design note](docs/automation.md)) |
 | `src/host/` | Desktop host channel (`CODENOMAD_NATIVE_PARENT=1`): native requests over stdout/stdin |

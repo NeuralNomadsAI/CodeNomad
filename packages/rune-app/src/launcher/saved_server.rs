@@ -1,0 +1,369 @@
+use super::{Backend, Launcher, Project, Reply, State, TextEdit, Tx, connection};
+use codenomad_client::settings::servers::{
+    RemoteServerProfile, ServerError, open_profile, same_destination,
+};
+
+#[derive(Clone)]
+pub(crate) struct Selection {
+    pub(crate) profile: RemoteServerProfile,
+    connection: Option<Connection>,
+    allow_secrets: bool,
+    expected_server: Option<String>,
+    pub(super) recent_folders: Option<Vec<serde_json::Value>>,
+    pub(crate) username: TextEdit,
+    pub(crate) pairing: TextEdit,
+}
+
+#[derive(Clone)]
+pub(super) struct Connection {
+    backend: Backend,
+    server: String,
+    projects: Vec<Project>,
+}
+
+impl Connection {
+    fn capture(l: &Launcher) -> Option<Self> {
+        Some(Self {
+            backend: l.connection.clone()?,
+            server: l.server_id.clone()?,
+            projects: l.projects.clone(),
+        })
+    }
+}
+
+pub(crate) fn host(l: &Launcher) -> Option<&Backend> {
+    if l.saved_server.is_some() {
+        l.home_server.as_ref().map(|connection| &connection.backend)
+    } else {
+        l.connection.as_ref()
+    }
+}
+pub(crate) fn saving_recents(l: &Launcher) -> bool {
+    l.saved_server.is_some() && l.recent_save_job.is_some()
+}
+
+pub(crate) fn capture(l: &Launcher) -> Option<Selection> {
+    let mut selected = l.saved_server.clone()?;
+    selected.connection = Connection::capture(l);
+    selected.username = TextEdit::default();
+    selected.pairing = TextEdit::default();
+    Some(selected)
+}
+
+pub(crate) fn activate(l: &mut Launcher, selected: Option<Selection>) {
+    if l.saved_server.is_none() && selected.is_none() {
+        return;
+    }
+    if l.saved_server.is_none() {
+        l.home_server = Connection::capture(l);
+    }
+    let display = selected
+        .as_ref()
+        .map(|selected| selected.profile.base_url.clone());
+    let connection = match &selected {
+        Some(selected) => selected.connection.clone(),
+        None => l.home_server.clone(),
+    };
+    l.saved_server = selected;
+    l.connection = connection.as_ref().map(|c| c.backend.clone());
+    l.server_id = connection.as_ref().map(|c| c.server.clone());
+    l.projects = connection.map_or_else(Vec::new, |c| c.projects);
+    l.address = TextEdit::new(
+        display
+            .or_else(|| l.connection.as_ref().map(|b| b.base.clone()))
+            .unwrap_or_default(),
+    );
+    l.password = TextEdit::default();
+    l.password_required = false;
+    l.authentication_required = false;
+    l.version_meta = None;
+    l.catalogue_watch = None;
+    l.workspace_stream_generation = 0;
+    l.detached_reconcile = None;
+    l.detached_reconcile_trailing = false;
+    l.failed_detached_workspaces.clear();
+    l.projects_refresh = None;
+    l.projects_stale = false;
+    l.custom_names.clear();
+    l.removed_recents.clear();
+    l.recent_save_job = None;
+    l.pending_recent_save = None;
+    l.last_patched_recents = None;
+    l.folders = Default::default();
+    l.clone.reset_for_connection_change();
+    l.server_add.reset();
+    l.disconnected.clear();
+    l.connection_generation = l.connection_generation.wrapping_add(1);
+    connection::watch_catalogue(l);
+}
+
+pub(crate) fn select(
+    s: &mut State,
+    profile: RemoteServerProfile,
+    allow_secrets: bool,
+    tx: &mut Tx,
+) -> bool {
+    if s.screen.launcher().and_then(host).is_none() || !crate::workspace::server_browse_slot(s, tx)
+    {
+        return false;
+    }
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    if l.saved_server
+        .as_ref()
+        .is_some_and(|selected| same_destination(&selected.profile, &profile))
+    {
+        if l.connection.is_none() && !l.pending {
+            connect(l);
+        }
+        return true;
+    }
+    let intent = current_intent(s);
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    cancel_browse_connection(l, &intent);
+    if l.pending || l.managed_renewal.is_some() || saving_recents(l) {
+        return false;
+    }
+    activate(
+        l,
+        Some(Selection {
+            profile,
+            connection: None,
+            allow_secrets,
+            expected_server: None,
+            recent_folders: None,
+            username: TextEdit::default(),
+            pairing: TextEdit::default(),
+        }),
+    );
+    l.folder = TextEdit::default();
+    connect(l);
+    s.show_launcher();
+    tx.focus("browse", true);
+    true
+}
+
+pub(crate) fn back(s: &mut State, tx: &mut Tx) {
+    let intent = current_intent(s);
+    if let Some(l) = s.screen.launcher_mut()
+        && l.saved_server.is_some()
+        && l.project.is_none()
+    {
+        cancel_browse_connection(l, &intent);
+        if l.pending || saving_recents(l) {
+            return;
+        }
+        let restore = l
+            .saved_server
+            .as_ref()
+            .is_some_and(|selection| selection.expected_server.is_some());
+        activate(l, None);
+        l.folder = TextEdit::default();
+        l.error = None;
+        if restore {
+            crate::workspace::cancel_saved_server_restore(s);
+        }
+        super::meta::sync(s);
+        tx.focus("browse", true);
+    }
+}
+
+fn current_intent(s: &State) -> String {
+    s.workspace
+        .as_ref()
+        .map(|ui| ui.active_key().to_string())
+        .unwrap_or_else(|| "launcher".into())
+}
+
+fn cancel_browse_connection(l: &mut Launcher, intent: &str) {
+    if l.project.is_none() && std::mem::take(&mut l.saved_server_connecting) {
+        l.openings.revoke_intent(intent);
+        l.result = None;
+        l.pending = false;
+    }
+}
+
+pub(crate) fn invalidate_selection(s: &mut State, tx: &mut Tx) -> bool {
+    if s.screen
+        .launcher()
+        .is_some_and(|l| l.saved_server.is_some() && l.project.is_none())
+    {
+        back(s, tx);
+        return s
+            .screen
+            .launcher()
+            .is_some_and(|l| l.saved_server.is_none());
+    }
+    false
+}
+
+pub(super) fn escape(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    event.key == rune::Key::Escape
+        && event.mods == rune::Mods::default()
+        && invalidate_selection(s, tx)
+}
+
+pub(super) fn connect(l: &mut Launcher) {
+    if l.pending {
+        return;
+    }
+    let Some(host) = host(l).cloned() else { return };
+    let Some(selection) = &mut l.saved_server else {
+        return;
+    };
+    let profile = selection.profile.clone();
+    let username = selection.username.text.trim().to_owned();
+    let password = std::mem::take(&mut l.password.text);
+    l.password = TextEdit::default();
+    let pairing = selection.pairing.text.trim().to_owned();
+    selection.pairing = TextEdit::default();
+    if !selection.allow_secrets && (!password.is_empty() || !pairing.is_empty()) {
+        l.error = Some(ServerError::SecretEntryForbidden.error_key());
+        return;
+    }
+    let expected_server = l
+        .server_id
+        .clone()
+        .or_else(|| selection.expected_server.clone());
+    l.saved_server_connecting = true;
+    l.launch_job("remoteBrowse.unreachable", true, async move {
+        let username = if username.is_empty() {
+            "codenomad"
+        } else {
+            &username
+        };
+        let backend = match open_profile(
+            &host,
+            &profile,
+            (pairing.is_empty() && !password.is_empty()).then_some((username, password.as_str())),
+            (!pairing.is_empty()).then_some(pairing.as_str()),
+            expected_server.as_deref(),
+        )
+        .await
+        {
+            Ok(backend) => backend,
+            Err(error) => {
+                return Ok(Reply::ConnectFailed {
+                    error: error.error_key(),
+                    password_required: error == ServerError::Auth,
+                    clear_saved_pairing: false,
+                });
+            }
+        };
+        let server = backend.attest_server().await?;
+        if expected_server.is_some_and(|expected| expected != server) {
+            return Ok(Reply::ConnectFailed {
+                error: "remoteBrowse.incompatible",
+                password_required: false,
+                clear_saved_pairing: false,
+            });
+        }
+        let projects = backend.projects().await?;
+        let recents = codenomad_client::settings::Owner::State
+            .read(&backend)
+            .await
+            .ok()
+            .and_then(|state| {
+                state
+                    .get("recentFolders")
+                    .and_then(serde_json::Value::as_array)
+                    .cloned()
+                    .or_else(|| Some(Vec::new()))
+            });
+        Ok(Reply::SavedServerConnected(
+            backend, projects, server, recents,
+        ))
+    });
+}
+
+pub(crate) fn restore(
+    s: &mut State,
+    profile: RemoteServerProfile,
+    server: String,
+    allow_secrets: bool,
+) -> bool {
+    let Some(l) = s.screen.launcher_mut() else {
+        return false;
+    };
+    if l.saved_server.is_some() || l.pending || l.project.is_some() || host(l).is_none() {
+        return false;
+    }
+    activate(
+        l,
+        Some(Selection {
+            profile,
+            connection: None,
+            allow_secrets,
+            expected_server: Some(server),
+            recent_folders: None,
+            username: TextEdit::default(),
+            pairing: TextEdit::default(),
+        }),
+    );
+    connect(l);
+    true
+}
+
+pub(crate) fn reconnect(s: &mut State) -> bool {
+    let Some(l) = s.screen.launcher_mut().filter(|l| l.saved_server.is_some()) else {
+        return false;
+    };
+    if !l.pending {
+        l.authentication_required = l.project.is_some();
+        connect(l);
+        s.show_launcher();
+    }
+    true
+}
+
+pub(super) fn selected(l: &mut Launcher, tx: &mut Tx) {
+    if l.saved_server.is_some() && l.project.is_none() {
+        super::folders::open_at_root(l);
+        tx.focus("browse", true);
+    }
+}
+
+pub(super) fn secrets(l: &Launcher) -> bool {
+    l.password_required
+        && l.saved_server
+            .as_ref()
+            .is_some_and(|selected| selected.allow_secrets)
+}
+
+pub(super) fn can_forget(l: &Launcher) -> bool {
+    l.error == Some(ServerError::Identity.error_key())
+        && l.project.is_none()
+        && l.saved_server
+            .as_ref()
+            .is_some_and(|selection| selection.expected_server.is_none())
+}
+
+pub(super) fn forget(s: &mut State, _: &mut Tx) {
+    let Some(l) = s
+        .screen
+        .launcher_mut()
+        .filter(|l| can_forget(l) && !l.pending)
+    else {
+        return;
+    };
+    let Some(backend) = host(l).cloned() else {
+        return;
+    };
+    let Some(id) = l
+        .saved_server
+        .as_ref()
+        .map(|selection| selection.profile.id.clone())
+    else {
+        return;
+    };
+    l.saved_server_connecting = true;
+    l.launch_job("remoteBrowse.unreachable", true, async move {
+        codenomad_client::settings::servers::forget(&backend, &id)
+            .await
+            .map_err(|error| error.error_key())?;
+        Ok(Reply::SavedServerForgotten)
+    });
+}

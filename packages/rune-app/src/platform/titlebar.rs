@@ -160,6 +160,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             super::window_restore::ready(window);
             let window = window.clone();
             handle.update(move |s, _| {
+                crate::settings::register_opener(s, window.clone());
                 s.notifications.attach_window(window.clone());
                 crate::preview::attach_window(s, window.clone());
                 crate::platform::launch::attach(s, window);
@@ -178,6 +179,7 @@ pub fn run(spec: AppSpec<State>, closing: fn(&mut State, &mut Tx)) {
             }
             let window = window.clone();
             handle.update(move |s, _| {
+                crate::settings::register_opener(s, window.clone());
                 s.notifications.attach_window(window.clone());
                 #[cfg(not(target_os = "android"))]
                 {

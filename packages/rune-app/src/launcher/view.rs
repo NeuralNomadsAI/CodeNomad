@@ -26,6 +26,7 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
     let Some(l) = s.screen.launcher() else {
         return (rune::el(), None);
     };
+    let disabled = disabled || launcher::saved_server::saving_recents(l);
     let scope = s.input_scope.clone();
     let key = recent::path_menu_key(&entry.path);
     let label = format!(
@@ -106,6 +107,72 @@ fn build_recent_menu(s: &State, entry: &recent::RecentEntry, disabled: bool) -> 
 
 fn connect_form(s: &State, l: &launcher::Launcher, busy: bool) -> El {
     let scope = s.input_scope.clone();
+    if let Some(selected) = &l.saved_server {
+        let mut content = col()
+            .full_width()
+            .separate(Space::Sm)
+            .child(text(&selected.profile.base_url).literal_direction());
+        if launcher::saved_server::secrets(l) {
+            content = content
+                .child(text(t("authRecovery.username")))
+                .child(
+                    literal_field(&selected.username)
+                        .label(t("authRecovery.username"))
+                        .disabled(busy)
+                        .on_edit(screen::edit(&scope, screen::Editor::ServerUsername))
+                        .build(&field_kit(layout::dark()))
+                        .key("saved-server-username"),
+                )
+                .child(text(t("authRecovery.password")))
+                .child(
+                    literal_field(&l.password)
+                        .label(t("authRecovery.password"))
+                        .secure()
+                        .disabled(busy)
+                        .on_edit(screen::edit(&scope, screen::Editor::Password))
+                        .on_submit(screen::action_tx(&scope, launcher::connect))
+                        .build(&field_kit(layout::dark()))
+                        .key("server-password"),
+                );
+            if selected.profile.base_url.starts_with("https://") {
+                content = content.child(text(t("remoteBrowse.pairingLink"))).child(
+                    literal_field(&selected.pairing)
+                        .label(t("remoteBrowse.pairingLink"))
+                        .secure()
+                        .disabled(busy)
+                        .on_edit(screen::edit(&scope, screen::Editor::ServerPairing))
+                        .on_submit(screen::action_tx(&scope, launcher::connect))
+                        .build(&field_kit(layout::dark()))
+                        .key("saved-server-pairing"),
+                );
+            }
+        }
+        return theme::section_padding(
+            content.child(
+                layout::action_row()
+                    .children(launcher::saved_server::can_forget(l).then(|| {
+                        button_tx(
+                            "saved-server-forget-connection",
+                            t("rune.servers.forgetConnection"),
+                            busy,
+                            screen::action_tx(&scope, launcher::saved_server::forget),
+                        )
+                    }))
+                    .child(button_tx(
+                        "saved-server-back",
+                        t("remoteBrowse.back"),
+                        busy && !l.saved_server_connecting,
+                        screen::action_tx(&scope, launcher::saved_server::back),
+                    ))
+                    .child(button_tx(
+                        "connect",
+                        t("folderSelection.servers.dialog.connect"),
+                        busy,
+                        screen::action_tx(&scope, launcher::connect),
+                    )),
+            ),
+        );
+    }
     #[cfg(target_arch = "wasm32")]
     let password = !crate::platform::pairing::available();
     #[cfg(not(target_arch = "wasm32"))]
@@ -303,10 +370,14 @@ pub fn view(s: &State) -> El {
         })
     });
 
-    if l.connection.is_none() || l.authentication_required {
+    if l.connection.is_none() || l.authentication_required || launcher::saved_server::can_forget(l)
+    {
         let card = theme::card(
             "launcher-connect-card",
-            t("folderSelection.servers.dialog.title"),
+            l.saved_server.as_ref().map_or_else(
+                || t("folderSelection.servers.dialog.title"),
+                |selected| &selected.profile.name,
+            ),
             t("folderSelection.servers.dialog.title"),
             None,
             None,
@@ -322,7 +393,8 @@ pub fn view(s: &State) -> El {
             theme::single_column(card),
             status,
             version_footer,
-        );
+        )
+        .on_key(launcher::saved_server::escape);
     }
 
     let temp_action = temporary::host_supports_temporary(s).then(|| {
@@ -358,7 +430,8 @@ pub fn view(s: &State) -> El {
 
     // Left card: Browse (This computer + SideCars + + New SideCar + bottom server-add field
     // matching Solid BrowseMenu).
-    let sidecars_supported = !l.authentication_required
+    let sidecars_supported = l.saved_server.is_none()
+        && !l.authentication_required
         && l.connection
             .as_ref()
             .is_some_and(|backend| backend.client.supports("sidecars"));
@@ -367,8 +440,9 @@ pub fn view(s: &State) -> El {
     } else {
         Vec::new()
     };
+    let remote = l.saved_server.as_ref();
     let browse_count = recent::format_item_count(1 + sidecars.len());
-    let browse_help = crate::platform::folder_picker_available().then(|| {
+    let browse_help = (remote.is_none() && crate::platform::folder_picker_available()).then(|| {
         settings::with_shortcut_label(
             s,
             t("folderSelection.browseMenu.thisComputer"),
@@ -378,13 +452,48 @@ pub fn view(s: &State) -> El {
     let folder_rows = launcher::folders::rows(l, &scope, l.pending || waiting);
     let mut browse_body = col().full_width().child(theme::browse_row(
         "browse",
-        &theme::LAPTOP,
-        t("folderSelection.browseMenu.thisComputer"),
+        if remote.is_some() {
+            &theme::GLOBE
+        } else {
+            &theme::LAPTOP
+        },
+        remote.map_or_else(
+            || t("folderSelection.browseMenu.thisComputer"),
+            |selected| &selected.profile.name,
+        ),
         None,
         browse_help,
         l.pending || waiting,
         screen::action_tx(&scope, launcher::browse),
     ));
+    if remote.is_some() {
+        let label = t("directoryBrowser.currentFolder.inputAriaLabel");
+        let field = literal_field(&l.folder)
+            .label(label)
+            .disabled(busy || waiting)
+            .on_edit(screen::edit(&scope, screen::Editor::Folder))
+            .on_submit(screen::action_tx(&scope, launcher::open))
+            .build(&field_kit(layout::dark()))
+            .key("saved-server-folder");
+        browse_body = browse_body.child(theme::section_padding(
+            col()
+                .full_width()
+                .separate(Space::Xs)
+                .child(field)
+                .child(button_tx(
+                    "saved-server-open-folder",
+                    t("directoryBrowser.openCurrent"),
+                    busy || waiting || l.folder.text.trim().is_empty(),
+                    screen::action_tx(&scope, launcher::open),
+                )),
+        ));
+        browse_body = browse_body.child(button_tx(
+            "saved-server-back",
+            t("remoteBrowse.back"),
+            busy && !l.saved_server_connecting,
+            screen::action_tx(&scope, launcher::saved_server::back),
+        ));
+    }
     if !folder_rows.is_empty() {
         browse_body = browse_body.child(theme::section_padding(
             col().full_width().separate(Space::Sm).children(folder_rows),
@@ -549,6 +658,7 @@ pub fn view(s: &State) -> El {
         status,
         version_footer,
     )
+    .on_key(launcher::saved_server::escape)
 }
 
 pub fn overlays(s: &State, layer: &mut Vec<El>) {

@@ -13,6 +13,9 @@ pub(crate) fn retry_connection(s: &mut State, tx: &mut Tx) {
     if s.status_permissions.writing() {
         return;
     }
+    if !s.composer.pending() && launcher::saved_server::reconnect(s) {
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
     {
         if platform::pairing::required(s) {

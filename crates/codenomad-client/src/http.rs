@@ -116,6 +116,7 @@ impl MessageMetaTable {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
 struct PromptTransport {
     client: Client,
     idle_timeout: Duration,
@@ -317,7 +318,12 @@ pub struct Http(
     DropTable,
     Arc<CapabilityState>,
     Arc<crate::stream::Hub>,
+    Option<Arc<RelayAuthority>>,
 );
+struct RelayAuthority {
+    base: String,
+    proof: reqwest::header::HeaderValue,
+}
 struct Identity {
     server: String,
     capabilities: Vec<String>,
@@ -423,6 +429,7 @@ impl Http {
                 cookies,
             }),
             Arc::default(),
+            None,
         )
     }
     pub(crate) fn record_message_created(&self, session: &str, message_id: &str, created_ms: u64) {
@@ -1393,8 +1400,64 @@ impl Http {
         let seq = self.6.probe_seq.fetch_add(1, Ordering::SeqCst) + 1;
         *state = (current, seq, advertised, true);
     }
+    pub(crate) fn for_relay(&self, base: String, proof: reqwest::header::HeaderValue) -> Self {
+        let mut relay = Self::from_parts(
+            self.0.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.6.prompt.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            self.6.cookies.clone(),
+        );
+        relay.8 = Some(Arc::new(RelayAuthority { base, proof }));
+        relay
+    }
+
+    pub fn relayed(&self) -> bool {
+        self.8.is_some()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn relay_authority(&self, url: &reqwest::Url) -> Option<&str> {
+        let relay = self.8.as_ref()?;
+        if !url.as_str().starts_with(&relay.base) {
+            return None;
+        }
+        relay.proof.to_str().ok()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn event_authority(&self, url: &mut reqwest::Url) {
+        if let Some(proof) = self.relay_authority(url) {
+            url.query_pairs_mut()
+                .append_pair("__codenomad_authority", proof);
+        }
+    }
+
+    fn scoped_request(
+        &self,
+        client: &Client,
+        method: reqwest::Method,
+        url: impl reqwest::IntoUrl,
+    ) -> RequestBuilder {
+        let Some(relay) = &self.8 else {
+            return client.request(method, url);
+        };
+        let Ok(url) = url.into_url() else {
+            return client.request(method, "about:blank");
+        };
+        if url.as_str().starts_with(&relay.base) {
+            client
+                .request(method, url)
+                .header("x-codenomad-backend-authority", relay.proof.clone())
+        } else {
+            client.request(method, url)
+        }
+    }
+
     fn request(&self, method: reqwest::Method, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        let request = self.0.request(method, url).timeout(REQUEST_TIMEOUT);
+        let request = self
+            .scoped_request(&self.0, method, url)
+            .timeout(REQUEST_TIMEOUT);
         #[cfg(target_arch = "wasm32")]
         let request = request.fetch_credentials_same_origin();
         request
@@ -1404,14 +1467,14 @@ impl Http {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn stream_get(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        self.0.get(url)
+        self.scoped_request(&self.0, reqwest::Method::GET, url)
     }
     pub fn post(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
         self.request(reqwest::Method::POST, url)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn post_prompt(&self, url: impl reqwest::IntoUrl) -> RequestBuilder {
-        self.6.prompt.client.post(url)
+        self.scoped_request(&self.6.prompt.client, reqwest::Method::POST, url)
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prompt_idle_timeout(&self) -> Duration {

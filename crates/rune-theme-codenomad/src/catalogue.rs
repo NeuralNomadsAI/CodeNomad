@@ -65,6 +65,17 @@ fn rune_overlay(locale: &str, key: &str) -> Option<&'static str> {
     if key.starts_with("panelExtensions.") {
         return panel_messages()[locale][key].as_str();
     }
+    if key.starts_with("rune.servers.") {
+        static SSH: OnceLock<Value> = OnceLock::new();
+        return SSH
+            .get_or_init(|| {
+                serde_json::from_str(include_str!("../assets/ssh-messages.json"))
+                    .expect("SSH messages")
+            })
+            .get(locale)?
+            .get(key)?
+            .as_str();
+    }
     if key != "settings.info.updates.feed.alpha" {
         return None;
     }

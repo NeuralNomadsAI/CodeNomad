@@ -47,6 +47,10 @@ pub enum ServerError {
     InUse,
     Save,
     Unreachable,
+    SshUnavailable,
+    SshHostKey,
+    SshAuth,
+    Identity,
 }
 
 impl ServerError {
@@ -64,6 +68,10 @@ impl ServerError {
             Self::InUse => "remoteRestore.inUse",
             Self::Save => "settings.preferenceSaveFailed",
             Self::Unreachable => "remoteBrowse.unreachable",
+            Self::SshUnavailable => "rune.servers.sshUnavailable",
+            Self::SshHostKey => "rune.servers.sshHostKey",
+            Self::SshAuth => "rune.servers.sshAuth",
+            Self::Identity => "rune.servers.identityChanged",
         }
     }
 
@@ -81,9 +89,91 @@ impl ServerError {
             Some("pairing_unavailable") => Self::PairingUnavailable,
             Some("in_use") => Self::InUse,
             Some("invalid_server") => Self::Unreachable,
+            Some("ssh_unavailable") => Self::SshUnavailable,
+            Some("ssh_host_key") => Self::SshHostKey,
+            Some("ssh_auth") => Self::SshAuth,
+            Some("unknown_server") => Self::Identity,
             _ => Self::Unreachable,
         }
     }
+}
+
+pub fn same_destination(a: &RemoteServerProfile, b: &RemoteServerProfile) -> bool {
+    a.id == b.id
+        && a.base_url == b.base_url
+        && a.skip_tls_verify == b.skip_tls_verify
+        && a.ssh == b.ssh
+}
+
+pub async fn open_profile(
+    host: &Backend,
+    profile: &RemoteServerProfile,
+    login: Option<(&str, &str)>,
+    pairing: Option<&str>,
+    expected_server: Option<&str>,
+) -> std::result::Result<Backend, ServerError> {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(46);
+    if !id_ok(&profile.id) {
+        return Err(ServerError::Invalid);
+    }
+    let expected = json!({
+        "baseUrl": profile.base_url,
+        "skipTlsVerify": profile.skip_tls_verify,
+        "ssh": profile.ssh,
+    });
+    let mut body = json!({ "expected": expected });
+    if let Some((username, password)) = login {
+        body["username"] = json!(username);
+        body["password"] = json!(password);
+    }
+    if let Some(pairing) = pairing {
+        body["pairingLink"] = json!(pairing);
+    }
+    if let Some(server) = expected_server {
+        body["expectedServerId"] = json!(server);
+    }
+    let response = with_local_origin(
+        host.client.post(format!(
+            "{}api/remote-servers/{}/connect",
+            host.base, profile.id
+        )),
+        host,
+    )
+    .timeout(TIMEOUT)
+    .json(&body)
+    .send()
+    .await
+    .map_err(|_| ServerError::Unreachable)?;
+    if !response.status().is_success() {
+        return Err(profile_failure(response).await);
+    }
+    let base = format!("{}api/backends/{}/", host.base, profile.id);
+    let proof = response
+        .headers()
+        .get("x-codenomad-backend-authority")
+        .filter(|value| {
+            value.as_bytes().len() == 43
+                && value
+                    .as_bytes()
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+        .cloned()
+        .ok_or(ServerError::Unreachable)?;
+    Ok(Backend {
+        client: host.client.for_relay(base.clone(), proof),
+        base,
+        workspace: String::new(),
+        session: String::new(),
+        session_directory: None,
+        client_id: crate::http::client_id().map_err(|_| ServerError::Unreachable)?,
+        fresh_mode: false,
+    })
+}
+
+async fn profile_failure(response: reqwest::Response) -> ServerError {
+    let code = crate::backend::read_json_limited(response, 4096).await.ok();
+    ServerError::from_code(code.as_ref().and_then(|body| body["error"].as_str()))
 }
 
 pub fn carries_credentials(value: &str) -> bool {

@@ -250,6 +250,7 @@ fn emit_temporary_error(s: &mut State, title_key: &'static str, err: &TemporaryE
 pub(crate) fn host_supports_temporary(s: &State) -> bool {
     s.screen
         .launcher()
+        .filter(|l| l.saved_server.is_none())
         .and_then(|l| l.connection.as_ref())
         .is_some_and(|backend| backend.client.supports("temporary-workspaces"))
 }

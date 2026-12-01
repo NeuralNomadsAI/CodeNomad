@@ -43,6 +43,8 @@ impl Screen {
 pub enum Editor {
     Address,
     Password,
+    ServerUsername,
+    ServerPairing,
     #[cfg(not(target_arch = "wasm32"))]
     DirectUsername,
     #[cfg(not(target_arch = "wasm32"))]
@@ -175,6 +177,17 @@ impl State {
                     None
                 }
             }
+            Editor::ServerUsername | Editor::ServerPairing => self
+                .screen
+                .launcher_mut()
+                .and_then(|l| l.saved_server.as_mut())
+                .map(|selected| {
+                    if matches!(target, Editor::ServerUsername) {
+                        &mut selected.username
+                    } else {
+                        &mut selected.pairing
+                    }
+                }),
             Editor::Agent => Some(&mut self.composer.agent_search),
             Editor::Model => self.agent.as_mut().map(|a| &mut a.search),
             Editor::Composer => (self.composer_active() && !self.composer_editing_locked())

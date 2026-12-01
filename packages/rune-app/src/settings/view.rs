@@ -758,6 +758,7 @@ pub(super) fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                         s.servers_usable(&prefs),
                         s.host_support.servers_manageable(&prefs),
                         s.host_support.secret_entry_allowed(&prefs),
+                        s.host_support.saved_profile_open(&prefs),
                         s.section == Section::Servers && !s.closing && s.confirm_close.is_none(),
                         &mut layers,
                         |s: &mut Window| &mut s.servers,

@@ -20,6 +20,11 @@ pub(crate) struct Browser {
 
 /// Browse where this machine has no folder picker: shows the server's folders, from the one
 /// typed in the field when the server lists it, and hides them again.
+pub(super) fn open_at_root(l: &mut Launcher) {
+    l.folders.open = true;
+    list(l, None);
+}
+
 pub(super) fn toggle(s: &mut State) {
     let Some(l) = s.screen.launcher_mut() else {
         return;
@@ -43,8 +48,12 @@ fn list(l: &mut Launcher, path: Option<String>) {
     // A listing still on its way is dropped with its receiver: the last one asked for wins.
     l.folders.load = Some((l.connection_generation, path.is_some(), input));
     crate::platform::spawn(async move {
-        let _ = out.send(backend.folders(path.as_deref()).await.ok()).await;
-        wake();
+        if let Some(result) =
+            codenomad_client::runtime::until_closed(&out, backend.folders(path.as_deref())).await
+            && out.send(result.ok()).await.is_ok()
+        {
+            wake();
+        }
     });
 }
 

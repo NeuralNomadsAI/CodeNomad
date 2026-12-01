@@ -199,6 +199,7 @@ pub(super) async fn pump_shared(
             .append_pair("clientId", &b.client_id)
             .append_pair("connectionId", &connection)
             .append_pair("userFiles", crate::attachments::USER_FILES_REFERENCE);
+        b.client.event_authority(&mut url);
         let options = EventSourceInit::new();
         options.set_with_credentials(true);
         let Ok(source) = EventSource::new_with_event_source_init_dict(url.as_str(), &options)

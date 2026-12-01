@@ -1,4 +1,5 @@
 mod tabs;
+pub(crate) use tabs::server_browse_slot;
 use tabs::{activate, close_blocked};
 pub use tabs::{
     active_project_title, can_close_active, can_new, can_switch_tabs, close, close_ordinary,
@@ -79,6 +80,8 @@ use rune::{Tx, edit::TextEdit};
 use std::collections::HashSet;
 
 pub(super) struct Entry {
+    selected_server: Option<crate::launcher::saved_server::Selection>,
+    server_restore_cancelled: bool,
     key: String,
     saved: Tab,
     cache: Option<Cache>,
@@ -2017,6 +2020,8 @@ fn entry(key: String, mut saved: Tab) -> Entry {
         }
     }
     Entry {
+        selected_server: None,
+        server_restore_cancelled: false,
         key,
         saved,
         cache: None,
@@ -2054,7 +2059,9 @@ fn busy(s: &State) -> bool {
     s.status_permissions.settling()
         || s.transcript_display.messages.pending()
         || s.temporary.in_flight()
-        || s.screen.launcher().is_some_and(|l| l.pending)
+        || s.screen
+            .launcher()
+            .is_some_and(|l| l.pending || crate::launcher::saved_server::saving_recents(l))
         || s.workspace.as_ref().is_some_and(|ui| !ui.ready)
 }
 pub fn input_ready(s: &State) -> bool {
@@ -2271,8 +2278,52 @@ pub fn resume(s: &mut State, tx: &mut Tx) {
         activate(s, tx);
     }
 }
+
+pub(crate) fn waiting_saved_server(s: &State) -> Option<(&str, &str)> {
+    let l = s.screen.launcher()?;
+    let ui = s.workspace.as_ref().filter(|ui| ui.ready)?;
+    if l.saved_server.is_some() || l.project.is_some() || l.pending {
+        return None;
+    }
+    let active = &ui.entries[ui.active];
+    if active.server_restore_cancelled {
+        return None;
+    }
+    let Tab::Workspace(saved) = &active.saved else {
+        return None;
+    };
+    let id = saved.backend_id.as_deref()?;
+    (!matches!(id, "external" | "web")).then_some((id, saved.server_id.as_deref()?))
+}
+
+pub(crate) fn cancel_saved_server_restore(s: &mut State) {
+    if let Some(ui) = &mut s.workspace {
+        ui.entries[ui.active].server_restore_cancelled = true;
+    }
+}
+
+pub(crate) fn resume_saved_server(s: &mut State) {
+    let Some(ui) = s.workspace.as_mut() else {
+        return;
+    };
+    let Some(l) = s.screen.launcher() else { return };
+    let item = &mut ui.entries[ui.active];
+    item.selected_server = crate::launcher::saved_server::capture(l);
+    if l.project.is_none()
+        && item.project.is_none()
+        && let Tab::Workspace(saved) = &item.saved
+        && saved.backend_id.as_deref()
+            == l.saved_server
+                .as_ref()
+                .map(|selected| selected.profile.id.as_str())
+    {
+        let saved = saved.clone();
+        crate::launcher::restore(s, saved);
+    }
+}
 pub fn retry(s: &mut State, tx: &mut Tx) {
     if let Some(ui) = &mut s.workspace {
+        ui.entries[ui.active].server_restore_cancelled = false;
         ui.persistence.retry();
         ui.persistence.retry_file_drafts(s.wake.clone());
     }
@@ -2281,6 +2332,9 @@ pub fn retry(s: &mut State, tx: &mut Tx) {
     resume(s, tx);
 }
 pub(super) fn backend_scope(l: &crate::launcher::Launcher) -> (Option<String>, Option<String>) {
+    if let Some(selected) = &l.saved_server {
+        return (Some(selected.profile.id.clone()), l.server_id.clone());
+    }
     if l.local_connection() {
         (None, None)
     } else {

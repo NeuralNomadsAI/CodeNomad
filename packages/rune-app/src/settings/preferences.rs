@@ -71,6 +71,7 @@ pub(super) struct Preferences {
     show_sidecars: bool,
     pub(super) window_wake: Option<rune::Waker>,
     pub(super) main_wake: Option<rune::Waker>,
+    pub(super) server_open: Option<super::servers::OpenRequest>,
     pub(super) revision: u64,
     stream: Option<PreferencesWatch>,
     closing_stream: Option<codenomad_client::Receiver<()>>,
@@ -1586,25 +1587,7 @@ impl Preferences {
     }
 
     pub(super) fn recent_folders(&self) -> Vec<(String, Option<u64>, Option<String>)> {
-        let Some(rows) = self.recent_folders_raw() else {
-            return Vec::new();
-        };
-        rows.iter()
-            .filter_map(|row| {
-                let path = row.get("path")?.as_str()?.trim();
-                if path.is_empty() {
-                    return None;
-                }
-                let last_accessed = row.get("lastAccessed").and_then(Value::as_u64);
-                let project_name = row
-                    .get("projectName")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned);
-                Some((path.to_owned(), last_accessed, project_name))
-            })
-            .collect()
+        super::decode_recent_folders(self.recent_folders_raw().unwrap_or_default())
     }
 
     pub(super) fn state_loaded(&self) -> bool {
