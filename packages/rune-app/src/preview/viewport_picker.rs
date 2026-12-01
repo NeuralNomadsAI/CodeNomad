@@ -95,6 +95,7 @@ pub(super) fn view(
     layers: Option<&mut Vec<rune::El>>,
 ) -> Option<rune::El> {
     use crate::{State, screen, strings::t};
+    use rune_theme_codenomad::web_preview::{ViewportIcon, viewport_picker};
     const KEYS: [&str; 6] = [
         "browserFrame.viewport.responsive",
         "browserFrame.viewport.desktop",
@@ -107,6 +108,13 @@ pub(super) fn view(
     let selected = Preset::ALL
         .iter()
         .position(|&preset| preset == entry.viewport)?;
+    let device = match entry.viewport {
+        Preset::Responsive => ViewportIcon::Responsive,
+        Preset::Desktop => ViewportIcon::Desktop,
+        Preset::Tablet => ViewportIcon::Tablet,
+        Preset::Mobile => ViewportIcon::Mobile,
+        Preset::TabletLandscape | Preset::MobileLandscape => ViewportIcon::Landscape,
+    };
     let scope = &s.input_scope;
     let select_scope = scope.clone();
     let hint = if cfg!(target_os = "windows") {
@@ -116,11 +124,11 @@ pub(super) fn view(
     } else {
         "browser.viewport.dimensionsOnly"
     };
-    Some(rune_theme_codenomad::web_preview::viewport_picker(
+    Some(viewport_picker(
         t("browserFrame.viewport"),
         t(hint),
         &labels,
-        labels[selected],
+        (labels[selected], device),
         super::viewport_picker_open(s),
         screen::action_tx(scope, |s, tx| {
             s.preview.viewport_picker_scope =
