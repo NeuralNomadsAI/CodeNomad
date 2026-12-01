@@ -54,6 +54,7 @@ pub enum WorkspaceEvent {
         connected: bool,
     },
     MemoryChanged,
+    PanelScriptsChanged,
     IntegrationCatalogChanged {
         fetched_at: String,
     },

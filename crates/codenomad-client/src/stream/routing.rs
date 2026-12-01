@@ -215,7 +215,7 @@ pub(super) async fn dispatch_marked(
 }
 
 fn workspace_event(b: &Backend, value: &Value) -> Option<WorkspaceEvent> {
-    if let Some(event) = integration_catalog_event(value) {
+    if let Some(event) = backend_wide_event(value) {
         return Some(event);
     }
     if value["workspaceId"].as_str() != Some(b.workspace.as_str()) {
@@ -225,7 +225,7 @@ fn workspace_event(b: &Backend, value: &Value) -> Option<WorkspaceEvent> {
 }
 
 pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceEvent> {
-    if let Some(event) = integration_catalog_event(value) {
+    if let Some(event) = backend_wide_event(value) {
         return Some(event);
     }
     if storage_owner(value) == Some(crate::settings::Owner::Config) {
@@ -282,6 +282,13 @@ pub(super) fn parse_detached_workspace_event(value: &Value) -> Option<WorkspaceE
         }
         _ => None,
     }
+}
+
+fn backend_wide_event(value: &Value) -> Option<WorkspaceEvent> {
+    if value["type"] == "storage.stateChanged" && value["owner"] == "panelScripts" {
+        return Some(WorkspaceEvent::PanelScriptsChanged);
+    }
+    integration_catalog_event(value)
 }
 
 fn native_event_directory(value: &Value) -> Option<String> {
@@ -356,6 +363,20 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn panel_script_state_changes_reach_conversations_and_catalogues() {
+        let backend = Backend::unauthenticated("http://127.0.0.1:9/").unwrap();
+        let event = json!({"type": "storage.stateChanged", "owner": "panelScripts", "value": {}});
+        assert_eq!(
+            workspace_event(&backend, &event),
+            Some(WorkspaceEvent::PanelScriptsChanged)
+        );
+        assert_eq!(
+            parse_detached_workspace_event(&event),
+            Some(WorkspaceEvent::PanelScriptsChanged)
+        );
+    }
 
     #[test]
     fn detached_status_receives_integration_invalidations_but_not_session_updates() {

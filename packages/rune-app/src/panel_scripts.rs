@@ -18,6 +18,26 @@ use crate::{State, backend::Backend, platform, strings};
 
 type Listing = std::result::Result<Vec<Package>, ()>;
 type Modules = std::result::Result<Vec<(String, String)>, ()>;
+const RETRY_DELAY_SECS: f64 = 4.0;
+
+fn transient_read_failure(error: &crate::history::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .is_none_or(|status| status.is_server_error() || matches!(status.as_u16(), 408 | 429))
+}
+
+async fn retry_read<T, F>(read: impl Fn() -> F) -> crate::history::Result<T>
+where
+    F: std::future::Future<Output = crate::history::Result<T>>,
+{
+    let result = read().await;
+    if result.as_ref().is_err_and(transient_read_failure) {
+        platform::sleep(std::time::Duration::from_millis(250)).await;
+        return read().await;
+    }
+    result
+}
 
 /// What a running panel asked that only the window can do.
 enum Request {
@@ -263,7 +283,10 @@ pub(crate) struct Host {
     packages: Vec<Package>,
     pub(crate) catalogue: Catalogue,
     listed: bool,
-    listing: Option<Receiver<Listing>>,
+    list_demanded: bool,
+    listing: Option<Receiver<crate::history::Result<Vec<Package>>>>,
+    list_retry_at: Option<f64>,
+    list_failed: bool,
     cataloguing: Option<Receiver<Listing>>,
     changing: Option<(After, Receiver<bool>)>,
     loading: HashMap<String, (String, Receiver<Modules>)>,
@@ -285,7 +308,7 @@ pub(crate) struct Host {
     /// The installed package, by id and digest, whose removal awaits confirmation.
     pub(crate) removal: Option<(String, String)>,
     /// The last change was refused or did not reach the backend.
-    pub(crate) failed: bool,
+    failed: bool,
 }
 
 /// What closes once a change has succeeded.
@@ -321,6 +344,10 @@ impl Host {
         &self.packages
     }
 
+    pub(crate) fn failed(&self) -> bool {
+        self.failed || self.list_failed || !self.failed_loads.is_empty()
+    }
+
     /// A change is under way, or the installed packages are being read: until they are known
     /// again, nothing else may change.
     pub(crate) fn busy(&self) -> bool {
@@ -349,6 +376,15 @@ impl Host {
     /// another project's tab may have changed it while this one was away.
     pub(crate) fn revalidate(&mut self) {
         self.listed = false;
+        self.list_retry_at = None;
+    }
+
+    pub(crate) fn revalidate_from(&mut self, backend: &Backend) {
+        if self.backend.as_ref().is_some_and(|held| {
+            held.base == backend.base && held.client.same_connection(&backend.client)
+        }) {
+            self.revalidate();
+        }
     }
 
     /// Follows the conversation's backend: another backend or workspace starts afresh, the
@@ -366,10 +402,11 @@ impl Host {
             return;
         };
         self.listed = true;
+        self.list_retry_at = None;
         let ((send, receive), wake) = (bounded(1), wake.clone());
         platform::spawn(async move {
             let _ = send
-                .send(backend.panel_scripts().await.map_err(|_| ()))
+                .send(retry_read(|| backend.panel_scripts()).await)
                 .await;
             wake();
         });
@@ -576,9 +613,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if !(customizing && host.section_open) {
         host.forget_pending();
     }
-    if ready_to_list && host.backend.is_some() && !host.listed && host.listing.is_none() {
-        host.list(&wake);
+    if ready_to_list && !host.list_demanded {
+        host.revalidate();
     }
+    host.list_demanded = ready_to_list;
     let session = host
         .backend
         .as_ref()
@@ -590,26 +628,31 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if let Some(listed) = host.listing.as_ref().and_then(settled) {
         host.listing = None;
-        // Unread: the rows shown may be out of date, and the section says so.
-        host.failed |= !matches!(listed, Some(Ok(_)));
-        if let Some(Ok(packages)) = listed {
-            host.failed_loads.clear();
-            host.panels.retain(|id, running| {
-                packages.iter().any(|package| {
-                    package.enabled && &package.id == id && package.digest == running.digest
-                })
-            });
-            host.packages = packages;
-            if host.active.as_ref().is_some_and(|id| {
-                !host
-                    .packages
-                    .iter()
-                    .any(|package| package.enabled && &package.id == id)
-            }) {
-                host.active = None;
+        if host.listed {
+            host.list_failed = !matches!(listed, Some(Ok(_)));
+            if matches!(&listed, Some(Err(error)) if transient_read_failure(error)) {
+                host.list_retry_at = Some(now + RETRY_DELAY_SECS);
             }
+            if let Some(Ok(packages)) = listed {
+                host.list_retry_at = None;
+                host.failed_loads.clear();
+                host.panels.retain(|id, running| {
+                    packages.iter().any(|package| {
+                        package.enabled && &package.id == id && package.digest == running.digest
+                    })
+                });
+                host.packages = packages;
+                if host.active.as_ref().is_some_and(|id| {
+                    !host
+                        .packages
+                        .iter()
+                        .any(|package| package.enabled && &package.id == id)
+                }) {
+                    host.active = None;
+                }
+            }
+            changed = true;
         }
-        changed = true;
     }
     if let Some(listed) = host.cataloguing.as_ref().and_then(settled) {
         host.cataloguing = None;
@@ -637,6 +680,14 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         host.list(&wake);
         changed = true;
+    }
+    if ready_to_list && host.backend.is_some() && host.listing.is_none() && host.changing.is_none()
+    {
+        if !host.listed || host.list_retry_at.is_some_and(|due| now >= due) {
+            host.list(&wake);
+        } else if let Some(due) = host.list_retry_at {
+            tx.wake_at(due);
+        }
     }
     let wanted: Vec<Package> = host
         .packages
@@ -693,6 +744,12 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
             (Some(_), Err(())) => {
                 host.failed_loads.insert(id, digest);
+                // A source refusal can race an enable/disable, even at the same digest.
+                let due = *host.list_retry_at.get_or_insert(now + RETRY_DELAY_SECS);
+                if ready_to_list {
+                    tx.wake_at(due);
+                }
+                changed = true;
             }
             (None, _) => {}
         }
@@ -740,4 +797,169 @@ pub(crate) fn view(s: &State) -> Option<El> {
             .script()
             .render_uncached::<State>("render", rune_theme_codenomad::layout::dark()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::test_http::{Http, Request as HttpRequest, wait};
+    use codenomad_client::transport::{Event, WorkspaceEvent};
+
+    fn frame(s: &mut State) {
+        let mut tx = Tx::default();
+        crate::chat::events::poll_chat(s, 64);
+        crate::workspace::poll(s, 1.0, &mut tx);
+        poll(s, 1.0, &mut tx);
+    }
+
+    async fn settle_listing(s: &mut State, http: &Http) {
+        reply_to_listing(s, http.accept().await, 200, serde_json::json!([])).await;
+    }
+
+    async fn reply_to_listing(
+        s: &mut State,
+        request: HttpRequest,
+        status: u16,
+        rows: serde_json::Value,
+    ) {
+        assert!(request.header.starts_with("GET /api/panel-scripts "));
+        let pending = s.panel_scripts.listing.as_ref().unwrap().clone();
+        request.reply(status, rows).await;
+        wait(async {
+            while pending.is_empty() && !pending.is_closed() {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+        frame(s);
+    }
+
+    #[test]
+    fn quiet_panel_lists_only_on_demand_and_invalidations() {
+        platform::block_on(async {
+            let http = Http::new().await;
+            let mut s = crate::init();
+            s.workspace = Some(crate::workspace::Ui::new());
+            s.screen = crate::Screen::Chat {
+                launcher: Some(Box::new(crate::launcher::Launcher::fixture())),
+            };
+            let (events, incoming) = bounded(1);
+            s.incoming = Some(incoming);
+            s.conversation_stream_connected = true;
+            s.panel_scripts.attach(Some(&http.backend));
+            if !s.shell.visible(1) {
+                crate::shell::toggle_panel(&mut s, 1, &mut Tx::default());
+            }
+            assert!(s.shell.visible(1));
+            frame(&mut s);
+            let unavailable = http.accept().await;
+            assert!(unavailable.header.starts_with("GET /api/panel-scripts "));
+            unavailable
+                .send(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n",
+                    b"[",
+                )
+                .await;
+            reply_to_listing(&mut s, http.accept().await, 503, serde_json::json!({})).await;
+            http.quiet().await;
+            let retry = s
+                .panel_scripts
+                .list_retry_at
+                .expect("503 schedules recovery");
+            poll(&mut s, retry, &mut Tx::default());
+            settle_listing(&mut s, &http).await;
+            assert!(!s.panel_scripts.failed());
+            for _ in 0..8 {
+                frame(&mut s);
+            }
+            assert!(s.panel_scripts.listing.is_none());
+            http.quiet().await;
+
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            let stale = http.accept().await;
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            http.quiet().await;
+            reply_to_listing(&mut s, stale, 200, serde_json::json!([])).await;
+            settle_listing(&mut s, &http).await;
+
+            let (saved, pending) = bounded(1);
+            s.panel_scripts
+                .change(&s.wake, After::Nothing, move |_| async move {
+                    pending.recv().await == Ok(true)
+                });
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            http.quiet().await;
+            saved.try_send(true).unwrap();
+            wait(async {
+                while s.panel_scripts.changing.is_some() {
+                    frame(&mut s);
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            })
+            .await;
+            settle_listing(&mut s, &http).await;
+
+            events.try_send(Event::ConnectionLost).unwrap();
+            frame(&mut s);
+            http.quiet().await;
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            settle_listing(&mut s, &http).await;
+            events.try_send(Event::AgentHint(true)).unwrap();
+            frame(&mut s);
+            settle_listing(&mut s, &http).await;
+            frame(&mut s);
+            http.quiet().await;
+
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            let package = serde_json::json!([{
+                "manifest": {"id": "test.retry", "name": "Retry", "version": "1.0", "permissions": []},
+                "digest": "fixture",
+                "enabled": true
+            }]);
+            reply_to_listing(&mut s, http.accept().await, 200, package.clone()).await;
+            let old_sources = http.accept().await;
+            assert!(
+                old_sources
+                    .header
+                    .starts_with("GET /api/panel-scripts/test.retry/sources?")
+            );
+            events
+                .try_send(Event::Workspace(WorkspaceEvent::PanelScriptsChanged))
+                .unwrap();
+            frame(&mut s);
+            reply_to_listing(&mut s, http.accept().await, 200, package.clone()).await;
+            old_sources.reply(403, serde_json::json!({})).await;
+            wait(async {
+                while s.panel_scripts.list_retry_at.is_none() {
+                    frame(&mut s);
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+                }
+            })
+            .await;
+            let retry = s.panel_scripts.list_retry_at.unwrap();
+            poll(&mut s, retry, &mut Tx::default());
+            reply_to_listing(&mut s, http.accept().await, 200, package).await;
+            assert!(
+                http.accept()
+                    .await
+                    .header
+                    .starts_with("GET /api/panel-scripts/test.retry/sources?")
+            );
+        });
+    }
 }

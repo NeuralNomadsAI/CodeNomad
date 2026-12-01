@@ -117,6 +117,10 @@ pub(crate) fn drain_outgoing_incoming_deleted(s: &mut State) -> bool {
             .is_some_and(|id| confirms_prompt(&event, id, "shell"));
         match event {
             Event::SessionDeleted => session_deleted = true,
+            Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                s.panel_scripts.revalidate();
+            }
             Event::Workspace(
                 event @ (codenomad_client::transport::WorkspaceEvent::PluginsChanged { .. }
                 | codenomad_client::transport::WorkspaceEvent::IntegrationsChanged {
@@ -362,7 +366,9 @@ fn drain_chat(
                     #[cfg(target_arch = "wasm32")]
                     platform::pairing::observe_conversation_authenticated(s, newly_connected);
                     #[cfg(not(target_arch = "wasm32"))]
-                    let _ = newly_connected;
+                    if newly_connected {
+                        s.panel_scripts.revalidate();
+                    }
                     s.transcript_display.messages.refresh();
                     s.status_permissions.online(true);
                     s.status_services.online(true);
@@ -586,6 +592,11 @@ fn drain_chat(
                     owner.as_deref(),
                     codenomad_client::transport::WorkspaceEvent::SidecarRemoved { id },
                 );
+            }
+            Event::Workspace(codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                s.panel_scripts.revalidate();
+                continue;
             }
             Event::Workspace(event) => {
                 if let codenomad_client::transport::WorkspaceEvent::Stopped {

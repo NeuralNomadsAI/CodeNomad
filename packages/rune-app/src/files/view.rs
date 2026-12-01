@@ -448,17 +448,29 @@ fn reader_content(s: &State) -> El {
                         .key("file-wrap"),
                     );
                     field.unwrap_or_else(|| {
-                        theme::source_view(
-                            dark,
-                            theme::source_with_highlights(
-                                dark,
+                        theme::hold_source(
+                            "file-source-scroll",
+                            (
                                 &target.path,
                                 text,
                                 wrap,
-                                view_width.map(|width| theme::source_width(dark, width)),
-                                highlights,
+                                view_width.map(f32::to_bits),
+                                highlights.map(|h| (h.ranges, h.active)),
                             ),
-                            wrap,
+                            || {
+                                theme::source_view(
+                                    dark,
+                                    theme::source_with_highlights(
+                                        dark,
+                                        &target.path,
+                                        text,
+                                        wrap,
+                                        view_width.map(|width| theme::source_width(dark, width)),
+                                        highlights,
+                                    ),
+                                    wrap,
+                                )
+                            },
                         )
                     })
                 } else {

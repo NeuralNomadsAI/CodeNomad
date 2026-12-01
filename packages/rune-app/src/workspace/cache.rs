@@ -635,7 +635,6 @@ impl Cache {
         #[cfg(not(target_arch = "wasm32"))]
         {
             s.panel_scripts = self.panel_scripts;
-            s.panel_scripts.revalidate();
         }
     }
 }

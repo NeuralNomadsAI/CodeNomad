@@ -17,7 +17,6 @@ pub(super) fn source(
     let dark = layout::dark();
     let wrap = crate::workspace::file_wrap(s);
     let scope = ui.document.scope();
-    let scroll_key = format!("file-source-scroll-{scope}");
     let disabled = !ui.document.writable();
     let save = |ui: &mut Ui, _: &mut rune::Tx| ui.save_document(ui.document.scope());
     let label = t("instanceShell.rightPanel.actions.save");
@@ -35,6 +34,37 @@ pub(super) fn source(
         activate_enter(control, document_action_tx(s, save))
     });
 
+    let edit = ui.document.edit();
+    let viewport = ui.document.source_viewport();
+    let scroll_key = format!("file-source-scroll-{scope}");
+    Some(theme::hold_source(
+        &scroll_key,
+        (
+            std::rc::Rc::as_ptr(&s.input_scope),
+            scope,
+            path,
+            edit,
+            edit.affinity as u8,
+            wrap,
+            view_width.map(f32::to_bits),
+            highlights.map(|h| (h.ranges, h.active)),
+            viewport.reflow(),
+        ),
+        || editor(s, ui, path, &scroll_key, wrap, view_width, highlights),
+    ))
+}
+
+fn editor(
+    s: &State,
+    ui: &Ui,
+    path: &str,
+    scroll_key: &str,
+    wrap: bool,
+    view_width: Option<f32>,
+    highlights: Option<theme::SearchHighlights<'_>>,
+) -> El {
+    let dark = layout::dark();
+    let scope = ui.document.scope();
     let input_scope = s.input_scope.clone();
     let field = theme::editor::field_with_highlights(
         dark,
@@ -77,7 +107,7 @@ pub(super) fn source(
         tx.wake_after(std::time::Duration::ZERO);
     }))
     .on_key({
-        let save = document_action_tx(s, save);
+        let save = document_action_tx(s, |ui, _| ui.save_document(ui.document.scope()));
         let open_search = document_action_tx(s, move |ui, tx| super::open_search(ui, wrap, tx));
         move |s: &mut State, key, tx| {
             let composing = s
@@ -107,7 +137,7 @@ pub(super) fn source(
     let reflow = viewport.reflow();
     let restore = document_action_tx(s, {
         let viewport = viewport.clone();
-        let scroll_key = scroll_key.clone();
+        let scroll_key = scroll_key.to_owned();
         move |ui, tx| {
             if viewport.reflow() == reflow && (!wrap || view_width.is_some()) {
                 viewport.restore(&scroll_key, &ui.document.edit().text, source_layout, tx);
@@ -121,11 +151,9 @@ pub(super) fn source(
             source_layout.width_key()
         ))
         .on_layout_tx(move |s, _, tx| restore(s, tx));
-    Some(
-        theme::editor::editor_view(dark, field, text, wrap, view_width, watch)
-            .key(&scroll_key)
-            .on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout)),
-    )
+    theme::editor::editor_view(dark, field, text, wrap, view_width, watch)
+        .key(scroll_key)
+        .on_scroll_offset(move |scroll| viewport.observe(scroll.offset, source_layout))
 }
 
 pub(super) fn decision(s: &State, ui: &Ui) -> Option<El> {

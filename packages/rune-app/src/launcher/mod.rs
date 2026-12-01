@@ -1127,6 +1127,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     .is_none_or(|id| !stopped_ids.contains(id))
             });
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if (s.incoming.is_none() && generation % 2 == 1 && (generation != previous || overflow)
+            || other.contains(&codenomad_client::transport::WorkspaceEvent::PanelScriptsChanged))
+            && let Some(connection) = s.screen.launcher().and_then(|l| l.connection.as_ref())
+        {
+            s.panel_scripts.revalidate_from(connection);
+        }
         if overflow
             && let Some(l) = s.screen.launcher_mut()
             && l.pending
